@@ -119,8 +119,19 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// dashboard download and the admin MCP log_read, so the three cannot
 	// drift (hivecommons/hive#22612), plus pkg/cipressure, whose published
 	// closeness facts rank the contribute hub's fix queue while a repo's CI
-	// is saturated (hivecommons/hive#22651).
-	const maxDashboardInternalImports = 87
+	// is saturated (hivecommons/hive#22651), plus pkg/dashboard/skin, whose
+	// built-in skins (the theme presets wrapped as hive/<id>) the /api/skins
+	// and /api/skin.css handlers list and compile; theme types and CSS still
+	// reach the dashboard through pkg/config (hivecommons/hive#22993), plus
+	// pkg/skinlib for the verified-install store behind the marketplace
+	// install, rollback and auto-update routes, plus pkg/spoke for the
+	// Ed25519 skin-signature contract those installs verify (RFC #22969),
+	// plus pkg/dashboard/theme, whose ModeTokens export gives /api/widget/skin
+	// the same per-mode token values theme.CSS writes so the Übersicht widget
+	// renders the look identically outside the dashboard document, plus
+	// pkg/dashboard/ubersichtwidget for the canonical widget source the
+	// /api/widget/export route bakes a minted token into (RFC #22969 S-51).
+	const maxDashboardInternalImports = 92
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

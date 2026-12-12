@@ -23,7 +23,7 @@ Thank you for helping improve Hive. This guide is for contributing code and docu
   - `src/cmd/hive` — main Hive binary.
   - `src/cmd/hivectl`, `src/cmd/apiproxy`, `src/cmd/hive-backup` — supporting command-line tools.
   - `src/pkg/` — Go packages for GitHub integration, scheduling, policies, dashboards, hubs, backups, and related runtime behavior.
-  - `src/cmd/crux` - hive's host binary for the Crux agent runtime. The runtime itself (agent manager, inference, sandbox, egress proxy, tool approval) is the separate Go module `github.com/hivecommons/crux`, developed in [hivecommons/crux](https://github.com/hivecommons/crux); see [`src/docs/crux-publish.md`](src/docs/crux-publish.md) and [`src/docs/design/crux.md`](src/docs/design/crux.md).
+  - `src/crux/` — the Crux agent runtime (agent manager, inference, sandbox, egress proxy, tool approval) as a nested Go module; see [`src/docs/design/crux.md`](src/docs/design/crux.md).
   - `src/policies/` — policy prompts and rule files used by the deterministic/agent pipeline. Treat policy changes like code: review the behavior they enable, test where possible, and explain risk in the PR.
   - `src/deploy/` and `src/examples/` — deployment manifests and example configuration.
   - `src/docs/` — architecture and operator/developer reference material.
@@ -43,18 +43,19 @@ authoritative line policy). Pick your base branch by the kind of change:
 
 | Base branch | Use it for |
 | --- | --- |
-| `v5` (default) | Bug fixes, security fixes, dependency updates, docs, operability improvements, and structural or protocol-level changes (the latter gated by public `[v5 RFC]` issues per [ROADMAP.md](ROADMAP.md#v5--current-stable-line); see the [RFC process](src/docs/rfc-process.md)). `v5` is the stable line: it publishes `candidate`/`latest` and is promoted to `stable` after soak. |
-| `v4` | **Feature-frozen maintenance line** (in effect since 2026-09-21, v4 SHA `c354a5008`; policy [#6346](https://github.com/hivecommons/hive/issues/6346), [ROADMAP.md](ROADMAP.md#v4--maintenance-line)): security fixes and critical fixes only. The required `freeze-gate` check (repository variable `V4_FEATURE_FREEZE`) rejects any v4 PR not carrying `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` and escalates it `needs-human` — retarget anything else at `v5`. v4→v5 movement is cherry-pick-only. Runbook: [src/docs/v4-freeze-runbook.md](src/docs/v4-freeze-runbook.md). |
-| `v6` | Dashboard-optional-operation work under the [#7563 epic](https://github.com/hivecommons/hive/issues/7563) only — such PRs are out of scope on `v4` and `v5` (see [ROADMAP.md](ROADMAP.md#v6--dashboard-optional-operation-line-open)). GitHub only derives the issue-list PR icon from `Fixes #N` for default-branch PRs; hive links `v6` PRs to their issues itself via `addCloseIssueReferences` when it opens them or sees them as strong claims ([#11888](https://github.com/hivecommons/hive/issues/11888)), so keep the explicit `Fixes #N` in the body. |
+| `v6` (default) | The default branch and a release line. It publishes `edge` and `candidate`, and `stable` is promoted from its `candidate` after soak ([src/docs/release-channels.md](src/docs/release-channels.md)). Dashboard-optional-operation work under the [#7563 epic](https://github.com/hivecommons/hive/issues/7563) lands here ([ROADMAP.md](ROADMAP.md#v6--dashboard-optional-operation-line-open)). GitHub only derives the issue-list PR icon from `Fixes #N` for default-branch PRs; hive links non-default-branch PRs to their issues itself via `addCloseIssueReferences` when it opens them or sees them as strong claims ([#11888](https://github.com/hivecommons/hive/issues/11888)), so keep the explicit `Fixes #N` in the body. |
+| `v5` | A release line (`v5.x.y` tags) that still publishes `:latest`; bug fixes, security fixes, dependency updates, docs and operability improvements, and structural or protocol-level changes (the latter gated by public `[v5 RFC]` issues per [ROADMAP.md](ROADMAP.md#v5--current-stable-line); see the [RFC process](src/docs/rfc-process.md)). |
+| `v7` | A release line (`v7.x.y` tags) kept as a current copy of `v6` by `v7-sync.yml`. Follow a maintainer's guidance before targeting it. |
+| `v4` | **Historical.** Retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); it is no longer in `release_lines`. It was the feature-frozen maintenance line (policy [#6346](https://github.com/hivecommons/hive/issues/6346), [ROADMAP.md](ROADMAP.md#v4--maintenance-line), runbook [src/docs/v4-freeze-runbook.md](src/docs/v4-freeze-runbook.md)). |
 
 The `main` branch is not the active target for changes. When in doubt, or if a
 maintainer asks for a different base, follow the maintainer's guidance.
 
-Before starting work (substitute your chosen base branch for `v5`):
+Before starting work (substitute your chosen base branch for `v6`):
 
 ```bash
 git fetch origin
-git switch -c <topic-branch> origin/v5
+git switch -c <topic-branch> origin/v6
 ```
 
 ## Local development
@@ -63,11 +64,11 @@ See [docs/development.md](docs/development.md) for the full local setup guide. T
 
 ```bash
 cd src
-go build ./...
-go test ./...
+go build ./... ./crux/...
+go test ./... ./crux/...
 ```
 
-`src/` is a single Go module. The Crux agent runtime is the dependency `github.com/hivecommons/crux`, required in [`src/go.mod`](src/go.mod) like any other module; changes to Crux itself go to [hivecommons/crux](https://github.com/hivecommons/crux), and hive picks them up with a version bump (see [`src/docs/crux-publish.md`](src/docs/crux-publish.md)). The Go version is declared in [`src/go.mod`](src/go.mod). Install that version or newer compatible tooling before building.
+`src/` is a two-module Go workspace (`src/go.work`): the root module plus the Crux agent runtime at [`src/crux/`](src/crux/) (`github.com/hivecommons/hive/crux`). `./...` covers the root module only, so the Crux module is named explicitly as `./crux/...`. The Go version is declared in [`src/go.mod`](src/go.mod) (and mirrored in `src/crux/go.mod`). Install that version or newer compatible tooling before building.
 
 ## Contributor `just` recipes
 
@@ -216,7 +217,7 @@ git push --force-with-lease
 To add sign-offs across a branch, rebase with sign-off and then force-push:
 
 ```bash
-git rebase --signoff origin/v5
+git rebase --signoff origin/v6
 git push --force-with-lease
 ```
 
@@ -344,7 +345,7 @@ When a fix PR merges with `Closes #N`, `Fixes #N`, or `Resolves #N`, the issue c
 
 ## Pull requests
 
-- Target `v5` for all code and documentation contributions (the active development branch). `v4` is feature-frozen and accepts security and critical fixes only (see the base-branch table above).
+- Target the base branch from the table above (the default branch, `v6`, unless a maintainer says otherwise). `v4` is retired from CI and no longer takes PRs.
 - Start PR titles with the repository's emoji convention: `✨ feature: ...`, `🐛 fix: ...`, `📖 docs: ...`, `📖 proposal: ...`, `⚠️` for a breaking change, `🌱` for chores and everything else. The required `PR Type` check accepts only `⚠ ✨ 🐛 📖 🚀 🌱`, so `📝` fails it; the hive rewrites a leading `📝` on `proposal:`/`rfc:` to `📖`.
 - Include `Fixes #<issue>` lines for issues the PR closes.
 - Credit the issue's author with a `Co-authored-by:` trailer on the commit when the PR resolves somebody else's issue — see [Crediting issue authors](#crediting-issue-authors).

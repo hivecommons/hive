@@ -280,7 +280,7 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 	dco := f.PR.DCO
 	if !verdict.Terminal && verdict.Stage != stagelabels.None && pass.DCOKnown && verdict.Reason != prstage.ReasonSupersessionPending {
 		dco = pass.DCO
-		if pass.DCO == stagelabels.DCONo && pass.DCORequired {
+		if pass.DCO == stagelabels.DCONo && pass.DCORequired && !strings.HasPrefix(verdict.Reason, prstage.FiledForHelpReasonPrefix) {
 			verdict.Stage = FixingStage(obs)
 			verdict.Rank = stageRankOwned
 			obs.Reason = stagelabels.LaneReasonDCOMissing

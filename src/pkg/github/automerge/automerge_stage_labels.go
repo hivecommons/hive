@@ -234,6 +234,14 @@ type StageLabelPolicy struct {
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
 	// nil = unknown (no park).
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
+	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
+	// triage covers every failing check run on the PR head (repo
+	// "owner/name", number, head SHA) — hgithub.PullRequest.TransientCITriaged.
+	// The stage-072 nudge then answers the head with a failed-jobs re-run
+	// (or holds while one is in flight or the runner queue is saturated)
+	// instead of a fix-pr task, once per head (hivecommons/hive#22886).
+	// nil = unknown (not triaged).
+	TransientCITriaged func(repo string, number int, head string) bool
 	// QuietNotifications is github.notifications.mode != normal (default
 	// quiet): the stall note, the regression note and the trusted-human
 	// 071 note are folded into the PR's one hive status comment and edited
@@ -361,6 +369,8 @@ type StageTracker struct {
 	// read for a head no lane noted one on (headTrustedApproval); created
 	// on first use. Like humanMergePathFence it survives drain.
 	approvals map[string]humanApprovalEntry
+	// humanReviews caches the human route's standing change requests per head.
+	humanReviews map[string]humanReviewsEntry
 	// trustedAuthorMerges remembers, per key, the head the trusted-author
 	// lane last admitted while its review gate did not enforce
 	// (noteStageTrustedAuthorMerges); created on first use. It survives
@@ -780,14 +790,15 @@ func (c *Engine) noteStageHumanChangeRequest(owner, repo string, number int, hea
 // decision recorded on the previous head is carried onto this one first
 // when the hive's own base refresh is all that moved the head
 // (hivecommons/hive#15649). A direction the "Let hive decide" delegate
-// recorded gives way to a trusted approval of the head after it
-// (supersedeDelegatedDirection). It returns the heads whose approval it
-// took back this pass (dropRevokedApproval), for foldHeadApproval.
+// recorded gives way to a trusted approval of the head after it, and one a
+// person gave to that person's own later approval (supersedeDirection). It
+// returns the heads whose approval it took back this pass
+// (dropRevokedApproval), for foldHeadApproval.
 func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservation) map[string]bool {
 	if c == nil || c.humanChangeRequests == nil {
 		return nil
 	}
-	// The delegated-direction reads run once per head per pass, on the first
+	// The direction reads run once per head per pass, on the first
 	// observation that reaches it (tried). superseded is the direction an
 	// approval replaced on a head this pass, and revoked the approval a
 	// dismissal took back: the lanes read the store before either change,
@@ -804,7 +815,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 		req, ok := c.recordedDecisionFor(ctx, o.Owner, o.Repo, o.Number, o.BaseRef, o.HeadSHA)
 		if ok && !tried[o.HeadSHA] {
 			tried[o.HeadSHA] = true
-			req, ok = c.revalidateDelegatedDecision(ctx, *o, req, superseded, revoked)
+			req, ok = c.revalidateRecordedDecision(ctx, *o, req, superseded, revoked)
 		}
 		if approval, dropped := revoked[o.HeadSHA]; dropped && (!ok || !req.IsApproval()) {
 			dropRevokedApproval(o, approval)
@@ -887,18 +898,18 @@ func (c *Engine) foldHeadApproval(ctx context.Context, tracker *StageTracker, li
 	}
 }
 
-// revalidateDelegatedDecision is the decision standing on o's head once the
-// delegated-direction rule has run on req, the recorded one. An approval
-// this pass recorded over a delegated direction (SupersedesDelegated) is
-// checked against the live review first (reconcileReviewBackedApproval, which
-// drops it only on a definite read): a dismissed one is dropped and noted in
-// revoked, and the direction under it stands again. A delegated direction is
-// then superseded by a later trusted approval (supersedeDelegatedDirection,
-// noted in superseded). Any other decision is returned as it is, with no
-// read. False when nothing stands on the head any more.
-func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
+// revalidateRecordedDecision is the decision standing on o's head once the
+// superseding-approval rule has run on req, the recorded one. An approval
+// this pass recorded over a direction (SupersedesDirection) is checked
+// against the live review first (reconcileReviewBackedApproval, which drops
+// it only on a definite read): a dismissed one is dropped and noted in
+// revoked, and the direction under it stands again. A direction is then
+// superseded by a later trusted approval (supersedeDirection, noted in
+// superseded). Any other decision is returned as it is, with no read. False
+// when nothing stands on the head any more.
+func (c *Engine) revalidateRecordedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
 	var dropped review.HumanChangeRequest
-	if req.IsApproval() && req.SupersedesDelegated && req.Source == review.HumanChangeRequestSourceReview {
+	if req.IsApproval() && req.SupersedesDirection && req.Source == review.HumanChangeRequestSourceReview {
 		standing, found := c.reconcileReviewBackedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA)
 		if !found {
 			// A failed Forget still took the record out of memory: read
@@ -909,40 +920,87 @@ func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObserva
 			dropped = req
 			if !found {
 				revoked[o.HeadSHA] = dropped
-				c.info("stage labels: approval over a delegated direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
+				c.info("stage labels: approval over a direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
 				return review.HumanChangeRequest{}, false
 			}
 			req = standing
 		}
 	}
-	if req.Delegated && !req.IsApproval() {
-		if approval, ok := c.supersedeDelegatedDirection(ctx, o, req); ok {
+	if supersedableDirection(req) {
+		if approval, ok := c.supersedeDirection(ctx, o, req); ok {
 			superseded[o.HeadSHA], req = req, approval
 		}
 	}
 	if dropped.SourceID != 0 && !req.IsApproval() {
 		revoked[o.HeadSHA] = dropped
-		c.info("stage labels: approval over a delegated direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
+		c.info("stage labels: approval over a direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
 	}
 	return req, true
 }
 
-// supersedeDelegatedDirection records the trusted approval that supersedes
-// direction, a "Let hive decide" direction standing on o's head, and returns
-// it as the head's decision. The delegate wrote the direction for the
-// person who clicked, so it is the hive's own direction and never a
-// maintainer's change request (hivecommons/hive#15063): once a trusted
-// merger approves the head after it (laterTrustedApproval, the self lane's
-// rule for a body-only fix), the head is approved, not waiting on a commit
-// that a PR-body edit never brings. A person's standing CHANGES_REQUESTED
-// review is theirs, not the delegate's: one on the head, or carried onto it
-// over the hive's own base merge (carriedTrustedHumanChangesRequested),
-// keeps the head blocked, and the direction stands beside it as before; so
-// does a review list or base-refresh proof that could not be read. The
-// change-request reads run only once an approval qualifies. A direction a
-// person typed is never passed here.
-func (c *Engine) supersedeDelegatedDirection(ctx context.Context, o stageObservation, direction review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
-	approval, ok := c.laterTrustedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, direction.RecordedAt)
+// decisionNoChangeRoute is the 085 route for a hive PR whose fix run for a
+// person's decision pushed no new head (hivecommons/hive#23273): the
+// decision needed no change, so the person approves the head as it is or
+// gives a direction that does change it.
+func decisionNoChangeRoute(head string) stagelabels.Route {
+	return stagelabels.Route{
+		Stage:          stagelabels.NeedsDecision,
+		Reasons:        []string{"your decision needed no change: the hive's fixer ran for it on `" + stagelabels.ShortSHA(head) + "` and pushed no new head; reply `/hive decision approve <reason>` to merge this head"},
+		Head:           head,
+		SelfAuthored:   true,
+		ActionsHeading: "Your options:",
+		Actions: []string{
+			"**Merge this head as it is**: reply `/hive decision approve <reason>`.",
+			"**Give direction**: reply `/hive decision <what to change>` naming the change to make; the hive's fixer runs again with it.",
+		},
+	}
+}
+
+// supersedableDirection reports whether req is a `/hive decision`-sourced
+// direction a later approval of its head may supersede (supersedeDirection):
+// the "Let hive decide" delegate's, or one a person typed or gave from the
+// dashboard. A CHANGES_REQUESTED review and a hand-applied stage label are
+// the reviewer's own GitHub act and are never superseded here.
+func supersedableDirection(req review.HumanChangeRequest) bool {
+	return !req.IsApproval() && req.Source == review.HumanChangeRequestSourceDecision && strings.TrimSpace(req.Actor) != ""
+}
+
+// supersedeDirection records the trusted approval that supersedes
+// direction, a direction standing on o's head, and returns it as the head's
+// decision.
+//
+//   - A "Let hive decide" direction (Delegated) is the hive's own, never a
+//     maintainer's change request (hivecommons/hive#15063): any trusted
+//     merger's approval of the head after it was recorded supersedes it
+//     (laterTrustedApproval, the self lane's rule for a body-only fix), so
+//     the head is approved, not waiting on a commit that a PR-body edit
+//     never brings.
+//   - A direction a person gave is theirs: only that same person's later
+//     approval of the head supersedes it (laterTrustedApprovalBy), timed
+//     from when they typed it (CommentedAt) when that is known. Their latest
+//     answer on the head wins (hivecommons/hive#22855: an "Accept as is"
+//     decision read as changes requested, then the same maintainer's
+//     APPROVED review of that head, left the PR at fixing). Another
+//     merger's approval does not overrule it.
+//
+// A person's standing CHANGES_REQUESTED review is theirs, not the
+// direction's: one on the head, or carried onto it over the hive's own base
+// merge (carriedTrustedHumanChangesRequested), keeps the head blocked, and
+// the direction stands beside it as before; so does a review list or
+// base-refresh proof that could not be read. The change-request reads run
+// only once an approval qualifies.
+func (c *Engine) supersedeDirection(ctx context.Context, o stageObservation, direction review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
+	var approval *gh.PullRequestReview
+	var ok bool
+	if direction.Delegated {
+		approval, ok = c.laterTrustedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, direction.RecordedAt)
+	} else {
+		after := direction.RecordedAt
+		if !direction.CommentedAt.IsZero() {
+			after = direction.CommentedAt
+		}
+		approval, ok = c.laterTrustedApprovalBy(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, after, direction.Actor)
+	}
 	if !ok {
 		return review.HumanChangeRequest{}, false
 	}
@@ -953,9 +1011,9 @@ func (c *Engine) supersedeDelegatedDirection(ctx context.Context, o stageObserva
 	if _, _, carried, definite := c.carriedTrustedHumanChangesRequested(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, reviews); carried || !definite {
 		return review.HumanChangeRequest{}, false
 	}
-	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, true)
+	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, &direction)
 	if ok {
-		c.info("stage labels: delegated direction superseded by a later trusted approval", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "direction_by", direction.Actor, "recorded_at", direction.RecordedAt, "approved_by", req.Actor, "approved_at", req.RecordedAt)
+		c.info("stage labels: direction superseded by a later trusted approval", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "delegated", direction.Delegated, "direction_by", direction.Actor, "recorded_at", direction.RecordedAt, "approved_by", req.Actor, "approved_at", req.RecordedAt)
 	}
 	return req, ok
 }
@@ -1817,7 +1875,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			pass.SquashUnsafeHive = stats.squashUnsafeHive
 			// The label is written everywhere; the 072 override only where
 			// the repo actually enforces DCO (config, else detected gate).
-			if want.DCO == stagelabels.DCONo && dcoRequired(policy, obs) {
+			if want.DCO == stagelabels.DCONo && dcoRequired(policy, obs) && !strings.HasPrefix(verdict.Reason, prstage.FiledForHelpReasonPrefix) {
 				verdict.Stage = fixingStage(obs)
 				verdict.Rank = stageRankOwned
 				obs.Reason = stagelabels.LaneReasonDCOMissing
@@ -2047,7 +2105,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					fixerStage = stagelabels.AdoptedByHive
 				}
 			}
-			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.DecisionNoChange() && hiveFixedPR(obs, pass) {
+				// A person's `/hive decision <text>` sent the head to
+				// fixing and the fix run for it pushed no new head: the
+				// decision needed no change (it meant "keep it as it is").
+				// The PR goes back to that person at 085 instead of
+				// waiting at 070 for a head that never comes
+				// (hivecommons/hive#23273).
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = stageReasonDecisionRequested
+				route := decisionNoChangeRoute(obs.HeadSHA)
+				obs.Route = &route
+				// As below: the reconciler re-derives from the pass facts
+				// and would otherwise clamp the PR back to 070.
+				pass.HumanDecisionBlocked = true
+			} else if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
 				// The fixer's spent attempts on a PR whose blocker is a
 				// person's decision do not count (hivecommons/hive#21806):
 				// it had nothing to fix, so the PR is neither re-authored
@@ -2278,8 +2351,18 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				firstErr = err
 			}
 		}
+		// The stage the pass decided. A debounced pass reports the stage
+		// still on the label (the old one), but the record has already
+		// moved: the owner guard and the dwell/abandon timers must follow
+		// the record, as they do on a write (hivecommons/hive#22942).
+		writtenStage := out.Stage
+		if out.Debounced {
+			if rec, ok := store.Get(key); ok {
+				writtenStage = rec.Stage
+			}
+		}
 		if err == nil && p.owned {
-			tracker.noteOwner(key, stageOwner{Lane: obs.Lane, Head: obs.HeadSHA, Stage: out.Stage, At: now})
+			tracker.noteOwner(key, stageOwner{Lane: obs.Lane, Head: obs.HeadSHA, Stage: writtenStage, At: now})
 		}
 		result.Writes += len(out.Removed)
 		if len(out.Added) > 0 {
@@ -2299,7 +2382,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// The note promises the label; it is posted only once the
 			// write landed (hivecommons/hive#15710). A suppressed write
 			// leaves the record marked and the next pass refuses the
-			// election with the reason named.
+			// election with the reason named. A debounced pass writes the
+			// merge-method label but holds only the stage, so its note
+			// follows that label in the same pass (hivecommons/hive#22942).
 			n, nerr := c.noteMergeCommit(ctx, store, key, obs, *p.mergeCommit)
 			result.Comments += n
 			if nerr != nil && firstErr == nil {
@@ -2323,7 +2408,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if abandonRec, _ := store.Get(key); err == nil && !out.Suppressed && c.abandonContributor(obs, policy, abandonRec) {
 			// abandon_close_repos: warn once, then close after the grace.
-			n, closed, aerr := c.closeAbandonedIfDue(ctx, store, key, obs, policy, out.Stage, now)
+			n, closed, aerr := c.closeAbandonedIfDue(ctx, store, key, obs, policy, writtenStage, now)
 			result.Comments += n
 			if aerr != nil && firstErr == nil {
 				firstErr = aerr
@@ -2338,7 +2423,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		if err == nil && !out.Suppressed && !obs.Merged {
 			// governor.labels.stage.adoption.person_after: warn once, then
 			// after the grace hand a person's idle PR to the Adopt now path.
-			n, takeover, perr := c.takeOverPersonPRIfDue(ctx, store, key, obs, policy, out.Stage, now)
+			n, takeover, perr := c.takeOverPersonPRIfDue(ctx, store, key, obs, policy, writtenStage, now)
 			result.Comments += n
 			if perr != nil && firstErr == nil {
 				firstErr = perr
@@ -2359,9 +2444,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				firstErr = err
 			}
 		}
-		if err == nil && !out.Suppressed {
+		if err == nil && !out.Suppressed && !out.Debounced {
 			// The 071 note and the 085 comment must not outlive their
 			// stage (projectbluefin/server#653), whatever moved the PR on.
+			// A debounced pass still wears the old stage label, so its notes
+			// are retired on the pass that writes the move instead.
 			c.retireLeftStageNotes(ctx, store, key, obs, now)
 		}
 		if obs.Route != nil && err == nil && !out.Suppressed && want.Stage == stagelabels.ReadyForHumanMerge && out.Stage == stagelabels.ReadyForHumanMerge {

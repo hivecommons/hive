@@ -92,11 +92,14 @@ const unparkNoticeMarker = "<!-- hive:unpark-notice:9879 -->"
 // whose answer is already on the timeline is never acted on twice.
 const unparkReplyMarkerPrefix = "<!-- hive:unpark-reply:9879 id="
 
-// The opening words of the two replies that accept an approval or decision.
-// Verified close reads them back (isUnparkAcceptedReply).
+// The opening words of the replies that accept an approval or decision: the
+// sweep's un-park, the label-driven approval, and a decision recorded on an
+// issue whose park the hive lifted (hivecommons/hive#23115). Verified close
+// reads them back (isUnparkAcceptedReply).
 const (
 	unparkAcceptedReplyLead            = "Un-parked by @"
 	unparkLabelDrivenAcceptedReplyLead = "Approved by @"
+	unparkLiftedDecisionReplyLead      = "Direction recorded from @"
 )
 
 // unparkCommandScanWindow bounds how far back a command is honoured. A reply
@@ -156,6 +159,10 @@ type unparkCommand struct {
 	// first line so the reply's `Decision:` round-trip is unchanged; the PR
 	// path hands Text to the author agent verbatim (hivecommons/hive#14679).
 	Text string
+	// treatedAsDecision is true when `/hive approve <instructions>` answered a
+	// park that named no recommendation and was handled as `/hive decision`
+	// (hivecommons/hive#23246).
+	treatedAsDecision bool
 }
 
 // decisionApprovalWordPunct is the trailing punctuation an approving word
@@ -280,6 +287,13 @@ type IssueUnparkSweepOptions struct {
 	// the self-authored lane sets for a human approval or changes_requested
 	// review. nil (not configured) means no PR decision is acted on.
 	TrustedMerger func(login string) bool
+	// PRReroute answers a trusted maintainer's `/hive decision reroute
+	// [@login]` on a PR parked for a decision (hivecommons/hive#23077): it
+	// hands the PR's follow-up work to another online clanker, as the
+	// dashboard row's Reroute does, and returns the reply to post. to is
+	// "" for any online clanker. nil leaves the command to the ordinary
+	// `/hive decision` path.
+	PRReroute func(ctx context.Context, repo string, number int, actor, to string) string
 	// PRAudit, when set, is called once per PR decision routed to the fix lane.
 	PRAudit func(PullRequestDecisionEvent)
 	// ClosedAudit, when set, is called once per parked issue a maintainer's
@@ -511,6 +525,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				c.logger.Warn("unpark sweep skipped attention commands", "repo", repo, "item", issue.GetNumber(), "error", err)
 			}
 			labels := issueLabelNames(issue.Labels)
+			// The blocked sweep only visits blocked issues, so a
+			// hive/waiting-on-pr left behind when something else took
+			// `blocked` off comes off here (hivecommons/hive#23076).
+			if !issue.IsPullRequest() && issueHasLabel(labels, WaitingOnPRLabel) && !hasBlockedLabel(labels) {
+				c.dropWaitingOnPRLabel(ctx, repo, issue.GetNumber(), c.logger)
+			}
 			// A bound model's reply verbs follow the item's current model
 			// state (hivecommons/hive#18357): on a PR or an issue that is not
 			// parked, a `/hive <verb>` the state offers is answered here.
@@ -608,16 +628,18 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				continue
 			}
 			parked := c.hasParkingLabel(labels)
-			// A self-closing workflow issue that is not parked still
-			// answers `/hive wait-for-run` (hivecommons/hive#22381); a
-			// parked one takes it through tryUnparkIssue below.
+			// An issue that is not parked still answers `/hive
+			// wait-for-run` on a self-closing workflow issue
+			// (hivecommons/hive#22381) and `/hive decision` where the hive
+			// lifted the park but left its notice (hivecommons/hive#23115);
+			// a parked one takes both through tryUnparkIssue below.
 			if !parked {
-				acted, err := c.tryWaitForRunCommand(ctx, repo, owner, repoName, issue, cutoff, result)
+				acted, err := c.tryNotParkedIssueCommand(ctx, repo, owner, repoName, issue, cutoff, labelDriven, result, opts.Audit)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
 				if err != nil {
-					c.logUnparkSweepSkip("unpark sweep skipped wait-for-run command", repo, "issue", issue.GetNumber(), err)
+					c.logUnparkSweepSkip("unpark sweep skipped command on an issue that is not parked", repo, "issue", issue.GetNumber(), err)
 					result.Skipped++
 					continue
 				}
@@ -826,7 +848,13 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// get is still answered.
 	held := isHeldAfterDecision(issueLabelNames(issue.Labels))
 	if !labelDriven && !held {
-		if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
+		// A wait on an open PR clears itself (hivecommons/hive#23073): no
+		// maintainer menu, and an earlier one says no action is needed.
+		if prRepo, pr, ok := c.selfClearingPRWait(ctx, issue, comments, menu); ok {
+			if err := c.settleSelfClearingWaitNotice(ctx, owner, repo, issue, comments, selfClearingWaitNotice(owner+"/"+repo, prRepo, pr)); err != nil {
+				return false, err
+			}
+		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
 			return false, err
 		}
 	}
@@ -860,38 +888,24 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	actor := safeGetLogin(candidate.GetUser())
 
 	if command.Kind == unparkCommandRefusedAIAuthor {
-		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkAIAuthorRefusal(actor)); err != nil {
-			return false, err
-		}
-		result.Replies++
-		if c.logger != nil {
-			c.logger.Warn("unpark sweep: /hive command ignored, commenter is project.ai_author",
-				"repo", displayRepo, "issue", number, "login", actor)
-		}
-		return true, nil
+		return c.refuseUnparkAIAuthor(ctx, displayRepo, owner, repo, number, candidate, result)
 	}
 
 	if command.Kind == unparkCommandFixed {
 		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
 	}
 
-	if command.RequestsIssueClose() {
-		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
-			return false, err
-		}
-		result.Replies++
-		return true, nil
-	}
-
-	// `/hive approve` records what the menu says it accepts, and is refused
-	// when there is nothing to accept. A typed release proposal and the
-	// label-driven pointer reply (no label approval) answer it themselves.
-	// Approve needs no recommendation on a `blocked` park, where it means
-	// "the blocker is cleared" (hivecommons/hive#12376), or on an owner
-	// step, where it accepts the step the hive proposed.
-	// An owner step an accepted `/hive approve` already answered, parked
-	// again, is not answered by a second approve: it would un-park the
-	// issue only for the agent to park it once more.
+	// `/hive approve` records what the menu says it accepts; when the park
+	// names no recommendation and no options, trailing instructions on
+	// `/hive approve <instructions>` are handled as `/hive decision`
+	// (hivecommons/hive#23246), while bare `/hive approve` is refused. A
+	// typed release proposal and the label-driven pointer reply (no label
+	// approval) answer it themselves. Approve needs no recommendation on a
+	// `blocked` park, where it means "the blocker is cleared"
+	// (hivecommons/hive#12376), or on an owner step, where it accepts the
+	// step the hive proposed. An owner step an accepted `/hive approve`
+	// already answered, parked again, is not answered by a second approve:
+	// it would un-park the issue only for the agent to park it once more.
 	if command.Kind == unparkCommandApprove && !(releasePolicy.enabled && menu.releaseStep != nil) && (!labelDriven || la.enabled) &&
 		menu.ownerStep && menu.approveAnswered {
 		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveAnsweredReply); err != nil {
@@ -904,13 +918,27 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		!menu.ownerStep && menu.releaseStep == nil && !unparkTextsProposeOwnerStep(issue, comments) && !labelPresent(issueLabelNames(issue.Labels), issueBlockedLabel) {
 		decision, ok := menu.approveDecision()
 		if !ok {
-			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveNothingReply); err != nil {
-				return false, err
+			if command.hasApproveInstructions() {
+				command.Kind = unparkCommandDecision
+				command.treatedAsDecision = true
+			} else {
+				if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveNothingReply); err != nil {
+					return false, err
+				}
+				result.Replies++
+				return true, nil
 			}
-			result.Replies++
-			return true, nil
+		} else {
+			command.Decision = decision
 		}
-		command.Decision = decision
+	}
+
+	// A close request is refused before anything below can read it as
+	// direction, on a label-driven repo too. This runs after the approve
+	// handling so `/hive approve <instructions>` that asks for a close is
+	// refused as one (hivecommons/hive#23246).
+	if command.RequestsIssueClose() {
+		return c.refuseUnparkCloseDecision(ctx, owner, repo, number, candidate, result)
 	}
 
 	if labelDriven {
@@ -928,7 +956,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 						return false, err
 					}
 				}
-				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
+				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, menu, result, audit)
 			}
 		}
 		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), body); err != nil {
@@ -978,11 +1006,8 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		}
 		return true, nil
 	}
-	if command.WaitsForRun() {
-		return c.recordWaitForRunDecision(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
-	}
-	if command.NoAgentWork() {
-		return c.recordNoAgentWorkDecision(ctx, displayRepo, owner, repo, number, labels, candidate, command, result)
+	if handled, acted, err := c.answerDecisionVerb(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit); handled {
+		return acted, err
 	}
 	// An approved workflow diff goes to the applier before the park labels
 	// come off, so a failed read retries the whole approval next pass
@@ -1001,8 +1026,11 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	if err != nil {
 		return false, err
 	}
-	decision := unparkCommandDecisionText(command)
+	decision := unparkCommandDecisionTextFor(command, menu)
 	reply := renderUnparkAcceptedReplyFiltered(actor, decision, removed, hasNeedsHuman, needsHuman, c.unparkIssueFilterNote(labels, removed))
+	if command.treatedAsDecision {
+		reply += "\n\n" + unparkApproveAsDecisionNote
+	}
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
@@ -1117,7 +1145,7 @@ func (c *Client) postLabelApprovalReply(ctx context.Context, owner, repo string,
 // park labels the hive itself added, adds the approval label unless an
 // external needs-human remains, and says which labels it left alone and who
 // added them.
-func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, menu unparkMenu, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
 	labels := issueLabelNames(issue.Labels)
 	events, err := c.listIssueLabelEvents(ctx, owner, repo, number)
@@ -1211,10 +1239,13 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		return false, err
 	}
 	removed = append(removed, gone...)
-	decision := unparkCommandDecisionText(command)
+	decision := unparkCommandDecisionTextFor(command, menu)
 	reply := renderUnparkLabelDrivenAcceptedReply(actor, decision, removed, kept, stayingStage, lingering, acknowledge)
 	if note := c.unparkIssueFilterNote(labels, removed); note != "" {
 		reply += "\n\n" + note
+	}
+	if command.treatedAsDecision {
+		reply += "\n\n" + unparkApproveAsDecisionNote
 	}
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
@@ -1462,6 +1493,8 @@ func hasIssueParkingLabel(labels []string) bool {
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) ([]string, error) {
 	var removed, stageLabels []string
 	toClear := append(c.parkingLabelsPresent(labels), c.unparkDoneVerdictLabels()...)
+	// A lifted park no longer waits on anything (hivecommons/hive#23076).
+	toClear = append(toClear, WaitingOnPRLabel)
 	for _, label := range toClear {
 		if !labelPresent(labels, label) {
 			continue
@@ -1691,6 +1724,38 @@ func renderUnparkAIAuthorRefusal(login string) string {
 		"To un-park this issue, remove the parking label by hand, or set `project.ai_author` to an account that is not a maintainer (clear it to author as the GitHub App bot)."
 }
 
+// refuseUnparkAIAuthor answers a `/hive` command from the project.ai_author
+// account with renderUnparkAIAuthorRefusal: Hive treats that account as
+// itself, so it refuses out loud instead of acting or staying silent.
+func (c *Client) refuseUnparkAIAuthor(ctx context.Context, displayRepo, owner, repo string, number int, candidate *gh.IssueComment, result *IssueUnparkSweepResult) (bool, error) {
+	actor := safeGetLogin(candidate.GetUser())
+	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkAIAuthorRefusal(actor)); err != nil {
+		return false, err
+	}
+	result.Replies++
+	if c.logger != nil {
+		c.logger.Warn("unpark sweep: /hive command ignored, commenter is project.ai_author",
+			"repo", displayRepo, "issue", number, "login", actor)
+	}
+	return true, nil
+}
+
+// hasPendingUnparkCommand reports whether an unanswered comment inside the
+// command window carries a command match accepts. The sweep's paths for an
+// issue that is not parked run it before eligibleUnparkCommand, so the
+// commenter's permission is looked up only when such a command is there.
+func hasPendingUnparkCommand(comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, match func(unparkCommand) bool) bool {
+	for _, cm := range comments {
+		if cm == nil || answered[cm.GetID()] || cm.GetCreatedAt().Time.Before(cutoff) {
+			continue
+		}
+		if cmd, ok := parseUnparkCommand(cm.GetBody()); ok && match(cmd) {
+			return true
+		}
+	}
+	return false
+}
+
 // isUnparkWatermarkCommand reports whether an answered comment carried a
 // command that acted on the park state, so nothing older may be replayed.
 func isUnparkWatermarkCommand(body string) bool {
@@ -1734,7 +1799,8 @@ func parseUnparkCommand(body string) (unparkCommand, bool) {
 	}
 	switch strings.ToLower(fields[1]) {
 	case string(unparkCommandApprove):
-		return unparkCommand{Kind: unparkCommandApprove}, true
+		decision := strings.TrimSpace(strings.Join(fields[2:], " "))
+		return unparkCommand{Kind: unparkCommandApprove, Decision: decision, Text: decisionText(body, decision)}, true
 	case string(unparkCommandHelp):
 		return unparkCommand{Kind: unparkCommandHelp}, true
 	case string(unparkCommandDone):
@@ -2321,6 +2387,26 @@ func isHeldAfterDecision(labels []string) bool {
 	return hasIssueNeedsHumanLabel(labels) && labelPresent(labels, HumanAckLabel) &&
 		!labelPresent(labels, NeedsDecisionStageLabel) && !labelPresent(labels, legacyIssueNeedsDecisionStageLabel) &&
 		!labelPresent(labels, issueNeedsDecisionLabel) && !labelPresent(labels, issueNeedsDirectionLabel)
+}
+
+// answerDecisionVerb answers the `/hive decision` forms that carry no
+// direction to record: a close request is refused (hivecommons/hive#22418),
+// and `wait-for-run` and `no-work` record their own decisions. handled is
+// false for any other command; the caller records that as direction. The
+// parked path (tryUnparkIssue) and a decision on an issue whose park the hive
+// lifted (tryLiftedParkDecision) both route through it, so the two agree.
+func (c *Client) answerDecisionVerb(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (handled, acted bool, err error) {
+	switch {
+	case command.RequestsIssueClose():
+		acted, err = c.refuseUnparkCloseDecision(ctx, owner, repo, issue.GetNumber(), candidate, result)
+	case command.WaitsForRun():
+		acted, err = c.recordWaitForRunDecision(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
+	case command.NoAgentWork():
+		acted, err = c.recordNoAgentWorkDecision(ctx, displayRepo, owner, repo, issue.GetNumber(), issueLabelNames(issue.Labels), candidate, command, result)
+	default:
+		return false, false, nil
+	}
+	return true, acted, err
 }
 
 // recordNoAgentWorkDecision answers a `/hive decision` that says there is no

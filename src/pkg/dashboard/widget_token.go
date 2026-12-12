@@ -33,13 +33,40 @@ import (
 // token and asks github.com about it) never sees or forwards it.
 const (
 	widgetSummaryPath = "/api/widget/summary"
+	// widgetSkinPath serves the resolved widget palette (RFC #22969 S-51).
+	// The token admits it for the same reason it admits the summary: both
+	// are read-only widget surfaces, and the palette names a skin, not data.
+	widgetSkinPath    = "/api/widget/skin"
 	widgetTokenHeader = "X-Hive-Widget-Token"
 	widgetTokenPrefix = "hwt_"
 	widgetTokenBytes  = 32
 	widgetTokenActor  = "widget-token"
 	widgetScriptName  = "Hive"
 	widgetQRSize      = 256
+
+	// The focused desktop widgets (RFC #22969 S-51 follow-up) each read one
+	// aggregate panel. They are separate paths so a widget can poll only what
+	// it renders; the token admits them for the same reason it admits the
+	// summary and the skin: each is read-only and aggregate-only.
+	widgetActivityPath     = "/api/widget/activity"
+	widgetCostPath         = "/api/widget/cost"
+	widgetGovernorPath     = "/api/widget/governor"
+	widgetContributorsPath = "/api/widget/contributors"
+	widgetCustomersPath    = "/api/widget/customers"
 )
+
+// widgetReadPaths is the closed set of read-only endpoints the widget token
+// authenticates. A path outside this set is never admitted, whatever the
+// token, so the token cannot reach a mutation or any other read surface.
+var widgetReadPaths = map[string]bool{
+	widgetSummaryPath:      true,
+	widgetSkinPath:         true,
+	widgetActivityPath:     true,
+	widgetCostPath:         true,
+	widgetGovernorPath:     true,
+	widgetContributorsPath: true,
+	widgetCustomersPath:    true,
+}
 
 // widgetTokenTouchInterval throttles last-used bookkeeping so a widget polling
 // every few minutes does not rewrite the record on every request.
@@ -163,9 +190,11 @@ func touchWidgetToken(hash string, now time.Time) {
 }
 
 // widgetTokenAuthenticates is authenticate's hook: true only for a GET/HEAD of
-// the widget summary path carrying a valid widget token.
+// the widget read-only paths (the phone-widget summary, the widget skin palette
+// and the five focused desktop panels, RFC #22969 S-51) carrying a valid
+// widget token.
 func widgetTokenAuthenticates(r *http.Request) bool {
-	if r.URL.Path != widgetSummaryPath {
+	if !widgetReadPaths[r.URL.Path] {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

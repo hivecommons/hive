@@ -173,10 +173,11 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	MaxTokens       int           `json:"max_tokens"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -199,6 +200,11 @@ type LLMClassifierConfig struct {
 	Client     ChatClient
 	// Timeout bounds each endpoint request; zero uses the 20s default.
 	Timeout time.Duration
+	// ReasoningEffort is sent as `reasoning_effort` on each endpoint request
+	// when non-empty (e.g. "none" to disable thinking within the 180-token
+	// verdict cap); empty omits the field so the endpoint's default applies
+	// (hivecommons/hive#23258).
+	ReasoningEffort string
 }
 
 type LLMClassifier struct {
@@ -224,13 +230,14 @@ func NewLLMClassifier(c LLMClassifierConfig) (*LLMClassifier, error) {
 			timeout = classifierTimeout
 		}
 		client = &openAIChatClient{
-			endpoint:   endpoint,
-			apiKey:     c.APIKey,
-			apiKeyFunc: c.APIKeyFunc,
-			model:      model,
-			http:       &http.Client{Timeout: timeout},
-			timeout:    timeout,
-			retryDelay: classifierRetryDelay,
+			endpoint:        endpoint,
+			apiKey:          c.APIKey,
+			apiKeyFunc:      c.APIKeyFunc,
+			model:           model,
+			http:            &http.Client{Timeout: timeout},
+			timeout:         timeout,
+			reasoningEffort: strings.TrimSpace(c.ReasoningEffort),
+			retryDelay:      classifierRetryDelay,
 		}
 	}
 	return &LLMClassifier{client: client}, nil
@@ -315,7 +322,8 @@ type openAIChatClient struct {
 	model      string
 	http       *http.Client
 	// timeout bounds each request; zero uses classifierTimeout.
-	timeout time.Duration
+	timeout         time.Duration
+	reasoningEffort string
 	// retryDelay is the pause before the single retry of a transient
 	// failure (see transientClassifierErr).
 	retryDelay time.Duration
@@ -336,10 +344,11 @@ func (e *transientClassifierErr) Unwrap() error { return e.err }
 // (hivecommons/hive#18105).
 func (c *openAIChatClient) Complete(ctx context.Context, messages []chatMessage, maxTokens int) (string, error) {
 	body, err := json.Marshal(chatRequest{
-		Model:       c.model,
-		Messages:    messages,
-		Temperature: 0,
-		MaxTokens:   maxTokens,
+		Model:           c.model,
+		Messages:        messages,
+		Temperature:     0,
+		MaxTokens:       maxTokens,
+		ReasoningEffort: c.reasoningEffort,
 	})
 	if err != nil {
 		return "", err

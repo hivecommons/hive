@@ -210,3 +210,63 @@ func TestBoundaryExpiresRefusedUnknownIssueCommentPastTTL(t *testing.T) {
 		t.Fatalf("stuck = %d, want no report", stuck)
 	}
 }
+
+// hivecommons/hive#22958: a label mutation from a plain-Execute caller (the
+// automerge fork ok-to-test label) left Unknown by an ambiguous response was
+// refused and reported stuck at 46 minutes, with nothing to ever expire it.
+// A label write is idempotent, so it shares the issue-create TTL: not
+// reported inside it, expired past it, and the next attempt applies.
+func TestBoundaryExpiresRefusedUnknownLabelMutationPastTTL(t *testing.T) {
+	b := testBoundary(t, "enforce")
+	now := time.Unix(100, 0)
+	b.Executor.Now = func() time.Time { return now }
+	stuck := 0
+	var resolved []string
+	b.OnStuck = func(Operation, time.Duration) { stuck++ }
+	b.OnResolved = func(id string) { resolved = append(resolved, id) }
+	claim := effects.Claim{Repo: "acme/widget", Kind: effects.KindLabelMutation, Target: "2829", Actor: "automerge",
+		Inputs: map[string]string{"label": "ok-to-test", "head_sha": "abc123", "action": "fork_ok_to_test"}}
+	id := boundaryEffect(claim).LogicalID()
+	mustNotRun := func(context.Context) (effects.Result, error) {
+		t.Fatal("effect must not run on a refused attempt")
+		return effects.Result{}, nil
+	}
+
+	ambiguous := errors.New("502 Bad Gateway")
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		return effects.Result{}, ambiguous
+	}); !errors.Is(err, ambiguous) {
+		t.Fatalf("first execute err = %v", err)
+	}
+
+	now = now.Add(46 * time.Minute)
+	if _, err := b.Execute(context.Background(), claim, mustNotRun); !errors.Is(err, effects.ErrNeedsReconciliation) ||
+		errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("inside TTL err = %v, want a plain refusal", err)
+	}
+	if stuck != 0 {
+		t.Fatalf("stuck = %d inside the TTL, want 0", stuck)
+	}
+
+	now = now.Add(effects.DefaultUnresolvedTTL)
+	if _, err := b.Execute(context.Background(), claim, mustNotRun); !errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("past TTL err = %v, want ErrUnresolvedExpired", err)
+	}
+	if op, _ := b.Executor.Journal.Get(id); op.Status != StatusNotApplied {
+		t.Fatalf("past TTL status = %s, want NotApplied", op.Status)
+	}
+	if len(resolved) != 1 || resolved[0] != id {
+		t.Fatalf("resolved = %v, want [%s]", resolved, id)
+	}
+
+	ran := false
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		ran = true
+		return effects.Result{Provenance: "ok-to-test@abc123"}, nil
+	}); err != nil || !ran {
+		t.Fatalf("retry err=%v ran=%v, want the label to apply", err, ran)
+	}
+	if stuck != 0 {
+		t.Fatalf("stuck = %d, want no report", stuck)
+	}
+}

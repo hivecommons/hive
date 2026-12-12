@@ -33,7 +33,10 @@ type createPRFunc func(ctx context.Context, repo, head, base, title, body string
 // CreateAgentPR opens a PR for a sandboxed kick by agent and credits it to
 // agent (crux.AgentPRCreator).
 func (c *Client) CreateAgentPR(ctx context.Context, agent, repo, head, base, title, body string) (CreatePRResult, error) {
-	return c.createAgentPR(ctx, agent, repo, head, base, title, body, c.CreatePR)
+	// Draft-first (hivecommons/hive#22937), the sandbox twin of the
+	// watcher's choice. Off, this is CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(repo, body)
+	return c.createAgentPR(ctx, agent, repo, head, base, title, body, create)
 }
 
 func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, title, body string, create createPRFunc) (CreatePRResult, error) {
@@ -150,13 +153,21 @@ func (c *Client) PRPushTarget(ctx context.Context, repo string, number int) (cru
 		baseRepo = owner + "/" + name
 	}
 	out.Fork = out.HeadRepo == "" || !strings.EqualFold(out.HeadRepo, baseRepo)
-	out.AuthorAgent = AuthorAgentForPRFromAudit(reviewVerdictAuditPath, owner+"/"+name, number)
-	if out.AuthorAgent == "" && c.appBotLogin != "" && strings.EqualFold(out.Author, c.appBotLogin) {
-		if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-			out.AuthorAgent = strings.TrimSpace(meta.Agent)
-		}
-	}
+	out.AuthorAgent = PROpeningAgent(owner+"/"+name, number, out.Author, pr.GetBody(), c.appBotLogin)
 	return out, nil
+}
+
+// PROpeningAgent prefers the relay's record. Only a PR opened by our App
+// may supply its agent name in an attribution trailer.
+func PROpeningAgent(repo string, number int, author, body, appLogin string) string {
+	if agent := AuthorAgentForPR(repo, number); agent != "" {
+		return agent
+	}
+	if appLogin != "" && strings.EqualFold(author, appLogin) {
+		meta, _ := ParseAttributionTrailer(body)
+		return strings.TrimSpace(meta.Agent)
+	}
+	return ""
 }
 
 // Compile-time proof that the client offers the sandbox seams.

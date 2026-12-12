@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/intent"
 )
 
 // ForkContents is the slice of the GitHub contents API applicability needs:
@@ -86,9 +88,32 @@ type Judgement struct {
 	Reason string
 }
 
+// ExcludedReason is the skip reason recorded for an upstream item every one of
+// whose touched files matches the repo's exclude_paths.
+const ExcludedReason = "every upstream file matches exclude_paths"
+
+// withoutExcluded returns files minus the ones matching an exclude pattern, in
+// their original order. Patterns use the auto_merge.human_merge_paths syntax
+// (intent.PathMatchesAny), so every path filter in hive reads a glob the same
+// way.
+func withoutExcluded(files, exclude []string) []string {
+	kept := make([]string, 0, len(files))
+	for _, f := range files {
+		if !intent.PathMatchesAny(f, exclude) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
 // Judge combines classification, difficulty and applicability into one
-// verdict for item. The contents probe only runs when the item carries files.
-func Judge(ctx context.Context, fc ForkContents, item Item) (Judgement, error) {
+// verdict for item. Touched files matching an exclude pattern (the repo's
+// upstream_watch exclude_paths) are dropped before the applicability check, so
+// they neither make the item applicable nor appear in Present; an item whose
+// files all match is not applicable with ExcludedReason. Classification and
+// difficulty still see every file. The contents probe only runs when the item
+// carries files that are not excluded.
+func Judge(ctx context.Context, fc ForkContents, item Item, exclude []string) (Judgement, error) {
 	j := Judgement{
 		Class:      Classify(item),
 		Difficulty: EstimateDifficulty(item),
@@ -96,6 +121,14 @@ func Judge(ctx context.Context, fc ForkContents, item Item) (Judgement, error) {
 	if item.AllForkOrigin() {
 		j.Reason = fmt.Sprintf("every commit in the release (%d) came from this fork's own upstream pull requests", item.ForkOriginCommits)
 		return j, nil
+	}
+	if len(item.Files) > 0 && len(exclude) > 0 {
+		kept := withoutExcluded(item.Files, exclude)
+		if len(kept) == 0 {
+			j.Reason = ExcludedReason
+			return j, nil
+		}
+		item.Files = kept
 	}
 	ok, present, err := Applicable(ctx, fc, item)
 	if err != nil {

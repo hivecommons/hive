@@ -255,26 +255,37 @@ func RequiredStatusCheckContextsDetailedWithSource(ctx context.Context, client *
 // authoritative read as the compatibility name-set APIs. Config fallback is
 // deliberately distinguished from observed forge policy.
 func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, repo, branch string, configSet map[string]bool, configKnown bool) (required map[string]bool, known bool, fromConfig bool, fallback bool, source string, bindings []PRRequiredCheck) {
-	if client == nil || strings.TrimSpace(branch) == "" {
+	fallbackConfig := func() (map[string]bool, bool, bool, bool, string, []PRRequiredCheck) {
 		if configKnown {
 			return configSet, true, true, true, "config", nil
 		}
 		return nil, false, false, false, "none", nil
+	}
+	if client == nil || strings.TrimSpace(branch) == "" {
+		return fallbackConfig()
 	}
 	cacheKey := requiredChecksForbiddenCacheKey(client, owner, repo, branch)
 	if !sharedRequiredChecksForbiddenCache.get(cacheKey) {
 		names, checks, err := requiredStatusChecksFromProtectionEndpoint(ctx, client, owner, repo, branch)
 		if err == nil {
 			if len(names) == 0 {
-				if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+				rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+				if ok {
 					return rules, true, false, false, "rules", bindings
+				}
+				if rulesErr != nil {
+					return fallbackConfig()
 				}
 			}
 			return names, true, false, false, "protection", checks
 		}
 		if errors.Is(err, gh.ErrBranchNotProtected) {
-			if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+			rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+			if ok {
 				return rules, true, false, false, "rules", bindings
+			}
+			if rulesErr != nil {
+				return fallbackConfig()
 			}
 			return map[string]bool{}, true, false, false, "protection-unprotected", nil
 		}
@@ -285,8 +296,12 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 
 	if branchRequired, branchKnown, err, checks := requiredStatusChecksFromBranchEndpointWithBindings(ctx, client, owner, repo, branch); err == nil && branchKnown {
 		if len(branchRequired) == 0 {
-			if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+			rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+			if ok {
 				return rules, true, false, false, "rules", bindings
+			}
+			if rulesErr != nil {
+				return fallbackConfig()
 			}
 		}
 		return branchRequired, true, false, false, "branch", checks
@@ -294,10 +309,17 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 	if rulesRequired, rulesKnown, err, checks := requiredStatusChecksFromRulesEndpointWithBindings(ctx, client, owner, repo, branch); err == nil && rulesKnown {
 		return rulesRequired, true, false, false, "rules", checks
 	}
-	if configKnown {
-		return configSet, true, true, true, "config", nil
-	}
-	return nil, false, false, false, "none", nil
+	return fallbackConfig()
+}
+
+// isRulesEndpointNotFound reports a plain 404 from GET rules/branches/{branch},
+// returned by older GitHub Enterprise instances without the rulesets REST API
+// (and minimal classic-only test fixtures). Any other error — 5xx, 403, rate
+// limit, timeout, transport or decode failure — means rulesets could not be
+// read and must never be mistaken for "nothing required".
+func isRulesEndpointNotFound(err error) bool {
+	var er *gh.ErrorResponse
+	return errors.As(err, &er) && er.Response != nil && er.Response.StatusCode == http.StatusNotFound
 }
 
 // rulesetRequiredWhenClassicEmpty reads the ruleset required checks for a
@@ -307,14 +329,25 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 // rulesets-only repository that answer is not authoritative; GitHub still
 // enforces the ruleset's checks at merge time (projectbluefin/testsuite and
 // bluefin-bling read as known-empty and their held fork runs were never
-// approved). It reports false when the rules endpoint fails or lists no
-// required check, leaving the classic answer standing.
-func rulesetRequiredWhenClassicEmpty(ctx context.Context, client *gh.Client, owner, repo, branch string) (map[string]bool, bool, []PRRequiredCheck) {
+// approved).
+//
+// It returns ok=true when rulesets list at least one required check, ok=false
+// with err=nil when rulesets answered cleanly with no required checks (or 404
+// where the rulesets endpoint is absent), and ok=false with err!=nil when
+// reading rulesets failed so callers fall back to config or unknown instead of
+// treating a rules-read error as "nothing required".
+func rulesetRequiredWhenClassicEmpty(ctx context.Context, client *gh.Client, owner, repo, branch string) (map[string]bool, bool, []PRRequiredCheck, error) {
 	rules, known, err, bindings := requiredStatusChecksFromRulesEndpointWithBindings(ctx, client, owner, repo, branch)
-	if err != nil || !known || len(rules) == 0 {
-		return nil, false, nil
+	if err != nil {
+		if isRulesEndpointNotFound(err) {
+			return nil, false, nil, nil
+		}
+		return nil, false, nil, err
 	}
-	return rules, true, bindings
+	if !known || len(rules) == 0 {
+		return nil, false, nil, nil
+	}
+	return rules, true, bindings, nil
 }
 
 func requiredContextsFromRequiredStatusChecks(contexts *[]string, checks *[]*gh.RequiredStatusCheck) map[string]bool {

@@ -29,7 +29,7 @@ const (
 	// observation; the tracker scrubs and bounds again on storage.
 	//
 	// Sized to outlive agent.manager's "pane content at timeout" WARN
-	// (crux agent/manager.go), whose head_500/tail_500 attrs are each up
+	// (src/crux/agent/manager.go), whose head_500/tail_500 attrs are each up
 	// to 500 runes and can run ~1500 bytes apiece when the pane is full of
 	// multi-byte box-drawing characters (❯, ╰─, ...). diagnostics below
 	// writes attrs in record order and stops at the first one that would
@@ -253,7 +253,7 @@ func signedCommitOwnershipSkip(r slog.Record) bool {
 
 // claudeCredentialRebridgedMessage is the WARN crux/agent logs after it has
 // SUCCESSFULLY restored a per-agent Claude credential symlink that a token
-// refresh replaced (crux agent/claude_credential_bridge.go). Keep the two
+// refresh replaced (src/crux/agent/claude_credential_bridge.go). Keep the two
 // strings in sync.
 const claudeCredentialRebridgedMessage = "claude credential bridge: a private credential file had replaced the shared-login symlink; re-bridged"
 
@@ -327,9 +327,12 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 // fails (src/cmd/hive/selfreport_publish.go). Keep the two strings in sync.
 const selfReportWriteFailedMessage = "fleet report: upstream write failed"
 
-// selfReportUpstreamTransientSubstrings are the transport-level failures that
-// mean the upstream was briefly unreachable rather than rejecting the report.
-// Lower-case; matched against the record's error attribute.
+// selfReportUpstreamTransientSubstrings are the failures that mean the
+// upstream was briefly unreachable rather than rejecting the report: transport
+// errors, plus the hub answering 502, 503 or 504 (a restarting hub or hive
+// answers 502 "hive unavailable ... retry shortly" and did not apply the
+// request). A 500 or any 4xx stays reportable. Lower-case; matched against
+// the record's error attribute.
 var selfReportUpstreamTransientSubstrings = []string{
 	"connection refused",
 	"connection reset by peer",
@@ -344,11 +347,15 @@ var selfReportUpstreamTransientSubstrings = []string{
 	"temporary failure in name resolution",
 	"server misbehaving",
 	"broken pipe",
+	"hub answered 502",
+	"hub answered 503",
+	"hub answered 504",
 }
 
 // selfReportUpstreamUnavailable reports whether r is the self-report
 // publisher failing to deliver a report because the upstream (the hub relay
-// or the report repo) was briefly unreachable. The publisher retries with
+// or the report repo) was briefly unreachable, including a restarting hub
+// answering 502, 503 or 504 (hivecommons/hive#22968). The publisher retries with
 // exponential backoff and the report itself stays pending, so this is
 // delivery noise, not a hive defect; filing it upstream is impossible while
 // the upstream is down and useless once it is back.
@@ -357,7 +364,7 @@ var selfReportUpstreamTransientSubstrings = []string{
 // across every report, and the feed keys on the message alone, so six
 // fingerprint-distinct reports failing in one governor cycle became one
 // unclassified_error_repeated issue (hivecommons/hive#21807). Non-transient
-// failures (a hub that rejects the credential or answers 4xx) are not
+// failures (a hub that rejects the credential, answers 4xx or 500) are not
 // filtered here and are reported under ClassSelfReportWriteFailed. The WARN
 // stays in local logs.
 func selfReportUpstreamUnavailable(r slog.Record) bool {
@@ -383,8 +390,8 @@ func selfReportUpstreamUnavailable(r slog.Record) bool {
 
 // unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs
 // when it blocks a write from a caller it could not attribute to an agent
-// (crux proxy/github_proxy_mitm.go); its "reason" attribute carries one
-// of the unidentified* constants in crux proxy/github_proxy_identity.go.
+// (src/crux/proxy/github_proxy_mitm.go); its "reason" attribute carries one
+// of the unidentified* constants in src/crux/proxy/github_proxy_identity.go.
 // Keep the strings in sync.
 const unidentifiedWriterMessagePrefix = "proxy: agent could not be identified"
 
@@ -562,7 +569,7 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 }
 
 // trajectoryReviewErrorMessage is the WARN crux/trajectory's lane logs when a
-// trajectory review call fails (crux trajectory/lane.go). Keep the two
+// trajectory review call fails (src/crux/trajectory/lane.go). Keep the two
 // strings in sync.
 const trajectoryReviewErrorMessage = "trajectory review error"
 

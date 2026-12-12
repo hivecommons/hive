@@ -76,6 +76,11 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return reject(autoMergeReasonPromotionSerialized)
 	}
 	selfLabels := labelNames(pr.Labels)
+	if reason, err := c.filedForHelpGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
+	}
 	// The refetched PR is the one that merges: a title or label edited
 	// since listing re-applies the human-merge rule (hivecommons/hive#15442).
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), selfLabels); reason != "" {

@@ -224,6 +224,17 @@ var (
 	LiteLLMDefaultReasoningEfforts = cruxconfig.LiteLLMDefaultReasoningEfforts
 )
 
+// Copilot per-model reasoning effort (hivecommons/hive#23087).
+const (
+	CopilotBackend   = cruxconfig.CopilotBackend
+	CopilotAutoModel = cruxconfig.CopilotAutoModel
+)
+
+var (
+	CopilotReasoningEffortLevels = cruxconfig.CopilotReasoningEffortLevels
+	CopilotLaunchEffort          = cruxconfig.CopilotLaunchEffort
+)
+
 // origin_labels.go (moved to the leaf with pkg/proxy's migration).
 const (
 	DefaultReviewBacklogLabel = cruxconfig.DefaultReviewBacklogLabel

@@ -146,6 +146,7 @@ func (c *Config) applyDefaults() {
 	// value, after which this is a no-op for the life of the hive.
 	c.MigrateReviewFixHumanPRs()
 	c.ImplyReviewFanOut()
+	c.ImplyReviewDispatchForEnforcingGate()
 	c.WarnDeprecatedReviewAllAuthors()
 	c.WarnDeprecatedSpektacularRecheck()
 	c.applyUpstreamWatchDefaults()

@@ -29,16 +29,34 @@ type ciPressureDecision struct {
 // bound is saturated, else either reaching its busy bound is busy. A zero
 // threshold never trips. Nothing is deferred in any mode yet.
 func decideCIPressure(cfg config.CIPressureConfig, queued int, oldest time.Duration) ciPressureDecision {
+	return decideCIPressureProbe(cfg, github.CIPressureProbe{Queued: queued, OldestQueued: oldest})
+}
+
+// decideCIPressureProbe is decideCIPressure over a whole probe: under scope
+// org the org-wide job thresholds (hivecommons/hive#22936) trip the level
+// too, saturated before busy like the run thresholds. A zero jobs threshold
+// (the default) never trips.
+func decideCIPressureProbe(cfg config.CIPressureConfig, p github.CIPressureProbe) ciPressureDecision {
 	d := ciPressureDecision{Level: ciPressureNormal, Mode: cfg.Mode}
+	queued, oldest := p.Queued, p.OldestQueued
+	jobs := cfg.Scope == config.CIPressureScopeOrg
 	switch {
 	case cfg.QueuedSaturated > 0 && queued >= cfg.QueuedSaturated:
 		d.Level, d.Reason = ciPressureSaturated, "queued_saturated"
 	case cfg.OldestQueuedSaturated > 0 && oldest >= cfg.OldestQueuedSaturated:
 		d.Level, d.Reason = ciPressureSaturated, "oldest_queued_saturated"
+	case jobs && cfg.QueuedJobsSaturated > 0 && p.QueuedJobs >= cfg.QueuedJobsSaturated:
+		d.Level, d.Reason = ciPressureSaturated, "queued_jobs_saturated"
+	case jobs && cfg.RunningJobsSaturated > 0 && p.RunningJobs >= cfg.RunningJobsSaturated:
+		d.Level, d.Reason = ciPressureSaturated, "running_jobs_saturated"
 	case cfg.QueuedBusy > 0 && queued >= cfg.QueuedBusy:
 		d.Level, d.Reason = ciPressureBusy, "queued_busy"
 	case cfg.OldestQueuedBusy > 0 && oldest >= cfg.OldestQueuedBusy:
 		d.Level, d.Reason = ciPressureBusy, "oldest_queued_busy"
+	case jobs && cfg.QueuedJobsBusy > 0 && p.QueuedJobs >= cfg.QueuedJobsBusy:
+		d.Level, d.Reason = ciPressureBusy, "queued_jobs_busy"
+	case jobs && cfg.RunningJobsBusy > 0 && p.RunningJobs >= cfg.RunningJobsBusy:
+		d.Level, d.Reason = ciPressureBusy, "running_jobs_busy"
 	}
 	return d
 }
@@ -59,6 +77,18 @@ var ciPressureAdmissionGate = cipressure.Default
 // mode and clear it in observe and off. A repo that dropped out of the
 // result stops gating at once.
 func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos []string, probe ciPressureProber, now time.Time, logger *slog.Logger) map[string]github.CIPressureStatus {
+	return observeCIPressureWithOrgJobs(ctx, cfg, repos, probe, nil, now, logger)
+}
+
+// ciPressureOrgJobsProber is the org-wide jobs read (hivecommons/hive#22936).
+type ciPressureOrgJobsProber func(ctx context.Context, active []string, now time.Time) (github.CIPressureOrgJobs, error)
+
+// observeCIPressureWithOrgJobs is observeCIPressure plus the org-wide jobs
+// reading: under scope org with a jobs threshold set (cfg.OrgJobsProbe) the
+// summed probe carries the org's queued and running jobs, so the hosted
+// runner cap the hive's own repos cannot see trips the level. A nil orgJobs
+// or a failed read leaves the job counts at zero.
+func observeCIPressureWithOrgJobs(ctx context.Context, cfg config.CIPressureConfig, repos []string, probe ciPressureProber, orgJobs ciPressureOrgJobsProber, now time.Time, logger *slog.Logger) map[string]github.CIPressureStatus {
 	if cfg.Mode == config.CIPressureModeOff {
 		ciPressureAdmissionGate.SetLevels(nil, false)
 		return nil
@@ -79,6 +109,16 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 			sum.InProgress += p.InProgress
 			sum.OldestQueued = max(sum.OldestQueued, p.OldestQueued)
 		}
+		if orgJobs != nil && cfg.OrgJobsProbe() && len(probes) > 0 {
+			if jobs, err := orgJobs(ctx, repos, now); err != nil {
+				logger.Debug("ci pressure org jobs probe failed", "error", err)
+			} else {
+				sum.QueuedJobs, sum.RunningJobs = jobs.QueuedJobs, jobs.RunningJobs
+				logger.Info("ci pressure org jobs", "queued_jobs", jobs.QueuedJobs, "running_jobs", jobs.RunningJobs,
+					"repos_scanned", jobs.ReposScanned, "truncated", jobs.Truncated,
+					"observed_at", jobs.ObservedAt.UTC().Format(time.RFC3339))
+			}
+		}
 		for repo := range probes {
 			probes[repo] = sum
 		}
@@ -86,11 +126,12 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 	out := make(map[string]github.CIPressureStatus, len(probes))
 	levels := make(map[string]string, len(probes))
 	for repo, p := range probes {
-		d := decideCIPressure(cfg, p.Queued, p.OldestQueued)
+		d := decideCIPressureProbe(cfg, p)
 		out[repo] = github.CIPressureStatus{
 			Level: d.Level, Queued: p.Queued, InProgress: p.InProgress,
 			OldestQueuedAgeS: int64(p.OldestQueued / time.Second),
 			ObservedAt:       now.UTC().Format(time.RFC3339),
+			QueuedJobs:       p.QueuedJobs, RunningJobs: p.RunningJobs,
 		}
 		levels[repo] = d.Level
 		logger.Info("ci pressure", "repo", repo, "level", d.Level, "reason", d.Reason,

@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 )
@@ -34,6 +32,9 @@ const (
 	// selfReportCreateDeferredReason answers a join_only request that found no
 	// issue to join; cmd/hive mirrors this literal.
 	selfReportCreateDeferredReason = "create_deferred"
+	// selfReportStillAffectedReason answers a recovery that cleared one hive
+	// while other hives on the same fleet issue still report the condition.
+	selfReportStillAffectedReason = "still_affected"
 )
 
 // selfReportRate reuses the feedback limiter shape (per-hive, 24h window,
@@ -311,6 +312,24 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 			npsJSONError(w, "failed to comment on observation issue", http.StatusBadGateway)
 			return
 		}
+		// A fleet observation is one issue per cause covering many hives. A
+		// recovering hive clears only its own line; the issue closes when no
+		// affected hive remains. A body with no affected block is a legacy
+		// single-owner observation and closes immediately, as before.
+		if newBody, remaining, changed := fleetreport.RemoveAffected(existing.Body, req.HiveID); changed && remaining > 0 {
+			if err := patchHubGitHubIssueBody(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, newBody); err != nil {
+				if s.logger != nil {
+					s.logger.Error("selfreport relay: could not drop the recovered hive from the affected block", "hive", req.HiveID, "issue", existing.Number, "error", err)
+				}
+				npsJSONError(w, "failed to update observation issue", http.StatusBadGateway)
+				return
+			}
+			if s.logger != nil {
+				s.logger.Info("selfreport relay: hive cleared but other hives are still affected", "hive", req.HiveID, "issue", existing.Number, "remaining", remaining)
+			}
+			writeSelfReportRelayResponse(w, http.StatusOK, selfReportRelayResponse{OK: true, Number: existing.Number, URL: existing.URL, Reason: selfReportStillAffectedReason})
+			return
+		}
 		if err := closeHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number); err != nil {
 			if s.logger != nil {
 				s.logger.Error("selfreport relay: recovery close failed", "hive", req.HiveID, "issue", existing.Number, "error", err)
@@ -375,10 +394,21 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 		// (hivecommons/hive#12539); the seen marker above names the hive.
 		_ = postHubGitHubIssueLabels(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, []string{selfReportRelayLabel})
 		// Every hive-filed report (runtime-error and ACMM shortfall, #13470)
-		// carries the block; observation issues do not, and the hub never
-		// appends one to them.
-		if strings.Contains(existing.Body, fleetreport.AffectedBlockStart) {
-			if newBody, changed := fleetreport.UpdateAffected(existing.Body, s.selfReportAffectedEntry(req, time.Now()), req.Repos, true); changed {
+		// carries the block, and a fleet observation now carries one too so the
+		// issue closes only when every affected hive has cleared. An
+		// observation filed by an older spoke has no block: seed it with the
+		// hive named in its evidence and this joining hive, so from now on the
+		// close rule can see everyone. Spokes must still not append a block to
+		// a non-observation issue that has none.
+		joinBody, hasBlock := existing.Body, strings.Contains(existing.Body, fleetreport.AffectedBlockStart)
+		if !hasBlock && req.Class == selfReportObservationClass {
+			if owner := selfReportObservationHiveID(existing.Body); owner != "" {
+				joinBody, _ = fleetreport.UpdateAffected(existing.Body, fleetreport.AffectedHive{Hive: owner, Seen: 1}, nil, false)
+				hasBlock = true
+			}
+		}
+		if hasBlock {
+			if newBody, changed := fleetreport.UpdateAffected(joinBody, s.selfReportAffectedEntry(req, time.Now()), req.Repos, true); changed {
 				if err := patchHubGitHubIssueBody(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, newBody); err != nil && s.logger != nil {
 					s.logger.Warn("selfreport relay: could not update affected-hives block", "hive", req.HiveID, "issue", existing.Number, "error", err)
 				}
@@ -437,7 +467,7 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 		// how hivecommons/hive#13465 landed unlabelled (#13470).
 		res, status, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, selfReportFallbackLabels(req.Class))
 		if err != nil && status == http.StatusUnprocessableEntity {
-			res, _, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, []string{selfReportRelayLabel})
+			res, _, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, selfReportMinimalLabels(req.Class))
 		}
 	}
 	if err != nil {
@@ -455,14 +485,28 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 }
 
 // selfReportFallbackLabels is the create retry's label set when the spoke's
-// full set was rejected: the core self-report labels plus the observation
-// label for observation reports. All of them exist in the report repo.
+// full set was rejected: the core self-report labels plus, for observation
+// reports, the observation label and the needs-decision park. A fleet
+// observation must never land in the contributor queue, so the retry keeps it
+// parked for a person exactly like the primary label set does.
 func selfReportFallbackLabels(class string) []string {
 	labels := fleetreport.CoreSelfReportLabels()
 	if class == selfReportObservationClass {
-		labels = append(labels, selfReportObservationLabel)
+		labels = append(labels, selfReportObservationLabel, config.DefaultNeedsDecisionLabel)
 	}
 	return labels
+}
+
+// selfReportMinimalLabels is the last-resort label set when even the fallback
+// set was rejected. An observation keeps its observation label and park so it
+// never enters the contributor queue; an observation that cannot carry them is
+// better retried than created unlabelled. Non-observation reports keep the
+// relay label alone, as before.
+func selfReportMinimalLabels(class string) []string {
+	if class == selfReportObservationClass {
+		return []string{selfReportRelayLabel, selfReportObservationLabel, config.DefaultNeedsDecisionLabel}
+	}
+	return []string{selfReportRelayLabel}
 }
 
 // selfReportLegacyRetiredReason is the 410 body an old spoke gets when its
@@ -546,377 +590,53 @@ func findSelfReportTrackerForHive(ctx context.Context, client *http.Client, apiB
 	return feedbackIssueResult{}, nil
 }
 
-// selfReportObservationBelongsToHive reads the evidence field emitted by
-// fleetreport.BuildObservationReport. Missing, malformed or duplicate ownership
-// fields fail closed, including when the fingerprint looks hive-scoped.
+// selfReportObservationBelongsToHive reports whether a hive may comment on or
+// clear a matched observation issue. A fleet observation is filed once per
+// cause and covers many hives, so membership is the issue's Affected-hives
+// block when it has one: any hive listed there may recover itself. Issues
+// filed before the block existed fall back to the evidence field emitted by
+// fleetreport.BuildObservationReport, where missing, malformed or duplicate
+// ownership fields fail closed, including when the fingerprint looks
+// hive-scoped.
 func selfReportObservationBelongsToHive(body, hiveID string) bool {
+	want := strings.TrimSpace(hiveID)
+	if want == "" {
+		return false
+	}
+	if blk, ok := fleetreport.ParseAffected(body); ok && len(blk.Hives) > 0 {
+		wantKey := fleetreport.NormalizeHiveKey(want)
+		for _, h := range blk.Hives {
+			if fleetreport.NormalizeHiveKey(h.Hive) == wantKey {
+				return true
+			}
+		}
+		return false
+	}
+	return selfReportObservationHiveID(body) == want
+}
+
+// selfReportObservationHiveID returns the single hive id recorded in the
+// observation's evidence table, or "" when the row is missing, duplicated or
+// malformed. It is the fallback ownership proof for issues filed before the
+// Affected-hives block existed.
+func selfReportObservationHiveID(body string) string {
 	found := false
+	id := ""
 	for _, line := range strings.Split(body, "\n") {
 		cells := strings.Split(strings.TrimSpace(line), "|")
 		if len(cells) < 2 || strings.TrimSpace(cells[1]) != "hive id" {
 			continue
 		}
-		if found || len(cells) != 4 || strings.TrimSpace(cells[0]) != "" || strings.TrimSpace(cells[3]) != "" || strings.TrimSpace(cells[2]) != hiveID {
-			return false
+		// A second ownership row is ambiguous: fail closed even when the first
+		// row's value is empty.
+		if found || len(cells) != 4 || strings.TrimSpace(cells[0]) != "" || strings.TrimSpace(cells[3]) != "" {
+			return ""
 		}
 		found = true
+		id = strings.TrimSpace(cells[2])
 	}
-	return found
-}
-
-func writeSelfReportRelayResponse(w http.ResponseWriter, status int, resp selfReportRelayResponse) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-func orUnknown(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "unknown"
+	if !found {
+		return ""
 	}
-	return s
-}
-
-func containsString(xs []string, want string) bool {
-	for _, x := range xs {
-		if x == want {
-			return true
-		}
-	}
-	return false
-}
-
-// findSelfReportIssueByFingerprint searches open issues for the fingerprint
-// marker. Returns zero Number when nothing matches.
-func findSelfReportIssueByFingerprint(ctx context.Context, client *http.Client, apiBase, token, owner, repo, fingerprint string) (feedbackIssueResult, error) {
-	return findSelfReportIssueByFingerprintIn(ctx, client, apiBase, token, owner, repo, fingerprint, true)
-}
-
-// findSelfReportIssueByFingerprintAnyState is findSelfReportIssueByFingerprint
-// over open and closed issues: an open match wins; otherwise the most
-// recently closed one is returned with Closed/ClosedAt set.
-func findSelfReportIssueByFingerprintAnyState(ctx context.Context, client *http.Client, apiBase, token, owner, repo, fingerprint string) (feedbackIssueResult, error) {
-	return findSelfReportIssueByFingerprintIn(ctx, client, apiBase, token, owner, repo, fingerprint, false)
-}
-
-func findSelfReportIssueByFingerprintIn(ctx context.Context, client *http.Client, apiBase, token, owner, repo, fingerprint string, openOnly bool) (feedbackIssueResult, error) {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_search")
-	state := " is:open"
-	if !openOnly {
-		state = ""
-	}
-	q := fmt.Sprintf("repo:%s/%s is:issue%s in:body %q", owner, repo, state, "hive-fleet-fingerprint:"+fingerprint)
-	u := strings.TrimRight(apiBase, "/") + "/search/issues?per_page=10&sort=updated&order=desc&q=" + url.QueryEscape(q)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return feedbackIssueResult{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return feedbackIssueResult{}, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return feedbackIssueResult{}, fmt.Errorf("github search: %d", resp.StatusCode)
-	}
-	var out struct {
-		Items []struct {
-			Number   int        `json:"number"`
-			HTMLURL  string     `json:"html_url"`
-			Body     string     `json:"body"`
-			State    string     `json:"state"`
-			ClosedAt *time.Time `json:"closed_at"`
-			Labels   []struct {
-				Name string `json:"name"`
-			} `json:"labels"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return feedbackIssueResult{}, err
-	}
-	var closed feedbackIssueResult
-	for _, it := range out.Items {
-		if !strings.Contains(it.Body, "hive-fleet-fingerprint:"+fingerprint) {
-			continue
-		}
-		labels := make([]string, 0, len(it.Labels))
-		for _, l := range it.Labels {
-			labels = append(labels, l.Name)
-		}
-		res := feedbackIssueResult{Number: it.Number, URL: it.HTMLURL, Body: it.Body, Labels: labels}
-		if it.State == "closed" {
-			if openOnly {
-				continue
-			}
-			res.Closed = true
-			if it.ClosedAt != nil {
-				res.ClosedAt = it.ClosedAt.UTC()
-			} else {
-				res.ClosedAt = time.Now().UTC()
-			}
-			if closed.Number == 0 || res.ClosedAt.After(closed.ClosedAt) {
-				closed = res
-			}
-			continue
-		}
-		return res, nil
-	}
-	return closed, nil
-}
-
-func postHubGitHubIssueComment(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, body string) (int, error) {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_comment")
-	data, _ := json.Marshal(map[string]string{"body": body})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("github create comment: %d", resp.StatusCode)
-	}
-	return resp.StatusCode, nil
-}
-
-// upsertHubSelfReportSeenLog folds one relayed "also seen" sighting into the
-// hub's single seen-log comment on the issue (hivecommons/hive#18608): the
-// first join posts it, later joins edit it in place, so a fleet-report issue
-// no longer gains a notifying comment per relayed sighting. Only a comment
-// the hub's App wrote (botLogin) is edited; with no known login any author
-// carrying the marker is accepted. A failed comment listing falls back to a
-// new comment so a join is never lost.
-func upsertHubSelfReportSeenLog(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, botLogin, sighting string) error {
-	existing, err := findHubSelfReportSeenLog(ctx, client, apiBase, token, owner, repo, number, botLogin)
-	if err == nil && existing.ID > 0 {
-		body := fleetreport.SeenLog(existing.Body, sighting)
-		if body == existing.Body {
-			return nil
-		}
-		return patchHubGitHubIssueComment(ctx, client, apiBase, token, owner, repo, existing.ID, body)
-	}
-	_, err = postHubGitHubIssueComment(ctx, client, apiBase, token, owner, repo, number, fleetreport.SeenLog("", sighting))
-	return err
-}
-
-type hubIssueComment struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
-	User struct {
-		Login string `json:"login"`
-	} `json:"user"`
-}
-
-// hubSeenLogMaxPages bounds the comment pages scanned for the seen log.
-const hubSeenLogMaxPages = 10
-
-func findHubSelfReportSeenLog(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, botLogin string) (hubIssueComment, error) {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_seen_log")
-	for page := 1; page <= hubSeenLogMaxPages; page++ {
-		u := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments?per_page=100&page=%d", strings.TrimRight(apiBase, "/"), owner, repo, number, page)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return hubIssueComment{}, err
-		}
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := client.Do(req)
-		if err != nil {
-			return hubIssueComment{}, err
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return hubIssueComment{}, fmt.Errorf("github list comments: %d", resp.StatusCode)
-		}
-		var comments []hubIssueComment
-		if err := json.Unmarshal(raw, &comments); err != nil {
-			return hubIssueComment{}, err
-		}
-		for _, cm := range comments {
-			if !strings.Contains(cm.Body, fleetreport.SeenLogMarker) {
-				continue
-			}
-			if botLogin != "" && !strings.EqualFold(cm.User.Login, botLogin) {
-				continue
-			}
-			return cm, nil
-		}
-		if len(comments) < 100 {
-			break
-		}
-	}
-	return hubIssueComment{}, nil
-}
-
-func patchHubGitHubIssueComment(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, id int64, body string) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_seen_log")
-	data, _ := json.Marshal(map[string]string{"body": body})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/comments/%d", strings.TrimRight(apiBase, "/"), owner, repo, id)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github edit comment: %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func patchHubGitHubIssueBody(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, body string) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_affected")
-	data, _ := json.Marshal(map[string]string{"body": body})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github edit issue: %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func closeHubGitHubIssue(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_recover")
-	data, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": "completed"})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github close issue: %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func postHubGitHubIssueLabels(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, labels []string) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_labels")
-	data, _ := json.Marshal(map[string][]string{"labels": labels})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d/labels", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github add labels: %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// findSimilarSelfReportIssue is the hub's class-level join-first search,
-// mirroring the github package's: open hive/selfreport issues mentioning the
-// class, then open issues whose title/body mention one of its keywords. A
-// class without keywords (the catch-all) never joins by class alone
-// (#14256). Bounded to two searches.
-func findSimilarSelfReportIssue(ctx context.Context, client *http.Client, apiBase, token, owner, repo, class string) (feedbackIssueResult, error) {
-	class = logscrub.ScrubString(strings.TrimSpace(class))
-	spec, ok := fleetreport.Classes[class]
-	if !ok || len(spec.Keywords) == 0 {
-		return feedbackIssueResult{}, nil
-	}
-	q := fmt.Sprintf("repo:%s/%s is:issue is:open label:%s %q", owner, repo, selfReportRelayLabel, class)
-	if res, err := firstOpenSelfReportIssueMatching(ctx, client, apiBase, token, q); err != nil || res.Number > 0 {
-		return res, err
-	}
-	parts := make([]string, 0, len(spec.Keywords))
-	for _, kw := range spec.Keywords {
-		parts = append(parts, fmt.Sprintf("%q", kw))
-	}
-	q = fmt.Sprintf("repo:%s/%s is:issue is:open in:title,body %s", owner, repo, strings.Join(parts, " OR "))
-	return firstOpenSelfReportIssueMatching(ctx, client, apiBase, token, q)
-}
-
-func firstOpenSelfReportIssueMatching(ctx context.Context, client *http.Client, apiBase, token, q string) (feedbackIssueResult, error) {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_search")
-	u := strings.TrimRight(apiBase, "/") + "/search/issues?per_page=10&sort=created&order=asc&q=" + url.QueryEscape(q)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return feedbackIssueResult{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return feedbackIssueResult{}, err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return feedbackIssueResult{}, fmt.Errorf("github search: %d", resp.StatusCode)
-	}
-	var out struct {
-		Items []struct {
-			Number      int             `json:"number"`
-			HTMLURL     string          `json:"html_url"`
-			Body        string          `json:"body"`
-			State       string          `json:"state"`
-			PullRequest json.RawMessage `json:"pull_request"`
-			Labels      []struct {
-				Name string `json:"name"`
-			} `json:"labels"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return feedbackIssueResult{}, err
-	}
-	for _, it := range out.Items {
-		if len(it.PullRequest) > 0 || it.State == "closed" {
-			continue
-		}
-		labels := make([]string, 0, len(it.Labels))
-		for _, l := range it.Labels {
-			labels = append(labels, l.Name)
-		}
-		return feedbackIssueResult{Number: it.Number, URL: it.HTMLURL, Body: it.Body, Labels: labels}, nil
-	}
-	return feedbackIssueResult{}, nil
+	return id
 }

@@ -67,10 +67,16 @@ func TestClassifyStageMergeTrainDuplicateParksWithAuthor(t *testing.T) {
 // waiting for a seat) is 080.
 func TestClassifyStageMergeTrainNotGreenOrReviewedIsNotMergeQueue(t *testing.T) {
 	parked := prstage.MergeTrain{State: prstage.MergeTrainStateQueuedBehind, Front: 15748, Position: 3, Size: 4}.Reason()
-	red := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: parked, HeadSHA: goldenHead,
+	red := ClassifyStage(stageObservation{Lane: stageLaneTrusted, AuthorKind: authorkind.Clanker, Reason: parked, HeadSHA: goldenHead,
 		Detail: stageDetail{RedChecks: []string{"coverage"}, RedChecksHead: goldenHead}})
-	if red.Stage != stagelabels.Fixing || red.Reason != stageReasonOptionalCheckFailing+"coverage" {
-		t.Fatalf("red check under a train reason classified as %+v, want 070 with the check named", red)
+	if red.Stage != stagelabels.ReturnedToContributor || red.Reason != stageReasonOptionalCheckFailing+"coverage" {
+		t.Fatalf("red check under a train reason classified as %+v, want 072 with the check named", red)
+	}
+	// The hive's own PR is not sent to 070 by a check outside the required
+	// set (hivecommons/hive#23223).
+	if own := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: parked, HeadSHA: goldenHead,
+		Detail: stageDetail{RedChecks: []string{"coverage"}, RedChecksHead: goldenHead}}); own.Stage == stagelabels.Fixing {
+		t.Fatalf("hive PR red only on an optional check under a train reason classified as %+v, want not 070", own)
 	}
 	changes := ClassifyStage(stageObservation{Lane: stageLaneSelf, Reason: parked, HeadSHA: goldenHead,
 		Detail: stageDetail{VerdictKnown: true, Verdict: prstage.ReviewVerdict{Verdict: "changes_requested"}}})

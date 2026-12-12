@@ -29,6 +29,13 @@ func (s FixDispatchStatus) Exhausted() bool {
 	return !s.Active && s.Reason == FixDispatchExcludedAttemptsExhausted
 }
 
+// DecisionNoChange reports whether the fix run for a person's decision on
+// the head ended with no new head, so the head waits on that person
+// (hivecommons/hive#23273).
+func (s FixDispatchStatus) DecisionNoChange() bool {
+	return !s.Active && s.Reason == FixDispatchExcludedDecisionNoChange
+}
+
 // Excluded reports whether no fix is active and a reason bars dispatch.
 func (s FixDispatchStatus) Excluded() bool {
 	return !s.Active && s.Reason != ""
@@ -64,6 +71,14 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 	}
 	if out.Active {
 		return out
+	}
+	// Ahead of the attempt cap: a decision that needed no change goes back
+	// to its person, never to the re-author a spent cap leads to.
+	for _, h := range state.Human {
+		if h.Number == number && sameRepoLoose(h.Repo, repo) && headMatches(h.HeadSHA) && strings.HasPrefix(h.Reason, DecisionNoChangeHumanDecisionReason+":") {
+			out.Reason = FixDispatchExcludedDecisionNoChange
+			return out
+		}
 	}
 	if out.Attempts >= escalation.MaxReEngagements {
 		out.Reason = FixDispatchExcludedAttemptsExhausted
@@ -134,6 +149,8 @@ func FixDispatchExclusionText(s FixDispatchStatus) string {
 		return "not hive-authored — the hive does not push to it"
 	case FixDispatchExcludedPending:
 		return "fix already dispatched"
+	case FixDispatchExcludedDecisionNoChange:
+		return "the fix run for the decision pushed no new head"
 	case "":
 		return ""
 	}

@@ -165,9 +165,9 @@ documents (ADR-0021, #10293). It is the only engine-selection knob:
   an epic planned by one engine is never adopted by another.
 
 Two optional engines are registered alongside the default. Each is pinned to
-a verified upstream release (see [the optional planning-engine
-pins](cli-pins.md#the-optional-planning-engine-pins)), is not installed into
-the images, and turns on only when it is both selected and enabled:
+a verified upstream release and shipped in the images at that version (see
+[the planning-engine pins](cli-pins.md#the-planning-engine-pins)), and turns
+on only when it is both selected and enabled:
 
 | Engine | Select with | Enable with | Contract revision |
 | --- | --- | --- | --- |
@@ -273,6 +273,9 @@ the release `checksums.txt` during the image build. Operators may still override
 `runs.spektacular.binary` to point at another executable. The hub executor uses
 this executable for project initialization, status probes, and the commands in
 its spec/plan agent prompts. Use an absolute path for an executable outside PATH.
+The same images also ship the pinned `openspec` and `specify` binaries for the
+two optional engines, so `runs.openspec.binary` and `runs.speckit.binary`
+resolve on PATH with no config.
 At boot, when
 `runs.spektacular.enabled` is true, Hive probes `<binary> --version`, logs the
 found or missing binary, and exposes

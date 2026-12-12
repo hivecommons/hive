@@ -91,15 +91,26 @@ type governorPRModelsSummary struct {
 }
 
 type governorPRModelSummaryRow struct {
-	Model         string `json:"model"`
-	Setup         string `json:"setup"`
-	ConfigID      string `json:"config_id"`
-	Configuration string `json:"configuration"`
-	Legacy        bool   `json:"legacy,omitempty"`
-	Verdict       string `json:"verdict"`
-	Reason        string `json:"reason"`
-	PRs           int    `json:"prs"`
-	MergedPRs     int    `json:"merged_prs"`
+	Model string `json:"model"`
+	// Heading is the bold one-line name of the row: the canonical model, its
+	// effort label and the CLI, with the field that tells look-alike rows
+	// apart appended when needed (hivecommons/hive#23154, #23109). Setup
+	// stays the pill.
+	Heading        string   `json:"heading"`
+	CLI            string   `json:"cli,omitempty"`
+	ModelSpellings []string `json:"model_spellings,omitempty"`
+	Effort         string   `json:"effort"`
+	EffortLabel    string   `json:"effort_label"`
+	InferredRuns   int      `json:"inferred_runs,omitempty"`
+	UnknownRuns    int      `json:"unknown_runs,omitempty"`
+	Setup          string   `json:"setup"`
+	ConfigID       string   `json:"config_id"`
+	Configuration  string   `json:"configuration"`
+	Legacy         bool     `json:"legacy,omitempty"`
+	Verdict        string   `json:"verdict"`
+	Reason         string   `json:"reason"`
+	PRs            int      `json:"prs"`
+	MergedPRs      int      `json:"merged_prs"`
 	// MergeRate is merged over decided (merged + closed unmerged) PRs;
 	// omitted when none was decided.
 	MergeRate     *float64 `json:"merge_rate,omitempty"`
@@ -112,6 +123,9 @@ type governorPRModelSummaryRow struct {
 	// ScoreInterval is [low, high], the interval the verdict compares with
 	// the baseline; omitted for a row with no merged PR.
 	ScoreInterval []float64 `json:"score_interval,omitempty"`
+	// headingDetail names the role, prefix, tag or ID that tells this row
+	// from another one of the same model, heading and setup.
+	headingDetail string
 }
 
 // prModelSummarySetup is the operator-facing setup name of a run
@@ -216,9 +230,13 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 				pool.empty += counts.empty
 			}
 			r := governorPRModelSummaryRow{
-				Model: b.Model, Setup: prModelSummarySetup(c.Mode, c.Legacy), ConfigID: c.ConfigID,
+				Model: b.Model, Heading: c.Heading, CLI: c.CLI, ModelSpellings: c.ModelSpellings,
+				Setup: prModelSummarySetup(c.Mode, c.Legacy), ConfigID: c.ConfigID,
+				Effort: governorPRModelEffortKey(c.Effort), EffortLabel: modelStatsEffortLabel(c.Effort, c.InferredRuns),
+				InferredRuns: c.InferredRuns, UnknownRuns: c.UnknownRuns,
 				Configuration: c.Configuration, Legacy: c.Legacy,
 				PRs: c.PRs, MergedPRs: c.Merged, Runs: counts.runs,
+				headingDetail: c.headingDetail,
 			}
 			if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
 				v := float64(c.Merged) / float64(decided)
@@ -299,6 +317,39 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 		}
 		return a.row.Setup < b.row.Setup
 	})
+	// Two rows of one model with the same setup must not render the same
+	// heading (hivecommons/hive#23154): show the role, prefix, tag or ID
+	// that differs.
+	keys := map[string]int{}
+	for _, p := range rows {
+		keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading]++
+	}
+	for i := range rows {
+		p := &rows[i]
+		if keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading] < 2 {
+			continue
+		}
+		detail := p.row.headingDetail
+		if detail == "" {
+			detail = p.row.ConfigID
+		}
+		if detail != "" {
+			p.row.Heading += " · " + detail
+		}
+	}
+	// A role or spelling detail can still repeat (two configurations that
+	// differ only in a field the detail does not render); the ID is unique,
+	// so it is the last-resort distinguisher.
+	keys = map[string]int{}
+	for _, p := range rows {
+		keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading]++
+	}
+	for i := range rows {
+		p := &rows[i]
+		if keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading] > 1 && p.row.ConfigID != "" {
+			p.row.Heading += " · " + p.row.ConfigID
+		}
+	}
 	for _, p := range rows {
 		out.Rows = append(out.Rows, p.row)
 	}

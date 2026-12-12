@@ -21,9 +21,9 @@
 # stage, so placing it after builder's FROM hijacked the builder steps and
 # left /hive, /bd, /hivectl unbuilt (v5 docker build broke on 470c2002).
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agent-go
+FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS agent-go
 
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 RUN apk add --no-cache git
 WORKDIR /src
 
@@ -33,9 +33,11 @@ WORKDIR /src
 # populated. Mount contents never become image layers, so nothing here can
 # ship a stale artifact — the mount is an input cache for `go`, which
 # verifies modules against go.sum regardless of where they come from.
-# The Crux agent runtime is the ordinary dependency github.com/hivecommons/crux
-# (#17004), so go.mod and go.sum are all `go mod download` needs.
-COPY src/go.mod src/go.sum ./
+# src/go.work makes this a two-module workspace (root + the nested Crux
+# module at src/crux, #13536): the root go.mod replaces the Crux module with
+# ./crux, so its go.mod/go.sum must be present before `go mod download`.
+COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
+COPY src/crux/go.mod src/crux/go.sum ./crux/
 RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
 
@@ -101,7 +103,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
 # `go install pkg@version` writes to $GOPATH/bin/${GOOS}_${GOARCH}/ when
 # cross-compiling and to $GOPATH/bin/ when the target equals the host, and it
 # refuses GOBIN for cross builds, so the copy below checks both locations.
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go-sec-tools
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS go-sec-tools
 ARG GOVULNCHECK_VERSION=1.1.4
 ARG GOSEC_VERSION=2.29.0
 ARG TARGETOS
@@ -544,6 +546,51 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       echo "WARN: spektacular download failed - skipping (Inbox falls back to inbox.spek.agent)"; \
     fi
 
+# --- Layer 8.1b: OpenSpec CLI (optional planning engine, runs.engine: openspec) ---
+# Pinned Fission-AI/OpenSpec release, SHA-256-verified before extraction,
+# installed to /usr/local/bin/openspec so runs.openspec.binary resolves on PATH
+# with no config. The planning-engine selector (runs.engine: openspec) probes
+# this binary, so an image without it reports the engine unavailable. This is
+# the ONLY openspec install in the image. The release archives the bare
+# `openspec` executable at the top level for both linux arches (glibc, which is
+# what this Debian-based runtime uses; the -musl assets are not used here).
+# src/pkg/openspec (whose PinnedVersion must match) always passes `--version`,
+# which the pinned release answers with the bare version number ("2.3.0"), and
+# reads `status <name> --format json` / `show --deltas --json` (see the runner
+# comment). Download failures are tolerated, as for spektacular; checksum
+# mismatches hard-fail. The extracted binary is also run with `--version` and
+# must print the pin, except under QEMU, where the Bun-compiled binary can
+# crash because the emulated CPU lacks AVX; that smoke is skipped there (the
+# checksum still pins the artifact), so an emulated build does not fail on an
+# emulator limitation.
+# Bump note: see src/docs/cli-pins.md (openspec row); update the version, both
+# digests (from the release's SHA256SUMS) and openspec.PinnedVersion together.
+# pkg/openspec/pin_test.go fails when they disagree or when this file installs
+# openspec more than once.
+ARG OPENSPEC_VERSION=2.3.0
+ARG OPENSPEC_SHA256_AMD64=2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59
+ARG OPENSPEC_SHA256_ARM64=350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    case "$ARCH" in \
+      amd64) OPENSPEC_ARCH=x64; OPENSPEC_SHA256="$OPENSPEC_SHA256_AMD64" ;; \
+      arm64) OPENSPEC_ARCH=arm64; OPENSPEC_SHA256="$OPENSPEC_SHA256_ARM64" ;; \
+      *) echo "unsupported arch for openspec: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    mkdir -p /tmp/openspec-dl && \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/Fission-AI/OpenSpec/releases/download/v${OPENSPEC_VERSION}/openspec-linux-${OPENSPEC_ARCH}.tar.gz" -o /tmp/openspec-dl/openspec.tar.gz; then \
+      echo "${OPENSPEC_SHA256}  /tmp/openspec-dl/openspec.tar.gz" | sha256sum -c - && \
+      tar xz -C /usr/local/bin -f /tmp/openspec-dl/openspec.tar.gz openspec && \
+      chmod +x /usr/local/bin/openspec && \
+      if V="$(/usr/local/bin/openspec --version 2>/dev/null)"; then \
+        test "$V" = "${OPENSPEC_VERSION}" || { echo "openspec reports $V, want ${OPENSPEC_VERSION}" >&2; exit 1; }; \
+      else \
+        echo "WARN: openspec --version did not run here (QEMU cannot present the CPU features Bun needs); the SHA-256 above still pins the artifact"; \
+      fi && \
+      rm -rf /tmp/openspec-dl; \
+    else \
+      echo "WARN: openspec download failed - skipping (runs.engine: openspec will report the binary absent)"; \
+    fi
+
 # --- Layer 8.2: Quorum meeting MCP server (meetings, hivecommons/hive#18294) ---
 # The pinned hivecommons/quorum release asset `quorum.mjs` (a single-file
 # Node bundle), SHA-256-verified, installed to /usr/local/lib/quorum so the
@@ -973,7 +1020,7 @@ RUN printf '\n# hive #4045: scrub backend-exported GitHub credentials from agent
 # while silently leaving CapAmb=0x0. When the bounding set LACKS it (self-hosted/rootless), the entrypoint
 # does NOT attempt the raise (setpriv would error) and falls back to plain
 # `gosu dev`: the binary execs fine (no file cap to block it) and the proxy's
-# SO_MARK path degrades gracefully (crux proxy/github_proxy.go logs once and
+# SO_MARK path degrades gracefully (src/crux/proxy/github_proxy.go logs once and
 # dials unmarked). setpriv comes from util-linux, installed in Layer 1.
 
 # --- Nous framework (strategist experiment engine) ---
@@ -988,13 +1035,44 @@ RUN mkdir -p /var/run/nous/governor /var/run/nous/repo /data/nous/governor /data
 # unpinned pip installs pull whatever PyPI serves at build time, breaking
 # reproducibility and exposing every image build to a malicious release.
 ARG PYYAML_VERSION=6.0.3
-ARG SPECIFY_CLI_VERSION=1.0.5
 RUN pip3 install --no-cache-dir --break-system-packages "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
     pip3 install --no-cache-dir "pyyaml==${PYYAML_VERSION}" 2>/dev/null || \
     echo "WARN: system pyyaml install failed"
-RUN pip3 install --no-cache-dir --break-system-packages "specify-cli==${SPECIFY_CLI_VERSION}" 2>/dev/null || \
-    pip3 install --no-cache-dir "specify-cli==${SPECIFY_CLI_VERSION}" 2>/dev/null || \
-    echo "WARN: spec-kit (specify-cli) install failed — inception will generate facts without it"
+
+# --- Layer 10: Spec Kit CLI (optional planning engine, runs.engine: speckit) ---
+# Pinned github/spec-kit release, whose `specify` CLI is published as the
+# specify-cli wheel on PyPI. The exact wheel for the pinned version is
+# downloaded from PyPI and its SHA-256 checked before install, so PyPI (or a
+# mirror) cannot swap the artifact under a fixed version. The wheel installs
+# the `specify` console script on PATH, which is what runs.speckit.binary
+# resolves, and this is the ONLY specify install in the image (the old
+# specify-cli requirement pinned at 1.0.5 here was replaced; nothing else
+# installed it).
+# The wheel is py3-none-any, so one digest covers amd64 and arm64; its
+# Requires-Dist pins (click, json5, lark, mcp, packaging, pathspec, pydantic,
+# pyyaml, readchar, rich, typer) are resolved by pip from the wheel metadata,
+# the same posture as the pyyaml pin above. src/pkg/speckit (whose
+# PinnedVersion must match) probes `specify version --json` and reads
+# cli_version. Checksum mismatches, or a binary that reports another version,
+# hard-fail the build; a failed download is tolerated, as for spektacular.
+# Bump note: see src/docs/cli-pins.md (specify row); update the version, the
+# wheel directory and digest (from the PyPI release files) and
+# speckit.PinnedVersion together. pkg/speckit/pin_test.go fails when they
+# disagree or when a Dockerfile installs specify more than once.
+ARG SPECIFY_CLI_VERSION=1.4.9
+ARG SPECIFY_CLI_SHA256=7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b
+ARG SPECIFY_CLI_WHEEL_DIR=packages/e8/b6/e2eb6b501d7a6c6de7f8870e7169f1ad1f09c2120a488f26fc374ece3685
+RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" && \
+    mkdir -p /tmp/specify-dl && \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://files.pythonhosted.org/${SPECIFY_CLI_WHEEL_DIR}/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" -o "$WHEEL"; then \
+      echo "${SPECIFY_CLI_SHA256}  $WHEEL" | sha256sum -c - && \
+      (pip3 install --no-cache-dir --break-system-packages "$WHEEL" 2>/dev/null || \
+       pip3 install --no-cache-dir "$WHEEL") && \
+      specify version --json | grep -q "\"cli_version\": \"${SPECIFY_CLI_VERSION}\"" && \
+      rm -rf /tmp/specify-dl; \
+    else \
+      echo "WARN: spec-kit (specify-cli) download failed - skipping (runs.engine: speckit will report the binary absent)"; \
+    fi
 # pluk (TypeScript): structured event streaming for AI agent tmux sessions
 ARG PLUK_VERSION=0.8.0
 RUN (npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" || \
@@ -1121,6 +1199,14 @@ RUN for b in agy claude muse; do \
 RUN ps -o pid --no-headers --ppid "$$" >/dev/null \
  && pgrep --version \
  && pkill --version
+
+# The small hive-relays image (src/Dockerfile.relays) the sandbox Job's
+# hive-relays init container pulls instead of this multi-GB image (#22883).
+# docker.yml publishes it in the same run and passes its digest here, only
+# when it is anonymously pullable; any other build leaves it empty and the
+# init container keeps using this image (src/crux/kubejob/relays.go).
+ARG HIVE_RELAY_IMAGE=""
+ENV HIVE_RELAY_IMAGE=${HIVE_RELAY_IMAGE}
 
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["--config", "/etc/hive/hive.yaml"]

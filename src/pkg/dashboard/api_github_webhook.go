@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -99,6 +100,19 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// hivecommons/hive#22836: a validly signed delivery from an installation
+	// on an account off github.allowed_installation_accounts reaches no
+	// handler; its own installation event also rejects it (and removes it
+	// when github.remove_off_list_installations opts in).
+	if verdict := github.CheckWebhookInstallation(event, body); !verdict.Allowed {
+		s.rejectWebhookInstallation(r.Context(), event, verdict)
+		resp := map[string]any{"status": "ignored", "reason": verdict.Reason, "event": event}
+		if verdict.RejectInstall {
+			resp["installation_rejected"] = verdict.InstallationID
+		}
+		jsonResponse(w, resp)
+		return
+	}
 	if event == githubWebhookEventProjectsV2Item {
 		// Organization-scoped: no repository to resolve, so it never reaches
 		// the PR-cache handler. The work source applies it as a patch.
@@ -179,6 +193,25 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		s.deps.WebhookDelivery(event, r.Header.Get("X-GitHub-Delivery"), body, res)
 	}
 	jsonResponse(w, resp)
+}
+
+// rejectWebhookInstallation logs a delivery the installation allowlist
+// dropped and, when the delivery announces the off-list installation itself,
+// rejects it before answering GitHub. With
+// github.remove_off_list_installations on, that removes it with the App JWT,
+// so the installation is gone within that one delivery.
+func (s *Server) rejectWebhookInstallation(ctx context.Context, event string, v github.WebhookInstallationVerdict) {
+	s.webhookLogger().Warn("github webhook dropped by installation allowlist",
+		"event", event, "installation_id", v.InstallationID, "account", v.AccountLogin,
+		"account_id", v.AccountID, "reason", v.Reason)
+	if !v.RejectInstall {
+		return
+	}
+	var auth *github.AppAuth
+	if s.deps != nil {
+		auth = s.deps.GHAppAuth
+	}
+	auth.RejectInstallation(context.WithoutCancel(ctx), v.InstallationID, v.AccountID, v.AccountLogin, "webhook")
 }
 
 // githubWebhookEventProjectsV2Item is the organization-scoped Projects v2

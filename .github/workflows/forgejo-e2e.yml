@@ -27,17 +27,21 @@ on:
   push:
     branches:
       - v5
+      - v7
     paths:
-      - 'src/go.mod'
+      - 'src/crux/pushbroker/**'
       - 'src/pkg/forge/**'
+      - 'src/crux/proxy/forge_hosts*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - '.github/workflows/forgejo-e2e.yml'
   pull_request:
     branches:
       - v5
+      - v7
     paths:
-      - 'src/go.mod'
+      - 'src/crux/pushbroker/**'
       - 'src/pkg/forge/**'
+      - 'src/crux/proxy/forge_hosts*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - '.github/workflows/forgejo-e2e.yml'
   workflow_dispatch:

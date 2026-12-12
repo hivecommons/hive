@@ -1243,6 +1243,192 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
   } finally { teardown(relay); }
 });
 
+// --- #23090: agy's selected model and effort, read from its footer ---------
+//
+// AGY_GEMINI_IDLE_PANE and AGY_GEMINI_WORKING_PANE above are real
+// `tmux capture-pane -p` captures of agy's chrome; their footer line
+// `Gemini 3.7 Flash · high` is the only place agy shows the selection.
+
+function agyAuth(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth;
+}
+
+function agyFooterPane(footer) {
+  return [
+    '● Bash(gh pr view 9)',
+    '',
+    '────────────────────────────────────────────',
+    '>',
+    '',
+    '',
+    '────────────────────────────────────────────',
+    footer,
+  ].join('\n');
+}
+
+test('#23090 agy footer parses into the catalog model stem and a separate effort', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_IDLE_PANE), { model: 'gemini-3.7-flash', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_WORKING_PANE), { model: 'gemini-3.7-flash', effort: 'high' },
+      'the in-flight footer, prefixed with "esc to cancel", names the same selection');
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.1 Pro · low')), { model: 'gemini-3.1-pro', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.6 Flash')), { model: 'gemini-3.6-flash', effort: '' },
+      'a footer without an effort names the model only');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy footer: stale, absent or unknown chrome yields no selection', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.parseAgyFooter(''), null, 'no pane (headless, or a failed capture)');
+    assert.strictEqual(relay.parseAgyFooter(AGY_WEDGED_PANE), null, 'an older build whose footer names no model');
+    // The footer scrolled up into task output is not the current selection.
+    const stale = [
+      '────────────────────────────────────────────',
+      '                                        Gemini 3.7 Flash · high',
+      '● Read(README.md)',
+      '────────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────────',
+    ].join('\n');
+    assert.strictEqual(relay.parseAgyFooter(stale), null);
+    assert.strictEqual(relay.parseAgyFooter('  I am now on Gemini 3.7 Flash · high'), null,
+      'a sentence quoting the footer, without the box rule above it, is not the footer');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.7 Flash · turbo')), null,
+      'an effort outside agy\'s vocabulary means an unknown format, not a model');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Claude Sonnet 4.6 (Thinking)')), null,
+      'a non-Gemini display name has no known catalog id, so it stays unknown');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy reports the footer model and observed effort at auth and on progress', () => {
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.7-flash');
+    assert.strictEqual(auth.reasoning_effort, 'high');
+    assert.strictEqual(auth.reasoning_effort_source, 'observed');
+    assert.deepStrictEqual(
+      (({ model, reasoning_effort, reasoning_effort_source }) => ({ model, reasoning_effort, reasoning_effort_source }))(relay.progressModelFields()),
+      { model: 'gemini-3.7-flash', reasoning_effort: 'high', reasoning_effort_source: 'observed' });
+  } finally { teardown(relay); }
+});
+
+test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash-high');
+    assert.strictEqual(relay.detectRunningModel(), '', 'detection does not run when AGENT_MODEL is set');
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.6-flash-high');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'AGENT_MODEL is a known model');
+    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash-high --effort medium/,
+      'the launch line is unchanged');
+  } finally { teardown(relay); }
+});
+
+test('#23090 an agy mid-session switch is reported, and a vanished footer is unknown again', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '/ commands for help\n' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    footer = 'esc to cancel                           Gemini 3.1 Pro · low';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'the switch reaches the next refresh');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'low');
+    assert.strictEqual(relay.reportedEffortSource(), 'observed');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'a footer model needs no model_state');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'one missed capture holds the last footer');
+    now += 120000;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss on the next progress tick: the last model seen is not kept');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model, undefined);
+    assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
+    assert.strictEqual(fields.reasoning_effort, 'default');
+    assert.strictEqual(fields.reasoning_effort_source, 'unknown');
+    assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 back-to-back agy refreshes inside one transient miss keep the model', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.AGY_FOOTER_MISS_HOLD_MS, 60000, 'half of the 120s progress interval');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    // A progress tick, then task start and standby_declare a few seconds
+    // later, all while a picker covers the footer.
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a second miss 3s after the first is the same transient');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'still inside the hold');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    // The picker closes; a new streak starts its own clock.
+    footer = '                                        Gemini 3.7 Flash · high';
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 59999;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'the streak is just short of the hold');
+    now += 1;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a footer still gone after the hold is unknown');
+    assert.strictEqual(relay.progressModelFields().model_state, 'unknown');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 a single missed agy footer capture keeps the model and effort', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a failed capture is not a vanished footer');
+    const held = relay.progressModelFields();
+    assert.strictEqual(held.model, 'gemini-3.7-flash');
+    assert.strictEqual(held.model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(held.reasoning_effort, 'high', 'the observed effort is held with the model');
+    assert.strictEqual(held.reasoning_effort_source, 'observed');
+
+    footer = '                                        Gemini 3.7 Flash · high';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a footer in between restarts the count');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy with no footer on screen reports model and effort as unknown', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const auth = agyAuth(relay);
+    assert.ok(!auth.model, 'no model is inferred from the backend name or catalog');
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(auth.reasoning_effort_source, 'unknown');
+  } finally { teardown(relay); }
+});
+
 test('agy still reads as WORKING while activity is in the tail', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
@@ -3398,6 +3584,7 @@ test('#22390 omp observed effort: a mid-session change reaches task_progress on 
     assert.strictEqual(relay.refreshObservedEffort(), 'low');
     // The session switches its thinking level mid-run.
     fs.appendFileSync(fx.sessionFile, JSON.stringify(OMP_THINKING_CHANGE('xhigh')) + '\n');
+    touchOmpSession(fx.sessionFile);
     assert.strictEqual(relay.refreshObservedEffort(), 'xhigh');
     const fields = relay.progressModelFields();
     assert.strictEqual(fields.reasoning_effort, 'xhigh');
@@ -7468,9 +7655,21 @@ test('#4117: synthetic placeholder turns are skipped in favor of the last real m
 // model_change record, and the advisor's __advisor.jsonl sidecar.
 // ---------------------------------------------------------------------------
 
+// #22887: the relayStartedAt bound needs a session file to stat newer than
+// the relay. A just-written file's mtime can round down below the relay's
+// millisecond-precision start on the runner's filesystem, so every session
+// file a test writes — at fixture build or mid-test — is stamped a minute
+// into the future, the same trick the codex rollout fixtures use for their
+// bound (#21736).
+const OMP_SESSION_FUTURE_MS = 60000;
+const touchOmpSession = (file) => {
+  const later = new Date(Date.now() + OMP_SESSION_FUTURE_MS);
+  fs.utimesSync(file, later, later);
+};
+
 // Builds an omp agent dir: config.yml plus, optionally, one session transcript
 // and its advisor sidecar. Returns the dir and the paths a test may append to.
-function makeOmpFixture({ config, session, advisor } = {}) {
+function makeOmpFixture({ config, session, advisor, mtime = new Date(Date.now() + OMP_SESSION_FUTURE_MS) } = {}) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'omp-detect-'));
@@ -7483,15 +7682,22 @@ function makeOmpFixture({ config, session, advisor } = {}) {
     fs.mkdirSync(sessDir, { recursive: true });
     out.sessionFile = path.join(sessDir, '2026-09-19T14-00-00_abc123.jsonl');
     fs.writeFileSync(out.sessionFile, session.map(t => JSON.stringify(t)).join('\n') + '\n');
+    fs.utimesSync(out.sessionFile, mtime, mtime);
     if (advisor) {
       const sidecarDir = path.join(sessDir, '2026-09-19T14-00-00_abc123');
       fs.mkdirSync(sidecarDir, { recursive: true });
       out.advisorFile = path.join(sidecarDir, '__advisor.jsonl');
       fs.writeFileSync(out.advisorFile, advisor.map(t => JSON.stringify(t)).join('\n') + '\n');
+      fs.utimesSync(out.advisorFile, mtime, mtime);
     }
   }
   return out;
 }
+
+// #22887: an mtime an hour in the past, so any relay loaded after the fixture
+// was built sees the session as a previous process's leftover — the shape the
+// unbounded mtime lookup misread at restart.
+const ompPreviousProcessMtime = () => new Date(Date.now() - 60 * 60 * 1000);
 
 const OMP_CONFIG_WITH_ADVISOR = [
   'modelRoles:',
@@ -7572,6 +7778,62 @@ test('#7760: a bare omp with no advisor and no session reports config default an
     assert.strictEqual(auth.advisor_model, undefined, 'no advisor configured: the field is omitted, not empty');
     assert.strictEqual(auth.advisor_reasoning_effort, undefined);
     assert.deepStrictEqual(relay.advisorFields(), {});
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22887: after a relay restart, the newest omp session file
+// by mtime alone is the PREVIOUS process's transcript until the relaunched
+// process writes its first record. The relay read that stale transcript
+// before either hive authenticated, so auth_response carried the old model
+// and the hub put it in public attribution lines, while the new process ran
+// the model config.yml now names. Like codex (#21736, newestCodexRollout),
+// only a session modified since this relay started is consulted.
+// ---------------------------------------------------------------------------
+
+test('#22887: a transcript older than the relay start does not outrank config.yml', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(), // the previous process's leftover
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'config', // the stale transcript is not consulted at all
+    }, 'config.yml answers until the new process writes its own session');
+    assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-6.1-terra');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'openai-codex/gpt-6.1-terra',
+      'auth_response must not carry the previous process\'s model to the hub');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'inferred_default',
+      'the previous process\'s thinking level is not observed either');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: once the relaunched omp writes its own session, the transcript wins again', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    // Written after the relay (and so the new omp process) started, like the
+    // process's first own record landing at 00:20:55Z in the incident. The
+    // touch stamps it past the bound the way a real write's mtime would.
+    const newFile = path.join(fx.agentDir, 'sessions', '--home-dev-work--', '2026-12-11T00-11-12_569Z_def456.jsonl');
+    fs.writeFileSync(newFile, JSON.stringify({ type: 'model_change', model: 'openai-codex/gpt-6.1-terra', timestamp: '2026-12-11T00:20:55Z' }) + '\n');
+    touchOmpSession(newFile);
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'transcript',
+    }, 'the current process\'s record wins over both the stale transcript and config.yml');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -7898,6 +8160,7 @@ test('#7760: a mid-task /model switch in omp reaches task_progress, with the adv
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-5.6-terra');
     fs.appendFileSync(fx.sessionFile, JSON.stringify({ type: 'model_change', model: 'anthropic/claude-sonnet-5:high' }) + '\n');
+    touchOmpSession(fx.sessionFile);
     relay.setCurrentTask({ task_id: 'mt-omp', task_gen: 3, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
     relay.__stallTick();
     const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
@@ -8042,6 +8305,23 @@ test('#22349: an omp whose records carry no usage reports no usage', () => {
   try {
     relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
     assert.deepStrictEqual(relay.usageFields(), {}, 'records without usage blocks are skipped, not zeroed');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: usage is never summed from a previous process\'s session', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-5.6-terra:medium\n',
+    // Records stamped inside the task window, but in a file the relay's own
+    // process never wrote: without the restart bound the mtime winner would
+    // be this leftover and its turns would be counted.
+    session: [OMP_USAGE_TURN('openai-codex', 'gpt-5.6-terra', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:00Z')],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {},
+      'a session the relay\'s process did not write contributes no usage');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -8228,6 +8508,7 @@ test('#7922: the detected-model log names config.yml as its source when no sessi
     assert.ok(logged.some((l) => l === 'Detected running model from omp config.yml (no session transcript yet): openai-codex/gpt-5.6-terra'), JSON.stringify(logged));
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.strictEqual(relay.refreshDetectedModel(), 'anthropic/claude-opus-5');
     assert.ok(logged.some((l) => l === 'Detected running model from omp session transcript: anthropic/claude-opus-5'), JSON.stringify(logged));
   } finally { console.log = origLog; teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
@@ -8325,6 +8606,7 @@ test('omp fallback: a sighting for some other default is ignored, and a session 
     relay.getCLIState();
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.deepStrictEqual(relay.detectOmpSelection().source, 'transcript', 'what omp resolved, once recorded, outranks the startup warning');
     assert.strictEqual(relay.detectOmpSelection().model, 'anthropic/claude-opus-5');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
@@ -17715,6 +17997,75 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#23063 preempting a local PR review cycle names the review, not repo#0, on park and resume', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: `${relay.LOCAL_TASK_ID_PREFIX}1`, kind: 'review', repo: 'projectbluefin/actions', number: 0, title: 'Review open PRs for comments', synthetic: true });
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-r', { mode: 'preempt' })), hub);
+    const interrupt = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(/Park the PR review cycle you were running/.test(interrupt), interrupt);
+    assert.ok(!/#0/.test(interrupt) && !/claim stays alive/.test(interrupt), interrupt);
+    const sendsMid = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_FAILED_MARKER} fix-r ci blocked`]);
+    const resume = relay.__tmuxSends().slice(sendsMid).join('\n');
+    assert.ok(/Resume the PR review cycle you were running now, with the same repositories/.test(resume), resume);
+    assert.ok(!/#0/.test(resume), resume);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22997 a preempting fix does not replace a primary prompt still queued for CLI readiness', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    // The primary prompt is queued: the CLI is restarting for memory cleanup.
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT: implement foo/bar#1');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-p', { mode: 'preempt' })), hub);
+    assert.strictEqual(relay.fixPRState().preempting, 'fix-p');
+    assert.ok(/INTERRUPT/.test(relay.getPendingTask()), 'the interrupt takes the queue slot');
+    assert.deepStrictEqual(relay.getDisplacedPrimaryPrompt(), { text: 'PRIMARY ASSIGNMENT: implement foo/bar#1', taskId: 't-primary' });
+    // The CLI comes up and the interrupt is delivered.
+    relay.setCliReady(true);
+    relay.flushPendingTask();
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-p`]);
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-p'), JSON.stringify(sent));
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('PRIMARY ASSIGNMENT: implement foo/bar#1'), `the original primary prompt must reach the agent after the interrupt: ${typed}`);
+    assert.ok(!/Resume foo\/bar#1 now/.test(typed), `a bare resume line must not replace the primary prompt: ${typed}`);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null);
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22997 a displaced primary prompt dies with its task when the primary is revoked', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' }), hub);
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hub);
+    assert.ok(relay.getDisplacedPrimaryPrompt());
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hub);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null, 'a revoked primary prompt must never be typed');
+    assert.strictEqual(relay.fixPRState().preempting, null);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_VERDICT', () => {
   const relay = loadRelay({ backend: 'copilot' });
   const log = console.log; console.log = () => {};
@@ -19762,6 +20113,24 @@ test('#7924 the label is for GitHub issue tasks only', () => {
     relay.markIssueBlocked(null, 'r');
     assert.strictEqual(relay.__commands.slice(before).filter(c => /gh /.test(c)).length, 0);
   } finally { teardown(relay); }
+});
+
+test('fix-pr tasks do not claim the needs-human label', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'fix-pr', repo: 'foo/bar', number: 0 }, PERSON_BLOCKED_REASON);
+    relay.markIssueBlocked(null, PERSON_BLOCKED_REASON);
+    const after = relay.__commands.slice(before);
+    assert.strictEqual(after.filter(c => /gh /.test(c)).length, 0,
+      `non-issue tasks must not label: ${JSON.stringify(after)}`);
+    assert.ok(!logged.some(l => /applying 'needs-human' instead of/.test(l)),
+      `no line may claim the label was applied, got: ${JSON.stringify(logged)}`);
+    assert.strictEqual(logged.filter(l => /not applying 'needs-human' label; task kind is not eligible/.test(l)).length, 2,
+      `expected one not-applying line per non-issue task, got: ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
 });
 
 test('hub announcement and operator message attribute only valid sender logins', () => {

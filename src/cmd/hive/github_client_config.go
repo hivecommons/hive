@@ -141,6 +141,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 	client.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+	client.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 	// Pre-dispatch open-PR guard (hivecommons/hive#14799,
 	// scanner.skip_issues_with_open_pr, default on).
 	client.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
@@ -176,6 +177,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// restart would forget every recorded (path, shape) pair.
 	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
+	// The same floors arm the shared transport's hard reserve below
+	// github.api_critical and its cold-start pacing (#22866).
+	github.SetAPIBudgetFloors(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts
 	// within hours can be given more room without a rebuild.
@@ -373,6 +377,11 @@ func (b *boot) applyGitHubClientAppPolicyHooks(client *github.Client) {
 	// GitHub-signed and authored by the App bot. Read through a func so a
 	// config reload takes effect on the next request.
 	client.SetSignedCommits(b.cfg.GitHubAppSignedCommitsEnabled)
+	// project.draft_first / repo_policies[].draft_first
+	// (hivecommons/hive#22937): open the hive's PRs as drafts on opted-in
+	// repos. Read through a func so a config reload takes effect on the
+	// next request.
+	client.SetDraftFirst(b.cfg.RepoDraftFirst)
 }
 
 // prRepoPolicyGate refuses a PR request when the repo's effective ACMM level

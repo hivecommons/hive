@@ -47,9 +47,10 @@ const (
 	// counters that used to be synthesised into a bare "Fleet report: …
 	// hive-code defect" issue are now observed at the hook site that owns
 	// them, so the report carries kick/pane context like every other class.
-	ClassAgentStall     = crux.ClassAgentStall
-	ClassAgentCrashLoop = crux.ClassAgentCrashLoop
-	ClassCIPollNudge    = crux.ClassCIPollNudge
+	ClassAgentStall           = crux.ClassAgentStall
+	ClassAgentCrashLoop       = crux.ClassAgentCrashLoop
+	ClassCIPollNudge          = crux.ClassCIPollNudge
+	ClassCavemanPluginMissing = crux.ClassCavemanPluginMissing
 	// ClassSandboxJobNeverStarted: a Job-runtime kick pod was placed but its
 	// sandbox never started (hivecommons/hive#22253); the manager reports it
 	// once per (agent, node, pod-start detail) instead of the kick failing as
@@ -165,10 +166,11 @@ const (
 
 // ClassSelfReportWriteFailed: the self-report publisher's own upstream write
 // (issue create/join/comment, or the hub relay) failed with a non-transient
-// error — a hub that rejects the credential, answers 4xx, or returns a body
-// the relay cannot decode. Transient transport failures (connection refused,
-// timeouts, DNS) never reach the feed: the publisher retries them with
-// backoff and the slogfeed filter keeps them local (#21807). Without this
+// error: a hub that rejects the credential, answers 4xx or 500, or returns a
+// body the relay cannot decode. Transient failures (connection refused,
+// timeouts, DNS, and the hub answering 502, 503 or 504 while it or the hive
+// restarts) never reach the feed: the publisher retries them with backoff and
+// the slogfeed filter keeps them local (#21807, #22968). Without this
 // class the constant message "fleet report: upstream write failed" is keyed
 // alone, so six fingerprint-distinct reports failing in one cycle read as one
 // repeated unclassified defect.
@@ -222,8 +224,8 @@ const (
 	// ciPollNudgeWindow is the window a CI-poll nudge report claims: the
 	// harness caps the nudge at one per kick, so recurrence is per day.
 	ciPollNudgeWindow = 24 * time.Hour
-	// runtimeEventTTL bounds how long a condition that is never cleared keeps
-	// producing evidence; anything older is dropped on the next snapshot.
+	// runtimeEventTTL bounds how long an ordinary condition that is never
+	// cleared keeps producing evidence; UntilCleared classes are exempt.
 	runtimeEventTTL = 24 * time.Hour
 	// maxDiagnosticsBytes caps the scrubbed diagnostics excerpt attached to a
 	// report so an issue body stays readable.
@@ -244,6 +246,9 @@ type ClassSpec struct {
 	// MinDuration is how long the condition must persist before it is
 	// reportable; zero = no persistence requirement.
 	MinDuration time.Duration
+	// UntilCleared keeps a stateful condition beyond the observation TTL;
+	// its reporting site must explicitly clear it when recovery is confirmed.
+	UntilCleared bool
 	// Window, when set, requires MinCount observations inside this window
 	// rather than cumulatively.
 	Window time.Duration
@@ -286,6 +291,7 @@ var Classes = map[string]ClassSpec{
 	ClassAgentStall:                  {Component: "agent-runtime", Severity: "medium", MinCount: AgentStallNudgeStreak, Keywords: []string{"agent stall", "stalled after kick", "continue nudge"}},
 	ClassAgentCrashLoop:              {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crash loop", "crash-loop", "crash looping"}},
 	ClassCIPollNudge:                 {Component: "agent-runtime", Severity: "low", MinCount: 1, Window: ciPollNudgeWindow, Keywords: []string{"ci-poll nudge", "polling ci", "stop-polling nudge"}},
+	ClassCavemanPluginMissing:        {Component: "agent-runtime", Severity: "low", MinCount: 1, UntilCleared: true, Keywords: []string{"caveman plugin hook missing"}},
 	ClassIssueRequestStuck:           {Component: "github-relay", Severity: "medium", MinCount: 1, Keywords: []string{"issue-request stuck", "issue request stuck", "issue-request watcher", "relay request stuck"}},
 	ClassCruxRuntimeUnavailable:      {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crux runtime unavailable", "crux server unreachable"}},
 	ClassEffectLedgerOpStuck:         {Component: "mutation-ledger", Severity: "medium", MinCount: 1, Keywords: []string{"effect ledger stuck", "ledger op stuck", "needs reconciliation", "mutation journal unknown"}},
@@ -597,7 +603,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 	if !ok {
 		return false
 	}
-	if now.Sub(c.LastSeen) > runtimeEventTTL {
+	if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 		return false
 	}
 	if spec.MinDuration > 0 && now.Sub(c.FirstSeen) < spec.MinDuration {
@@ -620,7 +626,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 }
 
 // Evidence returns one Evidence per condition that currently meets its class
-// threshold. Stale conditions (no observation inside the TTL) are dropped.
+// threshold. Stale conditions are dropped unless explicitly held until clear.
 func (t *RuntimeTracker) Evidence() []Evidence {
 	if t == nil {
 		return nil
@@ -630,11 +636,11 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 	defer t.mu.Unlock()
 	var out []Evidence
 	for ck, c := range t.conds {
-		if now.Sub(c.LastSeen) > runtimeEventTTL {
+		spec := Classes[c.Class]
+		if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 			delete(t.conds, ck)
 			continue
 		}
-		spec := Classes[c.Class]
 		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
 			t.clearLocked(ck, c, now)
 			continue

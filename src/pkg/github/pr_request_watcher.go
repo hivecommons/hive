@@ -505,6 +505,17 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		c.failPRRequest(path, req, err, nowFn)
 		return
 	}
+	owner, name := c.prRequestRepo(req.Repo)
+	target, filer, err := PRFiledForHelpTarget(ctx, c.client, owner+"/"+name, req.Title+"\n"+req.Body, func() string { return req.Agent }, c.filedForHelpReleased(nowFn()), req.IssueN...)
+	if err != nil {
+		c.failPRRequest(path, req, err, nowFn)
+		return
+	}
+	if filer != "" {
+		_, after := c.filedForHelpRelease()
+		c.rejectPRRequest(path, req, "claim", target+": "+FiledForHelpRefusal(filer, req.Agent, false, after, time.Time{}, time.Time{}), nowFn)
+		return
+	}
 	// #10527: an authorized PR request naming an issue is the agent's start
 	// signal on it, whether or not the claim gates below let the PR open.
 	for _, n := range req.IssueN {
@@ -629,7 +640,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		}
 	}
 
-	res, err := c.CreatePR(ctx, req.Repo, req.Head, req.Base, title, body)
+	// Draft-first (hivecommons/hive#22937): on an opted-in repo the PR is
+	// born a draft with the marker the ready sweep keys on. Off, this is
+	// CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(req.Repo, body)
+	res, err := create(ctx, req.Repo, req.Head, req.Base, title, body)
 	resp := PRResponse{
 		At:            nowFn().UTC().Format(time.RFC3339),
 		SignedCommit:  signed.OID,

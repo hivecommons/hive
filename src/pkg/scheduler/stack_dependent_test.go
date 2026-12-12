@@ -107,7 +107,7 @@ func TestPlanDependentLayer_Guards(t *testing.T) {
 	issue := stackDependentIssues()[0]
 	pr := stackPrereqPR
 
-	if plan, reason := planDependentLayer(issue, pol, []github.PullRequest{pr()}, true); reason != "" || plan.Prereq != 500 || plan.BaseRef != "hive/fix-41" || plan.Layer != 2 {
+	if plan, reason := planDependentLayer(issue, pol, []github.PullRequest{pr()}, true, nil); reason != "" || plan.Prereq != 500 || plan.BaseRef != "hive/fix-41" || plan.Layer != 2 {
 		t.Fatalf("plan = %+v, %q; want layer 2 on #500", plan, reason)
 	}
 
@@ -172,22 +172,22 @@ func TestPlanDependentLayer_Guards(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if plan, reason := planDependentLayer(tc.issue, tc.pol, tc.prs, tc.native); reason != tc.want {
+			if plan, reason := planDependentLayer(tc.issue, tc.pol, tc.prs, tc.native, nil); reason != tc.want {
 				t.Fatalf("reason = %q (plan %+v), want %q", reason, plan, tc.want)
 			}
 		})
 	}
 
 	// The same PR listed twice (Items and Attributed) is one prerequisite.
-	if _, reason := planDependentLayer(issue, pol, []github.PullRequest{pr(), pr()}, true); reason != "" {
+	if _, reason := planDependentLayer(issue, pol, []github.PullRequest{pr(), pr()}, true, nil); reason != "" {
 		t.Fatalf("a PR listed twice must not read as ambiguous: %q", reason)
 	}
 	// max_layers 2 still allows the first stack (prerequisite plus one layer).
-	if plan, reason := planDependentLayer(issue, twoLayerPol, []github.PullRequest{pr()}, true); reason != "" || plan.Layer != 2 {
+	if plan, reason := planDependentLayer(issue, twoLayerPol, []github.PullRequest{pr()}, true, nil); reason != "" || plan.Layer != 2 {
 		t.Fatalf("max_layers 2 with a standalone prerequisite: plan %+v, %q", plan, reason)
 	}
 	// The top layer of a 2-layer stack takes layer 3 under the default.
-	if plan, reason := planDependentLayer(issue, pol, []github.PullRequest{twoLayerStack}, true); reason != "" || plan.Layer != 3 {
+	if plan, reason := planDependentLayer(issue, pol, []github.PullRequest{twoLayerStack}, true, nil); reason != "" || plan.Layer != 3 {
 		t.Fatalf("top of a 2-layer stack: plan %+v, %q; want layer 3", plan, reason)
 	}
 }

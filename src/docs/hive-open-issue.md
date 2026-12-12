@@ -134,6 +134,12 @@ To retract an issue you filed by mistake, use `hive-open-issue close --repo
 <owner/repo> <number>` — it goes through the watcher with the App token, so it
 works even when the agent's own scoped token cannot edit or comment.
 
+Use `hive-open-issue close --repo <owner/repo> <number> --state-reason
+not_planned` when declining work rather than completing it. The `close`-only
+flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
+Omitting it leaves GitHub's default (`completed`). The flag is ignored when
+closing a pull request and does not bypass any close gate for issues.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open
@@ -649,10 +655,18 @@ that reused issue, the same outcome as an explicit `hive-open-issue claim` on it
 An issue filed **without** `--claim` carries a hidden
 `<!-- hive:filed-for-help <agent> -->` marker: the hive asked for outside
 help, so a later `claim` of it by the same agent — or the hub dispatching it
-back to that agent — is refused. A marker already in the request body is
+back to that agent — is refused. The GitHub PR relay also checks the marker
+before recording a start or opening a PR. If a PR from the filer already
+exists, Hive parks it at `stage/085-needs-decision` and names the marker on
+the linked issue. A marker already in the request body is
 replaced by the filer's own, so the body cannot name someone else. Other
 agents and contributors may still claim it; a maintainer who wants the filer to take it
-after all removes the marker from the issue body. Children filed with
+after all removes the marker from the issue body. A hive can also hand such issues
+back on its own with `project.filed_for_help_release_after`
+([#23105](https://github.com/hivecommons/hive/issues/23105)): a duration
+such as `24h` admits the filer's claim, its PR and that PR's merge once the issue is that old, and `off`
+writes no marker at all, for a hive with no outside contributors (see
+[agent configuration](agent-configuration.md#releasing-a-filed-for-help-issue-to-its-filer-projectfiled_for_help_release_after)). Children filed with
 `--parent` are not marked: they are the hive's own decomposition output, and
 the next kick dispatches them normally.
 

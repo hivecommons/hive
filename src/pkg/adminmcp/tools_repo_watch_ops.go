@@ -128,10 +128,14 @@ type upstreamWatchOp struct{}
 type watchRepoPatch struct {
 	Upstream        *string   `json:"upstream"`
 	Sources         *[]string `json:"sources"`
+	Branch          *string   `json:"branch"`
 	PRLabels        *[]string `json:"pr_labels"`
 	MaxIssuesPerRun *int      `json:"max_issues_per_run"`
 	Label           *string   `json:"label"`
 	StartFrom       *string   `json:"start_from"`
+	ExcludePaths    *[]string `json:"exclude_paths"`
+	Candidates      *bool     `json:"candidates"`
+	CandidatesSince *string   `json:"candidates_since"`
 }
 type watchPatch struct {
 	Enabled  *bool                      `json:"enabled"`
@@ -150,12 +154,12 @@ type watchView struct {
 
 func (upstreamWatchOp) Name() string { return "upstream_watch" }
 func (upstreamWatchOp) Description() string {
-	return "Change upstream watch through PUT /api/config/upstream-watch. Set enabled, interval, or repos keyed by project repository; null removes an entry. Owner only."
+	return "Change upstream watch through PUT /api/config/upstream-watch. Set enabled, interval, or repos keyed by project repository (upstream, sources, branch, pr_labels, max_issues_per_run, label, start_from, candidates, candidates_since); null removes an entry. Owner only."
 }
 func (upstreamWatchOp) InputSchema() map[string]any {
 	str := stringSchema()
 	arr := map[string]any{"type": "array", "items": str}
-	repo := map[string]any{"type": "object", "properties": map[string]any{"upstream": str, "sources": arr, "pr_labels": arr, "max_issues_per_run": map[string]any{"type": "integer"}, "label": str, "start_from": str}, "additionalProperties": false}
+	repo := map[string]any{"type": "object", "properties": map[string]any{"upstream": str, "sources": arr, "branch": str, "pr_labels": arr, "max_issues_per_run": map[string]any{"type": "integer"}, "label": str, "start_from": str, "exclude_paths": arr, "candidates": map[string]any{"type": "boolean"}, "candidates_since": str}, "additionalProperties": false}
 	return map[string]any{"type": "object", "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "interval": str, "repos": map[string]any{"type": "object", "additionalProperties": map[string]any{"anyOf": []any{repo, map[string]any{"type": "null"}}}}}, "additionalProperties": false}
 }
 func parseWatch(args map[string]any) (watchPatch, error) {
@@ -177,7 +181,7 @@ func parseWatch(args map[string]any) (watchPatch, error) {
 				if !ok {
 					return patch, fmt.Errorf("repository %s must be an object or null", key)
 				}
-				if err := rejectUnknownKeys(entry, "upstream_watch.repos["+key+"]", "upstream", "sources", "pr_labels", "max_issues_per_run", "label", "start_from"); err != nil {
+				if err := rejectUnknownKeys(entry, "upstream_watch.repos["+key+"]", "upstream", "sources", "branch", "pr_labels", "max_issues_per_run", "label", "start_from", "exclude_paths", "candidates", "candidates_since"); err != nil {
 					return patch, err
 				}
 				if len(entry) == 0 {
@@ -284,6 +288,9 @@ func (op upstreamWatchOp) PreviewWithProvider(ctx context.Context, args map[stri
 		if v.Sources != nil {
 			entry.Sources = cleanWatchList(*v.Sources)
 		}
+		if v.Branch != nil {
+			entry.Branch = strings.TrimSpace(*v.Branch)
+		}
 		if v.PRLabels != nil {
 			entry.PRLabels = cleanWatchList(*v.PRLabels)
 		}
@@ -295,6 +302,15 @@ func (op upstreamWatchOp) PreviewWithProvider(ctx context.Context, args map[stri
 		}
 		if v.StartFrom != nil {
 			entry.StartFrom = strings.TrimSpace(*v.StartFrom)
+		}
+		if v.ExcludePaths != nil {
+			entry.ExcludePaths = cleanWatchList(*v.ExcludePaths)
+		}
+		if v.Candidates != nil {
+			entry.Candidates = *v.Candidates
+		}
+		if v.CandidatesSince != nil {
+			entry.CandidatesSince = strings.TrimSpace(*v.CandidatesSince)
 		}
 		state.Repos[bare] = entry
 	}
@@ -313,7 +329,7 @@ func (op upstreamWatchOp) PreviewWithProvider(ctx context.Context, args map[stri
 	if err != nil {
 		return WritePreview{}, err
 	}
-	return WritePreview{Operation: op.Name(), Target: op.Name(), Summary: "Change upstream watch", Request: WriteRequest{Method: http.MethodPut, Path: upstreamWatchPath, Body: args}, Effects: []string{fmt.Sprintf("Upstream watch before: %+v", before), fmt.Sprintf("Upstream watch after: %+v", state), "The watch can file issues for upstream changes when enabled."}, WideningDisclosure: "Potential widening: this change can enable upstream polling and issue filing.", ConfirmationMessage: "Confirm changing upstream watch.", StateFingerprint: fp}, nil
+	return WritePreview{Operation: op.Name(), Target: op.Name(), Summary: "Change upstream watch", Request: WriteRequest{Method: http.MethodPut, Path: upstreamWatchPath, Body: args}, Effects: []string{fmt.Sprintf("Upstream watch before: %+v", before), fmt.Sprintf("Upstream watch after: %+v", state), "The watch can file issues for upstream changes when enabled.", "A repo with candidates on gets the upstream-candidate label and a comment on the fork's merged hive fix PRs the upstream still lacks; nothing is written to the upstream."}, WideningDisclosure: "Potential widening: this change can enable upstream polling, issue filing and labelling of fork PRs.", ConfirmationMessage: "Confirm changing upstream watch.", StateFingerprint: fp}, nil
 }
 func (op upstreamWatchOp) ConfirmGuard(ctx context.Context, args map[string]any, p Provider) (string, error) {
 	return confirmGuardFingerprint(op.PreviewWithProvider(ctx, args, p))

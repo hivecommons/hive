@@ -334,7 +334,7 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		detected.Action = SupersessionActionDetectedContributor
 		opts.Audit(detected)
 	}
-	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) || supersessionApprovedForHead(opts.HumanChangeRequests, prRepo, pr) {
+	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) || supersessionApprovedForHead(opts.HumanChangeRequests, prOwner, prRepoName, pr) {
 		if opts.Audit != nil {
 			event.Action = SupersessionActionKeptOpen
 			opts.Audit(event)
@@ -463,6 +463,13 @@ func (c *Client) detectSupersessionDetail(ctx context.Context, prRepo string, pr
 		resolved, ok, err := c.resolveIssueClosingPR(ctx, claim.Repo, issueOwner, issueRepoName, claim.Issue, pr.GetNumber())
 		if err != nil {
 			return supersessionDetail{}, err
+		}
+		if ok && c.issueReopenedSince(ctx, claim.Repo, claim.Issue, resolved.MergedAt) {
+			// The issue was reopened after this closer merged (a CI-alert
+			// workflow reusing one issue, hivecommons/hive#23267), so the
+			// close that stands now is not this closer's: whoever closed it
+			// again did, and the old merge did not supersede this PR.
+			ok = false
 		}
 		if ok && c.supersessionFollowsCloser(prRepo, pr, resolved) {
 			// Opened after this closer merged and naming it: the PR builds
@@ -620,6 +627,28 @@ func sameRepoPullURL(rawURL, owner, repo string, number int) bool {
 	return strings.EqualFold(strings.TrimSuffix(u.Path, "/"), want)
 }
 
+// issueReopenedSince reports whether the issue's timeline holds a reopened
+// event after since (a closer's merge time). A zero since or a timeline read
+// failure answers false, which keeps the closer as before this check.
+func (c *Client) issueReopenedSince(ctx context.Context, repo string, issue int, since time.Time) bool {
+	if since.IsZero() {
+		return false
+	}
+	events, err := c.IssueTimelineSince(ctx, repo, issue, since)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Debug("supersession sweep: reading issue timeline for reopens failed", "issue", repo+"#"+strconv.Itoa(issue), "error", err)
+		}
+		return false
+	}
+	for _, ev := range events {
+		if ev.Event == "reopened" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) issueClosingCommit(ctx context.Context, owner, repo string, issue int) (string, error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	latest := ""
@@ -688,7 +717,14 @@ func (c *Client) prFileSet(ctx context.Context, owner, repo string, number int) 
 // "is this still wanted" (hivecommons/hive#22165). A stale approval recorded
 // against an earlier head does not count — the sweep must re-ask once the
 // head moves. A nil store (not wired, or no approval on file) is "no".
-func supersessionApprovedForHead(store review.HumanChangeRequestStore, prRepo string, pr *gh.PullRequest) bool {
+//
+// owner and repoName are passed separately rather than as the sweep's own
+// prRepo, which is the bare name from project.repos (ProjectConfig.Repos
+// holds each repo without its org). Every writer of this store
+// (tryUnparkPullRequest, the automerge engine) keys its record as
+// owner+"/"+repoName, so looking it up by the bare name alone never matches
+// and the recorded approval never lifts the park (hivecommons/hive#22986).
+func supersessionApprovedForHead(store review.HumanChangeRequestStore, owner, repoName string, pr *gh.PullRequest) bool {
 	if store == nil || pr == nil || pr.GetHead() == nil {
 		return false
 	}
@@ -696,7 +732,7 @@ func supersessionApprovedForHead(store review.HumanChangeRequestStore, prRepo st
 	if head == "" {
 		return false
 	}
-	req, ok := store.For(prRepo, pr.GetNumber(), head)
+	req, ok := store.For(owner+"/"+repoName, pr.GetNumber(), head)
 	return ok && req.IsApproval()
 }
 

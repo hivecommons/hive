@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -58,6 +59,9 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 			stageEngine.opts.WorkflowLabelGC = func() bool { return cfg.Workflow.LabelGCEnabled() }
 			stageEngine.opts.StickyLabels = stageengine.OpenStickyLabels(filepath.Join(wfstore.Root(cfg.Data.WorkflowsDir), stageengine.StickyLabelFile))
 			stageEngine.opts.StickyLabelRemoval = func() bool { return cfg.Workflow.StickyLabelRemovalEnabled() }
+			// governor.labels.stage.debounce (hivecommons/hive#22942), read
+			// live so a reload takes effect on the next pass.
+			stageEngine.opts.StageLabelDebounce = func() time.Duration { return cfg.Governor.Labels.Stage.StageLabelDebounce() }
 		}
 	})
 	return stageEngine.opts

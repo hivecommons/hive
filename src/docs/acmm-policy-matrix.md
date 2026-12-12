@@ -269,8 +269,9 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 | --- | --- | --- | --- | --- |
 | `sentinel` comment + `sentinel-alert` label | dashboard only | dashboard only | opt-in label only | all PRs |
 | `hold_gate_notice` (mergeability / drift) | — | hive PRs only | hive PRs only | hive PRs only |
+| `stack_retarget` (re-target a hive stack layer whose lower layer closed unmerged; see [stacked-prs.md](stacked-prs.md)) | — | hive PRs only | hive PRs only | hive PRs only |
 | `stage_label`, `needs_decision_comment` on foreign PRs | internal tracking | internal tracking | opt-in label | opt-in label |
-| `supersession_notice`, `duplicate_fix_notice`, `reporter_trust_hold`, `human_merge_path_release`, `covered_by_pr_label`, `issue_close`, `parent_issue_edit`, `gate_comment` | — | — | opt-in label | opt-in label |
+| `supersession_notice`, `person_takeover_notice`, `duplicate_fix_notice`, `reporter_trust_hold`, `human_merge_path_release`, `covered_by_pr_label`, `issue_close`, `parent_issue_edit`, `gate_comment` | — | — | opt-in label | opt-in label |
 | `supersession_close`, `contributor_adopt`, `ci_rerun`, `base_refresh`, `bot_rebase_request` | — | — | — | opt-in label |
 | `self_satisfy_approval` (`lgtm` + `approved` on a green, clean hive/trusted PR) | — | — | — | yes |
 | `verdict_label` | L3: opt-in label | opt-in label | opt-in label | opt-in label |
@@ -287,6 +288,15 @@ hands the PR to a person with the reason. `bot_rebase_request` only ticks
 Renovate's rebase/retry box, for a stranded bot PR or for a red bot PR the
 stale-red base refresh would otherwise have updated; a stranded Dependabot PR
 is handed to a person instead, because Dependabot refuses commands from apps.
+
+`person_takeover_notice` is the notice (and the check when its grace runs
+out) of the opt-in timer that takes over a person's idle sent-back PR
+(`governor.labels.stage.adoption.person_after`; see
+[stage-labels.md](labels-and-control-signals/stage-labels.md)). Until it has
+a `writeback.kinds.person_takeover_notice` override of its own, it follows
+`supersession_notice`'s override, so existing hives see no change; setting
+`require_label: false` on it lets the timer reach unlabelled PRs while every
+other `supersession_notice` write still needs the opt-in label.
 
 `blocked_repair` replaces a marker-less `blocked` the hive applied with a
 `needs-human` ask (see

@@ -983,6 +983,9 @@
       const nudgeRepeatAfter = (_configState.dirty.labels && _configState.dirty.labels.nudge_repeat_after !== undefined)
         ? _configState.dirty.labels.nudge_repeat_after
         : (_configState.data.nudgeRepeatAfter || '');
+      const filedForHelpReleaseAfter = (_configState.dirty.labels && _configState.dirty.labels.filed_for_help_release_after !== undefined)
+        ? _configState.dirty.labels.filed_for_help_release_after
+        : (_configState.data.filedForHelpReleaseAfter || '');
       const stageNudgeCICooldown = (_configState.dirty.labels && _configState.dirty.labels.stage_nudge_ci_failure_cooldown !== undefined)
         ? _configState.dirty.labels.stage_nudge_ci_failure_cooldown
         : (_configState.data.stageNudgeCICooldown || '');
@@ -1107,6 +1110,11 @@
           <label for="cfg-nudge-repeat-after">Re-nudge after ${yamlHint('auto_merge.nudge_repeat_after')}</label>
           <input type="text" id="cfg-nudge-repeat-after" value="${esc(nudgeRepeatAfter)}" placeholder="72h" data-change-action="markDirty" data-arg0="labels" data-arg1="nudge_repeat_after" data-arg-types="s,s,w">
           <div class="config-help">How long a contributor PR must stay red for the same reason before its one <code>hive:contributor-nudge</code> comment is rewritten a second (and last) time; empty = 72h.</div>
+        </div>
+        <div class="config-field">
+          <label for="cfg-filed-for-help-release-after">Release filed-for-help issues after ${yamlHint('project.filed_for_help_release_after')}</label>
+          <input type="text" id="cfg-filed-for-help-release-after" value="${esc(filedForHelpReleaseAfter)}" placeholder="unset (keep the marker)" data-change-action="markDirty" data-arg0="labels" data-arg1="filed_for_help_release_after" data-arg-types="s,s,w">
+          <div class="config-help">An issue an agent filed without a claim is left for outside help and the filing agent may not claim it. A Go duration such as <code>24h</code> hands it back to the filer once the issue is that old; <code>off</code> never marks self-filed issues; empty keeps the marker until a maintainer removes it.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-nudge-ci-cooldown">CI-failure nudge cooldown ${yamlHint('governor.labels.stage.contributor_nudge.ci_failure_cooldown')}</label>
@@ -1470,10 +1478,12 @@
         const ipEntry = (_configState.data.repoIgnorePaths || {})[r] || {};
         const ipPatterns = ipEntry.patterns || [];
         const ipLocked = !dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
+        const baseChecks = (_configState.data.repoWaitForBaseChecks || {})[r] || [];
+        const dependencyRow = `<p class="config-help">Depends-on after merge ${yamlHint('repos.<key>.dependencies.wait_for_base_checks[]')}: ${baseChecks.length ? 'wait for ' + esc(baseChecks.join(', ')) : 'no base-branch workflows required'}</p>`;
         const ipSub = repoIgnorePathsEditorHtml(r, ipPatterns, ipLocked, ipEntry.filePatterns || []);
         // Fully forge-qualified so the row is unambiguous: github.ibm.com/org/repo.
         const displayName = ghHost + '/' + r;
-        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + ipSub + ldSub + renderRepoWorkflowRow(r);
+        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + renderRepoWorkflowRow(r);
       }).join('');
       const hostNote = isGHE
         ? ` on <strong style="color:var(--indigo)">${esc(ghHost)}</strong> (GitHub Enterprise)`

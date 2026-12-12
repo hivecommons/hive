@@ -209,9 +209,10 @@ type governorPRModelSource struct {
 // ranks the (model, effort) pair on its own, with run stats from run records
 // at that effort, under the same sample rule as the bucket (#21605).
 type governorPRModelEffort struct {
-	Effort string `json:"effort"`
-	PRs    int    `json:"prs"`
-	Merged int    `json:"merged"`
+	Effort      string `json:"effort"`
+	EffortLabel string `json:"effort_label"`
+	PRs         int    `json:"prs"`
+	Merged      int    `json:"merged"`
 	governorPRModelSliceStats
 	Rework        governorPRModelRework         `json:"rework"`
 	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
@@ -392,20 +393,22 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
 	attributed, history := s.prModelsAttributedPRs(actionable)
-	resp := aggregateGovernorPRModels(attributed, window, time.Now())
-	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), time.Now())
-	resp.FixerQueue = s.governorFixerQueue()
-	resp.FailureAttribution = attribution
-	now := time.Now()
-	opts.Now = now
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
-	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
-	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
+	now := time.Now()
+	opts.Now = now
+	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
+	applyAttributedPRHistoryCoverage(&cov, history, attributed, windowDur, now)
 	// #22324: the same PR-history window clamp as
 	// /api/contribute/effective-models, so both endpoints score the same
 	// runs and never rank a row on runs older than its PR history.
-	runs = clampRunsToPRHistory(runs, &resp.Coverage, now)
+	runs = clampRunsToPRHistory(runs, &cov, now)
+	attributed, runs = s.modelStatsEfforts(attributed, runs)
+	resp := aggregateGovernorPRModels(attributed, window, now)
+	resp.Coverage = cov
+	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), now)
+	resp.FixerQueue = s.governorFixerQueue()
+	resp.FailureAttribution = attribution
 	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
 	order := normalizeEffectiveModelsSort(q.Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)

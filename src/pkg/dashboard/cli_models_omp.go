@@ -178,6 +178,9 @@ func (s *Server) validateAgentReasoningEffort(backend, model, effort string) err
 		}
 		return config.ValidateModelReasoningEffort(backend, model, effort, s.liteLLMReasoningEffortsForModel(model))
 	}
+	if backend == config.CopilotBackend {
+		return s.validateCopilotReasoningEffort(model, effort)
+	}
 	if backend != ompBackendID {
 		return config.ValidateReasoningEffort(backend, effort)
 	}

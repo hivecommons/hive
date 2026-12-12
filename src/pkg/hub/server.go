@@ -1555,6 +1555,11 @@ type HubServer struct {
 	marketplaceOnce      sync.Once
 	marketplaceStore     *marketplaceStore
 	marketplaceRefresher *marketplaceRefresher
+
+	// Skin marketplace catalogue (RFC #22969, skinmarket*.go). Created
+	// lazily by skinMarketplace(); tests pre-set the store.
+	skinMarketplaceOnce  sync.Once
+	skinMarketplaceStore *skinStore
 }
 
 // HubBannerEntry stores an admin banner targeted at a specific hive.
@@ -1899,6 +1904,13 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/docs", s.serveStatic("static/api-docs.html"))
 	s.mux.HandleFunc("GET /tokens.css", s.serveStatic("static/tokens.css"))
 	s.mux.HandleFunc("GET /components.css", s.serveStatic("static/components.css"))
+	// Hub skin engine (RFC #22969, S-32/S-45): the built-in skin catalogue
+	// and compiled skin CSS the My Hives dashboard links, plus the /skins
+	// redirect to the marketplace storefront in hivecommons/docs.
+	s.registerSkinRoutes()
+	// Public, read-only skins MCP (RFC #22969, S-52) over the marketplace
+	// catalogue: any person's agent can browse and verify skins.
+	s.registerSkinMCPRoutes()
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
@@ -1943,6 +1955,11 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.registerActivityPageRoutes()
 	// Workflow marketplace catalogue (#17620 phase 7).
 	s.registerMarketplaceRoutes()
+	// Skin marketplace catalogue (RFC #22969).
+	s.registerSkinMarketplaceRoutes()
+	// Skin preview renderer and spotlight surfaces (RFC #22969 S-36/S-50).
+	s.registerSkinPreviewRoutes()
+	s.registerSkinSpotlightRoutes()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
 	// Derives the LFX Insights project list from the joined hives' repos
@@ -3628,6 +3645,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Breaker = s.pendingBreakerForHeartbeat(payload.HiveID)
 
+	// skin_updates callback (RFC #22969 S-35): fold the spoke's installed
+	// skin report into the catalogue and answer with available updates.
+	if updates := s.noteHeartbeatSkins(payload.HiveID, payload.Skins, payload.SkinApplies, time.Now().UTC()); len(updates) > 0 {
+		resp.SkinUpdates = updates
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	s.signHeartbeatResponse(w, &resp, payload.HiveID)
 	data, _ := json.Marshal(resp)
@@ -3887,8 +3910,38 @@ func (s *HubServer) isUserEngagedNow(username string) bool {
 }
 
 func (s *HubServer) storePendingGitHubAppConfig(hiveID string, cfg *HeartbeatGitHubAppConfig) {
+	// Queue-time guard: never leave a cross-forge App waiting for a heartbeat.
+	// This is the choke point every queueing path shares (assign, webhooks,
+	// deferred webhook matches), so the invariant holds even when a caller
+	// forgets to check. An unknown hive or unknown forge is silence, not a
+	// mismatch; only positive evidence refuses.
+	if cfg != nil {
+		if h := loadSaaSHive(hiveID); h != nil {
+			forge := electedForgeForHive(h, s.clusterForHive(h))
+			if forge == "" && hiveClaimed(h) {
+				// Empty github_host means public github.com for a CLAIMED hive.
+				forge = publicForgeHost
+			}
+			if msg := crossForgeAppMismatch(forge, cfg.AppID); msg != "" {
+				if s.logger != nil {
+					s.logger.Warn("refusing to queue a cross-forge GitHub App for this hive — nothing was queued",
+						"hive_id", hiveID,
+						"hive_forge", forge,
+						"mismatch", msg,
+						"remedy", "queue the App registered on the hive's own forge",
+					)
+				}
+				return
+			}
+		}
+	}
 	s.pendingGitHubAppConfigsMu.Lock()
 	defer s.pendingGitHubAppConfigsMu.Unlock()
+	// Lazily initialise: some tests and lightweight HubServer literals never
+	// build the map, and queueing a (valid) identity must not panic them.
+	if s.pendingGitHubAppConfigs == nil {
+		s.pendingGitHubAppConfigs = make(map[string]*HeartbeatGitHubAppConfig)
+	}
 	s.pendingGitHubAppConfigs[hiveID] = cfg
 }
 
@@ -4647,7 +4700,16 @@ func (s *HubServer) handleRegistryDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *HubServer) handleGHRateLimits(w http.ResponseWriter, r *http.Request) {
-	limits, err := hubGitHubRateLimits(r.Context())
+	// Without a credential GitHub can only report the unauthenticated limit for
+	// the hub's own address, which says nothing about hub or spoke usage, and a
+	// locked-down egress proxy rejects the call. Skip it and tell the dashboard
+	// to hide the panel (#22976).
+	if !hubGitHubCredentialConfigured() {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"available": false, "reason": "no_github_credential"})
+		return
+	}
+	limits, err := hubGitHubRateLimitsWithBackoff(r.Context(), time.Now())
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)

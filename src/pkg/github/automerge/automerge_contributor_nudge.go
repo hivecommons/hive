@@ -148,6 +148,15 @@ type ContributorNudgeSink interface {
 	Resolve(ctx context.Context, owner, repo string, number int)
 }
 
+// humanChangesRequestedAsk and decisionAnsweredAsk tell a contributor what
+// to do after a maintainer's Request changes review or decision answer. The
+// hive does not push to a PR it did not open, so neither may promise a hive
+// push (hivecommons/hive#23069).
+const (
+	humanChangesRequestedAsk = "a maintainer requested changes: read the latest Request changes review on this PR and push a new head that addresses each point"
+	decisionAnsweredAsk      = "a maintainer answered the decision question with an instruction: read the latest maintainer comment on this PR and push a new head that follows it"
+)
+
 // nudgeDiagnosis splits a lane reason into failing checks and review asks.
 func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human bool) {
 	r := strings.TrimSpace(reason)
@@ -170,10 +179,13 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 		asks = append(asks, "a reviewer requested changes")
 		human = true
 	case r == autoMergeReasonHumanChangesRequested:
-		asks = append(asks, "a maintainer requested changes; the hive is pushing the fix")
+		// The contributor nudge only runs for contributor PRs, which the
+		// hive never pushes to: the author must push the fix
+		// (hivecommons/hive#23069).
+		asks = append(asks, humanChangesRequestedAsk)
 		human = true
 	case r == stageReasonDecisionAnswered:
-		asks = append(asks, "a maintainer answered the decision question with an instruction; the hive is pushing the fix")
+		asks = append(asks, decisionAnsweredAsk)
 		human = true
 	case r == contributorLaneReasonChangesRequested, r == stagelabels.LaneReasonChangesRequested:
 		asks = append(asks, swarmChangesAsks(d)...)
@@ -605,8 +617,12 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	// through the Actions API, not a fix task (#22622): the contributor
 	// cannot re-run anything (the relay's task token has no Actions write)
 	// and the empty "retrigger CI" commit the task used to invite discards
-	// the run's cache and starts every workflow from scratch.
-	if ciFailure && c.suppressNudgeWithCIRerun(ctx, obs) {
+	// the run's cache and starts every workflow from scratch. So is a head
+	// the hive's own scanner triaged as transient (#22886): a step timeout
+	// concludes `failure`, and every fix task on it ended with nothing to
+	// change.
+	transient := ciFailure && policy.TransientCITriaged != nil && policy.TransientCITriaged(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if ciFailure && c.suppressNudgeWithCIRerun(ctx, obs, transient) {
 		return 0, nil
 	}
 	// A head-only rewrite (ordinal 0) keeps the class's recorded count in
@@ -733,18 +749,7 @@ func withoutForkGuard(checks, guard []string) []string {
 // a known-empty required set), so the nudge listed `check-failure` instead
 // of the check that failed.
 func bareCIToken(entry string) bool {
-	rest, ok := strings.CutPrefix(entry, "check-")
-	if !ok {
-		rest, ok = strings.CutPrefix(entry, "status-")
-	}
-	if !ok {
-		return false
-	}
-	switch rest {
-	case "failure", "error", "timed_out", "cancelled", "action_required", "startup_failure", "stale":
-		return true
-	}
-	return false
+	return stagelabels.BareCIToken(entry)
 }
 
 // nameBareCIChecks replaces the CI gate's bare tokens in checks with the

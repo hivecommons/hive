@@ -140,7 +140,11 @@ does. Two alert families come from the GitHub integration:
   webhook secret/relay key, or has one but has accepted no delivery for 30
   minutes and fallen back to polling. Both messages carry the numbered setup
   steps, the per-hive-secret explanation, and the API-budget cost of polling.
-  See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
+  A hive that has never accepted a delivery and whose payload URL GitHub
+  cannot reach (private, tailnet or local host) raises neither banner and
+  reports `mode_reason_code: not_reachable`; any other hive that cannot
+  receive webhooks sets `github.webhooks.polling_only: true` instead, and the
+  status reports `mode_reason_code: owner_chose_polling`. See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
 - `github-app-missing-permission:all` — one banner listing every permission the
   installed App lacks versus the source App's declared set (the hub
   permissions manifest merged over the compiled requirement rules). The link
@@ -150,12 +154,47 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ Widget** row downloads `GET /api/widget`
-with the same dashboard authentication as the rest of the API. The compact
-payload mirrors the headline dashboard readouts: agent names and
+The account/avatar menu's **Export → ⬇ Widget** row exports a ready
+`hive-status.widget/` for
+[Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
+canonical widget source with this hive's origin, a freshly minted read-only
+widget token and the skin choice baked in, shown in the dashboard's in-app
+export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
+Minting rotates the hive's single widget token, so a previously exported
+widget stops updating until it is re-exported. The same endpoint
+(`GET /api/widget/export`) produces one widget per panel
+(`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
+(`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
+look).
+
+The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
+the widget token in the `X-Hive-Widget-Token` header, like the iPhone
+widget's summary) for the resolved palette, fonts and radius of the hive's
+current skin — dark and light variants, following the macOS appearance —
+and re-reads it at most every 10 minutes, only re-rendering when the skin
+digest changes. Offline or unauthenticated, the widget keeps its built-in
+plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
-issue/open PR counts, 7-day PR throughput (opened/merged/closed), spoke version
-and upgrade availability, and the fleet breaker state.
+issue/open PR counts, 7-day PR throughput, spoke version and upgrade
+availability, and the fleet breaker state) remains available for scripts. The same export flow also ships five focused widgets — activity, cost, governor, contributors and customers — described under [Focused Übersicht widgets](#focused-übersicht-widgets) at the end of this page.
+
+## Form factors
+
+The dashboard detects the device it is rendered on and writes the class on
+the root element: `<html data-ff="phone|tablet|desktop|wide|tv">`
+(phone under 640px wide or a coarse pointer in portrait under 820px; tablet
+for touch pointers up to 1366px, including an iPad with a trackpad; desktop
+below 1920px; wide from 1920px; tv for pointer-less screens from 1280px
+and `?display=1&density=tv`). Append `?ff=<class>` to any dashboard URL to
+pin a class for that tab — the device preview frames and the Skin Studio
+use it to preview a layout on another device. On a phone the four primary
+destinations move into a bottom bar (the sidebar drawer keeps the full
+navigation), safe-area insets and `dvh` sizing are respected, and
+`<meta name="theme-color">` follows the applied skin; `dashboard.pwa_display:
+standalone` in `hive.yaml` asks for the chrome-less app presentation when
+installed to a home screen. On a TV (`?ff=tv`) the type scales up for a
+10-foot read, the viewport keeps an overscan-safe inset, arrow keys move
+focus spatially and a bottom ticker carries the live status readouts.
 
 ## Reorder sections
 
@@ -1039,6 +1078,7 @@ so the reason text can change without breaking them.
 | `review_requires_human`, `review_rejected`, `review_dispatch_hold`, `review_loop_cap` | `REVIEW` |
 | `bot_pr_review_changes`, `bot_pr_review_rerun` | `REVIEW` |
 | `bot_pr_optional_red` | `DECIDE` |
+| `workflow_runs_held` | `DECIDE` |
 | `stale_safety_net` | `REVIEW` |
 | `run_checkpoint`, `run_stale_plan`, `run_stage_exhausted` | `REVIEW` |
 | `approval_pending` | `REVIEW` |
@@ -1080,7 +1120,7 @@ means the situation cannot occur at that level.
 | Contributor PR flagged abandoned by the idle clock (`governor.labels.stage.abandon_after`: parked at 071 or at an `adoption-stalled:` 085 with no outside activity past the threshold), unheld | Yours — `CLOSE` (`abandoned_recommended_close`: "Stale: close or take over — abandoned Nd: <blocker>", ending "(trusted contributor timer)" when `abandon_after_trusted` flagged it; close it as stale or have a person take it over) | same | same | same |
 | Hive PR with `needs-human` the adjudicator handed to a maintainer (`reviewer-handoff`) | — | — | Yours — `REVIEW` (`adjudicator_handed_off`) | same |
 | Person's PR with `needs-human` | Yours — `REVIEW` | same | same | same |
-| PR of any author that `/api/review/pipeline` holds in `human_hold` for a review-swarm reason: a `requires_human` verdict (`review_requires_human`; one on an earlier head counts until a merge-eligible `approve` is recorded after it), a `reject` verdict (`review_rejected`) — either one released once a person's `APPROVED` review or `/hive approve` reply after the verdict has been recorded by the self-merge sweep, the release the sweep itself honours ([review-swarm.md](review-swarm.md)), a dispatch hold on the current head — reviews exhausted their retries, fix cap reached, no fixer agent (`review_dispatch_hold`; a hold on an older head does not count) — or the fix-cycle cap (`review_loop_cap`). `review.human_decision_label` does not change the decision. Once a person has answered the `requires_human` / `reject` verdict on the current head with an instruction (`/hive decision <instruction>` or a `CHANGES_REQUESTED` review, recorded after the verdict) the row is Not yours — "@who answered Hive's review on this head …; the hive is fixing it" — until a new head or a newer verdict, except on a PR the hive adopted whose branch it cannot push (fork-rehome-refused on the head, a fork without maintainer edits, an adoption escalated for a workflow-file diff, or a recorded capability blocker), which stays Yours — `DECIDE` (`adopted_push_refused`, naming why); a dispatch hold or the loop cap stays `REVIEW`, and a bare approval is left to the release rules above. A `requires_human` decision request on the current head whose question names one person with an at-mention (outside code spans) waits on that person: exactly one login other than the PR author, or only the author when the question does not ask a maintainer, owner or approver; bots, app accounts, the policy's `@maintainer` placeholder and the hive's own logins (App bot, additional bot logins, AI author) are not people, and a team, two or more logins or nobody names no one. The row is Not yours, for example `Waits on carol: Hive's review asked on Nov 16` (Waiting on another item on the card), for three days from the first verdict of the unbroken run that asked that person, so a new head asking again does not restart it; then it is Yours, `REVIEW` (`review_requires_human`, `Hive's review needs a human decision: carol has not answered since Nov 16`; the year is added when it is not the current one). A question naming a dashboard owner, a fix-cycle-cap verdict, a reject, a fix-cap or no-fixer dispatch hold and the loop cap keep the rules above; a person's recorded answer is read first. This is display only: the hold, the review and the merge are unchanged | Yours — `REVIEW` | same | Yours — `REVIEW`; a Hive PR that also carries `needs-human` waits for the adjudicator first, as in the row above | same |
+| PR of any author that `/api/review/pipeline` holds in `human_hold` for a review-swarm reason: a `requires_human` verdict (`review_requires_human`; one on an earlier head counts until a merge-eligible `approve` is recorded after it), a `reject` verdict (`review_rejected`) — either one released once a person's `APPROVED` review or `/hive approve` reply after the verdict has been recorded by the self-merge sweep, the release the sweep itself honours ([review-swarm.md](review-swarm.md)), a dispatch hold on the current head — reviews exhausted their retries, fix cap reached, no fixer agent (`review_dispatch_hold`; a hold on an older head does not count) — or the fix-cycle cap (`review_loop_cap`). `review.human_decision_label` does not change the decision. Once a person has answered the `requires_human` / `reject` verdict on the current head with an instruction (`/hive decision <instruction>` or a `CHANGES_REQUESTED` review, recorded after the verdict) the row is Not yours — "@who answered Hive's review on this head …; the hive is fixing it" — until a new head or a newer verdict, except on a PR the hive adopted whose branch it cannot push (fork-rehome-refused on the head, a fork without maintainer edits, an adoption escalated for a workflow-file diff, or a recorded capability blocker), which stays Yours — `DECIDE` (`adopted_push_refused`, naming why), or a `requires_human` verdict the fix cycle cap placed on the head, where no fix kick follows the answer, which stays Yours — `REVIEW` (`review_loop_cap`, "… the fix cycle cap is reached on this head and no fix kick will be sent", naming the ways out); a dispatch hold or the loop cap stays `REVIEW`, and a bare approval is left to the release rules above. A `requires_human` decision request on the current head whose question names one person with an at-mention (outside code spans) waits on that person: exactly one login other than the PR author, or only the author when the question does not ask a maintainer, owner or approver; bots, app accounts, the policy's `@maintainer` placeholder and the hive's own logins (App bot, additional bot logins, AI author) are not people, and a team, two or more logins or nobody names no one. The row is Not yours, for example `Waits on carol: Hive's review asked on Nov 16` (Waiting on another item on the card), for three days from the first verdict of the unbroken run that asked that person, so a new head asking again does not restart it; then it is Yours, `REVIEW` (`review_requires_human`, `Hive's review needs a human decision: carol has not answered since Nov 16`; the year is added when it is not the current one). A question naming a dashboard owner, a fix-cycle-cap verdict, a reject, a fix-cap or no-fixer dispatch hold and the loop cap keep the rules above; a person's recorded answer is read first. This is display only: the hold, the review and the merge are unchanged | Yours — `REVIEW` | same | Yours — `REVIEW`; a Hive PR that also carries `needs-human` waits for the adjudicator first, as in the row above | same |
 | Another bot's PR (not this hive's App, not hive-attributed, not adopted in place) whose current head the hive's review returned for changes (`changes_requested`) and whose fix the review dispatcher withheld because that bot owns the branch (the withheld-fix record for that head with the `other-bot-author` exclusion, set by `review.bot_authors`), with no fix for that head pending, unheld and not sentinel-flagged. A person's answer on the head or a hold release does not change it: the hive does not carry out an answer on another bot's branch, and a release applies only to a `requires_human` or reject hold | Yours: `REVIEW` (`bot_pr_review_changes`: "Hive's review asked for changes on a bot's PR, and the hive will not push fixes to it. The repo's maintainers decide: close it, or wait for the bot's next version."). When a check the base requires failed or timed out on that head it is `bot_pr_review_rerun` instead, which names the check and, when the check links to an Actions run in the same repository, gives the `gh run rerun <id> --failed` command; while a required check on the head is still queued or running (a re-run included) it is not your turn, unless the check has been pending past the CI track's stuck threshold (`HIVE_TRACKER_CHECK_STUCK_AFTER`, 2 hours by default), has no start time, or waits on a deployment approval. Once a required check that was red when the verdict's reports reached the relay has passed, with no required check red or running, the review planner asks the head once more (see [review-swarm.md](review-swarm.md#who-may-be-pushed-to-all_authors-and-the-retired-fix_human_prs-push)): an approve takes the PR off this row, a second `changes_requested` leaves it at `bot_pr_review_changes`. The Overview card shows both under Your turn, on the Other row | same | same | same |
 | Sentinel-flagged PR | Yours — `INSPECT` | same | same | same |
 | Issue Hive verified as done but could not close | Yours — `CLOSE` | same | same | same |
@@ -1093,7 +1133,8 @@ means the situation cannot occur at that level.
 | `Epic` · `2-discussing` · `needs-triage` on an issue | As the unclaimed row — still in the agent queue | same | same | same |
 | PR with a label that puts it in the Gated band (`needs-decision`, `2-discussing`, `needs-direction`, `needs-spec`, a renamed parking label, or a configured waiting label), no `needs-human`, unheld | Yours — `DECIDE` (`needs-decision`, `2-discussing`) / `STEER` / `SPEC` with the parking reason codes; any other gate label `REVIEW` (`pr_gate_label`) | same | same | same |
 | Non-draft, unheld PR (not this hive's App, agents or a contributor agent, not hive-attributed; the stage pass vetted the author as another bot before it wrote the reason, so a trusted bot or a machine user's login counts too) with no `needs-human`, `hold`, `do-not-merge` or `needs-rebase` label, no conflict and no required check reported red, whose stage record is at `stage/085-needs-decision` for its current head with reason `bot-author:optional-red:<check>` (the stage pass's park of a bot's PR that only a person merges, red only on failed checks the base does not require; see [stage-labels.md](labels-and-control-signals/stage-labels.md)) | Yours, `DECIDE` (`bot_pr_optional_red`: "Only the non-required check `<check>` is red; this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive won't fix a bot's branch. Merge it by hand if the failure is acceptable, or close or hold the update."). It is read from the stage record, never from the raw CI facts, so a bot's PR the lanes merge on their own is never in the inbox for it, and another 085 reason keeps its own row. It is decided ahead of the gate labels and stays the same while the park stands, check re-runs on that head included. Before, such a PR was `hand_merge_required` only while the check re-ran: where `auto_merge.required_checks` is not declared the merge classifier files a red head as CI failing, so the row left the inbox each time the check went red ([projectbluefin/dakota-iso#417](https://github.com/projectbluefin/dakota-iso/pull/417)) | same | same | same |
-| Non-draft, unheld PR at `stage/085-needs-decision` whose stage reason is `merge-refused:review-required` (GitHub refused the hive's merge or merge-queue enqueue for a missing approving review; the stage store's reason, the one the Activity monitor shows, read for the head the stage pass last saw), whose GitHub review decision is not `CHANGES_REQUESTED`, that the review decision still blocks as in the row below (`REVIEW_REQUIRED`, or a null decision with a code owner's review outstanding), and that carries no other label of the Gated-band row above | Yours: `REVIEW` (`review_decision_required`), with the same reason as the row below, ahead of the 085 parking label: it waits on the same approval as a PR the hive has not tried to merge yet, and the Overview card shows both under Approve. The refusal keeps `DECIDE` (`parked_needs_decision`) when GitHub reports `CHANGES_REQUESTED` (approving is not the step), when the PR's head is no longer the one the stage pass refused, and when GitHub reports no review decision and no code owner's review is outstanding (approved, or not read). Every other 085 reason keeps `DECIDE` too: a fork guard, held workflow runs, a reviewer's `requires_human`, a sign-off, a refused merge method (`merge-refused:method-not-allowed`, `native-merge-queue-method`), a merge queue that kept failing the head (`native-merge-queue-rejected-repeatedly`), an enqueue GitHub refused for a failing required check (`merge-refused:required-check-failing:<check>`) and unresolved review conversations | same | same | same |
+| Non-draft, unheld PR labelled `stage/085-needs-decision` whose stage record, for its current head, has reason `workflow-approval-required:held-runs:<ids>` (GitHub holds the head's workflow runs behind its approve-workflows gate and the hive's approval policy did not approve them) | Yours, `DECIDE` (`workflow_runs_held`: "GitHub is holding workflow runs `<ids>` on this head for a maintainer's approval, and the hive does not approve them on its own. Review the change, then click Approve and run on GitHub (or approve it on the Activity monitor), or close it."), decided ahead of the gate labels. A PR the stage pass moves to 085 after the snapshot's decisions were made (it re-parks such a PR after each review pass) is re-decided when the webhook patch carrying the label lands, so its row and card never read "No rule matched" until the next full refresh ([#22870](https://github.com/hivecommons/hive/issues/22870)) | same | same | same |
+| Non-draft, unheld PR at `stage/085-needs-decision` whose stage reason is `merge-refused:review-required` (GitHub refused the hive's merge or merge-queue enqueue for a missing approving review; the stage store's reason, the one the Activity monitor shows, read for the head the stage pass last saw), whose GitHub review decision is not `CHANGES_REQUESTED`, that the review decision still blocks as in the row below (`REVIEW_REQUIRED`, or a null decision with a code owner's review outstanding), and that carries no other label of the Gated-band row above | Yours: `REVIEW` (`review_decision_required`), with the same reason as the row below, ahead of the 085 parking label: it waits on the same approval as a PR the hive has not tried to merge yet, and the Overview card shows both under Approve. The refusal keeps `DECIDE` (`parked_needs_decision`) when GitHub reports `CHANGES_REQUESTED` (approving is not the step), when the PR's head is no longer the one the stage pass refused, and when GitHub reports no review decision and no code owner's review is outstanding (approved, or not read). Every other 085 reason keeps `DECIDE` too: a fork guard, a reviewer's `requires_human`, a sign-off, a refused merge method (`merge-refused:method-not-allowed`, `native-merge-queue-method`), a merge queue that kept failing the head (`native-merge-queue-rejected-repeatedly`), an enqueue GitHub refused for a failing required check (`merge-refused:required-check-failing:<check>`) and unresolved review conversations | same | same | same |
 | Non-draft, unheld PR whose GitHub review decision is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` with a named branch-protection rule, or whose decision is null while GitHub reports it `blocked` with green required checks on a base branch that requires a code owner's review (`protection.code_owner_review_required`) — the merge classifier's skip | Yours — `REVIEW` (`review_decision_required`, with the rule as the reason; for the code-owner case "code-owner review required by `<rule source>`") | same | same | same |
 | Non-draft, unheld PR the merge classifier calls eligible whose author no Hive merge lane admits (self-authored, trusted bot, trusted author, contributor lane) | Yours — `REVIEW` (`hand_merge_required`) | same | same | same |
 | Non-draft, unheld contributor-lane PR that no earlier rule made your turn, whose merge verdict carries a confirmed CI reporting stall (`ci_reporting_stall`): the contributor lane refused the merge relay because GitHub still reports a required check unfinished after its Actions job finished, seen twice across the propagation grace on the head the verdict judged ([CI reporting](hive-merge.md)). The merge classifier attaches the observation the CI evaluation recorded for that exact head; the decision reads only that, never reason text. Hive-authored, trusted-bot and trusted-author PRs do not take this path. Not `ci-reporting-unverified` (an API refusal), not a mismatch still inside the grace, not a verdict GitHub itself blocks (a conflict), not a hand merge, and not a head the review returned for changes. The stage stays CI-pending and every gate is unchanged; the hive re-runs nothing. The row clears on the first pass whose verdict no longer reports the stall (a new attempt, a new head, or the check finishing) | Yours: `REVIEW` (`ci_reporting_stalled`: "GitHub still shows check 'NAME' running though its job finished (run R, attempt A). Look at the run (link), then re-run that job: gh run rerun R --job J -R owner/repo."). The Overview card shows it under Your turn, on the Other row, and the Activity monitor lists it in Waiting on you | same | same | same |
@@ -1613,12 +1654,66 @@ dashboard:
       .panel { border-radius: 2px; }
 ```
 
+### Skins
+
+Skins are the look layer above themes (RFC #22969, `dashboard.skins`). A skin
+document carries a theme (a built-in base plus tokens and fonts), a feel
+(density, corners, shadows, motion, text scale), per-device layouts and
+widget/chart choices. The topbar palette button swaps skins in one click;
+**Settings → Skins** is the look layer's tab: a Gallery (every built-in,
+installed and saved skin, with hover preview and one-click apply), and for the
+owner Layouts (per-device picks), Policy (`viewer_choice`, `allowed_sources`,
+`min_tier`, `channel`, `auto_update`), Advanced (library import, export, saved
+document management, the authoring contract) and **Skin Studio**, which creates
+and edits them. A `?skin=<ref>` URL parameter tries a skin on for that tab
+only; a slim bar offers **Copy skin link**, **Apply** and **Dismiss**.
+
+```yaml
+dashboard:
+  skins:
+    selection: clubanderson/honey-amp   # hive default; empty keeps the theme look
+    viewer_choice: true                 # false pins everyone to selection
+    by_user: { alice: clubanderson/honey-amp }
+    by_device: { phone: clubanderson/compact }
+    documents:
+      - apiVersion: skins.hivecommons.dev/v1
+        kind: Skin
+        metadata: { id: clubanderson/honey-amp, name: Honey Amp, version: 1.0.0 }
+        spec:
+          theme: { base: hive, tokens: { --brand: "#f4c75f" } }
+          feel: { density: compact, corners: sharp, type_scale: 1.0 }
+          layouts:
+            spoke:
+              base: { order: [overview-section, activity-monitor-section] }
+              phone: { order: [overview-section, activity-monitor-section], only: true }
+```
+
+A selection names a saved document or a built-in skin (`hive/<theme>`). Resolution is person, then device, then hive default, then the built-in theme. Saved documents may not use the reserved `hive/` owner; edit a built-in by duplicating it. A caller who is not the owner saves only under their own login prefix, so one viewer cannot overwrite another person's saved skin by id.
+A selection that names no saved document, or a document that no longer
+validates, falls back to the default look instead of breaking the dashboard.
+The spoke renders CSS from the validated document server side; the browser
+never turns a stored string into a style rule. The activity monitor's phone
+geometry (26px action row, 44px tap targets, 11px text floor) is preserved when
+a skin is applied. Documents are validated by `pkg/dashboard/skin`; the schema
+is served at `GET /api/skins/schema` and the agent prompt contract at
+`GET /api/skins/authoring`.
+
 Built-ins are loaded from one YAML file per theme under `src/pkg/dashboard/theme/themes/`. Initial themes include `hive`, `hive-dark`, `hive-light`, `star-wars`, `dungeons-and-dragons`, `star-trek`, `cyberpunk`, `terminal`, `solarized-dark`, `nord`, `sandstone`, and migrated contributor profile skins such as `contributor-violet-advisor`. Theme files can set `scopes: [dashboard, contributor]` so the same catalog drives dashboard Appearance and contributor profile styling. Tokens are
 validated against the dashboard's `:root` CSS custom properties so typos fail
 fast. Custom CSS is capped at 32 KiB, strips HTML/style-breakout characters, and
 only permits `https:` or bounded `data:` URLs; inlined backgrounds are capped at
 256 KiB. `/api/theme.css` serves the effective theme with an ETag and is linked
 from the document head so the themed stylesheet is available before first paint.
+
+Skins build on that catalog: every theme preset is a built-in skin
+`hive/<id>@1.0.0`, and the authored launch collection (RFC #22969 S-47/S-48)
+ships beside it — one YAML document per skin under
+`src/pkg/dashboard/skin/launch/` (Mixtape 2000, Boomstick '96, Neon Coast,
+Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint,
+Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default). Each
+document carries its own palette, typography, feel, per-device layouts and
+chart choices, loads through the same `Validate` an imported skin passes,
+and resolves through `?skin=hive/<slug>` like a preset.
 
 A dark preset (and `custom`) without its own `light_tokens` derives its
 light-mode surfaces, lines, text, scrim and shadows rather than reusing its
@@ -1684,3 +1779,30 @@ to control requirements.
 
 Details, including which settings can be toggled inline, are in
 [Compliance controls](compliance.md#using-the-compliance-tab).
+
+## Focused Übersicht widgets
+
+Beyond the combined `hive-status.widget.jsx`, the repository ships five focused
+widgets under `dashboard/ubersicht/` — one panel each, phone-widget sized, so an
+operator can place only the readout they want on a desktop. Each is skin-aware
+in the same way as the combined widget: it reads `GET /api/widget/skin` with
+the read-only widget token in the `X-Hive-Widget-Token` header, re-reads it at
+most every 10 minutes, re-renders only when the skin digest changes, and keeps
+its built-in plain palette when the skin or the data is absent. Every widget
+polls on a bounded, named interval and carries no hive-specific strings.
+
+| Widget | File | Reads | Shows |
+| --- | --- | --- | --- |
+| Activity | `activity.widget.jsx` | `GET /api/widget/activity` | Recent runs, PRs and issues opened, merges, and a compact per-bucket merge sparkline over the last 24 hours. |
+| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, and a cumulative-spend sparkline. |
+| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the budget, hold counts, queue and paused lanes. |
+| Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
+| Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
+
+The five endpoints are read-only and aggregate-only, registered like
+`/api/widget/summary` and `/api/widget/skin`, and admitted by the widget token
+only — a request carrying the token against any other path, or any non-GET
+method, is refused. The customers endpoint returns counts and distributions
+only: no customer name, identity, domain or repository can appear in its
+payload, the same boundary the data-sharing rule draws between derived
+aggregates (fine, labelled) and private domains (never).

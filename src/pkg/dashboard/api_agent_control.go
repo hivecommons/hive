@@ -577,6 +577,9 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 		// layers so it applies when the agent starts (#18905).
 		s.claimAgentFieldOwnership(name, model, "")
 		s.noteModelIDNormalization(name, modelWarning)
+		// A Copilot effort the new model cannot take is cleared, and said so,
+		// rather than launched as a level the model rejects (#23087).
+		modelWarning = joinWarnings(modelWarning, s.clearCopilotEffortUnsupportedByModel(name, backend, model))
 		s.propagateToReplicas(name, model)
 		s.deps.Logger.Info("audit: model saved for agent not running", "agent", name, "model", model, "trigger", "dashboard-api")
 		s.auditFromRequest(r, "set_model", auditDetail("model", model), name)
@@ -594,6 +597,7 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 	// apply (which runs on every restart) does not reconcile it away.
 	s.claimAgentFieldOwnership(name, model, "")
 	s.noteModelIDNormalization(name, modelWarning)
+	modelWarning = joinWarnings(modelWarning, s.clearCopilotEffortUnsupportedByModel(name, backend, model))
 
 	s.propagateToReplicas(name, model)
 

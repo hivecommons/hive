@@ -1,0 +1,435 @@
+// Experience layers, the getting-started gate and the Skin Coach (RFC #22969,
+// ADR-0102 sections 6 and 9). Executes the shipped static-src functions in a
+// vm against a tiny fake DOM and a fake localStorage: no browser, no server.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = name => fs.readFileSync(path.join(__dirname, 'static-src/js', name + '.js'), 'utf8');
+
+function classList() {
+  const set = new Set();
+  return {
+    set,
+    add(...names) { names.forEach(n => set.add(n)); },
+    remove(...names) { names.forEach(n => set.delete(n)); },
+    contains(name) { return set.has(name); },
+    toggle(name, on) {
+      const want = on === undefined ? !set.has(name) : !!on;
+      if (want) set.add(name); else set.delete(name);
+      return want;
+    },
+  };
+}
+
+function element(id, attrs) {
+  const attributes = Object.assign({}, attrs || {});
+  return {
+    id,
+    hidden: false,
+    textContent: '',
+    innerHTML: '',
+    max: 0,
+    value: 0,
+    style: {},
+    classList: classList(),
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null; },
+    setAttribute(name, value) { attributes[name] = String(value); },
+    removeAttribute(name) { delete attributes[name]; },
+    focus() {},
+  };
+}
+
+function harness() {
+  const store = new Map();
+  const listeners = {};
+  const elements = {
+    'onboarding-gate': element('onboarding-gate'),
+    'onboarding-gate-hive-name': element('onboarding-gate-hive-name'),
+    'onboarding-gate-progress-text': element('onboarding-gate-progress-text'),
+    'onboarding-gate-progress-bar': element('onboarding-gate-progress-bar'),
+    'onboarding-gate-role-note': element('onboarding-gate-role-note'),
+    'onboarding-gate-steps': element('onboarding-gate-steps'),
+    'onboarding-gate-reclaim': element('onboarding-gate-reclaim'),
+    'onboarding-gate-optional': element('onboarding-gate-optional'),
+    'skin-coach-overlay': element('skin-coach-overlay'),
+    'skin-coach-body': element('skin-coach-body'),
+    'skin-coach-close': element('skin-coach-close'),
+    'oc-xp-tier': element('oc-xp-tier'),
+  };
+  const sectionOverview = element('overview-section', { 'data-dashboard-section': 'overview-section' });
+  const sectionAgents = element('agents-section', { 'data-dashboard-section': 'agents-section' });
+  const sectionRepos = element('repos-section', { 'data-dashboard-section': 'repos-section' });
+  const sections = [sectionOverview, sectionAgents, sectionRepos];
+  const autoMerge = element('repo-auto-merge-control', {
+    'data-experience-control': 'repo-auto-merge',
+    'data-acmm-min': '6',
+  });
+  const debugControl = element('debug-control', { 'data-ux-tier': 'advanced', 'data-acmm-min': '3' });
+  const controls = [autoMerge, debugControl];
+  const navOverview = element('nav-overview', { 'data-section': 'overview-section' });
+  navOverview.classList.add('active');
+  const navRepos = element('nav-repos', { 'data-section': 'repos-section' });
+  const navItems = [navOverview, navRepos];
+
+  const body = element('body');
+  const documentElement = element('html');
+  const head = element('head');
+  head.appendChild = () => {};
+  const document = {
+    body,
+    documentElement,
+    head,
+    hidden: false,
+    createElement(tag) {
+      const el = element('created-' + tag);
+      el.appendChild = () => {};
+      el.parentNode = null;
+      return el;
+    },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    dispatchEvent() {},
+    getElementById(id) { return elements[id] || null; },
+    querySelector(selector) {
+      if (selector === '.oc-nav-item.active[data-section]') return navOverview;
+      const section = selector.match(/^\[data-dashboard-section="(.+)"\]$/);
+      if (section) return sections.find(el => el.getAttribute('data-dashboard-section') === section[1]) || null;
+      if (selector[0] === '#') return elements[selector.slice(1)] || null;
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-experience-control], [data-acmm-min], [data-ux-tier]') return controls;
+      if (selector === '[data-dashboard-section]') return sections;
+      if (selector === '.oc-nav-item[data-section]') return navItems;
+      return [];
+    },
+  };
+  const toasts = [];
+  const window = {
+    _lastStatus: { hiveId: 'h1', acmmLevel: 1 },
+    innerWidth: 1440,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+  };
+  const ctx = vm.createContext({
+    document,
+    window,
+    console,
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: key => { store.delete(key); },
+      key: index => Array.from(store.keys())[index] || null,
+      get length() { return store.size; },
+    },
+    fetch: () => Promise.resolve({ ok: false, json: async () => null }),
+    setTimeout, clearTimeout,
+    // Timers in the gate (the 30s countdown tick) must not keep the test
+    // process alive: stub them so the harness never schedules real work.
+    setInterval: () => 0, clearInterval: () => {},
+    // The gate rides the shared dashboard interval registry (defined with the
+    // dashboard helpers); stub it so the countdown never schedules real work.
+    dashboardSetInterval: () => 0, dashboardClearInterval: () => {},
+    Date, JSON, Promise, Object, Array, String, Number, parseInt, isFinite,
+    CustomEvent: function CustomEvent(type, opts) { this.type = type; this.detail = opts && opts.detail; },
+    showToast: (message, kind) => toasts.push([kind, message]),
+    escapeHtml: value => String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    ocNavigate: () => {},
+    toggleSection: () => {},
+    hiveExperienceTierLabelFixture: null,
+  });
+  vm.runInContext(source('experience'), ctx);
+  vm.runInContext(source('onboarding-gate'), ctx);
+  vm.runInContext(source('skin-coach'), ctx);
+  return { ctx, document, window, elements, sections, controls, autoMerge, debugControl, navItems, body, store, toasts };
+}
+
+function matrixFixture() {
+  return {
+    apiVersion: 'experience.hivecommons.dev/v1',
+    levels: [1, 6],
+    tiers: ['beginner', 'intermediate', 'advanced'],
+    sections: ['overview-section', 'agents-section', 'repos-section'],
+    controls: [{ id: 'repo-auto-merge', minLevel: 6, tier: '' }],
+    layers: [
+      { level: 1, tier: 'beginner', visibleSections: ['overview-section'], hiddenSections: ['agents-section', 'repos-section'], collapsedSections: [], defaults: {}, allowedControls: [], fullConsole: false },
+      { level: 1, tier: 'intermediate', visibleSections: ['overview-section', 'agents-section'], hiddenSections: ['repos-section'], collapsedSections: [], defaults: {}, allowedControls: [], fullConsole: false },
+      { level: 1, tier: 'advanced', visibleSections: ['overview-section', 'agents-section'], hiddenSections: ['repos-section'], collapsedSections: [], defaults: {}, allowedControls: [], fullConsole: false },
+      { level: 6, tier: 'beginner', visibleSections: ['overview-section', 'agents-section', 'repos-section'], hiddenSections: [], collapsedSections: [], defaults: {}, allowedControls: ['repo-auto-merge'], fullConsole: false },
+      { level: 6, tier: 'intermediate', visibleSections: ['overview-section', 'agents-section', 'repos-section'], hiddenSections: [], collapsedSections: [], defaults: {}, allowedControls: ['repo-auto-merge'], fullConsole: false },
+      { level: 6, tier: 'advanced', visibleSections: ['overview-section', 'agents-section', 'repos-section'], hiddenSections: [], collapsedSections: [], defaults: {}, allowedControls: ['repo-auto-merge'], fullConsole: true },
+    ],
+  };
+}
+
+test('gate stays closed until required steps finish, then opens without a reload', () => {
+  const h = harness();
+  const gated = h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [
+      { id: 'github-app', done: false, reason: 'The Forge App is not installed.' },
+      { id: 'logins', done: false, reason: 'No model provider is signed in yet.' },
+    ],
+  });
+  assert.equal(gated, 'gated');
+  assert.equal(h.body.classList.contains('onboarding-gate-open'), true);
+  assert.equal(h.elements['onboarding-gate'].hidden, false);
+  assert.match(h.elements['onboarding-gate-steps'].innerHTML, /Install the Forge App/);
+  assert.match(h.elements['onboarding-gate-steps'].innerHTML, /Sign in to your AI provider/);
+  assert.match(h.elements['onboarding-gate-progress-text'].textContent, /0 of 2/);
+
+  // A partial or stale frame does not flash the dashboard open.
+  assert.equal(h.ctx.hiveApplyOnboardingGate({ steps: [{ id: 'github-app', done: true }] }), 'gated');
+  assert.equal(h.body.classList.contains('onboarding-gate-open'), true);
+
+  // One step finishing keeps it gated and updates progress.
+  h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [
+      { id: 'github-app', done: true, reason: 'Installed.' },
+      { id: 'logins', done: false, reason: 'No model provider is signed in yet.' },
+    ],
+  });
+  assert.match(h.elements['onboarding-gate-progress-text'].textContent, /1 of 2/);
+
+  // The last step finishes on the next status frame: the gate lifts in place.
+  const opened = h.ctx.hiveApplyOnboardingGate({
+    done: true,
+    steps: [
+      { id: 'github-app', done: true, reason: 'Installed.' },
+      { id: 'logins', done: true, reason: 'Signed in.' },
+    ],
+  });
+  assert.equal(opened, 'open');
+  assert.equal(h.body.classList.contains('onboarding-gate-open'), false);
+  assert.equal(h.elements['onboarding-gate'].hidden, true);
+  assert.ok(h.toasts.some(([kind]) => kind === 'success'));
+});
+
+test('layer resolution follows the ACMM level and viewer tier', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  const l1 = h.ctx.hiveExperienceResolve(1, 'beginner');
+  const l1advanced = h.ctx.hiveExperienceResolve(1, 'advanced');
+  const l6advanced = h.ctx.hiveExperienceResolve(6, 'advanced');
+  assert.deepEqual(l1.visibleSections, ['overview-section']);
+  assert.deepEqual(l1advanced.visibleSections, ['overview-section', 'agents-section']);
+  assert.equal(l6advanced.fullConsole, true);
+  assert.deepEqual(h.ctx.hiveExperienceResolve(0, 'beginner').visibleSections, ['overview-section']);
+  assert.equal(h.ctx.hiveExperienceResolve(99, 'advanced').fullConsole, true);
+  assert.equal(h.ctx.hiveExperienceResolve(3, 'made-up'), null);
+  assert.equal(h.ctx.hiveExperienceNormalizeTier('made-up'), 'beginner');
+  assert.equal(h.ctx.hiveExperienceTierLabel('advanced', 5), 'Advanced');
+  assert.equal(h.ctx.hiveExperienceTierLabel('advanced', 6), 'Full console');
+});
+
+test('an L1 hive never renders an L6-only control, even in the advanced tier', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  h.ctx.hiveExperienceApplyControls(1, 'advanced', h.ctx.hiveExperienceResolve(1, 'advanced'));
+  assert.equal(h.autoMerge.classList.contains('xp-control-hidden'), true);
+  assert.equal(h.debugControl.classList.contains('xp-control-hidden'), true);
+
+  h.ctx.hiveExperienceApplyControls(6, 'intermediate', h.ctx.hiveExperienceResolve(6, 'intermediate'));
+  assert.equal(h.autoMerge.classList.contains('xp-control-hidden'), false);
+  assert.equal(h.debugControl.classList.contains('xp-control-hidden'), true);
+
+  h.ctx.hiveExperienceApplyControls(6, 'advanced', h.ctx.hiveExperienceResolve(6, 'advanced'));
+  assert.equal(h.autoMerge.classList.contains('xp-control-hidden'), false);
+  assert.equal(h.debugControl.classList.contains('xp-control-hidden'), false);
+});
+
+test('the persisted tier round-trips per hive and applies the resolved sections', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'beginner');
+  h.ctx.hiveExperienceSetTier('advanced', h.window._lastStatus);
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced');
+  assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'advanced');
+  // Another person on the same browser keeps their own tier.
+  assert.equal(h.ctx.hiveExperiencePersistedTier('h2'), 'beginner');
+  h.ctx.hiveExperienceSetTier('intermediate', h.window._lastStatus);
+  assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'intermediate');
+});
+
+test('coach suggestion is propose-only until the person confirms', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  h.store.clear();
+  const proposal = h.ctx.hiveSkinCoachPropose(
+    { focus: 'review', where: 'phone', amount: 'essentials', vibe: 'dark' },
+    { sections: { 'pr-throughput-section': { opens: 4 } }, devices: { phone: 3 }, densityChanges: 2 }
+  );
+  assert.equal(proposal.tier, 'beginner');
+  assert.equal(proposal.skin, 'hive/hive-dark');
+  assert.equal(proposal.density, 'compact');
+  assert.ok(proposal.reasons.length >= 4);
+  // Proposing writes nothing and applies nothing.
+  assert.equal(h.store.size, 0);
+  assert.equal(h.body.classList.contains('xp-tier-advanced'), false);
+
+  h.ctx.hiveSkinCoachApplyProposal(proposal);
+  assert.equal(h.store.get('hive.skin.selected.h1'), 'hive/hive-dark');
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'beginner');
+  const record = JSON.parse(h.store.get('hive.skin.coach.record.h1'));
+  assert.equal(record.proposal.skin, 'hive/hive-dark');
+  assert.ok(record.appliedAt);
+});
+
+test('dismiss and never paths persist, and never applies a proposal', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  h.store.clear();
+  h.ctx.hiveSkinCoachDismiss();
+  let record = JSON.parse(h.store.get('hive.skin.coach.record.h1'));
+  assert.ok(record.dismissedAt);
+  assert.equal(record.proposal, undefined);
+  assert.equal(h.store.has('hive.skin.selected.h1'), false);
+
+  h.ctx.hiveSkinCoachNever();
+  record = JSON.parse(h.store.get('hive.skin.coach.record.h1'));
+  assert.equal(record.off, true);
+  assert.equal(h.store.has('hive.skin.selected.h1'), false);
+});
+
+test('the Skin Coach has no network path (local signals only)', () => {
+  const coach = source('skin-coach');
+  assert.equal(/\bfetch\s*\(/.test(coach), false);
+  assert.equal(/EventSource|sendBeacon|navigator\.sendBeacon/.test(coach), false);
+  assert.match(coach, /stay in this browser on this spoke/);
+});
+
+test('section opens and density changes are counts stored locally', () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  h.store.clear();
+  h.ctx.hiveSkinCoachRecordSection('pr-throughput-section');
+  h.ctx.hiveSkinCoachRecordSection('pr-throughput-section');
+  h.ctx.hiveSkinCoachRecordSection('cost-panel');
+  h.ctx.hiveSkinCoachRecordDensityChange();
+  const signals = JSON.parse(h.store.get('hive.experience.signals.h1'));
+  assert.equal(signals.sections['pr-throughput-section'].opens, 2);
+  assert.equal(signals.sections['cost-panel'].opens, 1);
+  assert.equal(signals.densityChanges, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(signals, 'titles'), false);
+});
+
+test('raising the ACMM level plays the New-at-L reveal once, and only upward', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  // A first visit records the level without fanfare.
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  assert.equal(h.toasts.length, 0);
+  assert.equal(h.store.get('hive.experience.level.h1'), '1');
+  // The same level stays quiet.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(h.toasts.length, 0);
+  // A rise toasts and highlights the sections the level made visible.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.ok(h.toasts.some(([kind, message]) => kind === 'success' && /^New at L6/.test(message)));
+  assert.equal(h.sections[0].classList.contains('xp-levelup'), false);
+  assert.equal(h.sections[1].classList.contains('xp-levelup'), true);
+  assert.equal(h.sections[2].classList.contains('xp-levelup'), true);
+  // Re-applying the same level does not repeat the reveal.
+  const toastsBefore = h.toasts.length;
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.equal(h.toasts.length, toastsBefore);
+  // A drop stores the level quietly.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 2 });
+  assert.equal(h.toasts.length, toastsBefore);
+  assert.equal(h.store.get('hive.experience.level.h1'), '2');
+  // Another hive keeps its own level record.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h2', acmmLevel: 3 });
+  assert.equal(h.store.get('hive.experience.level.h2'), '3');
+});
+
+// S-27 (#23036): the untagged-control ratchet. A dashboard control is an
+// element wired with data-action / data-change-action; RFC #22969 section 6
+// defaults untagged controls to the intermediate tier, so the count may only
+// fall. Tag new controls with data-ux-tier (plus data-acmm-min where the
+// ACMM level matters) or lower this baseline in the same PR.
+const UNTAGGED_CONTROL_BASELINE = 1969;
+
+test('untagged-control ratchet: the shipped dashboard controls carry an experience tag', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+  const controlAttribute = /data-(?:change-)?action="[^"]*"/g;
+  let untagged = 0;
+  let match;
+  while ((match = controlAttribute.exec(html))) {
+    const tagStart = html.lastIndexOf('<', match.index);
+    const tagEnd = html.indexOf('>', match.index);
+    const tag = html.slice(tagStart, tagEnd < 0 ? match.index + match[0].length : tagEnd + 1);
+    if (!/data-(?:ux-tier|acmm-min|experience-control)=/.test(tag)) untagged += 1;
+  }
+  assert.ok(untagged <= UNTAGGED_CONTROL_BASELINE,
+    'untagged dashboard controls rose to ' + untagged + ' (baseline ' + UNTAGGED_CONTROL_BASELINE + '): ' +
+    'tag the new control with data-ux-tier, and data-acmm-min where the ACMM level matters, ' +
+    'or lower the baseline in the same PR that removes untagged controls');
+});
+
+test('the reclaim countdown renders only from a valid server deadline', () => {
+  const h = harness();
+  const remaining = h.ctx.hiveOnboardingGateReclaimRemaining;
+  // Absent, empty and invalid deadlines never render a timer.
+  assert.equal(remaining('', Date.now()), null);
+  assert.equal(remaining(undefined, Date.now()), null);
+  assert.equal(remaining('not-a-time', Date.now()), null);
+  // Valid deadline: derived from the server value, never a client TTL.
+  const now = Date.parse('2026-12-11T10:00:00Z');
+  const r = remaining('2026-12-11T12:30:00Z', now);
+  assert.equal(r.expired, false);
+  assert.equal(r.text, '2h 30m');
+  // A passed deadline is "expired", not a negative countdown.
+  const past = remaining('2026-12-11T09:00:00Z', now);
+  assert.equal(past.expired, true);
+
+  h.ctx.hiveApplyOnboardingGate({ done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }], reclaim_deadline: '2099-12-11T12:30:00Z' });
+  assert.equal(h.elements['onboarding-gate-reclaim'].hidden, false);
+  assert.match(h.elements['onboarding-gate-reclaim'].textContent, /Time left to finish setup/);
+
+  h.ctx.hiveApplyOnboardingGate({ done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }] });
+  assert.equal(h.elements['onboarding-gate-reclaim'].hidden, true);
+  assert.equal(h.elements['onboarding-gate-reclaim'].textContent, '');
+});
+
+test('auto-switch to the beginner tier happens once and never overrides a personal pick', async () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 4 };
+  h.store.clear();
+  // No personal pick: the switch runs, sets beginner and marks completion.
+  const first = await h.ctx.hiveFirstRunAutoSwitch(h.window._lastStatus);
+  assert.equal(first, true);
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'beginner');
+  assert.equal(h.store.get('hive.first-run.completed.v1:h1'), '1');
+  // Idempotent: a second call does nothing.
+  assert.equal(await h.ctx.hiveFirstRunAutoSwitch(h.window._lastStatus), false);
+
+  // A person with a personal skin pick is never overridden, and a completed
+  // first run is never re-switched.
+  const h2 = harness();
+  h2.window._lastStatus = { hiveId: 'h2', acmmLevel: 2 };
+  h2.store.clear();
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('person', h2.window._lastStatus), false);
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('device', h2.window._lastStatus), true);
+  h2.ctx.hiveFirstRunMarkCompleted(h2.window._lastStatus);
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('device', h2.window._lastStatus), false);
+  assert.equal(await h2.ctx.hiveFirstRunAutoSwitch(h2.window._lastStatus), false);
+});
+
+test('the optional budget step is never part of the required steps', () => {
+  const h = harness();
+  h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [{ id: 'github-app', done: false, reason: 'x' }],
+    budget_presets: [{ id: 'small', label: 'Small', totalTokens: 5000000, periodDays: 7, recommended: true }],
+  });
+  assert.doesNotMatch(h.elements['onboarding-gate-steps'].innerHTML, /budget/i);
+  assert.equal(h.elements['onboarding-gate-optional'].hidden, false);
+  assert.match(h.elements['onboarding-gate-optional'].innerHTML, /optional, recommended/);
+});

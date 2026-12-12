@@ -1,0 +1,100 @@
+    /* ── Grid regions, spans and chart styles (RFC #22969 S-16/S-12) ──────
+       #hive-dashboard-root becomes a 12-column grid: every direct child
+       spans all columns by default, so the default dashboard renders exactly
+       as the single column it always was. A skin's spans (full, half,
+       third) and regions (aside) then arrange sections side by side, and
+       each section becomes a container so its contents can respond to the
+       width the skin actually gave them (container queries, not another
+       viewport breakpoint).
+
+       Spans collapse back to full width when the root is too narrow — that
+       rule lives in a container query on the root itself, so a half-span
+       section in a narrow window behaves like the phone form factor without
+       the page asking how wide the viewport is. */
+
+    /* 48rem root width: below this, half and third spans read as cramped
+       slivers; two side-by-side cards need roughly a desktop content area.
+       The wide aside opens at a 120rem viewport (the RFC's wide form
+       factor), which is a viewport question — the root's own grid — so it
+       stays a media query; it only ever widens the page. */
+    #hive-dashboard-root {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: var(--sp-5);
+      /* Replaces the per-section top and bottom margins below: grid rows
+         do not collapse margins, so the gaps move here to keep the exact
+         rhythm the block layout had (sp-6 between sections). */
+      row-gap: var(--sp-6);
+      padding-bottom: var(--sp-6);
+      container-type: inline-size;
+      container-name: hive-dashboard;
+      --skin-aside-min: 22.5rem;
+      --skin-aside-max: 30rem;
+    }
+    #hive-dashboard-root > * { grid-column: 1 / -1; }
+    #hive-dashboard-root > [data-dashboard-section] {
+      margin-top: var(--sp-0) !important;
+      margin-bottom: var(--sp-0) !important;
+      min-width: 0;
+      /* Each section is a container of its own: what is inside a half-span
+         section can ask how wide that section is and lay itself out for
+         the room it really has. */
+      container-type: inline-size;
+      container-name: hive-section;
+    }
+    #hive-dashboard-root > #dash-notices { margin-bottom: var(--sp-0); }
+
+    /* Spans (RFC form-factor table: desktop, wide and tv). */
+    #hive-dashboard-root > [data-dashboard-section].span-half { grid-column: span 6; }
+    #hive-dashboard-root > [data-dashboard-section].span-third { grid-column: span 4; }
+    #hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / -1; }
+    @container hive-dashboard (max-width: 47.99rem) {
+      #hive-dashboard-root > [data-dashboard-section].span-half,
+      #hive-dashboard-root > [data-dashboard-section].span-third,
+      #hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / -1; }
+    }
+
+    /* The aside region (wide form factor): a 13th lane opens beside the
+       twelve content columns and sections a skin moves there stack down
+       it, sharing rows with the main flow. On any narrower viewport the
+       lane does not exist and aside sections are ordinary full-span
+       sections. */
+    @media (min-width: 120rem) {
+      #hive-dashboard-root:has(> .region-aside) {
+        grid-template-columns: repeat(12, minmax(0, 1fr)) minmax(var(--skin-aside-min), var(--skin-aside-max));
+      }
+      #hive-dashboard-root:has(> .region-aside) > * { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-full { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-half { grid-column: span 6; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-third { grid-column: span 4; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
+    }
+
+    /* The owner's layout-lock policy hides the grips: viewers cannot reorder
+       or hide sections while the owner has locked the arrangement. */
+    body.dashboard-layout-locked [data-dashboard-grip],
+    body.dashboard-layout-locked .oc-nav-drag-handle,
+    body.dashboard-layout-locked .oc-nav-hide-toggle { display: none !important; }
+
+    /* ── hiveChart styles (RFC #22969 S-12) ──
+       Everything js/charts.js draws is styled here and by the --chart-*
+       tokens; a chart never carries a raw color or size of its own. */
+    .hc-chart { display: inline-flex; flex-direction: column; gap: var(--sp-1); max-width: 100%; font-size: var(--fs-2xs); }
+    .hc-svg { display: block; max-width: 100%; overflow: visible; }
+    .hc-line { fill: none; stroke: var(--chart-1); stroke-width: var(--chart-stroke-w); stroke-linecap: round; stroke-linejoin: round; }
+    .hc-area-fill { fill: var(--chart-1); fill-opacity: var(--chart-fill-opacity); }
+    .hc-grid { stroke: var(--chart-grid); stroke-width: 1; }
+    .hc-axis { fill: var(--chart-axis); font-size: var(--fs-2xs); }
+    .hc-dot { fill: var(--chart-1); }
+    .hc-bar { fill: var(--chart-1); }
+    .hc-heat { fill: var(--chart-1); }
+    .hc-track { fill: none; stroke: var(--chart-grid); stroke-width: var(--chart-stroke-w); }
+    .hc-arc-fill { fill: var(--chart-1); fill-opacity: var(--chart-fill-opacity); }
+    .hc-value { fill: var(--text); font-size: var(--fs-sm); }
+    .hc-number-value { font-size: var(--fs-xl); font-weight: var(--fw-bold); color: var(--chart-1); }
+    .hc-number-label { color: var(--text-muted); font-size: var(--fs-2xs); }
+    .hc-data { color: var(--text-muted); font-size: var(--fs-2xs); }
+    .hc-data summary { cursor: pointer; user-select: none; }
+    .hc-data table { border-collapse: collapse; margin-top: var(--sp-1); }
+    .hc-data th, .hc-data td { padding: var(--sp-1) var(--sp-3); border: var(--line-width) solid var(--line-subtle); text-align: right; }
+    .hc-data th { color: var(--text); font-weight: var(--fw-semibold); }

@@ -9,10 +9,10 @@ Registry (**GHCR**).
 | Channel | Intended meaning |
 |---|---|
 | `stable` | Newest build promoted as generally safe to run. |
-| `candidate` | A v5 build awaiting the observation/waiting period (“soak”) before stable promotion. |
-| `edge` | The newest v6 build, with no soak period; not the newest v5 stable build. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
+| `candidate` | A v6 build awaiting the observation/waiting period (“soak”) before stable promotion. |
+| `edge` | The newest v6 build, with no soak period, so it can be ahead of `stable`. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
 
-> **Promotion policy:** the channels diverge by release line and maturity. Every green merge to **`v5`** retags **`candidate`** (and `:latest`); **`stable`** advances later by digest through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes. Merges to **`v6`** retag **`edge`**, so `edge` is an active-development v6 build, not a synonym for `stable`. **`v4`** is a maintenance line: its builds publish only `v4-latest` and short-SHA tags, no channel (#7721 Phase 1).
+> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`** and **`edge`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is still published from `v6`, so it is not a synonym for `stable`. **`v5`** still publishes `:latest`, and its `docker.yml` may keep retagging `candidate` until #23194 merges. **`v7`** is a release line that publishes only `v7-latest` and short-SHA tags: its `docker.yml` passes `v6` as the release branch, so a `v7` build adds no channel. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the
@@ -30,7 +30,7 @@ a read-only badge.
 
 ## Testing v6 changes
 
-`stable` is promoted from `v5`, so the default `:stable` image in the v6 docs and manifests is a v5 build and does not contain fixes that merged only to `v6`. To test a v6 change, run `edge` instead; the defaults stay on `:stable` ([#11742](https://github.com/hivecommons/hive/issues/11742)).
+`stable` is promoted from the `v6` candidate, so it can lag the newest `v6` build by the soak period. To test the newest `v6` change, run `edge` instead; the defaults stay on `:stable` ([#11742](https://github.com/hivecommons/hive/issues/11742)).
 
 - **Kubernetes / kind:** from the overlay directory, `kustomize edit set image ghcr.io/hivecommons/hive:edge`, then apply. On kind, `kind load docker-image ghcr.io/hivecommons/hive:edge --name hive` avoids re-pulling into each cluster.
 - **Docker Compose:** set `image: ghcr.io/hivecommons/hive:edge` in `src/docker-compose.yaml`.
@@ -44,13 +44,13 @@ podman inspect --format '{{index .Config.Labels "org.opencontainers.image.revisi
 
 ## How channels are published
 
-Channels are **retags, not rebuilds**. Each release line's `docker.yml` workflow adds fast-moving channels as extra tags in the same `docker buildx imagetools create` call that publishes the branch's `-latest` and immutable short-SHA tags, so a channel always points at an already-built, multi-arch digest. Builds of branch `v5` publish `candidate`; the separate stable-promotion workflow later retags `stable` to the digest for the newest build that crossed the 24-hour line after the soak gate passes. Builds of branch `v6` publish `edge`. All three images get their line's channels in both published orgs:
+Channels are **retags, not rebuilds**. Each release line's `docker.yml` workflow adds fast-moving channels as extra tags in the same `docker buildx imagetools create` call that publishes the branch's `-latest` and immutable short-SHA tags, so a channel always points at an already-built, multi-arch digest. Builds of branch `v6` publish `candidate` and `edge`; the separate stable-promotion workflow later retags `stable` to the digest for the newest `v6` build that crossed the 24-hour line after the soak gate passes. Builds of branch `v5` still publish `latest`, and `candidate` until #23194 merges. All three images get their line's channels in both published orgs:
 
 - `ghcr.io/hivecommons/hive` and `ghcr.io/kubestellar/hive`
 - `ghcr.io/hivecommons/hive-contributor` and `ghcr.io/kubestellar/hive-contributor`
 - `ghcr.io/hivecommons/hive-hub` and `ghcr.io/kubestellar/hive-hub`
 
-The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches (`v5`, `v6`) publish channels — a feature-branch build can never move a production channel.
+The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches that own a channel (`v6`, and `v5` until #23194 merges) publish channels - a `v7` or feature-branch build can never move a production channel.
 
 Publishing is monotonic by workflow run number. Every successful multi-arch build receives its immutable short-SHA tag even if a newer merge has already reached the branch. If that exact short-SHA tag already exists, a re-run leaves it untouched. Moving tags (the branch's `-latest` tag and fast channels such as `candidate`/`edge`) advance only when that build is newer than the generation currently published; an older workflow that runs out of queue order publishes only any missing immutable tag. `stable` uses the same generation guard during digest promotion, so a delayed promotion cannot move it backwards over a newer stable. Registry inspection failures fail the publish or promotion job instead of producing a silent green skip.
 
@@ -123,7 +123,7 @@ How to read it:
 - `↓N vs candidate` (amber) — N commits are on `candidate` that `stable` does not have: the promotion backlog for that hop.
 - `↑N` (blue) — N commits are on this channel that its upstream does not have. Both arrows can appear at once: the channels follow different branches, and a branch synced from another both carries commits the other lacks and misses commits merged since the sync. GitHub's compare API reports this as *diverged*, and the UI shows **both** counts rather than collapsing them into a direction that does not exist. The tooltip spells out the full sentence.
 - `in sync with candidate` — the two stages resolve to the same commit (or the compare returned no counts).
-- `↓N 3d 5h vs candidate` — when a row is a plain ancestor of its upstream (compare status *behind*), the amber duration after the count is how much **older** the promoted build is than the upstream's: the difference between the two rows' commit timestamps. It appears only for that pure-behind case. A *diverged* pair (`candidate` on v5 vs `edge` on v6) shares no single line of history, so a time gap there would compare two unrelated clocks — those rows show commit counts only.
+- `↓N 3d 5h vs candidate` — when a row is a plain ancestor of its upstream (compare status *behind*), the amber duration after the count is how much **older** the promoted build is than the upstream's: the difference between the two rows' commit timestamps. It appears only for that pure-behind case. A *diverged* pair (for example, a `stable` still on a v5 build vs `candidate` on v6) shares no single line of history, so a time gap there would compare two unrelated clocks — those rows show commit counts only.
 - **No distance shown at all** — the compare could not be resolved. This is deliberate: rendering `0` would read as "level with upstream", the one answer that must never be guessed, since it turns a stalled promotion into a healthy-looking row.
 
 Each row also carries the **commit timestamp** of the build it points at (`<sha> 2026-09-21 16:51`, viewer's local time, minute precision; the tooltip has the UTC RFC3339 value). It is the committer date of that SHA, fetched hub-side (`pkg/hub/channel_commit_date.go`) and cached permanently. A row whose date could not be fetched shows no stamp rather than a placeholder.
@@ -141,14 +141,14 @@ Both reads, like every other hub-originated `api.github.com` call (branch tips, 
 
 The hive's tracked channel is stored hub-side in the per-hive metadata record (`tracked_channel` in `/data/saas/hives/<hive-id>/meta.json`, on the hub PVC). It is set when you switch to a channel and cleared when you switch to a plain branch. Two failure modes are specifically handled:
 
-- **Heartbeats do not erase it.** A channel image still reports its built-from branch (currently `v5` for stable/candidate or `v6` for edge); the pill overlays the persisted channel at read time instead of treating that branch as the tracking choice ([#3750](https://github.com/hivecommons/hive/pull/3750)).
+- **Heartbeats do not erase it.** A channel image still reports its built-from branch (currently `v6` for stable, candidate and edge); the pill overlays the persisted channel at read time instead of treating that branch as the tracking choice ([#3750](https://github.com/hivecommons/hive/pull/3750)).
 - **Hub restarts do not drop an in-flight switch.** The in-memory switch instruction is re-armed from the persisted record on the next heartbeat, as long as the spoke is not mid-upgrade and its reported image tag differs from the tracked channel ([#3771](https://github.com/hivecommons/hive/pull/3771)). This also self-heals a hive whose delivered upgrade drifted it off the channel tag.
 
 </details>
 
 ## Spoke navbar badge
 
-A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v5) · floating`. The linked short SHA identifies the running build, `stable (v5)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v5-latest` renders as `a1b2c3d · v5 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v5 · pinned`.
+A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
 
 The tooltip includes the running SHA, channel when present, built-from branch, authoritative Deployment image ref, and tracking mode. The spoke derives both channel and tracking mode server-side from its cached in-cluster Deployment image lookup; browser code does not infer mutability from tag strings. If the Deployment cannot be read (for example, during a plain `docker run`) or its image ref is malformed, the badge says `tracking unknown` and the API does not expose the untrusted ref. This preserves the distinction between unknown provenance and an intentional pin. The channel portion was introduced by [#3762](https://github.com/hivecommons/hive/pull/3762); the tracking detail is specified by [#6321](https://github.com/hivecommons/hive/issues/6321).
 
@@ -171,7 +171,7 @@ a newer image. Your hive still has to notice that target and roll onto it. The
 normal path is:
 
 1. **A build becomes eligible for `stable`.** The stable-promotion workflow runs
-   about hourly and promotes the newest `v5` build that passed the
+   about hourly and promotes the newest `v6` candidate that passed the
    [24-hour stable soak](stable-soak-policy.md). Moving `stable` is a retag of an
    already-built image, not a rebuild.
 2. **The hub refreshes its channel answer.** The hub caches channel resolution
@@ -217,7 +217,7 @@ normal path is:
    `autoUpdate.heldReason` / `heldAt`, so a missed window is explained instead
    of only showing the previous upgrade. On a `stable` hive the `Next update`
    / `overdue since` line is the **channel's** next promotion estimate (the
-   newest `v5` build's 24-hour soak deadline), not your hive's daily or weekly
+   newest `v6` candidate's 24-hour soak deadline), not your hive's daily or weekly
    window; `overdue since` means a build crossed the soak line and the hub has
    not promoted it yet, and says nothing about whether your hive rolled.
    While a hub-managed spoke drains in-flight agent kicks before restarting
@@ -268,8 +268,8 @@ Channels are **retags, not rebuilds**. Each release line's `docker.yml`
 workflow adds fast-moving channels in the same `docker buildx imagetools create`
 call as its branch `-latest` and immutable short-SHA tags. Each tag points
 at an already-built multi-architecture digest (an exact image identifier).
-v5 builds publish `candidate`; stable promotion later retags the newest
-eligible build after its age and other gates pass. v6 builds publish `edge`.
+v6 builds publish `candidate` and `edge`; stable promotion later retags the
+newest eligible v6 candidate after its age and other gates pass.
 All three images have their line's channels in the `hivecommons` org:
 
 - `ghcr.io/hivecommons/hive`
@@ -280,7 +280,8 @@ All three images have their line's channels in the `hivecommons` org:
 `ghcr.io/kubestellar/hive-contributor` stopped updating on 2026-12-01. Anything
 still pinned to them keeps pulling stale tags; switch to the
 `ghcr.io/hivecommons/...` names above. Only release branches
-(`v5`, `v6`) publish channels, never feature branches.
+that own a channel (`v6`, and `v5` until #23194 merges) publish channels, never
+`v7` or feature branches.
 
 Publishing is monotonic by workflow run number. Each successful multi-arch
 build gets its immutable short-SHA tag even if a newer merge already landed.

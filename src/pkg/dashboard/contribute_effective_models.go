@@ -214,7 +214,15 @@ type contributeEffectiveModelsCoverage struct {
 // of the nothing-to-ship rate) from the run log (a row with no runs keeps the
 // bound as-is). Unattributed rows (model unknown) are never ranked.
 type contributeEffectiveModelRow struct {
-	Model              string                       `json:"model"`
+	Model string `json:"model"`
+	// Heading is the bold one-line name of the run configuration the row
+	// covers ("claude-sonnet-5.5 (medium) · claude"); empty on the model
+	// rollup. CLI and ModelSpellings explain it: the backend that ran the
+	// configuration and the raw model spellings folded into one row
+	// (hivecommons/hive#23154).
+	Heading            string                       `json:"heading,omitempty"`
+	CLI                string                       `json:"cli,omitempty"`
+	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
 	Backend            string                       `json:"backend"`
 	Backends           []string                     `json:"backends,omitempty"`
 	Sources            []governorPRModelSource      `json:"sources,omitempty"`
@@ -305,6 +313,9 @@ type contributeEffectiveModelRow struct {
 	// with no run configuration lands in the explicit "configuration
 	// unknown" bucket and is never merged into solo.
 	Effort        string `json:"effort,omitempty"`
+	EffortLabel   string `json:"effort_label,omitempty"`
+	InferredRuns  int    `json:"inferred_runs,omitempty"`
+	UnknownRuns   int    `json:"unknown_runs,omitempty"`
 	ConfigID      string `json:"config_id,omitempty"`
 	Configuration string `json:"configuration,omitempty"`
 	// ModelVersions is the distinct provider-reported model versions
@@ -347,6 +358,8 @@ type contributeEffectiveModelRow struct {
 
 type effectiveRunStats struct {
 	Runs                  int
+	InferredRuns          int
+	UnknownRuns           int
 	VerifiedPRRuns        int
 	FailedRuns            int
 	TaskFailedRuns        int
@@ -407,6 +420,7 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
+	prs, runs = s.modelStatsEfforts(prs, runs)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
@@ -700,6 +714,12 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			continue
 		}
 		st.Runs++
+		switch effortSourceOfClass(rec) {
+		case effortSourceInferredDefault:
+			st.InferredRuns++
+		case effortSourceUnknown:
+			st.UnknownRuns++
+		}
 		// Per-role token usage (#22331 family): folded in after the run
 		// counts so a usage-known run is exactly a run the row already
 		// counts, and an environment failure never reports model work.
@@ -821,6 +841,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 		return
 	}
 	row.RunCount = st.Runs
+	row.InferredRuns, row.UnknownRuns = st.InferredRuns, st.UnknownRuns
 	row.VerifiedPRRuns = st.VerifiedPRRuns
 	row.FailedRuns = st.FailedRuns
 	row.TaskFailedRuns = st.TaskFailedRuns

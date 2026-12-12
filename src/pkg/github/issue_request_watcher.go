@@ -122,6 +122,7 @@ type IssueRequest struct {
 	// OverrideReason is required to deliberately close a human-filed bug-family
 	// issue before reporter confirmation (duplicate, not-a-bug, reporter asked).
 	OverrideReason string `json:"override_reason,omitempty"` // close only
+	StateReason    string `json:"state_reason,omitempty"`    // close only
 	// Parent is an optional issue number in the same repo. When set on an
 	// "issue" request, the watcher links the newly created issue to it as a
 	// GitHub sub-issue (POST .../issues/{parent}/sub_issues) after creating it,
@@ -834,7 +835,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		// Filed unclaimed = filed for outside help (#17299): the filer's
 		// later claim is refused by IssueStartBlockReason. --parent children
 		// are the hive's own decomposition backlog, so they stay unmarked.
-		body = withFiledForHelpMarker(body, req.Agent)
+		// project.filed_for_help_release_after: off writes no marker
+		// (hivecommons/hive#23105): a hive with no outside contributors
+		// leaves its self-filed issues to the filer.
+		if off, _ := c.filedForHelpRelease(); !off {
+			body = withFiledForHelpMarker(body, req.Agent)
+		}
 	}
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)
@@ -1292,6 +1298,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 	case "close":
+		switch req.StateReason {
+		case "", IssueStateReasonCompleted, "not_planned":
+		default:
+			c.denyIssueRequest(path, req, fmt.Sprintf("issue close refused: invalid state_reason %q; use completed or not_planned, or omit it", req.StateReason), nowFn)
+			return
+		}
 		// An issue with an open sub-issue is not finished, so an agent may
 		// not close it, with or without an override reason
 		// (automated_close_open_subissues.go). A pull request is not
@@ -1305,7 +1317,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
-		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{OverrideReason: req.OverrideReason})
+		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
+			OverrideReason: req.OverrideReason,
+			StateReason:    req.StateReason,
+		})
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
@@ -1595,6 +1610,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 	// ledger's mutex: it admits the agent a kick already listed, or lists an
 	// unheld issue to the first claimant, so exactly one replica wins and the
 	// other finds the sibling's listing and backs off.
+	recorded := false
 	if c.issueClaimCommit != nil {
 		won, holder, err := c.issueClaimCommit(ctx, repo, number, agent)
 		if err != nil {
@@ -1603,6 +1619,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		if !won {
 			return &claimHeldError{holder: holder}
 		}
+		recorded = holder != IssueClaimUnrecorded
 	}
 	if err := c.AddLabelsFresh(ctx, repo, number, c.claimOwnershipLabel(agent)); err != nil {
 		return err
@@ -1611,6 +1628,13 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		return err
 	}
 	c.markInProgressStarted(ctx, repo, number, agent, nowFn())
+	if !recorded {
+		// A ledger-recorded claim's OnClaimed hook releases the marker
+		// (cmd/hive githubClaimHooks). With no guard, or a guard that ran
+		// without a ledger (claims disabled), no hook fires and this claim
+		// is final here.
+		c.ReleaseFiledForHelpForClaim(ctx, repo, number, agent)
+	}
 	return nil
 }
 

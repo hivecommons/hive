@@ -73,6 +73,65 @@ func TestLatePullRequestUpgradesTheOutcome(t *testing.T) {
 	}
 }
 
+func TestReviewedOutcomePersistsAndTakesPriority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "k.json")
+	s, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Delivered("a", t0)
+	s.TurnEnded("a", "stand-down", "nothing else", t0, t0.Add(time.Minute))
+	reviewAt := t0.Add(2 * time.Minute)
+	s.Reviewed("a", reviewAt)
+	s.Reviewed("a", reviewAt.Add(time.Minute))
+
+	reopened, err := Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reopened.Records("a", 1)[0]
+	if r.ReviewAt == nil || !r.ReviewAt.Equal(reviewAt) {
+		t.Fatalf("review signal not persisted or overwritten: %+v", r)
+	}
+	v := ViewOf(r, reviewAt, true)
+	if v.Kind != KindReviewed || v.Summary != "reviewed" || !v.At.Equal(reviewAt) {
+		t.Fatalf("review outcome: %+v", v)
+	}
+	commentAt := reviewAt.Add(time.Minute)
+	r.CommentAt = &commentAt
+	if got := Derive(r, commentAt, true).Kind; got != KindReviewed {
+		t.Fatalf("review should outrank comment: %q", got)
+	}
+	r.PushAt = &commentAt
+	if got := Derive(r, commentAt, true).Kind; got != KindPushedCommit {
+		t.Fatalf("push should outrank review: %q", got)
+	}
+}
+
+func TestReviewOutsideKickIsNotAttributed(t *testing.T) {
+	s, _ := Open("", nil)
+	s.Refused("refused", Trigger{}, "paused", "", t0)
+	s.Reviewed("refused", t0.Add(time.Minute))
+	s.Delivered("late", t0)
+	s.TurnEnded("late", "ended", "", t0, t0.Add(time.Minute))
+	s.Reviewed("late", t0.Add(time.Minute+ActionGrace+time.Second))
+	for _, agent := range []string{"refused", "late"} {
+		if r := s.Records(agent, 1)[0]; r.ReviewAt != nil {
+			t.Fatalf("%s: unrelated review attributed: %+v", agent, r)
+		}
+	}
+}
+
+func TestReviewResetsNoProgressLedger(t *testing.T) {
+	l := NewLedger(2, 4)
+	key := Key{PromptHash: "prompt", HeadSHA: "head"}
+	l.Observe("a", ProgressKey{Key: key, Outcome: KindEndedNoVisibleAction}, t0)
+	l.Observe("a", ProgressKey{Key: key, Outcome: KindReviewed}, t0.Add(time.Minute))
+	if _, escalated := l.Observe("a", ProgressKey{Key: key, Outcome: KindEndedNoVisibleAction}, t0.Add(2*time.Minute)); escalated {
+		t.Fatal("review did not reset the no-progress run")
+	}
+}
+
 func TestActionOutsideAnyKickIsNotAttributed(t *testing.T) {
 	s, _ := Open("", nil)
 	s.Delivered("a", t0)

@@ -27,11 +27,11 @@ func effectiveSplitKey(model, effort, configID string) string {
 	return model + "\x00" + effort + "\x00" + configID
 }
 
-// effectiveSplitRunConfig is the run configuration a record is counted under,
-// with the executor the row is named by: the run config's executor, else the
-// record's own model (taskRunConfigKey's rule).
+// effectiveSplitRunConfig is the read-time grouped run configuration a record
+// is counted under, with the executor the row is named by: the run config's
+// executor, else the record's own model (taskRunConfigKey's rule).
 func effectiveSplitRunConfig(rec TaskRunRecord) RunConfig {
-	rc := rec.EffectiveRunConfig()
+	rc := groupedRunConfig(rec.EffectiveRunConfig())
 	if strings.TrimSpace(rc.ExecutorModel) == "" {
 		rc.ExecutorModel = strings.TrimSpace(rec.Model)
 	}
@@ -63,10 +63,11 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 	cutoff := governorPRModelsCutoff(window, now)
 	byPR := runConfigsByPR(runs)
 	type state struct {
-		row      contributeEffectiveModelRow
-		rc       RunConfig
-		rework   reworkAccumulator
-		backends map[string]bool
+		row       contributeEffectiveModelRow
+		rc        RunConfig
+		rework    reworkAccumulator
+		backends  map[string]bool
+		spellings map[string]bool
 	}
 	rows := map[string]*state{}
 	get := func(key string, rc RunConfig) *state {
@@ -82,12 +83,15 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 			st = &state{
 				row: contributeEffectiveModelRow{
 					Model:         modelfamily.Canonical(rc.ExecutorModel),
+					Heading:       rc.Heading(),
+					CLI:           strings.TrimSpace(rc.Backend),
 					Effort:        effort,
 					ConfigID:      rc.ID,
 					Configuration: label,
 				},
-				rc:       rc,
-				backends: map[string]bool{},
+				rc:        rc,
+				backends:  map[string]bool{},
+				spellings: map[string]bool{},
 			}
 			rows[key] = st
 		}
@@ -97,8 +101,10 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 		if !pr.HiveAttributed || (!cutoff.IsZero() && pr.CreatedAt.Before(cutoff)) {
 			continue
 		}
-		rc := prRunConfig(pr, byPR)
+		raw := prRunConfigRaw(pr, byPR)
+		rc := groupedRunConfig(raw)
 		st := get(effectiveSplitPRKey(pr, byPR), rc)
+		addModelSpelling(st.spellings, raw.ExecutorModel)
 		st.backends[ghpkg.NormalizeAttributionValue(pr.HiveBackend)] = true
 		st.row.PRs++
 		if governorPRModelOutcome(pr) == "merged" {
@@ -110,9 +116,16 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 		return effectiveSplitRunKey(rec)
 	})
 	runConfigs := map[string]RunConfig{}
+	runSpellings := map[string]map[string]bool{}
 	for _, rec := range runs {
+		raw := rec.EffectiveRunConfig()
 		rc := effectiveSplitRunConfig(rec)
-		runConfigs[effectiveSplitRunKey(rec)] = rc
+		key := effectiveSplitRunKey(rec)
+		runConfigs[key] = rc
+		if runSpellings[key] == nil {
+			runSpellings[key] = map[string]bool{}
+		}
+		addModelSpelling(runSpellings[key], raw.ExecutorModel)
 	}
 	// The half-life weights follow the split keying, so recency weighting
 	// composes with the split view (#22346).
@@ -124,15 +137,21 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 		for b := range rs.backends {
 			st.backends[b] = true
 		}
+		for spelling := range runSpellings[key] {
+			st.spellings[spelling] = true
+		}
 		st.row.failureAttribution = attribution
 		st.row.setRunStats(rs)
 	}
 	for _, st := range rows {
 		rw := st.rework.finish()
 		row := st.row
+		row.EffortLabel = modelStatsEffortLabel(row.Effort, row.InferredRuns)
+		row.Heading = st.rc.headingWithEffort(row.EffortLabel)
 		row.FirstPassMerged, row.FirstPassMergeRate = rw.FirstPassMerged, rw.FirstPassMergeRate
 		row.AvgReviewRounds, row.AvgFixAttempts = rw.AvgReviewRounds, rw.AvgFixAttempts
 		row.Backends, row.Backend = joinedBackends(st.backends)
+		row.ModelSpellings = sortedModelSpellings(st.spellings)
 		row.Runtime = runConfigRuntime(st.rc)
 		row.Unattributed = row.Model == modelfamily.Unknown
 		row.failureAttribution = attribution

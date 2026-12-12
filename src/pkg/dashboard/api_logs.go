@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/hivecommons/crux/claude"
+	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/crux/logread"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/consolediag"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 

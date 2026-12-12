@@ -25,12 +25,13 @@ func (rc RunConfig) ConfigLabel() string {
 	return rc.Label()
 }
 
-// taskRunConfigKey groups runs by run configuration identity (RunConfig.ID):
-// solo, prewalk, advisor and prewalk+advisor runs of one executor are four
-// keys, and a record written before RunConfig existed keys under its
+// taskRunConfigKey groups runs by the read-time identity of their run
+// configuration (groupedRunConfig): solo, prewalk, advisor and prewalk+advisor
+// runs of one executor are four keys, spelling variants of one model share a
+// key, and a record written before RunConfig existed keys under its
 // legacy/unknown view, never under solo. The row is named by its executor.
 func taskRunConfigKey(rec TaskRunRecord) (key, name string) {
-	rc := rec.EffectiveRunConfig()
+	rc := groupedRunConfig(rec.EffectiveRunConfig())
 	name = strings.TrimSpace(rc.ExecutorModel)
 	if name == "" {
 		name = strings.TrimSpace(rec.Model)
@@ -63,7 +64,7 @@ func aggregateWallConfigStats(recs []TaskRunRecord) []WallConfigStats {
 		if strings.TrimSpace(rec.Model) == "" {
 			continue
 		}
-		rc := rec.EffectiveRunConfig()
+		rc := groupedRunConfig(rec.EffectiveRunConfig())
 		if _, ok := configs[rc.ID]; !ok {
 			configs[rc.ID] = rc
 			usage[rc.ID] = map[string]map[string]int{"executor": {}, "planner": {}, "advisor": {}}
@@ -153,20 +154,29 @@ func runConfigsByPR(runs []TaskRunRecord) map[string]RunConfig {
 	return out
 }
 
-// prRunConfig is the configuration a PR is counted under: its producing
-// run's when one is recorded, else what its trailer evidences.
-func prRunConfig(pr ghpkg.PullRequest, byPR map[string]RunConfig) RunConfig {
+// prRunConfigRaw is the configuration a PR is counted under before read-time
+// grouping: its producing run's when one is recorded, else what its trailer
+// evidences.
+func prRunConfigRaw(pr ghpkg.PullRequest, byPR map[string]RunConfig) RunConfig {
 	if rc, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; ok {
 		return rc
 	}
 	return trailerRunConfig(pr)
 }
 
-// aggregateEffectiveRunStatsByConfig groups the run log by run configuration
-// identity, with the same counting rules as the model rollup.
+// prRunConfig is the read-time grouped configuration a PR is counted under:
+// prRunConfigRaw projected onto its row (groupedRunConfig), so spelling
+// variants and legacy role-less views join the rows they belong to.
+func prRunConfig(pr ghpkg.PullRequest, byPR map[string]RunConfig) RunConfig {
+	return groupedRunConfig(prRunConfigRaw(pr, byPR))
+}
+
+// aggregateEffectiveRunStatsByConfig groups the run log by the read-time
+// identity of its run configuration, with the same counting rules as the
+// model rollup.
 func aggregateEffectiveRunStatsByConfig(runs []TaskRunRecord, filter string) map[string]*effectiveRunStats {
 	return aggregateEffectiveRunStatsKeyed(runs, filter, func(rec TaskRunRecord, _ string) string {
-		return rec.EffectiveRunConfig().ID
+		return groupedRunConfig(rec.EffectiveRunConfig()).ID
 	})
 }
 
@@ -230,15 +240,20 @@ type contributeEffectiveConfigurations struct {
 // effectiveConfigRow fills a row's configuration fields from rc.
 func effectiveConfigRow(rc RunConfig) contributeEffectiveConfigRow {
 	return contributeEffectiveConfigRow{
-		contributeEffectiveModelRow: contributeEffectiveModelRow{Model: modelfamily.Canonical(rc.ExecutorModel)},
-		ConfigID:                    rc.ID,
-		Configuration:               rc.ConfigLabel(),
-		Mode:                        rc.Mode,
-		Legacy:                      rc.Legacy,
-		ExecutorModel:               rc.ExecutorModel,
-		ExecutorEffort:              rc.ExecutorEffort,
-		Prewalk:                     rc.Prewalk,
-		Advisor:                     rc.Advisor,
+		contributeEffectiveModelRow: contributeEffectiveModelRow{
+			Model:   modelfamily.Canonical(rc.ExecutorModel),
+			Heading: rc.Heading(),
+			CLI:     strings.TrimSpace(rc.Backend),
+			Effort:  governorPRModelEffortKey(rc.ExecutorEffort),
+		},
+		ConfigID:       rc.ID,
+		Configuration:  rc.ConfigLabel(),
+		Mode:           rc.Mode,
+		Legacy:         rc.Legacy,
+		ExecutorModel:  rc.ExecutorModel,
+		ExecutorEffort: rc.ExecutorEffort,
+		Prewalk:        rc.Prewalk,
+		Advisor:        rc.Advisor,
 	}
 }
 
@@ -253,16 +268,17 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 	cutoff := governorPRModelsCutoff(window, now)
 	byPR := runConfigsByPR(runs)
 	type state struct {
-		row      contributeEffectiveConfigRow
-		rc       RunConfig
-		rework   reworkAccumulator
-		backends map[string]bool
+		row       contributeEffectiveConfigRow
+		rc        RunConfig
+		rework    reworkAccumulator
+		backends  map[string]bool
+		spellings map[string]bool
 	}
 	rows := map[string]*state{}
 	get := func(rc RunConfig) *state {
 		st := rows[rc.ID]
 		if st == nil {
-			st = &state{row: effectiveConfigRow(rc), rc: rc, backends: map[string]bool{}}
+			st = &state{row: effectiveConfigRow(rc), rc: rc, backends: map[string]bool{}, spellings: map[string]bool{}}
 			rows[rc.ID] = st
 		}
 		return st
@@ -271,7 +287,9 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		if !pr.HiveAttributed || (!cutoff.IsZero() && pr.CreatedAt.Before(cutoff)) {
 			continue
 		}
-		st := get(prRunConfig(pr, byPR))
+		raw := prRunConfigRaw(pr, byPR)
+		st := get(groupedRunConfig(raw))
+		addModelSpelling(st.spellings, raw.ExecutorModel)
 		st.backends[ghpkg.NormalizeAttributionValue(pr.HiveBackend)] = true
 		st.row.PRs++
 		if governorPRModelOutcome(pr) == "merged" {
@@ -280,12 +298,21 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		}
 	}
 	runConfigs := map[string]RunConfig{}
+	runSpellings := map[string]map[string]bool{}
 	for _, rec := range runs {
-		rc := rec.EffectiveRunConfig()
+		raw := rec.EffectiveRunConfig()
+		rc := groupedRunConfig(raw)
 		runConfigs[rc.ID] = rc
+		if runSpellings[rc.ID] == nil {
+			runSpellings[rc.ID] = map[string]bool{}
+		}
+		addModelSpelling(runSpellings[rc.ID], raw.ExecutorModel)
 	}
 	for id, rs := range aggregateEffectiveRunStatsByConfig(runs, filter) {
 		st := get(runConfigs[id])
+		for spelling := range runSpellings[id] {
+			st.spellings[spelling] = true
+		}
 		for b := range rs.backends {
 			st.backends[b] = true
 		}
@@ -296,9 +323,12 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 	for _, st := range rows {
 		rw := st.rework.finish()
 		row := st.row
+		row.EffortLabel = modelStatsEffortLabel(row.Effort, row.InferredRuns)
+		row.Heading = st.rc.headingWithEffort(row.EffortLabel)
 		row.FirstPassMerged, row.FirstPassMergeRate = rw.FirstPassMerged, rw.FirstPassMergeRate
 		row.AvgReviewRounds, row.AvgFixAttempts = rw.AvgReviewRounds, rw.AvgFixAttempts
 		row.Backends, row.Backend = joinedBackends(st.backends)
+		row.ModelSpellings = sortedModelSpellings(st.spellings)
 		row.Runtime = runConfigRuntime(st.rc)
 		row.Unattributed = row.Model == modelfamily.Unknown
 		row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
@@ -334,15 +364,29 @@ func sortEffectiveConfigRows(rows []contributeEffectiveConfigRow, ranked bool) {
 // bucket: each of the bucket's PRs is in exactly one, so the PRs sum to the
 // bucket's. Effectiveness joins run stats for the same configuration only.
 type governorPRModelConfiguration struct {
-	ConfigID      string `json:"config_id"`
-	Configuration string `json:"configuration"`
-	Mode          string `json:"mode"`
-	Legacy        bool   `json:"legacy,omitempty"`
-	PRs           int    `json:"prs"`
-	Merged        int    `json:"merged"`
+	// Heading is the bold one-line name of the configuration (canonical
+	// executor model, effort label and CLI backend), with the field that
+	// tells look-alike rows apart appended when needed
+	// (hivecommons/hive#23154, #23109).
+	Heading        string   `json:"heading"`
+	CLI            string   `json:"cli,omitempty"`
+	ModelSpellings []string `json:"model_spellings,omitempty"`
+	Effort         string   `json:"effort"`
+	EffortLabel    string   `json:"effort_label"`
+	InferredRuns   int      `json:"inferred_runs,omitempty"`
+	UnknownRuns    int      `json:"unknown_runs,omitempty"`
+	ConfigID       string   `json:"config_id"`
+	Configuration  string   `json:"configuration"`
+	Mode           string   `json:"mode"`
+	Legacy         bool     `json:"legacy,omitempty"`
+	PRs            int      `json:"prs"`
+	Merged         int      `json:"merged"`
 	governorPRModelSliceStats
 	Rework        governorPRModelRework         `json:"rework"`
 	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
+	// headingDetail names the role, prefix, tag or ID that tells this row
+	// from another one of the same model, heading and setup.
+	headingDetail string
 }
 
 // applyGovernorPRModelConfigurations splits every bucket of resp (built by
@@ -358,8 +402,9 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 	cutoff := governorPRModelsCutoff(resp.Window, now)
 	byPR := runConfigsByPR(runs)
 	type slice struct {
-		rc RunConfig
-		st *governorPRModelSliceState
+		rc        RunConfig
+		st        *governorPRModelSliceState
+		spellings map[string]bool
 	}
 	byBucket := map[string]map[string]*slice{}
 	for _, pr := range prs {
@@ -367,7 +412,8 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 			continue
 		}
 		model := modelfamily.Canonical(pr.HiveModel)
-		rc := prRunConfig(pr, byPR)
+		raw := prRunConfigRaw(pr, byPR)
+		rc := groupedRunConfig(raw)
 		m := byBucket[model]
 		if m == nil {
 			m = map[string]*slice{}
@@ -375,9 +421,10 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 		}
 		sl := m[rc.ID]
 		if sl == nil {
-			sl = &slice{rc: rc, st: &governorPRModelSliceState{}}
+			sl = &slice{rc: rc, st: &governorPRModelSliceState{}, spellings: map[string]bool{}}
 			m[rc.ID] = sl
 		}
+		addModelSpelling(sl.spellings, raw.ExecutorModel)
 		sl.st.add(governorPRModelOutcome(pr), pr.Rework)
 	}
 	runStats := aggregateEffectiveRunStatsByConfig(runs, effectiveModelsFilterAll)
@@ -391,10 +438,24 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 		slices := byBucket[b.Model]
 		b.Configurations = make([]governorPRModelConfiguration, 0, len(slices))
 		for id, sl := range slices {
-			b.Configurations = append(b.Configurations, governorPRModelConfiguration{
-				ConfigID: id, Configuration: sl.rc.ConfigLabel(), Mode: sl.rc.Mode, Legacy: sl.rc.Legacy,
-				PRs: sl.st.prs, Merged: sl.st.merged, governorPRModelSliceStats: sl.st.finish(), Rework: sl.st.rework.finish(),
-			})
+			spellings := sortedModelSpellings(sl.spellings)
+			c := governorPRModelConfiguration{
+				CLI:           strings.TrimSpace(sl.rc.Backend),
+				ConfigID:      id,
+				Configuration: sl.rc.ConfigLabel(), Mode: sl.rc.Mode, Legacy: sl.rc.Legacy,
+				ModelSpellings: spellings,
+				headingDetail:  configHeadingDetail(sl.rc, spellings, id),
+				Effort:         governorPRModelEffortKey(sl.rc.ExecutorEffort),
+				PRs:            sl.st.prs, Merged: sl.st.merged, governorPRModelSliceStats: sl.st.finish(), Rework: sl.st.rework.finish(),
+			}
+			// The effort label is known before disambiguation, so a
+			// default-derived row's heading reads "(medium · default)".
+			if rs := runStats[id]; rs != nil {
+				c.InferredRuns, c.UnknownRuns = rs.InferredRuns, rs.UnknownRuns
+			}
+			c.EffortLabel = modelStatsEffortLabel(c.Effort, c.InferredRuns)
+			c.Heading = sl.rc.headingWithEffort(c.EffortLabel)
+			b.Configurations = append(b.Configurations, c)
 		}
 		sort.Slice(b.Configurations, func(i, j int) bool {
 			if b.Configurations[i].PRs != b.Configurations[j].PRs {
@@ -402,6 +463,7 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 			}
 			return b.Configurations[i].Configuration < b.Configurations[j].Configuration
 		})
+		disambiguateGovernorConfigHeadings(b.Configurations)
 		for ci, c := range b.Configurations {
 			row := contributeEffectiveModelRow{
 				Model: b.Model, Backend: b.Backend, PRs: c.PRs, MergedPRs: c.Merged,

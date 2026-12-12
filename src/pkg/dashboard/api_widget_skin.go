@@ -1,0 +1,260 @@
+package dashboard
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/dashboard/skin"
+	"github.com/hivecommons/hive/pkg/dashboard/theme"
+)
+
+// Widget feel metrics (RFC #22969 §2 corners mapping, middle step of each
+// range) as the flat values a desktop widget styles itself with.
+const (
+	widgetRadiusSharp = 2
+	widgetRadiusSoft  = 6
+	widgetRadiusRound = 12
+)
+
+// Übersicht widget surface (RFC #22969 S-51): GET /api/widget/skin serves the
+// resolved palette, fonts, feel metrics and panel list a desktop widget
+// renders from, instead of the hard-coded colours hive-status.widget.jsx
+// carried. The response is presentation only — the same values /api/theme.css
+// writes as tokens — so the widget token (or a normal session) may read it.
+
+// widgetTarget is the only desktop widget target this hive serves today.
+const widgetTargetUbersicht = "ubersicht"
+
+// widgetPanels lists the panels the widget renders, in display order: the
+// governor readouts (mode gauge, MTTR, budget), the agent cards and the repo
+// chips. A skin's widget layout (when the format grows one) or ?panels=
+// trims this set; per-panel widget exports (api_widget_export.go) name them
+// one by one.
+var widgetPanels = []string{"governor", "agents", "repos"}
+
+// widgetPanelCharts is the chart kind per chart-bearing panel. The widget
+// carries no charts yet; the map stays in the response so a skin that picks
+// chart kinds (RFC #22969 §5 widget surface) has somewhere to land.
+var widgetPanelCharts = map[string]string{}
+
+// widgetSkinResponse is the wire shape of /api/widget/skin. The palette maps
+// are flat colour strings, not token names, so a widget outside the browser
+// (Übersicht's webview) can inline them without a stylesheet.
+type widgetSkinResponse struct {
+	Target  string            `json:"target"`
+	Skin    string            `json:"skin"`
+	Digest  string            `json:"digest,omitempty"`
+	Dark    map[string]string `json:"dark"`
+	Light   map[string]string `json:"light"`
+	Fonts   map[string]string `json:"fonts"`
+	Radius  int               `json:"radius"`
+	Density string            `json:"density"`
+	Panels  []string          `json:"panels"`
+	Charts  map[string]string `json:"charts"`
+}
+
+// handleWidgetSkin serves the resolved widget palette for ?target=ubersicht.
+// With no ?skin= it resolves the hive's default look, so a widget that
+// follows the dashboard tracks the owner's choice; ?skin=<ref> pins one look
+// (the export flow bakes a pin into the widget file). The widget token
+// admits this path in authenticate; a session works too. A widget with no
+// credentials gets the dashboard's 401 and keeps its offline palette — the
+// plain fallback.
+func (s *Server) handleWidgetSkin(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimSpace(r.URL.Query().Get("target"))
+	if target == "" {
+		target = widgetTargetUbersicht
+	}
+	if target != widgetTargetUbersicht {
+		jsonError(w, "unknown widget target "+target, http.StatusBadRequest)
+		return
+	}
+	ref := strings.TrimSpace(r.URL.Query().Get("skin"))
+	sk, id, err := s.resolveWidgetSkin(ref)
+	if err != nil {
+		status := http.StatusInternalServerError
+		var unknown errUnknownSkin
+		if errors.As(err, &unknown) {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	th, err := skin.ResolvedTheme(sk)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	panels, err := widgetPanelsForQuery(r.URL.Query().Get("panels"))
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	resp := widgetSkinResponse{
+		Target:  target,
+		Skin:    id,
+		Digest:  sk.Digest,
+		Dark:    widgetPalette(theme.ModeTokens(th, false)),
+		Light:   widgetPalette(theme.ModeTokens(th, true)),
+		Fonts:   widgetFonts(th),
+		Radius:  widgetSkinRadius(sk),
+		Density: widgetSkinDensity(sk),
+		Panels:  panels,
+		Charts:  widgetPanelCharts,
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// resolveWidgetSkin resolves a widget skin reference to the skin document and
+// its id@version label. An empty ref resolves the hive's default look —
+// local/overrides when the owner customised the theme, the built-in
+// hive/<theme> otherwise — exactly the way the skin CSS endpoint does.
+func (s *Server) resolveWidgetSkin(ref string) (skin.Skin, string, error) {
+	if ref == "" {
+		ref = s.defaultSkinID()
+	}
+	if ref == localOverridesSkinID {
+		th, err := s.currentDashboardTheme()
+		if err != nil {
+			return skin.Skin{}, "", err
+		}
+		sk, err := skin.FromTheme(th)
+		if err != nil {
+			return skin.Skin{}, "", err
+		}
+		// The operator palette keeps its own name; the wrapped theme id is
+		// an implementation detail of the digest.
+		return sk, localOverridesSkinID, nil
+	}
+	if sk, ok := skin.Builtin(ref); ok {
+		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
+	}
+	if sk, ok, err := s.skins().Get(ref); err == nil && ok {
+		return sk, sk.Metadata.ID + "@" + sk.Metadata.Version, nil
+	}
+	return skin.Skin{}, "", errUnknownSkin{ref: ref}
+}
+
+// widgetPaletteKeys maps the widget's palette slots onto the ADR-0018 tokens
+// the theme layer resolves for each mode.
+var widgetPaletteKeys = map[string]string{
+	"background": "--surface-0",
+	"surface":    "--surface-2",
+	"text":       "--text",
+	"muted":      "--text-muted",
+	"border":     "--line-subtle",
+	"ok":         "--status-ok",
+	"warn":       "--status-warn",
+	"error":      "--status-error",
+	"info":       "--status-info",
+	"accent":     "--brand",
+}
+
+// widgetPalette extracts the widget's colour slots from one mode's resolved
+// token map. Values that are not literal colours (a var() chain, a gradient)
+// fall back to the plain default so the widget never renders an empty slot.
+func widgetPalette(tokens map[string]string) map[string]string {
+	fallback := plainWidgetPalette()
+	out := make(map[string]string, len(widgetPaletteKeys))
+	for slot, token := range widgetPaletteKeys {
+		value := strings.TrimSpace(tokens[token])
+		if value == "" || strings.Contains(value, "var(") {
+			value = fallback[slot]
+		}
+		out[slot] = value
+	}
+	return out
+}
+
+// plainWidgetPalette is the widget's own neutral dark palette, used when a
+// token cannot resolve and as the offline fallback baked into the widget
+// file. It mirrors the hard-coded colours hive-status.widget.jsx shipped
+// before skins existed.
+func plainWidgetPalette() map[string]string {
+	return map[string]string{
+		"background": "rgba(15, 15, 25, 0.88)",
+		"surface":    "rgba(255,255,255,0.04)",
+		"text":       "#e2e8f0",
+		"muted":      "#8b949e",
+		"border":     "rgba(255,255,255,0.08)",
+		"ok":         "#3fb950",
+		"warn":       "#d29922",
+		"error":      "#f85149",
+		"info":       "#58a6ff",
+		"accent":     "#39d2c0",
+	}
+}
+
+// widgetFonts returns the theme's font stacks with plain defaults for a
+// theme that does not set them.
+func widgetFonts(th theme.Theme) map[string]string {
+	ui := strings.TrimSpace(th.Fonts.UI)
+	mono := strings.TrimSpace(th.Fonts.Mono)
+	if ui == "" {
+		ui = "system-ui, sans-serif"
+	}
+	if mono == "" {
+		mono = "'SF Mono', 'JetBrains Mono', monospace"
+	}
+	return map[string]string{"ui": ui, "mono": mono}
+}
+
+// widgetSkinRadius maps a skin's feel corners onto the middle radius of the
+// RFC feel mapping (sharp 2, soft 6, round 12 px). Theme-wrapped built-ins
+// carry no feel block and read as soft, the value the widget shipped with.
+func widgetSkinRadius(sk skin.Skin) int {
+	if sk.Spec.Feel == nil {
+		return widgetRadiusSoft
+	}
+	switch strings.TrimSpace(sk.Spec.Feel.Corners) {
+	case "sharp":
+		return widgetRadiusSharp
+	case "round":
+		return widgetRadiusRound
+	default:
+		return widgetRadiusSoft
+	}
+}
+
+// widgetSkinDensity is the feel density (compact, cozy, roomy) with a cozy
+// default for theme-wrapped built-ins that carry no feel block.
+func widgetSkinDensity(sk skin.Skin) string {
+	if sk.Spec.Feel != nil && strings.TrimSpace(sk.Spec.Feel.Density) != "" {
+		return strings.TrimSpace(sk.Spec.Feel.Density)
+	}
+	return "cozy"
+}
+
+// widgetPanelsForQuery trims the panel list to the ?panels= subset (comma
+// separated, order preserved). An empty query keeps the full set.
+func widgetPanelsForQuery(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return append([]string(nil), widgetPanels...), nil
+	}
+	allowed := map[string]bool{}
+	for _, p := range widgetPanels {
+		allowed[p] = true
+	}
+	var out []string
+	for _, name := range strings.Split(raw, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !allowed[name] {
+			return nil, fmt.Errorf("unknown widget panel %q", name)
+		}
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("panels selects no known widget panel")
+	}
+	return out, nil
+}

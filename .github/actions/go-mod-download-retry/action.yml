@@ -12,7 +12,7 @@ description: >-
   step exactly like the unguarded download did.
 inputs:
   working-directory:
-    description: Directory holding go.mod.
+    description: Directory holding go.mod (and go.work, when present).
     required: false
     default: src
   attempts:

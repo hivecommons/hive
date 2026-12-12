@@ -161,6 +161,10 @@ type PerspectiveReport struct {
 	// raised for this perspective: confirmed, not_reproducible or
 	// out_of_scope, with a reason.
 	Dispositions []FindingDisposition `json:"dispositions,omitempty"`
+	// BacklogRechecks is the reviewer's call on each backlog item blocked
+	// on this PR (PullRequest.BlockedBacklog): fixed or still present at
+	// this head (hivecommons/hive#23071).
+	BacklogRechecks []BacklogRecheck `json:"backlog_rechecks,omitempty"`
 	// Confidence is the optional binned self-report; it never feeds the gate.
 	Confidence    *float64 `json:"confidence,omitempty"`
 	ConfidenceRaw *float64 `json:"confidence_raw,omitempty"`

@@ -66,6 +66,7 @@ import (
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/jev"
 	"github.com/hivecommons/hive/pkg/keystore"
+	"github.com/hivecommons/hive/pkg/skinlib"
 	// Registers the "openbao" keystore provider (HIVE_KEYSTORE_PROVIDER=openbao, #18216).
 	_ "github.com/hivecommons/hive/pkg/keystore/openbao"
 	"github.com/hivecommons/hive/pkg/knowledge"
@@ -1133,6 +1134,7 @@ func (b *boot) wireBootClosures() {
 		return &dashboard.Dependencies{
 			Config:            b.cfg,
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
@@ -1582,6 +1584,12 @@ func (b *boot) bootGovernor() {
 	// layer only on a GitHub with native stacks; the probe is cached.
 	b.sched.SetNativeStacksAvailable(func() bool {
 		return b.ghClient != nil && b.ghClient.NativeStacksSupported(b.ctx)
+	})
+	// A same-repo, non-fork PR the relay's ownership record says the relay
+	// opened is a stack prerequisite like an App-authored one (#22907): the
+	// person's-PR base gate already trusts the same record.
+	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
 	})
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the
@@ -2622,6 +2630,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
+		relay.reviewAction = func(a github.AgentAction) {
+			kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a)
+		}
+		relay.verdicts.SetAgentActionHook(relay.reviewAction)
 		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
@@ -2765,6 +2777,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 			b.ghClient.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 			b.ghClient.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())
 			if len(b.cfg.Governor.Labels.Exempt) > 0 {
@@ -4432,6 +4445,10 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// project.filed_for_help_release_after is cached on the client for
+		// the claim gate, so a hive.yaml edit must re-install it here or the
+		// gate keeps the boot value while forge-relay readers see the new one.
+		b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 		// governor.labels.priority (and the legacy priority_order it
 		// replaces) are process-wide ranking state, so a config file edit
 		// applies on the next reload without a restart
@@ -4836,12 +4853,14 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		}
 		stopWriteCounters := b.githubProxy.StartWriteCounterPersistence(proxy.WriteCountersPath)
 		b.preShutdownHooks.add("flush-write-counters", stopWriteCounters)
-		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIHourlyCap, b.cfg.GitHubAgentReserveFloor)
+		// The cap is the shared lane bucket's: each replica adds its own
+		// allowance (hivecommons/hive#23205).
+		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIBudgetCap, b.cfg.GitHubAgentReserveFloor)
 		// A review whose reads this proxy refused is no verdict, and its
 		// expiry does not spend review.max_redispatch (projectbluefin/utah-packages#959).
 		github.SetAgentGitHubRefusalFunc(b.githubProxy.AgentGitHubRefusal)
-		// A replica spends its base lane's hourly budget, so autoscaling a
-		// lane never multiplies the API allowance (hivecommons/hive#21236).
+		// A replica spends its base lane's hourly budget (hivecommons/hive#21236);
+		// AgentGitHubAPIBudgetCap sizes that bucket by the lane's replica count.
 		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
@@ -5283,6 +5302,10 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	deps.spawn("dashboard-serve", func() {
 		if err := deps.serve(b.dashSrv); err != nil {
 			b.logger.Error("dashboard server failed", "error", err)
+			// Never leave the readiness gate open behind a dead listener: a
+			// failed Start (port already bound, static FS unreadable) must not
+			// read as Ready just because MarkReady ran.
+			b.dashSrv.MarkListenerStopped("dashboard server failed: " + err.Error())
 		}
 	})
 
@@ -5409,20 +5432,25 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		fmt.Sprintf("build=%s version=%s; %s", gitShort, reportedVersion(),
 			pausedRestoreDetail(b.cfg.EnabledAgents(), b.onDemandFromPack, b.agentMgr.AllStatuses())), "")
 
-	// Mark the dashboard READY as soon as the HTTP server can serve requests —
-	// which is NOW: config is loaded, GitHub client/App auth are wired, the
-	// dashboard deps are set, and the listener (dashboard-serve above) is up.
-	// None of /api/*, /sso, /open, /api/livez or /api/health depend on the agent
-	// fleet being up; the frontend already handles agents appearing over time.
+	// Mark the dashboard READY as soon as its HTTP server is wired — config is
+	// loaded, GitHub client/App auth are wired, the dashboard deps are set, and
+	// the listener (dashboard-serve above) is starting. This is the /api/health
+	// and /api/livez signal: none of /api/*, /sso, /open or /api/livez depend on
+	// the agent fleet being up, and the frontend already handles agents
+	// appearing over time.
 	//
 	// This MUST precede the staggered agent-launch loop below. That loop sleeps
 	// ~15s per agent (× the whole fleet = several minutes) and previously ran
 	// BEFORE MarkReady, so /api/livez returned 503 "starting" for the entire
 	// launch window. The liveness probe (period 30s × failureThreshold 3 ≈ 90s)
-	// then SIGKILLed the container (exit 137) before readiness was ever reached
-	// on cold start, and rolling upgrades left the Service with no Ready endpoint
-	// for minutes → 503s on /open and /sso. Flipping ready here makes the pod
-	// Ready in seconds and moves the fleet spin-up entirely off the critical path.
+	// then SIGKILLed the container (exit 137) before health was ever reached on
+	// cold start.
+	//
+	// This is NOT the readiness signal. The readinessProbe targets /api/readyz,
+	// whose gate opens only after every boot phase has completed (see
+	// runBoot); /api/health answering here only proves the HTTP server is up,
+	// and reporting Ready on that basis let a rollout retire the old pod while
+	// the new one was still booting.
 	b.dashSrv.MarkReady()
 
 	// Launch the persistent (non-on-demand) agents in the BACKGROUND so the
@@ -5607,6 +5635,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			// of reach of a writer on /data. One read so seq and hash agree.
 			auditChainHead := b.dashSrv.AuditChainHead()
 			heartbeatForge := b.cfg.HeartbeatForge()
+			skinReport, skinApplies := b.dashSrv.HeartbeatSkinReport()
 
 			return &spoke.HeartbeatPayload{
 				AgentsWithModel:      &agentsWithModel,
@@ -5694,11 +5723,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					errMsg, _ := b.dashSrv.InferenceAuthState()
 					return errMsg
 				}(),
-				ProviderLimitReason:     providerLimitReason,
-				ProviderLimitRebuffs:    providerLimitRebuffs,
-				ProviderLimitHiveWide:   providerLimitHiveWide,
-				ProviderLimitAgents:     providerLimitAgents,
-				Providers:               spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				ProviderLimitReason:   providerLimitReason,
+				ProviderLimitRebuffs:  providerLimitRebuffs,
+				ProviderLimitHiveWide: providerLimitHiveWide,
+				ProviderLimitAgents:   providerLimitAgents,
+				Providers:             spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				// Installed marketplace skins and pending apply reports (RFC
+				// #22969 S-35): the hub answers skin_updates on the same beat.
+				Skins:                   skinReport,
+				SkinApplies:             skinApplies,
 				LastWriteCapableKickAt:  lastWriteKickAt,
 				LastKickDisposition:     kickDisposition,
 				LastKickSkipReason:      kickSkipReason,
@@ -6521,6 +6554,13 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// App permission preflight now instead of at the next poll.
 				b.dashSrv.HandleHubPermissionSignal(version, recheck)
 			}),
+			spoke.SkinUpdatesCallback(func(updates []spoke.HeartbeatSkinUpdate) {
+				// skin_updates callback (RFC #22969 S-35): fetch, verify and
+				// apply newer skin versions. Off the beat loop — a slow hub
+				// fetch must never delay the next heartbeat.
+				copied := append([]spoke.HeartbeatSkinUpdate(nil), updates...)
+				go b.dashSrv.ApplySkinUpdates(context.Background(), copied)
+			}),
 			spoke.VisibilityCallback(func(isPublic bool) {
 				if b.cfg.Hub.IsPublic != isPublic {
 					b.logger.Info("hub overrode visibility via heartbeat",
@@ -6759,6 +6799,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 				b.ghClient.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 				b.ghClient.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())
 				b.ghClient.SetIssueFilter(b.cfg.Project.IssueFilter)
