@@ -247,6 +247,7 @@ Notes the sketch encodes, for the tasks that implement it:
 | `p` | Pause or resume the selected agent | Agents pane | T15 |
 | `m` | Open the model picker for the selected agent | Agents pane | T17 |
 | `K` | Kick the selected agent now | Agents pane | T21 |
+| `c` | Open the agent controls: restart, reset restarts, reasoning effort, backend switch and pin/unpin for the selected agent, each behind a y/n question naming the agent and the change | Agents pane | [#23375](https://github.com/hivecommons/hive/issues/23375) |
 | `r` | Focus the Runs pane | global | [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `A` | Open the ACMM level overlay | global | T19 |
 | `a` | Attach to the selected agent, or approve the selected run checkpoint | Agents / Runs panes | T22, [#8309](https://github.com/hivecommons/hive/issues/8309) |

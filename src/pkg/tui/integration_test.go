@@ -2182,10 +2182,10 @@ func footerAdvertises(key string) bool {
 		// strip: it would push the footer past comfortableWidth. See the
 		// footerText comment in app.go; help is where `C` is listed.
 		return true
-	case "i":
-		// The agent detail view (#23376) is an Agents-pane key and, like `C`,
-		// is left out of the strip: the footer is already at comfortableWidth.
-		// Help is where `i` is listed.
+	case "i", "c":
+		// The agent detail view (#23376) and the agent controls (#23375) are
+		// Agents-pane keys and, like `C`, are left out of the strip: the footer
+		// is already at comfortableWidth. Help is where they are listed.
 		return true
 	case "↓", "↑", "j", "k":
 		// Pane-local movement. The footer names the panes' actions, not their

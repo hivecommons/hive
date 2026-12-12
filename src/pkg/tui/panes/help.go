@@ -51,6 +51,8 @@ func HelpBindings() []Binding {
 		{Keys: "K", Action: "Kick the selected agent now", Scope: "Agents pane", Available: true},
 		// Read-only (hivecommons/hive#23376): live output and kick history.
 		{Keys: "i", Action: "Inspect the selected agent's output and kicks", Scope: "Agents pane", Available: true},
+		// hivecommons/hive#23375: every write behind it is confirmed first.
+		{Keys: "c", Action: "Restart, tune, switch or pin the selected agent", Scope: "Agents pane", Available: true},
 		{Keys: "r", Action: "Focus the Runs pane", Scope: "global", Available: true},
 		{Keys: "A", Action: "Open the ACMM level overlay", Scope: "global", Available: true},
 		// "(local)" was dropped from the scope when #5644 landed: `a` now
