@@ -1,1 +1,0 @@
-- A dashboard user session's `gh` now runs the person's own login (`gh auth login`) as the session guidance recommends, instead of refusing every call with an operator token-delivery error ([#23443](https://github.com/hivecommons/hive/issues/23443)).
