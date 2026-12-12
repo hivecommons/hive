@@ -615,6 +615,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).upsertFleetReportSeenLog` | `status` |  |
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
+| `github.(*Client).releaseFiledForHelp` | `status` |  |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |

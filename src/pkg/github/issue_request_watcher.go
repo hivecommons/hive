@@ -1610,6 +1610,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 	// ledger's mutex: it admits the agent a kick already listed, or lists an
 	// unheld issue to the first claimant, so exactly one replica wins and the
 	// other finds the sibling's listing and backs off.
+	recorded := false
 	if c.issueClaimCommit != nil {
 		won, holder, err := c.issueClaimCommit(ctx, repo, number, agent)
 		if err != nil {
@@ -1618,6 +1619,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		if !won {
 			return &claimHeldError{holder: holder}
 		}
+		recorded = holder != IssueClaimUnrecorded
 	}
 	if err := c.AddLabelsFresh(ctx, repo, number, c.claimOwnershipLabel(agent)); err != nil {
 		return err
@@ -1626,6 +1628,13 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		return err
 	}
 	c.markInProgressStarted(ctx, repo, number, agent, nowFn())
+	if !recorded {
+		// A ledger-recorded claim's OnClaimed hook releases the marker
+		// (cmd/hive githubClaimHooks). With no guard, or a guard that ran
+		// without a ledger (claims disabled), no hook fires and this claim
+		// is final here.
+		c.ReleaseFiledForHelpForClaim(ctx, repo, number, agent)
+	}
 	return nil
 }
 
