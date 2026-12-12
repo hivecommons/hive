@@ -2,6 +2,7 @@ package delegatedecision
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -42,32 +43,117 @@ func (o Option) Name() string {
 	return name
 }
 
-// competingOptionsDecision decides an issue that offers two or more
-// options: it goes with the one the issue recommends, or refuses when the
-// issue recommends none. ok is false for an issue offering fewer than two.
+// optionRecommendedRE marks an option the issue itself presents as the
+// recommended one: "(recommended)", "Recommended:", "preferred", or a
+// check / star glyph beside it. It is read from the option's own text, so an
+// issue that offers options and marks exactly one needs no separate
+// recommendation line for the delegate to go with it (hivecommons/hive#25695,
+// #25319, #1200, #837: in every observed case a single option was marked and
+// the owner then replied "/hive approve" or "go with the recommendation").
+var optionRecommendedRE = regexp.MustCompile(`(?i)\b(?:recommended|recommendation|preferred|prefer)\b|✅|⭐|★`)
+
+// irreversibleOptionRE names an action a delegate must not approve without a
+// person: deleting or destroying data, force-pushing, rewriting history or
+// revoking access. A choice that proposes one is not reversible, so it stays
+// the owner's.
+var irreversibleOptionRE = regexp.MustCompile(`(?i)\b(?:delete|drop|destroy|purge|wipe|force[- ]?push|rewrite history|revoke|terminate)\b`)
+
+// crossRepoScopeRE names an ask whose fix lives in another repository. Closing
+// cross-repo or out-of-scope work is a person's call, never the delegate's
+// (Danathar/goodreads-mcp#1569), so a competing-options choice that reads as
+// one is refused rather than approved.
+var crossRepoScopeRE = regexp.MustCompile(`(?i)\b(?:different repo(?:sitory)?|another repo(?:sitory)?|other repo(?:sitory)?|cross[- ]repo|out[- ]of[- ]scope|out of scope)\b`)
+
+// recommendedChoice is the option the issue recommends: the one the caller
+// read out of the text (RecommendedOption), else the single option that marks
+// itself recommended. ok is false when none is recommended or when more than
+// one is — "exactly one" is the bar, so two marked options are still a choice
+// for a person (console#25417).
+func recommendedChoice(in Input) (Option, bool) {
+	if r := strings.TrimSpace(in.RecommendedOption); r != "" {
+		for _, o := range in.Options {
+			if o.Label == r {
+				return o, true
+			}
+		}
+		// A recommendation that names none of the offered options is no
+		// recommendation at all.
+		return Option{}, false
+	}
+	var marked []Option
+	for _, o := range in.Options {
+		if optionRecommendedRE.MatchString(o.Summary) {
+			marked = append(marked, o)
+		}
+	}
+	if len(marked) == 1 {
+		return marked[0], true
+	}
+	return Option{}, false
+}
+
+// reversibleOption reports whether approving the chosen option is a
+// reversible action: an issue-side direction (a comment plus a label), not a
+// delete, force-push, history rewrite, revocation or a cross-repo close. A
+// caller may also mark the item irreversible outright (Input.Irreversible).
+func reversibleOption(in Input) bool {
+	if in.Irreversible {
+		return false
+	}
+	body := firstLines(in.Body, 12)
+	if irreversibleOptionRE.MatchString(in.headline()) || irreversibleOptionRE.MatchString(body) {
+		return false
+	}
+	if crossRepoScopeRE.MatchString(in.headline()) || crossRepoScopeRE.MatchString(body) {
+		return false
+	}
+	for _, o := range in.Options {
+		if irreversibleOptionRE.MatchString(o.Summary) || crossRepoScopeRE.MatchString(o.Summary) {
+			return false
+		}
+	}
+	return true
+}
+
+// competingOptionsRefusal is the refusal an issue with several options and no
+// single recommendation gets: the choice is a person's.
+func competingOptionsRefusal(in Input, labels []string) Decision {
+	return Decision{
+		Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
+		Text: "choose one of #" + strconv.Itoa(in.Number) + "'s options with Give direction",
+		Rationale: fmt.Sprintf("the issue asks a person to choose between %d options (%s) and recommends none; the hive does not pick one for you",
+			len(in.Options), strings.Join(labels, ", ")),
+	}
+}
+
+// competingOptionsDecision decides an issue that offers two or more options:
+// it goes with the single option the issue recommends when that choice is
+// reversible and the item is not the owner's own; otherwise it refuses. ok is
+// false for an issue offering fewer than two options.
 func competingOptionsDecision(in Input) (Decision, bool) {
 	if len(in.Options) < 2 {
 		return Decision{}, false
 	}
-	ref := "#" + strconv.Itoa(in.Number)
 	labels := make([]string, 0, len(in.Options))
 	for _, o := range in.Options {
 		labels = append(labels, o.Label)
 	}
-	for _, o := range in.Options {
-		if in.RecommendedOption == "" || o.Label != in.RecommendedOption {
-			continue
-		}
-		chosen := o
-		d := approveIssue(RuleRecommendedOption, "go with "+chosen.Name(),
-			fmt.Sprintf("the issue offers %d options and recommends option %s", len(in.Options), chosen.Label))
-		d.Option = &chosen
-		return d, true
+	// An owner-only subject or an irreversible / cross-repo choice is never
+	// auto-approved, whatever one option recommends.
+	if OwnerOnly(in) || !reversibleOption(in) {
+		return Decision{
+			Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
+			Text: "choose one of #" + strconv.Itoa(in.Number) + "'s options with Give direction",
+			Rationale: fmt.Sprintf("the issue offers %d options (%s) but the choice is either the owner's alone or not reversible; the hive does not pick one for you",
+				len(in.Options), strings.Join(labels, ", ")),
+		}, true
 	}
-	return Decision{
-		Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
-		Text: "choose one of " + ref + "'s options with Give direction",
-		Rationale: fmt.Sprintf("the issue asks a person to choose between %d options (%s) and recommends none; the hive does not pick one for you",
-			len(in.Options), strings.Join(labels, ", ")),
-	}, true
+	chosen, ok := recommendedChoice(in)
+	if !ok {
+		return competingOptionsRefusal(in, labels), true
+	}
+	d := approveIssue(RuleRecommendedOption, "go with "+chosen.Name(),
+		fmt.Sprintf("the issue offers %d options and recommends option %s", len(in.Options), chosen.Label))
+	d.Option = &chosen
+	return d, true
 }
