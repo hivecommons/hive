@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.156.1)
+
+### Fixed
+
+- Allow sandbox venv cache keys to include configured runtime lockfiles so dependency changes do not reuse incompatible environments.
+
+## 2026-12-12 (v6.156.0)
+
+### Added
+
+- **A re-targeted stack layer gets its CI started.** When no check has started on a layer 10 minutes after the hive re-targeted it, the hive closes and reopens the PR once so `reopened` workflows run at the new base, records this in its existing re-target note, and retries a failed reopen every pass instead of ever leaving the PR closed; after a restart it reopens a layer an earlier process left closed whatever the stacking mode, bounded to layers closed within the last 24 hours (#22847).
+
+### Fixed
+
+- Contributor relay: a `fix-pr` interrupt that preempts a local PR review cycle now tells the agent to park and resume the review cycle itself, instead of a nonexistent `repo#0` issue with a hub claim (#23063).
+- A hive that cannot receive webhooks (behind NAT, on a private tailnet) can now set `github.webhooks.polling_only: true`: neither the `webhook-not-configured` nor the `webhook-no-deliveries` dashboard banner is raised, while `/api/status` and Settings → GitHub → Webhooks still say "polling (owner chose polling)" (`mode_reason_code: owner_chose_polling`) so the choice stays visible (#23188).
+
 ## 2026-12-11 (v6.155.0)
 
 ### Added

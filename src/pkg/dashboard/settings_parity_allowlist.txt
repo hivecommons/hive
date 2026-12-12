@@ -1040,6 +1040,8 @@ evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
 agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.extra_key_files[] # Runtime lockfiles configured in hive.yaml (#23110)
+agents.<key>.sandbox.venv_cache.extra_key_files[] # Agent-specific runtime lockfiles configured in hive.yaml (#23110)
 agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

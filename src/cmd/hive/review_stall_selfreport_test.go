@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func greenStallActionable() *github.ActionableResult {
@@ -95,5 +96,27 @@ func TestReviewStallSelfReportResolvedConfigAndNextStep(t *testing.T) {
 	}
 	if strings.Contains(body, "| next step | gate reason:") {
 		t.Fatalf("next step repeats the evidence block:\n%s", body)
+	}
+}
+
+// hivecommons/hive#23203: with dispatch off the dispatch plan's Waiting list
+// is empty, so the report used to say "review queue depth: 0" while holding a
+// green head. The depth must count the repo's review-pending PRs instead.
+func TestReviewStallSelfReportQueueDepthCountsReviewPendingPRs(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Governor.ReviewGate.Mode = config.ReviewGateModeEnforce
+	actionable := greenStallActionable()
+	actionable.PRs.Items[0].Labels = []string{stagelabels.ReviewPending.Label()}
+	actionable.PRs.Items = append(actionable.PRs.Items,
+		github.PullRequest{Repo: "cncf/endusers", Number: 2138, HeadSHA: "b", CIStatus: "success", Mergeable: github.MergeableYes, Labels: []string{stagelabels.ReviewPending.Label()}},
+		github.PullRequest{Repo: "other/repo", Number: 1, HeadSHA: "c", CIStatus: "pending", Labels: []string{stagelabels.ReviewPending.Label()}},
+	)
+	payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
+	appendReviewStallSelfReports(cfg, actionable, review.DispatchPlan{}, payload, nil)
+	if len(payload.FleetReport.Reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(payload.FleetReport.Reports))
+	}
+	if body := payload.FleetReport.Reports[0].Body; !strings.Contains(body, "review queue depth: 2") {
+		t.Fatalf("report should count this repo's review-pending PRs, not the empty dispatch wait list:\n%s", body)
 	}
 }

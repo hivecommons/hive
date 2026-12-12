@@ -3054,10 +3054,10 @@ func (s *Server) isPublicPath(path string) bool {
 		// public, so its same-origin theme CSS and contributor-scoped picker data
 		// must be public too. The owner-only config API remains private.
 		return true
-	case path == "/api/skins" || path == "/api/skin.css":
-		// Built-in skin catalogue and compiled skin CSS (ADR-0102). Public for
-		// the same reason as /api/themes and /api/theme.css, which they wrap:
-		// they carry only presentation, never data or permissions.
+	case path == "/api/skins" || path == "/api/skin.css" || path == "/api/skin/layout":
+		// Built-in skin catalogue and compiled skin CSS and layout (ADR-0102).
+		// Public for the same reason as /api/themes and /api/theme.css, which
+		// they wrap: they carry only presentation, never data or permissions.
 		return true
 	case strings.HasPrefix(path, "/api/skins/"):
 		// Skin manifests (GET /api/skins/{owner}/{slug}/{version}, ADR-0102):
