@@ -89,7 +89,10 @@ type GitHubWebhooksConfig struct {
 	// neither webhook banner and /api/status reports mode_reason_code
 	// owner_chose_polling instead of no_secret/no_deliveries. The API-budget
 	// cost of polling stays visible in the rate-limit views; this only
-	// silences the "set up a webhook" banners the owner cannot act on.
+	// silences the "set up a webhook" banners the owner cannot act on. A
+	// hive that never had a delivery and whose payload URL names a host
+	// GitHub cannot reach is detected without it (#23269); this key is the
+	// override for cases that detection misses.
 	PollingOnly bool `yaml:"polling_only,omitempty" json:"polling_only,omitempty"`
 }
 

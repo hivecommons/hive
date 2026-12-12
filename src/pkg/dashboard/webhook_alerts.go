@@ -66,6 +66,15 @@ func (s *Server) reconcileWebhookAlertsAt(now time.Time) {
 	snap := github.WebhookHealthSnapshot()
 	payloadURL, _ := s.webhookPayloadURL(nil)
 
+	// A hive that has never accepted a delivery and whose payload URL GitHub
+	// cannot reach polls by design (#23269): no banner either, the setup
+	// steps would ask for something it cannot do. The status names the cause.
+	if s.webhookNotReachableReason(snap, payloadURL) != "" {
+		s.ClearSystemAlert(webhookNotConfiguredAlertID)
+		s.ClearSystemAlert(webhookNoDeliveriesAlertID)
+		return
+	}
+
 	// No per-hive secret and no hub relay key: nothing can be verified.
 	if snap.Verification == "" || snap.Verification == github.WebhookVerificationNone {
 		s.AddSystemAlert(webhookNotConfiguredAlertID, webhookAlertSeverity, webhookNotConfiguredMessage(payloadURL))
@@ -111,14 +120,24 @@ func (s *Server) webhookPollingOnly() bool {
 }
 
 // webhookHealthSnapshot returns the live webhook health block, stamped with
-// the owner_chose_polling cause while a polling-only hive is polling. A
+// the owner_chose_polling cause while a polling-only hive is polling, or the
+// not_reachable cause while a hive GitHub cannot reach is polling (#23269). A
 // delivery that somehow arrives still reports webhook mode: the opt-out
 // silences banners, it does not hide real deliveries.
 func (s *Server) webhookHealthSnapshot() github.WebhookHealth {
 	snap := github.WebhookHealthSnapshot()
-	if s.webhookPollingOnly() && snap.Mode == github.WebhookModePolling {
+	if snap.Mode != github.WebhookModePolling {
+		return snap
+	}
+	if s.webhookPollingOnly() {
 		snap.ReasonCode = github.WebhookReasonOwnerChosePolling
 		snap.Reason = webhookOwnerChosePollingReason
+		return snap
+	}
+	payloadURL, _ := s.webhookPayloadURL(nil)
+	if reason := s.webhookNotReachableReason(snap, payloadURL); reason != "" {
+		snap.ReasonCode = github.WebhookReasonNotReachable
+		snap.Reason = webhookNotReachablePrefix + reason + ")"
 	}
 	return snap
 }
