@@ -350,10 +350,79 @@ func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeReques
 	return newest, found
 }
 
+// CarriedFor returns the newest request carried onto repo#number at head
+// over the hive's own base refresh (CarriedFromHead set), even when a
+// request recorded on head itself is newer and For returns that one. It is
+// how the self-merge review gate still finds an owner approval carried onto
+// a refreshed head after the owner re-approved that head directly
+// (hivecommons/hive#23370).
+func (s *HumanChangeRequests) CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool) {
+	if s == nil {
+		return HumanChangeRequest{}, false
+	}
+	repo = strings.TrimSpace(repo)
+	head = strings.TrimSpace(head)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	var newest HumanChangeRequest
+	found := false
+	for _, item := range s.items {
+		if item.Number != number || !strings.EqualFold(item.Repo, repo) || item.HeadSHA != head || strings.TrimSpace(item.CarriedFromHead) == "" {
+			continue
+		}
+		if !found || item.RecordedAt.After(newest.RecordedAt) {
+			newest = item
+			found = true
+		}
+	}
+	return newest, found
+}
+
+// HumanChangeRequestCarriedStore is the optional store capability that
+// reads the carried request on a head alongside a direct one.
+type HumanChangeRequestCarriedStore interface {
+	CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool)
+}
+
 // HumanChangeRequestNewestStore is the optional store capability the
 // base-refresh carry needs: the PR's newest decision regardless of head.
 type HumanChangeRequestNewestStore interface {
 	Newest(repo string, number int) (HumanChangeRequest, bool)
+}
+
+// CarriedFor returns the newest request standing against repo#number at
+// head that the hive carried there over its own base refresh
+// (CarriedFromHead set), even when a newer direct record on the same head
+// shadows it in For (hivecommons/hive#23370).
+func (s *HumanChangeRequests) CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool) {
+	if s == nil {
+		return HumanChangeRequest{}, false
+	}
+	repo = strings.TrimSpace(repo)
+	head = strings.TrimSpace(head)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	var newest HumanChangeRequest
+	found := false
+	for _, item := range s.items {
+		if item.Number != number || !strings.EqualFold(item.Repo, repo) || item.HeadSHA != head || strings.TrimSpace(item.CarriedFromHead) == "" {
+			continue
+		}
+		if !found || item.RecordedAt.After(newest.RecordedAt) {
+			newest = item
+			found = true
+		}
+	}
+	return newest, found
+}
+
+// HumanChangeRequestCarriedStore is the optional store capability the
+// self-merge review gate needs to find a carried approval under a direct
+// one on the same head.
+type HumanChangeRequestCarriedStore interface {
+	CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool)
 }
 
 // Lookup returns the request recorded from source/sourceID against
