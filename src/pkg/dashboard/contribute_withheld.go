@@ -410,6 +410,14 @@ func withheldNoWorkVerdictItem(c withheldCandidate, rec noWorkVerdictRecord) Adm
 		}
 		return item
 	}
+	if rec.AwaitsNextRun {
+		item.Reason = contributorAdmissionReasonClosesOnNextRun
+		item.Detail = "Waiting for the next green run to confirm the fix"
+		if rec.Reason != "" {
+			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
+		}
+		return item
+	}
 	if rec.Blocked {
 		item.Detail = "Previous blocked verdict"
 		if rec.Reason != "" {

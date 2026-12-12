@@ -1878,6 +1878,10 @@ type ContributeWSHub struct {
 	// settleVerifier is the #7871 API-check seam; nil means "use
 	// deps.GHClient.VerifySettlingRef". Tests substitute a fixture.
 	settleVerifier ghpkg.SettleVerifier
+	// issueCheckRunVerifier is the #23245 seam for checking an issue body's
+	// referenced GitHub Actions workflow run; nil means "use
+	// deps.GHClient.VerifyIssueCheckRun". Tests substitute a fixture.
+	issueCheckRunVerifier func(context.Context, string, int, time.Time) (ghpkg.IssueCheckRunOutcome, error)
 	// alreadyDoneMarker is the #8477 mutation seam; nil means use GHClient's
 	// comment + label and optional CloseIssue path. Tests substitute a fake path.
 	alreadyDoneMarker func(context.Context, string, int, ghpkg.IssueClaim, string, bool) error

@@ -20036,6 +20036,30 @@ test('already-done label is not applied to an issue that has open sub-issues', (
   } finally { console.log = log; teardown(relay); }
 });
 
+// hivecommons/hive#23245: a no_work_needed verdict saying the issue will close
+// on the next green run / next build must not apply hive/already-done before
+// that run is observed green.
+test('#23245 already-done label is not applied when verdict says issue closes on the next green run', () => {
+  const PANE = `HIVE_VERDICT: no_work_needed — already fixed by merged PR #1464; this issue will close on its own after the next build\n${IDLE_PANE}`;
+  const relay = loadRelay({ backend: 'copilot', paneText: PANE });
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    assert.strictEqual(relay.alreadyDoneAwaitsNextRun('already fixed by #1464; closes on the next green run'), true);
+    assert.strictEqual(relay.alreadyDoneAwaitsNextRun('merged PR #123 already resolves this'), false);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-23245-next-run', 1466);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].verdict, 'no_work_needed');
+    assert.strictEqual(completed[0].verdict_reason_kind, 'already_done');
+    assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create)/.test(c)).length, 0,
+      `no already-done label while awaiting next green run: ${JSON.stringify(relay.__commands.filter(c => /gh /.test(c)))}`);
+    assert.strictEqual(logged.filter(l => /waits on the next green run/.test(l) && /not applying the 'hive\/already-done' label/.test(l)).length, 1,
+      `expected one log line explaining why, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('already-done label is applied as before when the issue has no sub-issues or all of them are completed', () => {
   for (const summary of [null, { total: 0, completed: 0 }, { total: 3, completed: 3, percent_completed: 100 }]) {
     const relay = loadRelay({ subIssuesSummary: summary });

@@ -9775,6 +9775,11 @@ const NATURAL_NEEDS_DECISION_REASON_RE = /(?:maintainer|design|policy|approval|\
 const ALREADY_DONE_REASON_KIND = 'already_done';
 const ALREADY_DONE_MERGED_PR_RE = /\bmerged\s+(?:pull\s+request|PR)\s*#(\d+)\b/i;
 const ALREADY_DONE_TEXT_RE = /\b(?:already\s+(?:resolved|fixed|implemented|merged|done)|no[-\s]?op)\b/i;
+// ALREADY_DONE_AWAITS_NEXT_RUN_RE matches a no_work_needed reason saying the
+// issue closes itself or waits on a future green/passing build or workflow run
+// (hivecommons/hive#23245). The relay must not stamp hive/already-done until
+// that run is actually observed green.
+const ALREADY_DONE_AWAITS_NEXT_RUN_RE = /\b(?:(?:will\s+)?(?:self[- ]?close[sd]?|close[sd]?\s+(?:itself|on\s+its\s+own|automatically)|auto[- ]?close[sd]?)|(?:will\s+)?close[sd]?\s+(?:on|after|once|with|when)\b[^.\n]{0,60}\b(?:next|first|new|scheduled|green|passing)\s+(?:workflow\s+|package\s+|scheduled\s+|green\s+|passing\s+)?(?:run|build|publish|check)|(?:pending|awaiting|awaits|waiting\s+(?:on|for)|until|after|once)\s+(?:the\s+|a\s+)?(?:next|first|new|upcoming|scheduled)\s+(?:green\s+|passing\s+|scheduled\s+|workflow\s+|package\s+)?(?:run|build|publish|check))\b/i;
 const COMMIT_SHA_RE = /\b[0-9a-f]{7,40}\b/i;
 const ALREADY_DONE_WORKFLOW_LABEL = process.env.HIVE_ALREADY_DONE_LABEL || 'hive/already-done';
 
@@ -9879,6 +9884,10 @@ function alreadyDoneCitesRef(reason) {
   const evidence = alreadyDoneVerdictFields(reason).evidence;
   if (evidence && (evidence.pr > 0 || evidence.commit)) return true;
   return /(?:^|[^\w&])#\d+\b|\/pull\/\d+\b/.test(String(reason || ''));
+}
+
+function alreadyDoneAwaitsNextRun(reason) {
+  return ALREADY_DONE_AWAITS_NEXT_RUN_RE.test(String(reason || ''));
 }
 
 function isAlreadyDoneNoWork(noWork) {
@@ -11746,6 +11755,13 @@ function readOpenSubIssues(task, env) {
 
 function markIssueAlreadyDone(task, reason) {
   if (!task || task.kind !== 'issue' || !task.repo || !(task.number > 0) || task.external_id) return;
+  // A verdict saying the issue closes on the next green run is not verified
+  // done yet (hivecommons/hive#23245): leave the label off until that run is
+  // observed green.
+  if (alreadyDoneAwaitsNextRun(reason)) {
+    console.log(`Task ${task.task_id}: already-done verdict on ${task.repo}#${task.number} waits on the next green run — not applying the '${ALREADY_DONE_WORKFLOW_LABEL}' label until a green run is observed`);
+    return;
+  }
   // The label means verified done. With no PR or commit cited there is
   // nothing to verify: the hub comments and books its own hold instead.
   if (!alreadyDoneCitesRef(reason)) {
@@ -14278,6 +14294,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     IDLE_REASON_NO_CONCLUSION,
     IDLE_REASON_COMPLETE_NO_PR,
     alreadyDoneVerdictFields,
+    alreadyDoneAwaitsNextRun,
     markIssueBlocked,
     ownerActionMarker,
     managedSiblingRepo,
