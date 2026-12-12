@@ -199,7 +199,12 @@ const (
 // `enter zoom` was dropped when `F fleet` was added (#23374): it duplicated
 // `z zoom`, and keeping it pushed `? help` past the 100-column clip. The help
 // overlay still lists `z / enter`.
-const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions"
+//
+// `D inbox` (#23378, the approvals inbox) joins `S sessions` after `q quit` for
+// the same reason: the strip is already clipped there at 100 columns. It is the
+// terse spelling because the whole strip must stay within comfortableWidth
+// (TestViewFillsTerminalExactly); `D approvals` would make it 121 columns.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -369,6 +374,14 @@ type model struct {
 	fleet    *panes.FleetOverlay
 	fleetSeq uint64
 	fleetID  uint64
+
+	// approvals is non-nil while the approvals desk is open (#23378). It owns
+	// every key while visible, like the other overlays. approvalsSeq and
+	// approvalsID retire reads and resolutions belonging to a closed or
+	// reopened one.
+	approvals    *panes.ApprovalsOverlay
+	approvalsSeq uint64
+	approvalsID  uint64
 
 	// hives is non-nil while the Hives overlay is open (#8128). It owns every
 	// key while visible, and owns them harder than the others: two of its
@@ -782,6 +795,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleFleetSnapshot(msg)
 	case fleetActionMsg:
 		return m.handleFleetAction(msg)
+	case approvalsLoadedMsg:
+		return m.handleApprovalsLoaded(msg)
+	case approvalsActionMsg:
+		return m.handleApprovalsAction(msg)
 	case hivesLoadedMsg:
 		return m.handleHivesLoaded(msg)
 	case hivesProbeMsg:
@@ -844,6 +861,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.fleet != nil {
 			return m.updateFleet(msg)
+		}
+		if m.approvals != nil {
+			return m.updateApprovals(msg)
 		}
 		// The Hives overlay is modal for the same reason again. Two of its
 		// screens are TEXT FIELDS, so while one is composing, ordinary letters
@@ -951,6 +971,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// whole fleet, not on a selected agent. Shifted because each of them
 			// pauses, resumes or speeds up many agents at once.
 			return m.openFleet()
+		case "D":
+			// GLOBAL and shifted, like F: the approval inbox is the hive's, not
+			// a row of any pane, and a resolution can release or deny many
+			// requests at once. `d` stays free.
+			return m.openApprovals()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -1246,6 +1271,9 @@ func (m model) View() string {
 	}
 	if m.fleet != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
+	}
+	if m.approvals != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.approvals.View(m.width, m.height))
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))

@@ -61,6 +61,7 @@ func HelpBindings() []Binding {
 		{Keys: "H", Action: "Open the Hives overlay (switch, add, remove, rename)", Scope: "global", Available: true},
 		{Keys: "S", Action: "List Inception sessions and attach to one", Scope: "global", Available: true},
 		{Keys: "F", Action: "Open fleet controls (breaker, Drain mode, boost)", Scope: "global", Available: true},
+		{Keys: "D", Action: "Open the approvals inbox (approve or deny)", Scope: "global", Available: true},
 	}
 }
 
