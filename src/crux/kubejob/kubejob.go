@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -170,6 +172,12 @@ type Options struct {
 	// one claim as two volume entries hangs kubelet volume setup on some
 	// clusters.
 	ExtraVolumes []VolumeMount
+	// VenvCache describes the shared venv cache root on a claim. It is never
+	// mounted whole: a launch whose LaunchSpec.VenvEntryDir lies under
+	// VenvCache.MountPath gets one mount of that entry only, at the same
+	// path, so a kick cannot touch another kick's cached environment
+	// (#23309).
+	VenvCache *VolumeMount
 	// TTLSeconds is the Job's ttlSecondsAfterFinished (default one hour).
 	TTLSeconds int
 	// Network is NetworkDefault, NetworkNone or NetworkHost; empty is
@@ -252,6 +260,25 @@ func (o Options) network() string {
 		return NetworkDefault
 	}
 	return o.Network
+}
+
+// venvEntryVolume narrows the venv cache root to one entry directory. It
+// reports false when there is no cache, no entry, or the entry is not a
+// strict descendant of the cache root.
+func (o Options) venvEntryVolume(entry string) (VolumeMount, bool) {
+	if o.VenvCache == nil || strings.TrimSpace(entry) == "" {
+		return VolumeMount{}, false
+	}
+	root := filepath.Clean(o.VenvCache.MountPath)
+	entry = filepath.Clean(entry)
+	rel, err := filepath.Rel(root, entry)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return VolumeMount{}, false
+	}
+	v := *o.VenvCache
+	v.MountPath = entry
+	v.SubPath = path.Join(filepath.ToSlash(o.VenvCache.SubPath), filepath.ToSlash(rel))
+	return v, true
 }
 
 // Launcher implements sandbox.Launcher by running the kick as a Job.
@@ -558,7 +585,11 @@ func (l *Launcher) jobManifest(ns, name, subPath string, spec sandbox.LaunchSpec
 	// claim becomes another mount of the volume that claim already has. The
 	// venv cache (#21499) rides the workspace claim this way.
 	claimVolume := map[string]string{l.Options.WorkspaceClaim: "workspace"}
-	for i, v := range l.Options.ExtraVolumes {
+	extraVolumes := l.Options.ExtraVolumes
+	if v, ok := l.Options.venvEntryVolume(spec.VenvEntryDir); ok {
+		extraVolumes = append(append([]VolumeMount(nil), extraVolumes...), v)
+	}
+	for i, v := range extraVolumes {
 		vname := v.Name
 		if vname == "" {
 			vname = fmt.Sprintf("extra-%d", i)

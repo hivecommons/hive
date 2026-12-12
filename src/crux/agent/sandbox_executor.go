@@ -381,9 +381,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		// The cache is bind-mounted at the same absolute path in the sandbox
-		// so the workspace's .venv symlink resolves there.
-		VenvCacheDir:  spec.VenvCacheDir,
+		// Only this kick's cache entry is mounted, at the same absolute path
+		// in the sandbox, so the workspace's .venv symlink resolves there.
+		VenvEntryDir:  spec.venvDir,
 		WorkDir:       sandbox.DefaultWorkspaceMount,
 		Command:       command,
 		Env:           launchEnv,
