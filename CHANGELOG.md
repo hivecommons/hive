@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v7.0.0)
+
+### Changed
+
+- infra: v7 = v6-latest content + external crux (image line) (#23341)
+- Crux, the agent runtime, is now developed in [hivecommons/crux](https://github.com/hivecommons/crux), and hive consumes `github.com/hivecommons/crux` as an ordinary Go dependency, pinned to crux `main` commit `edfacc0cc351` until a tagged release carries every package hive uses ([#17004](https://github.com/hivecommons/hive/issues/17004)). `src/crux`, `src/go.work` and the publish pipeline (`crux-sync.yml`, `crux-publish.sh`) are gone. File crux issues and pull requests in hivecommons/crux. Hive picks up a crux release with `go get github.com/hivecommons/crux@vX.Y.Z && go mod tidy` in `src/` (today the pin is a pseudo-version of `main`). The contributor image ships the crux CLI built from that release.
+
+### Fixed
+
+- A PR whose required check is absent because its workflow failed to start (`startup_failure`, an invalid workflow file) is now routed as CI failing, so it reaches the fixer or its contributor with the workflow named, instead of waiting in the merge queue as "CI running" forever (#22916).
+- An enforcing review gate can no longer hold every green PR at `no-review-bundle` with nothing producing a verdict. Setting `review.require_approval: true` now implies `review.fan_out` (with one prominent warning naming both keys), the resolved value covers the event-driven derivation, and a head with no verdict while the planner is not dispatching reads the new gate outcome `review-dispatch-disabled` instead of implying a review is on its way. A head starved of a free reviewer past `review.stall_report_cycles` (default 6), or dispatch disabled while green PRs are open, files one deduped self-report through the existing fleet-report observation channel and closes it when the condition clears, and the reviewer lane's queue depth now counts PRs at `stage/050-review-pending` rather than issues (it read 0 while green PRs waited). `changes-requested:*` and the trusted-human approval override are unchanged ([#22933](https://github.com/hivecommons/hive/issues/22933)).
+- A sandbox kick that fails as `job_never_started` or `job_start_stalled` now archives the pod's node, volume list (with the claim each binds, flagging a claim bound twice) and event list in the kick log, and its failure message names the node, the event reasons or that there were none, and the volumes, so the failure can be diagnosed after the pod is gone (#22929).
+
 ## 2026-12-12 (v6.164.6)
 
 ### Fixed
