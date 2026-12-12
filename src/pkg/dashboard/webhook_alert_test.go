@@ -218,48 +218,57 @@ func TestWebhookAlertPollingOnlySilencesNoDeliveries(t *testing.T) {
 // URL is its Tailscale tailnet address (CGNAT), the #23269 evidence case.
 const tailnetPayloadHost = "http://100.101.102.103:8080"
 
+// tailnetNamePayloadHost is the #23269 evidence case itself: the hive's
+// public URL is a Tailscale tailnet name.
+const tailnetNamePayloadHost = "https://hive.tail1234.ts.net"
+
 // A GitHub hive with repos, a private payload host, no delivery ever and
 // polling_only unset raises no webhook banner, with or without a secret,
 // and its status names the reason (#23269).
 func TestWebhookAlertUnreachablePayloadHostNeverDelivered(t *testing.T) {
-	for _, withSecret := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no secret", true: "secret"}[withSecret], func(t *testing.T) {
-			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-			isolateWebhookStateForDashboard(t, func() time.Time { return now })
-			if withSecret {
-				if _, err := github.GenerateWebhookSecret(); err != nil {
-					t.Fatalf("generate webhook secret: %v", err)
+	for _, host := range []struct{ url, name string }{
+		{tailnetPayloadHost, "100.101.102.103"},
+		{tailnetNamePayloadHost, "hive.tail1234.ts.net"},
+	} {
+		for _, withSecret := range []bool{false, true} {
+			t.Run(host.name+"/"+map[bool]string{false: "no secret", true: "secret"}[withSecret], func(t *testing.T) {
+				now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+				isolateWebhookStateForDashboard(t, func() time.Time { return now })
+				if withSecret {
+					if _, err := github.GenerateWebhookSecret(); err != nil {
+						t.Fatalf("generate webhook secret: %v", err)
+					}
 				}
-			}
-			s := webhookTestServer(t)
-			s.deps.Config.Dashboard.PublicURL = tailnetPayloadHost
+				s := webhookTestServer(t)
+				s.deps.Config.Dashboard.PublicURL = host.url
 
-			s.reconcileWebhookAlerts()
-			now = now.Add(webhookNoDeliveriesAfter + time.Minute)
-			s.reconcileWebhookAlerts()
-			if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
-				t.Fatal("a hive GitHub cannot reach raised a webhook banner")
-			}
-			snap := s.webhookHealthSnapshot()
-			if snap.ReasonCode != github.WebhookReasonNotReachable {
-				t.Fatalf("mode_reason_code = %q, want %q", snap.ReasonCode, github.WebhookReasonNotReachable)
-			}
-			for _, want := range []string{"polling (webhooks not reachable from GitHub: ", "100.101.102.103", "Tailscale"} {
-				if !strings.Contains(snap.Reason, want) {
-					t.Errorf("mode_reason %q does not contain %q", snap.Reason, want)
+				s.reconcileWebhookAlerts()
+				now = now.Add(webhookNoDeliveriesAfter + time.Minute)
+				s.reconcileWebhookAlerts()
+				if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
+					t.Fatal("a hive GitHub cannot reach raised a webhook banner")
 				}
-			}
-			if st, d := webhookHealth(snap); st != "pass" || d != snap.Reason {
-				t.Fatalf("webhookHealth = %s %q, want pass with the reason", st, d)
-			}
+				snap := s.webhookHealthSnapshot()
+				if snap.ReasonCode != github.WebhookReasonNotReachable {
+					t.Fatalf("mode_reason_code = %q, want %q", snap.ReasonCode, github.WebhookReasonNotReachable)
+				}
+				for _, want := range []string{"polling (webhooks not reachable from GitHub: ", host.name, "Tailscale"} {
+					if !strings.Contains(snap.Reason, want) {
+						t.Errorf("mode_reason %q does not contain %q", snap.Reason, want)
+					}
+				}
+				if st, d := webhookHealth(snap); st != "pass" || d != snap.Reason {
+					t.Fatalf("webhookHealth = %s %q, want pass with the reason", st, d)
+				}
 
-			// A public payload URL brings the #22441 banners back.
-			s.deps.Config.Dashboard.PublicURL = "https://hive.example.org"
-			s.reconcileWebhookAlerts()
-			if systemAlertByID(s, webhookNotConfiguredAlertID) == nil && systemAlertByID(s, webhookNoDeliveriesAlertID) == nil {
-				t.Fatal("no banner once the payload URL is public")
-			}
-		})
+				// A public payload URL brings the #22441 banners back.
+				s.deps.Config.Dashboard.PublicURL = "https://hive.example.org"
+				s.reconcileWebhookAlerts()
+				if systemAlertByID(s, webhookNotConfiguredAlertID) == nil && systemAlertByID(s, webhookNoDeliveriesAlertID) == nil {
+					t.Fatal("no banner once the payload URL is public")
+				}
+			})
+		}
 	}
 }
 
@@ -346,8 +355,7 @@ func TestWebhookPayloadUnreachableReason(t *testing.T) {
 		{"https://hive.example.org/api/webhook/github", ""},
 		{"https://8.8.8.8/api/webhook/github", ""},
 		{"https://100.128.0.1/", ""},
-		// A *.ts.net name may be a public Tailscale Funnel host.
-		{"https://hive.tail1234.ts.net./api/webhook/github", ""},
+		{"https://hive.tail1234.ts.net./api/webhook/github", "Tailscale tailnet name"},
 		{"http://10.1.2.3:8080/api/webhook/github", "private address"},
 		{"http://192.168.1.20/", "private address"},
 		{"http://172.16.0.9/", "private address"},

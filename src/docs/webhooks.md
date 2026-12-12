@@ -73,10 +73,12 @@ it (#23269) when both hold:
 - the payload URL (`dashboard.public_url`, else the hub dashboard URL) names a
   host GitHub cannot reach: a private (10/8, 172.16/12, 192.168/16, fc00::/7),
   loopback, link-local or CGNAT (100.64/10, Tailscale) address, or a
-  `*.local`, `localhost`, `*.internal`, `*.home.arpa` or single-label name.
-  Only the literal host is read; no DNS lookup is made. A `*.ts.net` name is
-  not taken as unreachable, since a Tailscale Funnel host is public under the
-  same name: a tailnet-only hive using one sets `polling_only` instead.
+  `*.ts.net`, `*.local`, `localhost`, `*.internal`, `*.home.arpa` or
+  single-label name. Only the literal host is read; no DNS lookup is made.
+  A Tailscale Funnel host is public under the same `*.ts.net` name a
+  tailnet-only host has, so for a `*.ts.net` host Settings → GitHub →
+  Webhooks still offers one-click webhook creation: its first delivery
+  marks the hive reachable and clears the classification.
 
 Such a hive raises neither banner. `/api/status.webhooks` reports
 `mode_reason_code: not_reachable` and `mode_reason: polling (webhooks not
