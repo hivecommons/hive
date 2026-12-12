@@ -524,7 +524,7 @@ type AgentSandboxOverride struct {
 	Preflight *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
 	Setup     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
 	// VenvCache overrides the global cache-key files for this agent.
-	VenvCache *SandboxVenvCacheConfig `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
+	VenvCache *SandboxVenvCacheOverride `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
 }
 
 // BobConfig configures the IBM bobshell ("bob") CLI backend. Only the

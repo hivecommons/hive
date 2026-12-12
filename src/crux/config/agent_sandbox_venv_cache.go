@@ -20,6 +20,12 @@ type SandboxVenvCacheConfig struct {
 	ExtraKeyFiles []string `yaml:"extra_key_files" json:"extra_key_files"`
 }
 
+// SandboxVenvCacheOverride changes only the agent's key inputs. Cache
+// location, enablement and eviction limits belong to the shared cache.
+type SandboxVenvCacheOverride struct {
+	ExtraKeyFiles []string `yaml:"extra_key_files" json:"extra_key_files"`
+}
+
 // SandboxVenvExtraKeyFiles resolves an agent's additional cache-key files.
 func (a AgentConfig) SandboxVenvExtraKeyFiles(global AgentSandboxConfig) []string {
 	if a.Sandbox != nil && a.Sandbox.VenvCache != nil && a.Sandbox.VenvCache.ExtraKeyFiles != nil {
