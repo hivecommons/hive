@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.164.0)
+
+### Added
+
+- **Basic View skin** — a customer-first default for RFC #21268: customers and the work waiting on them lead, maintainer machinery is hidden rather than removed, and roomy plain-language type pairs it with the beginner experience tier.
+- **Broadcast skin** — a live news desk default: one dominant activity stream, a lower-third ticker, a thin counter rail, flat midnight with amber readouts, hairline dividers and ten-foot TV type.
+- **Command skin** — an operations command-centre default: a dense grid of third-width tiles, a status ticker, an aside rail, dark slate with cyan/violet signal accents, monitors-first ordering and sparkline-first charts.
+- **Editorial skin** — a print magazine default: oversized serif display headings over small-caps kickers, warm paper grain, wide margins, a hero overview/activity region with a two-column secondary, and area/line charts over bars.
+- **First-time skin with a three-condition gate, auto-switch and reclaim countdown** — a new built-in skin `hive/first-time` shows only the getting-started surface on every form factor until three conditions are met: the Forge App is installed, every available agent has a method and a model (presented at the hive's ACMM level), and an AI provider is signed in. The gate now derives all three server-side from `GET /api/onboarding/status` (`github-app`, `methods`, `logins`) and opens without a reload. When the conditions first become true the dashboard switches once to the beginner experience tier at the hive's ACMM level and persists the choice per person; a manual skin pick is never overridden. Hub-provisioned hives show a server-authoritative countdown when the provisioner stamped `HIVE_PROVISIONED_AT` or `HIVE_RECLAIM_DEADLINE` (24-hour window); an absent or invalid deadline renders no timer. The skin also offers an optional, non-blocking budget step (small/medium/large presets recommended by ACMM level) that writes `governor.budget` through the existing owner-only API. ([#22969](https://github.com/hivecommons/hive/issues/22969), [#21268](https://github.com/hivecommons/hive/issues/21268), [#23034](https://github.com/hivecommons/hive/issues/23034))
+- Five focused Übersicht desktop widgets (activity, cost, governor, contributors, customers) replace the single monolithic hive-status panel, each backed by a read-only, aggregate-only `GET /api/widget/<name>` endpoint admitted by the widget token; the customers panel is derived-aggregates-only and labelled.
+- **Phosphor skin** — a green-on-black glass terminal default: monospace everywhere, dense single-column activity/agents/runs, 1px border-first rules, square corners, no shadows and a faint CRT scanline wash.
+
+### Fixed
+
+- Dashboard agent cards now show what an agent last did after a kick ([#23124](https://github.com/hivecommons/hive/issues/23124)). Kick outcomes (question, stand-down, no-op, ended) were classified and stored but never projected onto the API `Process`, so the card's kick-outcome badge always rendered empty; the wire `Process` now carries `kickOutcome`, populated only when the recorded outcome belongs to the agent's most recent kick so a previous turn's badge cannot linger over a new one.
+- Extended the hub gateway allowlist to the widget skin endpoint and the five focused widget panel paths, so hosted hives' Übersicht widgets can authenticate with their owner-minted token instead of being bounced to the login page.
+
 ## 2026-12-12 (v6.163.0)
 
 ### Added

@@ -1,1 +1,0 @@
-- **Basic View skin** — a customer-first default for RFC #21268: customers and the work waiting on them lead, maintainer machinery is hidden rather than removed, and roomy plain-language type pairs it with the beginner experience tier.

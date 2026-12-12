@@ -1,1 +1,0 @@
-- **Command skin** — an operations command-centre default: a dense grid of third-width tiles, a status ticker, an aside rail, dark slate with cyan/violet signal accents, monitors-first ordering and sparkline-first charts.
