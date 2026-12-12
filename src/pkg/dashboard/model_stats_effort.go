@@ -118,8 +118,20 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 	}
 	// Router aliases (#23362): rank by the resolved upstream, or keep an
 	// unresolved alias in its own bucket. Copies only; stored runs untouched.
+	// The split and configuration rows key on RunConfig.ExecutorModel, which
+	// a contributor run records as the alias, so that copy is rewritten too.
 	for i, rec := range projected {
-		projected[i].Model = routerAliasStatsModel(rec)
+		statsModel := routerAliasStatsModel(rec)
+		projected[i].Model = statsModel
+		if rec.RunConfig == nil || statsModel == rec.Model {
+			continue
+		}
+		rc := *rec.RunConfig
+		if strings.EqualFold(strings.TrimSpace(rc.ExecutorModel), strings.TrimSpace(rec.Model)) {
+			rc.ExecutorModel = statsModel
+			rc = rc.finalize()
+			projected[i].RunConfig = &rc
+		}
 	}
 	// Match the effort split's PR numerator to its producing run. A trailer
 	// alone cannot prove when a CLI started, so it cannot infer a default.
