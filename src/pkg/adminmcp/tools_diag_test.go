@@ -31,6 +31,9 @@ func TestDiagReadPath(t *testing.T) {
 		{ToolKickOutcomesRead, map[string]any{}, "/api/diag/kick-outcomes", url.Values{}},
 		{ToolKickOutcomesRead, map[string]any{"agent": " scanner "}, "/api/diag/kick-outcomes", url.Values{"agent": {"scanner"}}},
 		{ToolKickOutcomesRead, map[string]any{"role": " reviewer ", "outcome": "ended_no_visible_action", "since": "7d"}, "/api/diag/kick-outcomes", url.Values{"role": {"reviewer"}, "outcome": {"ended_no_visible_action"}, "since": {"7d"}}},
+		{ToolSessionsList, map[string]any{"limit": float64(3)}, "/api/diag/sessions", url.Values{}},
+		{ToolSessionLogRead, map[string]any{"session": " 0123abcd "}, "/api/diag/sessions/0123abcd/log", url.Values{}},
+		{ToolSessionLogRead, map[string]any{"session": "0123abcd", "lines": float64(200), "max_bytes": "4096"}, "/api/diag/sessions/0123abcd/log", url.Values{"lines": {"200"}, "max_bytes": {"4096"}}},
 	} {
 		got, err := DiagReadPath(tc.tool, tc.args)
 		if err != nil {
@@ -65,6 +68,10 @@ func TestDiagReadPathRefusals(t *testing.T) {
 		"agent and role":      {ToolKickOutcomesRead, map[string]any{"agent": "a", "role": "reviewer"}},
 		"unknown outcome":     {ToolKickOutcomesRead, map[string]any{"outcome": "needs_attention"}},
 		"bad since":           {ToolKickOutcomesRead, map[string]any{"since": "yesterday"}},
+		"session missing":     {ToolSessionLogRead, map[string]any{}},
+		"session traversal":   {ToolSessionLogRead, map[string]any{"session": "../x"}},
+		"session slash":       {ToolSessionLogRead, map[string]any{"session": "a/b"}},
+		"fractional lines":    {ToolSessionLogRead, map[string]any{"session": "abcd1234", "lines": 1.5}},
 		"not a diag tool":     {ToolHiveStatus, map[string]any{}},
 		"log tool is not one": {ToolLogRead, map[string]any{}},
 	} {
@@ -135,7 +142,7 @@ func TestDiagToolsListedReadOnlyWithoutSharedLimit(t *testing.T) {
 			}
 		}
 	}
-	for _, tool := range []string{ToolAgentLogRead, ToolAgentKicksList, ToolAgentKickRead, ToolRunLogRead, ToolRunDetailRead, ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead, ToolKickOutcomesRead} {
+	for _, tool := range []string{ToolAgentLogRead, ToolAgentKicksList, ToolAgentKickRead, ToolRunLogRead, ToolRunDetailRead, ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead, ToolKickOutcomesRead, ToolSessionsList, ToolSessionLogRead} {
 		if !found[tool] {
 			t.Errorf("%s not listed", tool)
 		}
