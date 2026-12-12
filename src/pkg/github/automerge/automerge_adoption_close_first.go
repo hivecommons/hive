@@ -81,7 +81,7 @@ func adoptionCloseFirstCause(reason, forcedBy string) string {
 	case AdoptReasonOperator:
 		return "an operator asked for it"
 	case AdoptReasonOperatorForced:
-		if by := strings.TrimPrefix(strings.TrimSpace(forcedBy), "@"); by != "" && by != stagelabels.AdoptForcedByPersonTimer {
+		if by := adoptionOperatorLogin(forcedBy); by != "" {
 			return "an operator (@" + by + ") asked for it with Adopt now"
 		}
 		return "an operator asked for it with Adopt now"

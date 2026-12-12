@@ -644,8 +644,8 @@ func TestSplitStageKey(t *testing.T) {
 }
 
 func TestAdoptReasonOperatorText(t *testing.T) {
-	if !strings.Contains(adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), "maintainer asked") || !strings.Contains(adoptionBodyCause(AdoptReasonOperator, adoptionWait{}), "maintainer's request") {
-		t.Fatalf("%q / %q", adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), adoptionBodyCause(AdoptReasonOperator, adoptionWait{}))
+	if !strings.Contains(adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), "maintainer asked") || !strings.Contains(adoptionBodyCause(AdoptReasonOperator, "", adoptionWait{}), "maintainer's request") {
+		t.Fatalf("%q / %q", adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), adoptionBodyCause(AdoptReasonOperator, "", adoptionWait{}))
 	}
 }
 
@@ -667,7 +667,7 @@ func TestAdoptionCauseTextPerReason(t *testing.T) {
 		t.Fatalf("forced cause without login = %q", got)
 	}
 	wait := adoptionWait{red: true, asks: []string{"fix the test"}}
-	if got := adoptionBodyCause(AdoptReasonOperatorForced, wait); !strings.Contains(got, "operator's request") || strings.Contains(got, "red") || strings.Contains(got, "review asks") {
+	if got := adoptionBodyCause(AdoptReasonOperatorForced, "", wait); !strings.Contains(got, "operator's request") || strings.Contains(got, "red") || strings.Contains(got, "review asks") {
 		t.Fatalf("forced body cause = %q", got)
 	}
 
@@ -685,9 +685,9 @@ func TestAdoptionCauseTextPerReason(t *testing.T) {
 	// The body cause of the presence/grace reasons reads the wait state
 	// on purpose; every other reason has its own text.
 	waitBased := map[string]bool{AdoptReasonOffline: true, AdoptReasonUnregistered: true, AdoptReasonGrace: true}
-	bodyFallback := adoptionBodyCause("no-such-reason", wait)
+	bodyFallback := adoptionBodyCause("no-such-reason", "", wait)
 	for _, r := range all {
-		if !waitBased[r] && adoptionBodyCause(r, wait) == bodyFallback {
+		if !waitBased[r] && adoptionBodyCause(r, "", wait) == bodyFallback {
 			t.Errorf("body cause for %q falls through to %q", r, bodyFallback)
 		}
 	}

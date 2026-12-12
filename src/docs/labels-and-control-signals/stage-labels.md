@@ -1591,8 +1591,9 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      superseded_by=M head=<sha> close_first=true -->` comment reading
      "Superseded by hive: re-authored as #M with the same commits and
      sign-off because <the author's clanker is offline / an operator asked
-     for it / CI stayed red and the author was unavailable>. This PR is
-     closed; if #M fails, hive reopens it.", applies `hive/superseded`, and
+     for it / an operator (@login) asked for it with Adopt now / CI stayed
+     red and the author was unavailable>. This PR is closed; if #M fails,
+     hive reopens it.", applies `hive/superseded`, and
      **closes the original**. The order is push branch → open copy → note →
      label → close, never with a sweep between, so the note names the copy
      and the Activity Monitor never shows the original as active once the
