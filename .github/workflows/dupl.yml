@@ -2,7 +2,7 @@ name: Dupl report
 
 on:
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
 
 permissions:
   contents: read

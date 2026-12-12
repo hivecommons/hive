@@ -8,12 +8,14 @@ on:
   push:
     branches:
       - v6
+      - v7
     paths:
       - 'src/deploy/**'
       - '.github/workflows/kustomize-render.yml'
   pull_request:
     branches:
       - v6
+      - v7
     paths:
       - 'src/deploy/**'
       - '.github/workflows/kustomize-render.yml'

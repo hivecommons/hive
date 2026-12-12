@@ -36,9 +36,9 @@ name: Docs Link Check
 on:
   push:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - '*.md'
       - 'src/docs/**'
@@ -61,9 +61,9 @@ on:
       - '.github/workflows/docs-link-check.yml'
   pull_request:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - '*.md'
       - 'src/docs/**'
