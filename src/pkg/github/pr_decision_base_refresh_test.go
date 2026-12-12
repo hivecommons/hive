@@ -468,3 +468,22 @@ func TestHeadIsBaseRefreshOfDoesNotMemoiseAFailedRead(t *testing.T) {
 		t.Fatal("the failed read was not asked again")
 	}
 }
+
+// hivecommons/hive#23353: a decision carried over one refresh and then
+// over the next keeps naming the head the person decided on, so the review
+// gate can still read the swarm verdict that decision answered.
+func TestDecisionCarrierSequentialCarriesKeepDecidedHead(t *testing.T) {
+	const app = "kubestellar-hive[bot]"
+	api, _ := refreshChain(2, 0, app)
+	store := review.NewHumanChangeRequests("")
+	if err := store.Record(review.HumanChangeRequest{Repo: "hivecommons/hive", Number: 23353, HeadSHA: "aaaa", Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "clubanderson", Body: "approve", Kind: review.HumanChangeRequestKindApprove}); err != nil {
+		t.Fatal(err)
+	}
+	carrier := &DecisionCarrier{Store: store, API: api, AppBotLogin: app, Checker: &BaseRefreshChecker{}}
+	for _, head := range []string{"h1", "h2"} {
+		got, ok := carrier.Carry(context.Background(), "hivecommons", "hive", 23353, "v5", head)
+		if !ok || got.HeadSHA != head || got.CarriedFromHead != "aaaa" || !got.IsApproval() {
+			t.Fatalf("carry to %s = %+v, %v; want the approval carried, still naming aaaa", head, got, ok)
+		}
+	}
+}
