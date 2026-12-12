@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.164.3)
+
+### Fixed
+
+- An operator's **Adopt now** supersede now says on the closed original and on the superseding PR that an operator (named by login) asked for it, instead of "CI stayed red and the author was unavailable" or "review asks went unaddressed" ([#23265](https://github.com/hivecommons/hive/issues/23265)).
+
 ## 2026-12-12 (v6.164.2)
 
 ### Fixed
