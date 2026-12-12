@@ -140,7 +140,7 @@ func TestDashboardSkinsPolicyDefaults(t *testing.T) {
 		t.Error("onboarding gate defaults on")
 	}
 	steps := strings.Join(o.RequiredStepsOrDefault(), ",")
-	if steps != "github-app,logins" {
+	if steps != "github-app,methods,logins" {
 		t.Errorf("required_steps default = %q", steps)
 	}
 }

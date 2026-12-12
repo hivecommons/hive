@@ -122,14 +122,17 @@
     }
     function hiveOnboardingGateStartReclaimTimer() {
       if (_onboardingGateReclaimTimer) return;
-      _onboardingGateReclaimTimer = setInterval(function () {
+      // Rides the shared dashboard interval registry (paused while the tab
+      // is hidden) rather than adding a bare setInterval.
+      _onboardingGateReclaimTimer = true;
+      dashboardSetInterval('onboarding-gate-reclaim', function () {
         if (_onboardingGateState !== 'gated') return;
         hiveOnboardingGateRenderReclaim(_onboardingGateStatus);
       }, RECLAIM_TICK_MS);
     }
     function hiveOnboardingGateStopReclaimTimer() {
       if (!_onboardingGateReclaimTimer) return;
-      clearInterval(_onboardingGateReclaimTimer);
+      dashboardClearInterval('onboarding-gate-reclaim');
       _onboardingGateReclaimTimer = null;
     }
 
