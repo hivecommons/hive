@@ -124,5 +124,7 @@ func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, run
 			resp.Buckets[p.bucket].Efforts[p.effort].InferredRuns = inferredRuns[key]
 			resp.Buckets[p.bucket].Efforts[p.effort].UnknownRuns = unknownRuns[key]
 		}
+		e := &resp.Buckets[p.bucket].Efforts[p.effort]
+		e.EffortLabel = modelStatsEffortLabel(e.Effort, p.row.InferredRuns)
 	}
 }
