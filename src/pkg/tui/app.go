@@ -630,7 +630,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// only source the Tokens and Events panes have, so a /api/audit read
 		// that hangs until its 5s client timeout must not also be the thing
 		// deciding when the next one is attempted.
-		return m, tea.Batch(m.scheduleActivityTick(), m.pollActivity())
+		cmds := []tea.Cmd{m.scheduleActivityTick(), m.pollActivity()}
+		// The cached governor frame is re-delivered, with no fetch, so the
+		// pane's next-eval countdown keeps moving: a healthy stream only
+		// reconciles every sseReconcileInterval. Before the first status read
+		// there is no frame to re-deliver (see governorIntervalMsg).
+		if m.governorLoaded {
+			var cmd tea.Cmd
+			m, cmd = m.broadcast(m.governorMsg())
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
 	case fetchErrMsg:
 		// Swallowed on purpose — see fetchErrMsg's doc comment. Returning here
 		// rather than falling through to the broadcast below is the mechanism:

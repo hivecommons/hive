@@ -701,6 +701,40 @@ func TestPollPopulatesGovernorAndHeaderWithoutSSE(t *testing.T) {
 	}
 }
 
+// TestActivityTickRedeliversTheGovernorFrame pins the countdown's clock. With a
+// healthy stream the governor is re-read only every sseReconcileInterval, so
+// the activity tick re-delivers the cached frame and the pane re-measures
+// `next eval` against the current time. Before the first status read there is
+// no frame, and the tick must not invent one.
+func TestActivityTickRedeliversTheGovernorFrame(t *testing.T) {
+	m := pollTestModel(t, closedDashboard)
+	governorView := func(m model) string { return m.panes[paneGovernorIndex].View(48, 12) }
+
+	before := governorView(m)
+	next, _ := m.Update(activityTickMsg{gen: m.activityGen})
+	if got := governorView(next.(model)); got != before {
+		t.Errorf("an activity tick before any status read changed the Governor pane:\n%s", got)
+	}
+
+	next, _ = m.Update(governorStatusMsg{status: client.GovernorStatus{GovernorState: client.GovernorState{
+		Active:     true,
+		Mode:       "busy",
+		NextKickAt: time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339),
+	}}})
+	m = next.(model)
+	if v := governorView(m); !strings.Contains(v, "next eval in 30m") {
+		t.Fatalf("the status read did not render the countdown:\n%s", v)
+	}
+
+	// Move the cached instant without delivering it, standing in for the wall
+	// clock passing it between reads: only a re-delivery can show the change.
+	m.governorStatus.NextKickAt = time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
+	next, _ = m.Update(activityTickMsg{gen: m.activityGen})
+	if v := governorView(next.(model)); !strings.Contains(v, "next eval delayed 10m") {
+		t.Errorf("the activity tick did not re-measure the countdown:\n%s", v)
+	}
+}
+
 // TestGovernorMsgAlwaysCarriesTheCachedInterval is the bug this task exists to
 // close, stated directly: a stream event carries no evaluation interval, so a
 // GovernorMsg built from one alone reverts `next eval` to unknown.

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -48,17 +49,21 @@ func TestGovernorDecodesFixture(t *testing.T) {
 
 	want := GovernorStatus{
 		GovernorState: GovernorState{
-			Active:     true,
-			Mode:       "busy",
-			Issues:     9,
-			PRs:        3,
-			Thresholds: GovernorThresholds{Quiet: 2, Busy: 10, Surge: 20},
-			NextKick:   "8/29 3:09 PM PDT",
+			Active:           true,
+			Mode:             "busy",
+			Issues:           9,
+			PRs:              3,
+			Thresholds:       GovernorThresholds{Quiet: 2, Busy: 10, Surge: 20},
+			NextKick:         "8/29 3:09 PM PDT",
+			NextKickAt:       "2026-08-29T22:09:00Z",
+			NextAgents:       []string{"scanner", "quality"},
+			SuppressedLanes:  []string{"outreach"},
+			LanePauseReasons: map[string]string{"outreach": "budget_exhausted"},
 		},
 		ACMMLevel:           4,
 		ACMMLevelConfigured: true,
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Governor() = %+v, want %+v", got, want)
 	}
 
@@ -143,7 +148,7 @@ func TestGovernorMalformedBody(t *testing.T) {
 	if !strings.Contains(err.Error(), "decode") {
 		t.Fatalf("error = %v, want it to name the decode failure", err)
 	}
-	if got != (GovernorStatus{}) {
+	if !reflect.DeepEqual(got, GovernorStatus{}) {
 		t.Errorf("Governor() = %+v, want the zero value on error", got)
 	}
 }
@@ -171,7 +176,7 @@ func TestGovernorNonOKReturnsAPIError(t *testing.T) {
 	if !strings.Contains(apiErr.Body, "status build failed") {
 		t.Errorf("Body = %q, want it to quote the dashboard's message", apiErr.Body)
 	}
-	if got != (GovernorStatus{}) {
+	if !reflect.DeepEqual(got, GovernorStatus{}) {
 		t.Errorf("Governor() = %+v, want the zero value on error", got)
 	}
 }
