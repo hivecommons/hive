@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +175,85 @@ func TestFailedTaskRunRecordCarriesModelSource(t *testing.T) {
 	}
 	if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != "gpt-6.1-terra" {
 		t.Errorf("failed run record provenance = %q/%q, want %q/%q", rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, "gpt-6.1-terra")
+	}
+}
+
+func TestModelSourceLabel(t *testing.T) {
+	cases := []struct {
+		name, model, source, resolved, want string
+	}{
+		{"alias unresolved", "9router/hive-free", "router_alias", "", "9router/hive-free · router alias (upstream unknown)"},
+		{"alias resolved", "9router/hive-free", "router_alias", "gpt-5.6-terra", "9router/hive-free → gpt-5.6-terra"},
+		{"alias source case and space", "r/x", " Router_Alias ", " up ", "r/x → up"},
+		{"observed", "gpt-5.6-terra", "observed", "", "gpt-5.6-terra"},
+		{"observed ignores resolved", "gpt-5.6-terra", "observed", "other", "gpt-5.6-terra"},
+		{"configured", "m", "configured", "", "m"},
+		{"unknown", "m", "unknown", "", "m"},
+		{"absent", "m", "", "", "m"},
+		{"unrecognized", "m", "bogus", "x", "m"},
+		{"no model", "", "router_alias", "x", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := modelSourceLabel(tc.model, tc.source, tc.resolved); got != tc.want {
+				t.Errorf("modelSourceLabel(%q, %q, %q) = %q, want %q", tc.model, tc.source, tc.resolved, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCCModelWithSource_Behaviour runs the real fleet-card/history/feed model
+// renderer and checks it agrees with the Go modelSourceLabel table.
+func TestCCModelWithSource_Behaviour(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	page := renderContributePage(t)
+	script := extractJSFunc(t, page, "function esc(s){") + "\n" +
+		jsFunc(t, page, "ccModelWithSource") + "\n" +
+		jsFunc(t, page, "ccEffortWithSource") + "\n" +
+		jsFunc(t, page, "ccFormatLoadout") + "\n" +
+		jsFunc(t, page, "ccAdvisorLabel") + "\n" +
+		jsFunc(t, page, "ccPrewalkLabel") + `
+const out = {
+  unresolved: ccModelWithSource({model: '9router/hive-free', model_source: 'router_alias'}),
+  resolved: ccModelWithSource({model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'gpt-5.6-terra'}),
+  observed: ccModelWithSource({model: 'gpt-5.6-terra', model_source: 'observed', resolved_model: 'x'}),
+  configured: ccModelWithSource({model: 'm', model_source: 'configured'}),
+  unknown: ccModelWithSource({model: 'm', model_source: 'unknown'}),
+  absent: ccModelWithSource({model: 'm'}),
+  none: ccModelWithSource({model_source: 'router_alias'}),
+  escaped: ccModelWithSource({model: '<b>', model_source: 'router_alias', resolved_model: '"x"'}),
+  override: ccModelWithSource({model_source: 'router_alias'}, 'exec'),
+  history: ccFormatLoadout({cli: 'omp', model: 'r/a', model_source: 'router_alias', effort: 'high', effort_source: 'observed'}, 'feed-cli'),
+};
+console.log(JSON.stringify(out));
+`
+	raw, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, raw)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	want := map[string]string{
+		"unresolved": "9router/hive-free &middot; router alias (upstream unknown)",
+		"resolved":   "9router/hive-free &rarr; gpt-5.6-terra",
+		"observed":   "gpt-5.6-terra",
+		"configured": "m",
+		"unknown":    "m",
+		"absent":     "m",
+		"none":       "",
+		"override":   "exec &middot; router alias (upstream unknown)",
+		"history":    ` <span class="feed-cli">via omp CLI with r/a &middot; router alias (upstream unknown) (high &middot; observed)</span>`,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
+	}
+	if strings.Contains(got["escaped"], "<b>") || strings.Contains(got["escaped"], `"x"`) {
+		t.Errorf("model not escaped: %q", got["escaped"])
 	}
 }

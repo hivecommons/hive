@@ -1,0 +1,1 @@
+- The fleet card, activity feed and run history now label a router-alias model as `alias · router alias (upstream unknown)`, or `alias → resolved_model` when the upstream was recorded, kept separate from the effort suffix, whose tooltip clarifies that `observed` there refers to effort. (#23360)

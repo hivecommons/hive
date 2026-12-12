@@ -52,3 +52,21 @@ func sanitizeResolvedModel(source, resolved string) string {
 	}
 	return sanitizeCapabilityField(resolved)
 }
+
+// modelSourceLabel renders a model name with its identity provenance for the
+// fleet, activity and run-history views (hivecommons/hive#23360). A router
+// alias with no recorded upstream reads "alias · router alias (upstream
+// unknown)"; one with a resolved_model reads "alias → resolved". Every other
+// source, including absent, returns the model unchanged. The upstream is only
+// ever the stored resolved_model, never derived from the alias. The effort
+// suffix is rendered separately and never merged into this label.
+func modelSourceLabel(model, source, resolved string) string {
+	model = strings.TrimSpace(model)
+	if model == "" || normalizeModelSource(source) != modelSourceRouterAlias {
+		return model
+	}
+	if resolved = strings.TrimSpace(resolved); resolved != "" {
+		return model + " → " + resolved
+	}
+	return model + " · router alias (upstream unknown)"
+}
