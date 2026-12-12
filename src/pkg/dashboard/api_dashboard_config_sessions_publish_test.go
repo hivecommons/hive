@@ -116,8 +116,10 @@ func TestDashboardSettingsAPISessionsPublishEnvOverride(t *testing.T) {
 }
 
 // The admin MCP's sessions.publish writes through the same owner-only
-// endpoint: a member's confirmation is refused, an owner's turns it on, and
-// settings_read reports the effective value and its source.
+// endpoint: a member is refused at the preview (it reads the owner-only
+// GET /api/config/dashboard, so no confirmation is ever issued), an owner's
+// confirmation turns it on, and settings_read reports the effective value
+// and its source.
 func TestAdminMCPSessionsPublishOwnerAndReadBack(t *testing.T) {
 	t.Setenv("HIVE_ADMIN_MCP_ENABLE_WRITES", "1")
 	t.Setenv("HIVE_ADMIN_MCP_PENDING_FILE", t.TempDir()+"/pending.json")
@@ -131,8 +133,8 @@ func TestAdminMCPSessionsPublishOwnerAndReadBack(t *testing.T) {
 	confirm := func(id string) string {
 		return `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write_confirm","arguments":{"confirmation_id":"` + id + `"}}}`
 	}
-	if got := member(confirm(confirmationID(t, member(preview)))); !strings.Contains(got, "owner access required") {
-		t.Fatalf("member confirm = %s", got)
+	if got := member(preview); !strings.Contains(got, "owner access required") || strings.Contains(got, "confirmation_id") {
+		t.Fatalf("member preview = %s", got)
 	}
 	if srv.deps.Config.SessionsPublishEnabled() {
 		t.Fatal("refused confirmation turned session publishing on")
