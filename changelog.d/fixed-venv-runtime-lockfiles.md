@@ -1,0 +1,1 @@
+- Allow sandbox venv cache keys to include configured runtime lockfiles so dependency changes do not reuse incompatible environments.
