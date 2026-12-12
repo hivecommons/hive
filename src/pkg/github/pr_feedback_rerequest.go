@@ -93,10 +93,10 @@ type AddressedPoint struct {
 // comment, its thread is resolved or the hive replied in it afterwards. At
 // least one point must be named by a feedback-handled marker, so a review
 // nobody answered never qualifies, unless the hive's own review of the head
-// confirms the reviewer's request is fixed (hiveConfirmation). isHive must accept only the hive's own
-// identity, never a body-based test (FetchPRFeedback passes
-// isHiveIdentityComment). head is the PR's current head; the
-// result's Rerequested says whether the sweep already acted on it.
+// confirms the reviewer's request is fixed (hiveConfirmation). isHive must
+// accept only the hive's own identity, never a body-based test
+// (FetchPRFeedback passes isHiveIdentityComment). head is the PR's current
+// head; the result's Rerequested says whether the sweep already acted on it.
 func AddressedChangeRequests(raw rawPRConversation, head string, isHuman func(*rawPRCommentAuthor) bool, isHive func(*rawPRCommentAuthor, string) bool) []AddressedChangeRequest {
 	head = strings.ToLower(strings.TrimSpace(head))
 	handledBy := map[string]string{}
@@ -196,6 +196,7 @@ func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string
 var (
 	sentenceSplit  = regexp.MustCompile(`[^.!?;\n]+[.!?;\n]*`)
 	fixedWord      = regexp.MustCompile(`\b(fixed|resolved|addressed)\b`)
+	mentionPattern = regexp.MustCompile(`@([A-Za-z0-9_-]+)`)
 	notFixedPhrase = regexp.MustCompile(`\b(not|never|no longer|still|unfixed|unresolved|unaddressed|remains?|cannot|can't|isn't|aren't|wasn't|doesn't|don't|didn't)\b|n't\b`)
 )
 
@@ -203,13 +204,22 @@ var (
 // login as a whole word, that the request is fixed. Negated sentences
 // ("not fixed", "still broken") and questions never confirm.
 func confirmsFixed(body, login string) bool {
-	mention := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(login) + `\b`)
 	for _, part := range sentenceSplit.FindAllString(body, -1) {
-		if strings.Contains(part, "?") || !mention.MatchString(part) {
+		if strings.Contains(part, "?") || !mentionsLogin(part, login) {
 			continue
 		}
 		lower := strings.ToLower(part)
 		if fixedWord.MatchString(lower) && !notFixedPhrase.MatchString(lower) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsLogin reports whether s @-mentions login as a whole handle.
+func mentionsLogin(s, login string) bool {
+	for _, m := range mentionPattern.FindAllStringSubmatch(s, -1) {
+		if strings.EqualFold(m[1], login) {
 			return true
 		}
 	}
