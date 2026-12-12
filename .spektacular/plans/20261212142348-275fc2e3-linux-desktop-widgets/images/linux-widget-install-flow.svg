@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" font-family="sans-serif" font-size="13">
+  <defs><marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#222"/></marker></defs>
+  <rect width="900" height="600" fill="#fff"/>
+  <g stroke="#222" fill="#fff" stroke-width="1.5">
+    <rect x="30" y="30" width="200" height="50" rx="6"/>
+    <rect x="30" y="130" width="200" height="60" rx="6"/>
+    <rect x="330" y="120" width="220" height="80" rx="6"/>
+    <polygon points="440,240 560,290 440,340 320,290"/>
+    <rect x="620" y="260" width="240" height="60" rx="6"/>
+    <rect x="330" y="390" width="220" height="70" rx="6"/>
+    <rect x="30" y="390" width="220" height="70" rx="6"/>
+    <rect x="30" y="510" width="220" height="60" rx="6"/>
+    <rect x="330" y="510" width="220" height="60" rx="6"/>
+    <polygon points="700,450 800,500 700,550 600,500"/>
+    <rect x="620" y="30" width="240" height="60" rx="6"/>
+  </g>
+  <g fill="#111">
+    <text x="130" y="60" text-anchor="middle">Owner opens "⬇ Linux widgets"</text>
+    <text x="130" y="155" text-anchor="middle">Dashboard dialog: desktop,</text>
+    <text x="130" y="173" text-anchor="middle">widgets, skin, key name</text>
+    <text x="440" y="145" text-anchor="middle">Hive: Linux export</text>
+    <text x="440" y="163" text-anchor="middle">GET /api/widget/export</text>
+    <text x="440" y="181" text-anchor="middle">?target=kde|gnome (owner-only)</text>
+    <text x="440" y="285" text-anchor="middle">Params valid and</text>
+    <text x="440" y="302" text-anchor="middle">key cap not hit?</text>
+    <text x="740" y="285" text-anchor="middle">400 / 409 with reason;</text>
+    <text x="740" y="303" text-anchor="middle">no key created</text>
+    <text x="440" y="415" text-anchor="middle">Mint one Linux key per widget;</text>
+    <text x="440" y="433" text-anchor="middle">render package + config file;</text>
+    <text x="440" y="451" text-anchor="middle">build install command</text>
+    <text x="140" y="415" text-anchor="middle">Dialog shows one install</text>
+    <text x="140" y="433" text-anchor="middle">command per widget</text>
+    <text x="140" y="451" text-anchor="middle">with [Copy]</text>
+    <text x="140" y="535" text-anchor="middle">Owner pastes command</text>
+    <text x="140" y="553" text-anchor="middle">into a terminal</text>
+    <text x="440" y="535" text-anchor="middle">kpackagetool6 / gnome-extensions</text>
+    <text x="440" y="553" text-anchor="middle">installs the package</text>
+    <text x="700" y="495" text-anchor="middle">Hive reachable,</text>
+    <text x="700" y="512" text-anchor="middle">key valid?</text>
+    <text x="740" y="55" text-anchor="middle">Widget polls /api/widget/* with</text>
+    <text x="740" y="73" text-anchor="middle">X-Hive-Widget-Token; shows data</text>
+  </g>
+  <g stroke="#222" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <path d="M130,80 L130,128"/>
+    <path d="M230,160 L328,160"/>
+    <path d="M440,200 L440,238"/>
+    <path d="M560,290 L618,290"/>
+    <path d="M440,340 L440,388"/>
+    <path d="M330,425 L252,425"/>
+    <path d="M140,460 L140,508"/>
+    <path d="M250,540 L328,540"/>
+    <path d="M550,530 L612,505"/>
+    <path d="M740,450 L740,92"/>
+    <path d="M800,500 L860,500 L860,580 L560,580"/>
+  </g>
+  <g fill="#111" font-size="12">
+    <text x="575" y="282">no</text>
+    <text x="448" y="370">yes</text>
+    <text x="748" y="300">yes → loop every REFRESH_MS</text>
+    <text x="580" y="595">no → plain palette, "no data"; retry next poll</text>
+  </g>
+</svg>
