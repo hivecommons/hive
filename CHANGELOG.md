@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.169.0)
+
+### Added
+
+- `hivectl tui` gains an approvals desk on `D`: it lists the requests waiting for an operator decision and approves or denies the one under the cursor, or a selected group, after a y/n confirmation that names them, then re-reads the list and reports each request the server did not resolve. (#23378)
+
+### Fixed
+
+- A review perspective that records `changes_requested` with no findings and no comment is no longer treated as a change request: it is not recorded as a verdict, and the perspective is asked again after the pending TTL instead of sending the fixer six review-fix attempts with nothing to fix (#23392).
+- The token-access audit no longer drops `gh` events whose command line (for example a long `--body`) made the event exceed 8 KiB; the command is now cut to fit, marked `...[truncated]`, and the original length kept in `cmd_bytes` (#23387).
+- `hivectl tui`: the help and ACMM level overlays now fit the supported 60x20 terminal; help truncates to the width and cuts rows with a "+N more" line, and the ACMM list scrolls to keep the selected level in view with its border and heading intact.
+
 ## 2026-12-12 (v6.168.0)
 
 ### Added
