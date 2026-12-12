@@ -399,6 +399,13 @@
       });
       return values;
     }
+    // A forgotten open ⋯ menu would hold its pane header stale indefinitely,
+    // so a click anywhere outside it closes it and lets the header update.
+    function sessionsCloseMenuOnOutsideClick(e) {
+      document.querySelectorAll('.sessions-pane-header details.sessions-menu[open]').forEach(function(d) {
+        if (!d.contains(e.target)) d.open = false;
+      });
+    }
     function sessionsRestoreFormValues(form, values) {
       Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
         if (!f.id || !Object.prototype.hasOwnProperty.call(values, f.id)) return;
@@ -656,11 +663,14 @@
       const can = sessionsCanCreate(_sessionsRole, _sessionsData);
       const formOpen = _sessionsNewOpen && can.ok;
       sessionsKeepFocus(chrome, document, function() {
+        // Read the form before the shell patch: a shell rewrite replaces
+        // #sessions-new with an empty element and would lose the values.
+        const prev = document.getElementById('sessions-new');
+        const values = prev ? sessionsFormValues(prev) : {};
         sessionsPatchRegion(chrome, sessionsToolbarHtml(can, formOpen));
         sessionsPatchRegion(document.getElementById('sessions-tabs'), sessionsTabsHtml());
         const form = document.getElementById('sessions-new');
         if (!form) return;
-        const values = sessionsFormValues(form);
         if (sessionsPatchRegion(form, formOpen ? sessionsNewFormHtml() : '')) sessionsRestoreFormValues(form, values);
       });
     }
@@ -841,6 +851,7 @@
         panel.innerHTML = '<div id="sessions-root" class="sessions-root"><div id="sessions-chrome"></div><div id="sessions-empty" class="sessions-note" hidden></div><div id="sessions-panes" class="sessions-panes"></div></div>';
         root = document.getElementById('sessions-root');
         root.addEventListener('click', sessionsCloseMenuOnPick);
+        document.addEventListener('click', sessionsCloseMenuOnOutsideClick);
       }
       // Re-render only the chrome so live iframes and a half-typed input survive polling.
       const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-new');

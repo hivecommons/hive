@@ -16,7 +16,7 @@ const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistin
   'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
   'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode',
-  'sessionsPatchRegion', 'sessionsKeepFocus', 'sessionsFormValues', 'sessionsRestoreFormValues'];
+  'sessionsPatchRegion', 'sessionsKeepFocus', 'sessionsFormValues', 'sessionsRestoreFormValues', 'sessionsCloseMenuOnOutsideClick'];
 const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
@@ -518,4 +518,18 @@ test('a rewritten New session form keeps what the user entered', () => {
   const gone = field('sessions-new-vendor', { tagName: 'SELECT', value: 'claude', options: opts('claude') });
   h.sessionsRestoreFormValues(form([gone]), values);
   assert.strictEqual(gone.value, 'claude', 'a CLI no longer offered falls back to the first one, not a blank select');
+});
+
+test('a click outside an open ⋯ menu closes it, so its pane header resumes updating', () => {
+  const inside = {};
+  const menu = (child) => ({ open: true, contains: (n) => n === child });
+  const a = menu(inside);
+  const b = menu({});
+  global.document = { querySelectorAll: () => [a, b].filter(d => d.open) };
+  try {
+    h.sessionsCloseMenuOnOutsideClick({ target: inside });
+    assert.deepStrictEqual([a.open, b.open], [true, false], 'a click inside menu a keeps it open and closes the other');
+    h.sessionsCloseMenuOnOutsideClick({ target: {} });
+    assert.strictEqual(a.open, false, 'a click elsewhere closes it');
+  } finally { delete global.document; }
 });
