@@ -1042,7 +1042,7 @@
       delete _sessionsFrames[id];
       delete _sessionsDeleting[id];
       _sessionsData.sessions = (_sessionsData.sessions || []).filter(function(x) { return x.id !== id; });
-      if (_sessionsSelected === id) _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, id);
+      if (_sessionsSelected === id) _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, '');
     }
     async function sessionsDelete(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
