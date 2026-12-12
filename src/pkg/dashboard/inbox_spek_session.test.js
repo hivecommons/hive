@@ -34,11 +34,11 @@ const constSrc = name => {
 
 const escapeHtml = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const SESSION_FNS = ['inboxSessionCanSend', 'inboxKeyRef', 'inboxSessionName', 'inboxSessionLastVendor', 'inboxSessionPickVendor', 'inboxSessionTargets',
+const SESSION_FNS = ['inboxSessionCanSend', 'inboxKeyRef', 'inboxSessionName', 'inboxSessionLastVendor', 'inboxSessionPickVendor', 'inboxSessionTargets', 'inboxSessionDefaultRepo',
   'inboxSessionDialogHtml', 'inboxOpenSessionDialog', 'inboxOpenSessionSelected', 'inboxSessionRequest', 'inboxSessionErrorText', 'inboxConfirmSession', 'inboxOpenSession'];
 
 // harness builds the dialog functions with a fake DOM, fetch and storage.
-const harness = ({ role = 'owner', sessions = [], vendors = [{ id: 'claude', label: 'Claude Code', available: true }, { id: 'codex', label: 'Codex', available: true }], lastVendor = '', items = [], post = { status: 202, body: { ok: true, session: { id: 'abc123', name: 'nate v2', status: 'preparing', vendor: 'claude' } } }, form = {} } = {}) => {
+const harness = ({ role = 'owner', sessions = [], vendors = [{ id: 'claude', label: 'Claude Code', available: true }, { id: 'codex', label: 'Codex', available: true }], lastVendor = '', items = [], workspace, post = { status: 202, body: { ok: true, session: { id: 'abc123', name: 'nate v2', status: 'preparing', vendor: 'claude' } } }, form = {} } = {}) => {
   const calls = { fetches: [], toasts: [], modals: [], closed: 0, focused: [], refreshes: 0, stored: {} };
   const elements = Object.assign({ 'inbox-session-error': { textContent: '' } }, form.fields || {});
   const document = {
@@ -48,7 +48,7 @@ const harness = ({ role = 'owner', sessions = [], vendors = [{ id: 'claude', lab
   const localStorage = { getItem: k => (k === 'hive.sessions.lastVendor' ? lastVendor : null), setItem: (k, v) => { calls.stored[k] = v; } };
   const fetch = async (url, opts) => {
     calls.fetches.push({ url, opts });
-    if (!opts || !opts.method) return { ok: true, status: 200, json: async () => ({ enabled: true, sessions, vendors }) };
+    if (!opts || !opts.method) return { ok: true, status: 200, json: async () => ({ enabled: true, sessions, vendors, workspace }) };
     return { ok: post.status >= 200 && post.status < 300, status: post.status, json: async () => post.body };
   };
   const ctx = { window: { _hiveRole: role }, selected: new Set(items.map(i => i.source + '/' + i.id)) };
@@ -122,6 +122,23 @@ test('request shape: new session carries seed_items, a running one posts to /see
   const ex = api.inboxSessionRequest('existing', ['plaud/rec-1'], { session: 'run1' });
   assert.strictEqual(ex.path, '/api/sessions/run1/seed');
   assert.deepStrictEqual(ex.body, { items: [{ source: 'plaud', id: 'rec-1' }] });
+});
+
+test('repository picker: the items unanimous managed repo is preselected; disagreement or an unmanaged repo keeps the configured default', async () => {
+  const ws = { repo: 'acme/widgets', path: '/data/ws/acme/widgets', repos: ['acme/widgets', 'acme/other'] };
+  const routed = { ...ITEM, routes: { spek_rfc: { status: 'filed', repo: 'ACME/Other' } } };
+  const { api, calls } = harness({ items: [routed], workspace: ws });
+  await api.inboxOpenSessionDialog(['plaud/rec-1']);
+  assert.match(calls.modals[0].body, /id="inbox-session-repo"/);
+  assert.match(calls.modals[0].body, /<option value="acme\/other" selected>acme\/other<\/option>/, 'the items repo is preselected in canonical spelling');
+  assert.strictEqual(api.inboxSessionDefaultRepo([routed, ITEM2], { workspace: ws }), 'acme/other', 'an unrouted item does not block the default');
+  const disagree = { ...ITEM2, routes: { spek_rfc: { status: 'filed', repo: 'acme/widgets' } } };
+  assert.strictEqual(api.inboxSessionDefaultRepo([routed, disagree], { workspace: ws }), 'acme/widgets');
+  const unmanaged = { ...ITEM, routes: { spek_rfc: { status: 'filed', repo: 'evil/widgets' } } };
+  assert.strictEqual(api.inboxSessionDefaultRepo([unmanaged], { workspace: ws }), 'acme/widgets');
+  assert.strictEqual(api.inboxSessionDefaultRepo([ITEM], { workspace: ws }), 'acme/widgets');
+  const nw = api.inboxSessionRequest('new', ['plaud/rec-1'], { name: 'n', group: 'inbox', vendor: 'claude', repo: 'acme/other' });
+  assert.strictEqual(nw.body.repo, 'acme/other');
 });
 
 test('confirm (new): toast, session tab focused, selection cleared, vendor remembered', async () => {

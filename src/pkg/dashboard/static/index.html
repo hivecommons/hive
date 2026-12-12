@@ -61393,6 +61393,26 @@ function burnAreaChart() {
     function inboxSessionTargets(sessions) {
       return (sessions || []).filter(s => s && s.status === 'running');
     }
+    // inboxSessionDefaultRepo: the repository a new session for these items
+    // opens in by default (#23446): the one repository the items name (their
+    // spek_rfc route repository) when it is one the hive offers and they
+    // agree on it, else the hive's configured workspace repo. The server
+    // derives the same default for a seed that carries no explicit repo.
+    function inboxSessionDefaultRepo(items, data) {
+      const ws = (data && data.workspace) || {};
+      const repos = Array.isArray(ws.repos) ? ws.repos.filter(function(r) { return r && typeof r === 'string'; }) : [];
+      let found = '';
+      for (const it of (items || [])) {
+        const st = it && it.routes ? it.routes.spek_rfc : null;
+        const r = st && st.repo ? String(st.repo) : '';
+        if (!r) continue;
+        const hit = repos.find(function(x) { return x === r; }) || repos.find(function(x) { return x.toLowerCase() === r.toLowerCase(); });
+        if (!hit) return ws.repo || '';
+        if (!found) found = hit;
+        else if (found !== hit) return ws.repo || '';
+      }
+      return found || ws.repo || '';
+    }
     function inboxSessionDialogHtml(items, data, last) {
       const vendors = (data.vendors || []).filter(v => v && v.available);
       const running = inboxSessionTargets(data.sessions);
@@ -61407,7 +61427,9 @@ function burnAreaChart() {
         '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="inbox-session-name" maxlength="' + INBOX_SESSION_NAME_MAX + '" autocomplete="off" value="' + escapeHtml(inboxSessionName(items)) + '"></label>' +
         '<label class="muted-note inbox-field">Group<input class="kb-search-box mt-2" id="inbox-session-group" autocomplete="off" value="' + INBOX_SESSION_GROUP + '"></label>' +
         '<label class="muted-note inbox-field">CLI<select class="field-input field-input-block mt-2" id="inbox-session-vendor">' +
-        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label></div>' +
+        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label>' +
+        (() => { const ws = data.workspace || {}; const repos = Array.isArray(ws.repos) ? ws.repos.filter(r => r && typeof r === 'string') : []; if (!repos.length) return ''; const def = inboxSessionDefaultRepo(items, data); return '<label class="muted-note inbox-field">Repository<select class="field-input field-input-block mt-2" id="inbox-session-repo">' + repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === def ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('') + '</select></label>'; })() +
+        '</div>' +
         (vendors.length ? '' : '<p class="kc-error muted-xs">No CLI is installed on this hive.</p>') +
         '<label class="muted-note"><input type="radio" name="inbox-session-mode" value="existing" data-inbox-session-mode="existing"' + (running.length ? '' : ' disabled') + '> Add to a running session</label>' +
         '<select class="field-input field-input-block mt-2" id="inbox-session-existing" aria-label="Running session"' + (running.length ? '' : ' disabled') + '>' +
@@ -61441,7 +61463,9 @@ function burnAreaChart() {
     function inboxSessionRequest(mode, keys, fields) {
       const items = keys.map(inboxKeyRef);
       if (mode === 'existing') return { path: '/api/sessions/' + encodeURIComponent(fields.session) + '/seed', body: { items: items } };
-      return { path: '/api/sessions', body: { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items } };
+      const body = { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items };
+      if (fields.repo) body.repo = fields.repo;
+      return { path: '/api/sessions', body };
     }
     // inboxSessionErrorText: a 409 for an item without text says how to fix it.
     function inboxSessionErrorText(status, data) {
@@ -61454,7 +61478,7 @@ function burnAreaChart() {
       const modeEl = document.querySelector('[data-inbox-session-mode]:checked');
       const mode = modeEl ? modeEl.value : 'new';
       const errEl = document.getElementById('inbox-session-error');
-      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing') };
+      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing'), repo: val('inbox-session-repo') };
       const fail = m => { if (errEl) errEl.textContent = m; else showToast(m, 'error'); };
       if (mode === 'new' && (!fields.name || !fields.vendor)) { fail('A new session needs a name and a CLI.'); return; }
       if (mode === 'existing' && !fields.session) { fail('Pick a running session.'); return; }
@@ -72193,7 +72217,27 @@ function burnAreaChart() {
       const repo = ws && ws.repo ? String(ws.repo) : '';
       const path = ws && ws.path ? String(ws.path) : '';
       if (!repo) return 'No workspace repo is configured; sessions start in an empty directory.';
-      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', shared by every session on this hive.';
+      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', one persistent clone per repository.';
+    }
+    // The repositories a new session may open in (GET /api/sessions ->
+    // workspace.repos, #23446): the configured default plus the hive's
+    // managed project repos. Empty when the hive offers none.
+    function sessionsWorkspaceRepos(ws) {
+      const repos = ws && Array.isArray(ws.repos) ? ws.repos : [];
+      return repos.filter(function(r) { return r && typeof r === 'string'; });
+    }
+    // The New-session form's repository row: a picker over the offered
+    // repos (defaulting to the configured workspace repo) when there are
+    // any, else the plain workspace note.
+    function sessionsRepoFieldHtml(ws) {
+      const repos = sessionsWorkspaceRepos(ws);
+      if (!repos.length) {
+        return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
+      }
+      const def = ws && ws.repo ? String(ws.repo) : '';
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" class="campaigns-input">'
+        + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
+        + '</select></div>';
     }
     function sessionsSessionWorkspace(s) {
       return s ? { repo: s.workspace_repo || '', path: s.workspace || '' } : {};
@@ -72487,7 +72531,7 @@ function burnAreaChart() {
         + '<div class="sessions-form-row"><label for="sessions-new-vendor">CLI</label><select id="sessions-new-vendor" class="campaigns-input">'
         + vendors.map(function(v) { return '<option value="' + esc(v.id) + '">' + esc(v.label || v.id) + '</option>'; }).join('') + '</select></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-shared">Share</label><input id="sessions-new-shared" type="checkbox"> <span>Let the team watch and type (read-write users)</span></div>'
-        + '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(_sessionsData.workspace)) + '</span></div>'
+        + sessionsRepoFieldHtml(_sessionsData.workspace)
         + '<div class="sessions-form-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsCreate">Start session</button>'
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
@@ -72902,6 +72946,8 @@ function burnAreaChart() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const sharedBox = document.getElementById('sessions-new-shared');
       const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), shared: !!(sharedBox && sharedBox.checked) };
+      const repo = val('sessions-new-repo');
+      if (repo) body.repo = repo;
       if (!body.name) { showToast('Give the session a name.', 'error'); return; }
       if (!body.vendor) { showToast('Pick a CLI vendor.', 'error'); return; }
       try {

@@ -78,10 +78,12 @@ type DashboardSessionsConfig struct {
 	// IdleTTLHours closes a session with no input and no attached client for
 	// this many hours. 0 = default (72).
 	IdleTTLHours int `yaml:"idle_ttl_hours,omitempty" json:"idle_ttl_hours,omitempty"`
-	// WorkspaceRepo is the "org/repo" every session opens in: a persistent
-	// per-hive clone, shared by all sessions, that `spektacular init` has run
-	// in. Empty means the hive's own project repo (project.org/primary_repo).
-	// HIVE_SESSIONS_WORKSPACE_REPO overrides it.
+	// WorkspaceRepo is the default "org/repo" a session opens in: a
+	// persistent per-hive clone, shared by sessions opened in it, that
+	// `spektacular init` has run in. A session may instead pick any
+	// repository in SessionsWorkspaceRepos. Empty means the hive's own
+	// project repo (project.org/primary_repo). HIVE_SESSIONS_WORKSPACE_REPO
+	// overrides it.
 	WorkspaceRepo string `yaml:"workspace_repo,omitempty" json:"workspace_repo,omitempty"`
 	// Autostart answers the vendor CLI's known startup screens (first-run
 	// notice, trust for the session's own directory, onboarding) when a
@@ -137,6 +139,59 @@ func (c *Config) SessionsWorkspaceRepo() string {
 		return ""
 	}
 	return ""
+}
+
+// SessionsWorkspaceRepos returns every repository a new session may open
+// in: the hive's configured session workspace repo (SessionsWorkspaceRepo,
+// the default) plus the hive's managed project repositories
+// (ManagedRepoSlugs), deduplicated case-insensitively with the default
+// first. A hive that configures only the default gets just that one; a
+// hive with several managed repos lists them all.
+func (c *Config) SessionsWorkspaceRepos() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(repo string) {
+		repo = strings.TrimSpace(repo)
+		if repo == "" || !sessionsWorkspaceRepoPattern.MatchString(repo) {
+			return
+		}
+		key := strings.ToLower(repo)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, repo)
+	}
+	add(c.SessionsWorkspaceRepo())
+	for _, slug := range c.ManagedRepoSlugs() {
+		add(slug)
+	}
+	return out
+}
+
+// NormalizeSessionsWorkspaceRepo returns the canonical spelling of slug
+// when it is one of SessionsWorkspaceRepos, matched case-insensitively as
+// GitHub matches repository names. The second return is false for a
+// malformed slug or a repository this hive does not offer sessions in, so
+// a caller can refuse a free-form repository outright.
+func (c *Config) NormalizeSessionsWorkspaceRepo(slug string) (string, bool) {
+	slug = strings.TrimSpace(slug)
+	if slug == "" || !sessionsWorkspaceRepoPattern.MatchString(slug) {
+		return "", false
+	}
+	for _, repo := range c.SessionsWorkspaceRepos() {
+		if strings.EqualFold(repo, slug) {
+			return repo, true
+		}
+	}
+	return "", false
+}
+
+// IsSessionsWorkspaceRepo reports whether slug is a repository a session
+// may open in and publish to (see NormalizeSessionsWorkspaceRepo).
+func (c *Config) IsSessionsWorkspaceRepo(slug string) bool {
+	_, ok := c.NormalizeSessionsWorkspaceRepo(slug)
+	return ok
 }
 
 // SessionsEnabled reports whether the Sessions feature is on: the
