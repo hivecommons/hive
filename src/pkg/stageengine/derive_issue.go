@@ -41,6 +41,9 @@ const (
 	// proposal / design issue (018); the triggering label follows
 	// (hivecommons/hive#17150).
 	reasonIssueOpenForDiscussion = "open for discussion: "
+	// reasonIssueOperationalAlert is 010 for an infrastructure alert the
+	// operations-family lanes file: operational work, never a 045 park.
+	reasonIssueOperationalAlert = "operations alert worked in the operations lane"
 )
 
 // ReasonIsPartialCover reports whether a 040 reason describes a PR that
@@ -200,6 +203,12 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	// (hivecommons/hive#13093).
 	if is.BlockedReason != "" {
 		return stagelabels.None, false, is.BlockedReason
+	}
+	// An operations-family infrastructure alert is operational work at 010,
+	// never a park: a needs-human / needs-decision label added to it later
+	// must not open the decision inbox (see IssueFacts.OperationalAlert).
+	if is.OperationalAlert && (is.Bucket == BucketActionable || is.Bucket == BucketReporterTriage) {
+		return stagelabels.Actionable, false, reasonIssueOperationalAlert
 	}
 	if f.Park.NeedsHuman {
 		// A structured blocker names what would actually unblock the issue
