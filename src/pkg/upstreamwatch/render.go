@@ -3,6 +3,7 @@ package upstreamwatch
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/issueshape"
@@ -21,6 +22,8 @@ const (
 	maxSummaryRunes = 1500
 	// maxRenderedCommits bounds a release's commit list; the rest are counted.
 	maxRenderedCommits = 100
+	// maxRenderedCommitFiles bounds the files named per commits-source commit.
+	maxRenderedCommitFiles = 8
 )
 
 // Issue is one fork issue the watch files.
@@ -43,6 +46,127 @@ func MarkerRef(upstream string, item Item) string {
 // issue was filed for, e.g. "<!-- upstream-ref: owner/repo#123 -->".
 func Marker(upstream string, item Item) string {
 	return markerPrefix + MarkerRef(upstream, item) + markerSuffix
+}
+
+// BranchMarkerRef returns the upstream-qualified branch reference the rolling
+// sync issue's hidden marker carries: "owner/repo@<branch>".
+func BranchMarkerRef(upstream, branch string) string {
+	return strings.TrimSpace(upstream) + "@" + strings.TrimSpace(branch)
+}
+
+// BranchMarker returns the hidden comment identifying the watched branch:
+// "<!-- upstream-ref: owner/repo@<branch> -->". It uses the same marker shape
+// as a PR or release, so the kick offers the existing sync hint.
+func BranchMarker(upstream, branch string) string {
+	return markerPrefix + BranchMarkerRef(upstream, branch) + markerSuffix
+}
+
+// CommitSyncIssueTitle is the title every version of one branch's rolling
+// sync issue carries: "upstream: sync owner/repo@branch".
+func CommitSyncIssueTitle(upstream, branch string) string {
+	return issueshape.AgentIssueTitle(config.OriginSourceGovernor, titlePrefix+"sync "+BranchMarkerRef(upstream, branch))
+}
+
+// RenderCommitSyncIssue renders the first version of one branch's rolling
+// sync issue: the watched branch, the range of new commits, every commit with
+// its touched files, and the hidden marker. label is applied as the only
+// label. Later runs append to this issue with AppendCommitSection.
+func RenderCommitSyncIssue(upstream, branch string, commits []BranchCommit, label string) Issue {
+	ref := BranchMarkerRef(upstream, branch)
+	var b strings.Builder
+	fmt.Fprintf(&b, "The upstream watch found new commits on **%s** that are not in this fork.\n\n", ref)
+	fmt.Fprintf(&b, "**Upstream branch:** %s (https://github.com/%s/tree/%s)\n", ref, strings.TrimSpace(upstream), branch)
+	renderCommitRange(&b, commits)
+	renderCommitList(&b, commits)
+	b.WriteString("\nPort the whole range by merging the upstream branch into this fork: title the PR `")
+	fmt.Fprintf(&b, "chore: sync upstream %s", ref)
+	b.WriteString("`, label it `upstream-sync` so hive lands it as a merge commit, not a squash, and close this issue when that PR merges.\n")
+	b.WriteString("\n")
+	b.WriteString(BranchMarker(upstream, branch))
+	b.WriteString("\n")
+	var labels []string
+	if l := strings.TrimSpace(label); l != "" {
+		labels = []string{l}
+	}
+	labels = config.WithOriginLabel(labels, config.OriginSourceGovernor)
+	return Issue{Title: CommitSyncIssueTitle(upstream, branch), Body: b.String(), Labels: labels}
+}
+
+// RenderCommitSection renders the appendix a later run adds to a rolling sync
+// issue for the commits it has not listed before.
+func RenderCommitSection(upstream, branch string, commits []BranchCommit) string {
+	if len(commits) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "### New upstream commits on %s\n\n", BranchMarkerRef(upstream, branch))
+	renderCommitRange(&b, commits)
+	renderCommitList(&b, commits)
+	return strings.TrimSpace(b.String())
+}
+
+// AppendCommitSection inserts section before the issue's hidden marker, so
+// the marker stays the last line a consumer can find. A body without a marker
+// gets the section appended.
+func AppendCommitSection(body, section string) string {
+	section = strings.TrimSpace(section)
+	if section == "" {
+		return body
+	}
+	if i := strings.LastIndex(body, markerPrefix); i >= 0 {
+		return strings.TrimRight(body[:i], "\n") + "\n\n" + section + "\n\n" + body[i:]
+	}
+	return strings.TrimRight(body, "\n") + "\n\n" + section + "\n"
+}
+
+// renderCommitRange writes the oldest..newest short SHA and date range.
+func renderCommitRange(b *strings.Builder, commits []BranchCommit) {
+	if len(commits) == 0 {
+		return
+	}
+	oldest, newest := commits[0], commits[len(commits)-1]
+	b.WriteString("**Range:** ")
+	fmt.Fprintf(b, "`%s`..`%s`", shortSHA(oldest.SHA), shortSHA(newest.SHA))
+	if !oldest.Timestamp.IsZero() || !newest.Timestamp.IsZero() {
+		fmt.Fprintf(b, " (%s – %s)", commitDay(oldest.Timestamp), commitDay(newest.Timestamp))
+	}
+	b.WriteString("\n")
+}
+
+// renderCommitList writes every commit with its subject and touched files.
+func renderCommitList(b *strings.Builder, commits []BranchCommit) {
+	if len(commits) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n### Commits to sync (%d)\n\n", len(commits))
+	for i, c := range commits {
+		if i >= maxRenderedCommits {
+			fmt.Fprintf(b, "- ... and %d more\n", len(commits)-i)
+			break
+		}
+		fmt.Fprintf(b, "- `%s` %s", shortSHA(c.SHA), c.Subject)
+		if len(c.Files) > 0 {
+			b.WriteString(" — ")
+			for j, f := range c.Files {
+				if j >= maxRenderedCommitFiles {
+					fmt.Fprintf(b, ", and %d more", len(c.Files)-j)
+					break
+				}
+				if j > 0 {
+					b.WriteString(", ")
+				}
+				fmt.Fprintf(b, "`%s`", f)
+			}
+		}
+		b.WriteString("\n")
+	}
+}
+
+func commitDay(t time.Time) string {
+	if t.IsZero() {
+		return "unknown"
+	}
+	return t.UTC().Format(time.DateOnly)
 }
 
 // RenderIssue renders the fork issue for one applicable upstream item. The

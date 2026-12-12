@@ -96,6 +96,8 @@ func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.
 			MaxIssuesPerRun: rc.MaxIssuesPerRun,
 			History:         upstreamwatch.NewGitHubCommitHistory(client, owner, repo, upstream),
 			StartFrom:       startFrom,
+			Commits:         rc.WantsSource(config.UpstreamSourceCommits),
+			Branch:          rc.Branch,
 		}, src,
 			upstreamwatch.NewGitHubForkContents(client, owner, repo),
 			store,
@@ -166,6 +168,15 @@ func (f upstreamWatchFiler) File(ctx context.Context, issue upstreamwatch.Issue)
 	issue.Title = advisory.NeutralizeMentions(issue.Title)
 	issue.Body = advisory.NeutralizeMentions(issue.Body)
 	return f.Filer.File(ctx, issue)
+}
+
+// UpdateIssue applies the same mention sanitizer as File: a rolling sync
+// issue appends upstream commit subjects, which must not ping upstream people
+// from the fork.
+func (f upstreamWatchFiler) UpdateIssue(ctx context.Context, number int, issue upstreamwatch.Issue) error {
+	issue.Title = advisory.NeutralizeMentions(issue.Title)
+	issue.Body = advisory.NeutralizeMentions(issue.Body)
+	return f.Filer.UpdateIssue(ctx, number, issue)
 }
 
 // loadUpstreamWatchState reads the watch state file the upstream watch

@@ -31,6 +31,11 @@ type AgentAction struct {
 	Branch string
 	SHA    string
 	At     time.Time
+	// NoOp says the request succeeded but wrote nothing new: an issue or
+	// comment reused instead of posted, a review request whose reviewers
+	// were all already pending, a label or PR edit that named nothing. It
+	// still counts as agent activity, never as an action the agent took.
+	NoOp bool
 }
 
 // AgentActionHook is told of each AgentAction.
@@ -67,21 +72,31 @@ func (c *Client) notifyAgentActivity(req IssueRequest, kind string, resp IssueRe
 		return
 	}
 	var actionKind string
+	noOp := false
 	switch kind {
 	case "comment":
 		actionKind = AgentActionComment
+		noOp = resp.AlreadyExisted
 	case "label":
 		actionKind = AgentActionLabel
+		noOp = len(resp.LabelsAdded)+len(resp.LabelsRemoved) == 0
 	case "claim":
 		actionKind = AgentActionClaim
 	case "close":
 		actionKind = AgentActionClose
 	case "request_review":
 		actionKind = AgentActionRequestReview
+		noOp = len(resp.ReviewersRequested)+len(resp.TeamReviewersRequested) == 0
 	case "edit_pr":
 		actionKind = AgentActionEditPR
+		noOp = len(resp.Edited) == 0
 	case "issue":
 		actionKind = AgentActionIssueCreate
+		// A reused or consolidated issue filed nothing. A consolidated
+		// finding is usually left as a comment on the twin, but the
+		// per-issue comment budget can fold it silently, so it is not
+		// reported as a comment either.
+		noOp = resp.AlreadyExisted || resp.Consolidated
 	default:
 		return
 	}
@@ -91,5 +106,6 @@ func (c *Client) notifyAgentActivity(req IssueRequest, kind string, resp IssueRe
 		Repo:   req.Repo,
 		Number: resp.Number,
 		At:     at,
+		NoOp:   noOp,
 	})
 }

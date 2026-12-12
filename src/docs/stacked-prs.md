@@ -113,7 +113,9 @@ value.
 
 `mode` and `max_layers` are the configuration for active stacking
 ([#22840](https://github.com/hivecommons/hive/issues/22840)). An unknown
-`mode` or a `max_layers` below 1 is a load error.
+`mode` or a `max_layers` below 1 is a load error. `enabled: false` turns off
+detection of carried PRs and the landed action; it does not turn off active
+stacking, so `mode: dependent` or `family` still builds stacks.
 
 With `mode: dependent` (and `family`, which includes it), an issue held by
 exactly one open "blocked by" dependency is offered at once when an open hive
@@ -156,8 +158,8 @@ blocked by an issue outside the family keeps the `dependent` rules. Without
 place in its family's stack takes precedence over stacking on the fix-main PR
 below, with one exception: while main is red and the fix-main PR qualifies, a
 family's bottom layer opens as the layer above that fix instead of on the red
-default branch, and the family's upper layers stack on it as usual. Re-targeting after a closed bottom layer and the comparison metrics are
-not built yet.
+default branch, and the family's upper layers stack on it as usual. The
+comparison metrics are not built yet.
 
 ### Stacking on the fix-main PR
 
@@ -185,6 +187,96 @@ exactly as with `mode: off`. PRs already held by the pause are not restacked
 (that would be a force-push); they keep the single re-run of their failed jobs
 once main is green. Once main is green, new work branches off the default
 branch again.
+
+### A layer closed without merging
+
+When a layer of a stack the hive built is closed without merging, the next
+layer is left targeting a branch nobody will merge
+([#22847](https://github.com/hivecommons/hive/issues/22847)). On each
+enumeration, for an open PR whose base is not the default branch and not the
+head of any open PR, and whose body says `Stacked on #N`, the hive reads #N.
+When #N was closed unmerged, its head branch is the PR's base, and both PRs
+are the hive App's own from branches in the repository, the hive:
+
+1. adds the `hive/stack-retargeted` label, before anything else, so every
+   automerge lane refuses the PR (`stack-retargeted`) from then on;
+2. edits the PR's base to #N's base (the stack's base branch, or the layer
+   below #N when #N was mid-stack);
+3. posts one note saying why, that the branch still contains #N's commits,
+   and when the base changed.
+
+On every later pass it removes the label only when every latest check run on
+the PR's head started after the base change and passed (success, neutral or
+skipped). A green run from the old base does not count, nor does a run still
+going, and a PR with no fresh run at all stays refused.
+
+A base change fires only `pull_request: edited`, which the default workflow
+triggers leave out. So when no check run has started on the PR's head 10
+minutes after the base change, the hive closes the PR and reopens it at once,
+**once per re-target**: `reopened` is a default trigger, so most workflows run
+at the new base. It first marks its re-target note `reopen=pending` (no mark,
+no close), and it leaves alone a draft or locked PR, or one whose head or base
+branch it cannot read. A reopen that fails is retried three times at once and
+then on every pass, logged as an error, and is never held by the write-back
+gate. After a restart the hive looks once for a closed, labelled layer whose
+note is still pending, bounded to those closed within the last 24 hours: a
+layer left closed by an outage longer than that is not found by the sweep and
+has to be reopened by a person. This recovery runs whatever the stacking mode,
+so turning `mode` off after a re-trigger does not strand a layer. Once the PR
+is open again the note is edited in place to `reopen=done` with one sentence
+saying so. If CI still does not run, the next push to the PR, or a person
+removing the label, releases it.
+
+A merged layer is left to GitHub, which re-stacks the next layer itself. A
+stack a person built (either PR not opened by the App) is left to its author,
+and with `mode: off` nothing is re-targeted; a PR that still carries the label
+after `mode` is turned off is released the same way. The writes go through the
+write-back gate as `stack_retarget` (hive PRs only, L≥4). A read or write that
+fails leaves the PR as it is and is retried on the next pass.
+
+### Contributor-relay work and relay-opened prerequisites
+
+Active stacking also reaches work offered to contributor sessions through the
+contributor relay ([#22903](https://github.com/hivecommons/hive/issues/22903)).
+
+**Relay-opened prerequisites.** A relay task's PR is opened on the
+contributor's own credentials, so it is not App-authored. The relay's
+ownership record (the append-only list of PRs the relay opened for a lane,
+`HIVE_RELAY_OPENED_PRS_PATH`) already lets hive-open-pr's person's-PR base gate
+accept a base on such a PR
+([#20634](https://github.com/hivecommons/hive/issues/20634)). The stack
+planners read the same record
+([#22907](https://github.com/hivecommons/hive/issues/22907)): a same-repo,
+non-fork PR the record names counts as the hive's own prerequisite or layer,
+alongside an App-authored one. The one rule serves the dependent, family and
+fix-main planners for the hive's own agents and the relay planners below. A
+person's PR the record does not name, including one that carries the hive
+attribution trailer, never qualifies
+([#20635](https://github.com/hivecommons/hive/issues/20635)).
+
+**Relay selection.** For a repository with `mode: dependent` or `family`, a
+relay selection pass runs the same planners
+(`scheduler.PlanRelayStacks`):
+
+- an issue withheld only by open GitHub "blocked by" edges (no bead-ledger
+  edge, no unknown dependency) is offered when the dependent or family planner
+  gives it a layer, and stays withheld otherwise;
+- family siblings are offered one at a time; a sibling another session or
+  agent is working (a relay lease or an issue claim) without an open layer PR
+  yet holds the family's other siblings, since the relay has no family ledger;
+- while main is red, a family's bottom layer opens as the layer above the
+  fix-main PR, as in a kick, and other new work is offered as a layer on that
+  PR.
+
+A planned task's prompt bases the work on the prerequisite's head branch
+(`gh pr create --base <head>`) and adds the kick's instruction: `Stacked on
+#N` in the body, and never push to #N's branch. Only GitHub issues take part;
+work bundles and external-execution items are offered as before. A
+contributor without push access opens the layer from a fork; it is offered,
+but a fork is never a prerequisite for a later layer.
+
+With `mode: off` for every repository the relay offer is byte-identical and
+the native-stack probe is not asked.
 
 ## Trust
 

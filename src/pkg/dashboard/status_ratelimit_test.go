@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -181,6 +182,7 @@ func TestNormalizeGHRateLimitForDisplayTreatsResetPassedAsRestored(t *testing.T)
 }
 
 func TestBuildGHRateLimitsCarriesAPIBudgetShape(t *testing.T) {
+	t.Cleanup(ghpkg.ResetRESTAccountingForTest(nil))
 	deps := testDeps(t)
 	srv := rateLimitServer(t)
 	ghc := ghpkg.NewClientForTest(srv.URL, "myorg", []string{"repo1"}, rateLimitTestLogger())
@@ -197,5 +199,19 @@ func TestBuildGHRateLimitsCarriesAPIBudgetShape(t *testing.T) {
 	steps, ok := budget["skipped_steps"].([]string)
 	if !ok || len(steps) != 1 || steps[0] != "review_threads" {
 		t.Fatalf("skipped_steps = %#v", budget["skipped_steps"])
+	}
+	// The conserve stretch this build entered is listed, still open.
+	recent, ok := budget["recent"].([]ghpkg.APIBudgetModeSpan)
+	if !ok || len(recent) != 1 || recent[0].Mode != "conserve" || recent[0].Left != nil || recent[0].Remaining != 6815 {
+		t.Fatalf("recent = %#v, want the open conserve stretch", budget["recent"])
+	}
+	// With no call history there is no burn rate: the projection is null
+	// and projection_reason says why.
+	p, ok := got["projection"].(*ghpkg.APIBudgetProjection)
+	if !ok || p != nil {
+		t.Fatalf("projection = %#v, want a null *APIBudgetProjection", got["projection"])
+	}
+	if reason, _ := got["projection_reason"].(string); !strings.HasPrefix(reason, "not enough GitHub call history") {
+		t.Fatalf("projection_reason = %q", got["projection_reason"])
 	}
 }

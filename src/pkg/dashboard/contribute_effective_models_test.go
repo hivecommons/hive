@@ -619,23 +619,29 @@ var els={};
 var document={getElementById:function(id){if(!els[id])els[id]=new El();return els[id];}};
 ` + src.String() + `
 renderEffectiveVerdicts({min_merged_prs:5,columns:['merged_prs'],rows:[
-  {model:'claude-sonnet-5.5',setup:'legacy / unknown',config_id:'legacy-aaaa',configuration:'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r1',merged_prs:6},
-  {model:'claude-sonnet-5.5',setup:'legacy / unknown',config_id:'legacy-bbbb',configuration:'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r2',merged_prs:6},
-  {model:'claude-opus-5.5',setup:'unknown',config_id:'rc1-cccc',configuration:'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r3',merged_prs:6},
-  {model:'claude-opus-5.5',setup:'unknown',config_id:'rc1-dddd',configuration:'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r4',merged_prs:6},
+  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 · copilot',setup:'legacy / unknown',config_id:'legacy-aaaa',configuration:'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r1',merged_prs:6},
+  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 · claude',model_spellings:['claude-sonnet-5-5','claude-sonnet-5.5'],setup:'legacy / unknown',config_id:'legacy-bbbb',configuration:'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r2',merged_prs:6},
+  {model:'claude-opus-5.5',heading:'claude-opus-5.5 · omp',setup:'unknown',config_id:'rc1-cccc',configuration:'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r3',merged_prs:6},
+  {model:'claude-opus-5.5',heading:'claude-opus-5.5 (medium) · omp',setup:'unknown',config_id:'rc1-dddd',configuration:'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r4',merged_prs:6},
   {model:'tiny',setup:'unknown',verdict:'not_enough_data',reason:'r5',merged_prs:1}
 ]});
 var html=els['effective-models-verdicts'].innerHTML;
 var re=/<div class="effective-sub effective-verdict-config">([^<]*)<\/div>/g,m,out=[];
 while((m=re.exec(html)))out.push(m[1]);
-console.log(JSON.stringify(out));
+var hr=/<b>([^<]*)<\/b>/g,headings=[];
+while((m=hr.exec(html)))headings.push(m[1]);
+console.log(JSON.stringify({configs:out,headings:headings,tip:html}));
 `
 	cmd := exec.Command(node, "-e", script)
 	raw, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node failed: %v\n%s", err, raw)
 	}
-	var got []string
+	var got struct {
+		Configs  []string `json:"configs"`
+		Headings []string `json:"headings"`
+		Tip      string   `json:"tip"`
+	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &got); err != nil {
 		t.Fatalf("decode node output %q: %v", raw, err)
 	}
@@ -646,7 +652,17 @@ console.log(JSON.stringify(out));
 		"omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown",
 		"configuration unknown",
 	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("visible configurations = %q, want %q", got, want)
+	if strings.Join(got.Configs, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("visible configurations = %q, want %q", got.Configs, want)
+	}
+	// #23154: the bold heading carries the CLI and effort, and the merged
+	// spellings sit in the hover text, so look-alike rows never read alike.
+	for _, heading := range []string{"claude-sonnet-5.5 · claude", "claude-opus-5.5 · omp", "claude-opus-5.5 (medium) · omp"} {
+		if !strings.Contains(strings.Join(got.Headings, "\n"), heading) {
+			t.Errorf("headings = %q, want %q", got.Headings, heading)
+		}
+	}
+	if !strings.Contains(got.Tip, "seen as: claude-sonnet-5-5, claude-sonnet-5.5") {
+		t.Errorf("hover text lost the merged spellings: %q", got.Tip)
 	}
 }

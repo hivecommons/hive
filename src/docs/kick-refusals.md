@@ -234,8 +234,14 @@ workflow hand-off), when it started and ended, and what it came to:
 |---|---|
 | `opened_pr` | the relay opened a pull request for the agent during the kick (or within 15 minutes after its turn ended); the record keeps the PR number and URL |
 | `pushed_commit` | the relay pushed a branch for the agent; the record keeps the branch and sha |
-| `commented` | the relay posted a comment for the agent |
 | `reviewed` | the relay posted a review or review-thread reply, or successfully recorded a structured review verdict |
+| `filed_issue` | the relay filed a new issue for the agent; the record keeps the repository and issue number. A finding the relay folded into an existing issue, or an issue it reused, is not a filed issue |
+| `closed` | the relay closed an issue or pull request for the agent; the record keeps the repository and number |
+| `claimed` | the relay claimed an issue for the agent; the record keeps the repository and issue number |
+| `commented` | the relay posted a new comment for the agent (a verification comment it found already posted does not count) |
+| `requested_review` | the relay requested a review on a pull request for the agent; a request whose reviewers were all already pending does not count |
+| `edited_pr` | the relay changed a pull request's title or body for the agent; an edit that changed nothing does not count |
+| `labelled` | the relay added or removed a label for the agent; a request that added and removed nothing does not count |
 | `recorded_beads` | the agent created or closed beads in its own bead store during the kick; the summary and the record keep the counts ("closed 31, created 0") |
 | `stood_down` | the agent ended its turn on a stand-down line; the record quotes that line |
 | `refused` | the hive refused to deliver the kick (including a governor kick withheld during `provider_backoff`, recorded without the provider's error line), or the agent's model declined it; the record keeps the reason code from this page and the quoted text |
@@ -244,6 +250,9 @@ workflow hand-off), when it started and ended, and what it came to:
 
 The outcome is derived only from those signals when it is read, so a pull
 request the relay opens a few minutes after the turn ends upgrades the outcome.
+When a kick has several, the one highest in the table wins: a kick that filed
+an issue and then commented on it is `filed_issue`. Only a relay write that
+succeeded and changed something counts; a failed write is not an action.
 Where the hive cannot tell, it says `ended_no_visible_action`; it never
 guesses. Refusals are recorded only for the reasons on this page.
 
