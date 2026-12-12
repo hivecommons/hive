@@ -76,8 +76,15 @@ func (c *Client) SetIssueClaimLedger(fn func(repo string, number int) (issueclai
 // ledger (claims.Ledger.ClaimOnStart). It returns won=false with the current
 // holder when another worker — typically a sibling replica of the same
 // autoscaling lane — already holds the issue; the request must then back off
-// without writing a label, a stage, or a start marker.
+// without writing a label, a stage, or a start marker. A guard that admits
+// the claim without recording it anywhere (the claims ledger is disabled)
+// returns won=true with holder IssueClaimUnrecorded, so the relay knows no
+// ledger hook will finish the claim and does that itself.
 type IssueClaimCommit func(ctx context.Context, repo string, number int, agent string) (won bool, holder string, err error)
+
+// IssueClaimUnrecorded is the holder an IssueClaimCommit returns with
+// won=true when no ledger recorded the claim (hivecommons/hive#23286).
+const IssueClaimUnrecorded = "\x00unrecorded"
 
 // SetIssueClaimCommit installs the ledger-backed atomic guard for `claim`
 // requests. nil restores the legacy label-first behaviour.

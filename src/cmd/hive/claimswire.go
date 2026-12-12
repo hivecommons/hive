@@ -755,7 +755,9 @@ func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClai
 	return func(_ context.Context, repo string, number int, agent string) (bool, string, error) {
 		l := ledger()
 		if l == nil {
-			return true, "", nil
+			// Claims disabled: admit, and tell the relay no ledger hook
+			// will follow (hivecommons/hive#23286).
+			return true, github.IssueClaimUnrecorded, nil
 		}
 		qualified := qualifyClaimRepo(org, repo)
 		res, started, err := l.ClaimOnStartOrList(qualified, number, agent, false)

@@ -255,3 +255,45 @@ func TestFiledForHelpRelease_OtherAgentMarkerUntouched(t *testing.T) {
 		t.Fatalf("edits=%v comments=%v, want none", f.bodyEdits, f.comments)
 	}
 }
+
+// Production always installs a claim commit; with the claims ledger disabled
+// (the default) it admits without recording, so no OnClaimed hook fires and
+// the relay must release the marker itself.
+func TestFiledForHelpRelease_UnrecordedCommitClaimReleases(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: time.Now().Add(-48 * time.Hour)}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+	c.SetIssueClaimCommit(func(context.Context, string, int, string) (bool, string, error) {
+		return true, IssueClaimUnrecorded, nil
+	})
+
+	if err := c.claimIssueForAgent(context.Background(), "o/r", 99, "scanner", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodyEdits) != 1 || strings.Contains(f.bodyEdits[0], "filed-for-help") {
+		t.Fatalf("unrecorded claim: edits=%q, want one marker strip", f.bodyEdits)
+	}
+}
+
+// A ledger-recorded claim leaves the release to the ledger's OnClaimed hook.
+func TestFiledForHelpRelease_RecordedCommitClaimDefersToHook(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: time.Now().Add(-48 * time.Hour)}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+	c.SetIssueClaimCommit(func(context.Context, string, int, string) (bool, string, error) { return true, "", nil })
+
+	if err := c.claimIssueForAgent(context.Background(), "o/r", 99, "scanner", time.Now); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodyEdits) != 0 {
+		t.Fatalf("recorded claim: edits=%q, want none (the hook releases)", f.bodyEdits)
+	}
+}
