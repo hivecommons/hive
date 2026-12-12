@@ -21,9 +21,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/hive/crux/sharedfile"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -658,21 +660,31 @@ func (p ClaudeProber) Probe(ctx context.Context) Headroom {
 	return h
 }
 
+// ClaudeLauncherCredentialMarker is the suffix of the marker file the
+// contributor launcher (bin/contributor-agent.sh) creates beside a
+// .credentials.json it materialized itself from a delivered credential. Its
+// presence, owned by this uid, is what lets the standalone publisher treat the
+// login as one it may refresh (hivecommons/hive#23422).
+const ClaudeLauncherCredentialMarker = ".hive-launcher"
+
 // refreshExpired redeems prev's refresh token and stores the new token set at
 // credPath, for a standalone contributor whose access token expired while no
-// claude CLI ran (hivecommons/hive#23391). A credentials file reached through
-// a symlink is never refreshed: it may be a host login shared with other
-// CLIs, and Anthropic rotates the refresh token on use, so redeeming it here
-// would kill the copy everyone else holds (#7922, #22403). Before writing, the
-// file is read again and a token set that expires later (a CLI refreshed in
-// the meantime) wins, the same rule as the shared-login refresher.
+// claude CLI ran (hivecommons/hive#23391).
+//
+// Only a credentials file the launcher created is ever refreshed. The
+// operator's personal ~/.claude login (`just contribute-hive claude local`,
+// where the publisher runs with the operator's HOME) carries no launcher
+// marker and is refused, as is a file reached through a symlink: either may be
+// a login other CLIs hold, and Anthropic rotates the refresh token on use, so
+// redeeming it here would kill the copy everyone else holds (#7922, #22403).
+//
+// Before writing, the file is read again and a token set that expires later (a
+// CLI refreshed in the meantime) wins, the same rule as the shared-login
+// refresher. The write merges only the claudeAiOauth block: every other key in
+// the file (mcpOAuth, fields hive does not know) survives as it was.
 func (p ClaudeProber) refreshExpired(credPath string, prev *claude.OAuthTokens) (*claude.OAuthTokens, error) {
-	info, err := os.Lstat(credPath)
-	if err != nil {
+	if err := launcherOwnedCredentials(credPath); err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("credentials file is not a regular file; leaving the refresh to the claude CLI")
 	}
 	refresh := p.Refresh
 	if refresh == nil {
@@ -685,13 +697,88 @@ func (p ClaudeProber) refreshExpired(credPath string, prev *claude.OAuthTokens) 
 	if fresh == nil || fresh.AccessToken == "" {
 		return nil, claude.ErrNoAccessToken
 	}
-	if cur := claude.LoadTokens(credPath); cur != nil && cur.AccessToken != "" && cur.ExpiresAt >= fresh.ExpiresAt {
-		return cur, nil
-	}
-	if err := claude.WriteCredentials(fresh, credPath); err != nil {
+	info, err := sharedfile.CheckLocation(credPath)
+	if err != nil {
 		return nil, err
 	}
+	if info == nil {
+		return nil, errors.New("credentials file disappeared during refresh")
+	}
+	raw, err := sharedfile.ReadNoFollow(credPath, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if cur := claude.ParseTokens(raw); cur != nil && cur.AccessToken != "" && cur.ExpiresAt >= fresh.ExpiresAt {
+		return cur, nil
+	}
+	data, err := mergeClaudeOAuth(raw, fresh)
+	if err != nil {
+		return nil, err
+	}
+	if err := sharedfile.Replace(credPath, data, info.Mode().Perm(), sharedfile.Options{PreserveOwner: true}); err != nil {
+		return nil, fmt.Errorf("write credentials: %w", err)
+	}
 	return fresh, nil
+}
+
+// launcherOwnedCredentials reports why credPath is not a login this process
+// may refresh, or nil when it is: a regular file (not a symlink) owned by this
+// uid, with the launcher's marker beside it, also a regular file owned by
+// this uid.
+func launcherOwnedCredentials(credPath string) error {
+	info, err := os.Lstat(credPath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("credentials file is not a regular file; leaving the refresh to the claude CLI")
+	}
+	if !ownedBySelf(info) {
+		return errors.New("credentials file is not owned by this user; leaving the refresh to the claude CLI")
+	}
+	marker, err := os.Lstat(credPath + ClaudeLauncherCredentialMarker)
+	if err != nil || !marker.Mode().IsRegular() || !ownedBySelf(marker) {
+		return errors.New("credentials file was not created by the contributor launcher (a personal login); leaving the refresh to the claude CLI")
+	}
+	return nil
+}
+
+func ownedBySelf(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
+}
+
+// mergeClaudeOAuth returns raw with its claudeAiOauth block updated from
+// fresh. Keys outside claudeAiOauth, and keys inside it that OAuthTokens does
+// not model, are kept byte for byte.
+func mergeClaudeOAuth(raw []byte, fresh *claude.OAuthTokens) ([]byte, error) {
+	top := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil, fmt.Errorf("claude credentials parse: %w", err)
+	}
+	inner := map[string]json.RawMessage{}
+	if prev, ok := top["claudeAiOauth"]; ok && len(prev) > 0 && string(prev) != "null" {
+		if err := json.Unmarshal(prev, &inner); err != nil {
+			return nil, fmt.Errorf("claude credentials parse: %w", err)
+		}
+	}
+	freshJSON, err := json.Marshal(fresh)
+	if err != nil {
+		return nil, err
+	}
+	freshKeys := map[string]json.RawMessage{}
+	if err := json.Unmarshal(freshJSON, &freshKeys); err != nil {
+		return nil, err
+	}
+	for k, v := range freshKeys {
+		inner[k] = v
+	}
+	block, err := json.Marshal(inner)
+	if err != nil {
+		return nil, err
+	}
+	top["claudeAiOauth"] = block
+	return json.MarshalIndent(top, "", "  ")
 }
 
 // claudeHeadroom builds a normalized reading from an `/api/oauth/usage` payload

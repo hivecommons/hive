@@ -2,6 +2,7 @@ package rotation
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,12 +13,29 @@ import (
 	"github.com/hivecommons/hive/crux/claude"
 )
 
-// expiredClaudeCredsFile writes a credentials file whose access token expired
-// a minute ago while its refresh token is still present.
+// expiredClaudeCredsFile writes a launcher-created credentials file (with the
+// launcher's marker beside it) whose access token expired a minute ago while
+// its refresh token is still present. The file also carries an mcpOAuth block
+// and unknown keys, as a Claude Code login does.
 func expiredClaudeCredsFile(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "credentials.json")
-	body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"stale-token","refreshToken":"refresh-token","expiresAt":%d}}`,
+	path := personalClaudeCredsFile(t)
+	if err := os.WriteFile(path+ClaudeLauncherCredentialMarker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// personalClaudeCredsFile is expiredClaudeCredsFile without the launcher's
+// marker: the operator's own ~/.claude login in local mode.
+func personalClaudeCredsFile(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), ".claude")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".credentials.json")
+	body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"stale-token","refreshToken":"refresh-token","expiresAt":%d,"futureInnerField":"keep-inner"},"mcpOAuth":{"server|abc":{"accessToken":"mcp-token"}},"futureTopField":42}`,
 		time.Now().Add(-time.Minute).UnixMilli())
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -60,6 +78,66 @@ func TestClaudeProber_RefreshExpiredRedeemsAndProbes(t *testing.T) {
 	stored := claude.LoadTokens(path)
 	if stored == nil || stored.AccessToken != "test-token" || stored.RefreshToken != "rotated-refresh-token" {
 		t.Fatal("refreshed token set was not written back to the credentials file")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		ClaudeAIOAuth map[string]json.RawMessage `json:"claudeAiOauth"`
+		MCPOAuth      map[string]struct {
+			AccessToken string `json:"accessToken"`
+		} `json:"mcpOAuth"`
+		FutureTopField int `json:"futureTopField"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if file.MCPOAuth["server|abc"].AccessToken != "mcp-token" {
+		t.Error("refresh write-back dropped the mcpOAuth block")
+	}
+	if file.FutureTopField != 42 {
+		t.Error("refresh write-back dropped an unknown top-level key")
+	}
+	if string(file.ClaudeAIOAuth["futureInnerField"]) != `"keep-inner"` {
+		t.Error("refresh write-back dropped an unknown claudeAiOauth key")
+	}
+	if info, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("credentials file mode = %v, want 0600 kept", info.Mode().Perm())
+	}
+}
+
+// Local mode runs the publisher with the operator's own HOME. That personal
+// login carries no launcher marker and must never be redeemed: its refresh
+// token is the one the operator's own claude CLI holds (#23422).
+func TestClaudeProber_RefreshExpiredRefusesPersonalLogin(t *testing.T) {
+	path := personalClaudeCredsFile(t)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := ClaudeProber{
+		ThresholdPct:    80,
+		BaseURL:         "https://example.invalid",
+		Client:          &http.Client{Transport: &countingUnauthorizedTransport{}},
+		CredentialsPath: path,
+		RefreshExpired:  true,
+		Refresh: func(*claude.OAuthTokens) (*claude.OAuthTokens, error) {
+			t.Fatal("refresh token of a personal login (no launcher marker) redeemed")
+			return nil, nil
+		},
+	}.Probe(context.Background())
+	if h.ProbeErr == nil || !h.Available {
+		t.Fatalf("want an inconclusive fail-open reading, got %+v", h)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("personal credentials file was rewritten")
 	}
 }
 
