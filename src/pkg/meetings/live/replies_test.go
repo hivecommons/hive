@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -345,7 +346,14 @@ func TestFailedResearchKeepsItsReason(t *testing.T) {
 // the deep dive's clock waits for the agent to take it.
 func TestBusyResearchPoolQueuesAndSaysSo(t *testing.T) {
 	const progress, timeout = 50 * time.Millisecond, 150 * time.Millisecond
-	h := deepDiveHarness(t, meetings.Meeting{Platform: meetings.PlatformGoogleMeet}, progress, timeout)
+	// The deep dive's clock is a fake one: with the wall clock, a scheduling
+	// stall between the agent taking the item and answering it could cross
+	// the timeout, fail the dive and swallow the follow up.
+	var clockMu sync.Mutex
+	now := time.Now()
+	h := deepDiveHarness(t, meetings.Meeting{Platform: meetings.PlatformGoogleMeet}, progress, timeout, func(o *Options) {
+		o.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	})
 	h.res.setBusy(true)
 	h.live()
 	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
@@ -355,7 +363,11 @@ func TestBusyResearchPoolQueuesAndSaysSo(t *testing.T) {
 		t.Fatalf("queued item %+v", it)
 	}
 	// Past the progress note and the deadline, still waiting its turn.
-	<-time.After(2 * timeout)
+	clockMu.Lock()
+	now = now.Add(2 * timeout)
+	clockMu.Unlock()
+	// Several research ticks (10 ms) run on the advanced clock.
+	<-time.After(100 * time.Millisecond)
 	if it := h.state().Research[0]; it.Status != ResearchQueued || it.ProgressSent {
 		t.Fatalf("a queued item is not failed or chased while it waits: %+v", it)
 	}
