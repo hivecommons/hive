@@ -297,6 +297,13 @@ name, a body or a full address: the sender is logged as a domain only.
 | `hive-mx: message accepted` / `message rejected` / `message deferred` | Once per DATA | `outcome`, `code` (the SMTP reply), `reason`, `rcpt_hosts`, `sender_domain`, `bytes`, `attachments`, `accepted_files`, `skipped` (`ext:reason`), `kind`, `dmarc`, `dmarc_aligned`, `spf`, `spf_domain`, `dkim` (`domain:result` per signature), `helo`, `deliveries` (the ids the hub and the hive log), `tls`, `remote_ip` |
 | `hive-mx: command refused` | A refusal at MAIL FROM or RCPT TO | `outcome`, `code`, `reason`, `stage`, `rcpt_host`, `sender_domain`, `tls`, `remote_ip` |
 | `hive-mx: session ended without a message` | The sender connected, greeted and left without sending DATA | `stage` (`greeted`, `mail_from`, `rcpt_to`), `tls`, `remote_ip` |
+| `hive-mx: hub refused delivery` | The hub or the hive answered a delivery with a 4xx other than 408 or 429 (when every recipient is refused, the message line has `reason=hive_refused`) | `delivery`, `kind`, `detail` (the hub's answer) |
+| `hive-mx: delivery failed` (WARN) | The hub could not be reached, timed out or answered 5xx, 408 or 429 for one recipient; the sender gets `451` and retries | `delivery`, `kind`, `err` |
+| `hive-mx: host list refresh failed, keeping the last list` (WARN) | A host list refresh (every `HIVE_MX_HOSTS_REFRESH_S`) failed | `err`, `hosts` (how many hosts the kept list has) |
+| `hive-mx: cannot create a spool file` / `spool write failed` / `attachment spool failed` (WARN) | The spool directory is missing, full or not writable; the sender gets `452` (`reason=receiver_storage`) and retries | `err` |
+| `hive-mx: listening` | Start-up, once the SMTP and health listeners are open | `smtp`, `health`, `starttls` |
+| `hive-mx: bad configuration` (ERROR) | Start-up, when an environment variable is invalid; the process exits 2 | `err` |
+| `hive-mx: stopped` (ERROR) | A listener failed; the process exits 1 | `err` |
 
 `reason` is one of: `empty_message`, `unsupported_attachment`,
 `attachment_content_mismatch`, `attachment_too_large`,
@@ -307,6 +314,8 @@ or the hive could not be reached; the sender retries), `unknown_recipient`
 (no hive has that host), `unknown_mailbox` (not `hive@`),
 `host_list_not_loaded`, `rate_limited_ip`, `rate_limited_domain`,
 `receiver_busy`, `receiver_storage` and `transfer_aborted`.
+
+A `host list refresh failed` line that repeats means hive-mx is still serving the last list it loaded. `/readyz` stays ready, because mail for every hive on that list is still delivered. A hive registered since that list loaded is not on it, so its mail is refused `550` with `reason=unknown_recipient`, and that refusal is permanent: the sending server does not retry. Check that the hub at `HIVE_MX_HUB_URL` answers and that the token in `HIVE_MX_HUB_TOKEN_FILE` is current (it is read on every call, so a rotated token needs no restart). Repeated `delivery failed` lines point at the same hub, but lose no mail while they last, because those senders retry.
 
 `remote_ip` is the sending server's own address: the receiver's Service keeps the client address (`externalTrafficPolicy: Local`, no proxy protocol), and SPF is evaluated against it. A `dmarc` of `fail` with `spf` not `pass` and no `dkim` entry for the `From` domain means the mail left through a server its domain does not authorize.
 
