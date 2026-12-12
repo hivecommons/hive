@@ -6567,7 +6567,7 @@ function ccRenderRuns(user,data){
       if(rc.mode==='solo'){
         // #22390: the effort shows with its provenance, and a legacy
         // "default" with no source reads default-legacy, never observed.
-        bits.push(esc(rc.executor_model||'unnamed')+(rc.executor_effort?(' ('+ccEffortWithSource({effort:rc.executor_effort,effort_source:r.effort_source})+')'):''));
+        bits.push(esc(rc.executor_model||'unknown')+(rc.executor_effort?(' ('+ccEffortWithSource({effort:rc.executor_effort,effort_source:r.effort_source})+')'):''));
       }else{
         bits.push(esc(rc.summary));
       }

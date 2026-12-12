@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 const (
@@ -425,5 +427,158 @@ func TestRunConfig_HandoffWithoutPairIsPrewalk(t *testing.T) {
 	rc := h.runConfigLocked(c, "t-h", true)
 	if rc.Prewalk.State != roleStateEnabled || rc.Usage.Planner != runRoleUsed || rc.Mode != runModePrewalk {
 		t.Errorf("handoff run config = %+v", rc)
+	}
+}
+
+// An agy run whose relay could not read the selected model (#23090) is
+// labelled unknown, never "unnamed (default)"; once the relay reports the
+// model from agy's footer, the label names it and the observed effort.
+func TestRunConfig_AgyModelUnknownVersusObserved(t *testing.T) {
+	var h *ContributeWSHub
+	c := &ContributorConnection{
+		profile:    &ContributorProfile{GitHubUsername: "agy-user"},
+		cliBackend: "agy", reasoningEffort: "default",
+	}
+	if got, want := h.runConfigLocked(c, "t", true).Label(), "agy | executor: unknown | roles: not reported"; got != want {
+		t.Errorf("no model reported: label = %q, want %q", got, want)
+	}
+
+	c.model, c.reasoningEffort = "gemini-3.7-flash", "high"
+	observed := h.runConfigLocked(c, "t", true)
+	if got, want := observed.Label(), "agy | executor: gemini-3.7-flash (high) | roles: not reported"; got != want {
+		t.Errorf("observed model: label = %q, want %q", got, want)
+	}
+
+	// A mid-session switch is a different configuration, not the same one.
+	c.model, c.reasoningEffort = "gemini-3.1-pro", "low"
+	switched := h.runConfigLocked(c, "t", true)
+	if switched.ID == observed.ID {
+		t.Errorf("switched model shares the configuration id %s", switched.ID)
+	}
+	if got, want := switched.Label(), "agy | executor: gemini-3.1-pro (low) | roles: not reported"; got != want {
+		t.Errorf("switched model: label = %q, want %q", got, want)
+	}
+
+	// An explicit catalog id carrying its effort is not double-counted.
+	c.model, c.reasoningEffort = "gemini-3.7-flash-high", "high"
+	if got, want := h.runConfigLocked(c, "t", true).Label(), "agy | executor: gemini-3.7-flash (high) | roles: not reported"; got != want {
+		t.Errorf("explicit catalog id: label = %q, want %q", got, want)
+	}
+}
+
+// End to end through the websocket handlers (#23090): once agy's relay says
+// the model is unknown because the footer is gone, the fleet card and the
+// run records stop naming the last footer model. The interactive relay's
+// task_complete carries no model fields, and its task_failed carries
+// model_state too. A progress frame that only omits the model still keeps it
+// (TestTaskProgressWithoutModelChangesNothing).
+func TestAgyVanishedFooterModelIsUnknownInFleetAndRuns(t *testing.T) {
+	for _, outcome := range []string{outcomeCompleted, outcomeFailed} {
+		t.Run(outcome, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			defer ts.Close()
+
+			user := "agy-footer-" + outcome
+			req := httptest.NewRequest(http.MethodPost, "/api/contribute/register", strings.NewReader(`{"github_username":"`+user+`"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.mux.ServeHTTP(w, req)
+			var reg map[string]string
+			if err := json.Unmarshal(w.Body.Bytes(), &reg); err != nil {
+				t.Fatalf("register response: %v", err)
+			}
+			conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer conn.Close()
+			readMsg(t, conn) // challenge
+			conn.WriteJSON(WSMessage{
+				Type: "auth_response", RegistrationToken: reg["registration_token"],
+				CLIBackend: "agy", Model: "gemini-3.7-flash", ReasoningEffort: "high",
+				ReasoningEffortSource: effortSourceObserved,
+			})
+			readMsg(t, conn) // auth_ok
+
+			fleetModel := func() string {
+				req := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+				w := httptest.NewRecorder()
+				s.mux.ServeHTTP(w, req)
+				var snap FleetSnapshot
+				if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil {
+					t.Fatalf("fleet response: %v", err)
+				}
+				for _, c := range snap.Clankers {
+					if c.GitHubUsername == user {
+						return c.Model
+					}
+				}
+				t.Fatalf("%s missing from the fleet: %s", user, w.Body.String())
+				return ""
+			}
+			if got := fleetModel(); got != "gemini-3.7-flash" {
+				t.Fatalf("fleet model while the footer shows it = %q", got)
+			}
+
+			s.statusMu.Lock()
+			s.status = &StatusPayload{Repos: []FrontendRepo{{
+				Name: "repo1", Full: "myorg/repo1",
+				ActionableIssues: []any{noWorkIssue(93, "agy issue", time.Now().Add(-24*time.Hour))},
+			}}}
+			s.statusMu.Unlock()
+			conn.WriteJSON(WSMessage{Type: "ready", Seq: 2})
+			assign := readMsg(t, conn)
+			if assign.Type != "task_assign" {
+				t.Fatalf("expected task_assign, got %+v", assign)
+			}
+
+			// The footer vanished: the relay's progress tick says unknown.
+			conn.WriteJSON(WSMessage{
+				Type: "task_progress", TaskID: assign.TaskID, TaskGen: assign.TaskGen, Status: "working",
+				ModelState: modelStateUnknown, ReasoningEffort: "default", ReasoningEffortSource: effortSourceUnknown,
+			})
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			testutil.Eventually(t, 2*time.Second, func() bool {
+				holder.mu.Lock()
+				defer holder.mu.Unlock()
+				return holder.model == "" && holder.profile.Model == ""
+			}, "model_state unknown did not drop the last footer model")
+			if got := fleetModel(); got != "" {
+				t.Errorf("fleet still names %q after the footer disappeared", got)
+			}
+
+			if outcome == outcomeCompleted {
+				conn.WriteJSON(WSMessage{
+					Type: "task_complete", TaskID: assign.TaskID, TaskGen: assign.TaskGen,
+					Result: "completed", Verdict: "no_work_needed", VerdictReason: "smoke",
+					CompletionSignal: "verdict",
+				})
+			} else {
+				conn.WriteJSON(WSMessage{
+					Type: "task_failed", TaskID: assign.TaskID, TaskGen: assign.TaskGen,
+					Reason: "agent gave up", FailureKind: TaskFailureKindTask,
+					CLIBackend: "agy", ModelState: modelStateUnknown,
+				})
+			}
+			testutil.Eventually(t, 5*time.Second, func() bool {
+				b, err := os.ReadFile(path)
+				return err == nil && bytes.Contains(b, []byte("\n"))
+			}, "run log not written")
+			runs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+			if err != nil || len(runs) != 1 {
+				t.Fatalf("runs=%+v err=%v", runs, err)
+			}
+			rec := runs[0]
+			if rec.Outcome != outcome || rec.RunConfig == nil {
+				t.Fatalf("record = %+v", rec)
+			}
+			if rec.Model != "" || rec.RunConfig.ExecutorModel != "" {
+				t.Errorf("run attributed to %q / executor %q, want unknown", rec.Model, rec.RunConfig.ExecutorModel)
+			}
+			if got, want := rec.RunConfig.Label(), "agy | executor: unknown | roles: not reported"; got != want {
+				t.Errorf("run label = %q, want %q", got, want)
+			}
+		})
 	}
 }

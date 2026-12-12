@@ -233,7 +233,13 @@ func sortedModelSpellings(set map[string]bool) []string {
 // Heading and RoleDetail share.
 func runConfigModelEffort(model, effort string) string {
 	if model == "" {
-		model = "unnamed"
+		// #23090: no model was reported, so it is unknown, and the
+		// wire's "default" effort (the backend's own, unobserved)
+		// says nothing more about it.
+		model = "unknown"
+		if strings.EqualFold(effort, effortLegacyDefaultEffort) {
+			effort = ""
+		}
 	}
 	if effort == "" {
 		return model
