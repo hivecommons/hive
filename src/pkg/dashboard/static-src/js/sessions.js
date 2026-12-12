@@ -402,7 +402,7 @@
         return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
       }
       const def = ws && ws.repo ? String(ws.repo) : '';
-      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" class="campaigns-input">'
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" data-ux-tier="beginner" class="campaigns-input">'
         + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
         + '</select></div>';
     }

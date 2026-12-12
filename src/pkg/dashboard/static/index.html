@@ -61428,7 +61428,7 @@ function burnAreaChart() {
         '<label class="muted-note inbox-field">Group<input class="kb-search-box mt-2" id="inbox-session-group" autocomplete="off" value="' + INBOX_SESSION_GROUP + '"></label>' +
         '<label class="muted-note inbox-field">CLI<select class="field-input field-input-block mt-2" id="inbox-session-vendor">' +
         vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label>' +
-        (() => { const ws = data.workspace || {}; const repos = Array.isArray(ws.repos) ? ws.repos.filter(r => r && typeof r === 'string') : []; if (!repos.length) return ''; const def = inboxSessionDefaultRepo(items, data); return '<label class="muted-note inbox-field">Repository<select class="field-input field-input-block mt-2" id="inbox-session-repo">' + repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === def ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('') + '</select></label>'; })() +
+        (() => { const ws = data.workspace || {}; const repos = Array.isArray(ws.repos) ? ws.repos.filter(r => r && typeof r === 'string') : []; if (!repos.length) return ''; const def = inboxSessionDefaultRepo(items, data); return '<label class="muted-note inbox-field">Repository<select class="field-input field-input-block mt-2" id="inbox-session-repo" data-ux-tier="beginner">' + repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === def ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('') + '</select></label>'; })() +
         '</div>' +
         (vendors.length ? '' : '<p class="kc-error muted-xs">No CLI is installed on this hive.</p>') +
         '<label class="muted-note"><input type="radio" name="inbox-session-mode" value="existing" data-inbox-session-mode="existing"' + (running.length ? '' : ' disabled') + '> Add to a running session</label>' +
@@ -72235,7 +72235,7 @@ function burnAreaChart() {
         return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
       }
       const def = ws && ws.repo ? String(ws.repo) : '';
-      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" class="campaigns-input">'
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" data-ux-tier="beginner" class="campaigns-input">'
         + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
         + '</select></div>';
     }

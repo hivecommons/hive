@@ -346,7 +346,7 @@ test('repository picker lists the offered repos with the configured default sele
   assert.deepStrictEqual(h.sessionsWorkspaceRepos({}), []);
   assert.deepStrictEqual(h.sessionsWorkspaceRepos(undefined), []);
   const field = h.sessionsRepoFieldHtml({ repo: 'acme/widgets', repos: ['acme/widgets', 'acme/other'] });
-  assert.match(field, /<label for="sessions-new-repo">Repository<\/label><select id="sessions-new-repo"/);
+  assert.match(field, /<label for="sessions-new-repo">Repository<\/label><select id="sessions-new-repo" data-ux-tier="beginner"/);
   assert.match(field, /<option value="acme\/widgets" selected>acme\/widgets<\/option>/);
   assert.match(field, /<option value="acme\/other">acme\/other<\/option>/);
   assert.match(h.sessionsRepoFieldHtml({ repo: 'acme/other', repos: ['acme/widgets', 'acme/other'] }), /<option value="acme\/other" selected>/);

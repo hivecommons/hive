@@ -129,7 +129,7 @@ test('repository picker: the items unanimous managed repo is preselected; disagr
   const routed = { ...ITEM, routes: { spek_rfc: { status: 'filed', repo: 'ACME/Other' } } };
   const { api, calls } = harness({ items: [routed], workspace: ws });
   await api.inboxOpenSessionDialog(['plaud/rec-1']);
-  assert.match(calls.modals[0].body, /id="inbox-session-repo"/);
+  assert.match(calls.modals[0].body, /id="inbox-session-repo" data-ux-tier="beginner"/);
   assert.match(calls.modals[0].body, /<option value="acme\/other" selected>acme\/other<\/option>/, 'the items repo is preselected in canonical spelling');
   assert.strictEqual(api.inboxSessionDefaultRepo([routed, ITEM2], { workspace: ws }), 'acme/other', 'an unrouted item does not block the default');
   const disagree = { ...ITEM2, routes: { spek_rfc: { status: 'filed', repo: 'acme/widgets' } } };
