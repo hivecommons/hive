@@ -71985,6 +71985,12 @@ function burnAreaChart() {
       if (session.status === SESSIONS_STATUS_DELETING) return 'deleting';
       return 'terminal';
     }
+    // A running session whose terminal handoff failed in this browser shows
+    // the read-only scrollback until the user retries or re-selects its tab.
+    function sessionsPaneMode(role, session, frameFailed) {
+      const mode = sessionsViewMode(role, session);
+      return mode === 'terminal' && frameFailed ? 'scrollback' : mode;
+    }
     // Send (and upload) need a write role; the read role only watches.
     function sessionsCanSend(role, session) {
       return sessionsRoleCanWrite(role) && !!session && session.status === SESSIONS_STATUS_RUNNING;
@@ -72418,7 +72424,7 @@ function burnAreaChart() {
         const holder = s.keyboard_holder ? ' from ' + s.keyboard_holder : '';
         return '<button type="button" class="hv-btn btn-primary btn-sm sessions-keyboard-btn" data-action="sessionsKeyboard" data-arg0="' + esc(s.id) + '" data-arg1="' + SESSIONS_KEYBOARD_TAKE + '" title="Take the keyboard' + esc(holder) + '; their terminal becomes read-only">Take keyboard</button>';
       }
-      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching · you have the keyboard? no</span>';
+      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching (read-only)</span>';
     }
     function sessionsHeaderHtml(s) {
       const canManage = sessionsRoleCanWrite(_sessionsRole);
@@ -72526,7 +72532,8 @@ function burnAreaChart() {
         }
         note = deleteFailed + '<div class="sessions-note">' + esc(lead) + esc(failedResume) + actions + '</div>';
       } else {
-        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.</div>';
+        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.'
+          + ' <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsRetryTerminal" data-arg0="' + esc(s.id) + '">Retry terminal</button></div>';
       }
       return note + '<pre class="sessions-log" id="sessions-log-' + esc(s.id) + '" tabindex="0" aria-label="Session scrollback">Loading scrollback…</pre>';
     }
@@ -72534,7 +72541,7 @@ function burnAreaChart() {
       const host = document.getElementById('sessions-panes');
       if (!host) return null;
       let pane = document.getElementById('sessions-pane-' + s.id);
-      const mode = sessionsViewMode(_sessionsRole, s) === 'terminal' && _sessionsFrameFailed[s.id] ? 'scrollback' : sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (pane && pane.getAttribute('data-mode') !== mode) {
         // Mode changed (ended, resumed, role change): rebuild this pane only.
         delete _sessionsFrames[s.id];
@@ -72622,9 +72629,9 @@ function burnAreaChart() {
       });
       const s = sessionsSelectedSession();
       if (!s) { sessionsStopLogPoll(); return; }
-      const mode = sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (mode === 'preparing' || mode === 'failed' || mode === 'deleting') { sessionsStopLogPoll(); return; }
-      if (mode === 'terminal' && !_sessionsFrameFailed[s.id]) { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
+      if (mode === 'terminal') { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
     }
 
     // ── Terminal iframe (lazy, kept alive when hidden) ──
@@ -72706,10 +72713,19 @@ function burnAreaChart() {
       if (!id || id === _sessionsSelected) return;
       sessionsVoiceStop();
       _sessionsSelected = id;
+      // Coming back to a tab whose handoff failed tries the terminal again.
+      delete _sessionsFrameFailed[id];
       sessionsStoreSet(SESSIONS_SELECTED_KEY, id);
       renderSessions();
       const tab = document.getElementById('sessions-tab-' + id);
       if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus();
+    }
+    // "Retry terminal" in the scrollback note: forget the failed handoff so the
+    // pane is rebuilt as a terminal and attaches with a fresh handoff.
+    function sessionsRetryTerminal(id) {
+      if (!id) return;
+      delete _sessionsFrameFailed[id];
+      renderSessions();
     }
     function sessionsTabKey(id, ev) {
       if (!ev) return;
