@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -820,7 +821,24 @@ const (
 	// supersession (PullRequest.SupersededByHive): its fixes go to the
 	// hive's copy, never to the original's branch.
 	FixDispatchExcludedSupersededByHive = "superseded-by-hive-copy"
+	// FixDispatchExcludedDecisionNoChange is a head a person's `/hive
+	// decision <text>` sent to fixing whose fix run was delivered and ended
+	// with no new head: the instruction needed no change (it meant "keep it
+	// as it is"), so the PR goes back to that person instead of being
+	// re-kicked on the same head (hivecommons/hive#23273).
+	FixDispatchExcludedDecisionNoChange = "decision-no-change"
+	// DecisionNoChangeHumanDecisionReason prefixes the hold recorded for
+	// that case; the decision's comment id follows the colon, so a newer
+	// decision on the same head is planned again (DecisionNoChangeHoldReason).
+	DecisionNoChangeHumanDecisionReason = "decision-needed-no-change"
 )
+
+// DecisionNoChangeHoldReason is the hold reason for a decision whose fix
+// run pushed no new head: DecisionNoChangeHumanDecisionReason and the
+// decision's id.
+func DecisionNoChangeHoldReason(requestID int64) string {
+	return DecisionNoChangeHumanDecisionReason + ":" + strconv.FormatInt(requestID, 10)
+}
 
 func LoadDispatchState(path string) (DispatchState, error) {
 	explicit := path != ""
@@ -1961,6 +1979,13 @@ func answeredHead(pr PullRequest) bool {
 // agent and the swarm re-reviews the head the fix pushes. One kick per head:
 // dispatchFix's pending check.
 func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts DispatchOptions, now time.Time) {
+	if decisionNoChangeHeld(p.State.Human, pr) {
+		// The fixer already ran for this decision on this head and pushed
+		// nothing: the head waits for the person, not another kick
+		// (hivecommons/hive#23273).
+		p.recordFixExclusion(pr, FixDispatchExcludedDecisionNoChange, maxHistoricalFixAttemptsForPR(p.State.FixAttempts, pr.Repo, pr.Number))
+		return
+	}
 	p.State.Pending = removePendingForHead(p.State.Pending, pr)
 	p.State.Human = removeHumanForHead(p.State.Human, pr)
 	if f, ok := carriedRequestFixPending(p.State.Fixes, p.State.FixAttempts, pr, opts, now); ok {
@@ -2079,6 +2104,16 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 			p.recordFixExclusion(pr, FixDispatchExcludedPending, p.State.Fixes[idx].Attempts)
 			return
 		}
+		if f := p.State.Fixes[idx]; pendingFixExpired(f, opts, now) && decisionFixPushedNothing(p.State.FixAttempts, f, pr) {
+			// The fix run for a person's decision was delivered and its
+			// time is up with the head unchanged: the decision needed no
+			// change. Hand the head back to that person rather than
+			// spending the fix budget re-kicking it (hivecommons/hive#23273).
+			p.State.Fixes = append(p.State.Fixes[:idx], p.State.Fixes[idx+1:]...)
+			p.recordFixExclusion(pr, FixDispatchExcludedDecisionNoChange, f.Attempts)
+			p.addHuman(pr, DecisionNoChangeHoldReason(f.RequestID), now)
+			return
+		}
 		pendingAttempts = p.State.Fixes[idx].Attempts
 		p.State.Fixes = append(p.State.Fixes[:idx], p.State.Fixes[idx+1:]...)
 	}
@@ -2133,6 +2168,39 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
 	}
 	p.State.Fixes = append(p.State.Fixes, fix)
+}
+
+// decisionFixPushedNothing reports whether f, a pending fix on pr's head,
+// was kicked for the `/hive decision <text>` that still stands on that head
+// and was delivered to its agent (a FixAttempt is recorded): the agent ran
+// for the decision and the head did not move.
+func decisionFixPushedNothing(attempts []FixAttempt, f PendingFix, pr PullRequest) bool {
+	req := pr.HumanChangeRequest
+	if req == nil || req.IsApproval() || req.Source != HumanChangeRequestSourceDecision || req.SourceID == 0 {
+		return false
+	}
+	if f.RequestSource != req.Source || f.RequestID != req.SourceID || !SameHeadSHA(f.HeadSHA, pr.HeadSHA) || !SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
+		return false
+	}
+	return hasFixAttempt(attempts, f)
+}
+
+// decisionNoChangeHeld reports whether pr's head holds for its person
+// because the fix run for the decision standing on it pushed nothing
+// (DecisionNoChangeHoldReason). A newer decision on the same head carries
+// another id and is planned again.
+func decisionNoChangeHeld(holds []HumanReviewHold, pr PullRequest) bool {
+	req := pr.HumanChangeRequest
+	if req == nil || req.Source != HumanChangeRequestSourceDecision || req.SourceID == 0 {
+		return false
+	}
+	want := DecisionNoChangeHoldReason(req.SourceID)
+	for _, h := range holds {
+		if h.Reason == want && samePRHead(h.Repo, h.Number, h.HeadSHA, pr.Repo, pr.Number, pr.HeadSHA) {
+			return true
+		}
+	}
+	return false
 }
 
 // carriedRequestFixPending returns the fix already kicked for pr's

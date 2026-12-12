@@ -938,6 +938,24 @@ func (c *Engine) revalidateRecordedDecision(ctx context.Context, o stageObservat
 	return req, true
 }
 
+// decisionNoChangeRoute is the 085 route for a hive PR whose fix run for a
+// person's decision pushed no new head (hivecommons/hive#23273): the
+// decision needed no change, so the person approves the head as it is or
+// gives a direction that does change it.
+func decisionNoChangeRoute(head string) stagelabels.Route {
+	return stagelabels.Route{
+		Stage:          stagelabels.NeedsDecision,
+		Reasons:        []string{"your decision needed no change: the hive's fixer ran for it on `" + stagelabels.ShortSHA(head) + "` and pushed no new head; reply `/hive decision approve <reason>` to merge this head"},
+		Head:           head,
+		SelfAuthored:   true,
+		ActionsHeading: "Your options:",
+		Actions: []string{
+			"**Merge this head as it is**: reply `/hive decision approve <reason>`.",
+			"**Give direction**: reply `/hive decision <what to change>` naming the change to make; the hive's fixer runs again with it.",
+		},
+	}
+}
+
 // supersedableDirection reports whether req is a `/hive decision`-sourced
 // direction a later approval of its head may supersede (supersedeDirection):
 // the "Let hive decide" delegate's, or one a person typed or gave from the
@@ -2087,7 +2105,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					fixerStage = stagelabels.AdoptedByHive
 				}
 			}
-			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.DecisionNoChange() && hiveFixedPR(obs, pass) {
+				// A person's `/hive decision <text>` sent the head to
+				// fixing and the fix run for it pushed no new head: the
+				// decision needed no change (it meant "keep it as it is").
+				// The PR goes back to that person at 085 instead of
+				// waiting at 070 for a head that never comes
+				// (hivecommons/hive#23273).
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = stageReasonDecisionRequested
+				route := decisionNoChangeRoute(obs.HeadSHA)
+				obs.Route = &route
+				// As below: the reconciler re-derives from the pass facts
+				// and would otherwise clamp the PR back to 070.
+				pass.HumanDecisionBlocked = true
+			} else if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
 				// The fixer's spent attempts on a PR whose blocker is a
 				// person's decision do not count (hivecommons/hive#21806):
 				// it had nothing to fix, so the PR is neither re-authored
