@@ -17,8 +17,8 @@ import (
 // once the owner finds and sets it. Most hives that cannot receive webhooks
 // can tell for themselves: they have never accepted a delivery, and the
 // payload URL GitHub would have to call names a host GitHub cannot reach (a
-// private, loopback, link-local or CGNAT address, or a tailnet, mDNS or
-// single-label name). Such a hive polls by design: no banner, and the status
+// private, loopback, link-local or CGNAT address, or an mDNS, private-network
+// or single-label name). Such a hive polls by design: no banner, and the status
 // names the reason. A hive that HAS accepted a delivery before, or that sees
 // rejected deliveries arrive, can be reached, so the #22441 banner stays.
 
@@ -102,7 +102,10 @@ func (s *Server) webhookNotReachableReason(snap github.WebhookHealth, payloadURL
 // webhookPayloadUnreachableReason classifies the payload URL's host by its
 // literal form only (no DNS lookup: what this host resolves a name to says
 // nothing about what GitHub resolves it to). It returns "" for a host that
-// may be public, and for an empty or unparsable URL.
+// may be public, and for an empty or unparsable URL. A *.ts.net name is one:
+// a Tailscale Funnel host is public under the same name a tailnet-only host
+// has, and calling it unreachable would hide the banners and the one-click
+// hook creation whose first delivery would prove it reachable.
 func webhookPayloadUnreachableReason(payloadURL string) string {
 	u, err := url.Parse(strings.TrimSpace(payloadURL))
 	if err != nil {
@@ -131,8 +134,6 @@ func webhookPayloadUnreachableReason(payloadURL string) string {
 		switch {
 		case host == "localhost" || strings.HasSuffix(host, ".localhost"):
 			kind = "a loopback name"
-		case strings.HasSuffix(host, ".ts.net"):
-			kind = "a Tailscale tailnet name (*.ts.net)"
 		case strings.HasSuffix(host, ".local"):
 			kind = "a multicast DNS name (*.local)"
 		case strings.HasSuffix(host, ".internal"), strings.HasSuffix(host, ".home.arpa"):

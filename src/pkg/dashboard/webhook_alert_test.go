@@ -215,8 +215,8 @@ func TestWebhookAlertPollingOnlySilencesNoDeliveries(t *testing.T) {
 }
 
 // tailnetPayloadHost is a payload URL GitHub cannot reach: the hive's public
-// URL is a Tailscale tailnet name, the #23269 evidence case.
-const tailnetPayloadHost = "https://hive.tail1234.ts.net"
+// URL is its Tailscale tailnet address (CGNAT), the #23269 evidence case.
+const tailnetPayloadHost = "http://100.101.102.103:8080"
 
 // A GitHub hive with repos, a private payload host, no delivery ever and
 // polling_only unset raises no webhook banner, with or without a secret,
@@ -244,7 +244,7 @@ func TestWebhookAlertUnreachablePayloadHostNeverDelivered(t *testing.T) {
 			if snap.ReasonCode != github.WebhookReasonNotReachable {
 				t.Fatalf("mode_reason_code = %q, want %q", snap.ReasonCode, github.WebhookReasonNotReachable)
 			}
-			for _, want := range []string{"polling (webhooks not reachable from GitHub: ", "hive.tail1234.ts.net", "Tailscale"} {
+			for _, want := range []string{"polling (webhooks not reachable from GitHub: ", "100.101.102.103", "Tailscale"} {
 				if !strings.Contains(snap.Reason, want) {
 					t.Errorf("mode_reason %q does not contain %q", snap.Reason, want)
 				}
@@ -346,7 +346,8 @@ func TestWebhookPayloadUnreachableReason(t *testing.T) {
 		{"https://hive.example.org/api/webhook/github", ""},
 		{"https://8.8.8.8/api/webhook/github", ""},
 		{"https://100.128.0.1/", ""},
-		{"https://hive.tail1234.ts.net./api/webhook/github", "Tailscale tailnet name"},
+		// A *.ts.net name may be a public Tailscale Funnel host.
+		{"https://hive.tail1234.ts.net./api/webhook/github", ""},
 		{"http://10.1.2.3:8080/api/webhook/github", "private address"},
 		{"http://192.168.1.20/", "private address"},
 		{"http://172.16.0.9/", "private address"},

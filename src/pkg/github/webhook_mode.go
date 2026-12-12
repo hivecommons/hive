@@ -74,7 +74,8 @@ const (
 	WebhookReasonOwnerChosePolling = "owner_chose_polling"
 	// WebhookReasonNotReachable: this hive has never accepted a delivery and
 	// its payload URL names a host GitHub cannot reach (a private, loopback,
-	// link-local or CGNAT address, or a tailnet, mDNS or single-label name;
+	// link-local or CGNAT address, or an mDNS, private-network or single-label
+	// name;
 	// #23269). Like owner_chose_polling it is stamped by the dashboard at
 	// serve time, never recorded by the tracker.
 	WebhookReasonNotReachable = "not_reachable"

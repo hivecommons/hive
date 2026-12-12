@@ -141,7 +141,7 @@ does. Two alert families come from the GitHub integration:
   minutes and fallen back to polling. Both messages carry the numbered setup
   steps, the per-hive-secret explanation, and the API-budget cost of polling.
   A hive that has never accepted a delivery and whose payload URL GitHub
-  cannot reach (private, tailnet or local host) raises neither banner and
+  cannot reach (private, CGNAT/tailnet address or local host) raises neither banner and
   reports `mode_reason_code: not_reachable`; any other hive that cannot
   receive webhooks sets `github.webhooks.polling_only: true` instead, and the
   status reports `mode_reason_code: owner_chose_polling`. See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
