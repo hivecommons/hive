@@ -215,10 +215,13 @@ func findHubSelfReportSeenLog(ctx context.Context, client *http.Client, apiBase,
 	return hubIssueComment{}, nil
 }
 
-func patchHubGitHubIssueComment(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, id int64, body string) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_seen_log")
-	data, _ := json.Marshal(map[string]string{"body": body})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/comments/%d", strings.TrimRight(apiBase, "/"), owner, repo, id)
+// patchHubGitHubJSON sends one authenticated PATCH with a JSON body and turns
+// a non-2xx response into an error labelled errLabel. The seen-log comment
+// edit, the affected-hives body edit and the close all share this shape.
+func patchHubGitHubJSON(ctx context.Context, client *http.Client, apiBase, token, caller, path, errLabel string, payload any) error {
+	ctx = hubGitHubCallerContext(ctx, caller)
+	data, _ := json.Marshal(payload)
+	u := strings.TrimRight(apiBase, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -233,55 +236,24 @@ func patchHubGitHubIssueComment(ctx context.Context, client *http.Client, apiBas
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github edit comment: %d", resp.StatusCode)
+		return fmt.Errorf("%s: %d", errLabel, resp.StatusCode)
 	}
 	return nil
+}
+
+func patchHubGitHubIssueComment(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, id int64, body string) error {
+	path := fmt.Sprintf("/repos/%s/%s/issues/comments/%d", owner, repo, id)
+	return patchHubGitHubJSON(ctx, client, apiBase, token, "selfreport_seen_log", path, "github edit comment", map[string]string{"body": body})
 }
 
 func patchHubGitHubIssueBody(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, body string) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_affected")
-	data, _ := json.Marshal(map[string]string{"body": body})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github edit issue: %d", resp.StatusCode)
-	}
-	return nil
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, number)
+	return patchHubGitHubJSON(ctx, client, apiBase, token, "selfreport_affected", path, "github edit issue", map[string]string{"body": body})
 }
 
 func closeHubGitHubIssue(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int) error {
-	ctx = hubGitHubCallerContext(ctx, "selfreport_recover")
-	data, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": "completed"})
-	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d", strings.TrimRight(apiBase, "/"), owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github close issue: %d", resp.StatusCode)
-	}
-	return nil
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", owner, repo, number)
+	return patchHubGitHubJSON(ctx, client, apiBase, token, "selfreport_recover", path, "github close issue", map[string]string{"state": "closed", "state_reason": "completed"})
 }
 
 func postHubGitHubIssueLabels(ctx context.Context, client *http.Client, apiBase, token, owner, repo string, number int, labels []string) error {
