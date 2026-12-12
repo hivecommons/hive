@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.156.1)
+
+### Fixed
+
+- Allow sandbox venv cache keys to include configured runtime lockfiles so dependency changes do not reuse incompatible environments.
+
 ## 2026-12-12 (v6.156.0)
 
 ### Added
