@@ -960,6 +960,8 @@ runs.spektacular.interview # TODO #11854
 task_mcp.launch_token_ttl # TODO #11854
 task_mcp.lease_rate_limit_per_minute # TODO #11854
 upstream_watch.repos.<key>.start_from # TODO #11854
+upstream_watch.repos.<key>.candidates # TODO #11854 (edited in the Features tab Upstream Watch panel)
+upstream_watch.repos.<key>.candidates_since # TODO #11854 (edited in the Features tab Upstream Watch panel)
 governor.hotspot_enabled # merge-hotspot advisor; yaml-only
 governor.hotspot_window_days # merge-hotspot advisor; yaml-only
 governor.hotspot_min_prs # merge-hotspot advisor; yaml-only

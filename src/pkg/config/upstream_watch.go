@@ -62,6 +62,27 @@ type UpstreamWatchRepo struct {
 	// instead of the fork's last commit in common with its upstream. It is
 	// ignored once the fork has upstream-watch history.
 	StartFrom string `yaml:"start_from,omitempty" json:"start_from,omitempty"`
+	// Candidates turns on the reverse direction (hivecommons/hive#23142):
+	// merged hive-authored fix PRs in the fork whose code-only diff still
+	// applies to the upstream default branch are labelled
+	// UpstreamCandidateLabel. Nothing is written to the upstream. Off by
+	// default.
+	Candidates bool `yaml:"candidates,omitempty" json:"candidates,omitempty"`
+	// CandidatesSince (YYYY-MM-DD) is the merge date the candidates backfill
+	// starts from. Empty means StartFrom, else the fork point. Changing it
+	// restarts the scan from the new date; PRs already checked are not
+	// checked again.
+	CandidatesSince string `yaml:"candidates_since,omitempty" json:"candidates_since,omitempty"`
+}
+
+// UpstreamCandidateLabel is the label the candidates pass puts on a merged
+// fork fix PR whose change the upstream still lacks.
+const UpstreamCandidateLabel = "upstream-candidate"
+
+// CandidatesSinceTime returns candidates_since as 00:00 UTC on that date; ok
+// is false when it is unset or not a valid YYYY-MM-DD date.
+func (r UpstreamWatchRepo) CandidatesSinceTime() (time.Time, bool) {
+	return parseUpstreamWatchDate(r.CandidatesSince)
 }
 
 // UpstreamWatchStartFromLayout is the date layout start_from is written in.
@@ -70,7 +91,11 @@ const UpstreamWatchStartFromLayout = time.DateOnly
 // StartFromTime returns start_from as 00:00 UTC on that date; ok is false
 // when it is unset or not a valid YYYY-MM-DD date.
 func (r UpstreamWatchRepo) StartFromTime() (time.Time, bool) {
-	raw := strings.TrimSpace(r.StartFrom)
+	return parseUpstreamWatchDate(r.StartFrom)
+}
+
+func parseUpstreamWatchDate(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return time.Time{}, false
 	}
@@ -163,6 +188,11 @@ func (c *Config) validateUpstreamWatch() error {
 		if strings.TrimSpace(r.StartFrom) != "" {
 			if _, ok := r.StartFromTime(); !ok {
 				return fmt.Errorf("upstream_watch.repos[%s]: invalid start_from %q (must be a YYYY-MM-DD date)", key, r.StartFrom)
+			}
+		}
+		if strings.TrimSpace(r.CandidatesSince) != "" {
+			if _, ok := r.CandidatesSinceTime(); !ok {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid candidates_since %q (must be a YYYY-MM-DD date)", key, r.CandidatesSince)
 			}
 		}
 	}

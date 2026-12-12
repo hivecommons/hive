@@ -54,6 +54,22 @@ func TestUpstreamWatchParsesAllKnobs(t *testing.T) {
 	}
 }
 
+func TestUpstreamWatchParsesCandidates(t *testing.T) {
+	cfg := parseUpstreamWatch(t, upstreamWatchBase+
+		"upstream_watch:\n  enabled: true\n  repos:\n    forked-thing:\n"+
+		"      candidates: true\n      candidates_since: 2026-05-01\n")
+	r := cfg.UpstreamWatch.Repos["forked-thing"]
+	if !r.Candidates || r.CandidatesSince != "2026-05-01" {
+		t.Errorf("repo parsed wrong: %+v", r)
+	}
+	if err := cfg.validateUpstreamWatch(); err != nil {
+		t.Errorf("valid config rejected: %v", err)
+	}
+	if at, ok := r.CandidatesSinceTime(); !ok || !at.Equal(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("CandidatesSinceTime = %v/%v, want 2026-05-01 00:00 UTC", at, ok)
+	}
+}
+
 func TestUpstreamWatchStartFromTimeUnset(t *testing.T) {
 	if at, ok := (UpstreamWatchRepo{}).StartFromTime(); ok || !at.IsZero() {
 		t.Errorf("unset start_from = %v/%v, want zero/false", at, ok)
@@ -108,6 +124,7 @@ func TestUpstreamWatchValidation(t *testing.T) {
 		{"impossible start_from", "forked-thing:\n      start_from: \"2026-02-30\"\n", "invalid start_from"},
 		{"bad exclude_paths glob", "forked-thing:\n      exclude_paths: [\"[\"]\n", "invalid exclude_paths pattern"},
 		{"blank exclude_paths pattern", "forked-thing:\n      exclude_paths: [\"macos/**\", \" \"]\n", "blank pattern"},
+		{"bad candidates_since", "forked-thing:\n      candidates: true\n      candidates_since: last week\n", "invalid candidates_since"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

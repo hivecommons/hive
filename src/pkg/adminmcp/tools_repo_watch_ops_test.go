@@ -81,7 +81,7 @@ func TestProjectReposRemovalAndStalePreview(t *testing.T) {
 func TestUpstreamWatchPreviewConfirm(t *testing.T) {
 	p := repoWatchFixture()
 	h := NewHandler(p, WithWritesEnabled(true), WithPendingStore(NewMemoryPendingStore()), WithHiveID("hive-a"))
-	args := map[string]any{"enabled": true, "interval": "6h", "repos": map[string]any{"old": map[string]any{"upstream": "upstream/old", "sources": []any{"commits"}, "branch": "NetHack-5.0", "start_from": "2026-01-01", "exclude_paths": []any{" macos/** ", ".github/workflows/macos-*"}}}}
+	args := map[string]any{"enabled": true, "interval": "6h", "repos": map[string]any{"old": map[string]any{"upstream": "upstream/old", "sources": []any{"commits"}, "branch": "NetHack-5.0", "start_from": "2026-01-01", "exclude_paths": []any{" macos/** ", ".github/workflows/macos-*"}, "candidates": true, "candidates_since": "2026-02-01"}}}
 	preview, id := capPreview(t, h, "upstream_watch", args)
 
 	if preview.Request.Path != "/api/config/upstream-watch" || bodyJSON(t, preview.Request.Body) != bodyJSON(t, args) {
@@ -102,6 +102,8 @@ func TestUpstreamWatchRejectsInvalidAndStale(t *testing.T) {
 		{"repos": map[string]any{"missing": map[string]any{"upstream": "upstream/old"}}},
 		{"interval": "-1h"},
 		{"repos": map[string]any{"old": map[string]any{"start_from": "not-a-date"}}},
+		{"repos": map[string]any{"old": map[string]any{"candidates": true, "candidates_since": "not-a-date"}}},
+		{"repos": map[string]any{"old": map[string]any{"candidates": "yes"}}},
 		{"repos": map[string]any{"old": map[string]any{"sources": []any{"unknown"}}}},
 		{"repos": map[string]any{"old": map[string]any{"sources": []any{"commits"}, "branch": "bad..branch"}}},
 		{"repos": map[string]any{"old": map[string]any{"exclude_paths": []any{"macos/["}}}},

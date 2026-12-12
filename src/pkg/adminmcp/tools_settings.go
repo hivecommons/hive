@@ -75,7 +75,7 @@ var settingsSections = []SettingsSection{
 	{"skills", "/api/config/skills", "Skills registry (Settings → Skills): every file in /data/skills with its parsed metadata and whether the loader accepts it (with the skip reason when it does not), plus skills.default and each agent's skills."},
 	// Panels the Settings tabs load from outside /api/config.
 	{"producer_hold", "/api/producers/hold", "Drain mode (producer hold) state: engaged, until, reason, saved_count, set_by, set_at, and the producing agents paused or restored by governor.producer_hold."},
-	{"upstream_watch", "/api/upstream-watch", "Upstream watch (Features tab): watched repos and their divergence."},
+	{"upstream_watch", "/api/upstream-watch", "Upstream watch (Features tab): watched repos, their divergence, and per repo the upstream candidates (merged hive fix PRs the upstream still lacks, labelled upstream-candidate)."},
 	{"knowledge_public", "/api/knowledge/public", "Public knowledge sharing (Knowledge tab)."},
 	{"linear_agent", "/api/linear/agent/status", "Linear agent install and session status (Features tab)."},
 	{"compliance_status", "/api/compliance/status", "Compliance status (Compliance tab)."},

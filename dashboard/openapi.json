@@ -29719,6 +29719,14 @@
                         "label": {
                           "type": "string",
                           "description": "Label applied to the fork issues the watch opens."
+                        },
+                        "candidates": {
+                          "type": "boolean",
+                          "description": "Label the fork's merged hive fix PRs whose code-only diff still applies cleanly to the upstream default branch as upstream-candidate (hivecommons/hive#23142). Never writes to the upstream."
+                        },
+                        "candidates_since": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD merge date the candidates scan starts from; empty means start_from, else the fork point. Changing it restarts the scan from the new date."
                         }
                       }
                     }
@@ -29870,6 +29878,199 @@
                                 "recorded_at": {
                                   "type": "string",
                                   "format": "date-time"
+                                }
+                              }
+                            }
+                          },
+                          "candidates": {
+                            "type": "object",
+                            "description": "Upstream-candidates list view (hivecommons/hive#23142); absent when the setting is off and the pass has never run for the repo.",
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean",
+                                "description": "Mirrors upstream_watch.repos.<repo>.candidates."
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "since": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "cursor": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "Merge time up to which every hive fix PR has been checked."
+                              },
+                              "enabled_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "last_run_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "backfilling": {
+                                "type": "boolean",
+                                "description": "True while the cursor is still behind enabled_at."
+                              },
+                              "counts": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "description": "Checked PRs per status."
+                              },
+                              "open": {
+                                "type": "array",
+                                "description": "Labelled candidates, newest merge first.",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "pr": {
+                                      "type": "integer"
+                                    },
+                                    "pr_url": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "issue": {
+                                      "type": "integer",
+                                      "description": "Fork issue the PR closes, when it names one."
+                                    },
+                                    "issue_url": {
+                                      "type": "string"
+                                    },
+                                    "merged_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "candidate",
+                                        "upstream",
+                                        "sent",
+                                        "does_not_apply",
+                                        "no_code"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "description": "The check result in words."
+                                    },
+                                    "labeled": {
+                                      "type": "boolean",
+                                      "description": "True while the PR carries the label the pass added."
+                                    },
+                                    "backfill": {
+                                      "type": "boolean",
+                                      "description": "True for a PR merged before the setting was turned on."
+                                    },
+                                    "upstream_branch": {
+                                      "type": "string"
+                                    },
+                                    "upstream_sha": {
+                                      "type": "string",
+                                      "description": "Upstream commit last checked."
+                                    },
+                                    "upstream_pr": {
+                                      "type": "string",
+                                      "description": "owner/repo#N of the upstream PR from the fork that carries the change, when one was found."
+                                    },
+                                    "upstream_pr_url": {
+                                      "type": "string"
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "description": "Code-only files checked."
+                                    },
+                                    "checked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                }
+                              },
+                              "recent": {
+                                "type": "array",
+                                "description": "Latest checks of every outcome, newest first.",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "pr": {
+                                      "type": "integer"
+                                    },
+                                    "pr_url": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "issue": {
+                                      "type": "integer",
+                                      "description": "Fork issue the PR closes, when it names one."
+                                    },
+                                    "issue_url": {
+                                      "type": "string"
+                                    },
+                                    "merged_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "candidate",
+                                        "upstream",
+                                        "sent",
+                                        "does_not_apply",
+                                        "no_code"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "description": "The check result in words."
+                                    },
+                                    "labeled": {
+                                      "type": "boolean",
+                                      "description": "True while the PR carries the label the pass added."
+                                    },
+                                    "backfill": {
+                                      "type": "boolean",
+                                      "description": "True for a PR merged before the setting was turned on."
+                                    },
+                                    "upstream_branch": {
+                                      "type": "string"
+                                    },
+                                    "upstream_sha": {
+                                      "type": "string",
+                                      "description": "Upstream commit last checked."
+                                    },
+                                    "upstream_pr": {
+                                      "type": "string",
+                                      "description": "owner/repo#N of the upstream PR from the fork that carries the change, when one was found."
+                                    },
+                                    "upstream_pr_url": {
+                                      "type": "string"
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "description": "Code-only files checked."
+                                    },
+                                    "checked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
                                 }
                               }
                             }
