@@ -1218,6 +1218,11 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.FiledForHelpReleaseAfter != nil {
 		s.deps.Config.Project.FiledForHelpReleaseAfter = strings.TrimSpace(*body.FiledForHelpReleaseAfter)
+		// The claim gate reads the value cached on the GitHub client, so
+		// install it now rather than at the next restart.
+		if s.deps.GHClient != nil {
+			s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
+		}
 	}
 	if body.StageNudgeCICooldown != nil {
 		s.deps.Config.Governor.Labels.Stage.ContributorNudge.CIFailureCooldown = strings.TrimSpace(*body.StageNudgeCICooldown)
@@ -1284,6 +1289,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.RequireLabels != nil || body.HardSuppressLabels != nil || nextReporterTrust != nil {
 				s.deps.GHClient.SetIssueFilter(prevIssueFilter)
+			}
+			if body.FiledForHelpReleaseAfter != nil {
+				s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
 			}
 		}
 		writeConfigSaveError(w, err, "label settings unchanged")

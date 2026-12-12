@@ -5,8 +5,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // project.filed_for_help_release_after (hivecommons/hive#23288) is edited from
@@ -77,5 +79,31 @@ func TestAdminMCPFiledForHelpReleaseOp(t *testing.T) {
 	}
 	if got := srv.deps.Config.Project.FiledForHelpReleaseAfter; got != "24h" {
 		t.Fatalf("filed_for_help_release_after = %q, want 24h", got)
+	}
+}
+
+// A Settings save reaches the GitHub client's claim gate at once, not at the
+// next restart: the gate reads the value cached by SetFiledForHelpRelease.
+func TestHandleGovernorLabels_FiledForHelpReleaseAfterReachesGitHubClient(t *testing.T) {
+	srv := newFullServer(t)
+	gh := ghpkg.NewClientForTest("http://127.0.0.1:0", "myorg", []string{"repo1"}, acmmEvalTestLogger())
+	srv.deps.GHClient = gh
+
+	w := httptest.NewRecorder()
+	srv.handleGovernorLabels(w, ownerPUT(t, "/api/config/governor/labels", `{"filed_for_help_release_after":"24h"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	if off, after := gh.FiledForHelpRelease(); off || after != 24*time.Hour {
+		t.Fatalf("client FiledForHelpRelease = (%v, %v), want (false, 24h)", off, after)
+	}
+
+	w = httptest.NewRecorder()
+	srv.handleGovernorLabels(w, ownerPUT(t, "/api/config/governor/labels", `{"filed_for_help_release_after":"off"}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("off status = %d: %s", w.Code, w.Body.String())
+	}
+	if off, _ := gh.FiledForHelpRelease(); !off {
+		t.Fatal("client FiledForHelpRelease off = false after saving \"off\"")
 	}
 }
