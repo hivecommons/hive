@@ -7729,7 +7729,6 @@
        grid cells (one 280px cell truncated Endpoint and hid Charged/Req/304/429 entirely).
        min-width:0 stops the grid item from growing to the table's min-content width. */
     .gh-api-budget-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-6); grid-column: span 2; min-width: 0; }
-    @media (max-width: 640px) { .gh-api-budget-card { grid-column: span 1; } }
     .gh-api-budget-label { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: var(--sp-4); font-weight: 600; }
     .gh-api-budget-row { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-sm); line-height: 1.45; }
     .gh-api-budget-strong { font-weight: 600; }
@@ -11048,6 +11047,10 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         justify-content: flex-start;
       }
     }
+
+/* GitHub API budget card spans one column on phones (was a raw 640px
+   breakpoint; keyed on the phone form factor per the S-22 ratchet). */
+html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   </style>
   <link rel="stylesheet" href="/api/theme.css" id="hive-theme-css">
 </head>

@@ -185,3 +185,7 @@
         justify-content: flex-start;
       }
     }
+
+/* GitHub API budget card spans one column on phones (was a raw 640px
+   breakpoint; keyed on the phone form factor per the S-22 ratchet). */
+html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
