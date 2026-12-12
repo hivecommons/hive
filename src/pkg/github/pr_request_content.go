@@ -54,6 +54,10 @@ func prBaseDriftReason(err error) (string, bool) {
 	return driftErr.Error(), true
 }
 
+// hiveFooterFieldRE matches what follows the hive run footer prefix: whitespace
+// and a key=value field, so object keys and YAML maps named hive are not refused.
+var hiveFooterFieldRE = regexp.MustCompile(`^\s+[a-z_]+=`)
+
 var compareHunkRE = regexp.MustCompile(`^@@ -(?:\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 // prContentMetadataError is a permanent policy mismatch: changing the request
@@ -172,7 +176,7 @@ func attributionMarker(body string) (kind, key string) {
 		}
 	}
 	trimmed := strings.TrimSpace(strings.TrimLeft(lower, "—-"))
-	if strings.HasPrefix(trimmed, hivePrefix) {
+	if rest, ok := strings.CutPrefix(trimmed, hivePrefix); ok && hiveFooterFieldRE.MatchString(rest) {
 		return "hive run", hivePrefix
 	}
 	return "", ""

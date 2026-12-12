@@ -1,0 +1,1 @@
+- The PR content check now refuses only the hive run footer shape (`hive: agent=... `), no longer any added line starting with `hive:` such as TS object keys or YAML maps. (#23347)
