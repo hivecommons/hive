@@ -5948,12 +5948,20 @@ let agyFooterCache = { at: 0, value: null };
 
 // One capture without the footer (a picker drawn over it for a moment, a
 // failed tmux capture) is not yet evidence that the model is gone, so the last
-// footer is held until AGY_FOOTER_MISSES_TO_CLEAR captures in a row miss it.
+// footer is held until AGY_FOOTER_MISSES_TO_CLEAR captures in a row miss it
+// and the first of those misses is at least AGY_FOOTER_MISS_HOLD_MS old.
 // Otherwise a single unlucky tick tells the hub to drop a model it knew, and
-// the run can finish recorded as unknown (#23090).
+// the run can finish recorded as unknown (#23090). The age matters because
+// refreshDetectedModel() also runs at auth, task start and standby_declare:
+// those can land seconds apart inside one transient picker, and must not
+// count as two separate misses. Consecutive progress ticks are a full
+// PROGRESS_REPORT_INTERVAL_MS apart; half of it leaves room for timer jitter
+// so two ticks in a row still clear.
 const AGY_FOOTER_MISSES_TO_CLEAR = 2;
+const AGY_FOOTER_MISS_HOLD_MS = PROGRESS_REPORT_INTERVAL_MS / 2;
 let agyLastFooter = null;
 let agyFooterMisses = 0;
+let agyFooterFirstMissAt = 0;
 
 function readAgyFooter() {
   const now = Date.now();
@@ -5962,14 +5970,17 @@ function readAgyFooter() {
   if (value) {
     agyLastFooter = value;
     agyFooterMisses = 0;
+    agyFooterFirstMissAt = 0;
   } else if (agyLastFooter) {
     agyFooterMisses += 1;
-    if (agyFooterMisses < AGY_FOOTER_MISSES_TO_CLEAR) {
-      console.log(`agy footer not found on this capture; keeping ${agyLastFooter.model} until ${AGY_FOOTER_MISSES_TO_CLEAR} captures in a row miss it`);
+    if (agyFooterMisses === 1) agyFooterFirstMissAt = now;
+    if (agyFooterMisses < AGY_FOOTER_MISSES_TO_CLEAR || now - agyFooterFirstMissAt < AGY_FOOTER_MISS_HOLD_MS) {
+      console.log(`agy footer not found on this capture; keeping ${agyLastFooter.model} until ${AGY_FOOTER_MISSES_TO_CLEAR} captures in a row miss it over at least ${AGY_FOOTER_MISS_HOLD_MS / 1000}s`);
       value = agyLastFooter;
     } else {
       agyLastFooter = null;
       agyFooterMisses = 0;
+      agyFooterFirstMissAt = 0;
     }
   }
   agyFooterCache = { at: now, value };
@@ -6322,8 +6333,9 @@ function refreshDetectedModel() {
   const m = sel ? (MODEL ? '' : sel.model) : detectRunningModel();
   // #23090: agy's footer is a live reading, not a record. When it stays gone
   // (a picker over it, an unknown format, a pane that could not be captured)
-  // for AGY_FOOTER_MISSES_TO_CLEAR captures in a row, the model is unknown
-  // again rather than the last one seen.
+  // for AGY_FOOTER_MISSES_TO_CLEAR captures in a row over at least
+  // AGY_FOOTER_MISS_HOLD_MS, the model is unknown again rather than the last
+  // one seen.
   if (BACKEND === 'agy' && !m && detectedModel) {
     console.log(`${BACKEND} footer no longer names a model; reporting it as unknown (was ${detectedModel})`);
     detectedModel = '';
@@ -14332,6 +14344,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     observedCodexEffort,
     observedOmpEffort,
     parseAgyFooter,
+    AGY_FOOTER_MISS_HOLD_MS,
     detectAgySelection,
     observedAgyEffort,
     getObservedEffort: () => observedEffort,

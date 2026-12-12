@@ -1335,6 +1335,9 @@ test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer
 
 test('#23090 an agy mid-session switch is reported, and a vanished footer is unknown again', () => {
   let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
   const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '/ commands for help\n' : agyFooterPane(footer)) });
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
@@ -1348,14 +1351,51 @@ test('#23090 an agy mid-session switch is reported, and a vanished footer is unk
 
     footer = null;
     assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'one missed capture holds the last footer');
-    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss in a row: the last model seen is not kept');
+    now += 120000;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss on the next progress tick: the last model seen is not kept');
     const fields = relay.progressModelFields();
     assert.strictEqual(fields.model, undefined);
     assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
     assert.strictEqual(fields.reasoning_effort, 'default');
     assert.strictEqual(fields.reasoning_effort_source, 'unknown');
     assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
-  } finally { teardown(relay); }
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 back-to-back agy refreshes inside one transient miss keep the model', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.AGY_FOOTER_MISS_HOLD_MS, 60000, 'half of the 120s progress interval');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    // A progress tick, then task start and standby_declare a few seconds
+    // later, all while a picker covers the footer.
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a second miss 3s after the first is the same transient');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'still inside the hold');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    // The picker closes; a new streak starts its own clock.
+    footer = '                                        Gemini 3.7 Flash · high';
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 59999;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'the streak is just short of the hold');
+    now += 1;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a footer still gone after the hold is unknown');
+    assert.strictEqual(relay.progressModelFields().model_state, 'unknown');
+  } finally { Date.now = realNow; teardown(relay); }
 });
 
 test('#23090 a single missed agy footer capture keeps the model and effort', () => {
