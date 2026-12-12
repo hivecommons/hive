@@ -138,7 +138,7 @@ render_report() {
   # Preserve the complete text while normalizing insignificant end-of-line
   # whitespace from upstream license files, so the committed output passes
   # repository whitespace checks and stays stable across tooling/editors.
-  ) | sed 's/[[:space:]]\+$//' > "$1"
+  ) | sed -E 's/[[:space:]]+$//' > "$1"
 }
 
 # Re-run the walk when any Source URL came back unresolved: the module cache
