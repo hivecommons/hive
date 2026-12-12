@@ -108,10 +108,18 @@ var tooSmallText = fmt.Sprintf("terminal too small (need %dx%d; comfortable %dx%
 // The colors come from theme (T25) rather than being written here: a literal
 // at the call site is a value chosen against ONE background, and the focus
 // border in particular was invisible on a light terminal. See theme.go.
+//
+// The unfocused rule pads one blank column on each side (#23393). Without it
+// an unfocused pane's content ran edge to edge, so two unfocused neighbours
+// touched: the Tokens COST column read straight into the Events timestamp
+// ("$8.1009:21:00"). The padding mirrors the focused border's side columns,
+// so a pane's content width is the same focused or not and changing focus
+// never reflows it.
 var (
 	unfocusedRule = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), true, false, false, false).
-			BorderForeground(theme.Border)
+			BorderForeground(theme.Border).
+			Padding(0, 1)
 	focusedBorder = lipgloss.NewStyle().
 			Border(lipgloss.ThickBorder()).
 			BorderForeground(theme.BorderFocus)
@@ -183,11 +191,20 @@ const (
 // overlay is where a binding is spelled out in full.
 //
 // `S sessions` sits AFTER `q quit` rather than with the other overlays: at the
-// 100-column frame the strip is clipped right after `? help q qui`, and moving
+// 100-column frame the strip is clipped right after `? help q quit`, and moving
 // those two past the clip would hide how to get help and how to leave — the
 // two bindings the strip exists to make discoverable. The help overlay lists
 // `S` with the rest.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit S sessions"
+//
+// `enter zoom` was dropped when `F fleet` was added (#23374): it duplicated
+// `z zoom`, and keeping it pushed `? help` past the 100-column clip. The help
+// overlay still lists `z / enter`.
+//
+// `D inbox` (#23378, the approvals inbox) joins `S sessions` after `q quit` for
+// the same reason: the strip is already clipped there at 100 columns. It is the
+// terse spelling because the whole strip must stay within comfortableWidth
+// (TestViewFillsTerminalExactly); `D approvals` would make it 121 columns.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -350,6 +367,21 @@ type model struct {
 	// pattern as pickerSeq/pickerID.
 	acmmSeq uint64
 	acmmID  uint64
+
+	// fleet is non-nil while the fleet controls overlay is open (#23374). It
+	// owns every key while visible, like the other overlays. fleetSeq and
+	// fleetID retire reads and writes belonging to a closed or reopened one.
+	fleet    *panes.FleetOverlay
+	fleetSeq uint64
+	fleetID  uint64
+
+	// approvals is non-nil while the approvals desk is open (#23378). It owns
+	// every key while visible, like the other overlays. approvalsSeq and
+	// approvalsID retire reads and resolutions belonging to a closed or
+	// reopened one.
+	approvals    *panes.ApprovalsOverlay
+	approvalsSeq uint64
+	approvalsID  uint64
 
 	// hives is non-nil while the Hives overlay is open (#8128). It owns every
 	// key while visible, and owns them harder than the others: two of its
@@ -767,6 +799,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleACMMPacks(msg)
 	case acmmApplyMsg:
 		return m.handleACMMApply(msg)
+	case fleetSnapshotMsg:
+		return m.handleFleetSnapshot(msg)
+	case fleetActionMsg:
+		return m.handleFleetAction(msg)
+	case approvalsLoadedMsg:
+		return m.handleApprovalsLoaded(msg)
+	case approvalsActionMsg:
+		return m.handleApprovalsAction(msg)
 	case hivesLoadedMsg:
 		return m.handleHivesLoaded(msg)
 	case hivesProbeMsg:
@@ -826,6 +866,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// to type and fire an action the operator did not mean.
 		if m.acmm != nil {
 			return m.updateACMM(msg)
+		}
+		if m.fleet != nil {
+			return m.updateFleet(msg)
+		}
+		if m.approvals != nil {
+			return m.updateApprovals(msg)
 		}
 		// The Hives overlay is modal for the same reason again. Two of its
 		// screens are TEXT FIELDS, so while one is composing, ordinary letters
@@ -928,6 +974,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.acmm = &overlay
 			m.footerStatus = ""
 			return m, m.fetchACMM(m.acmmID)
+		case "F":
+			// GLOBAL, like A: the breaker, Drain mode and the boost act on the
+			// whole fleet, not on a selected agent. Shifted because each of them
+			// pauses, resumes or speeds up many agents at once.
+			return m.openFleet()
+		case "D":
+			// GLOBAL and shifted, like F: the approval inbox is the hive's, not
+			// a row of any pane, and a resolution can release or deny many
+			// requests at once. `d` stays free.
+			return m.openApprovals()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -1151,16 +1207,14 @@ func (m model) View() string {
 
 	cell := func(i, outerW, outerH int) string {
 		style := unfocusedRule
-		innerW := outerW
-		innerH := max(0, outerH-1)
 		if i == m.focus {
 			style = focusedBorder
-			innerW = max(0, outerW-2)
-			innerH = max(0, outerH-2)
 		}
-		// Chrome consumes whatever the selected style draws; the pane renders
-		// only the remaining interior. The clamp stays as a defence against
-		// later layout changes reserving more chrome.
+		// Chrome consumes whatever the selected style draws — border and
+		// padding alike — and the pane renders only the remaining interior.
+		// The clamp keeps a cell narrower than its chrome from going negative.
+		innerW := max(0, outerW-style.GetHorizontalFrameSize())
+		innerH := max(0, outerH-style.GetVerticalFrameSize())
 		return style.Render(m.panes[i].View(innerW, innerH))
 	}
 
@@ -1221,7 +1275,13 @@ func (m model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.picker.View(m.width))
 	}
 	if m.acmm != nil {
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.View(m.width))
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.ViewSized(m.width, m.height))
+	}
+	if m.fleet != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
+	}
+	if m.approvals != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.approvals.View(m.width, m.height))
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))
@@ -1236,7 +1296,7 @@ func (m model) View() string {
 		// panes.Help() sizes itself to its content; centring it is this
 		// layer's job, the same split pane.go draws between content and the
 		// chrome around it.
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.Help())
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.HelpSized(m.width, m.height))
 	}
 	return frame
 }

@@ -1,0 +1,1 @@
+- `hivectl tui` gains a fleet controls overlay on `F`: it shows the circuit breaker, Drain mode and the governor boost as the hive reports them, and engages or releases, enables or disables, or sets or clears each one after a y/n confirmation, re-reading the state from the server after every change. (#23374)

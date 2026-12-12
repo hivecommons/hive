@@ -373,13 +373,111 @@ const acmmVisibleRows = 6
 
 // View renders the overlay's box, sized to its own content. Placing it over the
 // frame is the app's job, matching confirmView and the model picker.
-func (o ACMMOverlay) View(width int) string {
+func (o ACMMOverlay) View(width int) string { return o.ViewSized(width, 0) }
+
+// ViewSized is View constrained to a terminal height (<= 0 is unconstrained).
+// When the natural box is taller than height, the pack list scrolls to keep the
+// selected level in view, any other body is cut with an ellipsis, and the
+// border, heading, subtitle and footer stay visible.
+func (o ACMMOverlay) ViewSized(width, height int) string {
+	natural := o.viewWith(width, nil)
+	if height <= 0 || lipgloss.Height(natural) <= height {
+		return natural
+	}
+	contentWidth := min(72, max(1, width-6))
+	wrap := lipgloss.NewStyle().Width(contentWidth)
+	fixed := 2 + 2 + // border, blank lines around the body
+		lipgloss.Height(wrap.Render(acmmTitleStyle.Render("ACMM level"))) +
+		lipgloss.Height(wrap.Render(acmmNoteStyle.Render(o.subtitle()))) +
+		lipgloss.Height(wrap.Render(acmmNoteStyle.Render(o.footer())))
+	budget := max(1, height-fixed)
+	return o.viewWith(width, func() string {
+		if o.result == nil && !o.pending && o.applyErr == "" && !o.confirming {
+			return clampBody(o.listBodyFit(budget, contentWidth), contentWidth, budget)
+		}
+		return clampBody(o.bodyText(), contentWidth, budget)
+	})
+}
+
+// clampBody wraps s to w cells and keeps at most n lines, ending in an
+// ellipsis line when it had to cut.
+func clampBody(s string, w, n int) string {
+	lines := strings.Split(lipgloss.NewStyle().Width(w).Render(s), "\n")
+	if len(lines) <= n {
+		return s
+	}
+	lines = lines[:n]
+	lines[n-1] = acmmNoteStyle.Render("…")
+	return strings.Join(lines, "\n")
+}
+
+// listBodyFit is listBody with the visible window chosen by line budget rather
+// than acmmVisibleRows: it grows outward from the selected row while the
+// wrapped rows still fit.
+func (o ACMMOverlay) listBodyFit(budget, w int) string {
+	if !o.loaded || o.loading || o.listErr != "" || len(o.status.Packs) == 0 {
+		return o.listBody()
+	}
+	wrap := lipgloss.NewStyle().Width(w)
+	height := func(s string) int { return lipgloss.Height(wrap.Render(strings.TrimRight(s, "\n"))) }
+	trailer := o.listTrailer()
+	room := budget - height(trailer)
+	n := len(o.status.Packs)
+	lo, hi := o.selected, o.selected+1
+	used := height(o.packRow(o.selected))
+	for {
+		grew := false
+		if hi < n {
+			if h := height(o.packRow(hi)); used+h <= room {
+				used += h
+				hi++
+				grew = true
+			}
+		}
+		if lo > 0 {
+			if h := height(o.packRow(lo - 1)); used+h <= room {
+				used += h
+				lo--
+				grew = true
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	var out strings.Builder
+	for i := lo; i < hi; i++ {
+		out.WriteString(o.packRow(i))
+	}
+	out.WriteString(trailer)
+	return out.String()
+}
+
+// listTrailer is the position counter and notes under the pack rows.
+func (o ACMMOverlay) listTrailer() string {
+	var out strings.Builder
+	out.WriteString(acmmNoteStyle.Render(fmt.Sprintf("%d of %d", o.selected+1, len(o.status.Packs))))
+	if o.status.Level == 0 {
+		out.WriteString("\n" + acmmNoteStyle.Render("No level is currently configured on this hive."))
+	}
+	if o.noop != "" {
+		out.WriteString("\n" + acmmNoteStyle.Render(o.noop))
+	}
+	return out.String()
+}
+
+// viewWith renders the box; a non-nil body overrides the body text.
+func (o ACMMOverlay) viewWith(width int, bodyFn func() string) string {
 	var body strings.Builder
 	body.WriteString(acmmTitleStyle.Render("ACMM level"))
 	body.WriteString("\n")
 	body.WriteString(acmmNoteStyle.Render(o.subtitle()))
 	body.WriteString("\n\n")
-	body.WriteString(o.bodyText())
+	if bodyFn != nil {
+		body.WriteString(bodyFn())
+	} else {
+		body.WriteString(o.bodyText())
+	}
 	body.WriteString("\n\n")
 	body.WriteString(acmmNoteStyle.Render(o.footer()))
 
@@ -473,13 +571,7 @@ func (o ACMMOverlay) listBody() string {
 	for i := start; i < end; i++ {
 		out.WriteString(o.packRow(i))
 	}
-	out.WriteString(acmmNoteStyle.Render(fmt.Sprintf("%d of %d", o.selected+1, len(o.status.Packs))))
-	if o.status.Level == 0 {
-		out.WriteString("\n" + acmmNoteStyle.Render("No level is currently configured on this hive."))
-	}
-	if o.noop != "" {
-		out.WriteString("\n" + acmmNoteStyle.Render(o.noop))
-	}
+	out.WriteString(o.listTrailer())
 	return out.String()
 }
 

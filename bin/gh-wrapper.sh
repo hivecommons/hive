@@ -144,7 +144,17 @@ event = {
     "op": op,
 }
 if op == "gh":
-    event["cmd"] = "gh " + shlex.join(args)
+    # Bound the event (#23387): a long --body made the file exceed the
+    # ingester's cap and the whole event was dropped. Keep the command and
+    # its leading arguments, mark the cut, and record the original length.
+    # The ingester re-enforces the line cap; this keeps the file well under it.
+    cmd = ("gh " + shlex.join(args)).encode("utf-8", "surrogateescape")
+    cmd_max = 6144
+    if len(cmd) > cmd_max:
+        event["cmd_bytes"] = len(cmd)
+        event["cmd"] = cmd[:cmd_max].decode("utf-8", "ignore") + " ...[truncated]"
+    else:
+        event["cmd"] = cmd.decode("utf-8", "surrogateescape")
 else:
     raise SystemExit(f"unsupported token-access op: {op}")
 with open(path, "w", encoding="utf-8") as f:

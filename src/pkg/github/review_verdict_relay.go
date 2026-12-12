@@ -112,6 +112,20 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 			report.RedundantOf = redundantOf
 		}
 		report.PermissionsTighteningOnly = tightening
+		if emptyRecordOnlyChangeRequest(req, report) {
+			// A change request with no findings and no comment gives the
+			// fixer nothing to fix: recorded, it spent every review-fix
+			// attempt on a placeholder (hivecommons/hive#23392). It is no
+			// verdict, like an unreadable review: the dispatch row stays
+			// open, expires after review.pending_ttl, and the planner asks
+			// this perspective again; review.max_redispatch bounds the
+			// re-asks, so a reviewer that keeps doing it reaches a person.
+			c.logger.Warn("review-request watcher: changes_requested with no findings and no comment not recorded as a verdict; the perspective is re-asked after the pending TTL",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number),
+				slog.String("perspective", string(report.Perspective)),
+				slog.String("agent", req.Agent))
+			continue
+		}
 		reason, capStopped, setAside := c.reviewSetAsideReason(req, report, time.Now().UTC())
 		if setAside && !capStopped {
 			// A rate limit, or a gh refused for want of the agent's token,
@@ -152,6 +166,15 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 		c.notifyReviewVerdict(req.Repo, req.Number)
 	}
 	return recorded
+}
+
+// emptyRecordOnlyChangeRequest reports whether report, carried by a
+// record_verdict request with no body, asks for changes without naming any
+// (review.EmptyChangeRequest). A posted review keeps its verdict: its
+// comment is in the PR conversation for the fixer to read.
+func emptyRecordOnlyChangeRequest(req ReviewRequest, report review.PerspectiveReport) bool {
+	return strings.EqualFold(strings.TrimSpace(req.Event), ReviewEventRecordVerdict) &&
+		strings.TrimSpace(req.Body) == "" && review.EmptyChangeRequest(report)
 }
 
 // reviewSetAsideReason reports whether the relay sets report aside as no
