@@ -946,6 +946,31 @@ shell for.
 | `health_deep_read`      | `GET /api/health/deep`                               | None (public)                                       | The deep health check, whole                                                                                                           |
 | `prompt_history_read`   | `GET /api/prompt-history`                            | Read-write                                          | Delivered prompts, newest first; each prompt cut at 8 KiB (`cut`, `full_bytes`); optional `agent`, `window_hours`                      |
 | `config_effective_read` | `GET /api/diag/config` (as `/api/config/provenance`) | Owner, verified by the hive                         | Every configuration key and environment name, with the layer that set it; optional `offset`                                            |
+| `sessions_list`         | `GET /api/sessions`                                  | Any authenticated role (private: owner or creator)  | The Inception (spek) sessions the caller may see: status, startup state, error, viewers; oldest dropped first                          |
+| `session_log_read`      | `GET /api/sessions/{id}/log`                         | Any authenticated role (private: owner or creator)  | A session's terminal text (scrollback plus screen), same bounds; needs `session`, optional `lines`, `max_bytes`                        |
+
+### Inception (spek) sessions
+
+`sessions_list` and `session_log_read` (#23425) show what an Inception session
+shows on the dashboard, so a stuck, failed or waiting session can be diagnosed
+without opening the card.
+
+- `sessions_list` wraps `GET /api/sessions` as the caller. Under `response.sessions`
+  each session has its `id`, `name`, `vendor`, `creator`, `status` (`preparing`,
+  `running`, `ended`, `failed`, `deleting`), `message`, `error`, `startup` (the
+  screen a running session is stopped at, for example a login prompt), attached
+  viewers, keyboard holder, workspace and input queue. The list is oldest first;
+  when it passes the cap the oldest sessions are dropped and listed in `trimmed`.
+- `session_log_read` takes a `session` id from that list and wraps
+  `GET /api/sessions/{id}/log`: the tmux scrollback plus the visible screen, as
+  text. `lines` sets how much scrollback is captured (default 1000, at most
+  5000); `max_bytes` bounds the returned text like `agent_log_read`. The result
+  also carries `session` and `session_status`.
+- Visibility is the dashboard's: a private session is listed and readable only
+  for its creator and owners, and an unknown or hidden id answers not found.
+- Read-only. The tools never type into a session, change its keyboard holder or
+  resume it. The text is untrusted terminal output, scrubbed of credentials,
+  and the result carries `untrusted_content`.
 
 ### Kick outcomes
 
