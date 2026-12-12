@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 
@@ -158,5 +159,36 @@ func TestItemAllForkOrigin(t *testing.T) {
 		if got := tc.item.AllForkOrigin(); got != tc.want {
 			t.Errorf("%s: AllForkOrigin = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// GitHub lists releases in tag-creation order, so the previous release must
+// come from publish time, not list position (hivecommons/hive#23220).
+func TestList_ReleasePreviousTagFollowsPublishTime(t *testing.T) {
+	mux := http.NewServeMux()
+	rels, _ := json.Marshal([]releaseStub{
+		{TagName: "v0.10.1", PublishedAt: pStr("2026-12-11T23:08:00Z")},
+		{TagName: "v0.9.5", PublishedAt: pStr("2026-12-11T17:23:00Z")},
+		{TagName: "v0.10.0", PublishedAt: pStr("2026-12-11T22:19:00Z")},
+		{TagName: "v0.8.1", PublishedAt: pStr("2026-12-09T12:00:00Z")},
+	})
+	mux.HandleFunc("/repos/upstream/widgets/releases", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, string(rels)) })
+	var compares []string
+	mux.HandleFunc("/repos/upstream/widgets/compare/", func(w http.ResponseWriter, r *http.Request) {
+		compares = append(compares, strings.TrimPrefix(r.URL.Path, "/repos/upstream/widgets/compare/"))
+		writeJSON(w, `{"total_commits":0,"commits":[]}`)
+	})
+
+	if _, err := releasesOnlySource(t, mux).List(context.Background(), mustTime(t, "2026-12-10T00:00:00Z")); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	sort.Strings(compares)
+	want := "v0.8.1...v0.9.5,v0.9.5...v0.10.0,v0.10.0...v0.10.1"
+	sort.Strings(compares)
+	got := strings.Join(compares, ",")
+	wantList := strings.Split(want, ",")
+	sort.Strings(wantList)
+	if got != strings.Join(wantList, ",") {
+		t.Fatalf("compares = %s, want %s", got, strings.Join(wantList, ","))
 	}
 }
