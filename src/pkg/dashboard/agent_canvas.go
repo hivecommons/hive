@@ -354,8 +354,16 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
           headers: authHeaders({ 'X-Hive-Chat-Proposal': String(p.id || '') }),
           body: JSON.stringify((p.body && typeof p.body === 'object') ? p.body : {})
         });
-        actions.textContent = res.ok ? 'Applied.'
-          : 'Not applied (HTTP ' + res.status + '). The change may be stale; ask again.';
+        var data = await res.json().catch(function () { return {}; });
+        if (res.ok) {
+          actions.textContent = data.restart_error
+            ? 'Saved; restart failed. Restart the agent to pick it up.' : 'Applied.';
+        } else if (res.status === 409) {
+          actions.textContent = 'Not applied: ' + (data.error || 'stale proposal') + '. Ask again.';
+        } else {
+          setStatus('Apply failed: ' + (data.error || ('HTTP ' + res.status)));
+          apply.disabled = false; dismiss.disabled = false;
+        }
       } catch (e) {
         actions.textContent = 'Not applied: network error.';
         apply.disabled = false; dismiss.disabled = false;
@@ -387,9 +395,9 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     });
     var data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    history.push({ role: 'user', content: q });
+    history.push({ role: 'user', text: q });
     if (data.answer) {
-      history.push({ role: 'assistant', content: String(data.answer) });
+      history.push({ role: 'assistant', text: String(data.answer) });
       renderAnswerCard(String(data.answer));
     }
     if (data.config_proposal && typeof data.config_proposal === 'object') {

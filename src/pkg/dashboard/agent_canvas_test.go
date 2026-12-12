@@ -166,10 +166,16 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`webkitSpeechRecognition`,
 		`X-Hive-Chat-Proposal`,
 		`hive-canvas-pinned`,
+		`data.restart_error`,
+		`{ role: 'user', text: q }`,
+		`{ role: 'assistant', text: String(data.answer) }`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+	if strings.Contains(body, "content: q") || strings.Contains(body, "content: String(data.answer)") {
+		t.Error("chat history must use {role, text} like chat.js, not {role, content}")
 	}
 	if strings.Contains(body, "innerHTML") {
 		t.Error("page must render agent/server text via textContent only, never innerHTML")
