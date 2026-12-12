@@ -106,7 +106,7 @@ func TestContributorBackendReadingPublisher_ClaudeRefreshesExpiredToken(t *testi
 	if !found {
 		t.Fatal("no Claude prober in the standalone publisher")
 	}
-	for _, source := range NewContributorReadingPublisher("").probers {
+	for _, source := range NewContributorReadingPublisher("", "").probers {
 		if cp, ok := source.(ClaudeProber); ok && cp.RefreshExpired {
 			t.Error("server-mode publisher must not refresh the shared Claude grant")
 		}
