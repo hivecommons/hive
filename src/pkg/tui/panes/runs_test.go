@@ -81,3 +81,52 @@ func TestRunsReadErrorShownAndCleared(t *testing.T) {
 		t.Fatalf("successful read did not clear the error:\n%s", view)
 	}
 }
+
+func TestRunsListsPlanGatesAfterRunsAndSelectsThem(t *testing.T) {
+	pane, _ := NewRuns().Update(RunsMsg{Runs: []client.Run{{Key: "run-one"}}})
+	pane, _ = pane.Update(PlanGatesMsg{Gates: []client.PlanGate{
+		{Kind: client.PlanGateDesign, EpicID: "epic-d", EpicTitle: "Design me"},
+		{Kind: client.PlanGateChild, EpicID: "epic-c", EpicTitle: "Draft", ChildID: "child-1", ChildRef: "T1", ChildTitle: "Human task"},
+	}})
+	runs := pane.(Runs)
+
+	view := runs.View(120, 10)
+	for _, want := range []string{"run-one", "PLAN GATES", "design", "plan epic-d Design me", "child", "plan epic-c Draft / child T1 child-1 Human task"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view missing %q:\n%s", want, view)
+		}
+	}
+	if _, ok := runs.SelectedGate(); ok {
+		t.Fatal("gate selected while the cursor is on a run")
+	}
+
+	next, _ := runs.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	runs = next.(Runs)
+	gate, ok := runs.SelectedGate()
+	if !ok || gate.Kind != client.PlanGateDesign {
+		t.Fatalf("after j gate = %+v ok=%v, want design gate", gate, ok)
+	}
+	if _, ok := runs.SelectedRun(); ok {
+		t.Fatal("SelectedRun returned ok while a gate is selected")
+	}
+	next, _ = runs.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	runs = next.(Runs)
+	next, _ = runs.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	runs = next.(Runs)
+	gate, ok = runs.SelectedGate()
+	if !ok || gate.Kind != client.PlanGateChild || gate.ChildID != "child-1" {
+		t.Fatalf("selection did not clamp on the child gate: %+v ok=%v", gate, ok)
+	}
+
+	next, _ = runs.Update(PlanGatesMsg{})
+	runs = next.(Runs)
+	if _, ok := runs.SelectedGate(); ok {
+		t.Fatal("gate still selected after the gates cleared")
+	}
+	if selected, ok := runs.SelectedRun(); !ok || selected.Key != "run-one" {
+		t.Fatalf("selection after gates cleared = %+v ok=%v, want run-one", selected, ok)
+	}
+	if strings.Contains(runs.View(120, 10), "PLAN GATES") {
+		t.Fatal("gate section rendered with no gates")
+	}
+}

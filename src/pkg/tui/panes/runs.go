@@ -23,10 +23,17 @@ type RunsErrMsg struct {
 	Reason string
 }
 
+// PlanGatesMsg carries the plan design and child gates waiting on the owner.
+// They are listed under the runs so the same a key approves either.
+type PlanGatesMsg struct {
+	Gates []client.PlanGate
+}
+
 type Runs struct {
 	stub
 	readErr    string
 	runs       []client.Run
+	gates      []client.PlanGate
 	selected   int
 	loaded     bool
 	observedAt time.Time
@@ -39,6 +46,27 @@ func (p Runs) SelectedRun() (client.Run, bool) {
 		return client.Run{}, false
 	}
 	return p.runs[p.selected], true
+}
+
+// SelectedGate returns the plan gate under the cursor. Gates are listed after
+// the runs, so the cursor is on a gate only once it has passed every run.
+func (p Runs) SelectedGate() (client.PlanGate, bool) {
+	i := p.selected - len(p.runs)
+	if i < 0 || i >= len(p.gates) {
+		return client.PlanGate{}, false
+	}
+	return p.gates[i], true
+}
+
+func (p Runs) rows() int { return len(p.runs) + len(p.gates) }
+
+func (p Runs) clampSelection() Runs {
+	if p.rows() == 0 {
+		p.selected = 0
+	} else if p.selected >= p.rows() {
+		p.selected = p.rows() - 1
+	}
+	return p
 }
 
 func (p Runs) Update(msg tea.Msg) (Pane, tea.Cmd) {
@@ -57,16 +85,14 @@ func (p Runs) Update(msg tea.Msg) (Pane, tea.Cmd) {
 		if p.observedAt.IsZero() {
 			p.observedAt = time.Now()
 		}
-		if len(p.runs) == 0 {
-			p.selected = 0
-		} else if p.selected >= len(p.runs) {
-			p.selected = len(p.runs) - 1
-		}
-		return p, nil
+		return p.clampSelection(), nil
+	case PlanGatesMsg:
+		p.gates = append([]client.PlanGate(nil), msg.Gates...)
+		return p.clampSelection(), nil
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "j", "down":
-			if p.selected+1 < len(p.runs) {
+			if p.selected+1 < p.rows() {
 				p.selected++
 			}
 			return p, nil
@@ -101,6 +127,12 @@ func (p Runs) View(width, height int) string {
 		lines = append(lines, runsHeader(width))
 		for i, run := range p.runs {
 			lines = append(lines, p.runLine(run, i == p.selected, width))
+		}
+	}
+	if len(p.gates) > 0 {
+		lines = append(lines, clipRunLine(fmt.Sprintf("  PLAN GATES  %d awaiting approval", len(p.gates)), width))
+		for i, gate := range p.gates {
+			lines = append(lines, gateLine(gate, len(p.runs)+i == p.selected, width))
 		}
 	}
 
@@ -151,6 +183,38 @@ func (p Runs) runLine(run client.Run, selected bool, width int) string {
 		runColumn(run.WaitingOn, runWaitingWidth),
 		runColumn(runAge(run, p.observedAt), runAgeWidth),
 	), width)
+}
+
+// gateLine renders one plan gate: its kind, then the plan and (for a child
+// gate) the child it would approve, so design and child approvals never look
+// alike in the list.
+func gateLine(gate client.PlanGate, selected bool, width int) string {
+	cursor := " "
+	if selected {
+		cursor = "▸"
+	}
+	target := PlanGateTarget(gate)
+	return clipRunLine(fmt.Sprintf("%s %s %s", cursor, runColumn(gate.Kind, runStageWidth/2), target), width)
+}
+
+// PlanGateTarget names what a gate approval acts on: the plan, and for a child
+// gate the child too.
+func PlanGateTarget(gate client.PlanGate) string {
+	plan := gate.EpicID
+	if gate.EpicTitle != "" {
+		plan += " " + gate.EpicTitle
+	}
+	if gate.Kind != client.PlanGateChild {
+		return "plan " + plan
+	}
+	child := gate.ChildID
+	if gate.ChildRef != "" {
+		child = gate.ChildRef + " " + child
+	}
+	if gate.ChildTitle != "" {
+		child += " " + gate.ChildTitle
+	}
+	return "plan " + plan + " / child " + child
 }
 
 func runColumn(value string, width int) string {

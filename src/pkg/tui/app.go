@@ -348,6 +348,10 @@ type model struct {
 	// owns every key while visible; unlike help, only y, n and esc act on it.
 	confirm *confirmState
 
+	// gateConfirm is non-nil while a plan gate approval dialog is open. It is
+	// modal in the same way confirm is.
+	gateConfirm *gateConfirmState
+
 	// picker is non-nil while the model picker overlay is open. Like confirm
 	// it owns every key while visible, so no key an operator presses inside it
 	// can reach quit, focus, pause, kick, attach or the ACMM binding.
@@ -838,6 +842,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKickResult(msg)
 	case runActionMsg:
 		return m.handleRunAction(msg)
+	case planGateActionMsg:
+		return m.handlePlanGateAction(msg)
 	case modelListMsg:
 		return m.handleModelList(msg)
 	case modelSetMsg:
@@ -899,6 +905,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		if m.confirm != nil {
 			return m.updateConfirm(msg)
+		}
+		if m.gateConfirm != nil {
+			return m.updateGateConfirm(msg)
 		}
 		// The model picker is modal for the same reason and is checked in the
 		// same place: every key it does not act on is SWALLOWED, so no key
@@ -1071,6 +1080,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.kickAgent(name)
 		case "a":
 			if m.focus == paneRunsIndex {
+				if gate, ok := m.selectedPlanGate(); ok {
+					return m.openPlanGateConfirm(gate)
+				}
 				return m.approveSelectedRun()
 			}
 			if m.focus != paneAgentsIndex || m.attachPending {
@@ -1089,6 +1101,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, prepareAttach(name, m.api)
 		case "x":
 			if m.focus != paneRunsIndex {
+				return m, nil
+			}
+			if gate, ok := m.selectedPlanGate(); ok {
+				m.footerStatus = fmt.Sprintf("No reject for a plan %s gate; a approves it", planGateLabel(gate.Kind))
 				return m, nil
 			}
 			return m.rejectSelectedRun()
@@ -1328,6 +1344,9 @@ func (m model) View() string {
 	frame := lipgloss.JoinVertical(lipgloss.Left, header, grid, footer)
 	if m.confirm != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.confirmView())
+	}
+	if m.gateConfirm != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.gateConfirmView())
 	}
 	if m.picker != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.picker.View(m.width))
