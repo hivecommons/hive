@@ -1112,16 +1112,10 @@ func closeOnMergeReopenedMarker(pr int) string {
 	return fmt.Sprintf(reopenedAfterMergeMarkerFormat, pr)
 }
 
-// closeOnMergeReopenedAfter reports a reopened event among events (already
-// limited to after the PR merged) by any actor, bots such as the /reopen
-// workflow's github-actions[bot] included, except the hive itself.
-func closeOnMergeReopenedAfter(events []IssueEvent, identity HiveIdentity) bool {
-	_, ok := closeOnMergeReopenEvent(events, identity)
-	return ok
-}
-
-// closeOnMergeReopenEvent is closeOnMergeReopenedAfter returning the latest
-// such reopened event, so the marker comment can say who reopened.
+// closeOnMergeReopenEvent returns the latest reopened event among events
+// (already limited to after the PR merged) by any actor, bots such as the
+// /reopen workflow's github-actions[bot] included, except the hive itself,
+// so the marker comment can say who reopened.
 func closeOnMergeReopenEvent(events []IssueEvent, identity HiveIdentity) (IssueEvent, bool) {
 	var latest IssueEvent
 	found := false
