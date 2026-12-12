@@ -1,1 +1,0 @@
-- The token-access audit no longer drops `gh` events whose command line (for example a long `--body`) made the event exceed 8 KiB; the command is now cut to fit, marked `...[truncated]`, and the original length kept in `cmd_bytes` (#23387).

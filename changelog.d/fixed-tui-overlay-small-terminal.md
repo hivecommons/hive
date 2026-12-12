@@ -1,1 +1,0 @@
-- `hivectl tui`: the help and ACMM level overlays now fit the supported 60x20 terminal; help truncates to the width and cuts rows with a "+N more" line, and the ACMM list scrolls to keep the selected level in view with its border and heading intact.
