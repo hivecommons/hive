@@ -1,0 +1,1 @@
+- An operator's **Adopt now** supersede now says on the closed original and on the superseding PR that an operator (named by login) asked for it, instead of "CI stayed red and the author was unavailable" or "review asks went unaddressed" ([#23265](https://github.com/hivecommons/hive/issues/23265)).

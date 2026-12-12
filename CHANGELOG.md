@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.164.1)
+
+### Fixed
+
+- Automerge sweeps now warn once per repo when it returns 404 (deleted or App access lost) and log later skips at info, so a standing condition no longer trips the repeated-error self-report (#23312).
+
+### Security
+
+- Sandbox venv cache: each kick now mounts only its own cache entry instead of the whole cache root, Podman uses the shared SELinux label (`:z`) so concurrent kicks keep access, and the isolation docs describe the cache as shared state across kicks of the same key and how to disable it.
+
 ## 2026-12-12 (v6.164.0)
 
 ### Added

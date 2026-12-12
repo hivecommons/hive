@@ -485,7 +485,9 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 		b.WriteString(CarriedFenceMarker(rec.AdoptDiffFence, obs.Number))
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, adoptionBodyCause(rec.AdoptReason, adoptionWaitFor(obs)), obs.Author)
+	forcedBy, _ := rec.AdoptionForced()
+	cause := adoptionBodyCause(rec.AdoptReason, forcedBy, adoptionWaitFor(obs))
+	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, cause, obs.Author)
 	for _, c := range adoptionCloses(obs.Body) {
 		b.WriteString(c)
 		b.WriteString("\n")
@@ -542,7 +544,7 @@ func signAdoptionCopyBody(body string) string {
 }
 
 // adoptionBodyCause is the parenthetical opening the superseding PR body.
-func adoptionBodyCause(reason string, wait adoptionWait) string {
+func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 	switch reason {
 	case AdoptReasonSignoffRehome:
 		return "adopted in place, re-homed because a hive commit on the contributor branch cannot carry a squash-safe sign-off"
@@ -556,6 +558,11 @@ func adoptionBodyCause(reason string, wait adoptionWait) string {
 		return "adopted in place, re-homed for DCO repair"
 	case AdoptReasonOperator:
 		return "adopted at a maintainer's request"
+	case AdoptReasonOperatorForced:
+		if login := adoptionOperatorLogin(forcedBy); login != "" {
+			return "adopted at @" + login + "'s request with Adopt now"
+		}
+		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
 	}
@@ -994,11 +1001,21 @@ func AdoptionComment(obs stageObservation, hiveID string, superseding int, reaso
 	return adoptionCommentBy(obs, nonEmpty(hiveID, "hive"), superseding, reason, grace, online)
 }
 
+// adoptionOperatorLogin normalizes an Adopt now mark's login. The takeover
+// timer records a sentinel in the same field, not a GitHub login.
+func adoptionOperatorLogin(forcedBy string) string {
+	login := strings.TrimPrefix(strings.TrimSpace(forcedBy), "@")
+	if login == stagelabels.AdoptForcedByPersonTimer {
+		return ""
+	}
+	return login
+}
+
 // AdoptionForcedComment is the adoption note for an operator's "Adopt now":
 // the marker names the operator (by=@login reason=operator-forced) and the
 // text tells the author a maintainer took the PR over.
 func AdoptionForcedComment(obs stageObservation, by string, superseding int, online bool) string {
-	return adoptionCommentBy(obs, "@"+strings.TrimPrefix(strings.TrimSpace(by), "@"), superseding, AdoptReasonOperatorForced, 0, online)
+	return adoptionCommentBy(obs, "@"+adoptionOperatorLogin(by), superseding, AdoptReasonOperatorForced, 0, online)
 }
 
 // AdoptionPersonTimerComment is the adoption note when the person-PR
@@ -1587,7 +1604,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		// A person's PR the takeover timer adopted stays open until its
 		// copy merges (hivecommons/hive#19395): its author may still come
 		// back to it.
-		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, rec.AdoptDiffFence, now)
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, forcedBy, rec.AdoptDiffFence, now)
 	}
 	body := AdoptionComment(obs, policy.HiveID, superseding, reason, grace, online)
 	if forcedBy == stagelabels.AdoptForcedByPersonTimer {
