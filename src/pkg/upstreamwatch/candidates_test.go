@@ -300,6 +300,7 @@ func TestCandidatesBackfillIsCappedAndResumes(t *testing.T) {
 
 	// A fix merged after the setting went on is not a backfill.
 	src.prs = append(src.prs, hivePR(4, "🐛 fix: four", enabled.Add(time.Hour)))
+	src.files[4] = []ChangedFile{fixA()}
 	src.through = enabled.Add(2 * time.Hour)
 	res, err = candidates(src, store, writer, enabled.Add(2*time.Hour), capTwo).Run(context.Background())
 	if err != nil {
