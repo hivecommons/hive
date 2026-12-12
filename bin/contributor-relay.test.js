@@ -22954,6 +22954,24 @@ test('#23358 an upstream equal to the alias is not resolved_model, and the name 
   }
 });
 
+test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
+  const { createModelRotation } = require('./lib/model-rotation.js');
+  const models = ['model-a', 'model-b', 'model-c'];
+  const relay = loadRelay({
+    backend: 'copilot',
+    model: '',
+    env: { AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-omp-relay-3' },
+  });
+  try {
+    const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
+    assert.strictEqual(authModelFields(relay).model, expectedFirst);
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first dispatch keeps the startup pick');
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+  } finally { teardown(relay); }
+});
+
 test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
   const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
   const later = new Date(Date.now() + 60000);
