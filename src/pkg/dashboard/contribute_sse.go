@@ -461,6 +461,19 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				withheld.add(withheldTrackerItem(cand, hold))
 				return
 			}
+			// The live assign gate refused this item on a recent read and the
+			// remembered refusal is still in force: selectTask skips it
+			// without another forge read, so this projection of the same
+			// offer pool withholds it with the gate's own reason instead of
+			// advertising ready work nobody will be handed (#23488).
+			if gateReason, until, gateBlocked := h.assignBlockedRefusal(itemKey, time.Now()); gateBlocked {
+				item := withheldCooldownItem(cand, withheldReasonLiveGate, until)
+				if gateReason != "" && !until.IsZero() {
+					item.Detail = fmt.Sprintf("%s until %s — %s", withheldReasonLabel(withheldReasonLiveGate), until.UTC().Format("15:04 MST"), gateReason)
+				}
+				withheld.add(item)
+				return
+			}
 			if h.isTaskInCooldownKey(itemKey) {
 				// When the completion behind the cooldown was a no-PR idle, the
 				// row also says why the relay dropped the issue.

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,8 +99,13 @@ func TestAssignGate_HeldIssueNeverAssignedFromStaleCache(t *testing.T) {
 	hub.rollbackAssignment(c, msg.TaskID)
 	other := gateConn(hub, "other")
 	setStatusIssues(s, intgIssue(gateHeldIssue, "held seconds ago", "someone", nil))
-	if msg := hub.selectTask(other); msg == nil || msg.Type != "task_unavailable" {
-		t.Fatalf("selectTask = %+v, want task_unavailable while the only issue is held", msg)
+	second := hub.selectTask(other)
+	if second == nil || second.Type != "task_unavailable" {
+		t.Fatalf("selectTask = %+v, want task_unavailable while the only issue is held", second)
+	}
+	// #23488: the remembered-refusal path names the gate's reason too.
+	if !strings.Contains(second.Message, "Live check refused") {
+		t.Fatalf("second message = %q, want it to name the remembered live-gate refusal", second.Message)
 	}
 	if fake.readCount(gateHeldIssue) != 1 {
 		t.Fatalf("held issue re-read %d times inside the refusal TTL", fake.readCount(gateHeldIssue))
@@ -120,6 +126,11 @@ func TestAssignGate_OnlyHeldIssueYieldsNoMatchingWork(t *testing.T) {
 	}
 	if msg.Filtered[filterLiveGate] != 1 {
 		t.Fatalf("filtered = %v, want %s=1", msg.Filtered, filterLiveGate)
+	}
+	// #23488: the answer names the gate's refusal, so a relay log line can
+	// tell a hold from a failed read without hub-log access.
+	if !strings.Contains(msg.Message, "Live check refused 1 candidate(s)") || !strings.Contains(msg.Message, "first refusal: "+ghpkg.ClaimBlockReasonHold) {
+		t.Fatalf("message = %q, want it to name the live-gate refusal", msg.Message)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
