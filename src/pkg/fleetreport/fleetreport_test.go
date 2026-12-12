@@ -143,6 +143,16 @@ func TestBuildObservationReportContainsHiveMetadataAndSeriesOnly(t *testing.T) {
 	if !contains(r.Labels, LabelObservation) {
 		t.Fatalf("observation labels = %v", r.Labels)
 	}
+	// The Affected-hives block makes a fleet observation closeable only when
+	// every reporting hive has cleared it (#23201). It names hives, never the
+	// watched repositories.
+	blk, ok := ParseAffected(r.Body)
+	if !ok || len(blk.Hives) != 1 || blk.Hives[0].Hive != "h1" {
+		t.Fatalf("observation affected block = %+v ok=%t:\n%s", blk, ok, r.Body)
+	}
+	if len(blk.Repos) != 0 {
+		t.Fatalf("observation affected block leaked repos: %v", blk.Repos)
+	}
 }
 
 func contains(xs []string, want string) bool {

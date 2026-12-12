@@ -55,3 +55,60 @@ func TestEnforcingWithoutDispatchIsUnreachable(t *testing.T) {
 		}
 	}
 }
+
+// TestEnforcingGateImpliesReviewDispatch is hivecommons/hive#23201: an
+// enforcing self-merge gate with review off holds every green head for a
+// verdict no planner will produce. With a reviewer configured, load turns the
+// swarm on so the gate has a producer.
+func TestEnforcingGateImpliesReviewDispatch(t *testing.T) {
+	reviewer := func() map[string]AgentConfig {
+		return map[string]AgentConfig{"critic": {Enabled: true, Role: "reviewer"}}
+	}
+	tests := []struct {
+		name        string
+		mode        string
+		agents      map[string]AgentConfig
+		want        bool
+		wantImplied bool
+	}{
+		{name: "enforcing gate with a reviewer turns review on", mode: ReviewGateModeEnforce, agents: reviewer(), want: true, wantImplied: true},
+		{name: "enforcing gate without a reviewer leaves review off", mode: ReviewGateModeEnforce, want: false},
+		{name: "shadow gate leaves review off", mode: ReviewGateModeShadow, agents: reviewer(), want: false},
+		{name: "off gate leaves review off", mode: ReviewGateModeOff, agents: reviewer(), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: tt.agents}}
+			c.Governor.ReviewGate.Mode = tt.mode
+			changed := c.ImplyReviewDispatchForEnforcingGate()
+			if changed != tt.wantImplied {
+				t.Fatalf("ImplyReviewDispatchForEnforcingGate changed=%t, want %t", changed, tt.wantImplied)
+			}
+			if got := c.Review.ReviewDispatchEnabled(); got != tt.want {
+				t.Fatalf("ReviewDispatchEnabled=%t, want %t", got, tt.want)
+			}
+			if c.Review.RequireApproval != tt.want || c.Review.FanOut != tt.want {
+				t.Fatalf("resolved review = require %t fan_out %t, want both %t", c.Review.RequireApproval, c.Review.FanOut, tt.want)
+			}
+			if got := c.ReviewDispatchImplied(); got != tt.wantImplied {
+				t.Fatalf("ReviewDispatchImplied=%t, want %t", got, tt.wantImplied)
+			}
+		})
+	}
+}
+
+// TestApplyDefaultsImpliesReviewForEnforcingGate pins that the implication is
+// part of every load path that runs defaults, not only the public helper.
+func TestApplyDefaultsImpliesReviewForEnforcingGate(t *testing.T) {
+	c := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+		"critic": {Enabled: true, Role: "reviewer"},
+	}}}
+	c.Governor.ReviewGate.Mode = ReviewGateModeEnforce
+	c.applyDefaults()
+	if !c.Review.ReviewDispatchEnabled() {
+		t.Fatal("applyDefaults left an enforcing gate with no review dispatch")
+	}
+	if !c.ReviewDispatchImplied() {
+		t.Fatal("applyDefaults did not record the implied review dispatch")
+	}
+}

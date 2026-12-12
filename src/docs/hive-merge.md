@@ -746,7 +746,9 @@ its trusted-author passes merged heads an enforcing gate should have held.
 for an operator is: **if you enforce review, fan-out must be on — otherwise
 nothing is ever reviewed and every green PR is held forever.**
 `review.require_approval: true` now implies `review.fan_out`, and a warning
-names both keys, but the distinction is worth knowing when reading the audit.
+names both keys. `governor.review_gate.mode: enforce` does the same when a
+reviewer agent is configured, so enforcement alone starts the producer; the
+distinction is still worth knowing when reading the audit.
 `no-review-bundle` means the head has no aggregate verdict while the planner
 is dispatching reviewers; it is the normal "review still owed" state and it
 ends when the verdict lands. `review-dispatch-disabled` means the planner is
