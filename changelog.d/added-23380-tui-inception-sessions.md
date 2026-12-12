@@ -1,1 +1,0 @@
-- `hivectl tui` lists the hive's Inception sessions with `S` and attaches to the chosen one by id through the dashboard's `/terminal` proxy, returning to the overlay on detach; it tells apart sessions being off, an empty list, a refused credential, and a session that was removed or stopped before attach ([#23380](https://github.com/hivecommons/hive/issues/23380)).
