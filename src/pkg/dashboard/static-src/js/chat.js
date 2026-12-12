@@ -752,6 +752,13 @@
         closeDrawer();
       });
       window.hiveCloseMobileDrawer = closeDrawer;
+      // The phone bottom bar's More button (css/form-factors.css, RFC #22969
+      // S-19) reaches the drawer through the same toggle the topbar hamburger
+      // uses, so there is exactly one drawer state machine.
+      window.ocOpenNavDrawer = function() {
+        if (isOpen()) { closeDrawer(); return; }
+        toggle.click();
+      };
     })();
 
     (function initSidebarResize() {

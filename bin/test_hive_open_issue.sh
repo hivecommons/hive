@@ -937,5 +937,39 @@ check "no key: nothing written to the spool dir" "0" "$(find "$TMPDIR_ROOT/nokey
 check "no key: the pod-local request is plain JSON" "issue" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("kind",""))' "$(find "$REQ_DIR" -name 'nokeybot-*.json' | head -1)")"
 
 echo ""
+echo "--- close state reason ---"
+for reason in not_planned completed; do
+  agent="closereason-$reason"
+  if [ "$reason" = not_planned ]; then
+    args=(--state-reason "$reason")
+  else
+    args=("--state-reason=$reason")
+  fi
+  status=0
+  run_script "$agent" close --repo hiveorg/widgets 41 "${args[@]}" >/dev/null || status=$?
+  check "close with $reason succeeds" 0 "$status"
+  REQ_FILE="$(find_req "$agent")"
+  got=""
+  if [ -n "$REQ_FILE" ]; then
+    got="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state_reason", ""))' "$REQ_FILE")"
+  fi
+  check "close writes state_reason $reason" "$reason" "$got"
+done
+
+check_close_reason_refusal() {
+  local agent="$1" status=0 output
+  shift
+  output="$(env HIVE_AGENT="$agent" bash "$MODIFIED_SCRIPT" "$@" 2>&1)" || status=$?
+  check "$agent exits 2" 2 "$status"
+  check "$agent writes no request" "" "$(find_req "$agent")"
+  check "$agent explains that nothing was written" "nothing was written" \
+    "$(grep -o 'nothing was written' <<<"$output" || true)"
+}
+check_close_reason_refusal bogusreason close --repo hiveorg/widgets 41 --state-reason bogus
+check_close_reason_refusal emptyreason close --repo hiveorg/widgets 41 --state-reason=
+check_close_reason_refusal missingreason close --repo hiveorg/widgets 41 --state-reason
+check_close_reason_refusal commentreason comment --repo hiveorg/widgets 41 --body note --state-reason not_planned
+
+echo ""
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

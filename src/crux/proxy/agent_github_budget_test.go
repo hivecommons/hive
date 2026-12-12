@@ -332,3 +332,29 @@ func TestAgentGitHubBudgetReplicasShareBaseLane(t *testing.T) {
 		t.Fatalf("other lane isolated: %d over=%v", count, over)
 	}
 }
+
+// TestAgentGitHubBudgetReplicaLaneGetsReplicaCountCap pins
+// hivecommons/hive#23205: with reviewer autoscaled to 3 replicas and a 300/h
+// agent cap, the cap function the hive installs sizes the shared reviewer
+// bucket by the replica count, so 3 x 120 proxied calls in one hour all pass.
+func TestAgentGitHubBudgetReplicaLaneGetsReplicaCountCap(t *testing.T) {
+	now := time.Date(2026, 12, 11, 23, 0, 0, 0, time.UTC)
+	lane := map[string]string{"reviewer": "reviewer", "reviewer-2": "reviewer", "reviewer-3": "reviewer"}
+	p := &GitHubProxy{
+		githubBudget:       newAgentGitHubBudget(func() time.Time { return now }),
+		githubBudgetCap:    func(string) int { return 300 * len(lane) },
+		githubBudgetKey:    func(name string) string { return lane[name] },
+		githubReserveFloor: func() int { return 0 },
+	}
+	for _, agent := range []string{"reviewer", "reviewer-2", "reviewer-3"} {
+		for i := 0; i < 120; i++ {
+			if st := p.githubBudgetRefusal(agent, http.MethodGet, "/repos/o/r/pulls/1", true); st != nil {
+				t.Fatalf("%s call %d refused: %+v", agent, i+1, st)
+			}
+			p.recordAgentGitHubBudget(agent, "/repos/o/r/pulls/1", http.StatusOK, p.agentGitHubCap(agent))
+		}
+	}
+	if got := p.AgentGitHubCallsLastHour()["reviewer"]; got != 360 {
+		t.Fatalf("reviewer bucket = %d, want 360", got)
+	}
+}

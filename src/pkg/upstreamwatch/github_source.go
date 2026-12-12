@@ -504,10 +504,14 @@ func (s *GitHubSource) prFiles(ctx context.Context, up repoRef, number int) ([]s
 func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time) ([]Item, error) {
 	opts := &gh.ListOptions{PerPage: githubPerPage}
 	var out []Item
-	// published holds the tag of every non-draft published release seen,
-	// newest first, so each new release can find the one before it.
-	var published []string
-	prevIndex := map[int]int{} // index in out -> index of its own tag in published
+	// published holds every non-draft published release seen. GitHub orders
+	// the list by tag creation, not publish time, so it is sorted by
+	// publish time below before each release looks for the one before it.
+	type pubRelease struct {
+		tag string
+		at  time.Time
+	}
+	var published []pubRelease
 	for page := 0; ; page++ {
 		rels, resp, err := s.client.Repositories.ListReleases(ctx, up.owner, up.repo, opts)
 		if err != nil {
@@ -524,12 +528,11 @@ func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time
 			if rel.GetDraft() || rel.PublishedAt == nil {
 				continue
 			}
-			published = append(published, rel.GetTagName())
 			publishedAt := rel.GetPublishedAt().Time
+			published = append(published, pubRelease{tag: rel.GetTagName(), at: publishedAt})
 			if !publishedAt.After(since) {
 				continue
 			}
-			prevIndex[len(out)] = len(published) - 1
 			title := rel.GetName()
 			if title == "" {
 				title = rel.GetTagName()
@@ -551,12 +554,23 @@ func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time
 		}
 		opts.Page = resp.NextPage
 	}
-	for i := range out {
-		at := prevIndex[i]
-		if at+1 >= len(published) {
-			continue // the oldest release seen: nothing to compare against
+	sort.SliceStable(published, func(i, j int) bool {
+		if !published[i].at.Equal(published[j].at) {
+			return published[i].at.After(published[j].at)
 		}
-		s.releaseCommits(ctx, up, published[at+1], published[at], &out[i])
+		return published[i].tag > published[j].tag
+	})
+	for i := range out {
+		tag := strings.TrimPrefix(out[i].Ref, "release:")
+		for at, p := range published {
+			if p.tag != tag {
+				continue
+			}
+			if at+1 < len(published) { // else the oldest release seen: nothing to compare against
+				s.releaseCommits(ctx, up, published[at+1].tag, tag, &out[i])
+			}
+			break
+		}
 	}
 	return out, nil
 }

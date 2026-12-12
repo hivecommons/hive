@@ -152,12 +152,47 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ Widget** row downloads `GET /api/widget`
-with the same dashboard authentication as the rest of the API. The compact
-payload mirrors the headline dashboard readouts: agent names and
+The account/avatar menu's **Export → ⬇ Widget** row exports a ready
+`hive-status.widget/` for
+[Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
+canonical widget source with this hive's origin, a freshly minted read-only
+widget token and the skin choice baked in, shown in the dashboard's in-app
+export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
+Minting rotates the hive's single widget token, so a previously exported
+widget stops updating until it is re-exported. The same endpoint
+(`GET /api/widget/export`) produces one widget per panel
+(`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
+(`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
+look).
+
+The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
+the widget token in the `X-Hive-Widget-Token` header, like the iPhone
+widget's summary) for the resolved palette, fonts and radius of the hive's
+current skin — dark and light variants, following the macOS appearance —
+and re-reads it at most every 10 minutes, only re-rendering when the skin
+digest changes. Offline or unauthenticated, the widget keeps its built-in
+plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
-issue/open PR counts, 7-day PR throughput (opened/merged/closed), spoke version
-and upgrade availability, and the fleet breaker state.
+issue/open PR counts, 7-day PR throughput, spoke version and upgrade
+availability, and the fleet breaker state) remains available for scripts.
+
+## Form factors
+
+The dashboard detects the device it is rendered on and writes the class on
+the root element: `<html data-ff="phone|tablet|desktop|wide|tv">`
+(phone under 640px wide or a coarse pointer in portrait under 820px; tablet
+for touch pointers up to 1366px, including an iPad with a trackpad; desktop
+below 1920px; wide from 1920px; tv for pointer-less screens from 1280px
+and `?display=1&density=tv`). Append `?ff=<class>` to any dashboard URL to
+pin a class for that tab — the device preview frames and the Skin Studio
+use it to preview a layout on another device. On a phone the four primary
+destinations move into a bottom bar (the sidebar drawer keeps the full
+navigation), safe-area insets and `dvh` sizing are respected, and
+`<meta name="theme-color">` follows the applied skin; `dashboard.pwa_display:
+standalone` in `hive.yaml` asks for the chrome-less app presentation when
+installed to a home screen. On a TV (`?ff=tv`) the type scales up for a
+10-foot read, the viewport keeps an overscan-safe inset, arrow keys move
+focus spatially and a bottom ticker carries the live status readouts.
 
 ## Reorder sections
 
@@ -1041,6 +1076,7 @@ so the reason text can change without breaking them.
 | `review_requires_human`, `review_rejected`, `review_dispatch_hold`, `review_loop_cap` | `REVIEW` |
 | `bot_pr_review_changes`, `bot_pr_review_rerun` | `REVIEW` |
 | `bot_pr_optional_red` | `DECIDE` |
+| `workflow_runs_held` | `DECIDE` |
 | `stale_safety_net` | `REVIEW` |
 | `run_checkpoint`, `run_stale_plan`, `run_stage_exhausted` | `REVIEW` |
 | `approval_pending` | `REVIEW` |
@@ -1095,7 +1131,8 @@ means the situation cannot occur at that level.
 | `Epic` · `2-discussing` · `needs-triage` on an issue | As the unclaimed row — still in the agent queue | same | same | same |
 | PR with a label that puts it in the Gated band (`needs-decision`, `2-discussing`, `needs-direction`, `needs-spec`, a renamed parking label, or a configured waiting label), no `needs-human`, unheld | Yours — `DECIDE` (`needs-decision`, `2-discussing`) / `STEER` / `SPEC` with the parking reason codes; any other gate label `REVIEW` (`pr_gate_label`) | same | same | same |
 | Non-draft, unheld PR (not this hive's App, agents or a contributor agent, not hive-attributed; the stage pass vetted the author as another bot before it wrote the reason, so a trusted bot or a machine user's login counts too) with no `needs-human`, `hold`, `do-not-merge` or `needs-rebase` label, no conflict and no required check reported red, whose stage record is at `stage/085-needs-decision` for its current head with reason `bot-author:optional-red:<check>` (the stage pass's park of a bot's PR that only a person merges, red only on failed checks the base does not require; see [stage-labels.md](labels-and-control-signals/stage-labels.md)) | Yours, `DECIDE` (`bot_pr_optional_red`: "Only the non-required check `<check>` is red; this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive won't fix a bot's branch. Merge it by hand if the failure is acceptable, or close or hold the update."). It is read from the stage record, never from the raw CI facts, so a bot's PR the lanes merge on their own is never in the inbox for it, and another 085 reason keeps its own row. It is decided ahead of the gate labels and stays the same while the park stands, check re-runs on that head included. Before, such a PR was `hand_merge_required` only while the check re-ran: where `auto_merge.required_checks` is not declared the merge classifier files a red head as CI failing, so the row left the inbox each time the check went red ([projectbluefin/dakota-iso#417](https://github.com/projectbluefin/dakota-iso/pull/417)) | same | same | same |
-| Non-draft, unheld PR at `stage/085-needs-decision` whose stage reason is `merge-refused:review-required` (GitHub refused the hive's merge or merge-queue enqueue for a missing approving review; the stage store's reason, the one the Activity monitor shows, read for the head the stage pass last saw), whose GitHub review decision is not `CHANGES_REQUESTED`, that the review decision still blocks as in the row below (`REVIEW_REQUIRED`, or a null decision with a code owner's review outstanding), and that carries no other label of the Gated-band row above | Yours: `REVIEW` (`review_decision_required`), with the same reason as the row below, ahead of the 085 parking label: it waits on the same approval as a PR the hive has not tried to merge yet, and the Overview card shows both under Approve. The refusal keeps `DECIDE` (`parked_needs_decision`) when GitHub reports `CHANGES_REQUESTED` (approving is not the step), when the PR's head is no longer the one the stage pass refused, and when GitHub reports no review decision and no code owner's review is outstanding (approved, or not read). Every other 085 reason keeps `DECIDE` too: a fork guard, held workflow runs, a reviewer's `requires_human`, a sign-off, a refused merge method (`merge-refused:method-not-allowed`, `native-merge-queue-method`), a merge queue that kept failing the head (`native-merge-queue-rejected-repeatedly`), an enqueue GitHub refused for a failing required check (`merge-refused:required-check-failing:<check>`) and unresolved review conversations | same | same | same |
+| Non-draft, unheld PR labelled `stage/085-needs-decision` whose stage record, for its current head, has reason `workflow-approval-required:held-runs:<ids>` (GitHub holds the head's workflow runs behind its approve-workflows gate and the hive's approval policy did not approve them) | Yours, `DECIDE` (`workflow_runs_held`: "GitHub is holding workflow runs `<ids>` on this head for a maintainer's approval, and the hive does not approve them on its own. Review the change, then click Approve and run on GitHub (or approve it on the Activity monitor), or close it."), decided ahead of the gate labels. A PR the stage pass moves to 085 after the snapshot's decisions were made (it re-parks such a PR after each review pass) is re-decided when the webhook patch carrying the label lands, so its row and card never read "No rule matched" until the next full refresh ([#22870](https://github.com/hivecommons/hive/issues/22870)) | same | same | same |
+| Non-draft, unheld PR at `stage/085-needs-decision` whose stage reason is `merge-refused:review-required` (GitHub refused the hive's merge or merge-queue enqueue for a missing approving review; the stage store's reason, the one the Activity monitor shows, read for the head the stage pass last saw), whose GitHub review decision is not `CHANGES_REQUESTED`, that the review decision still blocks as in the row below (`REVIEW_REQUIRED`, or a null decision with a code owner's review outstanding), and that carries no other label of the Gated-band row above | Yours: `REVIEW` (`review_decision_required`), with the same reason as the row below, ahead of the 085 parking label: it waits on the same approval as a PR the hive has not tried to merge yet, and the Overview card shows both under Approve. The refusal keeps `DECIDE` (`parked_needs_decision`) when GitHub reports `CHANGES_REQUESTED` (approving is not the step), when the PR's head is no longer the one the stage pass refused, and when GitHub reports no review decision and no code owner's review is outstanding (approved, or not read). Every other 085 reason keeps `DECIDE` too: a fork guard, a reviewer's `requires_human`, a sign-off, a refused merge method (`merge-refused:method-not-allowed`, `native-merge-queue-method`), a merge queue that kept failing the head (`native-merge-queue-rejected-repeatedly`), an enqueue GitHub refused for a failing required check (`merge-refused:required-check-failing:<check>`) and unresolved review conversations | same | same | same |
 | Non-draft, unheld PR whose GitHub review decision is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` with a named branch-protection rule, or whose decision is null while GitHub reports it `blocked` with green required checks on a base branch that requires a code owner's review (`protection.code_owner_review_required`) — the merge classifier's skip | Yours — `REVIEW` (`review_decision_required`, with the rule as the reason; for the code-owner case "code-owner review required by `<rule source>`") | same | same | same |
 | Non-draft, unheld PR the merge classifier calls eligible whose author no Hive merge lane admits (self-authored, trusted bot, trusted author, contributor lane) | Yours — `REVIEW` (`hand_merge_required`) | same | same | same |
 | Non-draft, unheld contributor-lane PR that no earlier rule made your turn, whose merge verdict carries a confirmed CI reporting stall (`ci_reporting_stall`): the contributor lane refused the merge relay because GitHub still reports a required check unfinished after its Actions job finished, seen twice across the propagation grace on the head the verdict judged ([CI reporting](hive-merge.md)). The merge classifier attaches the observation the CI evaluation recorded for that exact head; the decision reads only that, never reason text. Hive-authored, trusted-bot and trusted-author PRs do not take this path. Not `ci-reporting-unverified` (an API refusal), not a mismatch still inside the grace, not a verdict GitHub itself blocks (a conflict), not a hand merge, and not a head the review returned for changes. The stage stays CI-pending and every gate is unchanged; the hive re-runs nothing. The row clears on the first pass whose verdict no longer reports the stall (a new attempt, a new head, or the check finishing) | Yours: `REVIEW` (`ci_reporting_stalled`: "GitHub still shows check 'NAME' running though its job finished (run R, attempt A). Look at the run (link), then re-run that job: gh run rerun R --job J -R owner/repo."). The Overview card shows it under Your turn, on the Other row, and the Activity monitor lists it in Waiting on you | same | same | same |

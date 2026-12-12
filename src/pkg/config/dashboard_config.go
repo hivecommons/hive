@@ -124,6 +124,12 @@ type DashboardConfig struct {
 	Skins DashboardSkinsConfig `yaml:"skins,omitempty" json:"skins,omitempty"`
 	// Onboarding is the getting-started gate policy (RFC #22969 phase 5).
 	Onboarding DashboardOnboardingConfig `yaml:"onboarding,omitempty" json:"onboarding,omitempty"`
+	// PWADisplay is how the dashboard asks to be shown when installed to a
+	// home screen or desktop (RFC #22969 S-19): "browser" (the default)
+	// keeps it a normal tab, "standalone" opens it chrome-less like an app.
+	// It only rewrites the display member of the served web app manifest;
+	// the browser may still ignore it. Resolve with PWADisplayOrDefault.
+	PWADisplay string `yaml:"pwa_display,omitempty" json:"pwa_display,omitempty"`
 	// ExperimentLab exposes the experimental Nous/Experiment Lab dashboard
 	// section. It stays hidden by default while the v6 workstream remains
 	// experimental.

@@ -38272,6 +38272,170 @@
         }
       }
     },
+    "/api/diag/kick-outcomes": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Diagnostic read of per-kick outcomes",
+        "description": "Wraps GET /api/kick-outcomes (any authenticated role; detail for owner and read-write) as the caller, scrubbed and bounded to 128 KiB. No filter: every agent's latest kick as {kind, summary, at} under agents. With agent: that agent's last kicks under kicks, newest first, with trigger_kind, trigger_actor, started_at, ended_at, pr_url, pr_number, branch, sha, refusal_code and quote; a read-only session gets only the latest one-line summary. With role: the same per-agent lists for every configured agent in that agent role, under agents[]. outcome and since filter the selection by derived kind and outcome time. counts holds a count per outcome kind (zero included) and total the selected entries. quote is untrusted agent text, redacted and capped by the endpoint and scrubbed again here; no raw terminal text is returned. Read-only. Built for the admin MCP kick_outcomes_read tool (#23122).",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "description": "Agent name; omit for every agent's latest kick.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "description": "Agent role (for example reviewer or scanner); reads the per-agent lists for every configured agent in that role. Not combinable with agent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks whose derived outcome kind is this.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opened_pr",
+                "pushed_commit",
+                "commented",
+                "recorded_beads",
+                "stood_down",
+                "refused",
+                "still_running",
+                "ended_no_visible_action"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks at or after this RFC3339 time, or a duration back from now such as 24h or 7d.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kick outcome diagnostic result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "read": {
+                      "type": "string"
+                    },
+                    "untrusted_content": {
+                      "type": "string",
+                      "description": "Fixed marker: outcome summaries and quotes are untrusted content."
+                    },
+                    "detail": {
+                      "type": "boolean",
+                      "description": "True when this session may see kick detail. Omitted on a role read, where each agents[] entry carries its own detail flag."
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "description": "The applied outcome filter, when set."
+                    },
+                    "since": {
+                      "type": "string",
+                      "description": "The applied since filter, when set."
+                    },
+                    "agents": {
+                      "description": "No filter: an object of the latest kick per agent, keyed by agent name. Role read: an array of per-agent entries ({agent, role, detail, kicks or latest}) for every configured agent in the role."
+                    },
+                    "latest": {
+                      "type": "object",
+                      "description": "Read-only sessions: the agent's latest kick summary."
+                    },
+                    "kicks": {
+                      "type": "array",
+                      "description": "Owner and read-write sessions: the agent's last kicks.",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "agent_count": {
+                      "type": "integer",
+                      "description": "Role reads: agents listed."
+                    },
+                    "counts": {
+                      "type": "object",
+                      "description": "Count per outcome kind for the selection, zero included."
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Entries in the selection."
+                    },
+                    "bytes_total": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "trimmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "result_byte_cap": {
+                      "type": "integer"
+                    },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What scrubbing replaced, by kind, with counts.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "403": {
+            "description": "The wrapped endpoint refused the caller's role"
+          },
+          "503": {
+            "description": "Kick outcomes are not available on this hive"
+          }
+        }
+      }
+    },
     "/api/prompt-history": {
       "get": {
         "tags": [
@@ -41777,6 +41941,206 @@
         }
       }
     },
+    "/api/widget/skin": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the resolved widget skin palette",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht"]
+            },
+            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+          },
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin. Empty resolves the hive default look."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget skin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string"
+                    },
+                    "skin": {
+                      "type": "string",
+                      "description": "Resolved skin id@version, or local/overrides for the operator palette."
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "dark": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "light": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "fonts": {
+                      "type": "object",
+                      "properties": {
+                        "ui": {
+                          "type": "string"
+                        },
+                        "mono": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "radius": {
+                      "type": "integer"
+                    },
+                    "density": {
+                      "type": "string"
+                    },
+                    "panels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "charts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown target or panel"
+          },
+          "401": {
+            "description": "Missing, invalid or revoked credentials"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      }
+    },
+    "/api/widget/export": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Export a ready Übersicht widget",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin into the widget; default follow (track the hive's current look)."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          },
+          {
+            "name": "per_panel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "When 1, return one widget file per panel instead of one combined widget."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "hiveUrl": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The freshly minted widget token plaintext, shown once like the mint endpoint."
+                    },
+                    "rotated": {
+                      "type": "boolean",
+                      "description": "True when a previous widget token existed and was replaced."
+                    },
+                    "skin": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "contents": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
     "/api/presence": {
       "get": {
         "tags": [
@@ -44348,6 +44712,60 @@
         }
       }
     },
+    "/api/skin/layout": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin layout snapshot",
+        "description": "Public. Compiles a skin's spec.layouts for a surface and form factor into the layout snapshot the dashboard applies (the shape dashboardApplySnapshotState consumes): section order, collapsed and hidden sections, grid spans, regions and widget chart preferences, plus the skin identity and the dashboard.skins.lock_layout policy. With no ?skin= it is the hive's default look; skin=off is safe mode; skin=local/overrides and the theme presets compile to the identity snapshot (template order, nothing moved), so a look-only skin never reorders anything.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin ref: hive/<id>[@version], a bare theme id, local/overrides or off."
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Surface to compile for: spoke, hub or contributor. Default spoke."
+          },
+          {
+            "name": "ff",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "base",
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "description": "Form factor whose layout block overlays the base block. Default base."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compiled layout snapshot"
+          },
+          "404": {
+            "description": "Unknown skin, or a skin that does not apply to the requested surface"
+          }
+        }
+      }
+    },
     "/api/skins/import": {
       "post": {
         "tags": [
@@ -45022,6 +45440,60 @@
           },
           "404": {
             "description": "No saved skin has that id"
+          }
+        }
+      }
+    },
+    "/api/skins/palette": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Extract a palette from an image",
+        "description": "Owner only. Extracts the dominant colours of an uploaded PNG, JPEG or GIF screenshot or mood board (multipart \"image\" field, byte- and pixel-bounded, stdlib decoders only) and maps them onto skin colour tokens by lightness and colourfulness; returns the palette, the mapped tokens and a validating starter skin document for Skin Studio (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Palette, mapped tokens and a starter document"
+          }
+        }
+      }
+    },
+    "/api/skins/dtcg": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Import W3C Design Tokens (DTCG)",
+        "description": "Owner only. Maps a W3C Design Tokens (DTCG) JSON file (Figma variables, Tokens Studio, Penpot) onto skin colour, type and spacing tokens; only allowlisted tokens are emitted, and the response reports which source tokens matched and which were skipped (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mapped tokens, font stacks, and matched/skipped source paths"
           }
         }
       }
@@ -58041,6 +58513,42 @@
   },
   "components": {
     "schemas": {
+      "WidgetPalette": {
+        "type": "object",
+        "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",
+        "properties": {
+          "background": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "string"
+          },
+          "border": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "string"
+          },
+          "warn": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "info": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          }
+        }
+      },
       "ReconcileRow": {
         "type": "object",
         "description": "One agent or model row of the ADR-0027 P4 reconciliation report. Null token and cost fields mean the report did not observe that side; they are never zero.",

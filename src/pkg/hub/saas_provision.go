@@ -3535,8 +3535,15 @@ spec:
             add:
             - NET_ADMIN
         readinessProbe:
+          # /api/readyz, NOT /api/health: health answers as soon as the Go
+          # server is wired, which is mid-boot (the remaining boot phases and
+          # the governor start still have to run). With maxSurge=1/
+          # maxUnavailable=0 that early 200 retires the old pod for one that
+          # cannot serve yet, and the route answers 503. /api/readyz gates on
+          # boot completion plus a bound listener. See
+          # pkg/dashboard/readiness.go.
           httpGet:
-            path: /api/health
+            path: /api/readyz
             port: {{.DashboardPort}}
           initialDelaySeconds: 5
           periodSeconds: 5

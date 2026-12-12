@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.156.2)
+
+### Fixed
+
+- A restart no longer runs the GitHub App installation's core budget down to zero and leaves every repository enumeration failing until the hourly reset (#22866). Below `github.api_critical`, the shared GitHub transport now refuses every request on the hive's own core bucket except the enumeration and reconcile pass. Before, the stage-label, review-dispatch, automerge and contributor-lane loops kept spending the last calls. When the first rate-limit reading after a restart shows less headroom above `github.api_reserve` than the rest of the window's share, the first pass is paced for ten minutes, with the same spacing used after a reset. Dashboard installation-permission probes now reuse one `GET /app/installations/{id}` answer for ten minutes, the documented cadence, instead of making a JWT call each time.
+- A pull request parked at `stage/085-needs-decision` because GitHub holds its workflow runs for a maintainer's approval is now in Your turn as **Decide** with the reason `workflow_runs_held`, which names the held runs and asks for Approve and run. A PR the stage pass moves to 085 after the dashboard's last full refresh is re-decided as soon as the webhook carrying the label lands, so the Overview card no longer shows it under "No rule matched" (`unexplained:stage_085_not_your_turn`) in between (#22870).
+- Autoscaled reviewer and scanner replicas now each add their own GitHub API hourly cap to their lane's shared budget, so three reviewers at 300/h get 900/h instead of draining one 300 and stalling reviews on 429 (#23205).
+
+## 2026-12-12 (v6.156.1)
+
+### Fixed
+
+- Allow sandbox venv cache keys to include configured runtime lockfiles so dependency changes do not reuse incompatible environments.
+
 ## 2026-12-12 (v6.156.0)
 
 ### Added

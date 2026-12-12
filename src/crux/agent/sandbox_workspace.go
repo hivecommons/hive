@@ -260,7 +260,7 @@ func (e *SandboxExecutor) prepareVenvForKick(spec *SandboxKickSpec, workspace st
 	if strings.TrimSpace(spec.VenvCacheDir) == "" {
 		return
 	}
-	dir, linked, err := sandbox.PrepareVenv(workspace, spec.VenvCacheDir, spec.Org+"/"+spec.Repo, e.now())
+	dir, linked, err := sandbox.PrepareVenv(workspace, spec.VenvCacheDir, spec.Org+"/"+spec.Repo, e.now(), spec.VenvExtraKeyFiles...)
 	if err != nil {
 		if e.Logger != nil {
 			e.Logger.Warn("sandbox venv cache unavailable; the kick will build its own .venv",

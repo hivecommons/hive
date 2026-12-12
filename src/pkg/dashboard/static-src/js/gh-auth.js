@@ -281,6 +281,49 @@
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+       row fetches a ready widget file with this hive's origin, a freshly
+       minted read-only widget token and the skin choice baked in, and shows
+       it in the in-app export viewer (copy-based, like every other export —
+       the dashboard does not synthesize browser file downloads). Minting
+       rotates the hive's single widget token, so a previously exported
+       widget stops updating until it is re-exported; the toast says so.
+       Per-panel and pinned-skin variants come from the same endpoint:
+       ?per_panel=1 and ?skin=<ref>. */
+    async function openWidgetExport() {
+      hiveCloseGHUserMenu();
+      const skin = (typeof window.hiveSkinCurrent === 'function' && window.hiveSkinCurrent()) || '';
+      let resp;
+      try {
+        resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { credentials: 'same-origin', cache: 'no-store' });
+      } catch (e) {
+        showToast('Widget export failed: network error', 'error');
+        return;
+      }
+      if (!resp.ok) {
+        let msg = 'Widget export failed (' + resp.status + ')';
+        try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
+        showToast(msg, 'error');
+        return;
+      }
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.files) || !data.files.length) {
+        showToast('Widget export returned no files', 'error');
+        return;
+      }
+      if (data.rotated && typeof showToast === 'function') {
+        showToast('A new widget token was minted — previously exported widgets need a re-export to keep updating.', 'info');
+      }
+      const file = data.files[0];
+      hiveExportViewer({
+        title: 'Übersicht widget',
+        filename: file.name,
+        text: file.contents,
+        note: 'Copy this into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+      });
+    }
+    window.openWidgetExport = openWidgetExport;
+
     async function downloadHiveBackup() {
       const btn = document.getElementById('oc-gh-menu-backup');
       if (btn && btn.dataset.busy === '1') return;

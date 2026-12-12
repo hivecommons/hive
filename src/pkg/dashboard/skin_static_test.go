@@ -35,6 +35,9 @@ func TestSkinStaticSourcesRegenerated(t *testing.T) {
 		"--ham-phone-action-h: var(--hive-skin-guard-action-h) !important",
 		".skin-studio-grid",
 		".skin-menu-row",
+		"hiveSkinCoachTunedDocument",
+		"skin-palette-file",
+		"skin-dtcg-json",
 		// The ?skin= try-on bar (S-10, #23020) and the Settings Skins tab
 		// (S-11, #23021) ship in the same generated document.
 		"hiveSkinTryOnBarHTML",

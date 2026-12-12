@@ -391,6 +391,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateDashboardOnboarding(c.Dashboard.Onboarding); err != nil {
 		return err
 	}
+	if err := ValidateDashboardPWADisplay(c.Dashboard.PWADisplay); err != nil {
+		return err
+	}
 	if normalized, err := NormalizeContributeHelpLinks(c.Contribute.HelpLinks); err != nil {
 		return err
 	} else {
