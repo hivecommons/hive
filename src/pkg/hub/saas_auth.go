@@ -1475,5 +1475,12 @@ func (s *HubServer) setPublicPathIdentity(w http.ResponseWriter, r *http.Request
 	w.Header().Set("X-Hive-Role", role)
 	if proxyAuth := s.spokeProxyAuthToken(hiveID); proxyAuth != "" {
 		w.Header().Set(proxyAuthHeader, proxyAuth)
+	} else {
+		// Same warning as the gated path (logSpokeProxyAuthUnresolved): a strict
+		// spoke strips identity that arrives without proof, so an unresolved
+		// token here sends the caller through as identity-without-proof and the
+		// visitor's sign-in silently does not stick (on /auth/return it used to
+		// loop hub<->spoke). Name the hive in the log so the operator can act.
+		s.logSpokeProxyAuthUnresolved(hiveID, username)
 	}
 }
