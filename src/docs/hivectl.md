@@ -766,6 +766,7 @@ only the configured enabled bit, with `—` in STATE.
 | `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint | Agents / Runs panes |
 | `x` | Reject the selected run checkpoint | Runs pane |
 | `H` | Open the Hives overlay — your contributor profiles, with `enter` to switch | global |
+| `S` | List the hive's Inception sessions and attach to one | global |
 | `?` | Toggle the help overlay (lists this table; dismisses on any key) | global |
 | `q` / `ctrl+c` | Quit | global |
 
@@ -775,9 +776,9 @@ the shifted member of a pair whose lowercase twin (`k` navigate, `a` attach,
 `h` unbound) is pressed constantly during normal use — a missed shift never
 fires the bigger action by accident. Actions apply to the selection in the
 **focused** pane only; pressing `p`/`m`/`K` while a pane other than Agents
-is focused, or `a`/`x` while they do not apply to the focused pane, is a no-op, never a guess at "the current agent". `A` and `H` are
-the exceptions and are global: an ACMM level is a property of the whole hive,
-and the hives list is not a property of this hive at all.
+is focused, or `a`/`x` while they do not apply to the focused pane, is a no-op, never a guess at "the current agent". `A`, `H` and `S` are
+the exceptions and are global: an ACMM level and the Inception sessions are
+properties of the whole hive, and the hives list is not a property of this hive at all.
 
 **Every overlay below is modal**: while one is open it consumes *every* key,
 including `q`, `tab`, and the other action letters — closing or resolving the
@@ -895,6 +896,44 @@ the session (however it ends, on either path) restores the TUI and
 immediately refreshes the fleet, since the agent's state may have moved while
 attached. If the connection drops mid-session rather than closing cleanly,
 the footer says so — your last keystrokes may not have arrived.
+
+#### Inception sessions: list and attach
+
+`S` opens the **Inception sessions** overlay from anywhere. It lists the
+sessions `GET /api/sessions` returns — only the ones you may see: your own,
+shared ones, or all of them for an owner — with each row's name, **id**,
+status, vendor, creator, how many terminals are attached and who holds the
+keyboard. It discovers and attaches only; starting, renaming, closing or
+publishing a session stays in the web dashboard.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the cursor |
+| `enter` | Attach to the selected running session |
+| `r` | Re-read the list |
+| `esc` | Close the overlay |
+
+The attach is addressed by the session's **id**, never its name: names are
+free text and two sessions can share one. The cursor follows the id across
+re-reads, the handoff code the TUI mints is bound to that id, and the
+websocket opens `hive-sess-<id>` through the dashboard's `/terminal` proxy —
+the same remote-terminal path, credentials and suspend/resume as a remote `a`
+attach above, and the same one-line banner naming the session before its
+first byte. Sessions are always attached through the dashboard, never a local
+`tmux`, because they run inside the hive. Only the keyboard holder's terminal
+is writable; anyone else attaches read-only, as in the web dashboard.
+
+The overlay keeps these outcomes apart:
+
+- **Sessions off** — `Inception sessions are not enabled on this hive.`
+- **Empty** — `No Inception sessions are visible to you on this hive.`
+- **Denied** — a 401 names `HIVE_DASHBOARD_TOKEN` and `HIVE_DASHBOARD_COOKIE`;
+  a 403 reads `access denied for this credential`.
+- **Gone before attach** — a session removed (404) or stopped (409) between
+  the list and `enter` says so by name and id, and the list is re-read.
+
+Detaching (`prefix + d`) returns to the overlay, which re-reads the list; the
+fleet panes refresh as after any attach.
 
 #### Hives: switching the hive you contribute to
 

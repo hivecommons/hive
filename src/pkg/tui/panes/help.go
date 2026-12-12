@@ -59,6 +59,7 @@ func HelpBindings() []Binding {
 		// of hives this MACHINE lends a CLI to, not a property of the hive the
 		// rest of the frame describes.
 		{Keys: "H", Action: "Open the Hives overlay (switch, add, remove, rename)", Scope: "global", Available: true},
+		{Keys: "S", Action: "List Inception sessions and attach to one", Scope: "global", Available: true},
 	}
 }
 
