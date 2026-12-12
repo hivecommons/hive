@@ -33,7 +33,7 @@ func TestGitHubAPIBudgetChipWiring(t *testing.T) {
 		t.Fatalf("budget chip must show at every experience tier: %s", tag)
 	}
 	for _, want := range []string{
-		"@container oc-topbar (max-width: 1000px) {\n      #oc-gh-budget .nav-chip__label { display: none; }",
+		"@container oc-topbar (max-width: 1750px) {\n      #oc-gh-budget .nav-chip__label { display: none; }", // widened from 1000px for #23279
 		"@media (min-width: 769px) and (max-width: 900px) {\n      #oc-gh-budget .nav-chip__label { display: none; }",
 		"body.onboarding-gate-open #oc-gh-budget,",
 	} {
