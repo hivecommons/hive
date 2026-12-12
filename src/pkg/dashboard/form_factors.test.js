@@ -143,3 +143,49 @@ test('the ff change event fires only when the class changes', () => {
   assert.equal(events.length, before + 1);
   assert.equal(events[events.length - 1].detail.formFactor, 'wide');
 });
+
+test('long-press row menu: tablet opens the row actions, click proxies the original button', () => {
+  const handlers = {};
+  const body = { kids: [], appendChild(n) { n.parentNode = this; this.kids.push(n); }, removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; } };
+  const mkEl = () => ({
+    attrs: {}, kids: [], style: {}, listeners: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    appendChild(n) { n.parentNode = this; this.kids.push(n); this.firstChild = this.kids[0]; },
+    addEventListener(t, fn) { this.listeners[t] = fn; },
+    focus() {},
+  });
+  let clicked = 0;
+  const btn = { disabled: false, getAttribute: (k) => (k === 'title' ? 'Delete' : null), textContent: 'x', click() { clicked++; } };
+  const row = {
+    querySelector: () => ({ querySelectorAll: () => [btn] }),
+    querySelectorAll: () => [{ querySelectorAll: () => [btn] }],
+    closest: () => null,
+    parentElement: null,
+  };
+  const ctx = loadFormFactors({
+    document: {
+      documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } },
+      body,
+      createElement: mkEl,
+      addEventListener: (t, fn) => { handlers[t] = fn; },
+    },
+  });
+  ctx.pin('tablet');
+  const menu = ctx.window.hiveRowActionMenu(row, 40, 50);
+  assert.equal(menu.attrs.role, 'menu');
+  assert.equal(menu.kids.length, 1);
+  assert.equal(menu.kids[0].attrs.role, 'menuitem');
+  assert.equal(menu.kids[0].textContent, 'Delete');
+  menu.kids[0].listeners.click({ stopPropagation() {} });
+  assert.equal(clicked, 1);
+  assert.equal(body.kids.length, 0);
+  // Escape dismisses an open menu
+  ctx.window.hiveRowActionMenu(row, 1, 1);
+  assert.equal(body.kids.length, 1);
+  handlers.keydown({ key: 'Escape' });
+  assert.equal(body.kids.length, 0);
+  // desktop: no menu
+  ctx.pin('desktop');
+  assert.equal(ctx.window.hiveRowActionMenu(row, 1, 1), null);
+});
