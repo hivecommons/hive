@@ -1,1 +1,0 @@
-- **hivectl skins dev** ([#23057](https://github.com/hivecommons/hive/issues/23057), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): new `hivectl skins dev` subcommand serves a local live preview of a skin document on built-in fixture data with hot reload on file save. Supports `--port`, `--surface`, `--ff`, `--mode`, `--no-open`, `--file`, and `--stdin` flags.
