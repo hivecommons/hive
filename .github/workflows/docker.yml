@@ -667,7 +667,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true candidate
+            v5 true ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -720,7 +720,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "true"
           RELEASE_BRANCH: "v5"
-          CHANNELS: "candidate"
+          CHANNELS: ""
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -937,7 +937,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true candidate
+            v5 true ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -990,7 +990,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "true"
           RELEASE_BRANCH: "v5"
-          CHANNELS: "candidate"
+          CHANNELS: ""
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1223,7 +1223,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true candidate
+            v5 true ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1276,7 +1276,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "true"
           RELEASE_BRANCH: "v5"
-          CHANNELS: "candidate"
+          CHANNELS: ""
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1511,7 +1511,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true candidate
+            v5 true ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1564,7 +1564,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "true"
           RELEASE_BRANCH: "v5"
-          CHANNELS: "candidate"
+          CHANNELS: ""
         run: |
           set -euo pipefail
           shopt -s nullglob
