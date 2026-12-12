@@ -1340,3 +1340,27 @@ func TestNetworkHostAndDefaultManifests(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestMountsOnlyTheVenvCacheEntry(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{
+		WorkspaceClaim: "hive-data",
+		VenvCache:      &VolumeMount{Name: "hive-venv-cache", Claim: "hive-data", MountPath: "/data/cache/sandbox-venvs", SubPath: "cache/sandbox-venvs"},
+	})
+	spec := specFor("/data/agents/sandbox/deps-123")
+	spec.VenvEntryDir = "/data/cache/sandbox-venvs/abc123"
+	if _, err := l.Run(context.Background(), spec); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, _ := json.Marshal(api.created)
+	m := string(raw)
+	if want := `"mountPath":"/data/cache/sandbox-venvs/abc123","name":"workspace","readOnly":false,"subPath":"cache/sandbox-venvs/abc123"`; !strings.Contains(m, want) {
+		t.Errorf("manifest missing %s\n%s", want, m)
+	}
+	if strings.Contains(m, `"mountPath":"/data/cache/sandbox-venvs"`) {
+		t.Errorf("cache root mounted:\n%s", m)
+	}
+}
