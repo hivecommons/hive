@@ -968,7 +968,7 @@ test('#16222 a launch line without --model/--effort does not report them to the 
   try {
     assert.strictEqual(relay.effectiveModel(), '');
     assert.strictEqual(relay.effectiveReasoningEffort(), '');
-    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default', reasoning_effort_source: 'unknown' });
+    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default', reasoning_effort_source: 'unknown', model_source: 'unknown' });
     assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' });
     relay.__setDetectedModel('claude-sonnet-5');
     assert.strictEqual(relay.effectiveModel(), 'claude-sonnet-5',
@@ -22843,4 +22843,144 @@ test('#22725 a dialog the classifier does not know sets cli_reason naming the at
     const sent = sendsAfter(relay, 0);
     assert.ok(!sent.some(c => /^[12] Enter$/.test(c)), `an unknown menu must not be answered: ${JSON.stringify(sent)}`);
   } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// #23358 (part of #23356) - model identity provenance. model_source says
+// where the reported model came from (observed, configured, router_alias,
+// unknown); resolved_model names the upstream a router alias resolved to,
+// only when the CLI recorded response metadata naming one. Routing is decided
+// from the provider definition, never from the alias name.
+// ---------------------------------------------------------------------------
+
+function authModelFields(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return { model: auth.model, model_source: auth.model_source, resolved_model: auth.resolved_model };
+}
+
+const OMP_ROUTER_CONFIG = ['modelRoles:', '  default: 9router/hive-free', ''].join('\n');
+const OMP_ROUTER_MODELS_YML = [
+  'providers:',
+  '  9router:',
+  '    baseUrl: http://router.example.test/v1',
+  '    api: openai-completions',
+  '    models:',
+  '      - id: hive-free',
+  '',
+].join('\n');
+const ompRouterTurn = (extra = {}) => ({
+  type: 'message', timestamp: '2026-12-12T00:00:00Z',
+  message: { role: 'assistant', provider: '9router', model: 'hive-free', ...extra },
+});
+
+test('#23358 a direct provider read from the session transcript is observed, with no resolved_model', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: 'claude-opus-5-20260101', model_source: 'observed', resolved_model: undefined });
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model_source, 'observed', 'task_progress carries the same provenance');
+    assert.ok(!('resolved_model' in fields), 'resolved_model is never sent for a direct provider');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 a model from env or config only is configured, not evidence of the served model', () => {
+  const relay = loadRelay({ backend: 'copilot', model: 'gpt-6.1-terra' });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: 'gpt-6.1-terra', model_source: 'configured', resolved_model: undefined });
+  } finally { teardown(relay); }
+  const root = makeCodexHome({}, 'model = "gpt-6.1-terra"\n');
+  const codex = loadRelay({ backend: 'codex', model: '', env: { CODEX_HOME: root } });
+  try {
+    assert.deepStrictEqual(authModelFields(codex), { model: 'gpt-6.1-terra', model_source: 'configured', resolved_model: undefined },
+      'config.toml without a rollout is configured');
+  } finally {
+    teardown(codex);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an omp custom-provider alias with no upstream metadata is router_alias, without resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: '9router/hive-free', model_source: 'router_alias', resolved_model: undefined });
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model_source, 'router_alias');
+    assert.ok(!('resolved_model' in fields), 'the alias string is never turned into an upstream model');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an omp alias whose response recorded the upstream model reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'qwen3-coder-480b' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: '9router/hive-free', model_source: 'router_alias', resolved_model: undefined });
+  } finally { teardown(relay); }
+  // Without a models.yml provider definition the same name is a provider
+  // omp ships with as far as the relay can tell: observed, never routed.
+  fs.rmSync(path.join(fx.agentDir, 'models.yml'));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(direct), { model: '9router/hive-free', model_source: 'observed', resolved_model: undefined });
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(fx.file, later, later);
+  const relay = loadRelay({ backend: 'litellm', model: 'hive-free', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: 'hive-free', model_source: 'router_alias', resolved_model: 'claude-opus-5-20260101' });
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-router-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } },
+  }));
+  const relay = loadRelay({ backend: 'pi', model: '9router/hive-free', env: { PI_CODING_AGENT_DIR: agentDir } });
+  try {
+    assert.strictEqual(relay.reportedModelSource(), 'router_alias');
+    assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
 });
