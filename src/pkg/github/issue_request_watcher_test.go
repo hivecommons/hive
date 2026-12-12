@@ -1430,6 +1430,65 @@ func TestIssueRequestWatcher_CloseUnaffectedWithoutOpenSubIssues(t *testing.T) {
 	}
 }
 
+func TestIssueRequestWatcher_CloseStateReason(t *testing.T) {
+	tests := []struct {
+		name        string
+		reason      string
+		pullRequest bool
+		wantReason  string
+		wantDenied  bool
+	}{
+		{name: "not planned", reason: "not_planned", wantReason: `"not_planned"`},
+		{name: "completed", reason: "completed", wantReason: `"completed"`},
+		{name: "default"},
+		{name: "invalid", reason: "bogus", wantDenied: true},
+		{name: "pull request ignores reason", reason: "not_planned", pullRequest: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &issueCloseRequestServer{payload: issueCloseRequestPayload(nil, tt.pullRequest)}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPatch && r.URL.Path == "/repos/o/r/issues/12" {
+					var patch struct {
+						State       string          `json:"state"`
+						StateReason json.RawMessage `json:"state_reason"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+						t.Errorf("decode close PATCH: %v", err)
+					} else if patch.State != "closed" || string(patch.StateReason) != tt.wantReason {
+						t.Errorf("close PATCH state = %q, state_reason = %q; want closed, %q", patch.State, patch.StateReason, tt.wantReason)
+					}
+				}
+				stub.handler(w, r)
+			}))
+			defer srv.Close()
+			c := issueTestClient(t, srv.URL)
+			reqPath := filepath.Join(withIssueDir(t), "scanner-1.json")
+			raw := `{"kind":"close","repo":"o/r","number":12,"agent":"scanner","state_reason":` + strconv.Quote(tt.reason) + `}`
+			if err := os.WriteFile(reqPath, []byte(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			c.ProcessIssueRequestsOnce(context.Background())
+
+			res := readIssueCloseRequestResult(t, reqPath)
+			if tt.wantDenied {
+				if res.OK || !strings.Contains(res.Error, "state_reason") || !strings.Contains(res.Error, tt.reason) {
+					t.Fatalf("result = %+v, want refusal naming invalid state_reason", res)
+				}
+				if _, err := os.Stat(reqPath + ".denied"); err != nil {
+					t.Fatalf("invalid close must be parked as .denied: %v", err)
+				}
+				if got := stub.closes.Load() + stub.writes.Load(); got != 0 {
+					t.Fatalf("invalid close made %d writes, want none", got)
+				}
+			} else if got := stub.closes.Load(); !res.OK || got != 1 {
+				t.Fatalf("result = %+v, closes = %d; want success and one close", res, got)
+			}
+		})
+	}
+}
+
 // A failed read of the issue is not a verdict: nothing is closed, the
 // request stays queued with the error in its result, and the retry closes
 // the issue once the read works.

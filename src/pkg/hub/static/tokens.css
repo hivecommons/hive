@@ -49,6 +49,7 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
   --shadow-raised: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.5);
+  --shadow-bar: 0 -4px 16px rgba(0, 0, 0, 0.25);
 
   /* Surfaces, lines, and text */
   --surface-0: #080b0f;
@@ -216,6 +217,14 @@
   --ham-phone-warn-ink: var(--text);
   --ham-phone-meta-ink: var(--text-muted);
   --ham-phone-age-ink: var(--text-faint);
+  /* Form factors (RFC #22969 S-18..S-21): the neutral defaults; the phone
+     bottom bar and the tv form factor remap them under <html data-ff="…">
+     in css/form-factors.css. */
+  --bottom-bar-h: 0px;
+  --tv-safe-inset: 5%;
+  --tv-type-scale: 1.6;
+  --tv-focus-ring-w: 4px;
+  --tv-root-font-size: calc(100% * var(--tv-type-scale));
   --opacity-disabled: 0.55;
   --component-status: var(--status-neutral);
   --component-tint-soft: 8%;
@@ -274,6 +283,7 @@ body.light-mode {
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
+  --shadow-bar: 0 -4px 16px rgba(15, 23, 42, 0.18);
   --overlay-scrim: rgba(17, 24, 39, 0.36);
   --brand: #9a5f0b;
   --status-ok: #16a34a;

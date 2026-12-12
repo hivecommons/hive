@@ -1570,8 +1570,16 @@
       if (current.pathname === next.pathname && current.search === next.search) return;
       link.href = href;
     }
-    function themePreview() { const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
-    function themePreviewClear() { document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
+    // Hover previews are a pointer affordance: on the touch form factors
+    // (phone, tablet — RFC #22969 S-20 "no hover previews") a hover is a
+    // tap about to happen, and swapping the stylesheet on it would flash a
+    // look the viewer never chose. The card's own click still applies.
+    function themePreviewTouchBlocked() {
+      const ff = typeof window.hiveFormFactorCurrent === 'function' ? window.hiveFormFactorCurrent() : '';
+      return ff === 'phone' || ff === 'tablet';
+    }
+    function themePreview() { if (themePreviewTouchBlocked()) return; const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
+    function themePreviewClear() { if (themePreviewTouchBlocked()) return; document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
 
     // ---- Settings → Skins (RFC #22969 S-11, issue #23021) ----
     // One tab for the whole look layer. Gallery renders the catalogue

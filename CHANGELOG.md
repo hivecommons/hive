@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.157.0)
+
+### Added
+
+- **Skins layout wave: charts, widgets, grid and compiled layouts** ([#23022](https://github.com/hivecommons/hive/issues/23022), [#23023](https://github.com/hivecommons/hive/issues/23023), [#23024](https://github.com/hivecommons/hive/issues/23024), [#23025](https://github.com/hivecommons/hive/issues/23025), [#23026](https://github.com/hivecommons/hive/issues/23026), [#23027](https://github.com/hivecommons/hive/issues/23027), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): `js/charts.js` renders the twelve chart kinds a skin may switch a widget to (`hiveChart`: sparkline, line, area, bars, step, stacked-bar, bar, donut, treemap, arc, number, heat-strip), each with `role="img"`, an aria-label summary and a "Show data" table, styled only by the new `--chart-*` tokens, with an SVG ratchet so hand-written chart markup outside charts.js may only shrink; `js/widgets.js` registers the first sixteen dashboard widgets (mirrored in `src/pkg/dashboard/skin/widgets.go` with a drift test, so `spec.layouts.*.widgets` chart overrides validate against the same list the browser renders from); the throughput, cost and budget charts and the history, compliance, evidence and watchdog sparklines now render behind that abstraction — a skin that does not override the chart kind keeps today's output byte for byte, and `#hive-dashboard-root` is now a 12-column grid with `full`/`half`/`third` spans, an `aside` region on wide screens and per-section container queries (the default dashboard renders exactly as before); `GET /api/skin/layout` compiles a skin's layouts (base plus form-factor block) into the layout snapshot shape the dashboard applies; the skins runtime's layout apply now carries the grid spans, regions and widget chart preferences, marks the skin's arrangement as the layout menu's baseline (the "(modified)" state with a Reset to skin action), and `dashboard.skins.lock_layout: true` hides the layout grips.
+
+### Fixed
+
+- Copilot CLI agents are no longer marked as finished while still working: the 1.0.118 busy footer (a rotating spinner such as `◎ Working` and the `ctrl+c interrupt` hint) now counts as active work, so a kicked turn is not settled and its turn-end log is not archived mid-run ([#23126](https://github.com/hivecommons/hive/issues/23126)).
+- The review-stall self-report now counts the repository's `stage/050-review-pending` PRs as its review queue depth. With review dispatch disabled the report used to read `review queue depth: 0` beside the green heads the gate was holding, because it reported the dispatch plan's empty wait list instead of the reviewer backlog (#23203).
+- Fix the upstream watch choosing the wrong previous release for a release's commit list when GitHub's release list is not in publish order.
+
+## 2026-12-12 (v6.156.2)
+
+### Fixed
+
+- A restart no longer runs the GitHub App installation's core budget down to zero and leaves every repository enumeration failing until the hourly reset (#22866). Below `github.api_critical`, the shared GitHub transport now refuses every request on the hive's own core bucket except the enumeration and reconcile pass. Before, the stage-label, review-dispatch, automerge and contributor-lane loops kept spending the last calls. When the first rate-limit reading after a restart shows less headroom above `github.api_reserve` than the rest of the window's share, the first pass is paced for ten minutes, with the same spacing used after a reset. Dashboard installation-permission probes now reuse one `GET /app/installations/{id}` answer for ten minutes, the documented cadence, instead of making a JWT call each time.
+- A pull request parked at `stage/085-needs-decision` because GitHub holds its workflow runs for a maintainer's approval is now in Your turn as **Decide** with the reason `workflow_runs_held`, which names the held runs and asks for Approve and run. A PR the stage pass moves to 085 after the dashboard's last full refresh is re-decided as soon as the webhook carrying the label lands, so the Overview card no longer shows it under "No rule matched" (`unexplained:stage_085_not_your_turn`) in between (#22870).
+- Autoscaled reviewer and scanner replicas now each add their own GitHub API hourly cap to their lane's shared budget, so three reviewers at 300/h get 900/h instead of draining one 300 and stalling reviews on 429 (#23205).
+
 ## 2026-12-12 (v6.156.1)
 
 ### Fixed

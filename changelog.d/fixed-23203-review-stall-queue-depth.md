@@ -1,1 +1,0 @@
-- The review-stall self-report now counts the repository's `stage/050-review-pending` PRs as its review queue depth. With review dispatch disabled the report used to read `review queue depth: 0` beside the green heads the gate was holding, because it reported the dispatch plan's empty wait list instead of the reviewer backlog (#23203).

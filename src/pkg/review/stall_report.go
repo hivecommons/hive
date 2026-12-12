@@ -45,6 +45,9 @@ const (
 	// ReviewStallFingerprintPrefix names the self-report fingerprint family:
 	// review-stall:<cause>:<repo>. One open issue per cause and repository.
 	ReviewStallFingerprintPrefix = "review-stall"
+
+	// autoscaleEnabledKey is the real hive.yaml key for reviewer autoscaling.
+	autoscaleEnabledKey = "review.reviewers.autoscale.enabled"
 )
 
 // ReviewStallPR is one held head named in a stall report.
@@ -222,7 +225,7 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 	if resolved := strings.TrimSpace(s.ResolvedConfig); resolved != "" {
 		fmt.Fprintf(&b, "resolved config: %s\n", resolved)
 	} else {
-		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewers.autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
+		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, " + autoscaleEnabledKey + ", governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
 	}
 	b.WriteString("held heads:\n")
 	for _, p := range s.PRs {
@@ -246,7 +249,7 @@ func (s ReviewStall) ReviewStallAction() string {
 	if s.Cause == ReviewStallCauseDispatchDisabled {
 		return "set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict."
 	}
-	return "free reviewer capacity for this repository - add a reviewer replica or enable review.reviewers.autoscale.enabled - or the heads wait for a reviewer that is never idle."
+	return "free reviewer capacity for this repository: add a replica to a fixed reviewer pool or set " + autoscaleEnabledKey + ": true."
 }
 
 // ReviewStallCauseLabel is the observation kind for a stall, stable per cause

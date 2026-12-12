@@ -122,6 +122,7 @@ type IssueRequest struct {
 	// OverrideReason is required to deliberately close a human-filed bug-family
 	// issue before reporter confirmation (duplicate, not-a-bug, reporter asked).
 	OverrideReason string `json:"override_reason,omitempty"` // close only
+	StateReason    string `json:"state_reason,omitempty"`    // close only
 	// Parent is an optional issue number in the same repo. When set on an
 	// "issue" request, the watcher links the newly created issue to it as a
 	// GitHub sub-issue (POST .../issues/{parent}/sub_issues) after creating it,
@@ -1297,6 +1298,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 	case "close":
+		switch req.StateReason {
+		case "", IssueStateReasonCompleted, "not_planned":
+		default:
+			c.denyIssueRequest(path, req, fmt.Sprintf("issue close refused: invalid state_reason %q; use completed or not_planned, or omit it", req.StateReason), nowFn)
+			return
+		}
 		// An issue with an open sub-issue is not finished, so an agent may
 		// not close it, with or without an override reason
 		// (automated_close_open_subissues.go). A pull request is not
@@ -1310,7 +1317,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
-		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{OverrideReason: req.OverrideReason})
+		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
+			OverrideReason: req.OverrideReason,
+			StateReason:    req.StateReason,
+		})
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number

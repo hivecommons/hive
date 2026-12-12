@@ -46,6 +46,7 @@ func (s *Server) registerDiagRoutes() {
 	s.mux.HandleFunc("GET /api/diag/health", s.handleDiagHealth)
 	s.mux.HandleFunc("GET /api/diag/prompt-history", s.handleDiagPromptHistory)
 	s.mux.HandleFunc("GET /api/diag/config", s.handleDiagConfig)
+	s.mux.HandleFunc("GET /api/diag/kick-outcomes", s.handleDiagKickOutcomes)
 }
 
 // diagInner serves path through the dashboard mux as the caller of r. Only
