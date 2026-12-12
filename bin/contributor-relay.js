@@ -18,6 +18,14 @@
 //                           and codex (newest rollout written since the relay
 //                           started, then config.toml);
 //                           other backends report no model, as before.
+//   AGENT_MODEL_ROTATION   — comma-separated concrete models cycled per
+//                           headless dispatch (picked once at startup for
+//                           interactive launches, seeded by container/session
+//                           name). For gateway/combo selections (9Router,
+//                           OmniRouter, OpenRouter, FreeLLMAPI, …) the relay
+//                           then launches and reports the concrete model that
+//                           ran instead of a static router alias (#23356).
+//                           Ignored when AGENT_MODEL is set.
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse
@@ -88,6 +96,7 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
 // Multi-hub (hivecommons/hive#multi-hive): HIVE_HUB and HIVE_REGISTRATION_TOKEN
@@ -117,8 +126,31 @@ let commonsStrategy = normalizeCommonsStrategy(process.env.HIVE_COMMONS_STRATEGY
 // GOOSE_MODEL is a Goose-only compatibility input. Letting it fall back for Pi
 // made a restart silently select a Goose model the initial Pi launcher never
 // requested (#5039).
-const MODEL = process.env.AGENT_MODEL || (BACKEND === 'goose' ? process.env.GOOSE_MODEL : '') || '';
-const PI_SELECTION = parsePiModelSelection(MODEL);
+let MODEL = process.env.AGENT_MODEL || (BACKEND === 'goose' ? process.env.GOOSE_MODEL : '') || '';
+let PI_SELECTION = parsePiModelSelection(MODEL);
+// AGENT_MODEL_ROTATION cycled concrete models (see header). An explicit
+// AGENT_MODEL wins and disables rotation, matching the explicit-intent rule
+// that also skips transcript detection below.
+const MODEL_ROTATION_SEED = process.env.HIVE_CONTAINER_NAME || process.env.AGENT_SESSION || require('os').hostname();
+const MODEL_ROTATION = !MODEL
+  ? createModelRotation(parseModelRotation(process.env.AGENT_MODEL_ROTATION), MODEL_ROTATION_SEED)
+  : null;
+let modelRotationDispatched = false;
+if (MODEL_ROTATION && MODEL_ROTATION.size) {
+  MODEL = MODEL_ROTATION.current();
+  PI_SELECTION = parsePiModelSelection(MODEL);
+  console.log(`Model rotation: ${MODEL_ROTATION.size} models from AGENT_MODEL_ROTATION; starting with ${MODEL} (seed ${MODEL_ROTATION_SEED})`);
+}
+function advanceModelRotationForTask() {
+  if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
+  if (!modelRotationDispatched) { modelRotationDispatched = true; return; }
+  const next = MODEL_ROTATION.advance();
+  if (next !== MODEL) {
+    MODEL = next;
+    if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+    console.log(`Model rotation: next model ${MODEL}`);
+  }
+}
 // Process environment is immutable for a running container in normal use. Keep
 // the startup view so readiness/redaction stays consistent across reconnects
 // (and so a later test/process mutation cannot change the declared contract).
@@ -5156,6 +5188,7 @@ function runHeadlessTask(task) {
     return;
   }
 
+  advanceModelRotationForTask();
   let built;
   try {
     built = buildHeadlessArgv(prompt);
@@ -10689,6 +10722,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     scheduleReadyRetry,
     startProgressReporting,
     progressTick,
+    advanceModelRotationForTask,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.

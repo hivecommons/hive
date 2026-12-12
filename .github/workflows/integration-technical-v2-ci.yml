@@ -398,6 +398,7 @@ jobs:
         bash -n bin/contributor-relay.sh
         node bin/contributor-relay.test.js
         node --test bin/mlx-backend.test.js
+        node --test bin/model-rotation.test.js
     - name: vibe-kanban mirror tests
       working-directory: .
       run: |

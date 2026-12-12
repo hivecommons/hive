@@ -17099,3 +17099,27 @@ test('#19932 a windowed reading keeps its window reserve despite auth_mode', () 
     assert.strictEqual(relay.evaluateContributorQuota({ complexity: 'medium' }).admit, false);
   } finally { teardown(relay); }
 });
+test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
+  const { createModelRotation } = require('./lib/model-rotation.js');
+  const models = ['model-a', 'model-b', 'model-c'];
+  const relay = loadRelay({
+    backend: 'copilot',
+    model: '',
+    env: { AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-omp-relay-3' },
+  });
+  try {
+    const authModel = () => {
+      relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+      const auths = relay.__sent.filter(m => m.type === 'auth_response');
+      assert.ok(auths.length, 'expected auth_response');
+      return auths[auths.length - 1].model;
+    };
+    const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
+    assert.strictEqual(authModel(), expectedFirst);
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(authModel(), expectedFirst, 'first dispatch keeps the startup pick');
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(authModel(), models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+  } finally { teardown(relay); }
+});
+
