@@ -1036,7 +1036,7 @@ so the reason text can change without breaking them.
 | `adjudicator_reescalated` | `REVIEW` |
 | `adjudicator_handed_off` | `REVIEW` |
 | `person_pr_needs_human` | `REVIEW` |
-| `review_requires_human`, `review_rejected`, `review_dispatch_hold`, `review_loop_cap` | `REVIEW` |
+| `review_requires_human`, `review_rejected`, `review_dispatch_hold`, `review_loop_cap`, `review_answered_required_check_missing` | `REVIEW` |
 | `bot_pr_review_changes`, `bot_pr_review_rerun` | `REVIEW` |
 | `bot_pr_optional_red` | `DECIDE` |
 | `stale_safety_net` | `REVIEW` |

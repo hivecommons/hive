@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -29,12 +30,19 @@ const (
 	OwnershipReasonReviewDispatchHold = "review_dispatch_hold"
 	// OwnershipReasonReviewLoopCap: the review/fix loop reached its cap.
 	OwnershipReasonReviewLoopCap = "review_loop_cap"
+	// OwnershipReasonReviewAnsweredCheckMissing: a requires_human question a
+	// person already answered on this head (a trusted approval, a recorded
+	// `/hive decision approve`), but a required check has not reported, so
+	// the row names the missing check instead of the answered question
+	// (hivecommons/hive#23468).
+	OwnershipReasonReviewAnsweredCheckMissing = "review_answered_required_check_missing"
 )
 
 func init() {
 	ownershipReasonVerbs[OwnershipReasonReviewRejected] = OwnershipVerbReview
 	ownershipReasonVerbs[OwnershipReasonReviewDispatchHold] = OwnershipVerbReview
 	ownershipReasonVerbs[OwnershipReasonReviewLoopCap] = OwnershipVerbReview
+	ownershipReasonVerbs[OwnershipReasonReviewAnsweredCheckMissing] = OwnershipVerbReview
 }
 
 // reviewSwarmState is what the review pipeline reads besides the verdicts:
@@ -136,6 +144,121 @@ func answeredApprovalReason(req review.HumanChangeRequest) string {
 		who = "@" + a + "'s"
 	}
 	return "Hive's review needs a human decision: " + who + " /hive decision approve on this head is recorded; the review hold lifts on a GitHub Approve review or a /hive approve reply"
+}
+
+// reviewAnsweredMissingCheckOwnership is the decision for a requires_human
+// hold whose question a person already answered on this head while a
+// required check has not reported: your turn for the missing check, naming
+// the renamed check when the head reports one under a caller prefix
+// (hivecommons/hive#23468). An answer is a recorded `/hive decision approve`
+// (answeredApproval) or a trusted human's APPROVED review on this head
+// after the hold began (ProtectionFacts.LatestHumanReview*); the release
+// ledger the sweep writes is not read here because the sweep may never
+// reach its review gate while the classifier skips the PR at
+// required-check-missing. Display only: no gate or verdict reads it.
+func (e ownershipEnv) reviewAnsweredMissingCheckOwnership(pr github.PullRequest, holds []pipeline.ReviewHold, since time.Time) (Ownership, bool) {
+	f := pr.Protection
+	if f == nil || !f.RequiredChecksKnown || len(f.MissingRequiredChecks) == 0 {
+		return Ownership{}, false
+	}
+	who, answered := "", false
+	if req, ok := e.answeredApproval(pr, holds); ok {
+		who, answered = strings.TrimSpace(req.Actor), true
+	} else if f.LatestHumanReviewState == github.ReviewDecisionApproved {
+		commit := strings.TrimSpace(f.LatestHumanReviewCommit)
+		head := strings.TrimSpace(pr.HeadSHA)
+		if commit == "" || head == "" || strings.EqualFold(commit, head) {
+			at := f.LatestHumanReviewSubmittedAt
+			if since.IsZero() || at.IsZero() || at.After(since) {
+				who, answered = strings.TrimSpace(f.LatestHumanReviewBy), true
+			}
+		}
+	}
+	if !answered {
+		return Ownership{}, false
+	}
+	missing := append([]string(nil), f.MissingRequiredChecks...)
+	sort.Strings(missing)
+	return yourTurn(OwnershipReasonReviewAnsweredCheckMissing,
+		reviewAnsweredMissingCheckReason(who, missing, renamedRequiredChecks(pr, missing))), true
+}
+
+// renamedRequiredCheck is a missing required context the head reports under
+// a reusable-workflow caller prefix instead: required "actionlint" reported
+// as "actionlint / actionlint" (hivecommons/hive#23468).
+type renamedRequiredCheck struct {
+	required string
+	reported string
+}
+
+// renamedRequiredChecks pairs each missing required context with a check
+// name reported on the head that ends "/ <ctx>", when one is reported.
+func renamedRequiredChecks(pr github.PullRequest, missing []string) []renamedRequiredCheck {
+	names := reportedCheckNames(pr)
+	var out []renamedRequiredCheck
+	for _, ctx := range missing {
+		suffix := "/ " + ctx
+		for _, name := range names {
+			if name != ctx && len(name) > len(suffix) && strings.HasSuffix(name, suffix) {
+				out = append(out, renamedRequiredCheck{required: ctx, reported: name})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// reportedCheckNames is every check name observed on pr's head: the CI
+// activity checks plus the failing check names (a renamed required check
+// that failed reports only there). Order is observation order, for a
+// deterministic pick.
+func reportedCheckNames(pr github.PullRequest) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	if a := pr.CIActivity; a != nil {
+		if a.Head == "" || pr.HeadSHA == "" || strings.EqualFold(a.Head, pr.HeadSHA) {
+			for _, c := range a.Checks {
+				if c.Head == "" || pr.HeadSHA == "" || strings.EqualFold(c.Head, pr.HeadSHA) {
+					add(c.Name)
+				}
+			}
+		}
+	}
+	for _, name := range pr.FailingChecks {
+		add(name)
+	}
+	return out
+}
+
+// reviewAnsweredMissingCheckReason says the approval answered the review
+// and names what still blocks: the unreported required checks, and for a
+// renamed one both reporting events — caller-prefixed names on pull
+// requests, bare names in the merge queue when the called workflow keeps
+// its own merge_group trigger — so no single required-context set matches
+// both and a repo admin must reconcile protection with the caller triggers
+// (hivecommons/hive#23468).
+func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []renamedRequiredCheck) string {
+	actor := "A person"
+	if strings.TrimSpace(who) != "" {
+		actor = "@" + strings.TrimSpace(who)
+	}
+	lead := actor + "'s approval answered Hive's review on this head; it now waits on required check "
+	list := strings.Join(missing, ", ")
+	if len(renamed) == 0 {
+		return lead + list + " not reported on this head. A repo admin must find out why it has not run: branch protection may require a name this head does not report."
+	}
+	pairs := make([]string, 0, len(renamed))
+	for _, r := range renamed {
+		pairs = append(pairs, "`"+r.required+"` as `"+r.reported+"`")
+	}
+	return lead + list + " not reported: this PR renames required check " + strings.Join(pairs, ", ") +
+		". On pull requests these checks report under the caller-prefixed names, while merge-queue runs of the called workflows report the bare names when the caller does not also trigger on merge_group, so no single set of required contexts matches both events. A repo admin must reconcile branch protection and the caller workflow triggers before this can merge."
 }
 
 // answerableReviewHold reports whether a person's answer settles h: a
@@ -305,7 +428,15 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 	if _, ok := pick(pipeline.ReviewHoldReject); ok {
 		return yourTurn(OwnershipReasonReviewRejected, "Hive's review rejected this pull request"), true
 	}
-	if _, ok := pick(pipeline.ReviewHoldRequiresHuman); ok {
+	if h, ok := pick(pipeline.ReviewHoldRequiresHuman); ok {
+		// The question was already answered on this head but a required
+		// check the tracker also waits on has not reported: name the
+		// missing check, not the decision that has been made. The release
+		// the sweep records is never reached while the merge classifier
+		// skips the PR at required-check-missing first (hivecommons/hive#23468).
+		if o, ok := e.reviewAnsweredMissingCheckOwnership(pr, holds, h.Since); ok {
+			return o, true
+		}
 		if req, ok := e.answeredApproval(pr, holds); ok {
 			return yourTurn(OwnershipReasonReviewRequiresHuman, answeredApprovalReason(req)), true
 		}

@@ -83,6 +83,9 @@ var gateReasons = map[string]gateReason{
 	"hand_merge_runs_awaiting_approval": {"that only a person can merge, with workflow runs waiting for approval", "approve the waiting workflow runs, then merge the PRs by hand in %s"},
 	// The same, with a required check that never reported.
 	"hand_merge_required_check_missing": {"that only a person can merge, with a required check not reported", "find out why the required checks have not reported in %s"},
+	// A review question a person answered whose required check still has
+	// not reported (hivecommons/hive#23468).
+	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on
