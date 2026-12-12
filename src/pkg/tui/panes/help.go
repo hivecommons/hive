@@ -66,6 +66,7 @@ func HelpBindings() []Binding {
 		{Keys: "S", Action: "List Inception sessions and attach to one", Scope: "global", Available: true},
 		{Keys: "F", Action: "Open fleet controls (breaker, Drain mode, boost)", Scope: "global", Available: true},
 		{Keys: "D", Action: "Open the approvals inbox (approve or deny)", Scope: "global", Available: true},
+		{Keys: "Q", Action: "Open the read-only review queue (r refresh)", Scope: "global", Available: true},
 	}
 }
 

@@ -1,0 +1,1 @@
+- `hivectl tui` shows the operator review queue under `Q`: each item's reference, what the operator must do and why, in the order `GET /api/review/queue` returns, with `j`/`k` navigation and `r` refresh, and an empty queue reads differently from an unavailable one. (#23377)

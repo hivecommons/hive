@@ -414,6 +414,13 @@ type model struct {
 	sessionsSeq uint64
 	sessionsID  uint64
 
+	// reviewQueue is non-nil while the read-only review queue overlay is open
+	// (#23377). It owns every key while visible. reviewQueueSeq and
+	// reviewQueueID retire a read for an overlay the operator closed.
+	reviewQueue    *panes.ReviewQueueOverlay
+	reviewQueueSeq uint64
+	reviewQueueID  uint64
+
 	// hivesEnv is where the contributor's hive profiles live and how a new one
 	// is registered. It is the TUI's one non-dashboard data source; see
 	// hives.go for why it goes through pkg/hivectl rather than the API client.
@@ -870,6 +877,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case reviewQueueMsg:
+		return m.handleReviewQueue(msg)
 	case sessionsListMsg:
 		return m.handleSessionsList(msg)
 	case sessionAttachReadyMsg:
@@ -943,6 +952,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.sessions != nil {
 			return m.updateSessions(msg)
+		}
+		if m.reviewQueue != nil {
+			return m.updateReviewQueue(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -1059,6 +1071,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// its lowercase twin would be one missed shift away from a list
 			// whose keys include a removal.
 			return m.openHives()
+		case "Q":
+			// GLOBAL and shifted, like S and D: the review queue is the hive's,
+			// not a row of any pane. Read-only (#23377).
+			return m.openReviewQueue()
 		case "S":
 			// GLOBAL and shifted, like A and H: Inception sessions are the
 			// hive's, not a row of any pane, and `s` stays free.
@@ -1365,6 +1381,9 @@ func (m model) View() string {
 	}
 	if m.contributorsVisible {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
+	}
+	if m.reviewQueue != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.reviewQueue.View(m.width))
 	}
 	if m.sessions != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.sessions.View(m.width))
