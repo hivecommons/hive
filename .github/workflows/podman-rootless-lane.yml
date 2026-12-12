@@ -49,18 +49,18 @@ on:
       - 'src/deploy/**'
       - 'justfile'
     branches:
-      - v4
       - v5
       - v6
+      - v7
   pull_request:
     paths:
       - '.github/workflows/podman-rootless-lane.yml'
       - 'src/deploy/**'
       - 'justfile'
     branches:
-      - v4
       - v5
       - v6
+      - v7
   workflow_dispatch:
     inputs:
       bypass:

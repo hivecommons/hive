@@ -248,6 +248,10 @@ func TestSelfReportUpstreamWriteFailureFeedClass(t *testing.T) {
 		{"deadline", `Post "http://hub/api/selfreport/ingest": context deadline exceeded`, ""},
 		{"dns", `Post "http://hub/api/selfreport/ingest": dial tcp: lookup hub.example: no such host`, ""},
 		{"unexpected eof", `Post "http://hub/api/selfreport/ingest": unexpected EOF`, ""},
+		{"hub restarting 502", `hub answered 502: {"ok":false,"error":"hive unavailable","detail":"This hive is restarting or its API is temporarily unreachable. The request was NOT applied - retry shortly."}`, ""},
+		{"hub 503", "hub answered 503: service unavailable", ""},
+		{"hub 504", "hub answered 504: gateway timeout", ""},
+		{"hub internal error", "hub answered 500: internal error", fleetreport.ClassSelfReportWriteFailed},
 		{"hub rejected credential", "hub answered 401: invalid bearer", fleetreport.ClassSelfReportWriteFailed},
 		{"hub forbidden", "hub answered 403: forbidden", fleetreport.ClassSelfReportWriteFailed},
 		{"undecodable body", "invalid character '<' looking for beginning of value", fleetreport.ClassSelfReportWriteFailed},
@@ -483,7 +487,7 @@ func TestHandlerWithAttrsCarriesBoundAttrsIntoDiagnostics(t *testing.T) {
 
 // TestDiagnosticsKeepsBothPaneTimeoutExcerpts regression-tests
 // hivecommons/hive#14586 and #15311: the "pane content at timeout" WARN
-// (crux agent/manager.go) logs head_500 before tail_500, each up to 500
+// (src/crux/agent/manager.go) logs head_500 before tail_500, each up to 500
 // runes. At the old 512-byte cap, head_500 alone (worse with multi-byte
 // box-drawing characters) filled the budget and diagnostics() dropped
 // tail_500 — the pane's current state and the only field useful for

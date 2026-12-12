@@ -2,7 +2,7 @@ name: Dupl report
 
 on:
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
 
 permissions:
   contents: read
@@ -45,5 +45,6 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
-          args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./...
+          # The workspace's ./... excludes the nested Crux module.
+          args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./... ./crux/...
           skip-cache: true

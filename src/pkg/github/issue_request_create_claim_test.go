@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // createClaimFake mocks the create, claim-gate read, ownership label add and
@@ -20,10 +21,13 @@ type createClaimFake struct {
 	mu            sync.Mutex
 	created       int
 	createdBody   string
-	issueBody     string // body GET /issues/99 returns
+	issueBody     string    // body GET /issues/99 returns
+	issueCreated  time.Time // created_at GET /issues/99 returns; zero omits it
 	labelAdds     []string
 	helpRemoved   int
 	failLabelAdds bool
+	bodyEdits     []string // bodies PATCH /issues/99 received
+	comments      []string // comment bodies POSTed to /issues/99/comments
 }
 
 func (f *createClaimFake) server(t *testing.T) *httptest.Server {
@@ -44,10 +48,14 @@ func (f *createClaimFake) server(t *testing.T) *httptest.Server {
 			f.createdBody = in.Body
 			_, _ = io.WriteString(w, `{"id":990099,"number":99,"html_url":"https://github.example/o/r/issues/99"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/99":
-			b, _ := json.Marshal(map[string]any{
+			issue := map[string]any{
 				"number": 99, "state": "open", "body": f.issueBody,
 				"labels": []map[string]string{{"name": "help wanted"}},
-			})
+			}
+			if !f.issueCreated.IsZero() {
+				issue["created_at"] = f.issueCreated.UTC().Format(time.RFC3339)
+			}
+			b, _ := json.Marshal(issue)
 			_, _ = w.Write(b)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues/99/labels":
 			if f.failLabelAdds {
@@ -64,7 +72,19 @@ func (f *createClaimFake) server(t *testing.T) *httptest.Server {
 			_, _ = io.WriteString(w, `[]`)
 		case strings.Contains(r.URL.Path, "/labels"):
 			_, _ = io.WriteString(w, `{"name":"x"}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/o/r/issues/99":
+			var in struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.bodyEdits = append(f.bodyEdits, in.Body)
+			_, _ = io.WriteString(w, `{"number":99}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+			var in struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.comments = append(f.comments, in.Body)
 			_, _ = io.WriteString(w, `{"id":1}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)

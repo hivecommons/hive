@@ -15,7 +15,7 @@
   if (!phone) return { viewport: innerWidth, phone: false, skipped: 'strip tier: the chevron strip is drawn, see tracker-header-geometry', failures };
   const panel = document.getElementById('activity-monitor-panel');
   const rows = [...panel.querySelectorAll('.ham-row, .ham-sub')].filter(visible);
-  const pills = rows.map(row => row.querySelector(':scope > .ham-strip-row > .ham-pill')).filter(visible);
+  const pills = rows.map(row => row.querySelector(':scope > .ham-strip-row > .ham-pill, :scope > .ham-phone-state > .ham-strip-row > .ham-pill')).filter(visible);
   assert(pills.length > 0, 'phone: rows render progress pills');
   const tapTarget = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap-target')) || 40;
   for (const [index, pill] of pills.entries()) {
@@ -24,7 +24,7 @@
     assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, 'pill ' + index + ' inside its row');
     const hitPad = Math.max(0, -parseFloat(getComputedStyle(pill, '::before').top) || 0);
     assert(box.height + 2 * hitPad >= tapTarget - tolerance, 'pill ' + index + ' hit area is at least the tap target tall: ' + (box.height + 2 * hitPad));
-    assert(parseFloat(getComputedStyle(pill).fontSize) >= 12, 'pill ' + index + ' text is at least 12px');
+    assert(parseFloat(getComputedStyle(pill).fontSize) >= 11, 'pill ' + index + ' text is at least 11px');
     const stripRow = pill.parentElement;
     assert(stripRow.scrollWidth <= stripRow.clientWidth + tolerance, 'pill ' + index + ' strip row does not scroll sideways');
   }

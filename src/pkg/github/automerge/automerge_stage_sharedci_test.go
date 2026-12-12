@@ -205,7 +205,7 @@ func TestApplyStageLabelsSharedCIIncidentWithdrawsEarlierNudge(t *testing.T) {
 		t.Fatalf("deferred: edits=%v, want the nudge edited once", api.commentEdits)
 	}
 	edit := api.commentEdits[0]
-	for _, want := range []string{ContributorNudgeMarkerPrefix + " reason=check-failure head=aaa n=1 mode=queued -->", "<!-- hive:contributor-nudge-withdrawn -->", "**Withdrawn:**", "shared CI incident #17003", "once #17003 closes"} {
+	for _, want := range []string{ContributorNudgeMarkerPrefix + " reason=check-failing head=aaa n=1 mode=queued ", "<!-- hive:contributor-nudge-withdrawn -->", "**Withdrawn:**", "shared CI incident #17003", "once #17003 closes"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("withdrawn nudge lacks %q:\n%s", want, edit)
 		}

@@ -2,9 +2,30 @@
 // Install: copy hive-status.widget/ to ~/Library/Application Support/Übersicht/widgets/
 // Requires: hive dashboard running at HIVE_URL below
 // Drag the ⋮⋮ handle to reposition. Drag edges/corner to resize. Both persist automatically.
+//
+// Skin-aware (RFC #22969 S-51): the palette, fonts and radius come from the
+// dashboard's GET /api/widget/skin, which resolves the hive's current skin
+// (or the one pinned in SKIN_MODE). The palette is re-read at most every
+// 10 minutes and only re-rendered when the skin digest changes; offline or
+// unauthenticated, the widget keeps the plain palette below. macOS light
+// appearance picks the skin's light palette, dark the dark one.
 
-const HIVE_URL = "http://192.168.4.56:3001";
+// ── Configuration — the dashboard's Export → ⬇ Widget fills these in ──
+// HIVE_URL: the hive origin the widget polls.
+const HIVE_URL = "";
+// WIDGET_TOKEN: the hive's read-only widget token (Settings → iPhone widget
+// mints one); it authenticates exactly the widget's read-only endpoints.
+const WIDGET_TOKEN = "";
+// SKIN_MODE: "follow" tracks the hive's current look; a pinned
+// "<owner>/<slug>[@version]" freezes one skin.
+const SKIN_MODE = "follow";
+// PANELS: which panels to render, in order — "governor", "agents", "repos".
+// A per-panel export sets a single entry so each panel is its own widget.
+const PANELS = ["governor", "agents", "repos"];
+
 const REFRESH_MS = 5000;
+const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
+const SKIN_CACHE = "/tmp/hive-widget-skin.json";
 const RESTART_WARN_THRESHOLD = 5;
 const RESTART_HIGH_THRESHOLD = 20;
 const COVERAGE_TARGET = 91;
@@ -24,7 +45,73 @@ const SIZE_STORAGE_KEY = "hive-widget-size";
 
 export const refreshFrequency = REFRESH_MS;
 
-export const command = `curl -sf ${HIVE_URL}/api/status 2>/dev/null || echo '{"error":true}'`;
+// The status poll plus the cached skin palette. The skin fetch writes a
+// /tmp cache at most every SKIN_REFRESH_S seconds (stat -f %m is macOS,
+// which is everywhere Übersicht runs), so the 5-second refresh does not
+// hammer the palette endpoint; a failed or unauthenticated fetch leaves the
+// last good cache in place for the render's offline fallback.
+const skinFetch = WIDGET_TOKEN
+  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  : "";
+
+export const command = `${skinFetch}echo '{"status":'$(curl -sf ${HIVE_URL}/api/status 2>/dev/null || echo 'null')',"skin":'$(cat "${SKIN_CACHE}" 2>/dev/null || echo '{}')'}'`;
+
+// hive-widget-palette:start
+// Pure palette resolution, kept free of JSX so the node test
+// (ubersicht_widget.test.js) can lift it out of this file and run it against
+// every built-in skin. `spec` is one /api/widget/skin response (or null when
+// offline); `fallback` is the plain palette the widget shipped with.
+function hiveWidgetPalette(spec, fallback) {
+  const base = fallback || {
+    background: "rgba(15, 15, 25, 0.88)",
+    surface: "rgba(255,255,255,0.04)",
+    text: "#e2e8f0",
+    muted: "#8b949e",
+    dimmed: "#64748b",
+    border: "rgba(255,255,255,0.08)",
+    ok: "#3fb950",
+    warn: "#d29922",
+    error: "#f85149",
+    info: "#58a6ff",
+    cyan: "#39d2c0",
+    purple: "#bc8cff",
+    radius: 14,
+    font: "'SF Mono', 'JetBrains Mono', 'Fira Code', monospace",
+    fontSize: 11,
+  };
+  if (!spec) return base;
+  const pick = (mode, slot, baseSlot) => {
+    const block = (mode && typeof mode === "object") ? mode : {};
+    const v = block[slot];
+    // A var() reference cannot resolve outside the dashboard document, so
+    // an unusable value falls back to the plain palette slot.
+    if (typeof v === "string" && v && v.indexOf("var(") === -1) return v;
+    return base[baseSlot || slot];
+  };
+  // The widget renders on the macOS desktop; follow the system appearance
+  // the same way the dashboard follows its light/dark mode.
+  let dark = true;
+  try { dark = !window.matchMedia || !window.matchMedia("(prefers-color-scheme: light)").matches; } catch (e) { dark = true; }
+  const mode = dark ? spec.dark : spec.light;
+  return {
+    background: pick(mode, "background"),
+    surface: pick(mode, "surface"),
+    text: pick(mode, "text"),
+    muted: pick(mode, "muted"),
+    dimmed: pick(mode, "muted"),
+    border: pick(mode, "border"),
+    ok: pick(mode, "ok"),
+    warn: pick(mode, "warn"),
+    error: pick(mode, "error"),
+    info: pick(mode, "info"),
+    cyan: pick(mode, "info"),
+    purple: pick(mode, "accent", "purple"),
+    radius: (typeof spec.radius === "number" && spec.radius > 0) ? spec.radius : base.radius,
+    font: (spec.fonts && spec.fonts.mono) ? spec.fonts.mono : base.font,
+    fontSize: base.fontSize,
+  };
+}
+// hive-widget-palette:end
 
 // --- Draggable position persistence ---
 let isDragging = false;
@@ -40,7 +127,7 @@ const getStoredPosition = () => {
   return { top: 600, left: 20 };
 };
 const savePosition = (pos) => {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(pos)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(pos)); } catch (e) { }
 };
 let widgetPosition = getStoredPosition();
 
@@ -85,7 +172,7 @@ const getStoredSize = () => {
   return { w: DEFAULT_WIDTH, h: DEFAULT_HEIGHT };
 };
 const saveSize = (size) => {
-  try { localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size)); } catch (e) { }
 };
 let widgetSize = getStoredSize();
 
@@ -133,27 +220,19 @@ const handleResizeEnd = () => {
   document.removeEventListener("mouseup", handleResizeEnd);
 };
 
-const C = {
-  green: "#3fb950", red: "#f85149", yellow: "#d29922",
-  blue: "#58a6ff", cyan: "#39d2c0", purple: "#bc8cff",
-  muted: "#8b949e", dimmed: "#64748b", text: "#e2e8f0",
-  bg: "rgba(15, 15, 25, 0.88)", surface: "rgba(255,255,255,0.04)",
-  border: "rgba(255,255,255,0.08)",
-};
-
-const stateColor = (s) => s === "running" ? C.green : s === "idle" || s === "stopped" ? C.dimmed : C.yellow;
+const stateColor = (C, s) => s === "running" ? C.ok : s === "idle" || s === "stopped" ? C.dimmed : C.warn;
 const busyIcon = (b) => b === "working" ? "🔄" : b === "idle" ? "💤" : "⏸";
-const modeColor = (m) => ({ idle: C.green, quiet: C.blue, busy: C.yellow, surge: C.red }[m] || C.muted);
+const modeColor = (C, m) => ({ idle: C.ok, quiet: C.info, busy: C.warn, surge: C.error }[m] || C.muted);
 
-const cliColor = (cli) => ({ copilot: C.cyan, claude: C.purple, gemini: C.yellow, goose: C.green }[cli] || C.muted);
+const cliColor = (C, cli) => ({ copilot: C.cyan, claude: C.purple, gemini: C.warn, goose: C.ok }[cli] || C.muted);
 
-const modelTier = (model) => {
+const modelTier = (C, model) => {
   if (!model || model === "?") return { color: C.muted, short: "?" };
   const n = model.toLowerCase();
   const short = n.replace(/^claude-/, "").replace(/-(\d[\d-]*\d)$/, (_, v) => "-" + v.replace(/-/g, "."));
-  if (n.includes("haiku")) return { color: C.blue, short };
-  if (n.includes("opus")) return { color: C.red, short };
-  return { color: C.yellow, short };
+  if (n.includes("haiku")) return { color: C.info, short };
+  if (n.includes("opus")) return { color: C.error, short };
+  return { color: C.warn, short };
 };
 
 const fmtTime = (min) => {
@@ -163,11 +242,11 @@ const fmtTime = (min) => {
   return `${(min / 1440).toFixed(1)}d`;
 };
 
-const mttrColor = (min) => {
+const mttrColor = (C, min) => {
   if (!min || min <= 0) return C.muted;
-  if (min <= MTTR_GOOD_MIN) return C.green;
-  if (min <= MTTR_WARN_MIN) return C.yellow;
-  return C.red;
+  if (min <= MTTR_GOOD_MIN) return C.ok;
+  if (min <= MTTR_WARN_MIN) return C.warn;
+  return C.error;
 };
 
 const fmtTokens = (n) => {
@@ -177,13 +256,171 @@ const fmtTokens = (n) => {
   return String(n);
 };
 
+const showPanel = (name) => PANELS.length === 0 || PANELS.includes(name);
+
+// The last skin digest the styles were built for: a digest change (the
+// owner swapped skins) rebuilds S; an unchanged digest reuses it.
+let _lastSkinDigest = null;
+let _styles = null;
+
 export const render = ({ output }) => {
   let data;
   try { data = JSON.parse(output); } catch {
-    return <div style={S.container}><span style={S.err}>⚠ parse error</span></div>;
+    data = null;
   }
 
-  if (data.error) {
+  const C = hiveWidgetPalette(data && data.skin, null);
+  if (!_styles || _lastSkinDigest !== ((data && data.skin && data.skin.digest) || null)) {
+    _lastSkinDigest = (data && data.skin && data.skin.digest) || null;
+    _styles = {
+      container: {
+        position: "fixed", top: widgetPosition.top, left: widgetPosition.left,
+        width: DEFAULT_WIDTH,
+        boxSizing: "border-box", overflowY: "auto", overflowX: "hidden",
+        background: C.background, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
+        borderRadius: C.radius, border: `1px solid ${C.border}`,
+        padding: 14, fontFamily: C.font,
+        fontSize: C.fontSize, color: C.text, lineHeight: 1.4, zIndex: 9999,
+        pointerEvents: "auto",
+      },
+      header: {
+        display: "flex", alignItems: "center", gap: 6,
+        fontSize: 13, fontWeight: 700, marginBottom: 8, letterSpacing: 1,
+      },
+      dragHandle: {
+        cursor: "grab", fontSize: 12, color: C.muted,
+        padding: "0 2px", userSelect: "none", lineHeight: 1,
+      },
+      badge: {
+        fontSize: 8, padding: "1px 5px", borderRadius: 3,
+        color: "#fff", fontWeight: 600, textTransform: "uppercase",
+      },
+      ts: { fontSize: 9, color: C.muted, marginLeft: "auto" },
+
+      gaugeWrap: { marginBottom: 6 },
+      gaugeTrack: {
+        height: 4, borderRadius: 2, background: "rgba(255,255,255,0.06)", overflow: "hidden",
+      },
+      gaugeFill: { height: "100%", borderRadius: 2, transition: "width 0.4s ease" },
+      gaugeLabels: {
+        display: "flex", justifyContent: "space-between",
+        fontSize: 8, color: C.muted, marginTop: 2,
+      },
+
+      mttrRow: {
+        display: "flex", alignItems: "center", gap: 4,
+        fontSize: 9, marginBottom: 6,
+      },
+
+      budgetWrap: { marginBottom: 8 },
+      budgetTrack: {
+        height: 3, borderRadius: 2, background: "rgba(255,255,255,0.06)", overflow: "hidden",
+      },
+      budgetFill: { height: "100%", borderRadius: 2, transition: "width 0.4s ease" },
+      budgetLabels: {
+        display: "flex", justifyContent: "space-between",
+        fontSize: 8, color: C.muted, marginTop: 1,
+      },
+
+      grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 5 },
+      card: {
+        background: C.surface, borderRadius: Math.max(3, Math.round(C.radius / 2)),
+        padding: "6px 7px", border: "1px solid", borderColor: C.border,
+        transition: "border-color 0.3s", overflow: "hidden", minWidth: 0,
+      },
+      cardHeader: { display: "flex", alignItems: "center", gap: 3 },
+      dot: {
+        width: 6, height: 6, borderRadius: "50%",
+        display: "inline-block", flexShrink: 0,
+      },
+      agentName: { fontWeight: 700, fontSize: 10, textTransform: "capitalize" },
+      busyIcon: { marginLeft: "auto", fontSize: 10 },
+
+      row: { display: "flex", gap: 3, marginTop: 3, flexWrap: "wrap" },
+      chip: {
+        fontSize: 8, padding: "1px 4px", borderRadius: 3,
+        border: "1px solid", fontWeight: 600,
+      },
+
+      meta: {
+        fontSize: 8, color: C.dimmed, marginTop: 2,
+        overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+      },
+
+      doing: {
+        fontSize: 8, color: C.cyan, marginTop: 3,
+        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+      },
+
+      indicators: {
+        marginTop: 4, paddingTop: 3,
+        borderTop: `1px solid ${C.border}`, fontSize: 9,
+      },
+      pairRow: { display: "flex", alignItems: "center", gap: 3, marginTop: 1 },
+
+      coverageRow: { display: "flex", alignItems: "center", gap: 4 },
+      coverageTrack: {
+        flex: 1, height: 4, borderRadius: 2,
+        background: "rgba(255,255,255,0.08)", overflow: "hidden",
+      },
+      coverageFill: { height: "100%", borderRadius: 2 },
+
+      repoRow: {
+        display: "flex", gap: 4, flexWrap: "wrap", marginTop: 8,
+        fontSize: 8, color: C.muted,
+      },
+      repoChip: {
+        background: "rgba(88,166,255,0.08)", padding: "1px 5px",
+        borderRadius: 3, border: "1px solid rgba(88,166,255,0.15)",
+      },
+
+      err: { color: C.error, fontSize: 11 },
+
+      resizeE: {
+        position: "absolute", top: RESIZE_HANDLE_SIZE, right: 0,
+        width: RESIZE_HANDLE_SIZE, bottom: RESIZE_HANDLE_SIZE,
+        cursor: "ew-resize",
+      },
+      resizeW: {
+        position: "absolute", top: RESIZE_HANDLE_SIZE, left: 0,
+        width: RESIZE_HANDLE_SIZE, bottom: RESIZE_HANDLE_SIZE,
+        cursor: "ew-resize",
+      },
+      resizeS: {
+        position: "absolute", left: RESIZE_HANDLE_SIZE, right: RESIZE_HANDLE_SIZE,
+        bottom: 0, height: RESIZE_HANDLE_SIZE,
+        cursor: "ns-resize",
+      },
+      resizeN: {
+        position: "absolute", left: RESIZE_HANDLE_SIZE, right: RESIZE_HANDLE_SIZE,
+        top: 0, height: RESIZE_HANDLE_SIZE,
+        cursor: "ns-resize",
+      },
+      resizeSE: {
+        position: "absolute", right: 0, bottom: 0,
+        width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
+        cursor: "nwse-resize",
+      },
+      resizeSW: {
+        position: "absolute", left: 0, bottom: 0,
+        width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
+        cursor: "nesw-resize",
+      },
+      resizeNE: {
+        position: "absolute", right: 0, top: 0,
+        width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
+        cursor: "nesw-resize",
+      },
+      resizeNW: {
+        position: "absolute", left: 0, top: 0,
+        width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
+        cursor: "nwse-resize",
+      },
+    };
+  }
+  const S = _styles;
+
+  if (!data || data.status === null || data.status === undefined || (data.status && data.status.error)) {
     return (
       <div style={S.container} data-hive-container>
         <div style={S.header}>
@@ -194,14 +431,15 @@ export const render = ({ output }) => {
       </div>
     );
   }
+  const d = data.status;
 
-  const agents = data.agents || [];
-  const gov = data.governor || {};
-  const repos = data.repos || [];
-  const budget = data.budget || {};
-  const metrics = data.agentMetrics || {};
-  const health = data.health || {};
-  const itm = data.issueToMerge || {};
+  const agents = d.agents || [];
+  const gov = d.governor || {};
+  const repos = d.repos || [];
+  const budget = d.budget || {};
+  const metrics = d.agentMetrics || {};
+  const health = d.health || {};
+  const itm = d.issueToMerge || {};
   const total = (gov.issues || 0) + (gov.prs || 0);
   const gaugePct = Math.min((total / GAUGE_MAX_QUEUE) * 100, 100);
 
@@ -219,33 +457,35 @@ export const render = ({ output }) => {
       <div style={S.header}>
         <span onMouseDown={handleDragStart} style={S.dragHandle}>⋮⋮</span>
         🐝 HIVE
-        <span style={{ ...S.badge, background: gov.active ? C.green : C.red }}>
+        <span style={{ ...S.badge, background: gov.active ? C.ok : C.error }}>
           GOV {gov.active ? "●" : "⚠"}
         </span>
-        <span style={{ ...S.badge, background: modeColor(gov.mode), marginLeft: 4 }}>
+        <span style={{ ...S.badge, background: modeColor(C, gov.mode), marginLeft: 4 }}>
           {gov.mode || "?"}
         </span>
         <span style={S.ts}>
-          {data.timestamp ? new Date(data.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }) : ""}
+          {d.timestamp ? new Date(d.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }) : ""}
         </span>
       </div>
 
       {/* Governor gauge */}
-      <div style={S.gaugeWrap}>
-        <div style={S.gaugeTrack}>
-          <div style={{ ...S.gaugeFill, width: `${gaugePct}%`, background: modeColor(gov.mode) }} />
+      {showPanel("governor") && (
+        <div style={S.gaugeWrap}>
+          <div style={S.gaugeTrack}>
+            <div style={{ ...S.gaugeFill, width: `${gaugePct}%`, background: modeColor(C, gov.mode) }} />
+          </div>
+          <div style={S.gaugeLabels}>
+            <span>📋 {gov.issues} issues · 🔀 {gov.prs} PRs</span>
+            <span>next: {gov.nextKick || "—"}</span>
+          </div>
         </div>
-        <div style={S.gaugeLabels}>
-          <span>📋 {gov.issues} issues · 🔀 {gov.prs} PRs</span>
-          <span>next: {gov.nextKick || "—"}</span>
-        </div>
-      </div>
+      )}
 
       {/* MTTR */}
-      {itm.median_minutes > 0 && (
+      {showPanel("governor") && itm.median_minutes > 0 && (
         <div style={S.mttrRow}>
           <span style={{ color: C.muted }}>⏱ MTTR</span>
-          <span style={{ color: mttrColor(itm.median_minutes), fontWeight: 700 }}>
+          <span style={{ color: mttrColor(C, itm.median_minutes), fontWeight: 700 }}>
             {fmtTime(itm.median_minutes)}
           </span>
           <span style={{ color: C.dimmed }}>·</span>
@@ -254,13 +494,13 @@ export const render = ({ output }) => {
       )}
 
       {/* Budget bar */}
-      {budget.BUDGET_WEEKLY > 0 && (
+      {showPanel("governor") && budget.BUDGET_WEEKLY > 0 && (
         <div style={S.budgetWrap}>
           <div style={S.budgetTrack}>
             <div style={{
               ...S.budgetFill,
               width: `${Math.min(budget.BUDGET_PCT_USED || 0, 100)}%`,
-              background: (budget.BUDGET_PCT_USED || 0) < BUDGET_SAFE_PCT ? C.green : (budget.BUDGET_PCT_USED || 0) < BUDGET_WARN_PCT ? C.yellow : C.red,
+              background: (budget.BUDGET_PCT_USED || 0) < BUDGET_SAFE_PCT ? C.ok : (budget.BUDGET_PCT_USED || 0) < BUDGET_WARN_PCT ? C.warn : C.error,
             }} />
           </div>
           <div style={S.budgetLabels}>
@@ -272,139 +512,143 @@ export const render = ({ output }) => {
       )}
 
       {/* Agent cards */}
-      <div style={S.grid}>
-        {agents.map((a) => {
-          const isPaused = a.paused === true;
-          const mt = modelTier(a.model);
-          const restarts = a.restarts || 0;
-          const restartColor = restarts >= RESTART_HIGH_THRESHOLD ? C.red : restarts > RESTART_WARN_THRESHOLD ? C.yellow : C.muted;
-          const am = metrics[a.name] || {};
+      {showPanel("agents") && (
+        <div style={S.grid}>
+          {agents.map((a) => {
+            const isPaused = a.paused === true;
+            const mt = modelTier(C, a.model);
+            const restarts = a.restarts || 0;
+            const restartColor = restarts >= RESTART_HIGH_THRESHOLD ? C.error : restarts > RESTART_WARN_THRESHOLD ? C.warn : C.muted;
+            const am = metrics[a.name] || {};
 
-          return (
-            <div key={a.name} style={{
-              ...S.card,
-              borderColor: isPaused ? C.red : a.state === "running" ? C.green : C.border,
-              opacity: isPaused ? 0.6 : 1,
-            }}>
-              {/* Agent name + state */}
-              <div style={S.cardHeader}>
-                <span style={{ ...S.dot, background: stateColor(a.state) }} />
-                <span style={S.agentName}>{a.name}</span>
-                <span style={S.busyIcon}>{busyIcon(a.busy)}</span>
-              </div>
-
-              {/* CLI + pin + model */}
-              <div style={S.row}>
-                <span style={{ ...S.chip, color: cliColor(a.cli), borderColor: cliColor(a.cli) }}>
-                  {a.cli || "?"}{a.pinned ? " 📌" : ""}
-                </span>
-                <span style={{ ...S.chip, color: mt.color, borderColor: mt.color }}>
-                  {mt.short}
-                </span>
-              </div>
-
-              {/* Cadence + timing */}
-              <div style={S.meta}>
-                {isPaused ? "paused" : a.cadence} · last {a.lastKick || "—"} · next {isPaused ? "paused" : (a.nextKick || "—")}
-              </div>
-
-              {/* Restarts */}
-              {restarts > 0 && (
-                <div style={{ ...S.meta, color: restartColor }}>
-                  ↻ {restarts} restarts
+            return (
+              <div key={a.name} style={{
+                ...S.card,
+                borderColor: isPaused ? C.error : a.state === "running" ? C.ok : C.border,
+                opacity: isPaused ? 0.6 : 1,
+              }}>
+                {/* Agent name + state */}
+                <div style={S.cardHeader}>
+                  <span style={{ ...S.dot, background: stateColor(C, a.state) }} />
+                  <span style={S.agentName}>{a.name}</span>
+                  <span style={S.busyIcon}>{busyIcon(a.busy)}</span>
                 </div>
-              )}
 
-              {/* Doing text */}
-              {a.doing && <div style={S.doing}>{a.doing}</div>}
-              {!a.doing && a.liveSummary && <div style={S.doing}>{a.liveSummary}</div>}
-
-              {/* Agent-specific metrics */}
-              {a.name === "scanner" && am.pairs && am.pairs.length > 0 && (
-                <div style={S.indicators}>
-                  {am.pairs.slice(0, 4).map((p, i) => (
-                    <div key={i} style={S.pairRow}>
-                      <span style={{ color: C.green, fontSize: 9 }}>⊙#{p.issue}</span>
-                      <span style={{ color: C.muted, fontSize: 8 }}>→</span>
-                      <span style={{ color: p.state === "merged" ? C.green : C.purple, fontSize: 9 }}>
-                        {p.state === "merged" ? "✓" : "⎇"}#{p.pr}
-                      </span>
-                    </div>
-                  ))}
-                  {am.pairs.length > 4 && <div style={{ fontSize: 8, color: C.muted }}>+{am.pairs.length - 4} more</div>}
+                {/* CLI + pin + model */}
+                <div style={S.row}>
+                  <span style={{ ...S.chip, color: cliColor(C, a.cli), borderColor: cliColor(C, a.cli) }}>
+                    {a.cli || "?"}{a.pinned ? " 📌" : ""}
+                  </span>
+                  <span style={{ ...S.chip, color: mt.color, borderColor: mt.color }}>
+                    {mt.short}
+                  </span>
                 </div>
-              )}
 
-              {a.name === "reviewer" && (
-                <div style={S.indicators}>
-                  <div style={S.coverageRow}>
-                    <span style={{ fontSize: 9, color: C.muted }}>coverage</span>
-                    <div style={S.coverageTrack}>
-                      <div style={{
-                        ...S.coverageFill,
-                        width: `${Math.min(((am.coverage || 0) / COVERAGE_TARGET) * 100, 100)}%`,
-                        background: (am.coverage || 0) >= COVERAGE_TARGET ? C.green : (am.coverage || 0) >= COVERAGE_TARGET - COVERAGE_WARN_OFFSET ? C.yellow : C.red,
-                      }} />
-                    </div>
-                    <span style={{
-                      fontSize: 10, fontWeight: 700,
-                      color: (am.coverage || 0) >= COVERAGE_TARGET ? C.green : (am.coverage || 0) >= COVERAGE_TARGET - COVERAGE_WARN_OFFSET ? C.yellow : C.red,
-                    }}>{am.coverage || 0}%</span>
+                {/* Cadence + timing */}
+                <div style={S.meta}>
+                  {isPaused ? "paused" : a.cadence} · last {a.lastKick || "—"} · next {isPaused ? "paused" : (a.nextKick || "—")}
+                </div>
+
+                {/* Restarts */}
+                {restarts > 0 && (
+                  <div style={{ ...S.meta, color: restartColor }}>
+                    ↻ {restarts} restarts
                   </div>
-                  {/* Health dots */}
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 2 }}>
-                    {[
-                      { k: "ci", l: "CI", pct: true },
-                      { k: "nightly", l: "Night" },
-                      { k: "brew", l: "Brew" },
-                      { k: "helm", l: "Helm" },
-                    ].map((h) => (
-                      <span key={h.k} style={{ fontSize: 8, color: C.muted }}>
-                        <span style={{
-                          display: "inline-block", width: 5, height: 5, borderRadius: "50%",
-                          background: h.pct ? ((health[h.k] || 0) >= 90 ? C.green : C.yellow) : (health[h.k] === 1 ? C.green : health[h.k] === 0 ? C.red : C.muted),
-                          marginRight: 2, verticalAlign: "middle",
-                        }} />
-                        {h.l}
-                      </span>
+                )}
+
+                {/* Doing text */}
+                {a.doing && <div style={S.doing}>{a.doing}</div>}
+                {!a.doing && a.liveSummary && <div style={S.doing}>{a.liveSummary}</div>}
+
+                {/* Agent-specific metrics */}
+                {a.name === "scanner" && am.pairs && am.pairs.length > 0 && (
+                  <div style={S.indicators}>
+                    {am.pairs.slice(0, 4).map((p, i) => (
+                      <div key={i} style={S.pairRow}>
+                        <span style={{ color: C.ok, fontSize: 9 }}>⊙#{p.issue}</span>
+                        <span style={{ color: C.muted, fontSize: 8 }}>→</span>
+                        <span style={{ color: p.state === "merged" ? C.ok : C.purple, fontSize: 9 }}>
+                          {p.state === "merged" ? "✓" : "⎇"}#{p.pr}
+                        </span>
+                      </div>
                     ))}
+                    {am.pairs.length > 4 && <div style={{ fontSize: 8, color: C.muted }}>+{am.pairs.length - 4} more</div>}
                   </div>
-                </div>
-              )}
+                )}
 
-              {a.name === "outreach" && (
-                <div style={S.indicators}>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 9 }}>⭐{am.stars || 0}</span>
-                    <span style={{ fontSize: 9 }}>🍴{am.forks || 0}</span>
-                    <span style={{ fontSize: 9 }}>👥{am.contributors || 0}</span>
-                    <span style={{ fontSize: 9, color: C.cyan }}>{am.adopters || 0} adopters</span>
-                    <span style={{ fontSize: 9, color: C.purple }}>{am.acmm || 0} ACMM</span>
+                {a.name === "reviewer" && (
+                  <div style={S.indicators}>
+                    <div style={S.coverageRow}>
+                      <span style={{ fontSize: 9, color: C.muted }}>coverage</span>
+                      <div style={S.coverageTrack}>
+                        <div style={{
+                          ...S.coverageFill,
+                          width: `${Math.min(((am.coverage || 0) / COVERAGE_TARGET) * 100, 100)}%`,
+                          background: (am.coverage || 0) >= COVERAGE_TARGET ? C.ok : (am.coverage || 0) >= COVERAGE_TARGET - COVERAGE_WARN_OFFSET ? C.warn : C.error,
+                        }} />
+                      </div>
+                      <span style={{
+                        fontSize: 10, fontWeight: 700,
+                        color: (am.coverage || 0) >= COVERAGE_TARGET ? C.ok : (am.coverage || 0) >= COVERAGE_TARGET - COVERAGE_WARN_OFFSET ? C.warn : C.error,
+                      }}>{am.coverage || 0}%</span>
+                    </div>
+                    {/* Health dots */}
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 2 }}>
+                      {[
+                        { k: "ci", l: "CI", pct: true },
+                        { k: "nightly", l: "Night" },
+                        { k: "brew", l: "Brew" },
+                        { k: "helm", l: "Helm" },
+                      ].map((h) => (
+                        <span key={h.k} style={{ fontSize: 8, color: C.muted }}>
+                          <span style={{
+                            display: "inline-block", width: 5, height: 5, borderRadius: "50%",
+                            background: h.pct ? ((health[h.k] || 0) >= 90 ? C.ok : C.warn) : (health[h.k] === 1 ? C.ok : health[h.k] === 0 ? C.error : C.muted),
+                            marginRight: 2, verticalAlign: "middle",
+                          }} />
+                          {h.l}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 8, color: C.muted, marginTop: 2 }}>
-                    PRs: {am.outreachOpen || 0} open · {am.outreachMerged || 0} merged
-                  </div>
-                </div>
-              )}
+                )}
 
-              {a.name === "architect" && (am.prs > 0 || am.closed > 0) && (
-                <div style={S.indicators}>
-                  <span style={{ fontSize: 9 }}>{am.prs || 0} PRs · {am.closed || 0} closed</span>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                {a.name === "outreach" && (
+                  <div style={S.indicators}>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 9 }}>⭐{am.stars || 0}</span>
+                      <span style={{ fontSize: 9 }}>🍴{am.forks || 0}</span>
+                      <span style={{ fontSize: 9 }}>👥{am.contributors || 0}</span>
+                      <span style={{ fontSize: 9, color: C.cyan }}>{am.adopters || 0} adopters</span>
+                      <span style={{ fontSize: 9, color: C.purple }}>{am.acmm || 0} ACMM</span>
+                    </div>
+                    <div style={{ fontSize: 8, color: C.muted, marginTop: 2 }}>
+                      PRs: {am.outreachOpen || 0} open · {am.outreachMerged || 0} merged
+                    </div>
+                  </div>
+                )}
+
+                {a.name === "architect" && (am.prs > 0 || am.closed > 0) && (
+                  <div style={S.indicators}>
+                    <span style={{ fontSize: 9 }}>{am.prs || 0} PRs · {am.closed || 0} closed</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Repos */}
-      <div style={S.repoRow}>
-        {repos.filter(r => (r.issues || 0) + (r.prs || 0) > 0).map((r) => (
-          <span key={r.name} style={S.repoChip}>
-            {r.name}: {r.issues}i/{r.prs}p
-          </span>
-        ))}
-      </div>
+      {showPanel("repos") && (
+        <div style={S.repoRow}>
+          {repos.filter(r => (r.issues || 0) + (r.prs || 0) > 0).map((r) => (
+            <span key={r.name} style={S.repoChip}>
+              {r.name}: {r.issues}i/{r.prs}p
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Resize handles */}
       <div onMouseDown={handleResizeStart("e")} style={S.resizeE} />
@@ -417,150 +661,4 @@ export const render = ({ output }) => {
       <div onMouseDown={handleResizeStart("nw")} style={S.resizeNW} />
     </div>
   );
-};
-
-const S = {
-  container: {
-    position: "fixed", top: widgetPosition.top, left: widgetPosition.left,
-    width: DEFAULT_WIDTH,
-    boxSizing: "border-box", overflowY: "auto", overflowX: "hidden",
-    background: C.bg, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
-    borderRadius: 14, border: `1px solid ${C.border}`,
-    padding: 14, fontFamily: "'SF Mono', 'JetBrains Mono', 'Fira Code', monospace",
-    fontSize: 11, color: C.text, lineHeight: 1.4, zIndex: 9999,
-    pointerEvents: "auto",
-  },
-  header: {
-    display: "flex", alignItems: "center", gap: 6,
-    fontSize: 13, fontWeight: 700, marginBottom: 8, letterSpacing: 1,
-  },
-  dragHandle: {
-    cursor: "grab", fontSize: 12, color: C.muted,
-    padding: "0 2px", userSelect: "none", lineHeight: 1,
-  },
-  badge: {
-    fontSize: 8, padding: "1px 5px", borderRadius: 3,
-    color: "#fff", fontWeight: 600, textTransform: "uppercase",
-  },
-  ts: { fontSize: 9, color: C.muted, marginLeft: "auto" },
-
-  gaugeWrap: { marginBottom: 6 },
-  gaugeTrack: {
-    height: 4, borderRadius: 2, background: "rgba(255,255,255,0.06)", overflow: "hidden",
-  },
-  gaugeFill: { height: "100%", borderRadius: 2, transition: "width 0.4s ease" },
-  gaugeLabels: {
-    display: "flex", justifyContent: "space-between",
-    fontSize: 8, color: C.muted, marginTop: 2,
-  },
-
-  mttrRow: {
-    display: "flex", alignItems: "center", gap: 4,
-    fontSize: 9, marginBottom: 6,
-  },
-
-  budgetWrap: { marginBottom: 8 },
-  budgetTrack: {
-    height: 3, borderRadius: 2, background: "rgba(255,255,255,0.06)", overflow: "hidden",
-  },
-  budgetFill: { height: "100%", borderRadius: 2, transition: "width 0.4s ease" },
-  budgetLabels: {
-    display: "flex", justifyContent: "space-between",
-    fontSize: 8, color: C.muted, marginTop: 1,
-  },
-
-  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: 5 },
-  card: {
-    background: C.surface, borderRadius: 7,
-    padding: "6px 7px", border: "1px solid", borderColor: C.border,
-    transition: "border-color 0.3s", overflow: "hidden", minWidth: 0,
-  },
-  cardHeader: { display: "flex", alignItems: "center", gap: 3 },
-  dot: {
-    width: 6, height: 6, borderRadius: "50%",
-    display: "inline-block", flexShrink: 0,
-  },
-  agentName: { fontWeight: 700, fontSize: 10, textTransform: "capitalize" },
-  busyIcon: { marginLeft: "auto", fontSize: 10 },
-
-  row: { display: "flex", gap: 3, marginTop: 3, flexWrap: "wrap" },
-  chip: {
-    fontSize: 8, padding: "1px 4px", borderRadius: 3,
-    border: "1px solid", fontWeight: 600,
-  },
-
-  meta: {
-    fontSize: 8, color: C.dimmed, marginTop: 2,
-    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-  },
-
-  doing: {
-    fontSize: 8, color: C.cyan, marginTop: 3,
-    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-  },
-
-  indicators: {
-    marginTop: 4, paddingTop: 3,
-    borderTop: `1px solid ${C.border}`, fontSize: 9,
-  },
-  pairRow: { display: "flex", alignItems: "center", gap: 3, marginTop: 1 },
-
-  coverageRow: { display: "flex", alignItems: "center", gap: 4 },
-  coverageTrack: {
-    flex: 1, height: 4, borderRadius: 2,
-    background: "rgba(255,255,255,0.08)", overflow: "hidden",
-  },
-  coverageFill: { height: "100%", borderRadius: 2 },
-
-  repoRow: {
-    display: "flex", gap: 4, flexWrap: "wrap", marginTop: 8,
-    fontSize: 8, color: C.muted,
-  },
-  repoChip: {
-    background: "rgba(88,166,255,0.08)", padding: "1px 5px",
-    borderRadius: 3, border: "1px solid rgba(88,166,255,0.15)",
-  },
-
-  err: { color: C.red, fontSize: 11 },
-
-  resizeE: {
-    position: "absolute", top: RESIZE_HANDLE_SIZE, right: 0,
-    width: RESIZE_HANDLE_SIZE, bottom: RESIZE_HANDLE_SIZE,
-    cursor: "ew-resize",
-  },
-  resizeW: {
-    position: "absolute", top: RESIZE_HANDLE_SIZE, left: 0,
-    width: RESIZE_HANDLE_SIZE, bottom: RESIZE_HANDLE_SIZE,
-    cursor: "ew-resize",
-  },
-  resizeS: {
-    position: "absolute", left: RESIZE_HANDLE_SIZE, right: RESIZE_HANDLE_SIZE,
-    bottom: 0, height: RESIZE_HANDLE_SIZE,
-    cursor: "ns-resize",
-  },
-  resizeN: {
-    position: "absolute", left: RESIZE_HANDLE_SIZE, right: RESIZE_HANDLE_SIZE,
-    top: 0, height: RESIZE_HANDLE_SIZE,
-    cursor: "ns-resize",
-  },
-  resizeSE: {
-    position: "absolute", right: 0, bottom: 0,
-    width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
-    cursor: "nwse-resize",
-  },
-  resizeSW: {
-    position: "absolute", left: 0, bottom: 0,
-    width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
-    cursor: "nesw-resize",
-  },
-  resizeNE: {
-    position: "absolute", right: 0, top: 0,
-    width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
-    cursor: "nesw-resize",
-  },
-  resizeNW: {
-    position: "absolute", left: 0, top: 0,
-    width: RESIZE_HANDLE_SIZE * 2, height: RESIZE_HANDLE_SIZE * 2,
-    cursor: "nwse-resize",
-  },
 };

@@ -1,8 +1,11 @@
 package github
 
 import (
+	"context"
 	"regexp"
 	"strings"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // Only a leading close instruction is intercepted, not a quoted example or
@@ -21,3 +24,13 @@ const unparkCloseDecisionReply = "Hive has not closed this issue: `/hive decisio
 	"This decision has not been approved or queued for agents; the issue stays open and its parking labels are unchanged.\n\n" +
 	"To close it, use the dashboard's Decide menu: **Close as superseded** (`decide:close-superseded`) for superseded or duplicate work, " +
 	"or **Close as won't fix** (`decide:close-wontfix`). You can also close the issue directly on GitHub."
+
+// refuseUnparkCloseDecision answers a close request made as `/hive decision`
+// with unparkCloseDecisionReply. Nothing else changes.
+func (c *Client) refuseUnparkCloseDecision(ctx context.Context, owner, repo string, number int, candidate *gh.IssueComment, result *IssueUnparkSweepResult) (bool, error) {
+	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
+		return false, err
+	}
+	result.Replies++
+	return true, nil
+}

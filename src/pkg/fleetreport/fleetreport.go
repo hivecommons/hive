@@ -140,7 +140,15 @@ type ObservationMetadata struct {
 	Version    string
 	ClusterID  string
 	HiveState  *hivestate.Trends
-	Now        time.Time
+	// HiveName, SpokeURL, Owners and OwnersHidden fill the reporting hive's
+	// line in the Affected-hives block so the hub can join later reports from
+	// other hives onto the same fleet issue (#23201). They are optional: the
+	// hub fills what an older spoke does not send.
+	HiveName     string
+	SpokeURL     string
+	Owners       []string
+	OwnersHidden bool
+	Now          time.Time
 }
 
 type State struct {
@@ -473,12 +481,23 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     degrades around it (the prow/lgtm binding is skipped and the lgtm label
 //     plus a PR comment stand in; the PR gate is forced off), says so once at
 //     boot and once per run, and nothing in the code is left to fix (#22303).
+//   - github_app_repo_not_covered: the App and its credentials are healthy and
+//     the installation is on the configured org; some configured repo is
+//     simply not ticked in the installation's repository access. Only an org
+//     owner can change that selection (or an operator can drop the repo from
+//     the hive config), and the dashboard already raises the repo-not-covered
+//     banner with the exact missing repos and the installation settings link.
+//     Filing the same condition upstream changes nothing, so every uncovered
+//     hive filed its own copy of one owner action (#14013, #14387, #14619,
+//     #17803, #19915, #22636, #23318). The class stays log-fed so the state is
+//     still recognised, counted and cleared, and the recurring line does not
+//     fall back to unclassified_error_repeated.
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered:
 		return true
 	}
 	return false
@@ -489,14 +508,18 @@ func localOnlyCondition(ev Evidence) bool {
 // deduplication stay in the publisher and hub relay.
 func BuildObservationReports(obs Observation, findings []ObservationFinding) []Report {
 	meta := ObservationMetadata{
-		HiveID:     obs.HiveID,
-		HiveSlug:   obs.HiveSlug,
-		ProjectOrg: obs.ProjectOrg,
-		ACMMLevel:  obs.ACMMLevel,
-		Version:    obs.Version,
-		ClusterID:  obs.Cluster,
-		HiveState:  obs.HiveState,
-		Now:        obs.Now,
+		HiveID:       obs.HiveID,
+		HiveSlug:     obs.HiveSlug,
+		ProjectOrg:   obs.ProjectOrg,
+		ACMMLevel:    obs.ACMMLevel,
+		Version:      obs.Version,
+		ClusterID:    obs.Cluster,
+		HiveState:    obs.HiveState,
+		HiveName:     obs.HiveName,
+		SpokeURL:     obs.SpokeURL,
+		Owners:       obs.Owners,
+		OwnersHidden: obs.OwnersHidden,
+		Now:          obs.Now,
 	}
 	reports := make([]Report, 0, len(findings))
 	for _, finding := range findings {
@@ -559,6 +582,29 @@ func BuildObservationReport(finding ObservationFinding, meta ObservationMetadata
 	fmt.Fprintf(&b, "| next step | %s |\n", observationCell(finding.NextStep))
 	fmt.Fprintf(&b, "| series | `%s` |\n", series)
 	fmt.Fprintf(&b, "| reported at | %s |\n", now.UTC().Format(time.RFC3339))
+
+	// The Affected-hives block names every hive the fleet issue covers. The
+	// hub appends a joining hive's line on each report, and a recovery removes
+	// only that hive's line; the issue closes when every affected hive has
+	// cleared. Observation reports carry no watched repository names, so the
+	// block names hives only and omits the repos/owners lines.
+	// The block is keyed by hive id so the relay's own affected entry (also
+	// keyed by the reporting hive id) merges into one line instead of adding a
+	// second. A report with no identity keeps the pre-block shape.
+	hiveKey := safeToken(meta.HiveID)
+	if hiveKey != "" {
+		entry := AffectedHive{
+			Hive:         hiveKey,
+			Name:         meta.HiveName,
+			URL:          meta.SpokeURL,
+			Owners:       meta.Owners,
+			OwnersHidden: meta.OwnersHidden,
+			Seen:         1,
+		}
+		b.WriteString("\n")
+		b.WriteString(AffectedBlock{Hives: []AffectedHive{entry}, Seen: 1}.Render())
+		b.WriteString("\n")
+	}
 
 	findingCopy := finding
 	findingCopy.Kind = kind
@@ -805,7 +851,7 @@ var benignSubstrings = []string{
 	// within the same boot — and a burst across unrelated templates is not
 	// a repeated runtime defect (hivecommons/hive#14005).
 	"seeded policy differs from the embedded default with no seed record",
-	// The agent poller (crux agent/manager_poll.go) warns once per agent
+	// The agent poller (src/crux/agent/manager_poll.go) warns once per agent
 	// per (requested, running) tuple when the Copilot CLI rejects --model and
 	// runs another model (#13659), and surfaces it on the agent's LastError.
 	// A hive whose copilot agents share one model the account cannot use has
@@ -831,14 +877,14 @@ var benignSubstrings = []string{
 	// "failed to apply normalized model" and "failed to persist normalized
 	// model to agent overlay" stay reportable.
 	"rewrote a claude model id to the backend's naming convention",
-	// The inference translator (crux/proxy/github_proxy_inference.go)
+	// The inference translator (src/crux/proxy/github_proxy_inference.go)
 	// refuses every request from an agent with neither an agent model nor a
 	// gateway default_model, and names the remedy on the agent's dashboard
 	// LastError. Each refused call warns, so an unconfigured agent bursts —
 	// an operator configuration condition, not an upstream inference defect
 	// (hivecommons/hive#16170).
 	"inference model not configured; request refused",
-	// The inference proxy (crux/proxy/github_proxy_inference_response.go)
+	// The inference proxy (src/crux/proxy/github_proxy_inference_response.go)
 	// warns when a load balancer, WAF or ingress in front of the configured
 	// gateway answers 403 with its own non-JSON page: the request never
 	// reached the gateway. The agent's LastError names the upstream and its
@@ -888,7 +934,7 @@ var benignSubstrings = []string{
 	// is a per-hive operational signal, not a runtime error
 	// (hivecommons/hive#15009).
 	"stage labels: pr waits on the hive past the stage dwell",
-	// The kick-undeliverable WARN (crux agent/busy_visibility.go) says in
+	// The kick-undeliverable WARN (src/crux/agent/busy_visibility.go) says in
 	// its own message that it is not self-reporting: until busyNoActivityStall
 	// has restarted the pane the condition is a dashboard warning and a log
 	// line only (decision B on hivecommons/hive#12787). The WARN repeats on

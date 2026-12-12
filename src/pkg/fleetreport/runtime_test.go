@@ -67,6 +67,33 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	tr.Observe("caveman_plugin_missing", "scanner", "caveman plugin hook missing; reinstall caveman", "/data/home/scanner/caveman-mode-tracker.js")
+	ev := tr.Evidence()
+	if len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" || ev[0].Severity != "low" ||
+		!strings.Contains(ev[0].Diagnostics, "caveman-mode-tracker.js") {
+		t.Fatalf("missing hook evidence = %#v", ev)
+	}
+	result := Evaluate(Observation{Evidence: ev, Now: now(), HiveID: "hive-a", HiveSlug: "hive-a"}, State{}, true)
+	if len(result.Reports) != 1 || result.Reports[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("missing hook report = %#v", result.Reports)
+	}
+	advance(runtimeEventTTL + time.Hour)
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("unresolved hook disappeared after TTL: %#v", ev)
+	}
+	tr.Clear("caveman_plugin_missing", "scanner")
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("repaired hook remains reported: %#v", ev)
+	}
+	cleared := tr.TakeCleared()
+	if len(cleared) != 1 || cleared[0].Key != "scanner" {
+		t.Fatalf("missing hook recovery = %#v", cleared)
+	}
+}
+
 func TestRuntimeTrackerIgnoresUnknownClass(t *testing.T) {
 	tr := NewRuntimeTracker(nil)
 	tr.Observe("made_up", "k", "boom", "")
@@ -422,6 +449,59 @@ func TestEvaluateGitHubAppStatusesPermissionStaysLocal(t *testing.T) {
 	}
 }
 
+// An uncovered configured repo is an owner-only GitHub App installation
+// selection, not a hive defect. The App and its key are healthy, and only an
+// org owner can tick the repo (or an operator can drop it from the config).
+// The dashboard already raises the repo-not-covered banner with the exact
+// missing repos and the installation settings link, so each uncovered hive
+// filed its own copy of one owner action (#14013, #14387, #14619, #17803,
+// #19915, #22636, #23318). The class stays recognised and log-fed, but the
+// evidence never becomes an upstream report.
+func TestEvaluateGitHubAppRepoNotCoveredStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 12, 8, 53, 54, 0, time.UTC)
+	recheckEv := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 146, Window: 10 * time.Minute, Message: "github app recheck: installation does not cover every configured repo", Attributable: true}
+	selfHealEv := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 5, Window: 10 * time.Minute, Message: "github app self-heal: installation does not cover every configured repo", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.138.0", HiveSlug: "reef", ProjectOrg: "tuna-os", Evidence: []Evidence{recheckEv, selfHealEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+	for _, ev := range []Evidence{recheckEv, selfHealEv} {
+		if _, ok := res.State.Open[RuntimeFingerprint(ev.Class, ev.Message)]; ok {
+			t.Fatalf("local-only evidence %q opened a tracker entry", ev.Message)
+		}
+	}
+}
+
+// A tracker a pre-fix release opened for an uncovered repo retires through
+// the ordinary recovery path once the fix ships, even while the repo is still
+// unticked; the skipped evidence no longer marks its fingerprint active.
+func TestEvaluateGitHubAppRepoNotCoveredOpenTrackerRetires(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	ev := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 146, Window: 10 * time.Minute, Message: "github app recheck: installation does not cover every configured repo", Attributable: true}
+	fp := RuntimeFingerprint(ev.Class, ev.Message)
+	prev := State{Open: map[string]OpenIssue{
+		fp: {Number: 23318, PostedAt: now.Add(-time.Hour), Trigger: TriggerRuntimeError, Class: ClassGitHubAppRepoNotCovered, Component: ev.Component},
+	}}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.164.1", HiveSlug: "reef", ProjectOrg: "tuna-os", Evidence: []Evidence{ev}, Now: now}
+	res := Evaluate(obs, prev, false)
+	if len(res.Reports) != 0 {
+		t.Fatalf("local-only class still reported: %#v", res.Reports)
+	}
+	if len(res.Recoveries) != 1 || res.Recoveries[0].Fingerprint != fp || res.Recoveries[0].Trigger != TriggerRuntimeError || res.Recoveries[0].Class != ClassGitHubAppRepoNotCovered || !res.Recoveries[0].Recovered {
+		t.Fatalf("recoveries = %#v, want one retiring the pre-fix #23318 tracker", res.Recoveries)
+	}
+	st := res.State
+	o := st.Open[fp]
+	o.Recovered = true
+	st.Open[fp] = o
+	again := Evaluate(obs, st, false)
+	if len(again.Reports) != 0 || len(again.Recoveries) != 0 {
+		t.Fatalf("second pass = reports %#v recoveries %#v", again.Reports, again.Recoveries)
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -581,6 +661,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassLabelProvisioningFailed, message: "issue stage labels: provisioning failed"},
 		{class: ClassAgentCLIRestartLoop, message: "agent CLI crashed or stuck on consent screen, restarting before kick"},
 		{class: ClassAgentGitHubCapReached, message: "agent GitHub API hourly cap reached"},
+		{class: ClassCavemanPluginMissing, message: "caveman plugin hook missing"},
 		{class: ClassCopilotCLIHung, message: "copilot hung with no CLI prompt, running diagnostic"},
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},

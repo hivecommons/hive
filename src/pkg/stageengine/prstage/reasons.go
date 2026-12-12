@@ -92,6 +92,7 @@ const (
 	ContributorLaneReasonTestsRemoved      = "contributor-lane:tests-removed"
 	ContributorLaneReasonWorkflowPath      = "contributor-lane:workflow-path"
 	LinkedIssueReasonCheck                 = "linked-issue-check"
+	FiledForHelpReasonPrefix               = stagelabels.LaneReasonFiledForHelpPrefix
 	LinkedIssueReasonHoldPrefix            = "linked-issue:hold:"
 	LinkedIssueReasonNeedsDecisionPrefix   = "linked-issue:needs-decision:"
 	StageLaneContributor                   = "contributor-lane"

@@ -600,7 +600,7 @@ func runEvalCycle(
 	// steps so a conserving budget sheds its 2 list calls per repo.
 	if ghClient != nil && !budgetDecision.SkipOptional {
 		if pc := cfg.Governor.CIPressure(); pc.Mode != config.CIPressureModeOff {
-			github.SetCIPressure(observeCIPressure(ctx, pc, cfg.ActiveRepos(), ghClient.ProbeCIPressure, time.Now(), logger))
+			github.SetCIPressure(observeCIPressureWithOrgJobs(ctx, pc, cfg.ActiveRepos(), ghClient.ProbeCIPressure, ghClient.ProbeCIPressureOrgJobs, time.Now(), logger))
 		}
 	}
 
@@ -959,6 +959,16 @@ func runEvalCycle(
 	// a pass, the round limit, or a person reviewing. Polling; no webhook.
 	if !budgetDecision.SkipOptional {
 		sweepAnalysisFactCheck(ctx, cfg, ghClient, agentMgr, logger)
+	}
+
+	// Draft-first (hivecommons/hive#22937), default OFF: mark the App's
+	// draft-first drafts ready for review once their head has settled. The
+	// snapshot lists none unless a draft_first repo opened one, so with the
+	// setting off this does nothing. Not skipped under budget pressure: it
+	// costs GitHub calls only for a draft that is due, and a skipped tick
+	// would hold finished work back from review.
+	if ghClient != nil {
+		sweepDraftFirstReady(ctx, cfg, ghClient, actionable, logger, time.Now())
 	}
 
 	// Merge-hotspot advisor: at most hourly, score the files concurrent

@@ -218,6 +218,63 @@ func TestFetchPRs_DependsOnLineKeepsPrerequisiteActionable(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23328: an adoption copy starts at its original's head, so
+// once the original moves on (the hive merging the base into it) the
+// original's head contains the copy's. The original never carries the copy
+// that supersedes it: that sidelines the copy behind a PR waiting on its
+// author, and neither merges.
+func TestClassifyStackedPRs_SupersededOriginalNeverCarriesItsCopy(t *testing.T) {
+	cands := []stackCandidate{
+		{Number: 573, HeadSHA: "O", BaseRef: "main"},
+		{Number: 577, HeadSHA: "C", BaseRef: "main", Supersedes: map[int]bool{573: true}},
+		{Number: 580, HeadSHA: "D", BaseRef: "main"},
+	}
+	contains, _ := containsFrom(map[string][]string{"O": {"C", "D"}})
+	got := classifyStackedPRs(cands, defaultStackPolicy(), contains)
+	if cp, ok := got[577]; ok {
+		t.Fatalf("adoption copy #577 carried in %+v, the original it supersedes", cp)
+	}
+	if got[580].Stack != 573 {
+		t.Fatalf("carried = %+v, want #580 still carried in #573 (the veto is per pair)", got)
+	}
+}
+
+// The enumeration end to end, through CarriedIn: the predicate every
+// automerge lane reads for its carried-in-#N refusal.
+func TestFetchPRs_AdoptionCopyIsNotCarriedInItsOriginal(t *testing.T) {
+	f := &fakeStackGitHub{merged: map[int]bool{}}
+	original := stackPR(573, "O", "main")
+	adoptionCopy := stackPR(577, "C", "main")
+	adoptionCopy.Body = "Supersedes #573 (adopted after review asks went unaddressed; original commits by @alice preserved).\n\nCloses #572"
+	f.prs = []wirePR{original, adoptionCopy}
+	f.nodes = []fakeStackNode{
+		// The copy's head, then the hive's base merges onto the original.
+		{Number: 573, Head: "O", Commits: []string{"C", "M1", "O"}},
+		{Number: 577, Head: "C", Commits: []string{"C"}},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	_, _, _, _, _, _, b, _, err := c.fetchPRsWithDetails(t.Context(), "widget", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Carried != 0 {
+		t.Fatalf("carried = %d, want 0: #577 supersedes #573, so #573 cannot be its stack", b.Carried)
+	}
+	if cp, ok := c.CarriedIn("acme/widget", 577, "C"); ok {
+		t.Fatalf("CarriedIn(#577) = %+v: automerge would skip the copy as carried-in-#%d", cp, cp.Stack)
+	}
+	// Without the Supersedes line, containment alone carries it again.
+	f.setPRs([]wirePR{original, stackPR(577, "C", "main")})
+	if _, _, _, _, _, _, b, _, err = c.fetchPRsWithDetails(t.Context(), "widget", nil); err != nil || b.Carried != 1 {
+		t.Fatalf("carried = %d err=%v after the Supersedes line went, want 1", b.Carried, err)
+	}
+	if cp, ok := c.CarriedIn("acme/widget", 577, "C"); !ok || cp.Stack != 573 {
+		t.Fatalf("CarriedIn(#577) = %+v %v, want carried in #573 once nothing supersedes", cp, ok)
+	}
+}
+
 func TestParseStackedOn(t *testing.T) {
 	cases := map[string][]int{
 		"Stacked on #487 (`fix/niri-standard`).":                  {487},

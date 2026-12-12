@@ -2,7 +2,7 @@ name: Post-merge PR Auto-update
 
 on:
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   issues:
     types: [closed]
 

@@ -189,14 +189,19 @@ func (s *Scheduler) withoutBundleHeld(agentName string, issues []github.Issue, a
 	return free
 }
 
-// kickPRView is every PR a kick's snapshot carries: the actionable PRs and
-// the attributed ones (which include merged and closed PRs).
+// kickPRView is every PR a kick's snapshot carries: the actionable PRs, the
+// App's draft-first drafts (hivecommons/hive#22937, so a draft layer is
+// still a stack prerequisite) and the attributed ones (which include merged
+// and closed PRs). Draft-first rows come before the attributed rows: every
+// reader keeps the first row per PR number, and the draft-first row carries
+// the head branch and stack position the attributed row lacks.
 func kickPRView(actionable *github.ActionableResult) []github.PullRequest {
 	if actionable == nil {
 		return nil
 	}
-	prs := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Attributed))
+	prs := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.DraftFirst)+len(actionable.PRs.Attributed))
 	prs = append(prs, actionable.PRs.Items...)
+	prs = append(prs, actionable.PRs.DraftFirst...)
 	return append(prs, actionable.PRs.Attributed...)
 }
 

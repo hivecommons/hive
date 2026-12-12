@@ -184,3 +184,40 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 		})
 	}
 }
+
+// projectbluefin/common#1855: the fix cycle cap made the head's verdict
+// requires_human (fixer-exhausted:6), and a maintainer's changes-requested
+// review on that head read "the hive is fixing it" for hours while no fix
+// kick was ever sent. An answer the fixer will not be kicked for stays with
+// the owner, with the ways out.
+func TestAnsweredReviewOnFixCapHeadStaysYourTurn(t *testing.T) {
+	pr := withHead12329(hivePR11565("stage/085-needs-decision"), "head-2")
+	answered := ownershipNow11565.Add(-time.Hour)
+	review6 := decisionAnswer(pr, "head-2", review.HumanChangeRequestKindChanges, answered)
+	review6.Source = review.HumanChangeRequestSourceReview
+	byCount := verdict12377(pr, "head-2", review.VerdictRequiresHuman)
+	byCount.FixAttempts, byCount.MaxFixAttempts = 6, 6
+	byReason := verdict12377(pr, "head-2", review.VerdictRequiresHuman)
+	byReason.Reasons = []string{"fix cycle cap reached (6/6)"}
+
+	for _, tc := range []struct {
+		name    string
+		verdict review.Aggregate
+	}{
+		{name: "attempts at the cap", verdict: byCount},
+		{name: "cap named in the verdict reasons", verdict: byReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := decidePROwnership(pr, false, answeredEnv(t, []review.Aggregate{tc.verdict}, review.DispatchState{}, review6))
+			checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewLoopCap})
+			if got.WaitingElsewhere || strings.Contains(got.Reason, "the hive is fixing it") {
+				t.Fatalf("got %+v, want the owner's turn", got)
+			}
+			for _, want := range []string{"@Danathar answered Hive's review on this head", "fix cycle cap", "/hive decision approve"} {
+				if !strings.Contains(got.Reason, want) {
+					t.Fatalf("reason %q lacks %q", got.Reason, want)
+				}
+			}
+		})
+	}
+}

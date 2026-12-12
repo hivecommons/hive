@@ -39,7 +39,7 @@
 # the default branch by promote-stable.yml); v6 publishes `edge` + `v6-latest`
 # (its own docker.yml rows). See src/docs/release-line-guard.md, "Cutting a
 # new release line", and src/docs/releases.md.
-release_lines: [v4, v5, v6]
+release_lines: [v5, v6, v7]
 
 # Workflows whose branch filters are pinned to the release lines.
 #
@@ -88,34 +88,34 @@ pinned:
   # Commons FOSSA project is imported from ONE branch, v5. v4 is
   # feature-frozen; v6 inherits v5's dependency set through the top-ups and
   # is not a second FOSSA project.
-  fossa.yml: [-v4, -v6]
+  fossa.yml: [ -v6]
   # GitHub Actions Workflow triage compiles only on the default v5 line, where
   # the gh-aw agentic workflows are registered; v4 does not carry the gh-aw
   # automation surface and v6 only mirrors v5's compiled lock files.
-  gh-aw-compile.yml: [-v4, -v6]
+  gh-aw-compile.yml: [ -v6]
   # Self-test for the hive-action-smoke dispatch workflow (#12964). Its push
   # trigger names v5 only: the smoke workflow is registered on v5 and does not
   # exist on the feature-frozen v4 line, so there is nothing there to test.
   # v6 carries its own action unit gate (hive-action-tests.yml, v6 only).
-  hive-action-smoke-tests.yml: [-v4, -v6]
+  hive-action-smoke-tests.yml: [ -v6]
   go-security-analysis.yml: []
   # Unit gate for the reusable hive action's app-handle helper (#9707). The
   # action and its smoke wiring live only on the v6 line, so the push filter
   # watches v6 alone; v4 is feature-frozen and v5 never carried the action,
   # hence the explicit exclusions.
-  hive-action-tests.yml: [-v4, -v5]
+  hive-action-tests.yml: [ -v5]
   # Headless phone-viewport sweep of the Hive Chat panel (#11852). The chat
   # panel, its chip lists and the sweep script live only on the v6 line, so
   # its pull_request filter watches v6 alone; v4 is feature-frozen and v5
   # never carried the panel, hence the explicit exclusions.
-  hive-chat-phone-sweep.yml: [-v4, -v5]
+  hive-chat-phone-sweep.yml: [ -v5]
   # promtool check + unit tests for the monitoring component's PrometheusRule
   # (#15438). The component exists only on the v6 line; v4 is feature-frozen
   # and v5 never carried it, hence the explicit exclusions.
-  prometheusrule-check.yml: [-v4, -v5]
+  prometheusrule-check.yml: [ -v5]
   # Renders every kustomize overlay, plus the monitoring component (#15503).
   # Same v6-only reasoning as prometheusrule-check.yml.
-  kustomize-render.yml: [-v4, -v5]
+  kustomize-render.yml: [ -v5]
   podman-arm64-lane.yml: []
   podman-contract.yml: []
   podman-rootful-lane.yml: []
@@ -148,16 +148,16 @@ pinned:
   # They react to PRs into, and pushes to, the lines that take feature PRs:
   # v5 (stable + candidate) and v6 (edge). v4 is feature-frozen and takes no
   # new PRs, so there is nothing there to order or refresh.
-  pr-overlap.yml: [-v4]
-  pr-auto-update.yml: [-v4]
-  pr-auto-update-test.yml: [-v4]
+  pr-overlap.yml: []
+  pr-auto-update.yml: []
+  pr-auto-update-test.yml: []
   # Native queue admission is available on the active feature lines only.
   # This is CI coverage, not an opt-in or a queue rule for either branch.
-  native-queue-policy.yml: [-v4]
+  native-queue-policy.yml: []
   # Hive's tested Semgrep rules, the custom CodeQL query and zizmor (#19443).
   # They ratchet what a PR adds, so they cover the lines that take feature
   # PRs; v4 is feature-frozen and does not carry the rules.
-  static-security.yml: [-v4]
+  static-security.yml: []
   testutil-guard.yml: []
   v2-ci.yml: []
   v2-tests.yml: []
@@ -168,51 +168,55 @@ pinned:
   # not a branch this workflow watches (v5 and v6 are release lines too, so
   # they must be excluded explicitly for the same reason — v6 reaches v4's
   # releases through v5).
-  v5-topup.yml: [-v5, -v6]
   # Post-freeze intake gate for v4 (#7693, runbook §2). It watches PRs into
   # the ONE line the accepted freeze policy (#6346) applies to; v2 is sunset
   # and takes no PRs, and v5/v6 are exactly where non-critical work is sent.
-  v4-freeze-gate.yml: [-v5, -v6]
   # Automated v5 -> v6 forward-merge cadence (#7563, Track 7). Its only branch
   # filter is the `push` trigger naming the line whose MOVEMENT it reacts to —
   # v5, the source of every v6 top-up. v4 is excluded for the same reason as
   # v5-topup.yml's exclusions: it is not the branch this workflow watches (v4
   # reaches v6 through v5), and v6 is the merge TARGET, not a trigger.
-  v6-topup.yml: [-v4, -v6]
+  v6-topup.yml: [ -v6]
   # Tests the resolver v6-topup.yml runs; it lives on the same one line.
-  v6-topup-autoresolve-tests.yml: [-v4, -v6]
+  v6-topup-autoresolve-tests.yml: [ -v6]
   # Automated v6 -> v7 sync that keeps the v7 maintainer line a current copy of
   # v6. Its only branch filter is the `push` trigger naming the line whose
   # MOVEMENT it reacts to: v6, the source. v4 and v5 are excluded because they
   # are not the branch this workflow watches (both reach v7 through v6), and
   # v7 is the merge TARGET, not a trigger. v7 is not a release line, so it is
   # not listed in `release_lines`; that is deliberate.
-  v7-sync.yml: [-v4, -v5]
+  v7-sync.yml: [ -v5]
+  # Publishes src/crux to hivecommons/crux (#14138). crux is published from
+  # v6 ONLY (#21302): the trigger watches v6, `crux/vX.Y.Z` tags must be
+  # reachable from v6, and publishing from two lines would race on
+  # hivecommons/crux main. v4 is feature-frozen and has no src/crux; v5 carries
+  # the identical (inert) file so top-ups never conflict on it.
+  crux-sync.yml: [ -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the
   # package through the top-ups, and v4 is feature-frozen.
-  forgejo-smoke.yml: [-v4, -v6]
+  forgejo-smoke.yml: [ -v6]
   # The Forgejo e2e (#19683) follows the smoke lane: the forge path it drives
   # is v5 code, and v4 is feature-frozen.
-  forgejo-e2e.yml: [-v4, -v6]
+  forgejo-e2e.yml: [ -v6]
   # The Forgejo-only hive lane (#20414) drives the forge relays, which are v5
   # code like the e2e lane above; v4 is feature-frozen.
-  forgejo-hive-e2e.yml: [-v4, -v6]
+  forgejo-hive-e2e.yml: [ -v6]
   # Nightly + path-filtered GitLab smoke (#22083) follows the Forgejo smoke
   # lane: it exercises the GitLab adapter's forge.Merger against a live GitLab
   # CE container, v6 inherits the package through the top-ups, and v4 is
   # feature-frozen.
-  gitlab-smoke.yml: [-v4, -v6]
+  gitlab-smoke.yml: [ -v6]
   # Nightly + path-filtered Gitea smoke (#22080) follows the Forgejo and
   # GitLab smoke lanes: it exercises the Gitea adapter's forge.Merger against
   # a live Gitea container, v6 inherits the package through the top-ups, and
   # v4 is feature-frozen.
-  gitea-smoke.yml: [-v4, -v6]
+  gitea-smoke.yml: [ -v6]
   # Publishes the headless Twitch streamer image (#15594) from v5 only: the
   # image is operator tooling, not a hive release channel, so it follows the
   # default branch rather than every release line; v4 is feature-frozen.
-  stream-image.yml: [-v4, -v6]
+  stream-image.yml: [ -v6]
   # Advisory gremlins mutation report on changed Go packages (#17349). It is
   # pull_request-only and never blocks, so it covers every line that takes Go
   # PRs; surviving-mutant data is equally useful on v4 backports.

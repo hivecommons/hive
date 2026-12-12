@@ -28,6 +28,22 @@ on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
 
+Rows are grouped read-time, so stored records and their IDs are unchanged
+(hivecommons/hive#23154). Executor, prewalk and advisor model ids that differ
+only in letter case or in a dash between version segments
+(`claude-sonnet-5-5` and `claude-sonnet-5.5`) are one configuration; a
+provider-routing prefix and a `:tag` such as `:128k` still name distinct
+configurations. A legacy record from a CLI that never reports prewalk or
+advisor reads as `roles not reported`, so it joins that CLI's current rows;
+legacy omp records keep their `legacy / unknown` gap. The bold heading names
+the canonical model, its effort label and the CLI (for example
+**claude-sonnet-5.5 (medium) · claude**; see
+[Verified default effort](#verified-default-effort)), and the hover text lists
+the raw spellings folded into the row
+(`seen as: claude-sonnet-5-5, claude-sonnet-5.5`).
+If two rows of one model would still read alike, the heading appends the
+role, prefix, tag or configuration ID that differs.
+
 The rule:
 
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
@@ -57,6 +73,36 @@ first-pass rate, median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
 
+## Verified default effort
+
+Verdict, configuration and Governor headings show
+**model (effort label) · CLI**, served as `heading` and built from the explicit
+`effort` and `effort_label` response fields. Missing effort reads `unknown`;
+an unresolved `default` reads `default (unverified)`, never an assumed medium.
+
+Rankings resolve defaults at read time. A relay's concrete, sourced per-run
+effort (including a default read from the CLI's own config) can resolve that
+run's configured `default`. Copilot SDK catalog observations also retain
+per-model default verification periods in `verified_effort_defaults` in the
+existing last-good catalog file. A period starts at the first successful
+observation and ends at the last matching confirmation. Missing/changed
+metadata or a gap longer than the catalog's 24-hour last-good lifetime starts
+a new period. Fallback, HTTP and stale catalogs never extend a period.
+Only a run whose entire recorded duration fits within a period is inferred;
+unknown durations and trailer-only PRs cannot establish that.
+
+Resolved runs share an effective configuration group with explicit runs at
+that level. `inferred_runs` marks the default-derived share, rendered as
+`medium · default`, for example. The Governor effort-provenance control still
+excludes inferred runs from measured run statistics and includes them in the
+marked combined view. Verdicts continue to use all runs. Persisted run records,
+PR trailers and the configuration identity function are unchanged.
+
+Older runs outside verified periods stay unverified. In particular, today's
+Copilot catalog is not backdated over history, and this hive never applies its
+current OMP/Codex user config, Agy settings or Claude defaults to another
+installation's historical runs.
+
 ## Raw score
 
 A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `gpt-6.1-sol` are folded together). Its raw `score` is:
@@ -79,7 +125,7 @@ Each row reports how broad its evidence is:
 | --- | --- |
 | `distinct_contributors` | Distinct hub usernames whose runs produced the row. A row with no runs counts distinct PR authors instead. |
 | `distinct_repos` | Distinct repositories across the row's runs and PRs. |
-| `distinct_configurations` | Distinct run configurations (executor, effort, prewalk and advisor). A row with no runs counts the configurations its PR trailers record. |
+| `distinct_configurations` | Distinct run configurations (executor, effort, prewalk and advisor), after the read-time spelling and role-reporting grouping above. A row with no runs counts the configurations its PR trailers record. |
 | `top_contributor_share`, `top_configuration_share` | The largest single contributor's and configuration's share of the row's runs (or PRs, when it has no runs). |
 | `concentrated` | True when either share is above the concentration threshold. The dashboard shows this as a **single setup** badge. |
 

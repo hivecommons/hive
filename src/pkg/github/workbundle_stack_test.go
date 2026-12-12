@@ -283,6 +283,32 @@ func TestExtendStackCarriedIndexContainment(t *testing.T) {
 	})
 }
 
+// hivecommons/hive#23328: the compare-API containment agrees with the
+// classifier - an original whose head came to contain its adoption copy's
+// never carries the copy that supersedes it; other contained PRs still are.
+func TestExtendStackCarriedIndexSupersededOriginalNeverCarriesItsCopy(t *testing.T) {
+	const contributor = config.AuthorAssociationContributor
+	resetStackContainmentCacheForTest()
+	c, _ := stackContainmentTestServer(t, map[string][]string{
+		"head573": {"head577", "head580", "merge1", "head573"},
+	})
+	prs := []*gh.PullRequest{
+		carriedExtPR(573, "alice", contributor, "", "head573"),
+		carriedExtPR(577, "alice", contributor, "Supersedes #573 (adopted after review asks went unaddressed).\n", "head577"),
+		carriedExtPR(580, "alice", contributor, "", "head580"),
+	}
+	carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+	if stack, ok := carried[577]; ok {
+		t.Fatalf("adoption copy #577 carried in #%d, the original it supersedes", stack)
+	}
+	if carried[580] != 573 {
+		t.Fatalf("carried = %v, want #580 still carried in #573 (the veto is per pair)", carried)
+	}
+	if got, ok := c.StackCarriedIn("acme/app", 577); ok {
+		t.Fatalf("StackCarriedIn(#577) = %+v, want not carried", got)
+	}
+}
+
 func TestExtendStackCarriedIndexStackedOnProseDoesNotOverrideDeclaredCarry(t *testing.T) {
 	const member, contributor = config.AuthorAssociationMember, config.AuthorAssociationContributor
 	resetStackContainmentCacheForTest()

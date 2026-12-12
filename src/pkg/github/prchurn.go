@@ -121,6 +121,11 @@ type ClaimScan struct {
 	// open-PR verdict claim while its PR is open and release it once it is
 	// not; recording it adds no API call. Nil when the scan listed nothing.
 	OpenPRs *OpenPRListing
+	// UpstreamMentions are the open PRs that name an upstream pull request
+	// (hivecommons/hive#23070). ApplyDuplicatePRGuardScoped matches them
+	// against the enumerated issues' upstream-ref markers, which the scan
+	// itself does not read.
+	UpstreamMentions []UpstreamPortMention
 }
 
 // PRTerminalObservation reports a terminal PR state seen by the regular PR

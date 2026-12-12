@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 )
@@ -522,5 +523,101 @@ func TestFixPRInstructionForbidsEmptyRetriggerCommits(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in %q", want, s)
 		}
+	}
+}
+
+// hivecommons/hive#23086: a fix-pr task_complete freed the fix slot but left
+// nothing in the activity feed or the audit log, so finished rework looked
+// stuck. A fix pushed proactively and one handed out on `ready` each book
+// exactly one fix-attempt row in both, with the task and PR, and never a
+// "completed" row, a relay_task_completed or a cleared primary task.
+func TestFixTaskCompleteRecordsActivityAndAuditOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready bool
+	}{{"proactive", false}, {"ready", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, _ := covK2Hub(t)
+			if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", TrustTier: "contributor"}); err != nil {
+				t.Fatal(err)
+			}
+			got := captureFixDispatch(hub)
+			fixPRStates(hub, nil)
+			var c *ContributorConnection
+			var taskID string
+			if tc.ready {
+				hub.Nudge(context.Background(), bareNudge(20))
+				c = fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+				msg := hub.selectFixTask(c)
+				if msg == nil || msg.Kind != taskKindFixPR {
+					t.Fatalf("selectFixTask = %+v, want a fix-pr task", msg)
+				}
+				taskID = msg.TaskID
+			} else {
+				c = fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+				hub.Nudge(context.Background(), bareNudge(20))
+				if len(*got) != 1 {
+					t.Fatalf("proactive dispatches = %d, want 1", len(*got))
+				}
+				taskID = (*got)[0].TaskID
+			}
+			primary := &WSTaskAssign{TaskID: "alice-primary", Kind: "issue", Repo: "hivecommons/hive", Number: 7}
+			c.mu.Lock()
+			c.cliBackend, c.model = "codex", "gpt-5-codex"
+			c.currentTask = primary
+			c.mu.Unlock()
+
+			s := &wsSession{h: hub, contributor: c}
+			s.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: taskID})
+			if hub.completeFixTask(c, taskID) {
+				t.Fatal("a settled fix task must not settle again")
+			}
+
+			if st := hub.FixQueueStatus("alice"); st.InFlight != 0 {
+				t.Fatalf("fix slot not released: %+v", st)
+			}
+			c.mu.Lock()
+			_, held := c.fixTasks[taskID]
+			cur := c.currentTask
+			c.mu.Unlock()
+			if held || cur != primary {
+				t.Fatalf("held=%v currentTask=%+v, want fix dropped and primary kept", held, cur)
+			}
+
+			var rows []ActivityEntry
+			hub.activityMu.RLock()
+			for _, e := range hub.activity {
+				if e.Action == "completed" {
+					t.Errorf("fix attempt booked as completed: %+v", e)
+				}
+				if e.Action == activityFixAttemptFinished {
+					rows = append(rows, e)
+				}
+			}
+			hub.activityMu.RUnlock()
+			if len(rows) != 1 {
+				t.Fatalf("fix-attempt activity rows = %d, want 1", len(rows))
+			}
+			if e := rows[0]; e.Username != "alice" || !strings.Contains(e.Task, taskID) ||
+				!strings.Contains(e.Task, "hivecommons/hive#20") || e.CLI != "codex" || e.Model != "gpt-5-codex" {
+				t.Errorf("activity row = %+v", e)
+			}
+
+			if n := len(relayAuditEntries(t, hub, agentaudit.AuditRelayTaskCompleted)); n != 0 {
+				t.Errorf("relay_task_completed rows = %d, want 0", n)
+			}
+			audit := relayAuditEntries(t, hub, agentaudit.AuditRelayFixTaskFinished)
+			if len(audit) != 1 {
+				t.Fatalf("%s rows = %d, want 1", agentaudit.AuditRelayFixTaskFinished, len(audit))
+			}
+			if a := audit[0]; a.User != "alice" || a.Repo != "hivecommons/hive" || a.Target != 20 {
+				t.Errorf("audit row = %+v", a)
+			}
+			for _, want := range []string{"task=" + taskID, "kind=fix-pr", "prs=hivecommons/hive#20", "backend=codex", "model=gpt-5-codex"} {
+				if !strings.Contains(audit[0].Detail, want) {
+					t.Errorf("audit detail %q missing %q", audit[0].Detail, want)
+				}
+			}
+		})
 	}
 }

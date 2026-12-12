@@ -128,6 +128,10 @@ type AppAuth struct {
 	// every preflight. Guarded by mu; see app_identity.go.
 	appIdentity   *AppIdentity
 	appIdentityAt time.Time
+	// installation caches the last GET /app/installations/{id} answer; see
+	// app_installation_cache.go. Guarded by mu.
+	installation   *InstallationInfo
+	installationAt time.Time
 }
 
 func NewAppAuth(appID, installationID int64, keyFile string, logger *slog.Logger, apiURL string) (*AppAuth, error) {
@@ -310,6 +314,11 @@ func (a *AppAuth) mintInstallationTokenWithOptions(ctx context.Context, installa
 	mintCtx, cancel := mintContext(ctx)
 	defer cancel()
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	if err := a.checkInstallationAllowed(mintCtx, jwtClient, installationID); err != nil {
+		return "", time.Time{}, err
+	}
 	installToken, _, err := jwtClient.Apps.CreateInstallationToken(mintCtx, installationID, opts)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("creating installation token: %w", err)
@@ -363,6 +372,14 @@ func (a *AppAuth) ScopedTokenForRepos(ctx context.Context, tier agentmode.TokenT
 		opts.Repositories = repos
 	}
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	checkCtx, checkCancel := mintContext(ctx)
+	err = a.checkInstallationAllowed(checkCtx, jwtClient, installationID)
+	checkCancel()
+	if err != nil {
+		return "", err
+	}
 	mint := func() (*gh.InstallationToken, error) {
 		mintCtx, cancel := mintContext(ctx)
 		defer cancel()
@@ -832,14 +849,16 @@ func (a *AppAuth) VerifyInstallation(ctx context.Context) (*InstallationInfo, er
 		return nil, fmt.Errorf("resolving installation %d: %w", installationID, err)
 	}
 
-	return &InstallationInfo{
+	info := &InstallationInfo{
 		InstallationID: installationID,
 		Account:        inst.GetAccount().GetLogin(),
 		AccountType:    inst.GetAccount().GetType(),
 		AppSlug:        inst.GetAppSlug(),
 		IssuesPerm:     inst.GetPermissions().GetIssues(),
 		Permissions:    installationPermissionMap(inst.GetPermissions()),
-	}, nil
+	}
+	a.rememberInstallation(info)
+	return info, nil
 }
 
 // VerifyRepoRead proves the ADVISORY-TIER repository read path works for

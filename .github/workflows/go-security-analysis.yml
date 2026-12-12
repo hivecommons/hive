@@ -55,11 +55,11 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'NOTICE', '.github/workflows/**', '.github/scripts/**', '.github/release-lines.yml']
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip Go scans
     # for out-of-scope diffs.
@@ -191,7 +191,7 @@ jobs:
 
       - name: Scan
         working-directory: src
-        run: govulncheck ./...
+        run: govulncheck ./... ./crux/...
 
   gosec:
     needs: required-context-scope
@@ -275,10 +275,18 @@ jobs:
       # (test-native-queue-workflows.py enforces it).
       - name: Scan
         working-directory: src
+        # The nested src/crux module is not loaded from here; it has its own
+        # "Scan crux module" step below.
         run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ./...'
 
+      # src/crux is a nested Go module: the src/ scan above does not load it
+      # (0 "Checking file: .../src/crux/" lines), so scan it from its own root.
+      - name: Scan crux module
+        working-directory: src/crux
+        run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text ./...'
+
       - name: Fail on HIGH-severity findings
-        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
+        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
 
   golangci-lint:
     needs: required-context-scope
@@ -318,7 +326,9 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
-          args: ./...
+          # src/go.work: ./... covers the root module only; the nested Crux
+          # module (#13536) is addressed as ./crux/... from src/.
+          args: ./... ./crux/...
           skip-cache: true
 
   action-pins:

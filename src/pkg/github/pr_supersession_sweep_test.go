@@ -92,6 +92,14 @@ type supersessionIssueFixture struct {
 	// Status, when non-zero, is the HTTP status GET issue answers (404 for
 	// an issue that does not exist).
 	Status int
+	// Reopened lists reopened events on the issue's timeline, each followed
+	// by a close from a non-PR actor (a CI-alert workflow, #23267).
+	Reopened []supersessionReopenFixture
+}
+
+type supersessionReopenFixture struct {
+	At    time.Time
+	Actor string
 }
 
 type supersessionObservations struct {
@@ -377,6 +385,12 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 			wire := []map[string]any{}
 			if issue.ClosingCommit != "" {
 				wire = append(wire, map[string]any{"event": "closed", "commit_id": issue.ClosingCommit, "created_at": now})
+			}
+			for _, ro := range issue.Reopened {
+				actor := map[string]any{"login": ro.Actor, "type": "Bot"}
+				wire = append(wire,
+					map[string]any{"event": "reopened", "actor": actor, "created_at": ro.At.Format(time.RFC3339)},
+					map[string]any{"event": "closed", "actor": actor, "created_at": ro.At.Add(time.Hour).Format(time.RFC3339)})
 			}
 			for i, ev := range prByNumber[n].LabelEvents {
 				wire = append(wire, map[string]any{"id": i + 1, "event": ev.Event, "label": map[string]any{"name": ev.Label}, "actor": map[string]any{"login": ev.Actor}, "created_at": now})
@@ -917,7 +931,7 @@ func TestSweepSupersededOpenPRs_ApprovedDecisionKeepsOpen(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		store := review.NewHumanChangeRequests("")
 		if err := store.Record(review.HumanChangeRequest{
-			Repo:    autoCloseRepo,
+			Repo:    autoCloseOrg + "/" + autoCloseRepo,
 			Number:  12,
 			HeadSHA: approvedHeadSHA,
 			Source:  review.HumanChangeRequestSourceDecision,
@@ -950,7 +964,7 @@ func TestSweepSupersededOpenPRs_ApprovedDecisionReleasesStalePark(t *testing.T) 
 	escalation := renderSupersessionComment(event, closer, supersessionDecisionNotice(autoCloseOrg, closer, ""))
 	store := review.NewHumanChangeRequests("")
 	if err := store.Record(review.HumanChangeRequest{
-		Repo:    autoCloseRepo,
+		Repo:    autoCloseOrg + "/" + autoCloseRepo,
 		Number:  12,
 		HeadSHA: approvedHeadSHA,
 		Source:  review.HumanChangeRequestSourceDecision,
@@ -1142,5 +1156,54 @@ func TestSweepSupersededOpenPRs_MissingClaimedIssueIsQuietSkip(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "level=WARN") || strings.Contains(buf.String(), "level=ERROR") {
 		t.Fatalf("missing claimed issue logged above debug: %s", buf.String())
+	}
+}
+
+// hivecommons/hive#23267: a CI-alert workflow reopens one issue for each new
+// failure and closes it when the check is green again. The issue's
+// closedByPullRequestsReferences still lists the PR that fixed an earlier
+// failure, so an open PR fixing the new failure read as "superseded by" that
+// old closer. A closer that merged before the issue's latest reopen is not
+// the closer; one that merged after a reopen still is.
+func TestSweepSupersededOpenPRs_CloserMergedBeforeReopenDoesNotSupersede(t *testing.T) {
+	org, repo := "hivecommons", "hive"
+	merged := time.Date(2026, 10, 10, 11, 40, 0, 0, time.UTC) // the GraphQL closer's mergedAt
+	for _, tc := range []struct {
+		name       string
+		reopenedAt time.Time
+		wantClosed bool
+	}{
+		{name: "reopened after the closer merged", reopenedAt: merged.Add(30 * 24 * time.Hour), wantClosed: false},
+		{name: "reopened before the closer merged", reopenedAt: merged.Add(-30 * 24 * time.Hour), wantClosed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, obs := supersessionSweepServer(t, org, repo,
+				[]supersessionPRFixture{
+					{Number: 10, Title: "fix the new failure", Body: "Fixes #1", Author: "hive-app[bot]", Files: []string{"pkg/a.go"}},
+					{Number: 20, Title: "fixed the old failure", Body: "Fixes #1", Author: "hive-app[bot]", Merged: true, Files: []string{"pkg/a.go"}},
+				},
+				[]supersessionIssueFixture{{Number: 1, State: "closed", GraphQLCloserPR: 20,
+					Reopened: []supersessionReopenFixture{{At: tc.reopenedAt, Actor: "github-actions[bot]"}}}},
+			)
+			defer server.Close()
+
+			c, rec := newSupersessionTestClient(t, server, org, repo)
+			res, err := c.SweepSupersededOpenPRs(context.Background(), SupersessionSweepOptions{ACMMLevelForRepo: func(string) int { return acmmLevelAutonomous }})
+			if err != nil {
+				t.Fatalf("SweepSupersededOpenPRs: %v", err)
+			}
+			if !tc.wantClosed {
+				if len(res.Closed) != 0 || len(res.Commented) != 0 || len(obs.closed) != 0 || len(obs.comments[10]) != 0 || len(obs.labels[10]) != 0 {
+					t.Fatalf("PR #10 treated as superseded by #20 that merged before the reopen: result=%+v closed=%v comments=%v labels=%v", res, obs.closed, obs.comments[10], obs.labels[10])
+				}
+				if got := parkedPRs(rec); len(got) != 0 {
+					t.Fatalf("Parked facts = %v, want none", got)
+				}
+				return
+			}
+			if len(res.Closed)+len(res.Commented) == 0 || (len(res.Closed) > 0 && res.Closed[0].CloserPR != 20) {
+				t.Fatalf("a closer that merged after the reopen must still supersede: result=%+v", res)
+			}
+		})
 	}
 }

@@ -1,0 +1,109 @@
+# Mission Control - a nineteen-sixties flight console: bone-gray panels,
+# amber readouts, chunky switches, strong gridlines. Built for ultrawide
+# walls. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/mission-control
+  name: Mission Control
+  version: "1.0.0"
+  description: Nineteen-sixties flight console. Bone-gray panels, amber readouts and chunky switches, built for ultrawide walls.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, widescreen, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: mission-control
+    name: Mission Control
+    description: Bone panel, amber readout and toggle-teal palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#cfc9b8'
+      --surface-1: '#ddd8c9'
+      --surface-2: '#e8e4d7'
+      --surface-3: '#c2bba7'
+      --surface-terminal: '#1a150c'
+      --line-subtle: '#a8a08a'
+      --line-strong: '#6e6752'
+      --text: '#26221a'
+      --text-muted: '#5f594a'
+      --text-faint: '#837c68'
+      --brand: '#96600f'
+      --accent: '#0f7d6c'
+      --status-ok: '#2f7d3a'
+      --status-warn: '#96600f'
+      --status-attention: '#b45309'
+      --status-error: '#b3372e'
+      --status-info: '#2f6690'
+      --acmm-level-2: '#2f6690'
+      --acmm-level-5: '#7a4c9c'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Console panels: engraved rims with a label strip. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 2px solid var(--line-strong);
+        box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5);
+      }
+      /* Stencilled instrument labels. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: var(--brand);
+      }
+      .overview-header {
+        font-family: var(--font-mono);
+      }
+      /* Toggle switches: heavy rectangular controls. */
+      .hv-btn {
+        border: 2px solid var(--line-strong);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 2px 0 var(--line-strong);
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+      }
+  feel:
+    density: roomy
+    corners: sharp
+    shadows: flat
+    motion: subtle
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, runs-section, pr-throughput-section, agents-section, review-queue-section, repos-section, inbox-section, advisory-section, fleet-report-section, activity-monitor-section]
+        spans:
+          overview-section: full
+          agents-section: third
+          runs-section: third
+          pr-throughput-section: third
+          review-queue-section: third
+          repos-section: third
+      phone:
+        order: [overview-section, runs-section, agents-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+        spans:
+          overview-section: full
+          agents-section: third
+          runs-section: third
+          pr-throughput-section: third
+      tv:
+        order: [overview-section, runs-section, agents-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: line
+      gauge: arc
+    gridlines: strong
+    curve: linear

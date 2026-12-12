@@ -391,6 +391,9 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	if threadReply {
 		state = "thread_replied"
 	}
+	if r.reviewAction != nil {
+		r.reviewAction(github.AgentAction{Agent: req.Agent, Kind: github.AgentActionReview, At: r.now()})
+	}
 	// The verdict a posted review carried is recorded with it, after the
 	// post, as on GitHub; a failure inside the writer is swallowed there
 	// because the review is already posted.

@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
@@ -42,6 +44,50 @@ var linkedIssueParkLabels = append([]string{
 	config.PRNeedsDecisionStageLabel,
 	config.DefaultNeedsHumanLabel,
 }, config.LegacyNeedsDecisionLabels...)
+
+// filedForHelpReleased reports whether project.filed_for_help_release_after,
+// read through the transport, hands an issue filed at createdAt back to its
+// filer (hivecommons/hive#23105). A transport without the setting never
+// releases.
+func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
+	t, ok := c.transport.(interface {
+		FiledForHelpRelease() (bool, time.Duration)
+	})
+	if !ok {
+		return false
+	}
+	off, after := t.FiledForHelpRelease()
+	return hgithub.FiledForHelpReleased(off, after, createdAt, c.clock())
+}
+
+// filedForHelpGate runs before merge admission, not only once CI is green.
+// Neither approval on the PR nor a new head removes the marker on the issue;
+// project.filed_for_help_release_after releases it as the claim gate does.
+func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
+	app := c.transport.AppBotLogin()
+	text := pr.GetTitle() + "\n" + pr.GetBody()
+	if app == "" || !strings.EqualFold(app, pr.GetUser().GetLogin()) || !strings.Contains(text, "#") {
+		return "", nil
+	}
+	fullRepo := owner + "/" + repo
+	agent := sync.OnceValue(func() string {
+		return hgithub.PROpeningAgent(fullRepo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBody(), app)
+	})
+	// With the usual relay trailer, look up the authoritative audit entry
+	// only if a target is marked. With trailers disabled, the audit entry
+	// distinguishes an agent's PR from other uses of the App.
+	if meta, _ := hgithub.ParseAttributionTrailer(pr.GetBody()); meta.Agent == "" && agent() == "" {
+		return "", nil
+	}
+	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
+	if err != nil {
+		return linkedIssueReasonCheck, err
+	}
+	if filer != "" {
+		return prstage.FiledForHelpReasonPrefix + target + ":" + filer, nil
+	}
+	return "", nil
+}
 
 // linkedIssueBlock returns the reason kind prefix and the label that blocks
 // a PR closing an issue with these labels, or "" when none does. The hold
@@ -95,6 +141,12 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 		readThisTick[n] = isOpenPullRequest(issue)
 		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 			continue
+		}
+		if filer := hgithub.ParseFiledForHelpMarker(issue.GetBody()); filer != "" {
+			agent := hgithub.PROpeningAgent(fullRepo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBody(), c.transport.AppBotLogin())
+			if strings.EqualFold(filer, agent) && !c.filedForHelpReleased(issue.GetCreatedAt().Time) {
+				return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
+			}
 		}
 		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {
 			if kind == linkedIssueReasonNeedsDecisionPrefix {

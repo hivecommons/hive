@@ -22,6 +22,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/graph-gophers/graphql-go v1.11.2
 	github.com/hivecommons/colony v0.4.0
+	github.com/hivecommons/crux v0.4.1-0.20261212080639-08aaf1b8a6a4
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/muesli/termenv v0.16.0
@@ -110,15 +111,3 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-// The Crux agent runtime (hivecommons/hive#17004): developed in
-// hivecommons/crux and consumed here as an ordinary dependency.
-//
-// Pinned to a main commit because the newest tag, v0.4.0, predates packages
-// hive uses (egressmark, prosefilter, claude/claudetest). Replace this with
-// the next tagged release once that tag carries them.
-require github.com/hivecommons/crux v0.4.1-0.20261212021505-ba760e05df42
-
-// The crux CLI the contributor image ships (src/Dockerfile.contributor) is
-// built from the module; the tool directive keeps its packages in go.sum.
-tool github.com/hivecommons/crux/cmd/crux

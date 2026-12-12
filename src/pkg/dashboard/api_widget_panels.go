@@ -1,0 +1,427 @@
+package dashboard
+
+import (
+	"net/http"
+	"sort"
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// Focused desktop widgets (RFC #22969 S-51 follow-up).
+//
+// The monolithic hive-status widget rendered the governor, the agent grid and
+// the repo chips in one card. The five handlers below each serve ONE panel a
+// desktop widget can poll on its own: activity, cost, governor, contributors
+// and customers. Every payload is aggregate-only and read-only, admitted by the
+// widget token exactly like /api/widget/summary and /api/widget/skin. None
+// requires the status snapshot to exist: a hive that has not built one yet (or
+// a test server) gets a valid, empty payload rather than an error, so the
+// widget always renders its plain fallback.
+
+const (
+	// widgetActivityWindowHours is the default window the activity panel counts
+	// over: one day, the desktop glance.
+	widgetActivityWindowHours = 24
+	// widgetActivityRecentRuns caps the recent-run list so the payload (and the
+	// card) stays small.
+	widgetActivityRecentRuns = 5
+	// widgetCostWindowHours bounds the cost sparkline: two days of snapshots.
+	widgetCostWindowHours = 48
+	// widgetCostMaxPoints caps the sparkline length regardless of snapshot
+	// density.
+	widgetCostMaxPoints = 288
+	// widgetContributorsTop is how many contributors the panel names.
+	widgetContributorsTop = 5
+)
+
+// widgetStatusSnapshot returns the current status payload (may be nil) under
+// the read lock, the same way handleWidget reads it.
+func (s *Server) widgetStatusSnapshot() *StatusPayload {
+	s.statusMu.RLock()
+	defer s.statusMu.RUnlock()
+	return s.status
+}
+
+// ── Activity ────────────────────────────────────────────────────────────────
+
+type widgetActivityRun struct {
+	Title       string `json:"title"`
+	Repo        string `json:"repo,omitempty"`
+	Stage       string `json:"stage,omitempty"`
+	Outcome     string `json:"outcome,omitempty"`
+	CompletedAt string `json:"completedAt,omitempty"`
+}
+
+// widgetActivityResponse is the activity panel: recent runs, the PRs and
+// issues the hive opened, and the merges it landed, over the window, with a
+// compact per-bucket merge sparkline.
+type widgetActivityResponse struct {
+	Available     bool                `json:"available"`
+	WindowHours   int                 `json:"windowHours"`
+	Since         string              `json:"since,omitempty"`
+	PRsOpened     int                 `json:"prsOpened"`
+	IssuesCreated int                 `json:"issuesCreated"`
+	Merged        int                 `json:"merged"`
+	Closed        int                 `json:"closed"`
+	BucketSeconds int                 `json:"bucketSeconds"`
+	Sparkline     []int               `json:"sparkline"`
+	RecentRuns    []widgetActivityRun `json:"recentRuns"`
+}
+
+func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
+	resp := widgetActivityResponse{
+		WindowHours: widgetActivityWindowHours,
+		Sparkline:   []int{},
+		RecentRuns:  []widgetActivityRun{},
+	}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+
+	audit := s.audit
+	if audit == nil {
+		audit = &AuditLog{}
+	}
+	now := time.Now().UTC()
+	hours := widgetActivityWindowHours
+	throughput := buildPRThroughputWindow(
+		qualifyPRThroughputEntries(prThroughputEntries(audit), s.mergedRepoQualifier()),
+		now, hours, "", prThroughputRoleMerged,
+	)
+	resp.Since = throughput.Since
+	resp.PRsOpened = throughput.Opened
+	resp.Merged = throughput.Merged
+	resp.Closed = throughput.Closed
+	resp.BucketSeconds = throughput.BucketSeconds
+	for _, b := range throughput.Buckets {
+		resp.Sparkline = append(resp.Sparkline, b.Merged)
+	}
+	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
+
+	if status != nil && status.RunHistory != nil {
+		for i := len(status.RunHistory.Recent) - 1; i >= 0 && len(resp.RecentRuns) < widgetActivityRecentRuns; i-- {
+			run := status.RunHistory.Recent[i]
+			resp.RecentRuns = append(resp.RecentRuns, widgetActivityRun{
+				Title:       run.Title,
+				Repo:        run.Repo,
+				Stage:       run.Stage,
+				Outcome:     run.Outcome,
+				CompletedAt: run.CompletedAt,
+			})
+		}
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// widgetIssueCreatedCount counts issue-creation audit entries inside the
+// window. Issues are not part of PRThroughput's Opened (which counts PRs only),
+// so the activity panel reports them separately.
+func widgetIssueCreatedCount(entries []AuditEntry, now time.Time, hours int) int {
+	since := now.Add(-time.Duration(hours) * time.Hour)
+	count := 0
+	for _, e := range entries {
+		if e.Action != ghpkg.AuditActionAgentIssueCreated && e.Action != ghpkg.AuditActionHiveIssueCreated {
+			continue
+		}
+		t, ok := prThroughputTime(e)
+		if !ok || t.Before(since) || !t.Before(now) {
+			continue
+		}
+		count++
+	}
+	return count
+}
+
+// ── Cost ────────────────────────────────────────────────────────────────────
+
+type widgetCostPoint struct {
+	T   int64   `json:"t"`
+	USD float64 `json:"usd"`
+}
+
+// widgetCostResponse is the cost panel: current spend, the day/week/month
+// windows, the projection against the budget, and a cumulative-$ sparkline.
+type widgetCostResponse struct {
+	Available      bool              `json:"available"`
+	TotalUSD       float64           `json:"totalUsd"`
+	HourUSD        float64           `json:"hourUsd"`
+	DayUSD         float64           `json:"dayUsd"`
+	WeekUSD        float64           `json:"weekUsd"`
+	MonthUSD       float64           `json:"monthUsd"`
+	WindowsPriced  bool              `json:"windowsPriced"`
+	BudgetPctUsed  float64           `json:"budgetPctUsed"`
+	ProjectedPct   float64           `json:"projectedPct"`
+	HoursRemaining float64           `json:"hoursRemaining"`
+	TokenInput     int64             `json:"tokenInput"`
+	TokenOutput    int64             `json:"tokenOutput"`
+	WindowHours    int               `json:"windowHours"`
+	Sparkline      []widgetCostPoint `json:"sparkline"`
+}
+
+func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
+	resp := widgetCostResponse{
+		WindowHours: widgetCostWindowHours,
+		Sparkline:   []widgetCostPoint{},
+	}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+
+	resp.TotalUSD = s.estimatedCost().TotalUSD
+	if status != nil {
+		resp.HourUSD = status.FleetRun.HourUSD
+		resp.DayUSD = status.FleetRun.DayUSD
+		resp.WeekUSD = status.FleetRun.WeekUSD
+		resp.MonthUSD = status.FleetRun.MonthUSD
+		resp.WindowsPriced = status.FleetRun.WindowsPriced
+		resp.BudgetPctUsed = status.Budget.PctUsed
+		resp.ProjectedPct = status.Budget.ProjectedPct
+		resp.HoursRemaining = status.Budget.HoursRemaining
+		resp.TokenInput = status.Tokens.Totals.Input
+		resp.TokenOutput = status.Tokens.Totals.Output
+	}
+
+	// The cost sparkline is cumulative estimated $, trimmed to the window and
+	// capped so a dense snapshot ring cannot bloat the payload.
+	cutoff := time.Now().Add(-time.Duration(widgetCostWindowHours) * time.Hour).UnixMilli()
+	hist := s.CostHistory()
+	for _, e := range hist {
+		if e.Timestamp < cutoff {
+			continue
+		}
+		resp.Sparkline = append(resp.Sparkline, widgetCostPoint{T: e.Timestamp, USD: e.USD})
+	}
+	if len(resp.Sparkline) > widgetCostMaxPoints {
+		resp.Sparkline = resp.Sparkline[len(resp.Sparkline)-widgetCostMaxPoints:]
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// ── Governor ────────────────────────────────────────────────────────────────
+
+type widgetGovernorBudget struct {
+	PctUsed        float64 `json:"pctUsed"`
+	ProjectedPct   float64 `json:"projectedPct"`
+	HoursRemaining float64 `json:"hoursRemaining"`
+	Exhausted      bool    `json:"exhausted"`
+}
+
+type widgetGovernorHold struct {
+	Issues int `json:"issues"`
+	PRs    int `json:"prs"`
+	Total  int `json:"total"`
+}
+
+// widgetGovernorResponse is the governor panel: status first (active, mode,
+// breaker), then the budget, holds and paused lanes. Minimal numbers.
+type widgetGovernorResponse struct {
+	Available        bool                 `json:"available"`
+	Active           bool                 `json:"active"`
+	Mode             string               `json:"mode"`
+	NextKick         string               `json:"nextKick,omitempty"`
+	BreakerEngaged   bool                 `json:"breakerEngaged"`
+	BreakerAgents    []string             `json:"breakerAgents"`
+	Issues           int                  `json:"issues"`
+	PRs              int                  `json:"prs"`
+	Budget           widgetGovernorBudget `json:"budget"`
+	Hold             widgetGovernorHold   `json:"hold"`
+	SuppressedLanes  []string             `json:"suppressedLanes"`
+	LanePauseReasons map[string]string    `json:"lanePauseReasons"`
+	LaneQueueDepths  map[string]int       `json:"laneQueueDepths"`
+	CoveredLanes     map[string]string    `json:"coveredLanes"`
+}
+
+func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
+	resp := widgetGovernorResponse{
+		BreakerAgents:    []string{},
+		SuppressedLanes:  []string{},
+		LanePauseReasons: map[string]string{},
+		LaneQueueDepths:  map[string]int{},
+		CoveredLanes:     map[string]string{},
+	}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+
+	if s.deps != nil && s.deps.AgentMgr != nil {
+		resp.BreakerEngaged, resp.BreakerAgents = s.deps.AgentMgr.BreakerState()
+		if resp.BreakerAgents == nil {
+			resp.BreakerAgents = []string{}
+		}
+	}
+
+	if status != nil {
+		gov := status.Governor
+		resp.Active = gov.Active
+		resp.Mode = gov.Mode
+		resp.NextKick = gov.NextKick
+		resp.Issues = gov.Issues
+		resp.PRs = gov.PRs
+		resp.SuppressedLanes = append(resp.SuppressedLanes, gov.SuppressedLanes...)
+		for lane, reason := range gov.LanePauseReasons {
+			resp.LanePauseReasons[lane] = reason
+		}
+		for lane, depth := range gov.LaneQueueDepths {
+			resp.LaneQueueDepths[lane] = depth
+		}
+		for lane, cov := range gov.CoveredLanes {
+			if len(cov.Contributors) > 0 {
+				resp.CoveredLanes[lane] = cov.Contributors[0]
+			}
+		}
+		resp.Budget = widgetGovernorBudget{
+			PctUsed:        status.Budget.PctUsed,
+			ProjectedPct:   status.Budget.ProjectedPct,
+			HoursRemaining: status.Budget.HoursRemaining,
+			Exhausted:      status.Budget.Exhausted,
+		}
+		resp.Hold = widgetGovernorHold{
+			Issues: status.Hold.Issues,
+			PRs:    status.Hold.PRs,
+			Total:  status.Hold.Total,
+		}
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// ── Contributors ────────────────────────────────────────────────────────────
+
+type widgetContributor struct {
+	Login      string `json:"login"`
+	PRs        int    `json:"prs"`
+	Completed  int    `json:"completed"`
+	TrustTier  string `json:"trustTier,omitempty"`
+	LastActive string `json:"lastActive,omitempty"`
+}
+
+// widgetContributorsResponse is the contributors panel: the pool counters and
+// the top contributors by PRs reported. Contributor identities are not private
+// (unlike customers); only the customers panel is aggregate-only.
+type widgetContributorsResponse struct {
+	Available  bool                `json:"available"`
+	Registered int                 `json:"registered"`
+	Online     int                 `json:"online"`
+	Active     int                 `json:"active"`
+	Abandoned  int                 `json:"abandoned"`
+	TotalPRs   int                 `json:"totalPrs"`
+	Top        []widgetContributor `json:"top"`
+}
+
+func (s *Server) handleWidgetContributors(w http.ResponseWriter, r *http.Request) {
+	resp := widgetContributorsResponse{Top: []widgetContributor{}}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+
+	if status != nil && status.ContributorPool != nil {
+		pool := status.ContributorPool
+		resp.Registered = pool.Registered
+		resp.Online = pool.Online
+		resp.Active = pool.Active
+		resp.Abandoned = pool.Abandoned
+	} else {
+		pool := s.BuildContributorPoolStatus()
+		if pool != nil {
+			resp.Registered = pool.Registered
+			resp.Online = pool.Online
+			resp.Active = pool.Active
+			resp.Abandoned = pool.Abandoned
+		}
+	}
+
+	profiles := listContributorProfiles()
+	sort.SliceStable(profiles, func(i, j int) bool {
+		if profiles[i].TasksWithPR != profiles[j].TasksWithPR {
+			return profiles[i].TasksWithPR > profiles[j].TasksWithPR
+		}
+		return profiles[i].TasksCompleted > profiles[j].TasksCompleted
+	})
+	for _, p := range profiles {
+		resp.TotalPRs += p.TasksWithPR
+		if len(resp.Top) >= widgetContributorsTop || p.GitHubUsername == "" {
+			continue
+		}
+		resp.Top = append(resp.Top, widgetContributor{
+			Login:      p.GitHubUsername,
+			PRs:        p.TasksWithPR,
+			Completed:  p.TasksCompleted,
+			TrustTier:  p.TrustTier,
+			LastActive: p.LastActive,
+		})
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// ── Customers ───────────────────────────────────────────────────────────────
+
+// CustomerAggregate is the derived, aggregate-only customers view the widget
+// renders. It mirrors pkg/customers.Stats but lives here so the dashboard
+// package keeps its "no import of the people store" boundary. It carries
+// NUMBERS ONLY: no name, identity, domain or repository can be represented.
+type CustomerAggregate struct {
+	Derived            bool           `json:"derived"`
+	Total              int            `json:"total"`
+	New7d              int            `json:"new7d"`
+	New30d             int            `json:"new30d"`
+	Previous30d        int            `json:"previous30d"`
+	GrowthPct          float64        `json:"growthPct"`
+	Active7d           int            `json:"active7d"`
+	Active30d          int            `json:"active30d"`
+	ByTag              map[string]int `json:"byTag"`
+	Satisfaction       map[string]int `json:"satisfaction"`
+	PendingSuggestions int            `json:"pendingSuggestions"`
+	Sparkline          []int          `json:"sparkline"`
+}
+
+// customerAggregateSource is implemented by the customers adapter
+// (cmd/hive/customerswire.go). The dashboard holds only the interface so it can
+// serve the aggregate without importing the people store; a hive with the
+// customers feature off simply does not implement it and the widget renders the
+// empty, derived-labelled payload.
+type customerAggregateSource interface {
+	CustomerAggregate() (CustomerAggregate, bool)
+}
+
+func (s *Server) handleWidgetCustomers(w http.ResponseWriter, r *http.Request) {
+	resp := CustomerAggregate{
+		Derived:      true,
+		ByTag:        map[string]int{},
+		Satisfaction: map[string]int{},
+		Sparkline:    []int{},
+	}
+	if h := s.customers.Load(); h != nil && h.svc != nil {
+		if src, ok := h.svc.(customerAggregateSource); ok {
+			if agg, ok := src.CustomerAggregate(); ok {
+				resp = agg
+				resp.Derived = true
+				if resp.ByTag == nil {
+					resp.ByTag = map[string]int{}
+				}
+				if resp.Satisfaction == nil {
+					resp.Satisfaction = map[string]int{}
+				}
+				if resp.Sparkline == nil {
+					resp.Sparkline = []int{}
+				}
+				resp.GrowthPct = customerGrowthPct(resp.New30d, resp.Previous30d)
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// customerGrowthPct is the period-over-period growth of the 30-day new-person
+// count. A zero previous period reports 0 rather than dividing by zero; the
+// widget shows "new base" when total>0 and previous is 0.
+func customerGrowthPct(current, previous int) float64 {
+	if previous <= 0 {
+		return 0
+	}
+	return (float64(current-previous) / float64(previous)) * 100
+}

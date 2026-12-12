@@ -69,7 +69,17 @@ type webhookSetupResponse struct {
 	AppProbeError   string `json:"app_probe_error,omitempty"`
 	CreateAvailable bool   `json:"create_available"`
 
+	// PollingOnly is the owner's declaration (github.webhooks.polling_only,
+	// #23188) that this hive cannot receive webhooks: the card reads
+	// "polling (owner chose polling)" and offers neither banner nor the
+	// one-click hook creation.
+	PollingOnly bool `json:"polling_only"`
+
 	DocsURL string `json:"docs_url"`
+
+	// InstallationAllowlist is github.allowed_installation_accounts and the
+	// installations it refused (hivecommons/hive#22836).
+	InstallationAllowlist ghpkg.InstallationAllowlistSnapshot `json:"installation_allowlist"`
 }
 
 const (
@@ -183,10 +193,13 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 		SecretConfigured:  secretSource != ghpkg.WebhookSecretSourceNone,
 		SecretSource:      secretSource,
 		CanGenerateSecret: secretSource != ghpkg.WebhookSecretSourceEnv,
-		Health:            ghpkg.WebhookHealthSnapshot(),
+		PollingOnly:       s.webhookPollingOnly(),
+		Health:            s.webhookHealthSnapshot(),
 		Org:               org,
 		Repos:             repos,
 		DocsURL:           webhookDocsURL,
+
+		InstallationAllowlist: ghpkg.InstallationAllowlistState(),
 	}
 	if secretSource == ghpkg.WebhookSecretSourceFile {
 		resp.SecretPath = ghpkg.WebhookSecretPath()
@@ -206,7 +219,12 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 			resp.AppOrgHooks, resp.AppRepoHooks = ghpkg.WebhookHookPermissions(info)
 		}
 	}
-	resp.CreateAvailable = resp.SecretConfigured && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
+	// A hook pointed at a payload host GitHub cannot reach (#23269) would
+	// never deliver, so one-click creation is not offered for it either;
+	// except a *.ts.net host, which Tailscale Funnel may make public: there
+	// the first delivery of the created hook proves it reachable.
+	notReachable := resp.Health.ReasonCode == ghpkg.WebhookReasonNotReachable && !webhookPayloadHostMayBeFunnel(resp.PayloadURL)
+	resp.CreateAvailable = resp.SecretConfigured && !resp.PollingOnly && !notReachable && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
 	jsonResponse(w, resp)
 }
 

@@ -78,7 +78,7 @@ class NativeQueueWorkflows(unittest.TestCase):
         pinned = manifest["pinned"]["native-queue-policy.yml"]
         covered = set(manifest["release_lines"]) | {p for p in pinned if not p.startswith("-")}
         covered -= {p[1:] for p in pinned if p.startswith("-")}
-        self.assertEqual(sorted(covered), ["v5", "v6"])
+        self.assertEqual(sorted(covered), ["v5", "v6", "v7"])
 
     def test_owned_gate_retriggers_never_cancel_the_evidence_wait(self):
         # Stage-label flips re-fire the PR-target run every few minutes; a

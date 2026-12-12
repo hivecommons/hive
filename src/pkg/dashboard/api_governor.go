@@ -81,6 +81,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// Per-repo path ignore list (#21574): the patterns the owner declared
 	// out of scope, always an array so the editor can render its empty state.
 	repoIgnorePaths := make(map[string]map[string]any, len(cfg.Project.Repos))
+	repoWaitForBaseChecks := make(map[string][]string, len(cfg.Project.Repos))
 	for _, repo := range cfg.Project.Repos {
 		full := repo
 		if strings.Contains(repo, "/") {
@@ -107,6 +108,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		repoCurrentBase[full] = cbEntry
 		repoOpenPRs[full] = repoOpenPRsPayload(cfg, repo)
 		repoIgnorePaths[full] = repoIgnorePathsPayload(cfg, repo)
+		repoWaitForBaseChecks[full] = nonNilStrings(cfg.WaitForBaseChecks(repo))
 	}
 	// hivecommons/hive#11313 label-driven approval, rendered on the Repos tab
 	// next to the per-repo opt-in. EFFECTIVE values are sent for the defaulted
@@ -185,6 +187,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// auto_merge.nudge_repeat_after (hivecommons/hive#17067): the
 		// same-reason re-nudge window the legacy renudge_interval defers to.
 		"nudgeRepeatAfter": cfg.AutoMerge.NudgeRepeatAfter,
+		// project.filed_for_help_release_after (hivecommons/hive#23105,
+		// #23288): empty, a Go duration, or "off".
+		"filedForHelpReleaseAfter": cfg.Project.FiledForHelpReleaseAfter,
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328): the fold window for a changed
 		// failing-check set.
@@ -242,6 +247,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"repoCurrentBase":                repoCurrentBase,
 		"repoOpenPRs":                    repoOpenPRs,
 		"repoIgnorePaths":                repoIgnorePaths,
+		"repoWaitForBaseChecks":          repoWaitForBaseChecks,
 		"openPRsHiveWide":                cfg.Project.PRsAllowed(),
 		// Kick-list caps, rendered on the Repos tab. The EFFECTIVE values are
 		// sent (defaults and ceiling already resolved) so the fields always
@@ -879,6 +885,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// NudgeRepeatAfter is auto_merge.nudge_repeat_after
 		// (hivecommons/hive#17067); a Go duration, empty restores 72h.
 		NudgeRepeatAfter *string `json:"nudge_repeat_after"`
+		// FiledForHelpReleaseAfter is project.filed_for_help_release_after
+		// (hivecommons/hive#23288): empty, a positive Go duration, or "off".
+		FiledForHelpReleaseAfter *string `json:"filed_for_help_release_after"`
 		// StageNudgeCICooldown is
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328); a Go duration, empty restores 6h.
@@ -1010,6 +1019,10 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.FiledForHelpReleaseAfter != nil && !config.ValidateFiledForHelpReleaseAfter(*body.FiledForHelpReleaseAfter) {
+		jsonError(w, "filed_for_help_release_after must be empty, off, or a positive Go duration such as 24h", http.StatusBadRequest)
+		return
+	}
 	for name, v := range map[string]*string{
 		"stage_nudge_renudge_interval":    body.StageNudgeRenudge,
 		"nudge_repeat_after":              body.NudgeRepeatAfter,
@@ -1114,6 +1127,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	prevIssueFilter := s.deps.Config.Project.IssueFilter
 	prevWritingGuide := s.deps.Config.Project.WritingGuide
 	prevNudgeRepeatAfter := s.deps.Config.AutoMerge.NudgeRepeatAfter
+	prevFiledForHelpReleaseAfter := s.deps.Config.Project.FiledForHelpReleaseAfter
 
 	if body.Labels != nil {
 		filtered := make([]string, 0, len(*body.Labels))
@@ -1202,6 +1216,14 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	if body.NudgeRepeatAfter != nil {
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = strings.TrimSpace(*body.NudgeRepeatAfter)
 	}
+	if body.FiledForHelpReleaseAfter != nil {
+		s.deps.Config.Project.FiledForHelpReleaseAfter = strings.TrimSpace(*body.FiledForHelpReleaseAfter)
+		// The claim gate reads the value cached on the GitHub client, so
+		// install it now rather than at the next restart.
+		if s.deps.GHClient != nil {
+			s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
+		}
+	}
 	if body.StageNudgeCICooldown != nil {
 		s.deps.Config.Governor.Labels.Stage.ContributorNudge.CIFailureCooldown = strings.TrimSpace(*body.StageNudgeCICooldown)
 	}
@@ -1257,6 +1279,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Project.IssueFilter = prevIssueFilter
 		s.deps.Config.Project.WritingGuide = prevWritingGuide
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = prevNudgeRepeatAfter
+		s.deps.Config.Project.FiledForHelpReleaseAfter = prevFiledForHelpReleaseAfter
 		if body.LabelPriority != nil {
 			github.SetLabelPriorityMapping(prevLabels.NormalizedLabelPriorities())
 		}
@@ -1266,6 +1289,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.RequireLabels != nil || body.HardSuppressLabels != nil || nextReporterTrust != nil {
 				s.deps.GHClient.SetIssueFilter(prevIssueFilter)
+			}
+			if body.FiledForHelpReleaseAfter != nil {
+				s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
 			}
 		}
 		writeConfigSaveError(w, err, "label settings unchanged")
@@ -3478,6 +3504,7 @@ func cloneGovernorUpstreamWatch(in config.UpstreamWatchConfig) config.UpstreamWa
 	for key, repo := range in.Repos {
 		repo.Sources = append([]string(nil), repo.Sources...)
 		repo.PRLabels = append([]string(nil), repo.PRLabels...)
+		repo.ExcludePaths = append([]string(nil), repo.ExcludePaths...)
 		out.Repos[key] = repo
 	}
 	return out

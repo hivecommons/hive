@@ -57,12 +57,13 @@ test('fetchBackendsConfig records the litellm entry\'s per-model effort levels',
   const factory = new Function(
     'fetch', 'setTimeout', 'clearTimeout', 'document', 'window', 'console', 'CLI_BACKENDS', 'BACKEND_MODELS',
     'MODEL_REASONING_EFFORTS', 'reconcileModelsAfterDiscovery', 'renderConfigTab',
+    'MODEL_DEFAULT_REASONING_EFFORTS', 'modelDisplayName',
     'let CONFIG_BACKEND_OPTIONS = [];\n' + block + '\nreturn { fetchBackendsConfig };',
   );
   const quiet = { warn: () => {}, log: () => {}, error: () => {} };
   const api = factory(async () => ({ json: async () => body }), () => 0, () => {},
     { getElementById: () => null, querySelectorAll: () => [] }, { _lastAgents: [] }, quiet,
-    ['claude'], {}, MODEL_REASONING_EFFORTS, () => {}, () => {});
+    ['claude'], {}, MODEL_REASONING_EFFORTS, () => {}, () => {}, {}, (backend, model) => model);
   await api.fetchBackendsConfig(true);
   assert.deepStrictEqual(MODEL_REASONING_EFFORTS.litellm, { 'gpt-6.2-sol': ['low', 'medium', 'high'] });
 });

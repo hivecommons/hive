@@ -1,0 +1,206 @@
+# Command - an operations command centre. A dense grid of many small tiles,
+# a status ticker and an aside rail, dark slate with cyan and violet signal
+# accents, monitors-first ordering and sparkline-first charts. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/command
+  name: Command
+  version: "1.0.0"
+  description: Operations command centre. A dense grid of small tiles, a status ticker and an aside rail, dark slate with cyan and violet accents and sparkline-first charts.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [ops, dense, grid, sparkline, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: command
+    name: Command
+    description: Dark slate command grid with cyan and violet signal accents.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace"
+      --surface-0: '#0b0f15'
+      --surface-1: '#111722'
+      --surface-2: '#171f2c'
+      --surface-3: '#1f2937'
+      --surface-terminal: '#070a0f'
+      --line-subtle: '#243040'
+      --line-strong: '#3b4a5e'
+      --text: '#e6edf3'
+      --text-muted: '#9aa7b4'
+      --text-faint: '#67737f'
+      --brand: '#22d3ee'
+      --accent: '#a78bfa'
+      --status-ok: '#34d399'
+      --status-warn: '#fbbf24'
+      --status-attention: '#fb923c'
+      --status-error: '#f87171'
+      --status-info: '#22d3ee'
+      --acmm-level-2: '#22d3ee'
+      --acmm-level-5: '#a78bfa'
+      --chart-1: '#22d3ee'
+      --chart-2: '#a78bfa'
+      --chart-3: '#34d399'
+      --chart-4: '#f472b6'
+      --chart-5: '#fbbf24'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace"
+    background:
+      image: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='48'%20height='48'%3E%3Cpath%20d='M48%200H0V48'%20fill='none'%20stroke='%2322d3ee'%20stroke-width='0.5'%20opacity='0.18'/%3E%3C/svg%3E"
+      scope: page
+      size: 48px 48px
+      opacity: 0.35
+      attachment: fixed
+    custom_css: |
+      /* Slate room with a violet bloom in the far corner. */
+      body {
+        background:
+          radial-gradient(circle at 78% -10%, rgba(167, 139, 250, 0.12), rgba(0, 0, 0, 0) 45%),
+          linear-gradient(180deg, #0b0f15, #090c11);
+      }
+      /* Dense labels: tiny condensed mono against compact readouts. */
+      :root {
+        --fs-2xs: 0.56rem;
+        --fs-xs: 0.64rem;
+        --fs-3xl: 1.7rem;
+      }
+      /* Tiled status cells: a thin cyan rail on every panel. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        background: var(--surface-1);
+        border: 1px solid var(--line-subtle);
+        border-left: 2px solid var(--brand);
+        border-radius: 2px;
+        box-shadow: var(--shadow-card);
+      }
+      /* Instrument labels: violet mono over each tile. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+      .overview-header {
+        font-family: var(--font-mono);
+        font-size: var(--fs-3xl);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        border-radius: 2px;
+        font-family: var(--font-mono);
+        box-shadow: none;
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: soft
+    motion: subtle
+    type_scale: 0.9
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, activity-monitor-section, runs-section, pr-throughput-section, review-queue-section, agents-section, governor, repos-section, inbox-section, advisory-section, cost-panel, token-panel, customers-section]
+        hide: [knowledge-section, search-section, calendar-section, meetings-section, sessions-section, acmm-eval-section, debug-section, audit-section, approvals-section, nous-section, logs-section, agent-activity-section, faq-section, contributors-section]
+        regions:
+          main: [overview-section, activity-monitor-section, runs-section, pr-throughput-section, review-queue-section, agents-section, governor, repos-section, inbox-section]
+          ticker: [advisory-section]
+          aside: [cost-panel, token-panel, customers-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, prs-open, runs-active, review-pending, spend-today, alerts-open]
+          throughput.trend:
+            chart: sparkline
+            range: 24h
+          throughput.metric-sparks:
+            chart: sparkline
+            range: 24h
+          cost.mini:
+            chart: sparkline
+            range: 24h
+          history.sparklines:
+            chart: sparkline
+            range: 24h
+          evidence.sentinel:
+            chart: sparkline
+            range: 24h
+          watchdog.activity:
+            chart: sparkline
+            range: 24h
+          budget.window:
+            chart: arc
+          subscription.gauge:
+            chart: arc
+      phone:
+        only: true
+        order: [activity-monitor-section, runs-section, review-queue-section, agents-section, overview-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, runs-active, review-pending]
+      tablet:
+        order: [overview-section, activity-monitor-section, runs-section, pr-throughput-section, review-queue-section, agents-section, advisory-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: half
+          runs-section: half
+          pr-throughput-section: half
+          review-queue-section: half
+          agents-section: half
+          advisory-section: full
+      desktop:
+        order: [activity-monitor-section, overview-section, runs-section, pr-throughput-section, review-queue-section, agents-section, governor, repos-section, inbox-section, advisory-section, cost-panel, token-panel, customers-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: third
+          runs-section: third
+          pr-throughput-section: third
+          review-queue-section: third
+          agents-section: third
+          governor: third
+          repos-section: third
+          inbox-section: third
+          advisory-section: full
+          cost-panel: third
+          token-panel: third
+          customers-section: third
+      wide:
+        order: [activity-monitor-section, overview-section, runs-section, pr-throughput-section, review-queue-section, agents-section, governor, repos-section, inbox-section, advisory-section, cost-panel, token-panel, customers-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: third
+          runs-section: third
+          pr-throughput-section: third
+          review-queue-section: third
+          agents-section: third
+          governor: third
+          repos-section: third
+          inbox-section: third
+          advisory-section: full
+          cost-panel: third
+          token-panel: third
+          customers-section: third
+      tv:
+        order: [overview-section, activity-monitor-section, runs-section, pr-throughput-section, review-queue-section, agents-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: half
+          runs-section: half
+          pr-throughput-section: third
+          review-queue-section: third
+          agents-section: third
+  charts:
+    defaults:
+      series: sparkline
+      gauge: arc
+      distribution: heat-strip
+    palette: [--chart-1, --chart-2, --chart-3, --chart-4, --chart-5]
+    gridlines: subtle
+    curve: step

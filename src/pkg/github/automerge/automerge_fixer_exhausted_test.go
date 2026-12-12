@@ -444,6 +444,32 @@ func TestFixerExhaustedOnHumanDecisionDoesNotReauthor(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23273: an owner's `/hive decision <text>` that meant
+// "keep it as it is" sent the hive's PR to 070; the fixer ran for it and
+// pushed nothing, and the PR stalled at 070 for good. When the fix
+// dispatcher reports the decision's run pushed no new head, the PR goes
+// back to the owner at 085, told to approve the head to merge it, and is
+// neither re-authored nor closed.
+func TestDecisionFixThatPushedNothingReturnsToOwner(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	key := stageKey("acme", "widget", 90)
+	setStagePRTruth(12)
+
+	status[90] = review.FixDispatchStatus{Attempts: 1, Reason: review.FixDispatchExcludedDecisionNoChange}
+	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), autoMergeReasonHumanChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(key)
+	if rec.Stage != stagelabels.NeedsDecision {
+		t.Fatalf("stage = %s (%q), want 085 after a decision's fix run pushed nothing", rec.Stage, rec.Reason)
+	}
+	if rec.Reauthored() || slices.Contains(o.adopt.prEdits, "90:closed") {
+		t.Fatalf("PR re-authored or closed: %+v edits=%q", rec, o.adopt.prEdits)
+	}
+	if got := decisionComments(o.api); len(got) > 0 && !strings.Contains(got[len(got)-1], "/hive decision approve <reason>") {
+		t.Fatalf("085 comment does not tell the owner how to merge this head: %q", got[len(got)-1])
+	}
+}
+
 func TestHumanDecisionBlocker(t *testing.T) {
 	head := "ccc"
 	verdict := func(v ContributorLaneVerdict) stageObservation {

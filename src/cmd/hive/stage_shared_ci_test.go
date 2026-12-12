@@ -119,3 +119,27 @@ func TestStageHeldWorkflowRunsIndex(t *testing.T) {
 		t.Fatalf("runs the approval sweep has not decided on read as held: %v", got)
 	}
 }
+
+// The stage-072 nudge asks the index whether the hive's own triage covers
+// the head's failures (hivecommons/hive#22886); the triage is per head.
+func TestStageTransientCITriagedIndex(t *testing.T) {
+	t.Cleanup(func() { stageSharedCIIndex.Store(nil) })
+	act := &github.ActionableResult{}
+	act.PRs.Items = []github.PullRequest{
+		{Repo: "acme/server", Number: 22867, HeadSHA: "9d03352f", TransientCITriaged: true},
+		{Repo: "acme/server", Number: 22868, HeadSHA: "bbb"},
+	}
+	publishStageSharedCIIncidents(act)
+
+	if !stageTransientCITriaged("acme/server", 22867, "9d03352f") {
+		t.Fatal("the triaged head must read as triaged")
+	}
+	for _, tc := range []struct {
+		number int
+		head   string
+	}{{22867, "new-head"}, {22867, ""}, {22868, "bbb"}, {1, "9d03352f"}} {
+		if stageTransientCITriaged("acme/server", tc.number, tc.head) {
+			t.Fatalf("#%d@%q must not read as triaged", tc.number, tc.head)
+		}
+	}
+}

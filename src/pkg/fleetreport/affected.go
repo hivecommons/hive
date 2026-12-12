@@ -59,6 +59,13 @@ type AffectedBlock struct {
 	Seen  int
 }
 
+// NormalizeHiveKey canonicalises a hive id exactly as the affected block does
+// (lower-case, runs of non-alphanumerics collapsed to one dash), so a caller
+// holding a raw id from a request can compare it with a parsed block entry.
+func NormalizeHiveKey(hive string) string {
+	return labelValue(hive)
+}
+
 // NormalizeLogin lower-cases a GitHub login and strips the "@" and the hub's
 // "github:" wire prefix. Anything that is not a plausible GitHub username
 // (alphanumerics and single hyphens, at most 39 characters) or that names a
@@ -385,4 +392,41 @@ func UpdateAffected(body string, in AffectedHive, repos []string, bump bool) (st
 		return body, false
 	}
 	return body[:start] + block + body[end:], true
+}
+
+// RemoveAffected returns body with hive dropped from the affected block, the
+// number of hives still affected, and whether anything changed. A body with no
+// block is returned unchanged with a remaining count of 0: the caller falls
+// back to its legacy single-owner close. The repos union is preserved so a
+// fleet issue keeps naming the repositories still affected.
+func RemoveAffected(body, hive string) (string, int, bool) {
+	hive = labelValue(hive)
+	if hive == "" {
+		return body, 0, false
+	}
+	blk, ok := ParseAffected(body)
+	if !ok {
+		return body, 0, false
+	}
+	kept := make([]AffectedHive, 0, len(blk.Hives))
+	for _, h := range blk.Hives {
+		if h.Hive == hive {
+			continue
+		}
+		kept = append(kept, h)
+	}
+	if len(kept) == len(blk.Hives) {
+		return body, len(kept), false
+	}
+	blk.Hives = kept
+	if blk.Seen > len(kept) {
+		blk.Seen = len(kept)
+	}
+	block := blk.Render()
+	start := strings.Index(body, AffectedBlockStart)
+	end := strings.Index(body, AffectedBlockEnd) + len(AffectedBlockEnd)
+	if body[start:end] == block {
+		return body, len(kept), false
+	}
+	return body[:start] + block + body[end:], len(kept), true
 }

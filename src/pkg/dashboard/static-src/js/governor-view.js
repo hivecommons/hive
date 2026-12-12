@@ -1043,7 +1043,7 @@
       if (!b.effort) return '';
       const inferred = (b.inferred_runs || 0) + (b.unknown_runs || 0);
       const mark = inferred ? ` <span class="gov-pr-model-effort-src" title="${inferred} of this row's runs have inferred or unknown effort provenance (shown because the 'all effort' view is on)">~${inferred}</span>` : '';
-      return `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded${inferred ? `; ${inferred} runs of inferred or unknown provenance are folded in` : ''}">${escapeHtml(b.effort)}</span>${mark}`;
+      return ` <b title="Reasoning effort; unknown means none was recorded${inferred ? `; ${inferred} runs of inferred or unknown provenance are folded in` : ''}">(${escapeHtml(b.effort_label || b.effort)})</b>${mark}`;
     }
 
     function governorPRModelReworkTableHtml(data) {
@@ -1057,7 +1057,7 @@
           const unranked = b.effectiveness && !b.effectiveness.rank && !governorPRModelUnattributed(b);
           const effort = governorPRModelEffortChipHtml(b);
           return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}${effort}${unranked ? ' <span class="gov-pr-model-sub">unranked</span>' : ''}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+            <td><b>${escapeHtml(b.model || 'unknown')}</b>${effort}${unranked ? ' <span class="gov-pr-model-sub">unranked</span>' : ''}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
             <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
             <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds ?? '—'}`)}</td>
             <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts ?? '—'}`)}</td>
@@ -1182,7 +1182,12 @@
     // The split view (#22318): one row per model x effort x run
     // configuration, listed under the model rollup.
     function governorPRModelSplitRowHtml(r) {
-      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">#${r.effectiveness_rank || '-'} ${escapeHtml(r.model || 'unknown')}${r.effort ? ` · effort ${escapeHtml(r.effort)}` : ''} · ${escapeHtml(r.configuration || 'unknown')} · score ${(Number(r.score) || 0).toFixed(3)} · ${r.merged_prs || 0} merged of ${r.prs || 0} PRs · ${r.runs || 0} runs</div>`;
+      // #23154/#23109: the server groups spelling variants, puts the CLI and
+      // effort label in the heading, and lists the merged spellings for the
+      // tooltip.
+      const heading = r.heading || `${r.model || 'unknown'} (${r.effort_label || r.effort || 'unknown'})`;
+      const seen = Array.isArray(r.model_spellings) && r.model_spellings.length > 1 ? ` · seen as ${r.model_spellings.join(', ')}` : '';
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(`${r.configuration || 'unknown'}${seen}`)}">#${r.effectiveness_rank || '-'} <b>${escapeHtml(heading)}</b> · ${escapeHtml(r.configuration || 'unknown')} · score ${(Number(r.score) || 0).toFixed(3)} · ${r.merged_prs || 0} merged of ${r.prs || 0} PRs · ${r.runs || 0} runs</div>`;
     }
     function governorPRModelSplitRowsHtml(split) {
       const ranked = (split.ranked || []).map(governorPRModelSplitRowHtml).join('');
@@ -1312,7 +1317,7 @@
               const effortChip = governorPRModelEffortChipHtml(b);
               const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
+                <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(b.model || 'unknown')}</b>${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>

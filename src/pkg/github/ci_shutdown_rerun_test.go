@@ -229,3 +229,106 @@ func TestRerunShutDownCIHead(t *testing.T) {
 		}
 	})
 }
+
+// A head the hive triaged as transient (hivecommons/hive#22886) is re-run
+// whatever its red runs concluded - a step timeout concludes `failure` -
+// once per head, behind the same write-back gate and queue checks.
+func TestRerunTransientCIHead(t *testing.T) {
+	failedHead := func() []*sharedCIRerunPR {
+		return []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Runs: []sharedCIRerunRun{failedRun(22, 2)}}}
+	}
+
+	t.Run("a failed run is re-run once through failed jobs, then the nudge proceeds", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, failedHead())
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if !got.Rerun || got.Skipped != "" {
+			t.Fatalf("outcome = %+v, want a re-run of the failed run", got)
+		}
+		// The shutdown path would have refused the same head.
+		if out, _ := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor"); out.Skipped != "not-shutdown" {
+			t.Fatalf("shutdown outcome = %+v, want not-shutdown", out)
+		}
+		got, err = c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("second rerun: %v", err)
+		}
+		if got.Rerun || got.Waiting || got.Skipped != "not-shutdown" {
+			t.Fatalf("second outcome = %+v, want the nudge to proceed (not-shutdown)", got)
+		}
+		if reruns, posted, _ := fake.snap(); len(reruns) != 1 || reruns[0] != 22 || len(posted) != 0 {
+			t.Fatalf("failed-jobs re-runs = %v posted = %v, want [22] and no comment", reruns, posted)
+		}
+	})
+
+	t.Run("an all-cancelled head keeps the runner-shutdown second attempt", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Runs: []sharedCIRerunRun{
+			{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "cancelled"},
+		}}})
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		for i := 1; i <= ciShutdownRerunMaxPerHead; i++ {
+			got, err := c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+			if err != nil || !got.Rerun {
+				t.Fatalf("rerun %d outcome = %+v err = %v, want a re-run", i, got, err)
+			}
+		}
+		if got, _ := c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor"); got.Skipped != "already-rerun" {
+			t.Fatalf("over budget outcome = %+v, want already-rerun", got)
+		}
+		fake.mu.Lock()
+		full := len(fake.fullReruns)
+		fake.mu.Unlock()
+		if full != ciShutdownRerunMaxPerHead {
+			t.Fatalf("workflow re-runs = %d, want %d", full, ciShutdownRerunMaxPerHead)
+		}
+	})
+
+	t.Run("write-back gate refusal makes no GitHub write", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, failedHead())
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{
+			"org/repo": {Mode: writeback.RepoModeOff},
+		}}, writeback.Deps{}, ""))
+		got, err := c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Skipped != writeback.ReasonRepoOff {
+			t.Fatalf("outcome = %+v, want skipped for %q", got, writeback.ReasonRepoOff)
+		}
+		if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+			t.Fatalf("reruns = %v, want none", reruns)
+		}
+	})
+
+	t.Run("a saturated runner queue holds without spending the budget", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		SetCIPressure(map[string]CIPressureStatus{"repo": {Level: CIPressureLevelSaturated}})
+		t.Cleanup(func() { SetCIPressure(nil) })
+		srv, fake := newSharedCIRerunFake(t, nil, failedHead())
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Skipped != CIShutdownRerunSkippedQueueSaturated {
+			t.Fatalf("outcome = %+v, want skipped queue-saturated", got)
+		}
+		SetCIPressure(nil)
+		if got, err = c.RerunTransientCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor"); err != nil || !got.Rerun {
+			t.Fatalf("after drain outcome = %+v err = %v, want the re-run the saturated pass deferred", got, err)
+		}
+		if reruns, _, _ := fake.snap(); len(reruns) != 1 {
+			t.Fatalf("reruns = %v, want one after the queue drained", reruns)
+		}
+	})
+}

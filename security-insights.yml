@@ -31,9 +31,8 @@ project:
     - name: crux
       url: https://github.com/hivecommons/crux
       comment: |
-        The governed AI agent runtime from Hive, developed and released in
-        its own repository. This repository consumes it as the Go module
-        github.com/hivecommons/crux.
+        The governed AI agent runtime from Hive, published for reuse. A synced
+        copy of this repository's src/crux module with its own releases.
     - name: pluk
       url: https://github.com/hivecommons/pluk
       comment: |
@@ -74,8 +73,9 @@ project:
     - name: vexa
       url: https://github.com/hivecommons/vexa
       comment: |
-        Fork of Vexa-ai/vexa carrying unreleased patches; publishes the
-        vexa-bot images for the shared meeting service quorum drives.
+        Maintained fork of Vexa-ai/vexa carrying fork-only patches that
+        have not been sent upstream; publishes the vexa-bot images for the
+        shared meeting service quorum drives.
     - name: docs
       url: https://github.com/hivecommons/docs
       comment: Source for docs.hivecommons.dev. Project docs are synced from their repositories at build time.

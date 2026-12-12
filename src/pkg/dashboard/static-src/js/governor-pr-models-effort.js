@@ -31,6 +31,7 @@
           backend: b.backend,
           backends: b.backends,
           effort: e.effort || 'unknown',
+          effort_label: e.effort_label,
           // #22390: the combined view's marker counts, so an effort row
           // that folds in inferred or unknown-provenance runs says so.
           inferred_runs: e.inferred_runs || 0,

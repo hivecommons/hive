@@ -96,6 +96,7 @@ ioscan:
     cli_daily_quota: 500     # CLI backend only: calls per UTC day
     endpoint_calls_per_eval: 256  # model endpoint only: calls per scheduler pass (max 4096)
     timeout_s: 20                 # model endpoint only: seconds per request (1 to 300)
+    reasoning_effort: ""          # model endpoint only: OpenAI reasoning_effort (e.g. "none"); empty omits it
     warn_threshold: 0.55
     block_threshold: 0.85
   source_memory_days: 30 # default 30; 0 turns the source memory off
@@ -235,6 +236,17 @@ Settings → Security → Input Defense shows and saves it as "Endpoint
 timeout (seconds)" and the card shows the timeout in effect; the boot log
 line `ioscan semantic classifier enabled` names it in `timeout_s`. A CLI
 backend keeps its own timeout.
+
+**Reasoning effort.** Model endpoint requests cap replies at 180 tokens so
+the classifier stays cheap. A reasoning model that thinks before writing
+its JSON verdict can spend that entire budget on reasoning and fail with
+`invalid_reply`. Set `classifier.reasoning_effort` (for example `none`,
+or `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) to send
+`reasoning_effort` on every model endpoint request while keeping the
+180-token cap; empty (the default) omits `reasoning_effort` so existing
+deployments do not change. Settings → Security → Input Defense shows and
+saves it as "Endpoint reasoning effort", and the boot log line
+`ioscan semantic classifier enabled` names it in `reasoning_effort`.
 
 **Stopped calls.** A `no_endpoint` error, or two `timeout` errors in a row,
 stops classifier calls for the rest of the scheduler pass, so a hung
