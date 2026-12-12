@@ -1,0 +1,1 @@
+- Admin MCP `sessions_list` and `session_log_read` tools: read the Inception (spek) sessions the caller may see, with their status, startup state and error, and the text a session's terminal shows (scrollback plus screen, scrubbed and bounded), so a stuck or failed session can be diagnosed without the dashboard. Read-only, with the dashboard's own session visibility rule.
