@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Focused desktop widgets (RFC #22969 S-51 follow-up): the five panel handlers.
@@ -17,11 +18,12 @@ import (
 // expressions so a test can call the handler directly on its own server, the
 // way the skin tests do.
 var widgetPanelRoutes = map[string]func(*Server, http.ResponseWriter, *http.Request){
-	widgetActivityPath:     (*Server).handleWidgetActivity,
-	widgetCostPath:         (*Server).handleWidgetCost,
-	widgetGovernorPath:     (*Server).handleWidgetGovernor,
-	widgetContributorsPath: (*Server).handleWidgetContributors,
-	widgetCustomersPath:    (*Server).handleWidgetCustomers,
+	widgetActivityPath:       (*Server).handleWidgetActivity,
+	widgetCostPath:           (*Server).handleWidgetCost,
+	widgetGovernorPath:       (*Server).handleWidgetGovernor,
+	widgetContributorsPath:   (*Server).handleWidgetContributors,
+	widgetCustomersPath:      (*Server).handleWidgetCustomers,
+	widgetActivityDetailPath: (*Server).handleWidgetActivityDetail,
 }
 
 func TestWidgetPanelsAdmitOnlyTheWidgetToken(t *testing.T) {
@@ -67,11 +69,12 @@ func TestWidgetPanelsShape(t *testing.T) {
 	s := govServer(t)
 
 	for path, keys := range map[string][]string{
-		widgetActivityPath:     {"available", "windowHours", "prsOpened", "issuesCreated", "merged", "closed", "sparkline", "recentRuns"},
-		widgetCostPath:         {"available", "totalUsd", "hourUsd", "dayUsd", "weekUsd", "monthUsd", "budgetPctUsed", "projectedPct", "windowHours", "sparkline"},
-		widgetGovernorPath:     {"available", "active", "mode", "budget", "hold", "suppressedLanes"},
-		widgetContributorsPath: {"available", "registered", "online", "active", "abandoned", "totalPrs", "top"},
-		widgetCustomersPath:    {"derived", "total", "new7d", "new30d", "growthPct", "active7d", "active30d", "byTag", "satisfaction", "sparkline"},
+		widgetActivityPath:       {"available", "windowHours", "prsOpened", "issuesCreated", "merged", "closed", "sparkline", "recentRuns"},
+		widgetCostPath:           {"available", "totalUsd", "hourUsd", "dayUsd", "weekUsd", "monthUsd", "budgetPctUsed", "projectedPct", "windowHours", "sparkline"},
+		widgetGovernorPath:       {"available", "active", "mode", "budget", "hold", "suppressedLanes"},
+		widgetContributorsPath:   {"available", "registered", "online", "active", "abandoned", "totalPrs", "top"},
+		widgetCustomersPath:      {"derived", "total", "new7d", "new30d", "growthPct", "active7d", "active30d", "byTag", "satisfaction", "sparkline"},
+		widgetActivityDetailPath: {"available", "lanes", "backlog", "needsHuman", "onHold", "moving", "total", "truncated", "items"},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -199,5 +202,155 @@ func TestWidgetPanelsOfflineAreValidJSON(t *testing.T) {
 		if !json.Valid(rec.Body.Bytes()) {
 			t.Errorf("%s offline body is not valid JSON", path)
 		}
+	}
+}
+
+// seedWidgetTrackerCache stores a ready stage-tracker payload in the server's
+// memo cache and gives the server a status snapshot, so the activity-detail
+// handler reads it without building the live tracker (which its test deps do
+// not wire). The cache is fresh, so stageTrackerPayloadFrom serves it as-is.
+func seedWidgetTrackerCache(t *testing.T, s *Server, resp StageTrackerResponse) {
+	t.Helper()
+	body, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal tracker: %v", err)
+	}
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = stageTrackerCache{body: body, etag: "test", generatedAt: time.Now().UTC()}
+	s.stageTrackerCacheMu.Unlock()
+	s.statusMu.Lock()
+	s.status = &StatusPayload{}
+	s.statusMu.Unlock()
+}
+
+func callWidgetActivityDetail(t *testing.T, s *Server) map[string]any {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, widgetActivityDetailPath, nil)
+	s.handleWidgetActivityDetail(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activity-detail = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return body
+}
+
+// TestWidgetActivityDetailLanesMirrorTheMonitorStrip pins the lane sequence to
+// the Activity Monitor's chevron columns: Open → Actionable → Claimed →
+// PR in progress → CI / Review → Merge queue → Merged (the trackerColumn*
+// numbers), so the widget never invents a taxonomy of its own.
+func TestWidgetActivityDetailLanesMirrorTheMonitorStrip(t *testing.T) {
+	s := govServer(t)
+	body := callWidgetActivityDetail(t, s)
+	lanes, _ := body["lanes"].([]any)
+	want := []struct {
+		number float64
+		name   string
+	}{
+		{0, "Open"}, {10, "Actionable"}, {20, "Claimed"}, {30, "PR in progress"},
+		{50, "CI / Review"}, {80, "Merge queue"}, {110, "Merged"},
+	}
+	if len(lanes) != len(want) {
+		t.Fatalf("lanes = %d, want %d: %v", len(lanes), len(want), lanes)
+	}
+	for i, w := range want {
+		lane, _ := lanes[i].(map[string]any)
+		if num, _ := lane["number"].(float64); num != w.number {
+			t.Errorf("lane %d number = %v, want %v", i, lane["number"], w.number)
+		}
+		if name, _ := lane["name"].(string); name != w.name {
+			t.Errorf("lane %d name = %q, want %q", i, lane["name"], w.name)
+		}
+	}
+}
+
+// TestWidgetActivityDetailCountsNeedsHuman: needs-human items are flagged on
+// the item, first in the list, and counted in the header; a normal item keeps
+// its lane index and age. It reuses the tracker's own NeedsHuman/OnHold counts.
+func TestWidgetActivityDetailCountsNeedsHuman(t *testing.T) {
+	s := govServer(t)
+	now := time.Now().UTC()
+	since := now.Add(-5 * time.Minute)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		NeedsHuman: 1,
+		OnHold:     0,
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 1, Kind: "issue", Title: "claimed issue", Stage: 20, StageSince: &since},
+			{Repo: "org/repo", Number: 2, Kind: "pr", Title: "normal PR", Stage: 30, StageSince: &since},
+			{Repo: "org/repo", Number: 3, Kind: "pr", Title: "asking PR", Stage: 100,
+				NeedsHuman: true, NeedsHumanWhy: &StageTrackerNeedsHumanWhy{Reason: "needs approval"}, StageSince: &since},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	if got, _ := body["needsHuman"].(float64); got != 1 {
+		t.Errorf("header needsHuman = %v, want 1", body["needsHuman"])
+	}
+	if got, _ := body["backlog"].(float64); got != 3 {
+		t.Errorf("backlog = %v, want 3", body["backlog"])
+	}
+	if got, _ := body["moving"].(float64); got != 2 {
+		t.Errorf("moving = %v, want 2", body["moving"])
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want 3", len(items))
+	}
+	first, _ := items[0].(map[string]any)
+	if nh, _ := first["needsHuman"].(bool); !nh {
+		t.Errorf("first item should be the needs-human item: %v", first)
+	}
+	if reason, _ := first["needsHumanReason"].(string); reason != "needs approval" {
+		t.Errorf("needsHumanReason = %q, want %q", reason, "needs approval")
+	}
+	// Stage 100 (merge queue) resolves to the Merge gate lane (index 5).
+	if lane, _ := first["lane"].(float64); lane != 5 {
+		t.Errorf("needs-human item lane = %v, want 5", first["lane"])
+	}
+	if name, _ := first["laneName"].(string); name != "Merge queue" {
+		t.Errorf("laneName = %q, want %q", name, "Merge queue")
+	}
+	if age, _ := first["ageSeconds"].(float64); age < 290 || age > 320 {
+		t.Errorf("ageSeconds = %v, want ~300", first["ageSeconds"])
+	}
+	// The claimed issue sits at Claimed (index 2); the normal PR at PR in
+	// progress (index 3).
+	two, _ := items[1].(map[string]any)
+	if lane, _ := two["lane"].(float64); lane != 3 {
+		t.Errorf("normal PR lane = %v, want 3", two["lane"])
+	}
+	three, _ := items[2].(map[string]any)
+	if lane, _ := three["lane"].(float64); lane != 2 {
+		t.Errorf("claimed issue lane = %v, want 2", three["lane"])
+	}
+}
+
+// TestWidgetActivityDetailBoundsItemCount: a big queue is truncated to the
+// named bound while the header counts still describe the whole queue.
+func TestWidgetActivityDetailBoundsItemCount(t *testing.T) {
+	s := govServer(t)
+	total := widgetActivityDetailMaxItems + 5
+	items := make([]StageTrackerItem, 0, total)
+	for i := 0; i < total; i++ {
+		items = append(items, StageTrackerItem{Repo: "org/repo", Number: i + 1, Kind: "issue", Title: "item", Stage: 10})
+	}
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{Items: items})
+
+	body := callWidgetActivityDetail(t, s)
+	got, _ := body["items"].([]any)
+	if len(got) != widgetActivityDetailMaxItems {
+		t.Errorf("items = %d, want bound %d", len(got), widgetActivityDetailMaxItems)
+	}
+	if trunc, _ := body["truncated"].(bool); !trunc {
+		t.Errorf("truncated = %v, want true", body["truncated"])
+	}
+	if tot, _ := body["total"].(float64); tot != float64(total) {
+		t.Errorf("total = %v, want %d", body["total"], total)
+	}
+	if mv, _ := body["moving"].(float64); mv != float64(total) {
+		t.Errorf("moving = %v, want %d", body["moving"], total)
 	}
 }

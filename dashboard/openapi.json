@@ -42423,6 +42423,27 @@
         }
       }
     },
+    "/api/widget/activity-detail": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the activity-detail widget payload",
+        "description": "The hive's work lanes and the items on them, each with its lane progress and age, needs-human items flagged and counted, for the taller focused Ubersicht activity-detail widget. Reuses the memoised stage-tracker payload; titles are the hive's own work queue, never customer data. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/widget/export": {
       "get": {
         "tags": [

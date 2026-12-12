@@ -1,11 +1,15 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Focused desktop widgets (RFC #22969 S-51 follow-up).
@@ -33,6 +37,13 @@ const (
 	widgetCostMaxPoints = 288
 	// widgetContributorsTop is how many contributors the panel names.
 	widgetContributorsTop = 5
+	// widgetActivityDetailMaxItems bounds the activity-detail item list so a
+	// big queue cannot bloat the payload or the card. The header counts still
+	// describe the whole queue; the list is what is truncated.
+	widgetActivityDetailMaxItems = 40
+	// widgetActivityDetailTitleMax caps a rendered title so one long title
+	// cannot dominate a row.
+	widgetActivityDetailTitleMax = 80
 )
 
 // widgetStatusSnapshot returns the current status payload (may be nil) under
@@ -424,4 +435,181 @@ func customerGrowthPct(current, previous int) float64 {
 		return 0
 	}
 	return (float64(current-previous) / float64(previous)) * 100
+}
+
+// ── Activity detail ─────────────────────────────────────────────────────────
+
+type widgetActivityDetailLane struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+}
+
+// widgetActivityDetailLaneNumbers is the Activity Monitor's main strip — the
+// columns stage_tracker_vocabulary.go's trackerColumn* constants head, in
+// pipeline order — plus the merged cap. It mirrors the SPA's
+// STAGE_TRACKER_PATH ([0, 10, 20, 30, 50, 80]) plus its ✓ merged cap, so the
+// widget reads the same lanes the monitor draws rather than inventing a new
+// taxonomy. Each item's progress is stageTrackerItemColumn resolved against
+// this list.
+var widgetActivityDetailLaneNumbers = []int{
+	trackerColumnOpen,
+	trackerColumnActionable,
+	trackerColumnClaimed,
+	trackerColumnPR,
+	trackerColumnReview,
+	trackerColumnMergeGate,
+	trackerColumnMerged,
+}
+
+// widgetActivityDetailLaneName is a lane's operator-facing heading: "Open" and
+// "Merged" for the two caps, else the stage's short caption the monitor's
+// column header prints (stageTrackerShort), derived from the same source.
+func widgetActivityDetailLaneName(column int) string {
+	switch column {
+	case trackerColumnOpen:
+		return "Open"
+	case trackerColumnMerged:
+		return "Merged"
+	}
+	if st := stageByNumber(column); st != stagelabels.None {
+		if short := stageTrackerShort(st); short != "" {
+			return short
+		}
+	}
+	return strconv.Itoa(column)
+}
+
+func widgetActivityDetailLanes() []widgetActivityDetailLane {
+	lanes := make([]widgetActivityDetailLane, 0, len(widgetActivityDetailLaneNumbers))
+	for _, n := range widgetActivityDetailLaneNumbers {
+		lanes = append(lanes, widgetActivityDetailLane{Number: n, Name: widgetActivityDetailLaneName(n)})
+	}
+	return lanes
+}
+
+type widgetActivityDetailItem struct {
+	Repo             string `json:"repo,omitempty"`
+	Number           int    `json:"number"`
+	Kind             string `json:"kind"`
+	Title            string `json:"title"`
+	Stage            int    `json:"stage"`
+	Lane             int    `json:"lane"`
+	LaneName         string `json:"laneName"`
+	AgeSeconds       int64  `json:"ageSeconds"`
+	NeedsHuman       bool   `json:"needsHuman"`
+	OnHold           bool   `json:"onHold"`
+	NeedsHumanReason string `json:"needsHumanReason,omitempty"`
+}
+
+// widgetActivityDetailResponse is the activity-detail panel: the hive's work
+// lanes, a backlog / needs-human / moving header, and the bounded item list —
+// each item with its lane progress (a chevron index) and age in the lane.
+type widgetActivityDetailResponse struct {
+	Available  bool                       `json:"available"`
+	Lanes      []widgetActivityDetailLane `json:"lanes"`
+	Backlog    int                        `json:"backlog"`
+	NeedsHuman int                        `json:"needsHuman"`
+	OnHold     int                        `json:"onHold"`
+	Moving     int                        `json:"moving"`
+	Total      int                        `json:"total"`
+	Truncated  bool                       `json:"truncated"`
+	Items      []widgetActivityDetailItem `json:"items"`
+}
+
+// handleWidgetActivityDetail serves the activity-detail panel. It reuses the
+// memoised /api/stage-tracker payload (never the synchronous builder) so a
+// widget poll adds no evidence read, and reports the same lanes, needs-human
+// markers and per-item column the Activity Monitor renders. It carries the
+// hive's own work queue (titles or short refs), never customer data, a token,
+// a secret or a private setting.
+func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Request) {
+	resp := widgetActivityDetailResponse{
+		Lanes: widgetActivityDetailLanes(),
+		Items: []widgetActivityDetailItem{},
+	}
+	status := s.widgetStatusSnapshot()
+	resp.Available = status != nil
+	if status != nil {
+		now := time.Now().UTC()
+		// markServed=false: an in-process reader adds no SSE nudges. preferStale
+		// keeps this poll from ever being the synchronous tracker builder.
+		body, _, _, _ := s.stageTrackerPayloadFrom(r.Context(), status, now, false, true)
+		if len(body) > 0 {
+			var tr StageTrackerResponse
+			if err := json.Unmarshal(body, &tr); err == nil {
+				resp.NeedsHuman = tr.NeedsHuman
+				resp.OnHold = tr.OnHold
+				resp.Total = len(tr.Items)
+				resp.Backlog = resp.Total
+				resp.Moving = resp.Total - resp.NeedsHuman - resp.OnHold
+				if resp.Moving < 0 {
+					resp.Moving = 0
+				}
+				resp.Items = widgetActivityDetailItems(&tr, now)
+				resp.Truncated = len(resp.Items) < resp.Total
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, resp)
+}
+
+// widgetActivityDetailItems projects the tracker items, needs-human first then
+// furthest along the pipeline, bounded to widgetActivityDetailMaxItems. A
+// truncating poll must never hide the asks, so needs-human ordering comes
+// before lane order.
+func widgetActivityDetailItems(tr *StageTrackerResponse, now time.Time) []widgetActivityDetailItem {
+	items := make([]widgetActivityDetailItem, 0, len(tr.Items))
+	for i := range tr.Items {
+		it := &tr.Items[i]
+		column := stageTrackerItemColumn(it)
+		laneIdx := slices.Index(widgetActivityDetailLaneNumbers, column)
+		if laneIdx < 0 {
+			laneIdx = 0
+		}
+		out := widgetActivityDetailItem{
+			Repo:       it.Repo,
+			Number:     it.Number,
+			Kind:       it.Kind,
+			Title:      widgetActivityDetailTitle(it.Title),
+			Stage:      it.Stage,
+			Lane:       laneIdx,
+			LaneName:   widgetActivityDetailLaneName(column),
+			NeedsHuman: it.NeedsHuman,
+			OnHold:     it.OnHold,
+		}
+		if it.StageSince != nil && now.After(*it.StageSince) {
+			out.AgeSeconds = int64(now.Sub(*it.StageSince) / time.Second)
+		}
+		if it.NeedsHumanWhy != nil {
+			out.NeedsHumanReason = it.NeedsHumanWhy.Reason
+		}
+		items = append(items, out)
+	}
+	slices.SortStableFunc(items, func(a, b widgetActivityDetailItem) int {
+		if a.NeedsHuman != b.NeedsHuman {
+			if a.NeedsHuman {
+				return -1
+			}
+			return 1
+		}
+		return b.Lane - a.Lane
+	})
+	if len(items) > widgetActivityDetailMaxItems {
+		items = items[:widgetActivityDetailMaxItems]
+	}
+	return items
+}
+
+// widgetActivityDetailTitle trims a title to widgetActivityDetailTitleMax on a
+// rune boundary so a multibyte title is never cut mid-rune.
+func widgetActivityDetailTitle(title string) string {
+	if len(title) <= widgetActivityDetailTitleMax {
+		return title
+	}
+	runes := []rune(title)
+	if len(runes) <= widgetActivityDetailTitleMax {
+		return title
+	}
+	return string(runes[:widgetActivityDetailTitleMax]) + "…"
 }
