@@ -215,7 +215,7 @@ func TestSessionPublishToManagedRepoSessionOpenedIn(t *testing.T) {
 	if rec := e.publishReq(t, callerRW, id, body, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("publish naming the configured default = %d %s, want 403", rec.Code, rec.Body.String())
 	}
-	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusOK {
+	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusCreated {
 		t.Fatalf("publish in the session's managed repo = %d: %s", rec.Code, rec.Body.String())
 	}
 	gh.mu.Lock()
