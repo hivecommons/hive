@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiagReadPath(t *testing.T) {
@@ -27,6 +28,9 @@ func TestDiagReadPath(t *testing.T) {
 		{ToolPromptHistoryRead, map[string]any{"agent": "scanner", "window_hours": float64(48)}, "/api/diag/prompt-history", url.Values{"agent": {"scanner"}, "windowHours": {"48"}}},
 		{ToolConfigEffectiveRead, map[string]any{"offset": "40"}, "/api/diag/config", url.Values{"offset": {"40"}}},
 		{ToolConfigEffectiveRead, map[string]any{"offset": float64(0)}, "/api/diag/config", url.Values{}},
+		{ToolKickOutcomesRead, map[string]any{}, "/api/diag/kick-outcomes", url.Values{}},
+		{ToolKickOutcomesRead, map[string]any{"agent": " scanner "}, "/api/diag/kick-outcomes", url.Values{"agent": {"scanner"}}},
+		{ToolKickOutcomesRead, map[string]any{"role": " reviewer ", "outcome": "ended_no_visible_action", "since": "7d"}, "/api/diag/kick-outcomes", url.Values{"role": {"reviewer"}, "outcome": {"ended_no_visible_action"}, "since": {"7d"}}},
 	} {
 		got, err := DiagReadPath(tc.tool, tc.args)
 		if err != nil {
@@ -58,6 +62,9 @@ func TestDiagReadPathRefusals(t *testing.T) {
 		"object max":          {ToolAgentKickRead, map[string]any{"agent": "a", "kick_id": "k", "max_bytes": map[string]any{}}},
 		"word window":         {ToolPromptHistoryRead, map[string]any{"window_hours": "day"}},
 		"negative offset":     {ToolConfigEffectiveRead, map[string]any{"offset": -2}},
+		"agent and role":      {ToolKickOutcomesRead, map[string]any{"agent": "a", "role": "reviewer"}},
+		"unknown outcome":     {ToolKickOutcomesRead, map[string]any{"outcome": "needs_attention"}},
+		"bad since":           {ToolKickOutcomesRead, map[string]any{"since": "yesterday"}},
 		"not a diag tool":     {ToolHiveStatus, map[string]any{}},
 		"log tool is not one": {ToolLogRead, map[string]any{}},
 	} {
@@ -128,7 +135,7 @@ func TestDiagToolsListedReadOnlyWithoutSharedLimit(t *testing.T) {
 			}
 		}
 	}
-	for _, tool := range []string{ToolAgentLogRead, ToolAgentKicksList, ToolAgentKickRead, ToolRunLogRead, ToolRunDetailRead, ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead} {
+	for _, tool := range []string{ToolAgentLogRead, ToolAgentKicksList, ToolAgentKickRead, ToolRunLogRead, ToolRunDetailRead, ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead, ToolKickOutcomesRead} {
 		if !found[tool] {
 			t.Errorf("%s not listed", tool)
 		}
@@ -160,5 +167,31 @@ func TestEncodeResultLeavesDiagResultsAlone(t *testing.T) {
 		if strings.Contains(text, "[masked:") || strings.Contains(text, "_admin_mcp") || strings.Contains(text, "text_preview") {
 			t.Fatalf("%s altered by the outbound encoder: %.300s", data["type"], text)
 		}
+	}
+}
+
+func TestParseKickOutcomesSince(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		raw  string
+		want time.Time
+	}{
+		{"", time.Time{}},
+		{"2026-12-11T10:00:00Z", time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)},
+		{"24h", now.Add(-24 * time.Hour)},
+		{"7d", now.Add(-7 * 24 * time.Hour)},
+	} {
+		got, err := ParseKickOutcomesSince(tc.raw, now)
+		if err != nil || !got.Equal(tc.want) {
+			t.Fatalf("ParseKickOutcomesSince(%q) = %s, %v; want %s", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, raw := range []string{"yesterday", "0d", "-3d", "d"} {
+		if _, err := ParseKickOutcomesSince(raw, now); err == nil {
+			t.Errorf("ParseKickOutcomesSince(%q) accepted", raw)
+		}
+	}
+	if !ValidKickOutcomeKind("ended_no_visible_action") || ValidKickOutcomeKind("needs_attention") {
+		t.Fatal("outcome kind validation is wrong")
 	}
 }

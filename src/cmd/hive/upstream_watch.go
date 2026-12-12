@@ -98,6 +98,7 @@ func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.
 			StartFrom:       startFrom,
 			Commits:         rc.WantsSource(config.UpstreamSourceCommits),
 			Branch:          rc.Branch,
+			ExcludePaths:    rc.ExcludePaths,
 		}, src,
 			upstreamwatch.NewGitHubForkContents(client, owner, repo),
 			store,

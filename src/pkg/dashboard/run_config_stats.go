@@ -244,6 +244,7 @@ func effectiveConfigRow(rc RunConfig) contributeEffectiveConfigRow {
 			Model:   modelfamily.Canonical(rc.ExecutorModel),
 			Heading: rc.Heading(),
 			CLI:     strings.TrimSpace(rc.Backend),
+			Effort:  governorPRModelEffortKey(rc.ExecutorEffort),
 		},
 		ConfigID:       rc.ID,
 		Configuration:  rc.ConfigLabel(),
@@ -322,6 +323,8 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 	for _, st := range rows {
 		rw := st.rework.finish()
 		row := st.row
+		row.EffortLabel = modelStatsEffortLabel(row.Effort, row.InferredRuns)
+		row.Heading = st.rc.headingWithEffort(row.EffortLabel)
 		row.FirstPassMerged, row.FirstPassMergeRate = rw.FirstPassMerged, rw.FirstPassMergeRate
 		row.AvgReviewRounds, row.AvgFixAttempts = rw.AvgReviewRounds, rw.AvgFixAttempts
 		row.Backends, row.Backend = joinedBackends(st.backends)
@@ -362,11 +365,16 @@ func sortEffectiveConfigRows(rows []contributeEffectiveConfigRow, ranked bool) {
 // bucket's. Effectiveness joins run stats for the same configuration only.
 type governorPRModelConfiguration struct {
 	// Heading is the bold one-line name of the configuration (canonical
-	// executor model, effort and CLI backend), with the field that tells
-	// look-alike rows apart appended when needed (hivecommons/hive#23154).
+	// executor model, effort label and CLI backend), with the field that
+	// tells look-alike rows apart appended when needed
+	// (hivecommons/hive#23154, #23109).
 	Heading        string   `json:"heading"`
 	CLI            string   `json:"cli,omitempty"`
 	ModelSpellings []string `json:"model_spellings,omitempty"`
+	Effort         string   `json:"effort"`
+	EffortLabel    string   `json:"effort_label"`
+	InferredRuns   int      `json:"inferred_runs,omitempty"`
+	UnknownRuns    int      `json:"unknown_runs,omitempty"`
 	ConfigID       string   `json:"config_id"`
 	Configuration  string   `json:"configuration"`
 	Mode           string   `json:"mode"`
@@ -431,15 +439,23 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 		b.Configurations = make([]governorPRModelConfiguration, 0, len(slices))
 		for id, sl := range slices {
 			spellings := sortedModelSpellings(sl.spellings)
-			b.Configurations = append(b.Configurations, governorPRModelConfiguration{
-				Heading:       sl.rc.Heading(),
+			c := governorPRModelConfiguration{
 				CLI:           strings.TrimSpace(sl.rc.Backend),
 				ConfigID:      id,
 				Configuration: sl.rc.ConfigLabel(), Mode: sl.rc.Mode, Legacy: sl.rc.Legacy,
 				ModelSpellings: spellings,
 				headingDetail:  configHeadingDetail(sl.rc, spellings, id),
+				Effort:         governorPRModelEffortKey(sl.rc.ExecutorEffort),
 				PRs:            sl.st.prs, Merged: sl.st.merged, governorPRModelSliceStats: sl.st.finish(), Rework: sl.st.rework.finish(),
-			})
+			}
+			// The effort label is known before disambiguation, so a
+			// default-derived row's heading reads "(medium · default)".
+			if rs := runStats[id]; rs != nil {
+				c.InferredRuns, c.UnknownRuns = rs.InferredRuns, rs.UnknownRuns
+			}
+			c.EffortLabel = modelStatsEffortLabel(c.Effort, c.InferredRuns)
+			c.Heading = sl.rc.headingWithEffort(c.EffortLabel)
+			b.Configurations = append(b.Configurations, c)
 		}
 		sort.Slice(b.Configurations, func(i, j int) bool {
 			if b.Configurations[i].PRs != b.Configurations[j].PRs {

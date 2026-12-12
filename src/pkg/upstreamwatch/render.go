@@ -211,7 +211,7 @@ func RenderIssue(upstream string, item Item, j Judgement, label string) Issue {
 		}
 	}
 	renderReleaseCommits(&b, item)
-	b.WriteString("\nPort the change if it still applies, or close this issue as not planned to dismiss it; a dismissed upstream change is never filed again.\n")
+	b.WriteString("\nPort the change if it still applies. To dismiss it, run `hive-open-issue close --repo <owner/repo> <issue-number> --state-reason not_planned` against this issue; a dismissed upstream change is never filed again.\n")
 	b.WriteString("\n")
 	b.WriteString(Marker(upstream, item))
 	b.WriteString("\n")

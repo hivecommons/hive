@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // appendReviewStallSelfReports files the hive's own self-report when the
@@ -67,16 +68,43 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 		Now:        time.Now().UTC(),
 	}
 	for _, s := range stalls {
+		queueDepth := reviewStallQueueDepth(actionable, s.Repo)
 		finding := fleetreport.ObservationFinding{
 			Kind:           s.ReviewStallCauseLabel(),
 			Title:          s.ReviewStallTitle(),
-			Evidence:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
+			Evidence:       s.ReviewStallEvidence(dispatchEnabled, queueDepth),
 			SuspectedCause: reviewStallSuspectedCause(s),
-			NextStep:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
+			NextStep:       s.ReviewStallEvidence(dispatchEnabled, queueDepth),
 			Fingerprint:    s.Fingerprint(),
 		}
 		statusPayload.FleetReport.Reports = append(statusPayload.FleetReport.Reports, fleetreport.BuildObservationReport(finding, meta))
 	}
+}
+
+// reviewStallQueueDepth is the reviewer backlog the report names: open PRs in
+// repo wearing the review-pending stage label, the same queue the reviewer
+// lane depth counts. The dispatch plan's Waiting list is empty while dispatch
+// is disabled, so reporting its length said "review queue depth: 0" beside
+// the green heads the gate was holding (hivecommons/hive#23203).
+func reviewStallQueueDepth(actionable *github.ActionableResult, repo string) int {
+	if actionable == nil {
+		return 0
+	}
+	want := stagelabels.ReviewPending.Label()
+	wantRepo := strings.TrimSpace(repo)
+	count := 0
+	for _, pr := range actionable.PRs.Items {
+		if !strings.EqualFold(strings.TrimSpace(pr.Repo), wantRepo) {
+			continue
+		}
+		for _, label := range pr.Labels {
+			if label == want {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCandidate {

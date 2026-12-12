@@ -133,6 +133,7 @@ type watchRepoPatch struct {
 	MaxIssuesPerRun *int      `json:"max_issues_per_run"`
 	Label           *string   `json:"label"`
 	StartFrom       *string   `json:"start_from"`
+	ExcludePaths    *[]string `json:"exclude_paths"`
 	Candidates      *bool     `json:"candidates"`
 	CandidatesSince *string   `json:"candidates_since"`
 }
@@ -158,7 +159,7 @@ func (upstreamWatchOp) Description() string {
 func (upstreamWatchOp) InputSchema() map[string]any {
 	str := stringSchema()
 	arr := map[string]any{"type": "array", "items": str}
-	repo := map[string]any{"type": "object", "properties": map[string]any{"upstream": str, "sources": arr, "branch": str, "pr_labels": arr, "max_issues_per_run": map[string]any{"type": "integer"}, "label": str, "start_from": str, "candidates": map[string]any{"type": "boolean"}, "candidates_since": str}, "additionalProperties": false}
+	repo := map[string]any{"type": "object", "properties": map[string]any{"upstream": str, "sources": arr, "branch": str, "pr_labels": arr, "max_issues_per_run": map[string]any{"type": "integer"}, "label": str, "start_from": str, "exclude_paths": arr, "candidates": map[string]any{"type": "boolean"}, "candidates_since": str}, "additionalProperties": false}
 	return map[string]any{"type": "object", "properties": map[string]any{"enabled": map[string]any{"type": "boolean"}, "interval": str, "repos": map[string]any{"type": "object", "additionalProperties": map[string]any{"anyOf": []any{repo, map[string]any{"type": "null"}}}}}, "additionalProperties": false}
 }
 func parseWatch(args map[string]any) (watchPatch, error) {
@@ -180,7 +181,7 @@ func parseWatch(args map[string]any) (watchPatch, error) {
 				if !ok {
 					return patch, fmt.Errorf("repository %s must be an object or null", key)
 				}
-				if err := rejectUnknownKeys(entry, "upstream_watch.repos["+key+"]", "upstream", "sources", "branch", "pr_labels", "max_issues_per_run", "label", "start_from", "candidates", "candidates_since"); err != nil {
+				if err := rejectUnknownKeys(entry, "upstream_watch.repos["+key+"]", "upstream", "sources", "branch", "pr_labels", "max_issues_per_run", "label", "start_from", "exclude_paths", "candidates", "candidates_since"); err != nil {
 					return patch, err
 				}
 				if len(entry) == 0 {
@@ -301,6 +302,9 @@ func (op upstreamWatchOp) PreviewWithProvider(ctx context.Context, args map[stri
 		}
 		if v.StartFrom != nil {
 			entry.StartFrom = strings.TrimSpace(*v.StartFrom)
+		}
+		if v.ExcludePaths != nil {
+			entry.ExcludePaths = cleanWatchList(*v.ExcludePaths)
 		}
 		if v.Candidates != nil {
 			entry.Candidates = *v.Candidates

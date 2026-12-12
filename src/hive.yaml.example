@@ -279,6 +279,7 @@ project:
 #       upstream: origin-owner/thing   # optional owner/repo
 #       sources: [releases, prs]       # default: both
 #       pr_labels: [bug, security]     # empty = all merged PRs
+#       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
 #       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate

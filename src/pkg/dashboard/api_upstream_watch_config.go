@@ -20,6 +20,7 @@ type upstreamWatchRepoPatch struct {
 	MaxIssuesPerRun *int      `json:"max_issues_per_run,omitempty"`
 	Label           *string   `json:"label,omitempty"`
 	StartFrom       *string   `json:"start_from,omitempty"`
+	ExcludePaths    *[]string `json:"exclude_paths,omitempty"`
 	Candidates      *bool     `json:"candidates,omitempty"`
 	CandidatesSince *string   `json:"candidates_since,omitempty"`
 }
@@ -59,6 +60,7 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 	for k, v := range prev.Repos {
 		v.Sources = append([]string(nil), v.Sources...)
 		v.PRLabels = append([]string(nil), v.PRLabels...)
+		v.ExcludePaths = append([]string(nil), v.ExcludePaths...)
 		next.Repos[k] = v
 	}
 
@@ -123,6 +125,9 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 		}
 		if patch.StartFrom != nil {
 			entry.StartFrom = sanitizeString(*patch.StartFrom)
+		}
+		if patch.ExcludePaths != nil {
+			entry.ExcludePaths = upstreamWatchCleanList(*patch.ExcludePaths)
 		}
 		if patch.Candidates != nil {
 			entry.Candidates = *patch.Candidates

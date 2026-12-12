@@ -159,7 +159,7 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 	}
 
 	req := &gh.IssueRequest{State: gh.Ptr("closed")}
-	if sr := strings.TrimSpace(opts.StateReason); sr != "" {
+	if sr := strings.TrimSpace(opts.StateReason); !isPR && sr != "" {
 		req.StateReason = gh.Ptr(sr)
 	}
 	if _, _, err := c.client.Issues.Edit(ctx, owner, repoName, number, req); err != nil {

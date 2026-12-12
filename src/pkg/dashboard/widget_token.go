@@ -33,6 +33,10 @@ import (
 // token and asks github.com about it) never sees or forwards it.
 const (
 	widgetSummaryPath = "/api/widget/summary"
+	// widgetSkinPath serves the resolved widget palette (RFC #22969 S-51).
+	// The token admits it for the same reason it admits the summary: both
+	// are read-only widget surfaces, and the palette names a skin, not data.
+	widgetSkinPath    = "/api/widget/skin"
 	widgetTokenHeader = "X-Hive-Widget-Token"
 	widgetTokenPrefix = "hwt_"
 	widgetTokenBytes  = 32
@@ -163,9 +167,10 @@ func touchWidgetToken(hash string, now time.Time) {
 }
 
 // widgetTokenAuthenticates is authenticate's hook: true only for a GET/HEAD of
-// the widget summary path carrying a valid widget token.
+// the widget read-only paths (the phone-widget summary and the widget skin
+// palette, RFC #22969 S-51) carrying a valid widget token.
 func widgetTokenAuthenticates(r *http.Request) bool {
-	if r.URL.Path != widgetSummaryPath {
+	if r.URL.Path != widgetSummaryPath && r.URL.Path != widgetSkinPath {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

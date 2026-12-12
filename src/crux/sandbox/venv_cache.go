@@ -81,10 +81,10 @@ func VenvCacheRoot(configured, workDir string) string {
 	return filepath.Join(dataRoot, filepath.FromSlash(VenvCacheSubdir))
 }
 
-// VenvCacheKey hashes the repo identity and every lockfile present in the
-// checkout. Different dependency sets get different keys; an absent lockfile
-// yields ok=false so a non-Python repo is never assigned a shared venv.
-func VenvCacheKey(repo, workspace string) (key string, ok bool) {
+// VenvCacheKey hashes the repo identity, Python lockfiles, and extra key files.
+// An absent lockfile or an unreadable or unsafe extra file disables sharing.
+// Extra file paths must be relative to and resolve within the workspace.
+func VenvCacheKey(repo, workspace string, extraFiles ...string) (key string, ok bool) {
 	h := sha256.New()
 	wrote := false
 	for _, name := range venvLockfiles {
@@ -100,6 +100,28 @@ func VenvCacheKey(repo, workspace string) (key string, ok bool) {
 	if !wrote {
 		return "", false
 	}
+	if len(extraFiles) > 0 {
+		root, err := os.OpenRoot(workspace)
+		if err != nil {
+			return "", false
+		}
+		defer root.Close()
+		for _, name := range extraFiles {
+			if !filepath.IsLocal(name) {
+				return "", false
+			}
+			info, err := root.Stat(name)
+			if err != nil || !info.Mode().IsRegular() {
+				return "", false
+			}
+			data, err := root.ReadFile(name)
+			if err != nil {
+				return "", false
+			}
+			fmt.Fprintf(h, "extra:%d:%s%d:", len(name), name, len(data))
+			_, _ = h.Write(data)
+		}
+	}
 	fmt.Fprintf(h, "repo:%s", repo)
 	sum := hex.EncodeToString(h.Sum(nil))
 	// 16 hex characters (64 bits) is plenty for a per-hive cache; collisions
@@ -112,11 +134,11 @@ func VenvCacheKey(repo, workspace string) (key string, ok bool) {
 // directory when a shared environment applies. A pre-existing real .venv
 // (checked into the repo, or created before hive linked it) is left alone:
 // clobbering a repository's own environment is worse than missing the cache.
-func PrepareVenv(workspace, cacheRoot, repo string, now time.Time) (string, bool, error) {
+func PrepareVenv(workspace, cacheRoot, repo string, now time.Time, extraFiles ...string) (string, bool, error) {
 	if strings.TrimSpace(cacheRoot) == "" {
 		return "", false, nil
 	}
-	key, ok := VenvCacheKey(repo, workspace)
+	key, ok := VenvCacheKey(repo, workspace, extraFiles...)
 	if !ok {
 		return "", false, nil
 	}

@@ -58,6 +58,7 @@ func TestUpstreamWatchUIHasNoUndefinedCallees(t *testing.T) {
 		"it.issue_url", "it.state", "it.recorded_at",
 		"data.interval", "data.project_repos", "repo.config", "c.upstream",
 		"c.sources", "c.branch", "c.pr_labels", "c.max_issues_per_run", "c.label",
+		"c.exclude_paths",
 		"c.candidates", "c.candidates_since", "repo.candidates", "cand.enabled",
 		"cand.backfilling", "cand.label", "cand.cursor", "cand.last_run_at",
 		"cand.counts", "cand.open", "cand.recent", "it.pr_url", "it.pr",

@@ -15,6 +15,26 @@ type SandboxVenvCacheConfig struct {
 	MaxEntries int `yaml:"max_entries,omitempty" json:"max_entries,omitempty"`
 	// MaxBytes caps the cache size. <=0 keeps DefaultVenvCacheMaxBytes.
 	MaxBytes int64 `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+	// ExtraKeyFiles adds repository-relative files to the cache key.
+	// An absent per-agent list inherits the global list; an empty list clears it.
+	ExtraKeyFiles []string `yaml:"extra_key_files" json:"extra_key_files"`
+}
+
+// SandboxVenvCacheOverride changes only the agent's key inputs. Cache
+// location, enablement and eviction limits belong to the shared cache.
+type SandboxVenvCacheOverride struct {
+	ExtraKeyFiles []string `yaml:"extra_key_files" json:"extra_key_files"`
+}
+
+// SandboxVenvExtraKeyFiles resolves an agent's additional cache-key files.
+func (a AgentConfig) SandboxVenvExtraKeyFiles(global AgentSandboxConfig) []string {
+	if a.Sandbox != nil && a.Sandbox.VenvCache != nil && a.Sandbox.VenvCache.ExtraKeyFiles != nil {
+		return a.Sandbox.VenvCache.ExtraKeyFiles
+	}
+	if global.VenvCache != nil {
+		return global.VenvCache.ExtraKeyFiles
+	}
+	return nil
 }
 
 const (
