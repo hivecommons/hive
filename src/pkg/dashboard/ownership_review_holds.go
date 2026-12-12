@@ -41,6 +41,7 @@ func init() {
 // the dispatch state (its human holds and fix attempts) and the review-links
 // ledger. Ownership reads the same records so the two surfaces agree.
 type reviewSwarmState struct {
+	org      string // qualifies bare repository names from the actionable snapshot
 	dispatch review.DispatchState
 	// dispatchLoaded is true once the dispatch state was read, or found
 	// missing (nothing was ever dispatched). An unreadable file leaves it
@@ -234,15 +235,18 @@ func (e ownershipEnv) reviewHolds(pr github.PullRequest) []pipeline.ReviewHold {
 	if len(e.reviewVerdicts) == 0 && len(e.reviewSwarm.dispatch.Human) == 0 && len(e.reviewSwarm.dispatch.Fixes) == 0 && len(e.reviewSwarm.dispatch.FixAttempts) == 0 {
 		return nil
 	}
+	// Use the same identity as the pipeline queue and the sweep's release
+	// ledger. A bare name alone cannot identify a release across owners.
+	repo := github.ReviewQueueFullRepo(pr.Repo, e.reviewSwarm.org)
 	in := pipeline.Inputs{
-		PR:       github.ReviewQueueEntry{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, HiveAuthored: prAgentRole(pr) != ""},
+		PR:       github.ReviewQueueEntry{Repo: repo, Number: pr.Number, HeadSHA: pr.HeadSHA, HiveAuthored: prAgentRole(pr) != ""},
 		Verdicts: e.reviewVerdicts,
 		Dispatch: e.reviewSwarm.dispatch,
 	}
-	if link, ok := lookupReviewLink(e.reviewSwarm.links, pr.Repo, reviewPipelineBareRepo(pr.Repo), pr.Number); ok {
+	if link, ok := lookupReviewLink(e.reviewSwarm.links, repo, reviewPipelineBareRepo(repo), pr.Number); ok {
 		in.ReviewLink = &link
 	}
-	if release, ok := github.ReviewHoldReleaseFor(e.reviewSwarm.releases, pr.Repo, pr.Number); ok {
+	if release, ok := github.ReviewHoldReleaseFor(e.reviewSwarm.releases, repo, pr.Number); ok {
 		in.HoldRelease = &release
 	}
 	return pipeline.ReviewHolds(in)
