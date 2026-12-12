@@ -1,6 +1,7 @@
 package skin
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,8 +11,9 @@ import (
 )
 
 // launchSkinCount is the size of the authored launch collection (S-47's four
-// characterful skins plus S-48's eight range skins and the TV wallboard).
-const launchSkinCount = 12
+// characterful skins, S-48's eight range skins, the TV wallboard, the four
+// radical default skins and the customer-first basic view).
+const launchSkinCount = 17
 
 // Every launch skin must load, validate, carry a digest that round-trips,
 // and compile the CSS a viewer would be served.
@@ -178,11 +180,13 @@ func TestLaunchskinsAreDistinct(t *testing.T) {
 // carry them until that layer lands, so this reads the raw YAML; once the
 // fields parse, Validate owns this and the test still passes.
 func TestLaunchskinChartsAndWidgetsFollowLookLayer(t *testing.T) {
-	chartKinds := map[string]bool{"sparkline": true, "bars": true, "line": true, "donut": true, "table": true, "heat-strip": true, "arc": true}
-	chartSlots := map[string]bool{"series": true, "share": true, "gauge": true, "distribution": true}
-	chartRanges := map[string]bool{"24h": true, "7d": true, "14d": true, "30d": true}
-	chartGridlines := map[string]bool{"none": true, "subtle": true, "strong": true}
-	chartCurves := map[string]bool{"linear": true, "monotone": true, "step": true}
+	// The enums live in one place, skin.go, so the test cannot drift from
+	// Validate's own chart-kind, slot, range, gridline and curve lists.
+	kindSet := stringSet(chartKinds)
+	slotSet := stringSet(chartSlots)
+	rangeSet := stringSet(chartRanges)
+	gridlineSet := stringSet(chartGridlines)
+	curveSet := stringSet(chartCurves)
 	widgetKeyRe := regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 	chartTokenRe := regexp.MustCompile(`^--chart-[1-8]$`)
 
@@ -210,10 +214,10 @@ func TestLaunchskinChartsAndWidgetsFollowLookLayer(t *testing.T) {
 		if ch, ok := spec["charts"].(map[string]any); ok {
 			if defs, ok := ch["defaults"].(map[string]any); ok {
 				for slot, kind := range defs {
-					if !chartSlots[slot] {
+					if !slotSet[slot] {
 						t.Errorf("%s charts.defaults slot %q is not a look-layer slot", name, slot)
 					}
-					if s, _ := kind.(string); !chartKinds[s] {
+					if s, _ := kind.(string); !kindSet[s] {
 						t.Errorf("%s charts.defaults.%s = %q is not a look-layer chart kind", name, slot, s)
 					}
 				}
@@ -228,10 +232,10 @@ func TestLaunchskinChartsAndWidgetsFollowLookLayer(t *testing.T) {
 					}
 				}
 			}
-			if s, _ := ch["gridlines"].(string); s != "" && !chartGridlines[s] {
+			if s, _ := ch["gridlines"].(string); s != "" && !gridlineSet[s] {
 				t.Errorf("%s charts.gridlines = %q is not a look-layer choice", name, s)
 			}
-			if s, _ := ch["curve"].(string); s != "" && !chartCurves[s] {
+			if s, _ := ch["curve"].(string); s != "" && !curveSet[s] {
 				t.Errorf("%s charts.curve = %q is not a look-layer choice", name, s)
 			}
 		}
@@ -252,10 +256,10 @@ func TestLaunchskinChartsAndWidgetsFollowLookLayer(t *testing.T) {
 						t.Errorf("%s layouts.%s.%s widget key %q is not a section or section.slot", name, surface, ff, key)
 					}
 					widget, _ := w.(map[string]any)
-					if s, _ := widget["chart"].(string); s != "" && !chartKinds[s] {
+					if s, _ := widget["chart"].(string); s != "" && !kindSet[s] {
 						t.Errorf("%s layouts.%s.%s widgets.%s chart %q is not a look-layer chart kind", name, surface, ff, key, s)
 					}
-					if s, _ := widget["range"].(string); s != "" && !chartRanges[s] {
+					if s, _ := widget["range"].(string); s != "" && !rangeSet[s] {
 						t.Errorf("%s layouts.%s.%s widgets.%s range %q is not a look-layer range", name, surface, ff, key, s)
 					}
 				}
@@ -290,6 +294,157 @@ func TestLaunchskinEmbeddedTree(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("wallboard %s missing from the embedded launch skins", WallboardID)
+	}
+}
+
+// radicalLaunchIDs are the five proofs that a skin is not a theme: four
+// structurally radical default looks plus the customer-first basic view.
+var radicalLaunchIDs = []string{
+	"hive/broadcast", "hive/phosphor", "hive/editorial", "hive/command", "hive/basic-view",
+}
+
+// launchFormFactors is every device block a launch skin is expected to
+// arrange, so a per-device reading pattern is a layout, not an inherited one.
+var launchFormFactors = []string{"base", "phone", "tablet", "desktop", "wide", "tv"}
+
+func stringSet(values []string) map[string]bool {
+	out := make(map[string]bool, len(values))
+	for _, v := range values {
+		out[v] = true
+	}
+	return out
+}
+
+// layoutSignature serialises a skin's compiled spoke snapshot for every form
+// factor into one comparable string, so two skins that only recolour each
+// other cannot pass as distinct.
+func layoutSignature(sk Skin) string {
+	var b strings.Builder
+	for _, ff := range launchFormFactors {
+		raw, _ := json.Marshal(CompileLayout(sk, "spoke", ff))
+		b.Write(raw)
+	}
+	return b.String()
+}
+
+// The radical launch skins must each arrange every form factor, move the
+// design structurally rather than cosmetically, and be pairwise distinct on
+// palette, feel and compiled layout.
+func TestRadicalLaunchskinsAreStructurallyDistinct(t *testing.T) {
+	palettes := map[string]string{}
+	feels := map[string]string{}
+	layouts := map[string]string{}
+	for _, id := range radicalLaunchIDs {
+		sk, ok := Builtin(id)
+		if !ok {
+			t.Fatalf("%s missing from Builtin", id)
+		}
+		if err := Validate(&sk); err != nil {
+			t.Errorf("%s does not validate: %v", id, err)
+			continue
+		}
+		if !sk.HasSurface("spoke") {
+			t.Errorf("%s does not declare the spoke surface", id)
+		}
+		for _, ff := range launchFormFactors {
+			if _, ok := sk.Spec.Layouts["spoke"][ff]; !ok {
+				t.Errorf("%s has no spoke.%s layout", id, ff)
+			}
+		}
+		// Structural, not cosmetic: at least one device must change order,
+		// visibility, regions or spans away from the identity snapshot.
+		moved := false
+		for _, ff := range launchFormFactors {
+			snap := CompileLayout(sk, "spoke", ff)
+			if snap.Only || len(snap.Hidden) > 0 || len(snap.Regions) > 0 || len(snap.Spans) > 0 {
+				moved = true
+			}
+		}
+		if !moved {
+			t.Errorf("%s compiles to the identity layout; it changes nothing structural", id)
+		}
+		tok := sk.Spec.Theme.Tokens
+		palette := tok["--surface-0"] + "/" + tok["--brand"]
+		if prev := palettes[palette]; prev != "" {
+			t.Errorf("%s and %s share the page-and-brand palette %q", prev, id, palette)
+		}
+		palettes[palette] = id
+		f := sk.Spec.Feel
+		if f == nil {
+			t.Fatalf("%s has no feel", id)
+		}
+		feel := f.Density + "/" + f.Corners + "/" + f.Shadows + "/" + f.Motion
+		if prev := feels[feel]; prev != "" {
+			t.Errorf("%s and %s share the feel %s", prev, id, feel)
+		}
+		feels[feel] = id
+		layout := layoutSignature(sk)
+		if prev := layouts[layout]; prev != "" {
+			t.Errorf("%s and %s compile to the same layout", prev, id)
+		}
+		layouts[layout] = id
+	}
+}
+
+// Each radical skin must express its brief with the levers the layout system
+// actually compiles, so a future edit cannot quietly flatten it back to the
+// default dashboard.
+func TestRadicalLaunchskinsExpressTheirDesign(t *testing.T) {
+	must := func(id string) Skin {
+		sk, ok := Builtin(id)
+		if !ok {
+			t.Fatalf("%s missing", id)
+		}
+		return sk
+	}
+
+	broadcast := must("hive/broadcast")
+	if got := CompileLayout(broadcast, "spoke", "tv").Spans["activity-monitor-section"]; got != "full" {
+		t.Errorf("broadcast tv activity stream span = %q, want full", got)
+	}
+	if len(CompileLayout(broadcast, "spoke", "base").Regions["ticker"]) == 0 {
+		t.Errorf("broadcast has no ticker region")
+	}
+
+	phosphor := must("hive/phosphor")
+	if !CompileLayout(phosphor, "spoke", "base").Only {
+		t.Errorf("phosphor is not an only-view")
+	}
+	for section, span := range CompileLayout(phosphor, "spoke", "desktop").Spans {
+		if span != "full" {
+			t.Errorf("phosphor desktop %s span = %q, want a single full column", section, span)
+		}
+	}
+
+	editorial := must("hive/editorial")
+	if got := editorial.Spec.Charts.Defaults["series"]; got != "area" {
+		t.Errorf("editorial series chart = %q, want area", got)
+	}
+	if len(CompileLayout(editorial, "spoke", "base").Regions["aside"]) == 0 {
+		t.Errorf("editorial has no secondary aside region")
+	}
+
+	command := must("hive/command")
+	if got := CompileLayout(command, "spoke", "desktop").Spans["runs-section"]; got != "third" {
+		t.Errorf("command desktop runs-section span = %q, want third", got)
+	}
+	if got := command.Spec.Charts.Defaults["series"]; got != "sparkline" {
+		t.Errorf("command series chart = %q, want sparkline", got)
+	}
+
+	basic := must("hive/basic-view")
+	base := CompileLayout(basic, "spoke", "base")
+	if len(base.Layout.Main) == 0 || base.Layout.Main[0] != "customers-section" {
+		t.Errorf("basic-view does not lead with customers: %v", base.Layout.Main)
+	}
+	desktop := CompileLayout(basic, "spoke", "desktop")
+	for _, hidden := range []string{"runs-section", "pr-throughput-section", "review-queue-section", "governor", "advisory-section", "repos-section", "inbox-section"} {
+		if !desktop.Hidden[hidden] {
+			t.Errorf("basic-view desktop still shows maintainer section %s", hidden)
+		}
+	}
+	if desktop.Hidden["customers-section"] {
+		t.Errorf("basic-view desktop hides customers-section")
 	}
 }
 
