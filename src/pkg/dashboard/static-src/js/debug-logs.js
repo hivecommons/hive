@@ -338,7 +338,7 @@
           ? `${label}: ${q.remaining}/${q.limit} remaining (${q.pct}% free). ${q.resetAt}`
           : `${label}: ${q.used}/${q.limit} used (${q.pct}%). Resets ${q.resetAt}`;
         const fill = Math.max(0, Math.min(50, Math.round(q.pct / 2)));
-        return `<span class="debug-quota-chip ${cls}" title="${escapeHtml(title)}"><span class="debug-quota-label">${escapeHtml(label)}</span><svg class="debug-quota-gauge" width="54" height="10" viewBox="0 0 54 10" role="img" aria-label="${escapeHtml(title)}"><title>${escapeHtml(title)}</title><rect class="debug-quota-gauge-track" x="1" y="2" width="50" height="6" rx="3"/><rect class="debug-quota-gauge-fill" x="1" y="2" width="${fill}" height="6" rx="3"/></svg><span class="debug-quota-frac">${frac}</span></span>`;
+        return `<span class="debug-quota-chip ${cls} debug-quota-meter" title="${escapeHtml(title)}"><span class="debug-quota-label">${escapeHtml(label)}</span><svg class="debug-quota-gauge" width="54" height="10" viewBox="0 0 54 10" role="img" aria-label="${escapeHtml(title)}"><title>${escapeHtml(title)}</title><rect class="debug-quota-gauge-track" x="1" y="2" width="50" height="6" rx="3"/><rect class="debug-quota-gauge-fill" x="1" y="2" width="${fill}" height="6" rx="3"/></svg><span class="debug-quota-frac">${frac}</span></span>`;
       }).join('');
       const label = quotas.map(q => q.semantics === 'remaining' ? `${q.label} ${q.remaining}/${q.limit} remaining` : `${q.label} ${q.used}/${q.limit} used`).join(', ');
       return `<span class="mini-summary-strip debug-quota-strip" role="group" aria-label="${escapeHtml(label)}">${chips}</span>`;
