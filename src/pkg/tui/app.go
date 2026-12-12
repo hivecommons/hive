@@ -2069,33 +2069,32 @@ func (m model) handleSSEDropped(msg sseDroppedMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// sseStatusAgent is the subset of the dashboard's status agent entry that this
-// frame renders. Fields are transcribed from dashboard.FrontendAgent
-// (src/pkg/dashboard/server.go), which is what both the full status payload
-// and the lighter `agent-status` payload carry under `agents`.
-//
-// It is deliberately narrow. The wire object has some sixty fields; decoding
-// the four that decide a status glyph keeps this file from becoming a second,
-// drifting copy of the dashboard's model — the same reason client.Agent
-// documents itself as exactly the /api/agents contract and nothing more.
-type sseStatusAgent struct {
-	Name      string `json:"name"`
-	Enabled   bool   `json:"enabled"`
-	Paused    bool   `json:"paused"`
-	State     string `json:"state"`
-	LastError string `json:"lastError,omitempty"`
-}
-
-// sseAgentStateRunning is the one agent.ProcessState value that means the
-// process is up ("running"; the only other is "stopped").
-const sseAgentStateRunning = "running"
+// sseStatusAgent is the dashboard's status agent entry, which both the full
+// status payload and the lighter `agent-status` payload carry under `agents`.
+type sseStatusAgent = client.AgentLive
 
 // sseStatusPayload is the envelope both stream event types share. The full
 // status payload has a great deal more in it, and the JSON decoder discards
 // every key not named here without retaining it.
+//
+// The governor's mode arrives in a different place on each event type: the
+// full snapshot nests it under `governor`, the agent-only push sends it as
+// `govMode`. Either names the mode a "no cadence" agent is held in.
 type sseStatusPayload struct {
 	Timestamp string           `json:"timestamp"`
 	Agents    []sseStatusAgent `json:"agents"`
+	GovMode   string           `json:"govMode"`
+	Governor  struct {
+		Mode string `json:"mode"`
+	} `json:"governor"`
+}
+
+// mode is the governor mode either event type carried.
+func (p sseStatusPayload) mode() string {
+	if p.Governor.Mode != "" {
+		return p.Governor.Mode
+	}
+	return p.GovMode
 }
 
 // paneMsgs translates one stream event into the pane messages it supports.
@@ -2117,11 +2116,9 @@ type sseStatusPayload struct {
 // GovernorMsg.EvalInterval is filled from the model's cache (T29). It is
 // configuration from /api/config/governor and is absent from this payload, so
 // before T29 it was sent as zero — which meant the first stream event silently
-// blanked an interval the poll had already fetched. AgentState.LastActivity is
-// still left zero, for a reason no cache can fix: the payload's per-agent
-// timestamp (`lastKick`) is a pre-formatted server-local display string, so a
-// real instant cannot be recovered from it, and panes.Agents renders zero as
-// "—".
+// blanked an interval the poll had already fetched. Per-agent kick times come
+// from the payload's RFC 3339 `lastKickAt` / `nextKickAt`, not the display
+// string `lastKick`.
 func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	var payload sseStatusPayload
 	if err := event.Decode(&payload); err != nil {
@@ -2132,16 +2129,8 @@ func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	}
 
 	var msgs []tea.Msg
-	// The roster comes from the poll, the states from the stream. Before the
-	// first poll returns there is no roster to join onto, and sending the
-	// states alone would blank the pane — so this waits, which costs at most
-	// the one in-flight fetch Init issued.
-	if states := sseAgentStates(payload.Agents); states != nil && len(m.agents) > 0 {
-		msgs = append(msgs, panes.AgentsMsg{
-			Agents:     m.agents,
-			States:     states,
-			ObservedAt: sseObservedAt(payload.Timestamp),
-		})
+	if msg, ok := m.agentStatesMsg(payload.Agents, payload.mode(), payload.Timestamp); ok {
+		msgs = append(msgs, msg)
 	}
 
 	// The interval comes from the model's cache, NOT from this payload, which
@@ -2158,10 +2147,33 @@ func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	return msgs
 }
 
+// agentStatesMsg joins a stream event's live agent states onto the polled
+// roster.
+//
+// The roster comes from /api/agents, the states from the stream. Before the
+// first roster read returns there is nothing to join onto, and sending the
+// states alone would blank the pane — so this waits, which costs at most the
+// one in-flight fetch Init issued.
+//
+// The reconcile poll deliberately does not deliver states: a refresh issued
+// right after a pause or resume must not overwrite the write's authoritative
+// result with a snapshot that may predate it (see panes.AgentsMsg).
+func (m model) agentStatesMsg(agents []sseStatusAgent, mode, timestamp string) (panes.AgentsMsg, bool) {
+	states := sseAgentStates(agents, mode)
+	if states == nil || len(m.agents) == 0 {
+		return panes.AgentsMsg{}, false
+	}
+	return panes.AgentsMsg{
+		Agents:     m.agents,
+		States:     states,
+		ObservedAt: sseObservedAt(timestamp),
+	}, true
+}
+
 // sseAgentStates keys the live states by agent name, the key panes.AgentsMsg
 // joins on. It returns nil for a payload with nothing usable, which is the
 // signal to leave the pane's existing states alone rather than clear them.
-func sseAgentStates(agents []sseStatusAgent) map[string]panes.AgentState {
+func sseAgentStates(agents []sseStatusAgent, mode string) map[string]panes.AgentState {
 	if len(agents) == 0 {
 		return nil
 	}
@@ -2170,33 +2182,12 @@ func sseAgentStates(agents []sseStatusAgent) map[string]panes.AgentState {
 		if agent.Name == "" {
 			continue
 		}
-		states[agent.Name] = panes.AgentState{Status: agent.status()}
+		states[agent.Name] = liveAgentState(agent, mode)
 	}
 	if len(states) == 0 {
 		return nil
 	}
 	return states
-}
-
-// status maps the wire's several state fields onto the pane's three.
-//
-// The order is the priority order an operator reads them in: a recorded error
-// is the thing to say about an agent even while it is nominally running, and a
-// paused agent is paused whatever its process is doing. A stopped-but-not
-// -errored agent lands on paused, which is also what the poll-only path shows
-// for a disabled one (panes.Agents.agentLine) — the pane has no fourth status
-// and adding one is a pane change, which this task does not make.
-func (a sseStatusAgent) status() panes.AgentStatus {
-	switch {
-	case a.LastError != "":
-		return panes.AgentStatusError
-	case a.Paused || !a.Enabled:
-		return panes.AgentStatusPaused
-	case a.State == sseAgentStateRunning:
-		return panes.AgentStatusRunning
-	default:
-		return panes.AgentStatusPaused
-	}
 }
 
 // sseObservedAt reads the payload's own publish time, which is RFC 3339 (
