@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.165.2)
+
+### Fixed
+
+- Inception (spek) sessions make new-session and Start again behaviour clear: **+ New session** always opens the form (it no longer toggles it closed), a selected tab that disappears falls back to a live session or to none with a notice instead of silently showing an ended session, and **Start again** is a secondary button that first confirms the name, group, CLI and sharing setting it copies, keeping the ended session and its scrollback. (#23350)
+
 ## 2026-12-12 (v6.165.1)
 
 ### Fixed
