@@ -432,7 +432,7 @@ func parseDecisionOptionLetter(decision string) (letter, note string) {
 		return ch, ""
 	}
 	trimmedLeft := strings.TrimLeft(rest, " \t")
-	for _, sep := range []string{"—", "–", "-", ":", ",", ";", ")", "."} {
+	for _, sep := range []string{"\u2014", "\u2013", "-", ":", ",", ";", ")", "."} {
 		if strings.HasPrefix(trimmedLeft, sep) {
 			return ch, strings.TrimSpace(trimmedLeft[len(sep):])
 		}
@@ -459,7 +459,7 @@ func (m unparkMenu) resolveDecision(decision string) string {
 	if strings.Contains(strings.ToLower(note), strings.ToLower(text)) {
 		return letter + ": " + note
 	}
-	return letter + ": " + text + " — " + note
+	return letter + ": " + text + " - " + note
 }
 
 // UnparkDecisionInstruction renders the agent instruction for an issue that

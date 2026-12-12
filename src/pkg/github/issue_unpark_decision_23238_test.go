@@ -63,7 +63,7 @@ func TestSweepIssueUnparkDecisionSpellsOutOptionText(t *testing.T) {
 			{"B.", "B: " + mediaWriter487OptionBText},
 			{"option B", "B: " + mediaWriter487OptionBText},
 			{"Option b.", "B: " + mediaWriter487OptionBText},
-			{"B — already how the repo works", "B: " + mediaWriter487OptionBText + " — already how the repo works"},
+			{"B — already how the repo works", "B: " + mediaWriter487OptionBText + " - already how the repo works"},
 			{"A fix for the login bug", "A fix for the login bug"},
 			{"keep 10 stable tags", "keep 10 stable tags"},
 			{"D", "D"},
