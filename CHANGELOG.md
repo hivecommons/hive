@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.168.0)
+
+### Added
+
+- `hivectl tui` lists the hive's Inception sessions with `S` and attaches to the chosen one by id through the dashboard's `/terminal` proxy, returning to the overlay on detach; it tells apart sessions being off, an empty list, a refused credential, and a session that was removed or stopped before attach ([#23380](https://github.com/hivecommons/hive/issues/23380)).
+- `hivectl tui` gains a fleet controls overlay on `F`: it shows the circuit breaker, Drain mode and the governor boost as the hive reports them, and engages or releases, enables or disables, or sets or clears each one after a y/n confirmation, re-reading the state from the server after every change. (#23374)
+
+### Fixed
+
+- **A bare skin reference now resolves to the newest prerelease in the local skin library.** The library ordered versions by `major.minor.patch` only, so with `2.0.0-rc.1` and `2.0.0-rc.2` imported, `owner/slug` served `rc.1`. It now uses the same semver precedence as the skin marketplace.
+- `hivectl tui`: unfocused panes now keep a blank column at each edge, so neighbouring panes no longer run together (a Tokens cost no longer reads straight into the next Events timestamp) and changing focus no longer reflows a pane's content (#23393).
+
 ## 2026-12-12 (v6.167.0)
 
 ### Added
