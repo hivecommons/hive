@@ -1848,8 +1848,8 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
-	// assignmentTimes records, per contributor identity (identityOf), the wall-clock
-	// times of the task_assign messages that identity has been handed. It backs the
+	// assignmentTimes records, per contributor account (accountOf), the wall-clock
+	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were
 	// admin-writable and displayed by the Management & Operations control-plane
 	// (#2562) as if authoritative, but selectTask enforced only max_concurrent, so
@@ -1860,7 +1860,7 @@ type ContributeWSHub struct {
 	// exactly `rateLimitHourWindow` / `rateLimitDayWindow` after it was taken, so a
 	// contributor who hit max_per_hour can resume as soon as their oldest assignment
 	// in the trailing hour ages out. The counter is ASSIGNMENTS (each task handed
-	// out), mirroring max_concurrent's "tasks handed to this identity" semantics and
+	// out), mirroring max_concurrent's "tasks handed to this account" semantics and
 	// the max_tasks_per_hour/day field naming; it is not gated on completion. Old
 	// entries beyond the day window are pruned on every recording pass so the map
 	// stays bounded. Guarded by rateMu.
