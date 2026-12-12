@@ -109,5 +109,12 @@ func runBoot(b *boot, seq bootSequence) {
 			return
 		}
 	}
+	// Every boot phase has completed. Open the readiness gate here, not at
+	// MarkReady (which fires mid-boot), so readinessProbe (/api/readyz) only
+	// reports Ready once this pod can take over serving. The listener-bound
+	// half is set by dashboard.Server.Start.
+	if b.dashSrv != nil {
+		b.dashSrv.MarkServing()
+	}
 	seq.loop(b)
 }

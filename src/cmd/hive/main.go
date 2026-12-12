@@ -4943,6 +4943,8 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	deps.spawn("dashboard-serve", func() {
 		if err := deps.serve(b.dashSrv); err != nil {
 			b.logger.Error("dashboard server failed", "error", err)
+			// Never leave the readiness gate open behind a dead listener.
+			b.dashSrv.MarkListenerStopped("dashboard server failed: " + err.Error())
 		}
 	})
 

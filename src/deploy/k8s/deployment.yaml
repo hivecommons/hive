@@ -231,8 +231,11 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
           readinessProbe:
+            # /api/readyz, NOT /api/health: health answers mid-boot, so
+            # readiness must report whether the hive can serve. See
+            # pkg/dashboard/readiness.go.
             httpGet:
-              path: /api/health
+              path: /api/readyz
               port: dashboard
             initialDelaySeconds: 10
             periodSeconds: 10
