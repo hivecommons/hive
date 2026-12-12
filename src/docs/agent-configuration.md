@@ -1690,7 +1690,7 @@ An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-hel
 - a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working.
 - `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
 
-The setting has no dashboard or admin-MCP control yet; set it in `hive.yaml`. An unparsable or non-positive duration keeps the default.
+The setting can be set in `hive.yaml`, in the dashboard Settings view (Labels tab), or through the admin MCP (`project.filed_for_help_release`). An unparsable or non-positive duration keeps the default.
 
 ```yaml
 project:

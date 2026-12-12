@@ -612,7 +612,6 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.checkouts_dir # TODO #11854
-project.filed_for_help_release_after # TODO #11854 (#23105 added the key; Settings control pending)
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
 project.issue_filter.agent_proposal.title_prefixes[] # agent proposal gate; yaml-only (#15329)

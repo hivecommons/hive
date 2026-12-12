@@ -1216,7 +1216,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`                                                                                                                                                                                                                 |
+| Stale contributor PRs        | `governor.stage_labels`, `project.filed_for_help_release`                                                                                                                                                                                                                 |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
@@ -1535,6 +1535,11 @@ The timer keys are widening the same way: a repository added to
 `person_grace` where repositories are listed, lets the hive take over a
 person's PR it could not take over before (see
 [stage-labels.md](labels-and-control-signals/stage-labels.md#a-persons-idle-pr-the-opt-in-takeover-timer)).
+
+`project.filed_for_help_release` sets `project.filed_for_help_release_after`
+through `PUT /api/config/governor/labels` (owner only): `release_after` is a
+positive Go duration such as `24h`, `off`, or `""` to keep the filed-for-help
+marker until a maintainer removes it.
 
 `agent.cadences` and `writeback.kind_policy` change two more settings an
 owner otherwise changes on the dashboard, through the endpoints those
