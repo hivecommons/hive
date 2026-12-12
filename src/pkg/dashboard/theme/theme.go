@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -529,6 +530,15 @@ func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 		out["--shadow-card"] = derivedLightShadowCard
 		out["--shadow-raised"] = derivedLightShadowRaised
 		out["--shadow-modal"] = derivedLightShadowModal
+		// Dark-leaning skins carry bright label colours that wash out on the
+		// light surfaces. Darken those foreground tokens until they read on
+		// every light surface; --accent is left alone (it is the skin's identity).
+		surfaces := []string{out["--surface-0"], out["--surface-1"], out["--surface-2"], out["--surface-3"]}
+		for _, token := range lightLegibleLabelTokens {
+			if value, ok := out[token]; ok {
+				out[token] = legibleOnLight(value, surfaces)
+			}
+		}
 		return out
 	}
 	out["--surface-0"] = mixHex(derivedDarkSurface0Base, accent, derivedDarkSurface0AccentRatio)
@@ -546,6 +556,66 @@ func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 	out["--shadow-raised"] = derivedDarkShadowRaised
 	out["--shadow-modal"] = derivedDarkShadowModal
 	return out
+}
+
+// lightLegibleLabelTokens are the foreground label colours that a dark-leaning
+// skin's light-mode palette must darken to stay readable on light surfaces.
+var lightLegibleLabelTokens = []string{
+	"--brand", "--status-ok", "--status-warn", "--status-attention",
+	"--status-error", "--status-info", "--acmm-level-2", "--acmm-level-5",
+}
+
+// lightLegibleMinRatio is the WCAG AA contrast floor for label text.
+const lightLegibleMinRatio = 4.5
+
+// legibleOnLight returns color, darkened toward derivedLightText in small
+// steps, until it reaches lightLegibleMinRatio against every surface. Values
+// that are not hex colours are returned unchanged. If no step reaches the
+// floor, derivedLightText is returned; it clears the floor on every derived
+// light surface of every dark skin (TestLightLegibleFallbackMeetsFloor).
+func legibleOnLight(color string, surfaces []string) string {
+	if _, ok := parseHexColor(color); !ok {
+		return color
+	}
+	const steps = 20
+	for step := 0; step <= steps; step++ {
+		candidate := mixHex(color, derivedLightText, float64(step)/steps)
+		if minLegibilityRatio(candidate, surfaces) >= lightLegibleMinRatio {
+			return candidate
+		}
+	}
+	return derivedLightText
+}
+
+// minLegibilityRatio is the lowest WCAG contrast ratio of fg against bgs.
+func minLegibilityRatio(fg string, bgs []string) float64 {
+	lowest := math.Inf(1)
+	for _, bg := range bgs {
+		if _, ok := parseHexColor(bg); !ok {
+			continue
+		}
+		hi, lo := legibilityLuminance(fg), legibilityLuminance(bg)
+		if hi < lo {
+			hi, lo = lo, hi
+		}
+		if ratio := (hi + 0.05) / (lo + 0.05); ratio < lowest {
+			lowest = ratio
+		}
+	}
+	return lowest
+}
+
+// legibilityLuminance is the WCAG relative luminance of a hex colour.
+func legibilityLuminance(value string) float64 {
+	rgb, _ := parseHexColor(value)
+	channel := func(v int) float64 {
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(rgb[0]) + 0.7152*channel(rgb[1]) + 0.0722*channel(rgb[2])
 }
 
 func firstColor(values ...string) string {
