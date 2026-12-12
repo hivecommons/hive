@@ -132,3 +132,76 @@ func TestReviewVerdictGateRecordedDecisionApproveReleases(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#23353, seen on Danathar/appbox#253: the owner answered
+// the swarm's finding with `/hive decision approve` on head A, then the
+// hive merged the base in (head B, diff against base unchanged) and the
+// decision was carried to B. B has no swarm aggregate, and the delta planner
+// never dispatches one for a base-merge-only change, so the gate held B as
+// no-review-bundle forever with human_approver empty. The carried approval
+// now clears B as it cleared A; an approval that never cleared A, or one
+// recorded on B itself, does not.
+func TestSelfMergeReviewGateCarriedDecisionApproveClearsRefreshedHead(t *testing.T) {
+	const headA, headB = "sha-decided", "sha-refreshed"
+	for _, tc := range []struct {
+		name        string
+		decidedOn   ReviewGateVerdict
+		carriedFrom string
+		wantReason  string
+		wantOutcome string
+		wantBy      string
+	}{
+		{name: "approval carried from a requires_human head", decidedOn: reviewGateRequiresHuman, carriedFrom: headA, wantOutcome: ReviewGateOutcomeHumanApproved, wantBy: "danathar"},
+		{name: "approval carried from a changes_requested head", decidedOn: reviewGateChanges, carriedFrom: headA, wantOutcome: ReviewGateOutcomeHumanApproved, wantBy: "danathar"},
+		{name: "approval carried from an unreviewed head", decidedOn: reviewGateNoBundle, carriedFrom: headA, wantReason: autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle, wantOutcome: ReviewGateOutcomeNoBundle},
+		{name: "approval recorded on the refreshed head itself", decidedOn: reviewGateRequiresHuman, wantReason: autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle, wantOutcome: ReviewGateOutcomeNoBundle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widget/pulls/253/reviews" {
+					t.Fatalf("unexpected request: %s %s", r.Method, r.URL.String())
+				}
+				json.NewEncoder(w).Encode([]map[string]any{})
+			}))
+			defer api.Close()
+
+			var rec reviewGateRecords
+			c := newReviewGateSweepClient(api.URL, ReviewGate{
+				Mode: func() string { return ReviewGateModeEnforce },
+				Verdict: func(_ string, _ int, head string) ReviewGateVerdict {
+					if head == headA {
+						return tc.decidedOn
+					}
+					return reviewGateNoBundle
+				},
+			}, &rec)
+			store := review.NewHumanChangeRequests("")
+			// The record as hgithub.DecisionCarrier.Carry leaves it once it
+			// has verified B is the App's base merge into A.
+			if err := store.Record(review.HumanChangeRequest{
+				Repo: "acme/widget", Number: 253, HeadSHA: headB, CarriedFromHead: tc.carriedFrom,
+				Source: review.HumanChangeRequestSourceDecision, SourceID: 2530,
+				Actor: "Danathar", Body: "approve", Kind: review.HumanChangeRequestKindApprove,
+				CommentedAt: reviewHoldVerdictAt.Add(time.Hour), RecordedAt: reviewHoldVerdictAt.Add(time.Hour),
+			}); err != nil {
+				t.Fatalf("record: %v", err)
+			}
+			c.humanChangeRequests = store
+
+			reason := c.mergeReviewGate(context.Background(), "acme/widget", "acme", "widget", stageLaneSelf, 253, nil, headB, "", false)
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			if len(rec.evals) != 1 {
+				t.Fatalf("evaluations = %+v, want one", rec.evals)
+			}
+			e := rec.evals[0]
+			if e.HeadSHA != headB || e.Outcome != tc.wantOutcome || e.HumanApprover != tc.wantBy || e.WouldHold != (tc.wantReason != "") {
+				t.Fatalf("evaluation = %+v, want outcome %q human_approver %q", e, tc.wantOutcome, tc.wantBy)
+			}
+			if tc.wantBy != "" && e.Overrode != ReviewGateOutcomeNoBundle {
+				t.Fatalf("overrode = %q, want %q", e.Overrode, ReviewGateOutcomeNoBundle)
+			}
+		})
+	}
+}

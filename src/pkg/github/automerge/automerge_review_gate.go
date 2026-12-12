@@ -286,6 +286,14 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 			// result the live review form already did.
 			approver, ok = c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
 		}
+		if !ok && (outcome == ReviewGateOutcomeNoBundle || outcome == ReviewGateOutcomeDispatchDisabled) {
+			// The hive's own base refresh moved the PR to a head the swarm
+			// has not reviewed, and delta review skips a head whose only
+			// change is that merge (hivecommons/hive#23185). An owner
+			// approval carried onto it answers the head as it answered the
+			// decided one (hivecommons/hive#23353).
+			approver, ok = c.carriedHumanApprovalForHead(ctx, owner, repo, number, head, gate.Verdict)
+		}
 		if ok {
 			humanApprover = approver
 			overrode = outcome
@@ -406,6 +414,41 @@ func (c *Engine) recordedHumanApprovalForHead(ctx context.Context, owner, repo s
 		return "", false
 	}
 	login := strings.ToLower(strings.TrimSpace(req.Actor))
+	c.noteStageTrustedHumanApproval(owner, repo, number, head, login)
+	return login, true
+}
+
+// carriedHumanApprovalForHead is a `/hive decision approve` carried onto
+// head over the hive's own base refresh (CarriedFromHead set, see
+// hgithub.DecisionCarrier.Carry: a verified App merge of the base that left
+// the PR's diff untouched) when that approval cleared the gate on the head
+// it was decided on: the swarm's verdict there is requires_human or
+// changes_requested, the outcomes a recorded approval answers. The new head
+// then counts as human-approved, as the decided head did, instead of
+// waiting forever for a review the delta planner never dispatches for a
+// base-merge-only change (hivecommons/hive#23353). An approval recorded
+// without a swarm verdict on the decided head never cleared it there, so it
+// does not clear the refreshed head either.
+func (c *Engine) carriedHumanApprovalForHead(ctx context.Context, owner, repo string, number int, head string, verdict ReviewGateVerdictFunc) (string, bool) {
+	if c == nil || c.humanChangeRequests == nil || verdict == nil || strings.TrimSpace(head) == "" {
+		return "", false
+	}
+	req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", head)
+	if !ok || !req.IsApproval() {
+		return "", false
+	}
+	from := strings.TrimSpace(req.CarriedFromHead)
+	if from == "" || from == strings.TrimSpace(head) {
+		return "", false
+	}
+	decided := reviewGateOutcome(verdict(owner+"/"+repo, number, from))
+	if decided != ReviewGateOutcomeRequiresHuman && !strings.HasPrefix(decided, ReviewGateOutcomeChangesRequested) {
+		return "", false
+	}
+	login := strings.ToLower(strings.TrimSpace(req.Actor))
+	if login == "" {
+		return "", false
+	}
 	c.noteStageTrustedHumanApproval(owner, repo, number, head, login)
 	return login, true
 }
