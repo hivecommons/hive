@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.175.1)
+
+### Fixed
+
+- Flow balance now counts your-turn work, so a queue waiting on people says "N of M open items need your decision" instead of blaming the drain lanes; drain work is counted from the actionable PR bucket (the same units as the blocked count), the drain advisory now reads "Drain lanes are the bottleneck ... Drain mode (producer hold) would not help." so it is not mistaken for Drain mode, and a posted flow-balance alert clears once the state no longer warrants it (#23478).
+
 ## 2026-12-12 (v6.175.0)
 
 ### Added
