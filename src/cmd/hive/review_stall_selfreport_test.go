@@ -69,3 +69,31 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#23198: the evidence named config keys without their values
+// and the next step repeated the whole evidence block. Both make the report
+// hard to act on, so show the resolved values and a single next action.
+func TestReviewStallSelfReportResolvedConfigAndNextStep(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Governor.ReviewGate.Mode = config.ReviewGateModeEnforce
+	payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
+	appendReviewStallSelfReports(cfg, greenStallActionable(), review.DispatchPlan{}, payload, nil)
+	if len(payload.FleetReport.Reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(payload.FleetReport.Reports))
+	}
+	body := payload.FleetReport.Reports[0].Body
+	for _, want := range []string{
+		"review.require_approval=false",
+		"review.fan_out=false (effective=false)",
+		"review.reviewers.autoscale.enabled=false",
+		"governor.review_gate.mode=enforce",
+		"| next step | set review.require_approval: true",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("report body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "| next step | gate reason:") {
+		t.Fatalf("next step repeats the evidence block:\n%s", body)
+	}
+}

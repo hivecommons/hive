@@ -72,6 +72,11 @@ type ReviewStall struct {
 	// Enforcers names the config knobs that still require a verdict while
 	// dispatch is off. Set by the caller; empty for a no-free-reviewer stall.
 	Enforcers []string
+	// ResolvedConfig is the operator-facing rendering of the knobs that decide
+	// this gate, with their resolved values. The caller sets it from the live
+	// config; the key-name-only line is kept for pure callers that have no
+	// config to read.
+	ResolvedConfig string
 }
 
 // Key identifies the self-report across cycles: cause plus repo. It is the
@@ -214,7 +219,11 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 	if len(s.Enforcers) > 0 {
 		fmt.Fprintf(&b, "verdict required by: %s\n", strings.Join(s.Enforcers, ", "))
 	}
-	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewer_autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
+	if resolved := strings.TrimSpace(s.ResolvedConfig); resolved != "" {
+		fmt.Fprintf(&b, "resolved config: %s\n", resolved)
+	} else {
+		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewers.autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
+	}
 	b.WriteString("held heads:\n")
 	for _, p := range s.PRs {
 		fmt.Fprintf(&b, "  - #%d @ %s", p.Number, shortSHA(p.HeadSHA))
@@ -226,12 +235,18 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 		}
 		b.WriteString("\n")
 	}
-	if s.Cause == ReviewStallCauseDispatchDisabled {
-		b.WriteString("action: set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict.\n")
-	} else {
-		b.WriteString("action: free reviewer capacity for this repository - add a reviewer replica or enable review.reviewer_autoscale - or the heads wait for a reviewer that is never idle.\n")
-	}
+	fmt.Fprintf(&b, "action: %s\n", s.ReviewStallAction())
 	return b.String()
+}
+
+// ReviewStallAction is the single thing an operator can do to clear this
+// stall. The observation's next step uses it instead of repeating the whole
+// evidence block, so the report says what to change as well as what is wrong.
+func (s ReviewStall) ReviewStallAction() string {
+	if s.Cause == ReviewStallCauseDispatchDisabled {
+		return "set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict."
+	}
+	return "free reviewer capacity for this repository - add a reviewer replica or enable review.reviewers.autoscale.enabled - or the heads wait for a reviewer that is never idle."
 }
 
 // ReviewStallCauseLabel is the observation kind for a stall, stable per cause

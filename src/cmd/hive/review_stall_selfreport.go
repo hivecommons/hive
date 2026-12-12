@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -50,8 +51,10 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 	if len(stalls) == 0 {
 		return
 	}
+	resolvedConfig := reviewStallResolvedConfig(cfg)
 	for i := range stalls {
 		stalls[i].Enforcers = enforcers
+		stalls[i].ResolvedConfig = resolvedConfig
 	}
 	slug := ""
 	if dashSrv != nil {
@@ -72,7 +75,7 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 			Title:          s.ReviewStallTitle(),
 			Evidence:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
 			SuspectedCause: reviewStallSuspectedCause(s),
-			NextStep:       s.ReviewStallEvidence(dispatchEnabled, len(plan.Waiting)),
+			NextStep:       s.ReviewStallAction(),
 			Fingerprint:    s.Fingerprint(),
 		}
 		statusPayload.FleetReport.Reports = append(statusPayload.FleetReport.Reports, fleetreport.BuildObservationReport(finding, meta))
@@ -91,6 +94,22 @@ func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCa
 		})
 	}
 	return out
+}
+
+// reviewStallResolvedConfig renders the knobs that decide whether a verdict
+// can be produced and whether a gate still requires one, with their resolved
+// values. A report that only names the keys leaves an operator guessing which
+// one is wrong (hivecommons/hive#23198): fan_out as saved in hive.yaml is
+// shown next to its effective value, since require_approval implies it.
+func reviewStallResolvedConfig(cfg *config.Config) string {
+	verdict := "false"
+	if cfg.AutoMerge.ContributorLane.IsEnabled() && cfg.AutoMerge.ContributorLane.EffectiveRequireReviewerVerdict() {
+		verdict = "true"
+	}
+	return fmt.Sprintf("review.require_approval=%t, review.fan_out=%t (effective=%t), review.reviewer_agents=%d, review.reviewers.autoscale.enabled=%t, governor.review_gate.mode=%s, auto_merge.contributor_lane.require_reviewer_verdict=%s",
+		cfg.Review.RequireApproval, cfg.Review.FanOut, cfg.Review.EffectiveFanOut(),
+		len(cfg.Review.ReviewerAgents), cfg.Review.Reviewers.Autoscale.Enabled,
+		cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
 }
 
 // reviewVerdictEnforcers names the merge-gate knobs that hold a green head

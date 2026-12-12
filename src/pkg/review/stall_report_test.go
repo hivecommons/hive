@@ -95,3 +95,24 @@ func TestReviewStallEvidenceNamesAction(t *testing.T) {
 		t.Fatalf("starved evidence = %s", ev)
 	}
 }
+
+func TestReviewStallEvidenceUsesResolvedConfigValues(t *testing.T) {
+	disp := ReviewStall{Cause: ReviewStallCauseDispatchDisabled, Repo: "acme/widget", DispatchOff: true,
+		PRs:            []ReviewStallPR{{Number: 1, HeadSHA: "abcdef1234567890", CIState: "success"}},
+		ResolvedConfig: "review.require_approval=false, review.fan_out=false (effective=false), governor.review_gate.mode=enforce",
+	}
+	ev := disp.ReviewStallEvidence(false, 0)
+	want := "resolved config: review.require_approval=false, review.fan_out=false (effective=false), governor.review_gate.mode=enforce"
+	if !strings.Contains(ev, want) {
+		t.Fatalf("evidence does not show the resolved values:\n%s", ev)
+	}
+	if strings.Contains(ev, "review.reviewer_autoscale.enabled") {
+		t.Fatalf("evidence still names a key that does not exist:\n%s", ev)
+	}
+	if !strings.Contains(ev, "action: "+disp.ReviewStallAction()) {
+		t.Fatalf("evidence action differs from ReviewStallAction:\n%s", ev)
+	}
+	if strings.Contains(disp.ReviewStallAction(), "\n") {
+		t.Fatalf("next step is not one concise action: %q", disp.ReviewStallAction())
+	}
+}
