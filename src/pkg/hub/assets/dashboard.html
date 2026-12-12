@@ -164,7 +164,8 @@
     .hub-skin-change:hover, .hub-skin-change:focus-visible { border-color: var(--hub-dashboard-accent); }
     .hub-skin-gallery { color: var(--hub-dashboard-muted); }
     .hub-skin-gallery:hover, .hub-skin-gallery:focus-visible { color: var(--hub-dashboard-text); }
-    .hub-skin-picker { position: absolute; z-index: 60; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 45vh; overflow-y: auto; min-width: 230px; }
+    .hub-skin-picker { position: absolute; top: 100%; left: 0; z-index: 60; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 45vh; overflow-y: auto; min-width: 230px; }
+    .hub-skin-card[hidden], .hub-skin-picker[hidden], .hub-skin-jam[hidden], .hub-skin-week[hidden] { display: none; }
     .hub-skin-option { display: flex; align-items: center; gap: var(--sp-3); background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); font-family: inherit; cursor: pointer; text-align: left; }
     .hub-skin-option:hover, .hub-skin-option:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
     .hub-skin-option[aria-pressed="true"] { background: color-mix(in srgb, var(--hub-dashboard-accent) 18%, transparent); font-weight: 700; }
