@@ -246,6 +246,13 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// block. Variables stays seed-only (see the invariant below).
 	if !reflect.DeepEqual(overlay.Review, ReviewConfig{}) {
 		cfg.Review = overlay.Review
+		// The overlay carries the operator's saved review block, so re-apply
+		// the implications the seed got in applyDefaults; otherwise an
+		// overlay that keeps require_approval true with fan_out false (or an
+		// enforcing gate with review off) would skip them for the whole
+		// process (hivecommons/hive#22933, #23201).
+		cfg.ImplyReviewFanOut()
+		cfg.ImplyReviewDispatchForEnforcingGate()
 	}
 	if !reflect.DeepEqual(overlay.AgentSandbox, cruxconfig.AgentSandboxConfig{}) {
 		cfg.AgentSandbox = overlay.AgentSandbox

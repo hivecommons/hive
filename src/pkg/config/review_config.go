@@ -147,6 +147,10 @@ type ReviewConfig struct {
 	// resolved config carries FanOut=true, so every consumer agrees without
 	// changing the operator's saved YAML.
 	fanOutImplied bool
+	// dispatchImplied records that applyDefaults turned the review swarm on
+	// because governor.review_gate.mode is enforce and a reviewer is
+	// configured. Process-local and never serialised, like fanOutImplied.
+	dispatchImplied bool
 	// EventDriven lets pull_request webhooks trigger review dispatches when
 	// the review swarm is otherwise enabled. Nil keeps the safe derived default.
 	EventDriven *bool `yaml:"event_driven,omitempty" json:"event_driven,omitempty"`
@@ -1882,15 +1886,90 @@ func (c *Config) ImplyReviewFanOut() bool {
 	return true
 }
 
+// ImplyReviewDispatchForEnforcingGate turns the review swarm on when
+// governor.review_gate.mode is enforce but review.require_approval is off. An
+// enforcing self-merge gate withholds every green head until a verdict exists,
+// so a hive with no review producer holds those heads forever and self-reports
+// the stall (hivecommons/hive#23201). Like require_approval implying fan-out,
+// the demand for a verdict implies the producer that can supply it. It only
+// acts when a reviewer is configured: with no reviewer the swarm could still
+// never produce a verdict, and turning review on would only move the deadlock
+// to the other lanes. It returns true when it changed the resolved config.
+func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
+	if c == nil || c.Review.ReviewDispatchEnabled() {
+		return false
+	}
+	if c.Governor.ReviewGate.ModeOrDefault() != ReviewGateModeEnforce {
+		return false
+	}
+	if !c.reviewerAgentConfigured() {
+		return false
+	}
+	c.Review.RequireApproval = true
+	c.Review.FanOut = true
+	c.Review.dispatchImplied = true
+	reviewDispatchImpliedLogOnce.Do(func() {
+		log.Printf("[config] governor.review_gate.mode is enforce but review.require_approval is off: the merge gate would hold every green head for a verdict that nothing is dispatching reviewers to produce. Review is implied for this process. Set review.require_approval: true in hive.yaml to make the intent explicit (or turn governor.review_gate.mode off to stop enforcing).")
+	})
+	return true
+}
+
+// reviewerAgentConfigured reports whether any enabled, unpaused, non-on-demand
+// agent is review-capable under the dispatcher's rule: review.reviewer_agents
+// names it, or its name/role/keywords carry the review token.
+func (c *Config) reviewerAgentConfigured() bool {
+	if c == nil {
+		return false
+	}
+	allowed := map[string]bool{}
+	for _, name := range c.Review.ReviewerAgents {
+		if n := strings.TrimSpace(name); n != "" {
+			allowed[n] = true
+		}
+	}
+	for name, agent := range c.EnabledAgents() {
+		if agent.Paused || agent.OnDemand {
+			continue
+		}
+		if len(allowed) > 0 {
+			if allowed[name] || allowed[agent.ReplicaOf] {
+				return true
+			}
+			continue
+		}
+		fields := append([]string{name, agent.Role}, agent.Aliases...)
+		fields = append(fields, agent.LaneKeywords...)
+		fields = append(fields, agent.DetectKeywords...)
+		for _, field := range fields {
+			if strings.Contains(strings.ToLower(field), "review") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ReviewFanOutImplied reports whether this process implied fan-out because
 // require_approval was on. Display-only; the resolved FanOut already reads true.
 func (c *Config) ReviewFanOutImplied() bool {
 	return c != nil && c.Review.fanOutImplied
 }
 
+// ReviewDispatchImplied reports whether this process turned the review swarm
+// on because an enforcing gate required a verdict that review.require_approval
+// had left without a producer. Display-only; the resolved config already reads
+// RequireApproval and FanOut true.
+func (c *Config) ReviewDispatchImplied() bool {
+	return c != nil && c.Review.dispatchImplied
+}
+
 // reviewFanOutImpliedLogOnce keeps the warning to one line per process across
 // boot and every reload.
 var reviewFanOutImpliedLogOnce sync.Once
+
+// reviewDispatchImpliedLogOnce keeps the enforcing-gate warning to one line per
+// process across boot and every reload.
+var reviewDispatchImpliedLogOnce sync.Once
 
 func (r ReviewConfig) EffectiveMaxParallelReviews() int {
 	if r.MaxParallelReviews > 0 {
