@@ -4880,6 +4880,7 @@ function effectiveSelectionFields() {
   const provider = effectiveProvider();
   if (provider) out.provider = provider;
   if (model) out.model = model;
+  Object.assign(out, modelStateFields(model));
   // #22346: the provider-reported model version, when the CLI's own
   // transcript exposed one in the model id. Additive and optional; an older
   // hub ignores it.
@@ -5887,13 +5888,127 @@ function ompAdvisorSidecarModel(sidecar) {
   return '';
 }
 
-const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model };
+// --- agy: the selected model and effort from its footer (hivecommons/hive#23090) ---
+//
+// agy keeps no local transcript or config the relay can read for the model
+// in use: ~/.gemini/antigravity-cli holds a conversation-summary database and
+// onboarding state, and `agy models` needs a signed-in account and lists the
+// catalog, not the selection. What agy DOES show is the selection itself, in
+// the footer under its input box, right-aligned after the closing rule:
+//
+//   ────────────────────────────────────────────
+//   >
+//
+//   ────────────────────────────────────────────
+//                                           Gemini 3.7 Flash · high
+//
+// (prefixed with `esc to cancel` while a turn is in flight, and on older
+// builds with `? for shortcuts` at rest). It changes as
+// soon as the operator picks another model or effort, so it also answers a
+// mid-session switch. The fixtures in contributor-relay.test.js are real
+// `tmux capture-pane -p` captures of it.
+//
+// The parse is narrow on purpose. Only the LAST non-blank pane line counts,
+// and only when the line above it is the box's rule: anything scrolled up
+// into task output (a quoted footer, a stale line from an earlier frame) is
+// not the selection. The display name must be a Gemini name, because only
+// those map to agy's catalog ids without a lookup table: `Gemini 3.7 Flash`
+// is `gemini-3.7-flash`, the stem of the `gemini-3.7-flash-{low,medium,high}`
+// catalog entries. The effort is kept apart from the model, so it is not
+// counted twice as a suffix. A Claude or GPT name, an unknown footer, a
+// footer hidden by a picker, or no pane at all (headless) yields nothing: the
+// model and effort are then unknown, never guessed from the backend or the
+// catalog.
+const AGY_FOOTER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash|Pro|Flash\sLite|Flash-Lite))?)(?:\s+·\s+([a-z]+))?\s*$/;
+const AGY_RULE_RE = /^\s*─{8,}\s*$/;
+
+// parseAgyFooter returns { model, effort } from agy's footer in pane text,
+// or null when the bottom of the pane is not that footer. effort is '' when
+// the footer names no effort; a word outside agy's --effort vocabulary
+// rejects the whole footer, because the format is then not the one known.
+function parseAgyFooter(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const lines = text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  if (lines.length < 2) return null;
+  if (!AGY_RULE_RE.test(lines[lines.length - 2])) return null;
+  const m = AGY_FOOTER_RE.exec(lines[lines.length - 1]);
+  if (!m) return null;
+  const effort = m[2] || '';
+  if (effort && !AGY_FOOTER_EFFORTS.includes(effort)) return null;
+  const model = m[1].toLowerCase().replace(/\s+/g, '-');
+  return { model, effort };
+}
+
+// The relay reads the footer for the model and, separately, for the observed
+// effort, back to back in refreshDetectedModel(), which empties this cache
+// first. One capture serves both.
+const AGY_FOOTER_REUSE_MS = 2000;
+let agyFooterCache = { at: 0, value: null };
+
+// One capture without the footer (a picker drawn over it for a moment, a
+// failed tmux capture) is not yet evidence that the model is gone, so the last
+// footer is held until AGY_FOOTER_MISSES_TO_CLEAR captures in a row miss it
+// and the first of those misses is at least AGY_FOOTER_MISS_HOLD_MS old.
+// Otherwise a single unlucky tick tells the hub to drop a model it knew, and
+// the run can finish recorded as unknown (#23090). The age matters because
+// refreshDetectedModel() also runs at auth, task start and standby_declare:
+// those can land seconds apart inside one transient picker, and must not
+// count as two separate misses. Consecutive progress ticks are a full
+// PROGRESS_REPORT_INTERVAL_MS apart; half of it leaves room for timer jitter
+// so two ticks in a row still clear.
+const AGY_FOOTER_MISSES_TO_CLEAR = 2;
+const AGY_FOOTER_MISS_HOLD_MS = PROGRESS_REPORT_INTERVAL_MS / 2;
+let agyLastFooter = null;
+let agyFooterMisses = 0;
+let agyFooterFirstMissAt = 0;
+
+function readAgyFooter() {
+  const now = Date.now();
+  if (agyFooterCache.at && now - agyFooterCache.at < AGY_FOOTER_REUSE_MS) return agyFooterCache.value;
+  let value = parseAgyFooter(capturePaneText());
+  if (value) {
+    agyLastFooter = value;
+    agyFooterMisses = 0;
+    agyFooterFirstMissAt = 0;
+  } else if (agyLastFooter) {
+    agyFooterMisses += 1;
+    if (agyFooterMisses === 1) agyFooterFirstMissAt = now;
+    if (agyFooterMisses < AGY_FOOTER_MISSES_TO_CLEAR || now - agyFooterFirstMissAt < AGY_FOOTER_MISS_HOLD_MS) {
+      console.log(`agy footer not found on this capture; keeping ${agyLastFooter.model} until ${AGY_FOOTER_MISSES_TO_CLEAR} captures in a row miss it over at least ${AGY_FOOTER_MISS_HOLD_MS / 1000}s`);
+      value = agyLastFooter;
+    } else {
+      agyLastFooter = null;
+      agyFooterMisses = 0;
+      agyFooterFirstMissAt = 0;
+    }
+  }
+  agyFooterCache = { at: now, value };
+  return value;
+}
+
+// detectAgySelection is agy's SELECTION_DETECTORS entry: the footer's model,
+// with source 'footer', or nothing. The effort travels through
+// observedAgyEffort() instead, so it is reported as observed.
+function detectAgySelection() {
+  const footer = readAgyFooter();
+  if (!footer) return { model: '', effort: '', source: '' };
+  return { model: footer.model, effort: '', source: 'footer' };
+}
+
+// observedAgyEffort: the effort agy's footer shows, '' when there is none.
+function observedAgyEffort() {
+  const footer = readAgyFooter();
+  return footer ? footer.effort : '';
+}
+
+const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model, agy: () => detectAgySelection().model };
 
 // Backends whose transcript yields more than a model name: the effort in
 // effect and a second, reviewing model (#7760). Read on the same schedule as
 // MODEL_DETECTORS — at auth and on every progress tick — and reported through
 // effectiveReasoningEffort() / advisorFields() below.
-const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection };
+const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection, agy: detectAgySelection };
 
 // REASONING_EFFORT_DEFAULT is what the relay reports when no effort was set
 // and the CLI records none: the backend runs at its own default. It is a
@@ -6148,7 +6263,7 @@ function detectRunningSelection() {
       effort: sanitizeDeclaredValue(sel.effort || ''),
       advisorModel: sanitizeDeclaredValue(sel.advisorModel || ''),
       advisorEffort: sanitizeDeclaredValue(sel.advisorEffort || ''),
-      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' ? sel.source : '',
+      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' || sel.source === 'footer' ? sel.source : '',
       plannerModel: sanitizeDeclaredValue(sel.plannerModel || ''),
       plannerEffort: sanitizeDeclaredValue(sel.plannerEffort || ''),
       executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
@@ -6172,6 +6287,7 @@ const OBSERVED_EFFORT_DETECTORS = {
   copilot: observedCopilotEffort,
   codex: observedCodexEffort,
   omp: observedOmpEffort,
+  agy: observedAgyEffort,
 };
 
 // One diagnostic line per distinct read error (#22390): an unreadable
@@ -6205,6 +6321,9 @@ function refreshObservedEffort() {
 }
 
 function refreshDetectedModel() {
+  // #23090: one fresh footer capture per refresh, shared by the observed
+  // effort and the selection below.
+  agyFooterCache = { at: 0, value: null };
   // #22390: the observed effort refreshes on the same cadence as the model
   // detection, so a mid-session effort change travels with a model change.
   refreshObservedEffort();
@@ -6212,15 +6331,26 @@ function refreshDetectedModel() {
   // AGENT_MODEL wins over detection for the primary exactly as before; the
   // advisor has no env var, so it is always what the CLI reports.
   const m = sel ? (MODEL ? '' : sel.model) : detectRunningModel();
+  // #23090: agy's footer is a live reading, not a record. When it stays gone
+  // (a picker over it, an unknown format, a pane that could not be captured)
+  // for AGY_FOOTER_MISSES_TO_CLEAR captures in a row over at least
+  // AGY_FOOTER_MISS_HOLD_MS, the model is unknown again rather than the last
+  // one seen.
+  if (BACKEND === 'agy' && !m && detectedModel) {
+    console.log(`${BACKEND} footer no longer names a model; reporting it as unknown (was ${detectedModel})`);
+    detectedModel = '';
+  }
   if (m && m !== detectedModel) {
     detectedModel = m;
     // Say where the value came from (#7922): a config.yml default is what omp
     // is SET to run, not evidence of what it resolved — the transcript is.
     const from = sel && sel.source === 'config'
       ? `${BACKEND} ${BACKEND === 'codex' ? 'config.toml' : 'config.yml'} (no session transcript yet)`
-      : sel && sel.source === 'fallback' && ompDefaultFallback
-        ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
-        : `${BACKEND} session transcript`;
+      : sel && sel.source === 'footer'
+        ? `${BACKEND}'s model footer`
+        : sel && sel.source === 'fallback' && ompDefaultFallback
+          ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
+          : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
   detectedAdvisorOffNow = !!(sel && sel.advisorOffNow);
@@ -6320,6 +6450,16 @@ function effectiveModel() {
   return MODEL || detectedModel || '';
 }
 
+// modelStateFields says the model is unknown, as model_state, when agy has
+// none to report (#23090). agy's footer is a live reading, not a record: once
+// it names no model, the one the hub last received is stale. An omitted model
+// means "no report" to the hub, which keeps the last value, so the relay says
+// `unknown` explicitly and the hub drops it. Other backends read records,
+// where an empty read is only a missing report, and send nothing.
+function modelStateFields(model) {
+  return BACKEND === 'agy' && !model ? { model_state: 'unknown' } : {};
+}
+
 // reportedReasoningEffort is the effort sent to the hub (auth_response and
 // task_progress), as distinct from the effort put on the command line. It is
 // effectiveReasoningEffort() when that names one (the env var, agy's paired
@@ -6349,11 +6489,13 @@ function reportedEffortSource() {
 // progressModelFields returns the optional model/effort fields piggybacked on
 // periodic task_progress reports, so the hub can track a mid-session model
 // switch. An empty model is omitted entirely (an older hub ignores the
-// fields); the effort is always reported, as `default` when none is known.
+// fields), and agy says it is unknown (modelStateFields); the effort is
+// always reported, as `default` when none is known.
 function progressModelFields() {
   const out = {};
   const model = effectiveModel();
   if (model) out.model = model;
+  Object.assign(out, modelStateFields(model));
   out.reasoning_effort = reportedReasoningEffort();
   // #22390: the provenance travels beside the value; an older hub ignores
   // it, and an older relay omitting it reads as unknown hub-side.
@@ -6927,6 +7069,16 @@ function spawnParallelFix(msg, hub) {
   });
 }
 
+// preemptedTaskLabel names the primary task in the park/resume prompts. A
+// local PR review cycle (isLocalOnlyTask) carries `number: 0` and a
+// bookkeeping repo that is not its scope; formatting it as `repo#0` sends the
+// agent looking for an issue that does not exist (#23063).
+function preemptedTaskLabel(task) {
+  if (!task) return 'your current task';
+  if (isLocalOnlyTask(task)) return 'the PR review cycle you were running';
+  return `${sanitizeHubText(task.repo)}#${task.number}`;
+}
+
 // preemptInteractiveSession tells the primary agent, in its own pane, to park
 // its work and fix the PR first. The primary lease is untouched; completion
 // of the fix is read back from the pane markers.
@@ -6939,10 +7091,13 @@ function preemptInteractiveSession(msg, hub) {
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
-  const parked = currentTask ? `${sanitizeHubText(currentTask.repo)}#${currentTask.number}` : 'your current task';
+  const parked = preemptedTaskLabel(currentTask);
+  const parkNote = isLocalOnlyTask(currentTask)
+    ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
+    : 'commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it)';
   const prompt = [
     `INTERRUPT (hive fix-pr, preempt mode): one of your earlier PRs needs fixing before you continue.`,
-    `1. Park ${parked}: commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it).`,
+    `1. Park ${parked}: ${parkNote}.`,
     `2. ${resolveTaskPrompt(msg).trim()}`,
     `3. When the fix is pushed, print exactly this line on its own: ${FIX_PR_DONE_MARKER} ${msg.task_id}`,
     `   If you cannot fix it, print exactly: ${FIX_PR_FAILED_MARKER} ${msg.task_id} <short reason>`,
@@ -7017,9 +7172,11 @@ function settlePreemptingFix(ok, reason) {
       // The agent never received the primary assignment (#22997): a resume
       // line would ask it to continue work it knows nothing about.
       console.log(`Delivering the primary prompt for ${currentTask.task_id} that the interrupt displaced`);
-      tmuxSendKeys(`The fix interrupt is settled. Now start ${sanitizeHubText(currentTask.repo)}#${currentTask.number}; its assignment follows.\n\n${displaced.text}`);
+      tmuxSendKeys(`The fix interrupt is settled. Now start ${isLocalOnlyTask(currentTask) ? 'the PR review cycle' : preemptedTaskLabel(currentTask)}; its assignment follows.\n\n${displaced.text}`);
+    } else if (isLocalOnlyTask(currentTask)) {
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now, with the same repositories and instructions as its original prompt.`);
     } else {
-      tmuxSendKeys(`The fix interrupt is settled. Resume ${sanitizeHubText(currentTask.repo)}#${currentTask.number} now.`);
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now.`);
     }
   }
 }
@@ -14201,6 +14358,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     observedCopilotEffort,
     observedCodexEffort,
     observedOmpEffort,
+    parseAgyFooter,
+    AGY_FOOTER_MISS_HOLD_MS,
+    detectAgySelection,
+    observedAgyEffort,
     getObservedEffort: () => observedEffort,
     detectCodexEffort,
     REASONING_EFFORT_DEFAULT,

@@ -1964,10 +1964,28 @@ Then the hive:
 Any push, comment or review after the notice cancels the countdown, and the
 idle clock starts again from it. A stop label added during the grace cancels
 it too; once the label is gone the hive posts a fresh notice and waits a full
-grace. The notice goes through the write-back gate under
-`supersession_notice`, like the abandoned-PR notice: below write-back `full`
-mode a PR without the opt-in label gets no notice, so it is never taken over.
-The gate is asked before any read, and a refusal is retried an hour later.
+grace. The notice goes through the write-back gate under its own kind,
+`person_takeover_notice`. With no `writeback.kinds.person_takeover_notice`
+of its own, that kind follows `supersession_notice` (the default L5 with the
+opt-in label, or whatever an operator set there), so below write-back `full`
+mode a PR without the opt-in label gets no notice and is never taken over.
+To let the timer work on unlabelled PRs without opening every supersession,
+stack-landed and abandoned-PR notice, lift the label for this kind alone:
+
+```yaml
+writeback:
+  kinds:
+    person_takeover_notice:
+      require_label: false
+```
+
+Fields set there win over `supersession_notice`'s, one by one; fields left
+out still follow it. The gate is asked before any read, and a refusal is
+retried an hour later. It is asked again when the grace runs out, before the
+fresh read: if it no longer allows the kind (the policy changed, the
+repository was paused or set to another mode), the countdown is withdrawn
+and nothing is taken over; once it allows the kind again the hive posts a
+fresh notice and waits a full grace.
 `adoption.supersede.close_first` does not apply to the timer's copy: the
 person's original stays open until the copy merges. A PR whose diff touches
 workflow files is refused at the takeover like any Adopt now, and goes to 085.

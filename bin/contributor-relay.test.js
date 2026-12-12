@@ -1243,6 +1243,192 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
   } finally { teardown(relay); }
 });
 
+// --- #23090: agy's selected model and effort, read from its footer ---------
+//
+// AGY_GEMINI_IDLE_PANE and AGY_GEMINI_WORKING_PANE above are real
+// `tmux capture-pane -p` captures of agy's chrome; their footer line
+// `Gemini 3.7 Flash · high` is the only place agy shows the selection.
+
+function agyAuth(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth;
+}
+
+function agyFooterPane(footer) {
+  return [
+    '● Bash(gh pr view 9)',
+    '',
+    '────────────────────────────────────────────',
+    '>',
+    '',
+    '',
+    '────────────────────────────────────────────',
+    footer,
+  ].join('\n');
+}
+
+test('#23090 agy footer parses into the catalog model stem and a separate effort', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_IDLE_PANE), { model: 'gemini-3.7-flash', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_WORKING_PANE), { model: 'gemini-3.7-flash', effort: 'high' },
+      'the in-flight footer, prefixed with "esc to cancel", names the same selection');
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.1 Pro · low')), { model: 'gemini-3.1-pro', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.6 Flash')), { model: 'gemini-3.6-flash', effort: '' },
+      'a footer without an effort names the model only');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy footer: stale, absent or unknown chrome yields no selection', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.parseAgyFooter(''), null, 'no pane (headless, or a failed capture)');
+    assert.strictEqual(relay.parseAgyFooter(AGY_WEDGED_PANE), null, 'an older build whose footer names no model');
+    // The footer scrolled up into task output is not the current selection.
+    const stale = [
+      '────────────────────────────────────────────',
+      '                                        Gemini 3.7 Flash · high',
+      '● Read(README.md)',
+      '────────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────────',
+    ].join('\n');
+    assert.strictEqual(relay.parseAgyFooter(stale), null);
+    assert.strictEqual(relay.parseAgyFooter('  I am now on Gemini 3.7 Flash · high'), null,
+      'a sentence quoting the footer, without the box rule above it, is not the footer');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.7 Flash · turbo')), null,
+      'an effort outside agy\'s vocabulary means an unknown format, not a model');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Claude Sonnet 4.6 (Thinking)')), null,
+      'a non-Gemini display name has no known catalog id, so it stays unknown');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy reports the footer model and observed effort at auth and on progress', () => {
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.7-flash');
+    assert.strictEqual(auth.reasoning_effort, 'high');
+    assert.strictEqual(auth.reasoning_effort_source, 'observed');
+    assert.deepStrictEqual(
+      (({ model, reasoning_effort, reasoning_effort_source }) => ({ model, reasoning_effort, reasoning_effort_source }))(relay.progressModelFields()),
+      { model: 'gemini-3.7-flash', reasoning_effort: 'high', reasoning_effort_source: 'observed' });
+  } finally { teardown(relay); }
+});
+
+test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash-high');
+    assert.strictEqual(relay.detectRunningModel(), '', 'detection does not run when AGENT_MODEL is set');
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.6-flash-high');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'AGENT_MODEL is a known model');
+    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash-high --effort medium/,
+      'the launch line is unchanged');
+  } finally { teardown(relay); }
+});
+
+test('#23090 an agy mid-session switch is reported, and a vanished footer is unknown again', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '/ commands for help\n' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    footer = 'esc to cancel                           Gemini 3.1 Pro · low';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'the switch reaches the next refresh');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'low');
+    assert.strictEqual(relay.reportedEffortSource(), 'observed');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'a footer model needs no model_state');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'one missed capture holds the last footer');
+    now += 120000;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss on the next progress tick: the last model seen is not kept');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model, undefined);
+    assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
+    assert.strictEqual(fields.reasoning_effort, 'default');
+    assert.strictEqual(fields.reasoning_effort_source, 'unknown');
+    assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 back-to-back agy refreshes inside one transient miss keep the model', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.AGY_FOOTER_MISS_HOLD_MS, 60000, 'half of the 120s progress interval');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    // A progress tick, then task start and standby_declare a few seconds
+    // later, all while a picker covers the footer.
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a second miss 3s after the first is the same transient');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'still inside the hold');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    // The picker closes; a new streak starts its own clock.
+    footer = '                                        Gemini 3.7 Flash · high';
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 59999;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'the streak is just short of the hold');
+    now += 1;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a footer still gone after the hold is unknown');
+    assert.strictEqual(relay.progressModelFields().model_state, 'unknown');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 a single missed agy footer capture keeps the model and effort', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a failed capture is not a vanished footer');
+    const held = relay.progressModelFields();
+    assert.strictEqual(held.model, 'gemini-3.7-flash');
+    assert.strictEqual(held.model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(held.reasoning_effort, 'high', 'the observed effort is held with the model');
+    assert.strictEqual(held.reasoning_effort_source, 'observed');
+
+    footer = '                                        Gemini 3.7 Flash · high';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a footer in between restarts the count');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy with no footer on screen reports model and effort as unknown', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const auth = agyAuth(relay);
+    assert.ok(!auth.model, 'no model is inferred from the backend name or catalog');
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(auth.reasoning_effort_source, 'unknown');
+  } finally { teardown(relay); }
+});
+
 test('agy still reads as WORKING while activity is in the tail', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
@@ -17808,6 +17994,28 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
     assert.ok(failed && /cannot reproduce/.test(failed.reason), JSON.stringify(sent));
     assert.strictEqual(relay.fixPRState().preempting, null);
     assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#23063 preempting a local PR review cycle names the review, not repo#0, on park and resume', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: `${relay.LOCAL_TASK_ID_PREFIX}1`, kind: 'review', repo: 'projectbluefin/actions', number: 0, title: 'Review open PRs for comments', synthetic: true });
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-r', { mode: 'preempt' })), hub);
+    const interrupt = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(/Park the PR review cycle you were running/.test(interrupt), interrupt);
+    assert.ok(!/#0/.test(interrupt) && !/claim stays alive/.test(interrupt), interrupt);
+    const sendsMid = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_FAILED_MARKER} fix-r ci blocked`]);
+    const resume = relay.__tmuxSends().slice(sendsMid).join('\n');
+    assert.ok(/Resume the PR review cycle you were running now, with the same repositories/.test(resume), resume);
+    assert.ok(!/#0/.test(resume), resume);
   } finally { console.log = log; teardown(relay); }
 });
 

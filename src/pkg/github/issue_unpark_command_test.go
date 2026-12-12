@@ -997,6 +997,7 @@ func TestParseUnparkCommand(t *testing.T) {
 	}{
 		{"/hive approve", unparkCommandApprove, "", true},
 		{"/HIVE Approve\nthanks", unparkCommandApprove, "", true},
+		{"/hive approve use the Koji fallback", unparkCommandApprove, "use the Koji fallback", true},
 		{"/hive decision B", unparkCommandDecision, "B", true},
 		{"/hive decision keep 10 stable tags", unparkCommandDecision, "keep 10 stable tags", true},
 		{"/hive help", unparkCommandHelp, "", true},
@@ -1626,6 +1627,10 @@ func TestParseUnparkCommandKeepsDecisionTextAfterFirstLine(t *testing.T) {
 	single, _ := parseUnparkCommand("/hive decision keep 10 stable tags")
 	if single.DecisionText() != "keep 10 stable tags" || single.Approval() {
 		t.Fatalf("single-line decision = %+v", single)
+	}
+	approveWithBody, ok := parseUnparkCommand("/hive approve use Koji fallback\n\nKeep the GPG check.")
+	if !ok || approveWithBody.Kind != unparkCommandApprove || approveWithBody.Decision != "use Koji fallback" || approveWithBody.Text != "use Koji fallback\n\nKeep the GPG check." {
+		t.Fatalf("approve with body = %+v, %v", approveWithBody, ok)
 	}
 }
 

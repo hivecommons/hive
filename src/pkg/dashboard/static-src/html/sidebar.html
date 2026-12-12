@@ -10,11 +10,11 @@
     </div>
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
-      <a class="oc-nav-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <a class="oc-nav-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
-      <a class="oc-nav-item" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
@@ -46,7 +46,7 @@
       </div>
       <!-- The control panel and activity links sit outside the collapsible
            tree body, so collapsing "All agents" keeps them visible. -->
-      <a class="oc-nav-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
       <a class="oc-nav-item" data-section="agent-activity-section" data-action="ocNavigate" data-arg0="agent-activity-section"><span class="oc-nav-emoji">📡</span><span class="oc-nav-text">Activity</span></a>
       <div class="oc-tree-toggle" data-action="ocToggleAgentTree" data-arg-types="t">
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">All agents <span id="oc-agent-tree-count" class="oc-tree-count">(0)</span></span>
@@ -147,3 +147,13 @@
        block turns it on. Its id is registered in OVERLAY_SELECTOR so the
        existing installModalScrollLock() observer body-locks scroll for free. -->
   <div id="oc-drawer-backdrop"></div>
+
+  <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the
+       sidebar drawer), shown only under <html data-ff="phone">. -->
+  <nav id="oc-bottom-bar" class="oc-bottom-bar" aria-label="Primary sections">
+    <a class="oc-bottom-bar-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">🍩</span><span class="oc-bottom-bar-label">Overview</span></a>
+    <a class="oc-bottom-bar-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">📍</span><span class="oc-bottom-bar-label">Activity</span></a>
+    <a class="oc-bottom-bar-item" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">📈</span><span class="oc-bottom-bar-label">Throughput</span></a>
+    <a class="oc-bottom-bar-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">🎛</span><span class="oc-bottom-bar-label">Agents</span></a>
+    <button type="button" class="oc-bottom-bar-item" data-action="ocOpenNavDrawer" data-ux-tier="beginner" aria-label="More sections" title="More sections"><span class="oc-nav-emoji" aria-hidden="true">☰</span><span class="oc-bottom-bar-label">More</span></button>
+  </nav>
