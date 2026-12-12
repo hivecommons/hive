@@ -1223,6 +1223,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
+| Session publishing           | `sessions.publish` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
@@ -1856,6 +1857,28 @@ dashboard's Review Gate controls. It is owner only.
   cooldown or both lanes scaling one agent, come back unchanged.
 - The endpoint records a `config_scanner` audit entry naming you.
   This operation merges, approves and closes nothing itself.
+
+`sessions.publish` turns `dashboard.sessions.publish` on or off through the
+same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
+Publish specs from sessions.
+
+- Pass `{"enabled": true}` or `{"enabled": false}`. Only
+  `{"sessions":{"publish":...}}` is sent; every other dashboard setting keeps
+  its value. A request that matches the saved value is refused as no change.
+- The preview reads `settings_read` section `dashboard` and shows the saved
+  value before and after, the effective value after the write and its source
+  (`sessions.publish_effective`, `sessions.publish_source`). When
+  `HIVE_SESSIONS_PUBLISH` is set it decides: the preview says the saved change
+  does not take effect until the variable is unset.
+- Turning it on is disclosed as widening (the hive files issues and pushes the
+  session's own branch with its own GitHub credential); with the variable
+  deciding, as deferred widening. Publish authorization is unchanged and the
+  session never receives a credential.
+- `write_confirm` refuses if the saved value, effective value or source
+  changed after the preview, then reads back all three.
+- The endpoint records a `config_dashboard_settings` audit entry naming you
+  and `sessions.publish`. This operation publishes, merges, approves and
+  closes nothing itself.
 
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that

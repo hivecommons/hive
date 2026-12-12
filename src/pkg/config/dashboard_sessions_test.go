@@ -186,6 +186,37 @@ func TestSessionsPublishExplicitOn(t *testing.T) {
 	}
 }
 
+// SessionsPublishSetting names what decided the effective value (#23355), so
+// Settings and the admin MCP never present an overridden saved value as live.
+func TestSessionsPublishSettingSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, env   string
+		saved       *bool
+		wantEnabled bool
+		wantSource  string
+	}{
+		{"unset", "", nil, false, SessionsPublishSourceDefault},
+		{"saved on", "", boolPtrSessions(true), true, SessionsPublishSourceConfig},
+		{"saved off", "", boolPtrSessions(false), false, SessionsPublishSourceConfig},
+		{"env off over saved on", "off", boolPtrSessions(true), false, SessionsPublishSourceEnv},
+		{"env on over unset", "true", nil, true, SessionsPublishSourceEnv},
+		{"unrecognised env falls back", "maybe", boolPtrSessions(true), true, SessionsPublishSourceConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvSessionsPublish, tc.env)
+			c := &Config{}
+			c.Dashboard.Sessions.Publish = tc.saved
+			enabled, source := c.SessionsPublishSetting()
+			if enabled != tc.wantEnabled || source != tc.wantSource {
+				t.Fatalf("SessionsPublishSetting() = %v, %q; want %v, %q", enabled, source, tc.wantEnabled, tc.wantSource)
+			}
+			if enabled != c.SessionsPublishEnabled() {
+				t.Fatal("SessionsPublishEnabled disagrees with SessionsPublishSetting")
+			}
+		})
+	}
+}
+
 func TestSessionsPublishExplicitOff(t *testing.T) {
 	t.Setenv(EnvSessionsPublish, "")
 	c := &Config{}

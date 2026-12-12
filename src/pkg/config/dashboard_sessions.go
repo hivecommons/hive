@@ -45,6 +45,15 @@ const (
 	// an operator opts in (#21597).
 	DefaultSessionsPublish = false
 
+	// SessionsPublishSourceEnv, SessionsPublishSourceConfig and
+	// SessionsPublishSourceDefault name what decided the effective
+	// dashboard.sessions.publish (Config.SessionsPublishSetting):
+	// HIVE_SESSIONS_PUBLISH, the saved hive.yaml value, or the built-in
+	// default (off).
+	SessionsPublishSourceEnv     = "env"
+	SessionsPublishSourceConfig  = "config"
+	SessionsPublishSourceDefault = "default"
+
 	DefaultSessionsMax          = 12
 	DefaultSessionsMaxPerUser   = 4
 	DefaultSessionsIdleTTLHours = 72
@@ -161,13 +170,24 @@ func (c *Config) SessionsAutostart() bool {
 // dashboard.sessions.publish when it holds a recognised boolean. False when
 // neither is set, and for a nil config.
 func (c *Config) SessionsPublishEnabled() bool {
+	enabled, _ := c.SessionsPublishSetting()
+	return enabled
+}
+
+// SessionsPublishSetting is the effective dashboard.sessions.publish and the
+// source that decided it (#23355): SessionsPublishSourceEnv when
+// HIVE_SESSIONS_PUBLISH holds a recognised boolean, SessionsPublishSourceConfig
+// when hive.yaml saves a value, else SessionsPublishSourceDefault (off). The
+// Settings dialog and the admin MCP report it, so a saved value the variable
+// overrides is never shown as the one in effect.
+func (c *Config) SessionsPublishSetting() (bool, string) {
 	if v, ok := parseBoolEnv(EnvSessionsPublish); ok {
-		return v
+		return v, SessionsPublishSourceEnv
 	}
-	if c == nil {
-		return DefaultSessionsPublish
+	if c == nil || c.Dashboard.Sessions.Publish == nil {
+		return DefaultSessionsPublish, SessionsPublishSourceDefault
 	}
-	return c.Dashboard.Sessions.PublishOrDefault()
+	return *c.Dashboard.Sessions.Publish, SessionsPublishSourceConfig
 }
 
 // PublishOrDefault is the saved dashboard.sessions.publish value, or

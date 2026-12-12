@@ -246,6 +246,34 @@ test('Settings → Dashboard stages dashboard.sessions.* as one nested block', (
   assert.match(html, /HIVE_SESSIONS_ENABLED environment variable, when set, overrides this switch/);
 });
 
+test('Settings → Dashboard publish switch shows the saved value and states the effective one (#23355)', () => {
+  const src = html.slice(html.indexOf('function renderGovDashboardSessionsPublish'), html.indexOf('// dashboard.effective_models.*'));
+  const render = new Function('yamlHint', 'settingHelpMark', src + '\nreturn renderGovDashboardSessionsPublish;')(k => '[' + k + ']', () => '');
+  const isOn = out => /config-toggle-switch on"/.test(out);
+
+  const byDefault = render({ publish: false, publish_effective: false, publish_source: 'default' });
+  assert.ok(!isOn(byDefault), 'off by default');
+  assert.match(byDefault, /data-section="dashboard-sessions" data-key="publish"/);
+  assert.match(byDefault, /Effective: <strong>off<\/strong> \(default\)/);
+
+  const saved = render({ publish: true, publish_effective: true, publish_source: 'config' });
+  assert.ok(isOn(saved));
+  assert.match(saved, /Effective: <strong>on<\/strong> \(saved setting\)/);
+
+  // HIVE_SESSIONS_PUBLISH=false over a saved true: the switch is on, but the
+  // note must not let the saved value pass for the one in effect.
+  const env = render({ publish: true, publish_effective: false, publish_source: 'env' });
+  assert.ok(isOn(env), 'the switch shows the saved value');
+  assert.match(env, /Effective: <strong>off<\/strong>, set by <code>HIVE_SESSIONS_PUBLISH<\/code>/);
+  assert.match(env, /takes effect only once that variable is unset/);
+
+  const dirty = {};
+  const markSrc = html.slice(html.indexOf('function markDashboardSessions'), html.indexOf('function markBackendsPolicy'));
+  const mark = new Function('_configState', 'markDirty', markSrc + '\nreturn markDashboardSessions;')({ data: { dashboard: { sessions: { enabled: true } } } }, (section, key, value) => { dirty[section + '.' + key] = value; });
+  mark('publish', true);
+  assert.deepStrictEqual(dirty['dashboard.sessions'], { enabled: true, publish: true });
+});
+
 test('layout gate shows Inception (spek) only when sessions are enabled; the wizard section is gone', () => {
   const m = /function sessionsFeatureEnabled\(\)\{[^\n]*\n\s*function dashboardFeatureSectionHidden\(id\)\{[^\n]*\}/.exec(html);
   assert.ok(m, 'layout gate not found');
