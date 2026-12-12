@@ -128,6 +128,23 @@ func breakdownContext(issue github.Issue) string {
 	return fmt.Sprintf("    ↳ already broken down: %d of %d sub-issues still open; work those sub-issues, do not split this issue again\n", c.Open(), c.Total)
 }
 
+// unparkDecisionKickLine renders a standing accepted un-park decision under an
+// issue row in a kick (hivecommons/hive#23238). The decision text passes the
+// same ioscan gate as the issue title because an option summary can originate
+// from the issue body.
+func (s *Scheduler) unparkDecisionKickLine(issue github.Issue) (string, bool) {
+	if strings.TrimSpace(issue.UnparkDecision) == "" {
+		return "", false
+	}
+	decisionText, verdict := s.enforceTextFrom(issue.UnparkDecision, issueSource(issue))
+	failClosed := s.ioscanFailClosed() && verdict.HasCriticalInjection()
+	line := github.UnparkDecisionInstruction(decisionText)
+	if line == "" {
+		return "", failClosed
+	}
+	return fmt.Sprintf("    ↳ %s\n", line), failClosed
+}
+
 func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bool) {
 	return s.formatIssueListForAgent("", issues, false)
 }
@@ -270,6 +287,10 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 		b.WriteString(fmt.Sprintf("  %dm %s %s [%s] %s\n",
 			issue.AgeMinutes, issueDisplayRef(issue), issuePriorityMarker(issue),
 			strings.Join(labels, ","), title))
+		if decisionLine, decisionFailClosed := s.unparkDecisionKickLine(issue); decisionLine != "" || decisionFailClosed {
+			failClosed = failClosed || decisionFailClosed
+			b.WriteString(decisionLine)
+		}
 		if plan, ok := stackPlans[issueKey(issue)]; ok {
 			b.WriteString(plan.kickLine())
 		}

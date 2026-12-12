@@ -1284,6 +1284,11 @@ type Issue struct {
 	// Zero when there is no such decision, it could not be read, or a
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
+	// UnparkDecision is the decision text from the newest accepted un-park
+	// reply (unparkAcceptedMarker, hivecommons/hive#23238) when no maintainer
+	// commented after it. Empty when there is no standing accepted un-park or
+	// when a maintainer commented after it.
+	UnparkDecision string `json:"unpark_decision,omitempty"`
 	// RemainderCovered is set by the issue-stage sweep when every item the
 	// issue tracks is delivered by an open or merged PR: the workable
 	// remainder is empty, the issue rests at 040, and the good-first-issue
@@ -2627,6 +2632,10 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		if closesOnNextRun {
 			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
+		var unparkDecision string
+		if labelPresent(labels, HumanAckLabel) && issue.GetComments() > 0 {
+			unparkDecision = c.standingUnparkDecision(ctx, owner, repoName, issue, personCommentBudget)
+		}
 
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
@@ -2655,6 +2664,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			ClosesOnNextRun:          closesOnNextRun,
 			AuthorCommentedAt:        authorCommentedAt,
 			WaitForRunDecidedAt:      waitForRunDecidedAt,
+			UnparkDecision:           unparkDecision,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)
