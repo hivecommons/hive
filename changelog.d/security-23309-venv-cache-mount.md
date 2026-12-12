@@ -1,1 +1,0 @@
-- Sandbox venv cache: each kick now mounts only its own cache entry instead of the whole cache root, Podman uses the shared SELinux label (`:z`) so concurrent kicks keep access, and the isolation docs describe the cache as shared state across kicks of the same key and how to disable it.
