@@ -4981,9 +4981,9 @@ type StatusSummaryGovernor struct {
 	// Boost is the timed governor boost, when one is running (#21677). It is
 	// read live from the governor so hive_status never reports a stale state.
 	Boost *governorBoostPayload `json:"boost,omitempty"`
-	// ProducerHold is the Drain mode state (#23234), when engaged, read live
-	// from config so hive_status never reports a stale state.
-	ProducerHold *producerHoldState `json:"producer_hold,omitempty"`
+	// ProducerHold is the reduced Drain mode summary (#23234), when engaged,
+	// read live from config so hive_status never reports a stale state.
+	ProducerHold *producerHoldStatus `json:"producer_hold,omitempty"`
 }
 
 func buildStatusSummary(status *StatusPayload) StatusSummaryPayload {

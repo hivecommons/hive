@@ -25,10 +25,15 @@ const (
 type governorProducerHoldOp struct{}
 
 type governorProducerHoldArgs struct {
-	action string
-	forS   int
-	until  string
-	reason string
+	action  string
+	forS    int
+	hasForS bool
+	until   string
+	reason  string
+}
+
+func (a governorProducerHoldArgs) hasDeadline() bool {
+	return a.hasForS || a.until != ""
 }
 
 type producerHoldLiveState struct {
@@ -45,7 +50,7 @@ type producerHoldLiveState struct {
 func (governorProducerHoldOp) Name() string { return WriteOpGovernorProducerHold }
 
 func (governorProducerHoldOp) Description() string {
-	return "Engage, extend, or release Drain mode (producer hold) through POST " + governorProducerHoldPath + ". Owner only. action=hold pauses every producing agent in every governor mode while saving their cadences (or updates the deadline and reason if already engaged without overwriting saved cadences); action=release restores every saved cadence exactly."
+	return "Engage, extend, or release Drain mode (producer hold) through POST " + governorProducerHoldPath + ". Owner only. action=hold pauses every producing agent in every governor mode while saving their cadences (or, when already engaged, updates the deadline and/or reason without overwriting saved cadences; omitting both for_s and until on an engaged hold preserves its current deadline, while for_s=0 explicitly clears the deadline to unbounded; omitting reason preserves the current reason); action=release restores every saved cadence exactly."
 }
 
 func (governorProducerHoldOp) InputSchema() map[string]any {
@@ -55,12 +60,12 @@ func (governorProducerHoldOp) InputSchema() map[string]any {
 			"action": map[string]any{
 				"type":        "string",
 				"enum":        []string{"hold", "release"},
-				"description": "hold engages Drain mode (or updates an engaged hold's deadline and reason without overwriting saved cadences); release restores every saved cadence.",
+				"description": "hold engages Drain mode (or updates an engaged hold's deadline and/or reason without overwriting saved cadences); release restores every saved cadence.",
 			},
 			"for_s": map[string]any{
 				"type":        "integer",
 				"minimum":     0,
-				"description": "Duration of the hold in seconds (for example 7200 for 2h, 28800 for 8h). Only valid with action=hold; omit both for_s and until for an unbounded hold until released.",
+				"description": "Duration of the hold in seconds (for example 7200 for 2h, 28800 for 8h). Only valid with action=hold; cannot be combined with until. On a new hold, omitting both for_s and until (or passing 0) creates an unbounded hold until released. On an already-engaged hold, omitting both for_s and until preserves the existing deadline, while passing for_s=0 explicitly removes the deadline (unbounded until released).",
 			},
 			"until": map[string]any{
 				"type":        "string",
@@ -68,7 +73,7 @@ func (governorProducerHoldOp) InputSchema() map[string]any {
 			},
 			"reason": map[string]any{
 				"type":        "string",
-				"description": "Optional operator note shown in the Drain mode banner. Only valid with action=hold.",
+				"description": "Optional operator note shown in the Drain mode banner. Only valid with action=hold. When omitted or empty on an engaged hold, the existing reason is preserved.",
 			},
 		},
 		"required":             []string{"action"},
@@ -124,7 +129,7 @@ func parseGovernorProducerHoldArgs(args map[string]any) (governorProducerHoldArg
 		reason = strings.TrimSpace(s)
 	}
 
-	if forS > 0 && until != "" {
+	if hasForS && until != "" {
 		return governorProducerHoldArgs{}, fmt.Errorf("specify at most one of for_s or until, not both")
 	}
 	if until != "" {
@@ -139,10 +144,11 @@ func parseGovernorProducerHoldArgs(args map[string]any) (governorProducerHoldArg
 	}
 
 	return governorProducerHoldArgs{
-		action: "hold",
-		forS:   forS,
-		until:  until,
-		reason: reason,
+		action:  "hold",
+		forS:    forS,
+		hasForS: hasForS,
+		until:   until,
+		reason:  reason,
 	}, nil
 }
 
@@ -195,13 +201,16 @@ func readProducerHoldState(ctx context.Context, provider Provider) (producerHold
 	}, nil
 }
 
-func producerHoldRequestBody(parsed governorProducerHoldArgs) map[string]any {
+func producerHoldRequestBody(parsed governorProducerHoldArgs, extend bool) map[string]any {
 	body := map[string]any{
 		"action": parsed.action,
 		"via":    "admin-mcp",
 	}
 	if parsed.action == "hold" {
-		if parsed.forS > 0 {
+		if extend {
+			body["extend"] = true
+		}
+		if parsed.hasForS {
 			body["for_s"] = parsed.forS
 		}
 		if parsed.until != "" {
@@ -225,6 +234,13 @@ func producerHoldDurationLabel(parsed governorProducerHoldArgs) string {
 	}
 }
 
+func producerHoldCurrentDurationLabel(live producerHoldLiveState) string {
+	if live.until != "" {
+		return "until " + live.until
+	}
+	return "until released"
+}
+
 func producerHoldProducersLabel(producers []string) string {
 	if len(producers) == 0 {
 		return ""
@@ -233,13 +249,17 @@ func producerHoldProducersLabel(producers []string) string {
 }
 
 func buildProducerHoldPreview(parsed governorProducerHoldArgs, live producerHoldLiveState) WritePreview {
+	extend := parsed.action == "hold" && live.known && live.engaged && (parsed.hasDeadline() || parsed.reason != "")
 	req := WriteRequest{
 		Method: http.MethodPost,
 		Path:   governorProducerHoldPath,
-		Body:   producerHoldRequestBody(parsed),
+		Body:   producerHoldRequestBody(parsed, extend),
 	}
 	details := map[string]any{"action": parsed.action}
-	if parsed.forS > 0 {
+	if extend {
+		details["extend"] = true
+	}
+	if parsed.hasForS {
 		details["for_s"] = parsed.forS
 	}
 	if parsed.until != "" {
@@ -308,19 +328,52 @@ func buildProducerHoldPreview(parsed governorProducerHoldArgs, live producerHold
 	var summary, widening, confirmMsg string
 	var effects []string
 	if live.known && live.engaged {
+		curDur := producerHoldCurrentDurationLabel(live)
+		keepPaused := "Keep producing agents paused without overwriting their saved cadences."
+		summarySuffix := ""
 		if producers != "" {
-			summary = "Update Drain mode (" + dur + "), keeping producing agents paused: " + producers
-			effects = append(effects, "Keep producing agents paused without overwriting their saved cadences: "+producers+".")
-		} else {
-			summary = "Update Drain mode (" + dur + "), keeping producing agents paused"
-			effects = append(effects, "Keep producing agents paused without overwriting their saved cadences.")
+			keepPaused = "Keep producing agents paused without overwriting their saved cadences: " + producers + "."
+			summarySuffix = ": " + producers
 		}
-		effects = append(effects,
-			"Update the hold deadline ("+dur+") and persist governor.producer_hold.",
-			"Record a producer_hold audit entry with via=admin-mcp.",
-		)
-		widening = "No widening: Drain mode remains engaged on the same producing agents; only the expiry deadline and/or reason change while saved cadences stay intact."
-		confirmMsg = "Confirm updating Drain mode (" + dur + ")."
+		switch {
+		case !parsed.hasDeadline() && parsed.reason == "":
+			summary = "Drain mode is already engaged (" + curDur + "; no-op)"
+			effects = append(effects, "Drain mode is already engaged ("+curDur+"); omitting for_s, until, and reason preserves the current deadline and reason as a no-op.")
+			if producers != "" {
+				summary += ", keeping producing agents paused: " + producers
+				effects = append(effects, keepPaused)
+			}
+			widening = "No widening: Drain mode is already engaged and nothing changes."
+			confirmMsg = "Confirm no-op hold while Drain mode is already engaged (" + curDur + ")."
+		case !parsed.hasDeadline():
+			summary = "Update Drain mode reason (preserving " + curDur + "), keeping producing agents paused" + summarySuffix
+			effects = append(effects,
+				keepPaused,
+				"Preserve the current hold deadline ("+curDur+") and update the reason in governor.producer_hold.",
+				"Record a producer_hold audit entry with via=admin-mcp.",
+			)
+			widening = "No widening: Drain mode remains engaged on the same producing agents; only the reason changes while the deadline and saved cadences stay intact."
+			confirmMsg = "Confirm updating Drain mode reason (preserving " + curDur + ")."
+		case parsed.hasForS && parsed.forS == 0 && live.until != "":
+			durDesc := "until released, removing deadline " + live.until
+			summary = "Update Drain mode (" + durDesc + "), keeping producing agents paused" + summarySuffix
+			effects = append(effects,
+				keepPaused,
+				"Remove the current hold deadline ("+live.until+") so Drain mode stays engaged until released, and persist governor.producer_hold.",
+				"Record a producer_hold audit entry with via=admin-mcp.",
+			)
+			widening = "No widening: Drain mode remains engaged on the same producing agents without an automatic expiry; saved cadences stay intact."
+			confirmMsg = "Confirm updating Drain mode (" + durDesc + ")."
+		default:
+			summary = "Update Drain mode (" + dur + "), keeping producing agents paused" + summarySuffix
+			effects = append(effects,
+				keepPaused,
+				"Update the hold deadline ("+dur+") and persist governor.producer_hold.",
+				"Record a producer_hold audit entry with via=admin-mcp.",
+			)
+			widening = "No widening: Drain mode remains engaged on the same producing agents; only the expiry deadline and/or reason change while saved cadences stay intact."
+			confirmMsg = "Confirm updating Drain mode (" + dur + ")."
+		}
 	} else {
 		if producers != "" {
 			summary = "Engage Drain mode (" + dur + "), pausing producing agents: " + producers

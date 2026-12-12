@@ -5,12 +5,13 @@ import (
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
-// frontendGovernorWithHold attaches the live Drain mode (producer hold) state
-// to GET /api/status's governor object at serve time (#23234), matching how
-// handleStatusSummary attaches live boost and producer_hold state.
+// frontendGovernorWithHold attaches the live reduced Drain mode (producer hold)
+// summary to GET /api/status's governor object at serve time (#23234), matching
+// how handleStatusSummary attaches live boost and producer_hold state without
+// exposing owner-only metadata.
 type frontendGovernorWithHold struct {
 	FrontendGovernor
-	ProducerHold *producerHoldState `json:"producer_hold,omitempty"`
+	ProducerHold *producerHoldStatus `json:"producer_hold,omitempty"`
 }
 
 // statusWithWebhooks adds the live webhook health block (#11177) and the

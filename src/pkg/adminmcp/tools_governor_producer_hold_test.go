@@ -97,10 +97,11 @@ func TestGovernorProducerHoldPreviewAndConfirmNamesProducers(t *testing.T) {
 		t.Fatalf("confirmed request body = %#v", sentBody)
 	}
 
-	// Extending while already engaged mentions update and preserves producers.
+	// Extending while already engaged mentions update, sets extend=true, and preserves producers.
+	existingUntil := time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)
 	provider.state = map[string]any{
 		"engaged":     true,
-		"until":       time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339),
+		"until":       existingUntil,
 		"reason":      "overnight drain",
 		"saved_count": 8,
 		"set_by":      "alice",
@@ -120,6 +121,67 @@ func TestGovernorProducerHoldPreviewAndConfirmNamesProducers(t *testing.T) {
 	extPreview := extRes.(map[string]any)["preview"].(WritePreview)
 	if !strings.Contains(extPreview.Summary, "Update Drain mode") || !strings.Contains(extPreview.Summary, "architect") || !strings.Contains(extPreview.Summary, "strategist") {
 		t.Fatalf("extend summary = %q", extPreview.Summary)
+	}
+	extBody, _ := extPreview.Request.Body.(map[string]any)
+	if extBody["extend"] != true || extBody["for_s"] != 28800 || extBody["via"] != "admin-mcp" {
+		t.Fatalf("extend body = %#v, want extend=true for_s=28800 via=admin-mcp", extBody)
+	}
+
+	// Bare hold while engaged is a no-op that preserves the existing deadline.
+	bareRes, err := h.PreviewWrite(context.Background(), map[string]any{
+		"operation": WriteOpGovernorProducerHold,
+		"args":      map[string]any{"action": "hold"},
+	})
+	if err != nil {
+		t.Fatalf("preview bare hold while engaged: %v", err)
+	}
+	barePreview := bareRes.(map[string]any)["preview"].(WritePreview)
+	if !strings.Contains(barePreview.Summary, "already engaged") || !strings.Contains(barePreview.Summary, existingUntil) || !strings.Contains(barePreview.Summary, "no-op") {
+		t.Fatalf("bare engaged summary = %q", barePreview.Summary)
+	}
+	bareBody, _ := barePreview.Request.Body.(map[string]any)
+	if _, hasExtend := bareBody["extend"]; hasExtend {
+		t.Fatalf("bare engaged body unexpectedly set extend: %#v", bareBody)
+	}
+	if _, hasForS := bareBody["for_s"]; hasForS {
+		t.Fatalf("bare engaged body unexpectedly set for_s: %#v", bareBody)
+	}
+
+	// Reason-only hold while engaged sets extend=true without for_s/until, preserving the deadline.
+	reasonRes, err := h.PreviewWrite(context.Background(), map[string]any{
+		"operation": WriteOpGovernorProducerHold,
+		"args":      map[string]any{"action": "hold", "reason": "extended maintenance"},
+	})
+	if err != nil {
+		t.Fatalf("preview reason-only extend: %v", err)
+	}
+	reasonPreview := reasonRes.(map[string]any)["preview"].(WritePreview)
+	if !strings.Contains(reasonPreview.Summary, "preserving until "+existingUntil) {
+		t.Fatalf("reason-only extend summary = %q", reasonPreview.Summary)
+	}
+	reasonBody, _ := reasonPreview.Request.Body.(map[string]any)
+	if reasonBody["extend"] != true || reasonBody["reason"] != "extended maintenance" {
+		t.Fatalf("reason-only extend body = %#v", reasonBody)
+	}
+	if _, hasForS := reasonBody["for_s"]; hasForS {
+		t.Fatalf("reason-only extend body unexpectedly set for_s: %#v", reasonBody)
+	}
+
+	// Explicit for_s=0 while engaged sets extend=true and for_s=0 and discloses deadline removal.
+	clearRes, err := h.PreviewWrite(context.Background(), map[string]any{
+		"operation": WriteOpGovernorProducerHold,
+		"args":      map[string]any{"action": "hold", "for_s": 0},
+	})
+	if err != nil {
+		t.Fatalf("preview clear deadline: %v", err)
+	}
+	clearPreview := clearRes.(map[string]any)["preview"].(WritePreview)
+	if !strings.Contains(clearPreview.Summary, "removing deadline "+existingUntil) {
+		t.Fatalf("clear deadline summary = %q", clearPreview.Summary)
+	}
+	clearBody, _ := clearPreview.Request.Body.(map[string]any)
+	if clearBody["extend"] != true || clearBody["for_s"] != 0 {
+		t.Fatalf("clear deadline body = %#v, want extend=true for_s=0", clearBody)
 	}
 
 	// Release names the producers to restore and discloses widening.
@@ -160,6 +222,7 @@ func TestGovernorProducerHoldPreviewRefusesBadArgs(t *testing.T) {
 		{name: "bad until", args: map[string]any{"action": "hold", "until": "tomorrow"}, want: "RFC3339"},
 		{name: "past until", args: map[string]any{"action": "hold", "until": past}, want: "in the future"},
 		{name: "both for_s and until", args: map[string]any{"action": "hold", "for_s": 3600, "until": future}, want: "at most one of for_s or until"},
+		{name: "zero for_s and until", args: map[string]any{"action": "hold", "for_s": 0, "until": future}, want: "at most one of for_s or until"},
 		{name: "release with for_s", args: map[string]any{"action": "release", "for_s": 3600}, want: `cannot be combined with "for_s"`},
 		{name: "release with until", args: map[string]any{"action": "release", "until": future}, want: `cannot be combined with "until"`},
 		{name: "release with reason", args: map[string]any{"action": "release", "reason": "done"}, want: `cannot be combined with "reason"`},

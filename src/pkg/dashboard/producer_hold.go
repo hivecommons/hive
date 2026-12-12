@@ -31,12 +31,11 @@ const (
 	producerHoldActionPause = "pause"
 )
 
-// producerHoldState is the JSON shape GET/POST /api/producers/hold returns
-// (and the governor.producer_hold field in /api/status and /api/status/summary).
-// It projects governor.producer_hold.engaged, governor.producer_hold.until,
-// governor.producer_hold.reason, governor.producer_hold.set_by,
-// governor.producer_hold.set_at, and governor.producer_hold.saved.<key> (as
-// saved_count and producers).
+// producerHoldState is the owner-only JSON shape GET/POST /api/producers/hold
+// returns. It projects governor.producer_hold.engaged,
+// governor.producer_hold.until, governor.producer_hold.reason,
+// governor.producer_hold.set_by, governor.producer_hold.set_at, and
+// governor.producer_hold.saved.<key> (as saved_count and producers).
 type producerHoldState struct {
 	Engaged    bool     `json:"engaged"`
 	Until      string   `json:"until,omitempty"`
@@ -47,14 +46,30 @@ type producerHoldState struct {
 	Producers  []string `json:"producers,omitempty"`
 }
 
-// producerHoldRequest is the POST body. exactly one of for_s, until or neither
-// selects the duration ("until released" for neither).
+// producerHoldStatus is the reduced Drain mode summary attached to non-owner
+// status endpoints (/api/status and /api/status/summary) while Drain mode is
+// engaged. Owner-only metadata (reason, set_by, set_at, producers) stays behind
+// GET /api/producers/hold (requireOwnerRole) and settings_read section
+// producer_hold.
+type producerHoldStatus struct {
+	Engaged    bool   `json:"engaged"`
+	Until      string `json:"until,omitempty"`
+	SavedCount int    `json:"saved_count"`
+}
+
+// producerHoldRequest is the POST body. Exactly one of for_s, until or neither
+// selects the duration ("until released" for neither on a new hold). When Drain
+// mode is already engaged, action="hold" is an idempotent no-op unless
+// extend=true is set explicitly; with extend=true, omitting both for_s and
+// until preserves the existing deadline (pass for_s=0 to clear it to
+// unbounded).
 type producerHoldRequest struct {
 	Action string `json:"action"`
-	ForS   int    `json:"for_s"`
-	Until  string `json:"until"`
-	Reason string `json:"reason"`
+	ForS   *int   `json:"for_s,omitempty"`
+	Until  string `json:"until,omitempty"`
+	Reason string `json:"reason,omitempty"`
 	Via    string `json:"via,omitempty"`
+	Extend bool   `json:"extend,omitempty"`
 }
 
 func producerHoldStateOf(gov config.GovernorConfig) producerHoldState {
@@ -129,10 +144,12 @@ func savedProducerAgents(saved map[string]map[string]config.Cadence) []string {
 	return out
 }
 
-// liveProducerHoldState returns the active Drain mode state for status
-// payloads, or nil when Drain mode is off. It reads under agentConfigMu so
-// hive_status and fleet_status reflect the latest hold or release immediately.
-func (s *Server) liveProducerHoldState() *producerHoldState {
+// liveProducerHoldState returns the reduced active Drain mode summary for
+// status payloads, or nil when Drain mode is off. It reads under agentConfigMu
+// so hive_status and fleet_status reflect the latest hold or release
+// immediately without exposing owner-only metadata (reason, set_by, set_at,
+// producers) to non-owner callers.
+func (s *Server) liveProducerHoldState() *producerHoldStatus {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return nil
 	}
@@ -141,8 +158,12 @@ func (s *Server) liveProducerHoldState() *producerHoldState {
 	if !s.deps.Config.Governor.ProducerHoldEngaged() {
 		return nil
 	}
-	st := producerHoldStateFor(s.deps.Config)
-	return &st
+	st := producerHoldStateOf(s.deps.Config.Governor)
+	return &producerHoldStatus{
+		Engaged:    st.Engaged,
+		Until:      st.Until,
+		SavedCount: st.SavedCount,
+	}
 }
 
 func producerHoldVia(r *http.Request, bodyVia string) string {
@@ -210,12 +231,17 @@ func (s *Server) handleProducerHold(w http.ResponseWriter, r *http.Request) {
 
 	switch strings.ToLower(strings.TrimSpace(body.Action)) {
 	case "hold":
-		until, err := producerHoldUntil(now, body.ForS, body.Until)
+		forS := 0
+		if body.ForS != nil {
+			forS = *body.ForS
+		}
+		hasDeadline := body.ForS != nil || strings.TrimSpace(body.Until) != ""
+		until, err := producerHoldUntil(now, forS, body.Until)
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		st, err := s.producerHoldEngage(until, sanitizeString(body.Reason), user, via)
+		st, err := s.producerHoldEngage(until, hasDeadline, body.Extend, sanitizeString(body.Reason), user, via)
 		if err != nil {
 			jsonError(w, "Drain mode not engaged: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -257,27 +283,38 @@ func producerHoldUntil(now time.Time, forS int, until string) (*time.Time, error
 	return nil, nil // until released
 }
 
-// producerHoldEngage pauses every producing agent in every mode. When Drain
-// mode is already engaged, a subsequent hold updates the deadline and reason
-// (preserving the existing reason when none is given) without overwriting the
-// saved originals, so an operator can extend a hold without unpausing
-// producers. An identical repeat is a no-op.
-func (s *Server) producerHoldEngage(until *time.Time, reason, user, via string) (producerHoldState, error) {
+// producerHoldEngage pauses every producing agent in every mode. A second
+// engage while already engaged is an idempotent no-op that returns the current
+// state and does NOT overwrite the saved originals unless extend is true. When
+// extend is true on an engaged hold, only supplied fields change: an explicit
+// deadline (hasDeadline) updates Until (with until==nil clearing the deadline
+// when the caller explicitly passed for_s=0) while omitting both for_s and
+// until preserves the existing deadline; a non-empty reason updates Reason
+// while an empty reason preserves the existing one. An identical update is a
+// no-op.
+func (s *Server) producerHoldEngage(until *time.Time, hasDeadline, extend bool, reason, user, via string) (producerHoldState, error) {
 	s.agentConfigMu.Lock()
 	defer s.agentConfigMu.Unlock()
 
 	gov := &s.deps.Config.Governor
 	now := time.Now().UTC()
 	if gov.ProducerHold.Engaged {
-		prevHold := gov.ProducerHold
-		nextReason := reason
-		if nextReason == "" {
-			nextReason = prevHold.Reason
-		}
-		if sameTimePtr(prevHold.Until, until) && prevHold.Reason == nextReason {
+		if !extend {
 			return producerHoldStateFor(s.deps.Config), nil
 		}
-		gov.ProducerHold.Until = until
+		prevHold := gov.ProducerHold
+		nextUntil := prevHold.Until
+		if hasDeadline {
+			nextUntil = until
+		}
+		nextReason := prevHold.Reason
+		if reason != "" {
+			nextReason = reason
+		}
+		if sameTimePtr(prevHold.Until, nextUntil) && prevHold.Reason == nextReason {
+			return producerHoldStateFor(s.deps.Config), nil
+		}
+		gov.ProducerHold.Until = nextUntil
 		gov.ProducerHold.Reason = nextReason
 		gov.ProducerHold.SetBy = user
 		gov.ProducerHold.SetAt = &now

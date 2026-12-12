@@ -340,8 +340,8 @@ capped at 256 KiB.
 
 | Tool                           | Returns                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hive_status`                  | Hive status summary (includes `governor.producer_hold` while Drain mode is engaged)                                                              |
-| `fleet_status`                 | Fleet state, including `governor.producer_hold` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1)                   |
+| `hive_status`                  | Hive status summary (includes reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged)              |
+| `fleet_status`                 | Fleet state, including reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1) |
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
@@ -1897,11 +1897,11 @@ without the emoji) on or off.
 {"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
 ```
 
-`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the current Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`) or from `governor.producer_hold` in `hive_status` and `fleet_status` while a hold is engaged.
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
 
 - **`action` is required:** `"hold"` or `"release"`.
-- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; omit both for an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
-- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged updates `until` (and `reason` when supplied, preserving the existing reason otherwise) without overwriting the saved original cadences.
+- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; on a new hold, omitting both (or passing `for_s: 0`) creates an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
+- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged sends `extend: true` and updates only supplied fields without overwriting the saved original cadences: omitting both `for_s` and `until` preserves the current deadline (pass `for_s: 0` to explicitly remove the deadline), and omitting `reason` preserves the existing reason (so a bare `{"action": "hold"}` on an engaged hold is a no-op).
 - **Preview names affected producers:** `write_preview` reads `settings_read` section `producer_hold` and lists the producing agents that will be paused, kept paused, or restored.
 - **Exact restore and audit:** `action: "release"` restores every saved `(mode, agent)` cadence byte-for-byte, and both actions write `producer_hold` / `producer_release` audit rows with `via=admin-mcp`.
 

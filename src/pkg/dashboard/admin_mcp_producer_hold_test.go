@@ -54,30 +54,40 @@ func TestAdminMCPProducerHoldReadMatchesDashboardState(t *testing.T) {
 		t.Fatalf("settings_read(producer_hold) producers = %v, want [strategist]", gotSection.Producers)
 	}
 
-	// 2. hive_status reports governor.producer_hold with the dashboard's until.
+	// 2. hive_status reports the reduced governor.producer_hold summary without owner-only fields.
 	rawSummary := owner(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hive_status","arguments":{}}}`)
 	gotSummary := decodeMCPData[struct {
 		Governor struct {
-			Mode         string             `json:"mode"`
-			ProducerHold *producerHoldState `json:"producer_hold"`
+			Mode         string         `json:"mode"`
+			ProducerHold map[string]any `json:"producer_hold"`
 		} `json:"governor"`
 	}](t, rawSummary)
-	if gotSummary.Governor.ProducerHold == nil || !gotSummary.Governor.ProducerHold.Engaged ||
-		gotSummary.Governor.ProducerHold.Until != dashState.Until || gotSummary.Governor.ProducerHold.SavedCount != 4 {
-		t.Fatalf("hive_status governor.producer_hold = %+v, want engaged with until=%q", gotSummary.Governor.ProducerHold, dashState.Until)
+	if gotSummary.Governor.ProducerHold == nil || gotSummary.Governor.ProducerHold["engaged"] != true ||
+		gotSummary.Governor.ProducerHold["until"] != dashState.Until || gotSummary.Governor.ProducerHold["saved_count"] != float64(4) {
+		t.Fatalf("hive_status governor.producer_hold = %+v, want engaged with until=%q saved_count=4", gotSummary.Governor.ProducerHold, dashState.Until)
+	}
+	for _, secretKey := range []string{"reason", "set_by", "set_at", "producers"} {
+		if _, leaked := gotSummary.Governor.ProducerHold[secretKey]; leaked {
+			t.Fatalf("hive_status governor.producer_hold leaked owner-only key %q: %+v", secretKey, gotSummary.Governor.ProducerHold)
+		}
 	}
 
-	// 3. fleet_status reports governor.producer_hold with the dashboard's until.
+	// 3. fleet_status reports the reduced governor.producer_hold summary without owner-only fields.
 	rawFleet := owner(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fleet_status","arguments":{}}}`)
 	gotFleet := decodeMCPData[struct {
 		Governor struct {
-			Mode         string             `json:"mode"`
-			ProducerHold *producerHoldState `json:"producer_hold"`
+			Mode         string         `json:"mode"`
+			ProducerHold map[string]any `json:"producer_hold"`
 		} `json:"governor"`
 	}](t, rawFleet)
-	if gotFleet.Governor.ProducerHold == nil || !gotFleet.Governor.ProducerHold.Engaged ||
-		gotFleet.Governor.ProducerHold.Until != dashState.Until || gotFleet.Governor.ProducerHold.SavedCount != 4 {
-		t.Fatalf("fleet_status governor.producer_hold = %+v, want engaged with until=%q", gotFleet.Governor.ProducerHold, dashState.Until)
+	if gotFleet.Governor.ProducerHold == nil || gotFleet.Governor.ProducerHold["engaged"] != true ||
+		gotFleet.Governor.ProducerHold["until"] != dashState.Until || gotFleet.Governor.ProducerHold["saved_count"] != float64(4) {
+		t.Fatalf("fleet_status governor.producer_hold = %+v, want engaged with until=%q saved_count=4", gotFleet.Governor.ProducerHold, dashState.Until)
+	}
+	for _, secretKey := range []string{"reason", "set_by", "set_at", "producers"} {
+		if _, leaked := gotFleet.Governor.ProducerHold[secretKey]; leaked {
+			t.Fatalf("fleet_status governor.producer_hold leaked owner-only key %q: %+v", secretKey, gotFleet.Governor.ProducerHold)
+		}
 	}
 
 	// After dashboard release, MCP reads reflect the released state immediately.
@@ -88,7 +98,7 @@ func TestAdminMCPProducerHoldReadMatchesDashboardState(t *testing.T) {
 	}
 	afterSummary := decodeMCPData[struct {
 		Governor struct {
-			ProducerHold *producerHoldState `json:"producer_hold"`
+			ProducerHold *producerHoldStatus `json:"producer_hold"`
 		} `json:"governor"`
 	}](t, owner(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"hive_status","arguments":{}}}`))
 	if afterSummary.Governor.ProducerHold != nil {
@@ -153,9 +163,27 @@ func TestAdminMCPProducerHoldWriteEngageExtendAndRelease(t *testing.T) {
 		t.Fatalf("producer_hold audit rows = %+v, want 1 row with via=admin-mcp", holdAudits)
 	}
 
-	// 2. Extend the active hold without overwriting saved originals.
+	// 2. Bare action=hold on an engaged timed hold is a no-op that preserves its deadline.
 	savedSurge := g.ProducerHold.Saved["surge"]["strategist"]
 	firstUntil := *g.ProducerHold.Until
+	barePreviewText := owner(preview(`{"action":"hold"}`))
+	if !strings.Contains(barePreviewText, "already engaged") || !strings.Contains(barePreviewText, "no-op") {
+		t.Fatalf("bare hold preview while engaged = %s, want already engaged / no-op", barePreviewText)
+	}
+	if got := owner(confirm(confirmationID(t, barePreviewText))); !strings.Contains(got, `"write_result"`) {
+		t.Fatalf("bare hold confirm failed: %s", got)
+	}
+	if g.ProducerHold.Until == nil || !g.ProducerHold.Until.Equal(firstUntil) {
+		t.Fatalf("bare hold removed or changed deadline: got %v, want %v", g.ProducerHold.Until, firstUntil)
+	}
+	if g.ProducerHold.Reason != "overnight drain" {
+		t.Fatalf("bare hold altered reason: got %q, want overnight drain", g.ProducerHold.Reason)
+	}
+	if holdAudits = s.audit.RecentWithPrefixSince(before.Add(-time.Second), "producer_hold"); len(holdAudits) != 1 {
+		t.Fatalf("bare hold wrote extra audit rows: %+v", holdAudits)
+	}
+
+	// 3. Extend the active hold without overwriting saved originals.
 	extPreviewText := owner(preview(`{"action":"hold","for_s":43200}`))
 	if !strings.Contains(extPreviewText, "strategist") {
 		t.Fatalf("extend preview did not name producer strategist: %s", extPreviewText)
@@ -177,7 +205,7 @@ func TestAdminMCPProducerHoldWriteEngageExtendAndRelease(t *testing.T) {
 		t.Fatalf("extend audit rows = %+v, want 2nd row with via=admin-mcp and extended=true", holdAudits)
 	}
 
-	// 3. Release restores saved cadences byte-for-byte and writes via=admin-mcp.
+	// 4. Release restores saved cadences byte-for-byte and writes via=admin-mcp.
 	relPreviewText := owner(preview(`{"action":"release"}`))
 	if !strings.Contains(relPreviewText, "strategist") {
 		t.Fatalf("release preview did not name producer strategist: %s", relPreviewText)
@@ -218,6 +246,46 @@ func TestAdminMCPProducerHoldIsOwnerOnly(t *testing.T) {
 	}
 	if g.ProducerHold.Engaged {
 		t.Fatal("refused non-owner request engaged Drain mode")
+	}
+
+	// Engage Drain mode as owner and verify non-owner status endpoints only see
+	// the reduced summary {engaged, until, saved_count} without owner-only fields.
+	s.statusMu.Lock()
+	s.status = &StatusPayload{
+		HiveID:   "test-hive",
+		Governor: FrontendGovernor{Active: true, Mode: "quiet"},
+	}
+	s.statusMu.Unlock()
+	dashState := engageDrain(t, s, map[string]any{
+		"action": "hold",
+		"for_s":  7200,
+		"reason": "owner-only incident note",
+	})
+	for _, tc := range []struct {
+		tool string
+		req  string
+	}{
+		{"hive_status", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hive_status","arguments":{}}}`},
+		{"fleet_status", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fleet_status","arguments":{}}}`},
+	} {
+		raw := member(tc.req)
+		got := decodeMCPData[struct {
+			Governor struct {
+				ProducerHold map[string]any `json:"producer_hold"`
+			} `json:"governor"`
+		}](t, raw)
+		if got.Governor.ProducerHold == nil || got.Governor.ProducerHold["engaged"] != true ||
+			got.Governor.ProducerHold["until"] != dashState.Until || got.Governor.ProducerHold["saved_count"] != float64(4) {
+			t.Fatalf("non-owner %s governor.producer_hold = %+v, want reduced summary", tc.tool, got.Governor.ProducerHold)
+		}
+		for _, secretKey := range []string{"reason", "set_by", "set_at", "producers"} {
+			if _, leaked := got.Governor.ProducerHold[secretKey]; leaked {
+				t.Fatalf("non-owner %s leaked owner-only key %q: %+v", tc.tool, secretKey, got.Governor.ProducerHold)
+			}
+		}
+		if strings.Contains(raw, "owner-only incident note") {
+			t.Fatalf("non-owner %s leaked drain reason in payload: %s", tc.tool, raw)
+		}
 	}
 }
 
