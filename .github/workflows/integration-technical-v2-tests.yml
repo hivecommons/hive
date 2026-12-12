@@ -471,6 +471,24 @@ jobs:
       with:
         cache: false
         go-version-file: src/go.mod
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      if: steps.select.outputs.run == 'true'
+      with:
+        node-version: '22'
+    - name: Guard shared node tool cache (repair a half-written entry)
+      if: ${{ steps.select.outputs.run == 'true' && (always()) }}
+      run: |
+        set -u
+        command -v npm >/dev/null 2>&1 && exit 0
+        for marker in "${RUNNER_TOOL_CACHE:-/nonexistent}"/node/*/x64.complete; do
+          [ -e "$marker" ] || continue
+          dir="${marker%.complete}"
+          [ -x "$dir/bin/npm" ] && continue
+          echo "::warning::node tool cache $dir has a .complete marker but no executable bin/npm; removing the marker so the next job on $RUNNER_NAME rebuilds it"
+          rm -f "$marker"
+        done
+        echo "::error::npm is not on PATH after actions/setup-node on $RUNNER_NAME (half-written shared tool cache, see #10518); marker removed, re-run this job"
+        exit 1
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
