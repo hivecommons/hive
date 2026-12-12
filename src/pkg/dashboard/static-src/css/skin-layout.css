@@ -56,18 +56,43 @@
 
     /* The aside region (wide form factor): a 13th lane opens beside the
        twelve content columns and sections a skin moves there stack down
-       it, sharing rows with the main flow. On any narrower viewport the
-       lane does not exist and aside sections are ordinary full-span
-       sections. */
+       it as a rail, sharing rows with the main flow. On any narrower
+       viewport the lane does not exist and aside sections are ordinary
+       full-span sections.
+
+       The lane opens only for an aside section that is actually shown: a
+       section hidden by the skin, the viewer, the experience layer or its
+       own hidden/display:none state opens no empty lane (#23457).
+
+       The rail starts beside the first section. #dash-notices is always the
+       root's first child, so it is pinned to row 1 across the whole page
+       (lane included) and the n-th shown aside section is pinned to row
+       n + 1, level with the main flow's n-th row. Rows are pinned rather
+       than auto-placed because sparse auto-placement would put each aside
+       section in the row its place in the section order gives it, leaving
+       the lane beside Overview blank; and rather than packed densely
+       because dense packing would also pull later main-flow sections out
+       of order into earlier gaps. Eight pinned rows cover every built-in
+       skin with room to spare; a ninth aside section onwards falls back to
+       auto-placement, still inside the lane. */
     @media (min-width: 120rem) {
-      #hive-dashboard-root:has(> .region-aside) {
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) {
         grid-template-columns: repeat(12, minmax(0, 1fr)) minmax(var(--skin-aside-min), var(--skin-aside-max));
       }
-      #hive-dashboard-root:has(> .region-aside) > * { grid-column: 1 / -2; }
-      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-full { grid-column: 1 / -2; }
-      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-half { grid-column: span 6; }
-      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-third { grid-column: span 4; }
-      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > * { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > #dash-notices { grid-column: 1 / -1; grid-row: 1; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-full { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-half { grid-column: span 6; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-third { grid-column: span 4; }
+      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(1 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 2; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(2 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 3; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(3 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 4; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(4 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 5; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(5 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 6; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(6 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 7; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(7 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 8; }
+      #hive-dashboard-root > [data-dashboard-section]:nth-child(8 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 9; }
     }
 
     /* The owner's layout-lock policy hides the grips: viewers cannot reorder
