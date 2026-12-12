@@ -1,0 +1,1 @@
+- The Inception session list no longer flips back to a stale state (a running tab showing as preparing, a deleted session returning, a blank terminal) when overlapping session list polls finish out of order. (#23432)
