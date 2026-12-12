@@ -15,7 +15,8 @@ const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistin
   'sessionsNextTab', 'sessionsViewMode', 'sessionsCheckInput', 'sessionsCheckUpload', 'sessionsCanCreate', 'sessionsTerminalPath',
   'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
-  'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode'];
+  'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode',
+  'sessionsPatchRegion', 'sessionsKeepFocus', 'sessionsFormValues', 'sessionsRestoreFormValues'];
 const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
@@ -438,4 +439,83 @@ test('startup badge: getting the CLI ready, started, and which screen needs a pe
   assert.match(html, /presence \+ sessionsStartupHtml\(s\)/, 'the pane header renders the badge');
   assert.match(html, /sessionsHasPreparing\(sessions\) \|\| sessionsHasStartupPreparing\(sessions\)/);
   assert.match(html, /data-section="dashboard-sessions" data-key="autostart"/, 'the startup switch is rendered in the Dashboard tab');
+});
+
+// A fake region for the polling re-render (#23426): writing markup replaces
+// its controls (one per <button ...>, carrying the id) the way innerHTML does.
+function fakeDoc() {
+  const doc = { activeElement: null, regions: [] };
+  doc.getElementById = (id) => doc.regions.flatMap(r => r.controls).find(c => c.id === id) || null;
+  doc.region = () => {
+    let markup = '';
+    const el = {
+      writes: 0, menuOpen: false, controls: [],
+      get innerHTML() { return markup; },
+      set innerHTML(v) {
+        markup = v;
+        el.writes++;
+        el.controls = (v.match(/<button[^>]*>/g) || []).map(tag => ({ id: (tag.match(/ id="([^"]+)"/) || [])[1] || '', tag, focus() { doc.activeElement = this; } }));
+      },
+      querySelector: (sel) => (sel === 'details[open]' && el.menuOpen ? {} : null),
+      querySelectorAll: () => el.controls,
+      contains: (n) => el.controls.includes(n),
+    };
+    doc.regions.push(el);
+    return el;
+  };
+  return doc;
+}
+
+test('a poll rewrites a region only when its markup changed, and never under an open menu', () => {
+  const doc = fakeDoc();
+  const head = doc.region();
+  assert.strictEqual(h.sessionsPatchRegion(head, '<button>Take keyboard</button>'), true, 'first render writes');
+  assert.strictEqual(h.sessionsPatchRegion(head, '<button>Take keyboard</button>'), false, 'same markup: no write, no flicker');
+  assert.strictEqual(head.writes, 1);
+  head.menuOpen = true;
+  assert.strictEqual(h.sessionsPatchRegion(head, '<button>Release keyboard</button>'), false, 'an open ⋯ menu stays open');
+  assert.strictEqual(head.innerHTML, '<button>Take keyboard</button>');
+  head.menuOpen = false;
+  assert.strictEqual(h.sessionsPatchRegion(head, '<button>Release keyboard</button>'), true, 'the next render after the menu closes catches up');
+  assert.strictEqual(head.writes, 2);
+  assert.strictEqual(h.sessionsPatchRegion(null, 'x'), false);
+});
+
+test('focus dropped by a rewrite returns to the same control, by id or by position', () => {
+  const doc = fakeDoc();
+  const head = doc.region();
+  h.sessionsPatchRegion(head, '<button class="a"><button class="kb">Take keyboard</button>');
+  head.controls[1].focus();
+  h.sessionsKeepFocus(head, doc, () => h.sessionsPatchRegion(head, '<button class="a"><button class="kb">Release keyboard</button>'));
+  assert.strictEqual(doc.activeElement, head.controls[1], 'focus stays on the keyboard button after it changed');
+
+  const tabs = doc.region();
+  h.sessionsPatchRegion(tabs, '<button id="sessions-tab-a"><button id="sessions-tab-b">');
+  tabs.controls[1].focus();
+  h.sessionsKeepFocus(tabs, doc, () => h.sessionsPatchRegion(tabs, '<button id="sessions-tab-new"><button id="sessions-tab-a"><button id="sessions-tab-b">'));
+  assert.strictEqual(doc.activeElement.id, 'sessions-tab-b', 'a tab keeps focus when a new tab is added before it');
+
+  const kept = tabs.controls[0];
+  kept.focus();
+  h.sessionsKeepFocus(tabs, doc, () => h.sessionsPatchRegion(tabs, tabs.innerHTML));
+  assert.strictEqual(doc.activeElement, kept, 'no rewrite: focus is not touched');
+});
+
+test('a rewritten New session form keeps what the user entered', () => {
+  const field = (id, extra) => Object.assign({ id, type: 'text', tagName: 'INPUT', value: '' }, extra);
+  const form = (fields) => ({ querySelectorAll: () => fields });
+  const before = form([field('sessions-new-name', { value: 'fix flaky test' }), field('sessions-new-group', { value: 'ci' }),
+    field('sessions-new-vendor', { tagName: 'SELECT', value: 'codex' }), field('sessions-new-shared', { type: 'checkbox', checked: true })]);
+  const values = h.sessionsFormValues(before);
+  assert.deepStrictEqual(values, { 'sessions-new-name': 'fix flaky test', 'sessions-new-group': 'ci', 'sessions-new-vendor': 'codex', 'sessions-new-shared': true });
+
+  const opts = (...v) => v.map(value => ({ value }));
+  const after = [field('sessions-new-name'), field('sessions-new-group'), field('sessions-new-vendor', { tagName: 'SELECT', value: 'claude', options: opts('claude', 'codex', 'copilot') }),
+    field('sessions-new-shared', { type: 'checkbox', checked: false })];
+  h.sessionsRestoreFormValues(form(after), values);
+  assert.deepStrictEqual(after.map(f => f.type === 'checkbox' ? f.checked : f.value), ['fix flaky test', 'ci', 'codex', true]);
+
+  const gone = field('sessions-new-vendor', { tagName: 'SELECT', value: 'claude', options: opts('claude') });
+  h.sessionsRestoreFormValues(form([gone]), values);
+  assert.strictEqual(gone.value, 'claude', 'a CLI no longer offered falls back to the first one, not a blank select');
 });
