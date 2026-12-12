@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -124,5 +125,16 @@ func TestCavemanNpmCachePathFallsBackWhenRemovalFails(t *testing.T) {
 	want := fmt.Sprintf("%s-u%d", cache, foreignUID)
 	if got != want {
 		t.Errorf("unremovable foreign cache must fall back to a per-UID path: got %q want %q", got, want)
+	}
+}
+
+func TestCavemanUninstallArgv(t *testing.T) {
+	got := strings.Join(cavemanUninstallArgv("hive-x"), " ")
+	if want := "su-exec hive-x claude plugin uninstall caveman@caveman"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+	got = strings.Join(cavemanUninstallArgv(""), " ")
+	if want := "claude plugin uninstall caveman@caveman"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
 	}
 }

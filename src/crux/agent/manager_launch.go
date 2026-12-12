@@ -173,6 +173,12 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	cavemanMissing := false
 	if backend == "claude" && !isInference {
 		cavemanMissing, cavemanHealthy = m.cavemanHooksMissing(agent)
+		if cavemanMissing && agent.Config.CavemanMode != "" {
+			// Self-heal once: reinstall, then re-inspect. Only fall back to
+			// disabling the plugin if the repair did not restore the hook.
+			m.repairCavemanForAgent(agent, backend)
+			cavemanMissing, cavemanHealthy = m.cavemanHooksMissing(agent)
+		}
 	} else {
 		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
