@@ -212,6 +212,27 @@
       const pos = Number(queued && queued.position) || 1;
       return pos <= 1 ? 'Sent to ' + name + ' (delivered when the prompt is idle).' : 'Queued for ' + name + ' at position ' + pos + '.';
     }
+    // A queued send the hive popped without typing it (queue.undelivered,
+    // #23430): "dropped" (no idle prompt) or "failed" (typing it failed).
+    function sessionsUndeliveredText(u) {
+      const what = (u && u.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(u && u.bytes) || 0);
+      return (u && u.outcome === 'dropped' ? 'Dropped' : 'Not delivered') + ': ' + what + (u && u.reason ? ' (' + u.reason + ')' : '');
+    }
+    // Toasts for your own undelivered sends not toasted before in this tab;
+    // seen (an object keyed by session id and item id) is updated in place.
+    function sessionsUndeliveredToasts(sessions, seen) {
+      const out = [];
+      (sessions || []).forEach(function(s) {
+        const list = (s && s.queue && Array.isArray(s.queue.undelivered)) ? s.queue.undelivered : [];
+        list.forEach(function(u) {
+          const key = s.id + ':' + (u && u.id);
+          if (!u || !u.mine || seen[key]) return;
+          seen[key] = true;
+          out.push(sessionsUndeliveredText(u) + ' in ' + (s.name || s.id) + '. Send it again if it is still needed.');
+        });
+      });
+      return out;
+    }
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
       return !!s && (s.status === SESSIONS_STATUS_RUNNING || s.status === SESSIONS_STATUS_PREPARING);
@@ -464,6 +485,7 @@
         _sessionsUser = data.user || '';
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
+    const _sessionsUndeliveredSeen = {};
     async function loadSessions() {
       let prevSelected = null;
       try {
@@ -493,6 +515,7 @@
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
       const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);
       if (goneText) showToast(goneText, 'info');
+      sessionsUndeliveredToasts(_sessionsData.sessions, _sessionsUndeliveredSeen).forEach(function(msg) { showToast(msg, 'error'); });
       renderSessions();
     }
     // Deep link: #section-sessions-section?session=<id> opens the section
@@ -641,8 +664,13 @@
     function sessionsQueueHtml(s) {
       const q = (s && s.queue) || {};
       const items = Array.isArray(q.items) ? q.items : [];
-      if (!items.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
-      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite"><div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>'
+      const undelivered = Array.isArray(q.undelivered) ? q.undelivered : [];
+      if (!items.length && !undelivered.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
+      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite">'
+        + undelivered.map(function(u) {
+          return '<div class="sessions-queue-item sessions-queue-undelivered' + (u.mine ? ' mine' : '') + '" data-outcome="' + esc(u.outcome || '') + '"><span class="sessions-queue-user">' + esc(u.user || '') + '</span><span class="sessions-queue-state">' + esc(sessionsUndeliveredText(u)) + '</span></div>';
+        }).join('')
+        + (items.length ? '<div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>' : '')
         + items.map(function(it, i) {
           const what = (it.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(it.bytes) || 0);
           const state = it.delivering ? '<span class="sessions-queue-state">delivering…</span>' : '';
