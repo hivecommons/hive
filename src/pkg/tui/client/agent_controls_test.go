@@ -100,3 +100,100 @@ func TestAgentSettingsReadsTheAgentFromStatus(t *testing.T) {
 		t.Errorf("an agent absent from status must be an error, got %v", err)
 	}
 }
+
+func TestBackendCatalogDecodesPerModelEfforts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/config/backends" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":"omp","reasoning_efforts":{"opus":["low","high"]},"default_reasoning_efforts":{"opus":"high"}},{"id":"claude"}]`))
+	}))
+	defer server.Close()
+	c := newTestClient(t, server, "tok")
+
+	got, err := c.BackendCatalog(context.Background())
+	if err != nil {
+		t.Fatalf("BackendCatalog = %v", err)
+	}
+	if len(got) != 2 || got[0].ID != "omp" || got[1].ID != "claude" {
+		t.Fatalf("catalog = %+v, want omp then claude", got)
+	}
+	if efforts := got[0].ReasoningEfforts["opus"]; len(efforts) != 2 || efforts[1] != "high" {
+		t.Errorf("omp opus efforts = %v, want [low high]", efforts)
+	}
+	if def := got[0].DefaultReasoningEfforts["opus"]; def != "high" {
+		t.Errorf("omp opus default effort = %q, want high", def)
+	}
+}
+
+func TestGatewayNamesSkipsUnnamedGateways(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/config/governor/gateways" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"gateways":[{"name":"litellm"},{"name":""},{"name":"openrouter"}]}`))
+	}))
+	defer server.Close()
+	c := newTestClient(t, server, "tok")
+
+	got, err := c.GatewayNames(context.Background())
+	if err != nil {
+		t.Fatalf("GatewayNames = %v", err)
+	}
+	if strings.Join(got, ",") != "litellm,openrouter" {
+		t.Errorf("gateways = %v, want [litellm openrouter]", got)
+	}
+}
+
+func TestCatalogReadsSurfaceServerErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	c := newTestClient(t, server, "tok")
+	ctx := context.Background()
+
+	if got, err := c.BackendCatalog(ctx); err == nil || got != nil {
+		t.Errorf("BackendCatalog on 500 = %v, %v; want nil, error", got, err)
+	}
+	if got, err := c.GatewayNames(ctx); err == nil || got != nil {
+		t.Errorf("GatewayNames on 500 = %v, %v; want nil, error", got, err)
+	}
+	if _, err := c.AgentSettings(ctx, "scanner"); err == nil {
+		t.Error("AgentSettings on 500 = nil error")
+	}
+	if _, err := c.RestartAgent(ctx, "scanner"); err == nil {
+		t.Error("RestartAgent on 500 = nil error")
+	}
+	if _, err := c.AgentSettings(ctx, ""); err == nil {
+		t.Error("AgentSettings(\"\") = nil error")
+	}
+}
+
+func TestSwitchSavedForStoppedAgentReportsNotApplied(t *testing.T) {
+	body := `{"ok":true,"agent":"scanner","backend":"llm-d","applied":false,"message":"applies on next start"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	c := newTestClient(t, server, "tok")
+
+	got, err := c.SwitchAgentBackend(context.Background(), "scanner", "llm-d")
+	if err != nil {
+		t.Fatalf("SwitchAgentBackend = %v", err)
+	}
+	if !got.SavedNotApplied() {
+		t.Errorf("applied:false must read as saved-not-applied, got %+v", got)
+	}
+
+	body = `{"ok":true,"agent":"scanner","backend":"llm-d","applied":true}`
+	if got, _ = c.SwitchAgentBackend(context.Background(), "scanner", "llm-d"); got.SavedNotApplied() {
+		t.Error("applied:true must not read as saved-not-applied")
+	}
+	body = `{"ok":true,"agent":"scanner"}`
+	if got, _ = c.RestartAgent(context.Background(), "scanner"); got.SavedNotApplied() {
+		t.Error("a response without applied must not read as saved-not-applied")
+	}
+}
