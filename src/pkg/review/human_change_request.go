@@ -391,40 +391,6 @@ type HumanChangeRequestNewestStore interface {
 	Newest(repo string, number int) (HumanChangeRequest, bool)
 }
 
-// CarriedFor returns the newest request standing against repo#number at
-// head that the hive carried there over its own base refresh
-// (CarriedFromHead set), even when a newer direct record on the same head
-// shadows it in For (hivecommons/hive#23370).
-func (s *HumanChangeRequests) CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool) {
-	if s == nil {
-		return HumanChangeRequest{}, false
-	}
-	repo = strings.TrimSpace(repo)
-	head = strings.TrimSpace(head)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.load()
-	var newest HumanChangeRequest
-	found := false
-	for _, item := range s.items {
-		if item.Number != number || !strings.EqualFold(item.Repo, repo) || item.HeadSHA != head || strings.TrimSpace(item.CarriedFromHead) == "" {
-			continue
-		}
-		if !found || item.RecordedAt.After(newest.RecordedAt) {
-			newest = item
-			found = true
-		}
-	}
-	return newest, found
-}
-
-// HumanChangeRequestCarriedStore is the optional store capability the
-// self-merge review gate needs to find a carried approval under a direct
-// one on the same head.
-type HumanChangeRequestCarriedStore interface {
-	CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool)
-}
-
 // Lookup returns the request recorded from source/sourceID against
 // repo#number at any head: the cheap "already seen" test the un-park
 // sweep's restart reconciliation runs before it spends a PR read.
