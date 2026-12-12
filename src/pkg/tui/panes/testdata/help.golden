@@ -1,5 +1,6 @@
                                                                                                     
                                                                                                     
+                                                                                                    
        ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓       
        ┃ Keybindings                                                                        ┃       
        ┃                                                                                    ┃       
@@ -20,11 +21,10 @@
        ┃ S                List Inception sessions and attach to one             global      ┃       
        ┃ F                Open fleet controls (breaker, Drain mode, boost)      global      ┃       
        ┃ D                Open the approvals inbox (approve or deny)            global      ┃       
-       ┃ Q                Open the read-only review queue (r refresh)            global      ┃       
+       ┃ Q                Open the read-only review queue (r refresh)           global      ┃       
        ┃                                                                                    ┃       
        ┃ press any key to dismiss                                                           ┃       
        ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     
