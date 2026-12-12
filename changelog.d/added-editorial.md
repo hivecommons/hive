@@ -1,0 +1,1 @@
+- **Editorial skin** — a print magazine default: oversized serif display headings over small-caps kickers, warm paper grain, wide margins, a hero overview/activity region with a two-column secondary, and area/line charts over bars.

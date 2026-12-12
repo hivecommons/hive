@@ -1,0 +1,186 @@
+/* hive dashboard theme: first-time */
+:root{
+  --accent: #3f8f86;
+  --acmm-level-1: #8a9b78;
+  --acmm-level-2: #7b93a8;
+  --brand: #c08a3e;
+  --font-mono: 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #2a424e;
+  --line-subtle: #293e4c;
+  --overlay-scrim: rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.5);
+  --shadow-raised: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --status-attention: #b5743f;
+  --status-error: #a95b52;
+  --status-info: #4f7f95;
+  --status-ok: #5f8f54;
+  --status-warn: #a8792f;
+  --surface-0: #0e181b;
+  --surface-1: #121f23;
+  --surface-2: #17262d;
+  --surface-3: #1c2e38;
+  --surface-terminal: #05070a;
+  --text: #f6f8fb;
+  --text-faint: color-mix(in srgb, #a8b3c2 70%, transparent);
+  --text-muted: #a8b3c2;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+body.light-mode{
+  --accent: #3f8f86;
+  --acmm-level-1: #8a9b78;
+  --acmm-level-2: #7b93a8;
+  --brand: #c08a3e;
+  --font-mono: 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #d3c3a4;
+  --line-subtle: #e7dcc6;
+  --status-attention: #b5743f;
+  --status-error: #a95b52;
+  --status-info: #4f7f95;
+  --status-ok: #5f8f54;
+  --status-warn: #a8792f;
+  --surface-0: #faf6ee;
+  --surface-1: #fffaf0;
+  --surface-2: #fffdf8;
+  --surface-3: #f2ead9;
+  --surface-terminal: #2c2a24;
+  --text: #3a3326;
+  --text-faint: #9a8d76;
+  --text-muted: #6f6452;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+/* The gate card is the whole screen: make it a generous, centered
+   column with the three steps as calm cards. */
+.onboarding-gate-card {
+  max-width: 46rem;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg, 16px);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-card, 0 8px 28px rgba(58, 51, 38, 0.08));
+  padding: 2.25rem;
+}
+.onboarding-gate-eyebrow {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 600;
+}
+.onboarding-gate-step {
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius, 12px);
+  background: var(--surface-1);
+  padding: 1rem 1.25rem;
+}
+.onboarding-gate-step.done {
+  border-color: var(--status-ok);
+}
+.onboarding-gate-step-state {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.onboarding-gate-reclaim {
+  color: var(--status-warn);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.onboarding-gate-optional {
+  border-style: dashed;
+  opacity: 0.95;
+}
+.onboarding-gate-optional-tag {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+/* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
+body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-center{justify-self:stretch!important;justify-content:safe center!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;overflow:hidden!important;z-index:1!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-right{justify-self:end!important;justify-content:flex-end!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;flex-wrap:nowrap!important;z-index:2!important;}
+body #oc-topbar.oc-topbar #oc-project-name.oc-project-title{text-align:left!important;justify-self:start!important;}
+body #repos.repo-grid .repo-card .repo-name{display:flex!important;align-items:center!important;gap:var(--sp-2) var(--sp-3)!important;flex-wrap:wrap!important;min-width:0!important;max-width:100%!important;justify-content:flex-start!important;justify-items:stretch!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name>a{flex:1 1 12rem!important;min-width:0!important;max-width:100%!important;text-align:left!important;justify-self:start!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-header-badges{flex:0 0 auto!important;justify-self:start!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-automerge-toggle{margin:0 0 0 auto!important;flex:0 0 auto!important;}
+body .oc-version-hive{--oc-version-hive-size:28px!important;--oc-version-bee-size:16px!important;--oc-version-bee-radius:9px!important;}
+body .oc-version-hive>svg{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;}
+body .oc-version-hive .oc-version-bee-orbit{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;overflow:visible!important;}
+body .oc-version-hive .oc-version-bee{width:var(--oc-version-bee-size)!important;height:calc(var(--oc-version-bee-size) * 0.667)!important;transform:translate3d(-50%,-50%,0) translate3d(var(--oc-version-bee-radius),0,0) rotate(90deg)!important;}
+/* below 1025px the sidebar is an off-canvas drawer (index.html), so the topbar must not reserve --sidebar-w */
+@media (max-width:1024px){body #oc-topbar.oc-topbar{left:var(--sp-0)!important;right:auto!important;width:100%!important;max-width:100%!important;}}
+@media (max-width:768px){body #oc-topbar.oc-topbar>.oc-topbar-center{display:none!important;}}

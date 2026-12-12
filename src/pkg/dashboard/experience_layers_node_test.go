@@ -35,8 +35,13 @@ func TestExperienceStaticWiring(t *testing.T) {
 		// status stream's onboarding block.
 		`id="onboarding-gate"`,
 		`id="onboarding-gate-progress-bar"`,
+		`id="onboarding-gate-reclaim"`,
+		`id="onboarding-gate-optional"`,
 		`function hiveApplyOnboardingGate(status)`,
 		`function hiveOnboardingGateState(status)`,
+		`function hiveOnboardingGateReclaimRemaining(deadline, now)`,
+		`function hiveFirstRunAutoSwitch(status)`,
+		`function hiveOnboardingBudgetRender(status, owner)`,
 		`hiveApplyOnboardingGate(data.onboarding)`,
 		`/api/onboarding/status`,
 		// Experience layers.

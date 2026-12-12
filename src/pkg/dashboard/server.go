@@ -1020,7 +1020,11 @@ type StatusPayload struct {
 	// setup steps (github-app, logins) with done and a one-line reason, the
 	// same body GET /api/onboarding/status serves, so a client sees a step
 	// finish on the status stream without polling.
-	Onboarding        *OnboardingStatus  `json:"onboarding,omitempty"`
+	Onboarding *OnboardingStatus `json:"onboarding,omitempty"`
+	// ReclaimDeadline is the provisioner's RFC3339 first-run deadline, when a
+	// hub (or a heartbeat push) supplies one. The onboarding status resolver
+	// reads it as its last fallback; empty means no reclaim clock.
+	ReclaimDeadline   string             `json:"reclaim_deadline,omitempty"`
 	InferenceBackends []InferenceBackend `json:"inferenceBackends,omitempty"`
 	SystemAlerts      []SystemAlert      `json:"systemAlerts,omitempty"`
 	HubBanner         *HubBannerState    `json:"hubBanner,omitempty"`
@@ -3621,7 +3625,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 		onboardingCfg = s.deps.Config
 	}
 	status.OnboardingIssues = onboardingIssuesFor(status, onboardingCfg)
-	status.Onboarding = onboardingStatusFor(status)
+	status.Onboarding = onboardingStatusFor(status, onboardingCfg)
 
 	status.InferenceBackends = s.buildInferenceBackends()
 	status.Spektacular = s.SpektacularStatus()
