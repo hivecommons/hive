@@ -37,11 +37,13 @@ import (
 //   - role and ownership: a write role, and the caller must be the session's
 //     creator. Owning the hive is not owning the session, and sharing a
 //     session never makes it someone else's to publish from;
-//   - repository: always the session record's workspace_repo, which the hive
-//     set from its own config when the session was created. A request that
-//     names any other repository is refused; the request never chooses it;
+//   - repository: always the session record's workspace_repo, set by the
+//     hive when the session was created (picked, seeded or configured).
+//     A request that names any other repository is refused;
+//     the request never chooses it;
 //   - authorizeSessionPublish, the check every publish path must pass, which
-//     also refuses a session whose repository is no longer the configured one;
+//     also refuses a session whose repository is no longer one the hive
+//     offers sessions in (the configured workspace or a managed repo);
 //   - size: the body is capped (sessionPublishMaxRequestBytes), and so are
 //     the child count, each title and each body;
 //   - an operator pause of the repository, and one publish per session at a

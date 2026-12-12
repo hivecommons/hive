@@ -192,6 +192,51 @@ func TestSessionPublishRepositoryComesFromTheRecord(t *testing.T) {
 	}
 }
 
+// A session opened in a managed repository other than the configured
+// default publishes in its own repository (#23446): the configured
+// default stays refused for it, and removing the repository from
+// project.repos revokes the publish.
+func TestSessionPublishToManagedRepoSessionOpenedIn(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	e.s.deps.Config.Project.Org = "acme"
+	e.s.deps.Config.Project.Repos = []string{"widgets", "other"}
+	rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "arch", "vendor": "claude", "repo": "acme/other"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("create in a managed repo = %d: %s", rec.Code, rec.Body.String())
+	}
+	sess, _ := decodeSessionJSON(t, rec)["session"].(map[string]any)
+	id, _ := sess["id"].(string)
+	if got := e.waitSettled(t, id); got.Status != sessionStatusRunning || got.WorkspaceRepo != "acme/other" {
+		t.Fatalf("settled record = %+v, want running in acme/other", got)
+	}
+
+	body := publishBody()
+	body["repo"] = publishTestRepo
+	if rec := e.publishReq(t, callerRW, id, body, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("publish naming the configured default = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusCreated {
+		t.Fatalf("publish in the session's managed repo = %d: %s", rec.Code, rec.Body.String())
+	}
+	gh.mu.Lock()
+	repos := make([]string, 0, len(gh.creates))
+	for _, c := range gh.creates {
+		repos = append(repos, c.Repo)
+	}
+	gh.mu.Unlock()
+	if len(repos) != 1 || repos[0] != "acme/other" {
+		t.Fatalf("published repos = %v, want [acme/other]", repos)
+	}
+
+	e.s.deps.Config.Project.Repos = []string{"widgets"}
+	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("publish after the repo left project.repos = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if gh.writes() != 1 {
+		t.Fatalf("writes after revocation = %d, want only the first publish", gh.writes())
+	}
+}
+
 func TestSessionPublishRefusesCallerWhoDoesNotOwnTheSession(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
 	shared := e.createShared(t, callerRW, "jam")
