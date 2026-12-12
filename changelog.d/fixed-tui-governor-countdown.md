@@ -1,1 +1,0 @@
-- `hivectl tui`: the Governor pane's `next eval` now counts down to the next evaluation (and says when it is delayed) instead of repeating the configured interval, and new `next` and `held` rows show the agents queued for it and the standby lanes the governor is holding (#23367).
