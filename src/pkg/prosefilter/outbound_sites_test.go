@@ -114,8 +114,7 @@ var outboundSites = map[string]outboundSite{
 
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
-	"hub.patchHubGitHubIssueBody":        template("pkg/fleetreport", reasonFleetReport),
-	"hub.patchHubGitHubIssueComment":     template("pkg/fleetreport", reasonFleetReport),
+	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
@@ -165,7 +164,6 @@ var outboundSites = map[string]outboundSite{
 	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
 	"hub.(*HubServer).relayWebhookToSpoke":               machine(reasonSpokeToHub),
-	"hub.closeHubGitHubIssue":                            machine(reasonStateOnly),
 	"hub.commitBenchmarkFile":                            machine(reasonFixedMessage),
 	"hub.createOCIExport":                                machine(reasonPlatform),
 	"hub.createOCIFileSystem":                            machine(reasonPlatform),
