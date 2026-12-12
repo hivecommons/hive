@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.173.1)
+
+### Fixed
+
+- dashboard: tag the New session button so the untagged-control ratchet stays at baseline (#23465)
+- The sessions "View as text" button now carries a beginner experience tag, so it shows at every dashboard tier and the untagged-control ratchet on v6 passes again.
+
 ## 2026-12-12 (v6.173.0)
 
 ### Added
