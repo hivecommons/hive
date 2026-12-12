@@ -6359,6 +6359,8 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				Backend:       s.contributor.cliBackend,
 				Provider:      provider,
 				Model:         s.contributor.model,
+				ModelSource:   s.contributor.modelSource,
+				ResolvedModel: s.contributor.resolvedModel,
 				Effort:        s.contributor.reasoningEffort,
 				AdvisorModel:  s.contributor.advisorModel,
 				AdvisorEffort: s.contributor.advisorEffort,
