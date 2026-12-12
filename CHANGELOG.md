@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.159.0)
+
+### Added
+
+- Show bold effort beside model names in model verdicts and effort rankings, group verified defaults with explicit runs at that level without rewriting history, and keep unverified defaults separate with provenance markers.
+- The person-PR takeover timer's notice has its own write-back kind, `person_takeover_notice`, so `writeback.kinds.person_takeover_notice.require_label: false` lets the timer take over unlabelled idle PRs without opening every other `supersession_notice` write. With no override of its own the kind follows `supersession_notice`, so nothing changes until an operator sets it; the gate is also asked again when the grace runs out ([#23229](https://github.com/hivecommons/hive/issues/23229)).
+- `/hive approve <instructions>` on a parked issue that names no recommendation or options is now handled as `/hive decision <instructions>` instead of being refused, un-parking the issue with those instructions recorded and noting that in the reply ([#23246](https://github.com/hivecommons/hive/issues/23246)). Bare `/hive approve` without trailing instructions on a park with no recommendation still stays parked.
+
 ## 2026-12-12 (v6.158.0)
 
 ### Added
