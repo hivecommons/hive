@@ -1,0 +1,1 @@
+- On phone form factors the new bottom navigation bar no longer covers the open Hive Chat sheet; the sheet's send row was behind the bar and its taps were swallowed (regression from #23140, caught by the Hive Chat phone sweep).
