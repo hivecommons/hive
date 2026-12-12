@@ -187,7 +187,7 @@ const (
 // those two past the clip would hide how to get help and how to leave — the
 // two bindings the strip exists to make discoverable. The help overlay lists
 // `S` with the rest.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit S sessions"
+const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -350,6 +350,13 @@ type model struct {
 	// pattern as pickerSeq/pickerID.
 	acmmSeq uint64
 	acmmID  uint64
+
+	// fleet is non-nil while the fleet controls overlay is open (#23374). It
+	// owns every key while visible, like the other overlays. fleetSeq and
+	// fleetID retire reads and writes belonging to a closed or reopened one.
+	fleet    *panes.FleetOverlay
+	fleetSeq uint64
+	fleetID  uint64
 
 	// hives is non-nil while the Hives overlay is open (#8128). It owns every
 	// key while visible, and owns them harder than the others: two of its
@@ -759,6 +766,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleACMMPacks(msg)
 	case acmmApplyMsg:
 		return m.handleACMMApply(msg)
+	case fleetSnapshotMsg:
+		return m.handleFleetSnapshot(msg)
+	case fleetActionMsg:
+		return m.handleFleetAction(msg)
 	case hivesLoadedMsg:
 		return m.handleHivesLoaded(msg)
 	case hivesProbeMsg:
@@ -818,6 +829,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// to type and fire an action the operator did not mean.
 		if m.acmm != nil {
 			return m.updateACMM(msg)
+		}
+		if m.fleet != nil {
+			return m.updateFleet(msg)
 		}
 		// The Hives overlay is modal for the same reason again. Two of its
 		// screens are TEXT FIELDS, so while one is composing, ordinary letters
@@ -920,6 +934,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.acmm = &overlay
 			m.footerStatus = ""
 			return m, m.fetchACMM(m.acmmID)
+		case "F":
+			// GLOBAL, like A: the breaker, Drain mode and the boost act on the
+			// whole fleet, not on a selected agent. Shifted because each of them
+			// pauses, resumes or speeds up many agents at once.
+			return m.openFleet()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -1214,6 +1233,9 @@ func (m model) View() string {
 	}
 	if m.acmm != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.View(m.width))
+	}
+	if m.fleet != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))

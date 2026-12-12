@@ -767,18 +767,21 @@ only the configured enabled bit, with `—` in STATE.
 | `x` | Reject the selected run checkpoint | Runs pane |
 | `H` | Open the Hives overlay — your contributor profiles, with `enter` to switch | global |
 | `S` | List the hive's Inception sessions and attach to one | global |
+| `F` | Open the fleet controls overlay — circuit breaker, Drain mode, governor boost | global |
 | `?` | Toggle the help overlay (lists this table; dismisses on any key) | global |
 | `q` / `ctrl+c` | Quit | global |
 
-Case is meaningful and deliberate: `K` (kick), `A` (ACMM) and `H` (hives) are
-the actions with the widest blast radius bound to a bare key, so each sits on
-the shifted member of a pair whose lowercase twin (`k` navigate, `a` attach,
-`h` unbound) is pressed constantly during normal use — a missed shift never
-fires the bigger action by accident. Actions apply to the selection in the
-**focused** pane only; pressing `p`/`m`/`K` while a pane other than Agents
-is focused, or `a`/`x` while they do not apply to the focused pane, is a no-op, never a guess at "the current agent". `A`, `H` and `S` are
-the exceptions and are global: an ACMM level and the Inception sessions are
-properties of the whole hive, and the hives list is not a property of this hive at all.
+Case is meaningful and deliberate: `K` (kick), `A` (ACMM), `H` (hives) and
+`F` (fleet controls) are the actions with the widest blast radius bound to a
+bare key, so each sits on the shifted member of a pair whose lowercase twin
+(`k` navigate, `a` attach, `h` and `f` unbound) is pressed constantly during
+normal use — a missed shift never fires the bigger action by accident. Actions
+apply to the selection in the **focused** pane only; pressing `p`/`m`/`K` while
+a pane other than Agents is focused, or `a`/`x` while they do not apply to the
+focused pane, is a no-op, never a guess at "the current agent". `A`, `H`, `S`
+and `F` are the exceptions and are global: an ACMM level, the Inception
+sessions and the fleet controls are properties of the whole hive, and the hives
+list is not a property of this hive at all.
 
 **Every overlay below is modal**: while one is open it consumes *every* key,
 including `q`, `tab`, and the other action letters — closing or resolving the
@@ -859,6 +862,35 @@ partial failure (the level persisted server-side but the fleet has not yet
 reconciled to it — a 500 after the write took effect), the overlay still
 shows an apply error, but the app also triggers an immediate refresh anyway,
 because the panes underneath may already describe a hive that has moved.
+
+#### Fleet controls
+
+`F` opens the fleet controls overlay from anywhere. It reads the three
+fleet-wide controls the web dashboard offers and shows each one as the hive
+reports it:
+
+| Row | Read | Actions |
+|---|---|---|
+| Circuit breaker | `GET /api/breaker` | engage (`POST /api/breaker/engage`), release (`POST /api/breaker/release`) |
+| Drain mode | `GET /api/producers/hold` | enable or disable (`POST /api/producers/hold` with `action` `hold` or `release`) |
+| Governor boost | `GET /api/governor/boost` | set (`POST /api/governor/boost`), clear (`DELETE /api/governor/boost`) |
+
+`j` / `k` select a row, and the footer names the one action the row's
+current state allows: release an engaged breaker, engage a released one, and so
+on. A row whose state could not be read — for example `unavailable: owner
+access required`, because the Drain mode and boost reads are owner-only —
+offers no action. `enter` opens a y/n confirmation that states the effect; `y`
+sends that single request, and `n` or `esc` sends nothing. While the request is
+in flight the overlay ignores every key. Afterwards it re-reads all three
+controls, so the rows show what the server now reports, and the footer shows
+the receipt, for example `Circuit breaker engaged`. A refused or failed request
+is shown as a failure in the overlay, such as `Engage the circuit breaker
+failed: owner access required`, with no receipt.
+
+Drain mode is enabled without a deadline, so it lasts until it is disabled.
+The boost is set with the server defaults: 24 hours, every scanner-role agent.
+Use the web dashboard for a custom Drain deadline or boost duration. `esc`
+closes the overlay.
 
 #### Attach: local tmux, or the dashboard's terminal proxy
 

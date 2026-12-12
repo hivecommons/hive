@@ -20,6 +20,7 @@
        ┃ x                Reject selected run                                   Runs pane   ┃       
        ┃ H                Open the Hives overlay (switch, add, remove, rename)  global      ┃       
        ┃ S                List Inception sessions and attach to one             global      ┃       
+       ┃ F                Open fleet controls (breaker, Drain mode, boost)      global      ┃       
        ┃                                                                                    ┃       
        ┃ press any key to dismiss                                                           ┃       
        ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       

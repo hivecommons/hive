@@ -69,7 +69,7 @@ func TestHelpListsEveryDesignDocBinding(t *testing.T) {
 	// The rows of src/docs/design/tui.md §4 plus readability-pass bindings.
 	wantKeys := []string{
 		"tab / shift+tab", "z / enter", "?", "q / ctrl+c", "j / k, ↓ / ↑",
-		"p", "m", "K", "r", "A", "a", "x", "H", "S",
+		"p", "m", "K", "r", "A", "a", "x", "H", "S", "F",
 	}
 	if len(bindings) != len(wantKeys) {
 		t.Fatalf("HelpBindings() has %d rows, want %d — the design doc's §4 table", len(bindings), len(wantKeys))
@@ -113,6 +113,7 @@ func TestHelpMarksOnlyWiredBindingsAvailable(t *testing.T) {
 		"A":               true, // T19
 		"H":               true, // #8128
 		"S":               true, // #23380
+		"F":               true, // #23374
 	}
 	for _, b := range panes.HelpBindings() {
 		if got := b.Available; got != wantAvailable[b.Keys] {
