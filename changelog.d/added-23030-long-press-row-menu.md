@@ -1,0 +1,1 @@
+- On tablet and phone a long press (about half a second) on a row that has row actions now opens a menu of those same actions, dismissed by an outside tap or Escape ([#23030](https://github.com/hivecommons/hive/issues/23030)).
