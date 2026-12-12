@@ -218,6 +218,12 @@ func (c *Engine) recoverStaleRedHead(ctx context.Context, store *stagelabels.Sto
 	logArgs := func(extra ...any) []any {
 		return append([]any{"repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "base", obs.BaseRef, "lane_reason", nonEmpty(obs.Reason, obs.LaneReason)}, extra...)
 	}
+	if store.BaseSyncSupersededBy(obs.Owner+"/"+obs.Repo, obs.Number) > 0 {
+		// The admitted-head path does not require an in-place adoption: an
+		// open hive adoption copy owns the work, so the original's branch
+		// is never base-synced (hivecommons/hive#23328).
+		return adoptionRecoverySkipped("superseded-by-adoption-copy")
+	}
 	if rec.AdoptRecoveryCount >= adoptionRecoveryMaxAttempts {
 		out := adoptionRecoverySkipped("attempts-exhausted")
 		c.info(logMsg, logArgs("reason", out.Reason, "attempts", rec.AdoptRecoveryCount)...)
