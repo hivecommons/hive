@@ -213,6 +213,9 @@ const (
 // `Q` (#23377, the review queue) is left out for the same reason: ` Q queue`
 // would make the strip 125 columns, past comfortableWidth, and would push
 // `q quit` past the 100-column clip. The help overlay lists `Q`.
+//
+// `i` (#23376, the agent detail view) is left out for the same reason; the
+// help overlay lists it as an Agents pane binding.
 const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
@@ -424,6 +427,14 @@ type model struct {
 	reviewQueue    *panes.ReviewQueueOverlay
 	reviewQueueSeq uint64
 	reviewQueueID  uint64
+
+	// agentDetail is non-nil while the read-only agent detail view is open
+	// (#23376). It owns every key while visible, like the other overlays.
+	// agentDetailSeq and agentDetailID retire reads belonging to a closed or
+	// reopened view; see agent_detail.go.
+	agentDetail    *panes.AgentDetailOverlay
+	agentDetailSeq uint64
+	agentDetailID  uint64
 
 	// hivesEnv is where the contributor's hive profiles live and how a new one
 	// is registered. It is the TUI's one non-dashboard data source; see
@@ -885,6 +896,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleReviewQueue(msg)
 	case sessionsListMsg:
 		return m.handleSessionsList(msg)
+	case agentDetailOutputMsg:
+		return m.handleAgentDetailOutput(msg)
+	case agentDetailHistoryMsg:
+		return m.handleAgentDetailHistory(msg)
 	case sessionAttachReadyMsg:
 		return m.handleSessionAttachReady(msg)
 	case sessionAttachDoneMsg:
@@ -959,6 +974,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.reviewQueue != nil {
 			return m.updateReviewQueue(msg)
+		}
+		if m.agentDetail != nil {
+			return m.updateAgentDetail(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -1083,6 +1101,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// GLOBAL and shifted, like A and H: Inception sessions are the
 			// hive's, not a row of any pane, and `s` stays free.
 			return m.openSessions()
+		case "i":
+			// Read-only, but addressed at the selected row like p/m/K, so it
+			// needs the Agents pane focused.
+			if m.focus != paneAgentsIndex {
+				return m, nil
+			}
+			return m.openAgentDetail()
 		case "K":
 			if m.focus != paneAgentsIndex || m.kickPending != "" {
 				return m, nil
@@ -1391,6 +1416,9 @@ func (m model) View() string {
 	}
 	if m.sessions != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.sessions.View(m.width))
+	}
+	if m.agentDetail != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.agentDetailView())
 	}
 	if m.helpVisible {
 		// Place, not Join: the overlay sits ON the frame rather than taking

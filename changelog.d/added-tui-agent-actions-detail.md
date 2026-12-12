@@ -1,0 +1,1 @@
+- `hivectl tui` opens a read-only agent detail view with `i` on the Agents pane: the selected agent's live output (`GET /api/pane/{agent}`) and recent kick outcomes (`GET /api/kick-outcomes`), with denied or unavailable reads shown apart from empty ones, results from a previously selected agent discarded, and the roster selection kept on return. (#23376)

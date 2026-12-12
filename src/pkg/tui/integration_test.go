@@ -2186,6 +2186,11 @@ func footerAdvertises(key string) bool {
 		// The review queue (#23377) is left out of the strip for the same
 		// width reason as `C`; see the footerText comment in app.go.
 		return true
+	case "i":
+		// The agent detail view (#23376) is an Agents-pane key and, like `C`,
+		// is left out of the strip: the footer is already at comfortableWidth.
+		// Help is where `i` is listed.
+		return true
 	case "↓", "↑", "j", "k":
 		// Pane-local movement. The footer names the panes' actions, not their
 		// cursors, and help marks these as pane-scoped rather than global.
