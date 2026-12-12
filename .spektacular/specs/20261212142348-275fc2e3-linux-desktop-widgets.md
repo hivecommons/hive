@@ -4,11 +4,12 @@ document_status: final
 closed_date: "2026-12-12"
 ---
 
-# Feature: 20261212142348-275fc2e3-linux-desktop-widgets
+
+# Feature: Linux desktop widgets (KDE Plasma, GNOME)
 
 ## Overview
 
-Hive's desktop widgets, which keep a hive's status, activity, activity detail, cost, governor, contributor and customer readouts always visible, exist today only for macOS. This spec brings all seven widgets to the KDE Plasma and GNOME Linux desktops, released together. An owner exports a widget for their desktop from the dashboard and installs it by pasting a single command. The widget arrives already connected to their hive and styled in its current look, so they don't have to edit or copy files by hand.
+This work targets the v6 branch. Hive's desktop widgets, which keep a hive's status, activity, activity detail, cost, governor, contributor and customer readouts always visible, exist today only for macOS. This spec brings all seven widgets to the KDE Plasma and GNOME Linux desktops, released together. An owner exports a widget for their desktop from the dashboard and installs it by pasting a single command. The widget arrives already connected to their hive and styled in its current look, so they don't have to edit or copy files by hand.
 
 Today a hive has only one widget access key, and setting up a widget again replaces it, silently disconnecting widgets elsewhere. So that Linux widgets never disconnect anything, and are never disconnected by anything, each Linux widget gets its own separately named key that can be created and revoked on its own. The macOS and iPhone widgets, and the key they share, are left exactly as they are.
 
