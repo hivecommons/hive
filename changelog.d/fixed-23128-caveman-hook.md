@@ -1,1 +1,0 @@
-- Claude launches disable a broken Caveman plugin for that session and report the missing hook without editing the shared plugin registry ([#23128](https://github.com/hivecommons/hive/issues/23128)).

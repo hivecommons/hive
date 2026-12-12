@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.160.0)
+
+### Added
+
+- **Upstream watch `exclude_paths`** — `upstream_watch.repos.<repo>.exclude_paths` takes path globs (the `auto_merge.human_merge_paths` syntax, e.g. `macos/**`) for upstream files a fork keeps but does not support. A matching file no longer counts toward applicability, so an upstream PR touching only such files is recorded as `skipped` ("every upstream file matches exclude_paths") instead of filed, and a filed issue lists only the files that count. Editable from the Features-tab panel, `PUT /api/config/upstream-watch` and the admin MCP `upstream_watch` operation; releases and the rolling commits issue are not filtered. ([#23217](https://github.com/hivecommons/hive/issues/23217))
+
+### Fixed
+
+- Agy contributors now report the model and effort shown in Agy's footer (for example `gemini-3.7-flash`, `high`), so the Operations fleet card, completed runs and model stats name them instead of `unnamed (default)`; when no footer is readable on two captures in a row at least a minute apart the model is reported as unknown, and the hub drops the last footer model instead of keeping it (#23090).
+- Claude launches disable a broken Caveman plugin for that session and report the missing hook without editing the shared plugin registry ([#23128](https://github.com/hivecommons/hive/issues/23128)).
+- The shared-CI issue sweep no longer files one `[shared-ci]` tracking issue when a check is red on several PRs for unrelated reasons. A roll-up check such as `test` or `coverage` can be red on every PR while each one fails a different shard or test; the sweep now requires at least `min_prs` of the PRs to share the same failing-run annotation line before calling the failure shared, so those stay PR-local and do not become a false incident ([#23206](https://github.com/hivecommons/hive/issues/23206)). Red-main facts still file immediately, and a cluster with too few annotations to compare keeps the previous check-name rule.
+- Count successful reviews and recorded verdicts in reviewer kick outcomes and statistics.
+
+## 2026-12-12 (v6.159.0)
+
+### Added
+
+- Show bold effort beside model names in model verdicts and effort rankings, group verified defaults with explicit runs at that level without rewriting history, and keep unverified defaults separate with provenance markers.
+- The person-PR takeover timer's notice has its own write-back kind, `person_takeover_notice`, so `writeback.kinds.person_takeover_notice.require_label: false` lets the timer take over unlabelled idle PRs without opening every other `supersession_notice` write. With no override of its own the kind follows `supersession_notice`, so nothing changes until an operator sets it; the gate is also asked again when the grace runs out ([#23229](https://github.com/hivecommons/hive/issues/23229)).
+- `/hive approve <instructions>` on a parked issue that names no recommendation or options is now handled as `/hive decision <instructions>` instead of being refused, un-parking the issue with those instructions recorded and noting that in the reply ([#23246](https://github.com/hivecommons/hive/issues/23246)). Bare `/hive approve` without trailing instructions on a park with no recommendation still stays parked.
+
 ## 2026-12-12 (v6.158.0)
 
 ### Added

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -18,10 +19,11 @@ import (
 // (hivecommons/hive#22933).
 //
 // It reports through the existing fleet-report observation channel: an
-// observation report carries a stable fingerprint per (cause, repository), so
-// the publisher's fingerprint dedupe keeps ONE issue open and updates it, and
-// the observation ledger closes it when the condition stops appearing. No
-// second reporting channel is introduced.
+// observation report carries a stable fingerprint per cause, so every hive and
+// every repository stalled for the same cause joins ONE fleet issue. The
+// publisher's fingerprint dedupe keeps that issue open and updates it, and the
+// observation ledger closes it when no affected hive still reports the
+// condition. No second reporting channel is introduced.
 //
 // A nil FleetReport result is the dry-run / not-attached case: nothing is
 // appended and nothing is filed.
@@ -51,8 +53,14 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 	if len(stalls) == 0 {
 		return
 	}
+	hive := strings.TrimSpace(cfg.HiveID)
+	resolvedConfig := reviewStallResolvedConfig(cfg)
 	for i := range stalls {
 		stalls[i].Enforcers = enforcers
+		stalls[i].ResolvedConfig = resolvedConfig
+		if hive != "" {
+			stalls[i].Hive = hive
+		}
 	}
 	slug := ""
 	if dashSrv != nil {
@@ -67,18 +75,42 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 		ClusterID:  os.Getenv("HIVE_CLUSTER_ID"),
 		Now:        time.Now().UTC(),
 	}
-	for _, s := range stalls {
-		queueDepth := reviewStallQueueDepth(actionable, s.Repo)
+	// One issue per cause for the fleet: fold the per-repository stalls into
+	// their cause group so the title, body and fingerprint aggregate instead
+	// of filing one issue per repository.
+	for _, group := range review.GroupReviewStalls(stalls) {
+		queueDepth := 0
+		for _, s := range group.Stalls {
+			queueDepth += reviewStallQueueDepth(actionable, s.Repo)
+		}
 		finding := fleetreport.ObservationFinding{
-			Kind:           s.ReviewStallCauseLabel(),
-			Title:          s.ReviewStallTitle(),
-			Evidence:       s.ReviewStallEvidence(dispatchEnabled, queueDepth),
-			SuspectedCause: reviewStallSuspectedCause(s),
-			NextStep:       s.ReviewStallEvidence(dispatchEnabled, queueDepth),
-			Fingerprint:    s.Fingerprint(),
+			Kind:           group.ReviewStallCauseLabel(),
+			Title:          group.ReviewStallTitle(),
+			Evidence:       group.ReviewStallEvidence(dispatchEnabled, queueDepth),
+			SuspectedCause: reviewStallSuspectedCause(group.Stalls[0]),
+			NextStep:       group.ReviewStallAction(),
+			Fingerprint:    group.Fingerprint(),
 		}
 		statusPayload.FleetReport.Reports = append(statusPayload.FleetReport.Reports, fleetreport.BuildObservationReport(finding, meta))
 	}
+}
+
+// reviewStallResolvedConfig renders the knobs that decide whether a verdict
+// can be produced and whether a gate still requires one, with their resolved
+// values. A report that only names the keys leaves an operator guessing which
+// one is wrong (hivecommons/hive#23198): fan_out as saved in hive.yaml is
+// shown next to its effective value, since require_approval implies it. The
+// autoscale knob is review.reviewers.autoscale.enabled; the old spelling
+// review.reviewer_autoscale.enabled does not exist in hive.yaml (#23163).
+func reviewStallResolvedConfig(cfg *config.Config) string {
+	verdict := "false"
+	if cfg.AutoMerge.ContributorLane.IsEnabled() && cfg.AutoMerge.ContributorLane.EffectiveRequireReviewerVerdict() {
+		verdict = "true"
+	}
+	return fmt.Sprintf("review.require_approval=%t, review.fan_out=%t (effective=%t), review.reviewer_agents=%d, review.reviewers.autoscale.enabled=%t, governor.review_gate.mode=%s, auto_merge.contributor_lane.require_reviewer_verdict=%s",
+		cfg.Review.RequireApproval, cfg.Review.FanOut, cfg.Review.EffectiveFanOut(),
+		len(cfg.Review.ReviewerAgents), cfg.Review.Reviewers.Autoscale.Enabled,
+		cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
 }
 
 // reviewStallQueueDepth is the reviewer backlog the report names: open PRs in
