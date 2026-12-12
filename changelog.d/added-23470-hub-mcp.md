@@ -1,0 +1,1 @@
+- The hub exposes a read-only MCP tool to list visible hosted and self-hosted hives with their heartbeat status ([#23470](https://github.com/hivecommons/hive/issues/23470)).
