@@ -254,6 +254,7 @@ Notes the sketch encodes, for the tasks that implement it:
 | `H` | Open the Hives overlay: the contributor profiles this machine can lend a CLI to, with `enter` to switch, `a` add, `d` remove, `r` rename | global | [#8128](https://github.com/hivecommons/hive/issues/8128) |
 | `S` | Open the Inception sessions overlay: list `GET /api/sessions`, `enter` attaches to the selected session by id through the remote-terminal path | global | [#23380](https://github.com/hivecommons/hive/issues/23380) |
 | `D` | Open the approvals desk: list `GET /api/approvals`, `a` / `x` approve or deny the selection or the cursor's request after a y/n confirmation, through `POST /api/approvals/resolve` or `/bulk` | global | [#23378](https://github.com/hivecommons/hive/issues/23378) |
+| `Q` | Open the read-only review queue: list `GET /api/review/queue` in the server's order with each item's reference, the action it needs and why; `j` / `k` move, `r` refreshes, an empty queue and an unavailable one read differently | global | [#23377](https://github.com/hivecommons/hive/issues/23377) |
 | `?` | Toggle the help overlay | global | T23 |
 | `q` / `ctrl+c` | Quit | global | T1 |
 

@@ -688,7 +688,7 @@
     function sessionsToolbarHtml(can, formOpen) {
       return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions"></div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '" data-ux-tier="intermediate"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
         + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (formOpen ? '' : ' hidden') + '></div>';
     }
     function sessionsRenderChrome(chrome) {
@@ -797,7 +797,7 @@
     // plain-text view of the scrollback for content longer than a screen.
     function sessionsCopyHintHtml(s) {
       return '<div class="sessions-copy-hint"><span class="sessions-note">' + esc(SESSIONS_COPY_HINT) + '</span>'
-        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-ux-tier="beginner" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
         + ' title="Open the session\'s scrollback as plain text you can select, copy or save">View as text</button></div>';
     }
     function sessionsPaneBodyHtml(s, mode) {

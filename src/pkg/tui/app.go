@@ -210,6 +210,10 @@ const (
 // the strip is 117 columns, and even ` C x` would push it past comfortableWidth.
 // The help overlay lists `C`.
 //
+// `Q` (#23377, the review queue) is left out for the same reason: ` Q queue`
+// would make the strip 125 columns, past comfortableWidth, and would push
+// `q quit` past the 100-column clip. The help overlay lists `Q`.
+//
 // `i` (#23376, the agent detail view) is left out for the same reason; the
 // help overlay lists it as an Agents pane binding.
 const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
@@ -416,6 +420,13 @@ type model struct {
 	// dropped. Same pattern as acmmSeq/acmmID.
 	sessionsSeq uint64
 	sessionsID  uint64
+
+	// reviewQueue is non-nil while the read-only review queue overlay is open
+	// (#23377). It owns every key while visible. reviewQueueSeq and
+	// reviewQueueID retire a read for an overlay the operator closed.
+	reviewQueue    *panes.ReviewQueueOverlay
+	reviewQueueSeq uint64
+	reviewQueueID  uint64
 
 	// agentDetail is non-nil while the read-only agent detail view is open
 	// (#23376). It owns every key while visible, like the other overlays.
@@ -881,6 +892,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case reviewQueueMsg:
+		return m.handleReviewQueue(msg)
 	case sessionsListMsg:
 		return m.handleSessionsList(msg)
 	case agentDetailOutputMsg:
@@ -958,6 +971,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.sessions != nil {
 			return m.updateSessions(msg)
+		}
+		if m.reviewQueue != nil {
+			return m.updateReviewQueue(msg)
 		}
 		if m.agentDetail != nil {
 			return m.updateAgentDetail(msg)
@@ -1077,6 +1093,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// its lowercase twin would be one missed shift away from a list
 			// whose keys include a removal.
 			return m.openHives()
+		case "Q":
+			// GLOBAL and shifted, like S and D: the review queue is the hive's,
+			// not a row of any pane. Read-only (#23377).
+			return m.openReviewQueue()
 		case "S":
 			// GLOBAL and shifted, like A and H: Inception sessions are the
 			// hive's, not a row of any pane, and `s` stays free.
@@ -1390,6 +1410,9 @@ func (m model) View() string {
 	}
 	if m.contributorsVisible {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
+	}
+	if m.reviewQueue != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.reviewQueue.View(m.width))
 	}
 	if m.sessions != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.sessions.View(m.width))
