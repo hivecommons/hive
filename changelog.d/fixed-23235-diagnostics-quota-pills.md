@@ -1,0 +1,1 @@
+- The collapsed Diagnostics row now shows the full label on each GitHub quota pill and keeps the quota fraction on one line; on narrow screens whole pills wrap instead of clipping labels ([#23235](https://github.com/hivecommons/hive/issues/23235)).
