@@ -18504,7 +18504,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 })();
     // The API, not the browser's role hint, decides whether evidence is visible.
     function kickOutcomesHtml(data) {
-      const labels = { opened_pr: 'Opened PR', pushed_commit: 'Pushed commit', filed_issue: 'Filed issue', closed: 'Closed', claimed: 'Claimed', commented: 'Commented', requested_review: 'Requested review', edited_pr: 'Edited PR', labelled: 'Labelled', recorded_beads: 'Recorded beads', stood_down: 'Stood down', refused: 'Refused', still_running: 'Still running', ended_no_visible_action: 'Ended — no visible action' };
+      const labels = { opened_pr: 'Opened PR', pushed_commit: 'Pushed commit', filed_issue: 'Filed issue', closed: 'Closed', claimed: 'Claimed', commented: 'Commented', reviewed: 'Reviewed', requested_review: 'Requested review', edited_pr: 'Edited PR', labelled: 'Labelled', recorded_beads: 'Recorded beads', stood_down: 'Stood down', refused: 'Refused', still_running: 'Still running', ended_no_visible_action: 'Ended — no visible action' };
       const detailed = data.detail === true;
       const kicks = detailed ? (Array.isArray(data.kicks) ? data.kicks : []) : (data.latest ? [data.latest] : []);
       if (!kicks.length) return '<p class="text-muted">No recorded kicks yet.</p>';
