@@ -219,6 +219,42 @@ func TestWebhookSetup_CreateGatedOnAppPermission(t *testing.T) {
 	}
 }
 
+// A never-delivered hive whose payload host GitHub cannot reach (#23269) is
+// not offered one-click creation, except on a *.ts.net host: Tailscale
+// Funnel may make that name public, and the created hook's first delivery
+// is what proves it.
+func TestWebhookSetup_CreateOnNotReachablePayloadHost(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	isolateWebhookStateForDashboard(t, func() time.Time { return now })
+	t.Setenv(ghpkg.WebhookSecretEnvVar, "mounted")
+	srv := newFullServer(t)
+	srv.deps.Config.Project.Org = "projectbluefin"
+	srv.deps.Config.Project.Repos = []string{"bluefin"}
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	orig := webhookPermissionProbe
+	defer func() { webhookPermissionProbe = orig }()
+	webhookPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{Permissions: map[string]string{ghpkg.PermissionOrganizationHooks: "write"}}, nil
+	}
+
+	for _, tc := range []struct {
+		publicURL  string
+		wantCreate bool
+	}{
+		{"http://100.101.102.103:8080", false},
+		{"https://hive.tail1234.ts.net", true},
+	} {
+		srv.deps.Config.Dashboard.PublicURL = tc.publicURL
+		_, body := webhookSetupGet(t, srv, true, "")
+		if body.Health.ReasonCode != ghpkg.WebhookReasonNotReachable {
+			t.Fatalf("%s: mode_reason_code = %q, want %q", tc.publicURL, body.Health.ReasonCode, ghpkg.WebhookReasonNotReachable)
+		}
+		if body.CreateAvailable != tc.wantCreate {
+			t.Fatalf("%s: create_available = %v, want %v", tc.publicURL, body.CreateAvailable, tc.wantCreate)
+		}
+	}
+}
+
 // webhookGitHubStub serves the installation-token mint plus the org/repo
 // hooks list+create endpoints, remembering created hooks per path.
 type webhookGitHubStub struct {

@@ -84723,6 +84723,7 @@ function burnAreaChart() {
     function webhookStatusChip(d) {
       const h = d.health || {};
       if (d.polling_only) return chip('polling (owner chose polling)', 'muted');
+      if (h.mode_reason_code === 'not_reachable') return chip('polling (not reachable from GitHub)', 'muted');
       if (d.verification === 'none') return chip('not configured', 'muted');
       if (h.events_1h > 0 || h.healthy) return chip(`receiving · ${h.events_1h || 0}/1h`, 'ok');
       if (h.last_event_at) return chip('quiet · last ' + webhookAgo(h.last_event_at), 'warn');
@@ -84770,9 +84771,10 @@ function burnAreaChart() {
         ${row('Verification', code(d.verification || 'none') + (relayHeld && !direct ? ' <span class="wh-muted">— hub relay; the GitHub App installation delivers through the hub, nothing to set up</span>' : ''))}
         ${row('Last event', h.last_event_at ? esc(formatDashboardDateTime(h.last_event_at)) + ' <span class="wh-muted">(' + esc(webhookAgo(h.last_event_at)) + ')</span>' : '<span class="wh-muted">none yet</span>')}
         ${row('Deliveries (1h)', esc(String(h.events_1h || 0)) + ' <span class="wh-muted">· ' + esc(String(h.invalidations_1h || 0)) + ' cache patches · ' + esc(String(h.ci_events_1h || 0)) + ' CI events</span>')}
-        ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="wh-warn">' + esc(h.mode_reason) + '</span>' : ''))}
+        ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="' + (h.mode_reason_code === 'not_reachable' ? 'wh-muted' : 'wh-warn') + '">' + esc(h.mode_reason) + '</span>' : ''))}
         ${d.polling_only ? '<div class="wh-muted wh-note">This hive is set polling-only (<code>github.webhooks.polling_only</code>): it cannot receive webhooks, so polling is by design. The missing-webhook warnings stay silenced while that is set; unset it to be warned again.</div>' : ''}
-        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only) ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
+        ${h.mode_reason_code === 'not_reachable' ? '<div class="wh-muted wh-note">This hive has never received a delivery and GitHub cannot reach its payload URL, so polling is by design and no warning is raised. To receive webhooks, set <code>dashboard.public_url</code> to an address GitHub can reach.</div>' : ''}
+        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only && h.mode_reason_code !== 'not_reachable') ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
       </div>`;
 
       html += `<div class="wh-card">
