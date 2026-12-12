@@ -92,10 +92,9 @@
   function themeLink(){
     return document.getElementById(THEME_LINK_ID);
   }
-  // The form factor (js/form-factors.js) rides along on the skin stylesheet
-  // request so the server resolves the per-device layout for the class this
-  // viewer actually is (RFC #22969 S-18). It is read at request time, not
-  // captured at boot, so a rotate re-resolves with the next apply.
+  // The form factor rides along on the skin stylesheet request so the
+  // server resolves the per-device layout (RFC #22969 S-18); read at
+  // request time so a rotate re-resolves with the next apply.
   function currentFF(){
     try {
       if (typeof window.hiveFormFactorCurrent === 'function') return window.hiveFormFactorCurrent();
@@ -110,11 +109,8 @@
   }
 
   // hiveSkinSyncThemeColor keeps <meta name="theme-color"> (S-19) on the
-  // applied look: the browser chrome and the iOS status bar in standalone
-  // follow the page background, which is the one value every skin sets. Read
-  // from the computed body style after the stylesheet lands, so it tracks
-  // the default theme, a try-on skin and the light/dark switch alike without
-  // a second stylesheet parse.
+  // applied look, read from the computed body background after the
+  // stylesheet lands so it tracks skins and light/dark alike.
   window.hiveSkinSyncThemeColor = function(){
     var meta = document.getElementById('hive-theme-color');
     if (!meta || !document.body) return;
@@ -135,9 +131,7 @@
       link.id = SKIN_LINK_ID;
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
-      // Once the compiled skin CSS lands the theme-color meta can follow it
-      // (S-19); onload is the first moment the computed body background
-      // reflects the new look.
+      // First moment the computed body background reflects the new look.
       link.onload = window.hiveSkinSyncThemeColor;
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
@@ -197,8 +191,7 @@
     if (link) link.remove();
     var theme = themeLink();
     if (theme) theme.disabled = false;
-    // The restored default stylesheet applies on the next frame; give the
-    // browser that frame, then follow it with theme-color (S-19).
+    // Follow the restored default stylesheet after its first frame (S-19).
     var sync = window.hiveSkinSyncThemeColor;
     if (typeof sync === 'function' && window.requestAnimationFrame) window.requestAnimationFrame(sync);
   };
@@ -224,10 +217,8 @@
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // A form-factor change (rotate, window move, a ?ff= pin) re-resolves the
-  // per-device layout: re-apply the current skin so the stylesheet request
-  // carries the new class (S-18). Guarded so a minimal host (the node test
-  // realm) without event listeners still loads the engine.
+  // A form-factor change re-applies the current skin so the stylesheet
+  // request carries the new class (S-18); guarded for the node test realm.
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('hive-ff-change', function(){
       var current = window.hiveSkinCurrent();
@@ -235,10 +226,9 @@
     });
   }
 
-  // Policy re-check: the pick was applied from the cache before the policy
-  // was known; once /api/skins answers, a hive with viewer_choice off reverts
-  // to the default look. The same DOMContentLoaded pass syncs theme-color
-  // for the default look, where no skin link ever loads (S-19).
+  // Policy re-check once /api/skins answers (viewer_choice off reverts to
+  // the default look); the same pass syncs theme-color for the default
+  // look, where no skin link ever loads (S-19).
   document.addEventListener('DOMContentLoaded', function(){
     window.hiveSkinSyncThemeColor();
     if (!readStoredRef()) return;

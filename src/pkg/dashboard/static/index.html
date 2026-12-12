@@ -3,10 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-  <!-- Browser chrome (and the iOS status bar in standalone) follows the page
-       background. The static value matches the default dark look; skin-engine
-       .js rewrites it whenever the applied skin or light/dark mode changes
-       (RFC #22969 S-19). -->
+  <!-- Browser chrome follows the page background; skin-engine.js rewrites it
+       on skin and light/dark changes (RFC #22969 S-19). -->
   <meta name="theme-color" id="hive-theme-color" content="#0d1117">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>">
   <meta property="og:title" content="Hive Dashboard — AI Agent Orchestration for Open Source">
@@ -10860,33 +10858,11 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     width: auto;
   }
 }
-    /* ── Form factors (RFC #22969 S-18..S-21) ──
-       Everything here keys on <html data-ff="…">, written before first paint
-       by js/form-factors.js, never on a raw max-width media query — the
-       breakpoint ratchet in webstatic/style_ratchet_test.go keeps raw
-       max-width rules from coming back. The width media queries elsewhere
-       keep working when data-ff is absent, so this sheet only adds
-       form-factor refinements on top of them. */
+    /* Form factors (RFC #22969 S-18..S-21): keyed on <html data-ff="…">,
+       never a raw max-width query (the S-22 ratchet); the defaults live in
+       tokens.css. */
 
-    /* Defaults: no bottom bar, no tv inset. --tv-type-scale is the 10-foot
-       multiplier (RFC §5: tv derives from desktop with type ×1.6, which
-       lands body text at ≥ 24px on a 1080p screen). */
-    :root {
-      --bottom-bar-h: 0px;
-      --tv-safe-inset: 5%;
-      --tv-type-scale: 1.6;
-      --tv-focus-ring-w: 4px;
-      /* The root font-size the tv ramp applies (S-21): a custom property so
-         the html[data-ff="tv"] rule below stays a pure var() reference —
-         the style ratchet counts raw font-size values. */
-      --tv-root-font-size: calc(100% * var(--tv-type-scale));
-    }
-
-    /* ── Phone (S-19): bottom bar, safe areas, dvh ──
-       The sidebar drawer keeps the full navigation; the bottom bar carries
-       the four primary destinations plus More (the drawer), the RFC's
-       "4 + More". --bottom-bar-h reserves its space (plus the home-indicator
-       inset) for page padding and the chat FAB. */
+    /* Phone (S-19): bottom bar (4 + More = the drawer), safe areas, dvh. */
     html[data-ff="phone"] {
       --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
     }
@@ -10941,17 +10917,11 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       color: var(--text);
       background: var(--panel-strong);
     }
-    /* The chat FAB sits clear of the bar, not on it. */
     html[data-ff="phone"] .hive-chat-fab {
       bottom: calc(var(--bottom-bar-h) + var(--sp-5));
     }
 
-    /* ── Tablet (S-20): touch-first even with a trackpad ──
-       iPadOS reports a fine pointer once a trackpad pairs, so hover-only
-       reveals stay off and every control keeps the coarse-pointer tap
-       floor. Landscape gets section halves; Split View and Slide Over
-       widths resolve to phone or tablet by the detection widths, so
-       nothing here needs a width query. */
+    /* Tablet (S-20): touch-first even with a trackpad; halves in landscape. */
     html[data-ff="tablet"] {
       --tap-target: var(--tap-target-touch);
     }
@@ -10968,33 +10938,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       gap: var(--sp-5);
       align-items: start;
     }
-    /* Sections that read as one strip keep the full width. */
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #overview-section,
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #activity-monitor-section {
       grid-column: 1 / -1;
     }
 
-    /* ── TV (S-21): 10-foot type, safe inset, focus ring, ticker ──
-       ?ff=tv (or a pointer-less screen) scales the type ramp by rem so every
-       sized piece grows together, pads the viewport by the overscan-safe
-       inset, and swaps the fine 2px focus ring for a visible-from-the-couch
-       brand ring the spatial navigation (js/spatial-nav.js) drives. */
+    /* TV (S-21): 10-foot type, safe inset, focus ring (spatial-nav.js),
+       no nav rail, bottom ticker (tv-ticker.js). */
     html[data-ff="tv"] {
       font-size: var(--tv-root-font-size);
-    }
-    html[data-ff="tv"] body {
-      padding: var(--tv-safe-inset);
-      min-height: 100vh;
-      min-height: 100dvh;
     }
     html[data-ff="tv"] :focus-visible {
       outline: var(--tv-focus-ring-w) solid var(--brand);
       outline-offset: 2px;
     }
-    /* No nav rail on a TV (D-pad focus replaces it). applyLayout() sets an
-       inline display:flex on the sidebar, which beats any stylesheet rule,
-       so the rail moves offscreen the way the phone drawer does instead of
-       being display:none'd. */
+    /* The sidebar's inline display:flex beats stylesheet rules. */
     html[data-ff="tv"] .oc-sidebar {
       transform: translateX(-100%);
       visibility: hidden;
@@ -11007,10 +10965,9 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       padding: var(--tv-safe-inset);
       padding-left: calc(var(--sp-7) + var(--tv-safe-inset));
       padding-bottom: calc(var(--tv-safe-inset) + 3em);
+      min-height: 100vh;
+      min-height: 100dvh;
     }
-    /* The ticker: a bottom strip fed by the event stream (js/tv-ticker.js).
-       Static (no marquee) under reduced motion; hidden entirely outside the
-       tv form factor. */
     .hive-tv-ticker {
       display: none;
     }
@@ -11048,8 +11005,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       }
     }
 
-/* GitHub API budget card spans one column on phones (was a raw 640px
-   breakpoint; keyed on the phone form factor per the S-22 ratchet). */
+/* GitHub API budget card: one column on phones (was a raw 640px rule). */
 html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   </style>
   <link rel="stylesheet" href="/api/theme.css" id="hive-theme-css">
@@ -11564,53 +11520,21 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     document.addEventListener('DOMContentLoaded', renderStyleState);
   }
 })();
-// ── Form-factor detection (RFC #22969 S-18) ──
-// Writes <html data-ff="phone|tablet|desktop|wide|tv"> before first paint so
-// the skin engine and the layout layer resolve the right per-device document,
-// and re-resolves when the viewport changes (rotation, window move, a
-// Split View slider on iPad). One override and one pin sit in front of the
-// detection:
-//   1. ?ff=<class> pins the class for this tab only (nothing stored), so a
-//      desktop can preview the phone or TV layout and a shared screen can
-//      stay on tv.
-//   2. the viewer pin in localStorage hive.skin.ff.<hive id>, set by the
-//      skin deck ("View this hive as …"); a pinned viewer choice travels
-//      across tabs on the same device.
-//   3. detection from matchMedia: pointer type, touch points, viewport and
-//      display mode. The table is the RFC's:
-//        phone   width < 640, or coarse pointer and portrait under 820
-//        tablet  coarse pointer (or iPadOS trackpad, maxTouchPoints > 1)
-//                and 640–1366
-//        desktop fine pointer below 1920
-//        wide    fine pointer at 1920 and up
-//        tv      ?ff=tv, a tv-density display, or a pointer-less TV
-//                browser (a TV-signalling user agent) at ≥ 1280
-// The class is advisory layout metadata only — it never gates features or
-// permissions, and CSS keyed on it must keep working when it is absent
-// (a stale cached page, a crawler) by falling back to the width media
-// queries that already exist.
+// Form-factor detection (RFC #22969 S-18): writes <html data-ff> before
+// first paint. Resolve order: ?ff=, the viewer pin (hive.skin.ff.<id>),
+// then the RFC §5 matchMedia table. Advisory layout metadata only.
 (function(){
   var FF_ATTR = 'data-ff';
   var ORIENT_ATTR = 'data-orient';
   var PIN_KEY_PREFIX = 'hive.skin.ff.';
   var FORM_FACTORS = ['phone', 'tablet', 'desktop', 'wide', 'tv'];
 
-  // Detection thresholds from RFC #22969 §5. Named, not inline, so a tweak
-  // is a one-line change and the node tests can assert against them.
-  var PHONE_MAX_W = 640;            // below this everything is a phone
-  var PHONE_COARSE_PORTRAIT_MAX_W = 820; // coarse pointer, portrait, under this
-  var TABLET_MAX_W = 1366;          // coarse pointer up to this is a tablet
-  var WIDE_MIN_W = 1920;            // fine pointer from here is wide
-  var TV_MIN_W = 1280;              // pointer-less screens from here are tv
-  var TABLET_TOUCH_POINTS = 1;      // iPadOS desktop UA reports more
-  // A pointer-less screen is a tv only when the browser says it is one:
-  // headless Chrome and desktops with no pointing device attached also
-  // report (pointer: none), and treating those as tv would hand a 10-foot
-  // layout (and the D-pad key handler) to an ordinary desktop viewer
-  // (hivecommons/hive#23140). TV browsers carry a TV token in the user
-  // agent (Android TV, AppleTV, Chromecast CrKey, Tizen, webOS, ...); a
-  // TV browser with a vanilla desktop UA falls back to the desktop class
-  // until the viewer pins ?ff=tv.
+  var PHONE_MAX_W = 640;
+  var PHONE_COARSE_PORTRAIT_MAX_W = 820;
+  var TABLET_MAX_W = 1366;
+  var WIDE_MIN_W = 1920;
+  var TV_MIN_W = 1280;
+  var TABLET_TOUCH_POINTS = 1;
   var TV_UA_RE = /TV|SmartTV|AppleTV|CrKey|GoogleTV|Web0S|WebOS|Tizen|HbbTV|BRAVIA|NetCast|Viera|FireTV|AFT[BTSM]/i;
   function tvUA(){
     try { return TV_UA_RE.test((window.navigator && window.navigator.userAgent) || ''); } catch (e) { return false; }
@@ -11632,9 +11556,6 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     return FORM_FACTORS.indexOf(String(ff || '')) !== -1;
   }
 
-  // hiveFormFactorDetect is the pure detection table: it reads only the
-  // metrics it is handed, so the node tests (form_factors.test.js) can drive
-  // every row of the RFC table without a browser.
   window.hiveFormFactorDetect = function(m){
     m = m || {};
     var width = Number(m.width || 0);
@@ -11650,15 +11571,11 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     return 'desktop';
   };
 
-  // hiveFormFactor is the resolve order (override → pin → detection) as a
-  // pure function of the options it is handed, mirroring hiveSkinResolve.
   window.hiveFormFactor = function(opts){
     opts = opts || {};
     var param = String(opts.param !== undefined ? opts.param : ffParam());
     if (validFF(param)) return param;
     var stored = String(opts.stored !== undefined ? opts.stored : readStoredFF());
-    // A shared surface (display or kiosk) never inherits one person's pin,
-    // for the same reason the skin pick does not (skin-engine.js).
     var sharedSurface = !!(opts.sharedSurface !== undefined ? opts.sharedSurface : (window.hiveKioskMode && window.hiveKioskMode()) || (window.hiveDisplayMode && window.hiveDisplayMode()));
     if (validFF(stored) && !sharedSurface) return stored;
     var detect = opts.detect || {};
@@ -11697,8 +11614,6 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   }
 
   window.hiveFormFactorCurrent = function(){ return _current; };
-  // hiveFormFactorPin stores (or, with no argument, clears) the viewer's
-  // pinned class for this hive on this device and re-resolves immediately.
   window.hiveFormFactorPin = function(ff){
     ff = String(ff || '').trim();
     if (ff === '') {
@@ -11712,15 +11627,8 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     return true;
   };
 
-  // Boot: set the attribute before first paint. The early script block has
-  // an html element to write to (it runs inside the document body), so no
-  // flash of the wrong layout class can occur.
   apply();
 
-  // Re-resolve when the viewport changes. resize covers rotation and window
-  // moves; the pointer queries cover a tablet gaining or losing its keyboard;
-  // the display query covers entering tv density. Throttled to one pass per
-  // frame — a drag-resize fires dozens of events.
   var _queued = false;
   function scheduleApply(){
     if (_queued) return;
@@ -11837,10 +11745,9 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   function themeLink(){
     return document.getElementById(THEME_LINK_ID);
   }
-  // The form factor (js/form-factors.js) rides along on the skin stylesheet
-  // request so the server resolves the per-device layout for the class this
-  // viewer actually is (RFC #22969 S-18). It is read at request time, not
-  // captured at boot, so a rotate re-resolves with the next apply.
+  // The form factor rides along on the skin stylesheet request so the
+  // server resolves the per-device layout (RFC #22969 S-18); read at
+  // request time so a rotate re-resolves with the next apply.
   function currentFF(){
     try {
       if (typeof window.hiveFormFactorCurrent === 'function') return window.hiveFormFactorCurrent();
@@ -11855,11 +11762,8 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   }
 
   // hiveSkinSyncThemeColor keeps <meta name="theme-color"> (S-19) on the
-  // applied look: the browser chrome and the iOS status bar in standalone
-  // follow the page background, which is the one value every skin sets. Read
-  // from the computed body style after the stylesheet lands, so it tracks
-  // the default theme, a try-on skin and the light/dark switch alike without
-  // a second stylesheet parse.
+  // applied look, read from the computed body background after the
+  // stylesheet lands so it tracks skins and light/dark alike.
   window.hiveSkinSyncThemeColor = function(){
     var meta = document.getElementById('hive-theme-color');
     if (!meta || !document.body) return;
@@ -11880,9 +11784,7 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
       link.id = SKIN_LINK_ID;
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
-      // Once the compiled skin CSS lands the theme-color meta can follow it
-      // (S-19); onload is the first moment the computed body background
-      // reflects the new look.
+      // First moment the computed body background reflects the new look.
       link.onload = window.hiveSkinSyncThemeColor;
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
@@ -11942,8 +11844,7 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     if (link) link.remove();
     var theme = themeLink();
     if (theme) theme.disabled = false;
-    // The restored default stylesheet applies on the next frame; give the
-    // browser that frame, then follow it with theme-color (S-19).
+    // Follow the restored default stylesheet after its first frame (S-19).
     var sync = window.hiveSkinSyncThemeColor;
     if (typeof sync === 'function' && window.requestAnimationFrame) window.requestAnimationFrame(sync);
   };
@@ -11969,10 +11870,8 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // A form-factor change (rotate, window move, a ?ff= pin) re-resolves the
-  // per-device layout: re-apply the current skin so the stylesheet request
-  // carries the new class (S-18). Guarded so a minimal host (the node test
-  // realm) without event listeners still loads the engine.
+  // A form-factor change re-applies the current skin so the stylesheet
+  // request carries the new class (S-18); guarded for the node test realm.
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('hive-ff-change', function(){
       var current = window.hiveSkinCurrent();
@@ -11980,10 +11879,9 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
     });
   }
 
-  // Policy re-check: the pick was applied from the cache before the policy
-  // was known; once /api/skins answers, a hive with viewer_choice off reverts
-  // to the default look. The same DOMContentLoaded pass syncs theme-color
-  // for the default look, where no skin link ever loads (S-19).
+  // Policy re-check once /api/skins answers (viewer_choice off reverts to
+  // the default look); the same pass syncs theme-color for the default
+  // look, where no skin link ever loads (S-19).
   document.addEventListener('DOMContentLoaded', function(){
     window.hiveSkinSyncThemeColor();
     if (!readStoredRef()) return;
@@ -12446,10 +12344,8 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
        existing installModalScrollLock() observer body-locks scroll for free. -->
   <div id="oc-drawer-backdrop"></div>
 
-  <!-- Phone bottom bar (RFC #22969 S-19): the four primary destinations plus
-       More (the sidebar drawer), shown only under <html data-ff="phone"> by
-       css/form-factors.css. The drawer keeps the full navigation; active
-       state mirrors the sidebar's [data-section] wiring via ocNavigate. -->
+  <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the
+       sidebar drawer), shown only under <html data-ff="phone">. -->
   <nav id="oc-bottom-bar" class="oc-bottom-bar" aria-label="Primary sections">
     <a class="oc-bottom-bar-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">🍩</span><span class="oc-bottom-bar-label">Overview</span></a>
     <a class="oc-bottom-bar-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">📍</span><span class="oc-bottom-bar-label">Activity</span></a>
