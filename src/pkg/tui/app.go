@@ -690,12 +690,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case fetchErrMsg:
-		// Swallowed on purpose — see fetchErrMsg's doc comment. Returning here
-		// rather than falling through to the broadcast below is the mechanism:
-		// the panes never see the error, so they never have to decide whether
-		// to clear their data, and the previous frame simply persists.
+		// The runs read is surfaced: the Runs pane shows a credential-free
+		// status line (HTTP status or "dashboard unreachable") instead of
+		// "waiting for data", keeps any rows it already has marked stale, and
+		// clears the line on its next successful read.
+		if msg.source == "runs" {
+			return m.broadcast(panes.RunsErrMsg{Reason: fetchErrReason(msg.err)})
+		}
+		// Every other read is swallowed on purpose — see fetchErrMsg's doc
+		// comment. Returning here rather than falling through to the broadcast
+		// below is the mechanism: the panes never see the error, so they never
+		// have to decide whether to clear their data, and the previous frame
+		// simply persists.
 		//
-		// The one exception is the cost read, and it is an exception in the
+		// Among the swallowed reads, the one exception is the cost read, and it is an exception in the
 		// same direction: a failed cost read INVALIDATES the estimate rather
 		// than preserving it, because the counts it was priced against are
 		// about to be replaced by this same poll's token read, and a dollar
