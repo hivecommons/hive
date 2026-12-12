@@ -1,0 +1,1 @@
+- `hivectl tui` lists plan design gates and human_required child work under the Runs pane; `a` on one opens a confirmation naming the plan (and the child), then sends only that gate's approval, and reports the server result and refreshes instead of marking it approved locally. (#23379)
