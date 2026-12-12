@@ -39,10 +39,79 @@ type sessionPublishRequestReader interface {
 	ReadPublishRequest(id, workspace, name string) (*crux.UserSessionPublishRequest, error)
 }
 
+// sessionPublishRequestLister is the optional runtime interface that lists a
+// session's handed-over publish requests, so the dashboard can offer the
+// names the session actually wrote instead of asking for a free-text name
+// (#23442). *agent.UserSessionRuntime satisfies it.
+type sessionPublishRequestLister interface {
+	ListPublishRequests(id, workspace string) ([]string, error)
+}
+
 // sessionPublishRequestBody is the body of POST
 // /api/sessions/{id}/publish-request: only the NAME of the handed-over file.
 type sessionPublishRequestBody struct {
 	Name string `json:"name"`
+}
+
+// handleSessionPublishRequests is
+// GET /api/sessions/{id}/publish-requests: the names of the requests the
+// session has handed over, read as the session's uid. It enforces the same
+// boundary as the publish route for reading the hand-over (feature gate,
+// signed-in user, write role, the session's creator, a workspace
+// repository) but files and pushes nothing, so it does not run
+// authorizeSessionPublish; the POST route re-enforces everything when it
+// acts. An empty list is a 200, not an error: the dashboard says plainly
+// that the session has handed nothing over yet (#23442).
+func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Request) {
+	rt, st, ok := s.sessionsGate(w)
+	if !ok {
+		return
+	}
+	if !s.sessionPublishEnabled() {
+		jsonError(w, "publishing from a session is turned off on this hive (dashboard.sessions.publish)", http.StatusForbidden)
+		return
+	}
+	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+	if auditPseudoUsers[user] {
+		jsonError(w, "listing a session's publish requests needs a signed-in user", http.StatusUnauthorized)
+		return
+	}
+	actor := s.sessionActorOf(r)
+	if !actor.write {
+		jsonError(w, "listing a session's publish requests requires owner or read-write role", http.StatusForbidden)
+		return
+	}
+	rec, found := st.get(r.PathValue("id"))
+	if !found || !canViewSession(actor, rec) {
+		jsonError(w, "session not found", http.StatusNotFound)
+		return
+	}
+	if rec.Creator == "" || rec.Creator != user {
+		jsonError(w, "only the session's creator may list its publish requests", http.StatusForbidden)
+		return
+	}
+	if strings.TrimSpace(rec.WorkspaceRepo) == "" {
+		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
+		return
+	}
+	lister, ok := rt.(sessionPublishRequestLister)
+	if !ok {
+		jsonError(w, "this hive cannot list a session's publish requests", http.StatusNotImplemented)
+		return
+	}
+	names, err := lister.ListPublishRequests(rec.ID, rec.Workspace)
+	if err != nil {
+		if errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
+		}
+		jsonError(w, redactTokens(err.Error()), http.StatusBadRequest)
+		return
+	}
+	if names == nil {
+		names = []string{}
+	}
+	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names})
 }
 
 // handleSessionPublishRequest is POST /api/sessions/{id}/publish-request.

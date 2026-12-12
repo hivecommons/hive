@@ -55718,6 +55718,66 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish-requests": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "List the names of the publish requests a session has handed over (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true (the outbound directory is not listed when off). Lists the names of the session's publish-*.json requests, read as the session's uid through the same boundary as POST /api/sessions/{id}/publish-request (a signed-in creator with a write role and a workspace repository); it files and pushes nothing. An empty list is a 200, not an error (#23442).",
+        "responses": {
+          "200": {
+            "description": "The names of the requests the session has handed over (empty when it has handed over none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Listing the handed-over requests failed"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, or the outbound path (.hive or .hive/outbound) is a symlink"
+          },
+          "501": {
+            "description": "The hive's session runtime cannot list publish requests"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/resume": {
       "post": {
         "tags": [

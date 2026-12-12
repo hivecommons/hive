@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -26,9 +27,26 @@ type publishRequestRuntime struct {
 	mu      sync.Mutex
 	files   map[string][]byte
 	err     error
+	listErr error
 	pushErr error
 	reads   int
+	lists   int
 	pushes  [][2]string
+}
+
+func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lists++
+	if p.listErr != nil {
+		return nil, p.listErr
+	}
+	names := []string{}
+	for name := range p.files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
@@ -83,6 +101,99 @@ func (e *sessionTestEnv) publishRequestReq(t *testing.T, c sessionCaller, id, bo
 	rec := httptest.NewRecorder()
 	e.s.mux.ServeHTTP(rec, req)
 	return rec
+}
+
+func (e *sessionTestEnv) publishRequestsReq(t *testing.T, c sessionCaller, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+id+"/publish-requests", nil)
+	req.Header.Set("X-Hive-User", c.user)
+	req.Header.Set("X-Hive-Role", c.role)
+	if c.verified {
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	rec := httptest.NewRecorder()
+	e.s.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+// The list route (#23442) names the requests the session handed over, behind
+// the same boundary as the publish route, and files nothing.
+func TestSessionPublishRequestsListsHandedOverNames(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	rt.files["alpha"] = []byte(goodPublishRequest)
+	rec := e.publishRequestsReq(t, callerRW, id)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("publish-requests = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	out := decodeSessionJSON(t, rec)
+	reqs, _ := out["requests"].([]any)
+	if len(reqs) != 2 || reqs[0] != "alpha" || reqs[1] != "plan" {
+		t.Errorf("requests = %v, want [alpha plan]", reqs)
+	}
+	if rt.lists != 1 || rt.reads != 0 || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Errorf("listing read %d, pushed %d and wrote %d times, want one list and no publish", rt.reads, rt.pushCount(), gh.writes())
+	}
+}
+
+func TestSessionPublishRequestsEmptyIsAnEmptyList(t *testing.T) {
+	e, _, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	rt.files = map[string][]byte{}
+	rec := e.publishRequestsReq(t, callerRW, id)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"requests":[]`) {
+		t.Fatalf("empty publish-requests = %d %s, want 200 with an empty list", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSessionPublishRequestsRefusedLikePublish(t *testing.T) {
+	e, _, rt := newPublishRequestEnv(t, publishOn())
+	shared := e.createShared(t, callerRW, "jam")
+	private := e.create(t, callerRW, "mine")
+	for _, tc := range []struct {
+		name   string
+		caller sessionCaller
+		id     string
+		want   int
+	}{
+		{"hive owner on someone else's session", callerOwner, private, http.StatusForbidden},
+		{"another writer on a shared session", callerRW2, shared, http.StatusForbidden},
+		{"another writer on a private session", callerRW2, private, http.StatusNotFound},
+		{"read role", callerRead, shared, http.StatusForbidden},
+		{"unknown session", callerRW, "nope", http.StatusNotFound},
+	} {
+		if rec := e.publishRequestsReq(t, tc.caller, tc.id); rec.Code != tc.want {
+			t.Errorf("%s: publish-requests = %d %s, want %d", tc.name, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+	if rt.lists != 0 {
+		t.Errorf("a refused listing listed %d times, want none", rt.lists)
+	}
+	rt.listErr = crux.ErrUserSessionOutboundSymlink
+	if rec := e.publishRequestsReq(t, callerRW, private); rec.Code != http.StatusConflict {
+		t.Errorf("symlinked outbound list = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSessionPublishRequestsRefusedWhenDisabled(t *testing.T) {
+	e, _, rt := newPublishRequestEnv(t, nil)
+	id := e.create(t, callerRW, "spec")
+	rec := e.publishRequestsReq(t, callerRW, id)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "dashboard.sessions.publish") {
+		t.Fatalf("publish-requests with the feature off = %d %s, want 403 naming the key", rec.Code, rec.Body.String())
+	}
+	if rt.lists != 0 {
+		t.Errorf("a disabled publish-requests listed %d times, want none", rt.lists)
+	}
+}
+
+func TestSessionPublishRequestsNeedsALister(t *testing.T) {
+	e, _ := newPublishTestEnv(t, publishOn())
+	e.s.deps.Sessions = &publishRequestReaderNoPusher{fakeSessionRuntime: e.rt}
+	id := e.create(t, callerRW, "spec")
+	if rec := e.publishRequestsReq(t, callerRW, id); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("publish-requests without a lister = %d %s, want 501", rec.Code, rec.Body.String())
+	}
 }
 
 func TestSessionPublishRequestRefusedWhenDisabled(t *testing.T) {

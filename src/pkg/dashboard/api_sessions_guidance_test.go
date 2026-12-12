@@ -74,6 +74,13 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 		"session publish action",
 		"no hive GitHub credential",
 		"spektacular publish <name> --dry-run",
+		"`.hive/outbound/publish-<name>.json`",
+		`{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"..."}]}`,
+		"at most 20 children",
+		"200 runes",
+		"48 KiB",
+		"1 MiB",
+		"tell the person the `<name>`",
 	} {
 		if !strings.Contains(g, want) {
 			t.Errorf("enabled guidance lacks %q:\n%s", want, g)
@@ -86,6 +93,9 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 	}
 	if off := sessionGuidance("acme/widgets", "abc123", false); strings.Contains(off, "publish action") || !strings.Contains(off, "gh auth login") {
 		t.Errorf("disabled guidance changed:\n%s", off)
+	}
+	if off := sessionGuidance("acme/widgets", "abc123", false); strings.Contains(off, ".hive/outbound/publish-") {
+		t.Errorf("disabled guidance must not send the agent to the hand-over file:\n%s", off)
 	}
 	if strings.Contains(g, "\n") {
 		t.Errorf("guidance is not one line: %q", g)

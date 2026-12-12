@@ -9881,6 +9881,8 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .sessions-terminal { height: 65vh; min-height: 20em; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--terminal-bg); }
     .sessions-frame { width: 100%; height: 100%; border: 0; display: block; background: var(--terminal-bg); }
     .sessions-log { height: 65vh; min-height: 20em; overflow: auto; margin: 0; padding: var(--sp-4); background: var(--terminal-bg); color: var(--terminal-fg, var(--fg)); border: 1px solid var(--border); border-radius: var(--r); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sessions-copy-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+    .sessions-copy-hint .sessions-note { flex: 1 1 20em; min-width: 0; }
     .sessions-input { display: grid; gap: var(--sp-3); }
     .sessions-input-label { font-size: var(--fs-xs); color: var(--muted); }
     .sessions-input-text { width: 100%; box-sizing: border-box; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-4); font-family: var(--font-mono); font-size: var(--fs-sm); }
@@ -71817,6 +71819,15 @@ function burnAreaChart() {
     const SESSIONS_POLL_MS = 5000;
     const SESSIONS_LOG_POLL_MS = 3000;
     const SESSIONS_LOG_LINES = 500;
+    // View as text asks for the most the log API returns (sessionsLogMaxLines
+    // in api_sessions.go), so a spec that spans many screens fits in one view.
+    const SESSIONS_TEXT_VIEW_LINES = 5000;
+    // How to copy out of the live terminal (#23444). The CLI owns the mouse, so
+    // a plain drag is its own selection, which it copies with an OSC 52 escape
+    // that tmux drops for sessions (set-clipboard off: a session must never
+    // write a viewer's clipboard). xterm.js forces its own selection with Shift,
+    // or on macOS with Option (enabled by the terminal clipboard script).
+    const SESSIONS_COPY_HINT = 'To copy, hold Shift (Option ⌥ on macOS) while you drag to select, then press Ctrl+Shift+C (⌘C on macOS). A plain drag is the CLI\'s own selection and does not reach your clipboard. For more than one screen, use View as text.';
     const SESSIONS_ASSERTION_RENEW_MS = 600000;
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
@@ -72192,6 +72203,57 @@ function burnAreaChart() {
       return '/terminal/?arg=' + encodeURIComponent(sessionsTmuxName(id)) + (code ? '&code=' + encodeURIComponent(code) : '');
     }
     function sessionsIsEnabled() { return window._sessionsEnabled === true; }
+    // Polling re-renders the toolbar and every pane header. A region is
+    // rewritten only when its markup changed, so it does not flash or lose
+    // hover, tooltips and scroll every tick; a region holding an open <details>
+    // menu waits until the menu closes (a later render catches it up).
+    // Returns whether it wrote.
+    const _sessionsRegionHtml = new WeakMap();
+    function sessionsPatchRegion(el, html) {
+      if (!el || _sessionsRegionHtml.get(el) === html) return false;
+      if (el.querySelector('details[open]')) return false;
+      el.innerHTML = html;
+      _sessionsRegionHtml.set(el, html);
+      return true;
+    }
+    // Run write(), then put focus that was inside el and got dropped by the
+    // rewrite back on the same control: by id, else by position.
+    const SESSIONS_FOCUSABLE = 'button, summary, input, select, textarea, a[href]';
+    function sessionsKeepFocus(el, doc, write) {
+      const active = doc.activeElement;
+      const inside = !!(el && active && active !== el && el.contains(active));
+      const id = inside ? active.id || '' : '';
+      const at = inside ? Array.prototype.indexOf.call(el.querySelectorAll(SESSIONS_FOCUSABLE), active) : -1;
+      write();
+      if (!inside || el.contains(active)) return;
+      const next = (id && doc.getElementById(id)) || el.querySelectorAll(SESSIONS_FOCUSABLE)[at];
+      if (next && next.focus) next.focus();
+    }
+    // The New session form's field values by id, so a rewrite (a CLI became
+    // available, a group appeared) keeps what the user already entered.
+    function sessionsFormValues(form) {
+      const values = {};
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (f.id) values[f.id] = f.type === 'checkbox' ? f.checked : f.value;
+      });
+      return values;
+    }
+    // A forgotten open ⋯ menu would hold its pane header stale indefinitely,
+    // so a click anywhere outside it closes it and lets the header update.
+    function sessionsCloseMenuOnOutsideClick(e) {
+      document.querySelectorAll('.sessions-pane-header details.sessions-menu[open]').forEach(function(d) {
+        if (!d.contains(e.target)) d.open = false;
+      });
+    }
+    function sessionsRestoreFormValues(form, values) {
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (!f.id || !Object.prototype.hasOwnProperty.call(values, f.id)) return;
+        const v = values[f.id];
+        if (f.type === 'checkbox') f.checked = !!v;
+        // A CLI that is no longer offered stays unselected rather than blank.
+        else if (f.tagName !== 'SELECT' || Array.prototype.some.call(f.options, function(o) { return o.value === v; })) f.value = v;
+      });
+    }
     // ── Voice notes helpers (unit-tested with a fake SpeechRecognition) ──
     function sessionsVoiceCtor(win) {
       if (!win) return null;
@@ -72430,12 +72492,28 @@ function burnAreaChart() {
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
     }
-    function sessionsToolbarHtml() {
-      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
-      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions">' + sessionsTabsHtml() + '</div>'
+    // The toolbar shell; the tab strip (#sessions-tabs) and the form
+    // (#sessions-new) are filled as regions of their own by sessionsRenderChrome.
+    function sessionsToolbarHtml(can, formOpen) {
+      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions"></div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (_sessionsNewOpen && can.ok ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
-        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (_sessionsNewOpen && can.ok ? '' : ' hidden') + '>' + (_sessionsNewOpen && can.ok ? sessionsNewFormHtml() : '') + '</div>';
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (formOpen ? '' : ' hidden') + '></div>';
+    }
+    function sessionsRenderChrome(chrome) {
+      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
+      const formOpen = _sessionsNewOpen && can.ok;
+      sessionsKeepFocus(chrome, document, function() {
+        // Read the form before the shell patch: a shell rewrite replaces
+        // #sessions-new with an empty element and would lose the values.
+        const prev = document.getElementById('sessions-new');
+        const values = prev ? sessionsFormValues(prev) : {};
+        sessionsPatchRegion(chrome, sessionsToolbarHtml(can, formOpen));
+        sessionsPatchRegion(document.getElementById('sessions-tabs'), sessionsTabsHtml());
+        const form = document.getElementById('sessions-new');
+        if (!form) return;
+        if (sessionsPatchRegion(form, formOpen ? sessionsNewFormHtml() : '')) sessionsRestoreFormValues(form, values);
+      });
     }
     // The keyboard button and the "watching" badge of a running session.
     function sessionsKeyboardHtml(s) {
@@ -72524,8 +72602,15 @@ function burnAreaChart() {
       const run = pane.querySelector('.sessions-send-run-btn');
       if (run) run.textContent = sessionsQueueLabel('Send and run', s.queue);
     }
+    // Under every live terminal, for every role: how to copy out of it, and a
+    // plain-text view of the scrollback for content longer than a screen.
+    function sessionsCopyHintHtml(s) {
+      return '<div class="sessions-copy-hint"><span class="sessions-note">' + esc(SESSIONS_COPY_HINT) + '</span>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
+        + ' title="Open the session\'s scrollback as plain text you can select, copy or save">View as text</button></div>';
+    }
     function sessionsPaneBodyHtml(s, mode) {
-      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsInputBarHtml(s);
+      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsCopyHintHtml(s) + sessionsInputBarHtml(s);
       const can = sessionsRoleCanWrite(_sessionsRole);
       if (mode === 'preparing') {
         return '<div class="sessions-status sessions-status-preparing" role="status" aria-live="polite"><span class="sessions-spinner" aria-hidden="true"></span>'
@@ -72588,7 +72673,7 @@ function burnAreaChart() {
         host.appendChild(pane);
       }
       const head = pane.querySelector('.sessions-pane-header');
-      if (head) head.innerHTML = sessionsHeaderHtml(s);
+      if (head) sessionsKeepFocus(head, document, function() { sessionsPatchRegion(head, sessionsHeaderHtml(s)); });
       if (mode === 'terminal') { sessionsRefreshQueueUI(s); sessionsSyncKeyboardFrame(s); }
       return pane;
     }
@@ -72618,13 +72703,12 @@ function burnAreaChart() {
       if (!root) {
         panel.innerHTML = '<div id="sessions-root" class="sessions-root"><div id="sessions-chrome"></div><div id="sessions-empty" class="sessions-note" hidden></div><div id="sessions-panes" class="sessions-panes"></div></div>';
         root = document.getElementById('sessions-root');
+        root.addEventListener('click', sessionsCloseMenuOnPick);
+        document.addEventListener('click', sessionsCloseMenuOnOutsideClick);
       }
       // Re-render only the chrome so live iframes and a half-typed input survive polling.
-      const chrome = document.getElementById('sessions-chrome');
-      const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs') ? (document.activeElement.id || '') : '';
       const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-new');
-      if (!typing) chrome.innerHTML = sessionsToolbarHtml();
-      if (focusId) { const f = document.getElementById(focusId); if (f) f.focus(); }
+      if (!typing) sessionsRenderChrome(document.getElementById('sessions-chrome'));
       const empty = document.getElementById('sessions-empty');
       empty.hidden = sessions.length > 0;
       empty.textContent = sessions.length ? '' : 'No sessions yet. Start one with “New session” to run a CLI agent here; everyone on this hive can watch or join it.';
@@ -72637,6 +72721,13 @@ function burnAreaChart() {
       });
       sessionsShowSelected();
       sessionsSyncPreparingPoll(sessions);
+    }
+    // A pane header with an open ⋯ menu is not re-rendered, so picking an item
+    // closes the menu: the header then shows the outcome (a rename, a close).
+    function sessionsCloseMenuOnPick(e) {
+      const item = e.target && e.target.closest ? e.target.closest('.sessions-pane-header .sessions-menu-items button') : null;
+      const menu = item ? item.closest('details') : null;
+      if (menu) menu.open = false;
     }
     // Poll faster while any session is preparing, so the tab turns into a
     // terminal (or shows its failure) within seconds of the start finishing,
@@ -72724,6 +72815,28 @@ function burnAreaChart() {
         el.textContent = (data.lines || []).join('\n') || '(no output yet)';
         if (atBottom) el.scrollTop = el.scrollHeight;
       } catch (e) { el.textContent = 'Could not load scrollback: ' + e.message; }
+    }
+    // A running session's scrollback as plain, selectable text (#23444): the
+    // live terminal selects only what is on screen. A snapshot taken now; the
+    // server redacts tokens, as on every pane surface.
+    async function sessionsViewText(id) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x && x.id === id; });
+      if (!s) return;
+      const name = s.name || s.id;
+      let data;
+      try {
+        data = await sessionsApi('/' + encodeURIComponent(s.id) + '/log?lines=' + SESSIONS_TEXT_VIEW_LINES, 'GET');
+      } catch (e) {
+        showToast('Could not load the text of session ' + name + ': ' + e.message, 'error');
+        return;
+      }
+      const lines = data.lines || [];
+      hiveExportViewer({
+        title: 'Session ' + name + ' as text',
+        filename: name + '.txt',
+        text: lines.join('\n') || '(no output yet)',
+        note: 'The last ' + lines.length + ' lines of this session as of now (tokens redacted); it does not follow new output. Select any part, or copy all of it.',
+      });
     }
     function sessionsStartLogPoll() {
       sessionsRefreshLog();
@@ -72963,10 +73076,26 @@ function burnAreaChart() {
     }
 
     // ── Publish ──
+    // The names the publish dialog offers: the requests the session actually
+    // handed over (GET .../publish-requests, #23442), validated like the
+    // dialog's own name check so a stray server entry can never be posted.
+    function sessionsPublishRequestNames(data) {
+      const requests = data && Array.isArray(data.requests) ? data.requests : [];
+      return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
+    }
     async function sessionsPublish(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
-      const name = await hivePrompt({ title: 'Publish spec', label: 'Name of the spec the session handed over (.hive/outbound/publish-NAME.json). The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', validate: sessionsCheckPublishName });
+      let listed;
+      try {
+        listed = await sessionsApi('/' + encodeURIComponent(id) + '/publish-requests', 'GET');
+      } catch (e) { showToast('Could not list this session\'s handed-over specs: ' + e.message, 'error'); return; }
+      const requests = sessionsPublishRequestNames(listed);
+      if (!requests.length) {
+        showToast('This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found. Ask the session to write that file (with the rfc and children schema its hand-off guidance describes), then open Publish spec… again.', 'error');
+        return;
+      }
+      const name = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), validate: sessionsCheckPublishName });
       if (!name) return;
       try {
         const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
