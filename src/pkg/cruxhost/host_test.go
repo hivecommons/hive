@@ -218,23 +218,35 @@ func TestEffectBrokerEdges(t *testing.T) {
 		t.Fatalf("skipped = %v", err)
 	}
 
-	// The begin caller gives up before the effect starts.
-	br = NewEffectBroker(slowBoundary{}, time.Second)
+	// The begin caller gives up before the effect starts. The boundary is
+	// gated on a channel closed only after BeginEffect returns, so the effect
+	// cannot start first however late this goroutine is woken after its
+	// context expires. A timed delay races the cancel instead: once both the
+	// start signal and the expired context are ready, the select in
+	// BeginEffect may pick either.
+	beginRelease := make(chan struct{})
+	br = NewEffectBroker(slowBoundary{release: beginRelease}, time.Second)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer cancel()
-	if _, err := br.BeginEffect(cctx, callback.EffectClaim{Repo: "o/r", Kind: "k", Target: "t"}); !errors.Is(err, context.DeadlineExceeded) {
+	_, err = br.BeginEffect(cctx, callback.EffectClaim{Repo: "o/r", Kind: "k", Target: "t"})
+	close(beginRelease)
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("slow begin = %v", err)
 	}
 
-	// The end caller gives up before the boundary finishes.
-	br = NewEffectBroker(slowAfter{}, time.Second)
+	// The end caller gives up before the boundary finishes, gated the same
+	// way so the boundary cannot finish first.
+	endRelease := make(chan struct{})
+	br = NewEffectBroker(slowAfter{release: endRelease}, time.Second)
 	begun, err = br.BeginEffect(ctx, callback.EffectClaim{Repo: "o/r", Kind: "k", Target: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cctx2, cancel2 := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer cancel2()
-	if _, err := br.EndEffect(cctx2, begun.ID, callback.EndEffectRequest{}); !errors.Is(err, context.DeadlineExceeded) {
+	_, err = br.EndEffect(cctx2, begun.ID, callback.EndEffectRequest{})
+	close(endRelease)
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("slow end = %v", err)
 	}
 
@@ -266,17 +278,19 @@ func (skipBoundary) Execute(context.Context, effects.Claim, func(context.Context
 	return effects.Result{}, nil
 }
 
-type slowBoundary struct{}
+// slowBoundary and slowAfter block on release instead of a timer, so the
+// test decides when they proceed rather than racing the caller's context.
+type slowBoundary struct{ release chan struct{} }
 
-func (slowBoundary) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
-	<-time.After(50 * time.Millisecond)
+func (s slowBoundary) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
+	<-s.release
 	return effect(ctx)
 }
 
-type slowAfter struct{}
+type slowAfter struct{ release chan struct{} }
 
-func (slowAfter) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
+func (s slowAfter) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
 	res, err := effect(ctx)
-	<-time.After(50 * time.Millisecond)
+	<-s.release
 	return res, err
 }
