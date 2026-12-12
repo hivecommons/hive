@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.161.0)
+
+### Added
+
+- Admin MCP now reads and controls Drain mode (producer hold) ([#23234](https://github.com/hivecommons/hive/issues/23234)). Read the live drain state (`engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`) via `settings_read` section `producer_hold` or from `governor.producer_hold` in `hive_status` and `fleet_status` while engaged, and engage, extend, or release Drain mode through the owner-only `governor.producer_hold` write operation (preview names the producers to pause or restore; confirmed changes call `POST /api/producers/hold` and record `via=admin-mcp` in the audit log).
+- Add `ioscan.classifier.reasoning_effort` (and the **Endpoint reasoning effort** control under Settings → Security → Input Defense) so operators can send `reasoning_effort` (such as `none`) on model-endpoint classifier requests and prevent reasoning models from spending the 180-token verdict budget before writing JSON; empty leaves `reasoning_effort` omitted ([#23258](https://github.com/hivecommons/hive/issues/23258)).
+
 ## 2026-12-12 (v6.160.1)
 
 ### Fixed
