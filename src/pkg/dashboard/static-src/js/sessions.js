@@ -10,6 +10,15 @@
     const SESSIONS_POLL_MS = 5000;
     const SESSIONS_LOG_POLL_MS = 3000;
     const SESSIONS_LOG_LINES = 500;
+    // View as text asks for the most the log API returns (sessionsLogMaxLines
+    // in api_sessions.go), so a spec that spans many screens fits in one view.
+    const SESSIONS_TEXT_VIEW_LINES = 5000;
+    // How to copy out of the live terminal (#23444). The CLI owns the mouse, so
+    // a plain drag is its own selection, which it copies with an OSC 52 escape
+    // that tmux drops for sessions (set-clipboard off: a session must never
+    // write a viewer's clipboard). xterm.js forces its own selection with Shift,
+    // or on macOS with Option (enabled by the terminal clipboard script).
+    const SESSIONS_COPY_HINT = 'To copy, hold Shift (Option ⌥ on macOS) while you drag to select, then press Ctrl+Shift+C (⌘C on macOS). A plain drag is the CLI\'s own selection and does not reach your clipboard. For more than one screen, use View as text.';
     const SESSIONS_ASSERTION_RENEW_MS = 600000;
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
@@ -717,8 +726,15 @@
       const run = pane.querySelector('.sessions-send-run-btn');
       if (run) run.textContent = sessionsQueueLabel('Send and run', s.queue);
     }
+    // Under every live terminal, for every role: how to copy out of it, and a
+    // plain-text view of the scrollback for content longer than a screen.
+    function sessionsCopyHintHtml(s) {
+      return '<div class="sessions-copy-hint"><span class="sessions-note">' + esc(SESSIONS_COPY_HINT) + '</span>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
+        + ' title="Open the session\'s scrollback as plain text you can select, copy or save">View as text</button></div>';
+    }
     function sessionsPaneBodyHtml(s, mode) {
-      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsInputBarHtml(s);
+      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsCopyHintHtml(s) + sessionsInputBarHtml(s);
       const can = sessionsRoleCanWrite(_sessionsRole);
       if (mode === 'preparing') {
         return '<div class="sessions-status sessions-status-preparing" role="status" aria-live="polite"><span class="sessions-spinner" aria-hidden="true"></span>'
@@ -917,6 +933,28 @@
         el.textContent = (data.lines || []).join('\n') || '(no output yet)';
         if (atBottom) el.scrollTop = el.scrollHeight;
       } catch (e) { el.textContent = 'Could not load scrollback: ' + e.message; }
+    }
+    // A running session's scrollback as plain, selectable text (#23444): the
+    // live terminal selects only what is on screen. A snapshot taken now; the
+    // server redacts tokens, as on every pane surface.
+    async function sessionsViewText(id) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x && x.id === id; });
+      if (!s) return;
+      const name = s.name || s.id;
+      let data;
+      try {
+        data = await sessionsApi('/' + encodeURIComponent(s.id) + '/log?lines=' + SESSIONS_TEXT_VIEW_LINES, 'GET');
+      } catch (e) {
+        showToast('Could not load the text of session ' + name + ': ' + e.message, 'error');
+        return;
+      }
+      const lines = data.lines || [];
+      hiveExportViewer({
+        title: 'Session ' + name + ' as text',
+        filename: name + '.txt',
+        text: lines.join('\n') || '(no output yet)',
+        note: 'The last ' + lines.length + ' lines of this session as of now (tokens redacted); it does not follow new output. Select any part, or copy all of it.',
+      });
     }
     function sessionsStartLogPoll() {
       sessionsRefreshLog();
