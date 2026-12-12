@@ -161,6 +161,9 @@ func FiledForHelpReleased(off bool, after time.Duration, createdAt, now time.Tim
 // filed-for-help marker names filedBy, or "" when the claim may go ahead:
 // no marker, the marker names someone else (compared by replica base), or
 // the release setting has handed the issue back (FiledForHelpReleased).
+// When a release duration is set and the filing time is known, the refusal
+// names the release time and asks the agent to wait rather than ask a
+// maintainer to remove the marker.
 func FiledForHelpRefusal(filedBy, agent string, off bool, after time.Duration, createdAt, now time.Time) string {
 	filedBy, agent = strings.TrimSpace(filedBy), strings.TrimSpace(agent)
 	if filedBy == "" || agent == "" || !strings.EqualFold(claims.ReplicaBase(filedBy), claims.ReplicaBase(agent)) {
@@ -168,6 +171,14 @@ func FiledForHelpRefusal(filedBy, agent string, off bool, after time.Duration, c
 	}
 	if FiledForHelpReleased(off, after, createdAt, now) {
 		return ""
+	}
+	if after > 0 && !createdAt.IsZero() {
+		// The hive hands the issue back on its own, so the refusal says when
+		// and tells the agent not to ask a maintainer to remove the marker:
+		// that owner-ask is the toil the setting exists to end
+		// (hivecommons/hive#23105).
+		return fmt.Sprintf("%s%s; it was filed without --claim, so it is open for others until %s, when project.filed_for_help_release_after (%s) hands it back to you if nobody else has claimed it. Wait for that; do not ask a maintainer to remove the filed-for-help marker",
+			ClaimBlockReasonFiledForHelpPrefix, filedBy, createdAt.Add(after).UTC().Format(time.RFC3339), after)
 	}
 	reason := ClaimBlockReasonFiledForHelpPrefix + filedBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
 	if after > 0 {
