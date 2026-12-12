@@ -1,1 +1,0 @@
-- `hivectl tui` Agents pane now shows the same agent state as the web dashboard (working, idle, waiting on CI, needs login, out of quota, no cadence, blocked, down and more), with last and next kick times and a detail line for the selected agent. (#23366)
