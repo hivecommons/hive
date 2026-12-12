@@ -97,6 +97,11 @@ type FixPR struct {
 	// itself, empty for a fork or when unknown. Under active stacking
 	// (hivecommons/hive#22889) a new PR based on it opens while main is red.
 	HeadRef string `json:"head_ref,omitempty"`
+	// RelayHeadRef is the head branch of a same-repository fix PR that is not
+	// App-authored. The PR-request relay trusts it as a stacked base only when
+	// its own record says the relay opened that PR (hivecommons/hive#22910);
+	// otherwise it is a person's branch and never a base.
+	RelayHeadRef string `json:"relay_head_ref,omitempty"`
 }
 
 // Fact is a repo whose default branch has had a required check red for

@@ -414,8 +414,12 @@ func RedMainFixPR(fact *redmain.Fact, pr PullRequest, paths []string) (redmain.F
 		Confirmed: redmain.Confirmed(fact, in),
 		WaitingOn: redMainWaitingOn(pr),
 	}
-	if !pr.FromFork && pr.AppAuthored {
-		fix.HeadRef = strings.TrimSpace(pr.HeadRef)
+	if !pr.FromFork {
+		if pr.AppAuthored {
+			fix.HeadRef = strings.TrimSpace(pr.HeadRef)
+		} else {
+			fix.RelayHeadRef = strings.TrimSpace(pr.HeadRef)
+		}
 	}
 	return fix, true
 }
@@ -587,6 +591,9 @@ func (c *Client) redMainPRRequestRefusal(ctx context.Context, req PRRequest, now
 // base is the head branch of a detected, uncarried, App-authored same-repo
 // fix PR, and governor.stacked_prs.mode is dependent or family. Such a PR
 // tests on the fixed base and lands after the fix, so it is not refused.
+// A same-repo fix PR that is not App-authored counts too when the relay's own
+// record says it opened it (hivecommons/hive#22910), the proof the person's-PR
+// base gate and the scheduler's layer planner already accept.
 func (c *Client) redMainStackedOnFix(fact *redmain.Fact, req PRRequest) bool {
 	base := strings.TrimSpace(req.Base)
 	if fact == nil || base == "" {
@@ -597,6 +604,9 @@ func (c *Client) redMainStackedOnFix(fact *redmain.Fact, req PRRequest) bool {
 	}
 	for _, fix := range fact.FixPRs {
 		if fix.CarriedBy == 0 && fix.HeadRef != "" && fix.HeadRef == base {
+			return true
+		}
+		if fix.CarriedBy == 0 && fix.RelayHeadRef != "" && fix.RelayHeadRef == base && c.RelayOpenedPR(fact.Repo, fix.Number) {
 			return true
 		}
 	}

@@ -346,6 +346,44 @@ func TestRedMainPRRequestStackedOnFix(t *testing.T) {
 	}
 }
 
+// A relay-recorded, non-App fix-main PR is a valid stacked base too
+// (hivecommons/hive#22910); a person's PR without a record, a fork and mode
+// off are still refused.
+func TestRedMainPRRequestStackedOnRelayRecordedFix(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	stacked := PRRequest{Repo: "widget", Head: "hive/new-thing", Base: "hive/fix-unit", Title: "feat: new thing", Body: "Fixes #9\n\nStacked on #77"}
+	build := func(fork bool, mode string, recorded bool) *Client {
+		c := redMainTestClient(now)
+		if mode != "" {
+			c.SetStackedPRsPolicy(func(repo string) config.StackedPRsPolicy {
+				pol := config.StackedPRsConfig{}.PolicyFor(repo)
+				pol.Mode = mode
+				return pol
+			})
+		}
+		if recorded {
+			c.SetRelayOpenedPRLookup(func(repo string, number int) bool { return repo == "acme/widget" && number == 77 })
+		}
+		c.StampRedMain(&ActionableResult{PRs: PRResult{Items: []PullRequest{
+			{Repo: "acme/widget", Number: 77, Labels: []string{"fixes-main"}, HeadRef: "hive/fix-unit", FromFork: fork},
+		}}}, nil, now)
+		return c
+	}
+	if r := build(false, config.StackModeDependent, true).redMainPRRequestRefusal(context.Background(), stacked, now); r != "" {
+		t.Errorf("a layer on a relay-recorded fix must open: %s", r)
+	}
+	for name, c := range map[string]*Client{
+		"no record":     build(false, config.StackModeDependent, false),
+		"fork":          build(true, config.StackModeDependent, true),
+		"mode off":      build(false, "", true),
+		"mode off, set": build(false, config.StackModeOff, true),
+	} {
+		if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+			t.Errorf("%s: must still be refused", name)
+		}
+	}
+}
+
 // A fix PR carried by an open stack PR is sidelined out of Items and Held,
 // but it stays the fix for a red main: the stamp keeps it, records the
 // stack that carries it, and the pause and the fix-main task then target
