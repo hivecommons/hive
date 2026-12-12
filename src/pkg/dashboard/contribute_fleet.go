@@ -145,8 +145,12 @@ type FleetClanker struct {
 	// (hivecommons/hive#22397): explicit_override, observed,
 	// inferred_default or unknown.
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
-	KnowledgeLoaded       *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError        string `json:"knowledge_error,omitempty"`
+	// ModelSource / ResolvedModel: provenance of Model and a router alias's
+	// upstream model (hivecommons/hive#23359).
+	ModelSource     string `json:"model_source,omitempty"`
+	ResolvedModel   string `json:"resolved_model,omitempty"`
+	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError  string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
 	// contributor's work and its effort (hivecommons/hive#7760); omitted for a
 	// single-model backend.
@@ -321,6 +325,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			Model:                 c.model,
 			ReasoningEffort:       c.reasoningEffort,
 			ReasoningEffortSource: c.reasoningEffortSource,
+			ModelSource:           c.modelSource,
+			ResolvedModel:         c.resolvedModel,
 			KnowledgeLoaded:       c.knowledgeLoaded,
 			KnowledgeError:        c.knowledgeError,
 			AdvisorModel:          c.advisorModel,
