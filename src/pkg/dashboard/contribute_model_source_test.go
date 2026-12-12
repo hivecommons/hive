@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -133,5 +134,45 @@ func TestTaskRunRecordModelSourceRoundTrip(t *testing.T) {
 	legacy, _ := json.Marshal(TaskRunRecord{Model: "m"})
 	if strings.Contains(string(legacy), "model_source") || strings.Contains(string(legacy), "resolved_model") {
 		t.Errorf("legacy record gained fields: %s", legacy)
+	}
+}
+
+// A run that fails through a router alias must carry the same provenance the
+// completed and abandoned records do, or run history shows the alias alone.
+func TestFailedTaskRunRecordCarriesModelSource(t *testing.T) {
+	path := scratchRunLog(t)
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	const user = "failedmodelsrc"
+	conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+	defer conn.Close()
+
+	holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+	holder.mu.Lock()
+	holder.currentTask = &WSTaskAssign{TaskID: "t-failed-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+	holder.mu.Unlock()
+	if err := conn.WriteJSON(WSMessage{Type: "task_failed", TaskID: "t-failed-alias", Reason: "tests failed"}); err != nil {
+		t.Fatalf("send task_failed: %v", err)
+	}
+
+	var rec *TaskRunRecord
+	waitFor(t, func() bool {
+		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+		if err != nil {
+			return false
+		}
+		for i := range recs {
+			if recs[i].TaskID == "t-failed-alias" {
+				rec = &recs[i]
+				return true
+			}
+		}
+		return false
+	}, "failed run record")
+	if rec.Outcome != outcomeFailed {
+		t.Fatalf("outcome = %q, want %q", rec.Outcome, outcomeFailed)
+	}
+	if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != "gpt-6.1-terra" {
+		t.Errorf("failed run record provenance = %q/%q, want %q/%q", rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, "gpt-6.1-terra")
 	}
 }
