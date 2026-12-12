@@ -435,6 +435,12 @@ governor's own snapshot every ~15 minutes:
   check that has tripped the red-main breaker (`red_main_threshold`), even
   with no red PR. A fork-publication guard check, red on every fork PR by
   design, is not counted.
+- Those PRs must also agree on the failure. The cluster is filed only when
+  at least `min_prs` of its PRs carry the same failing-run annotation line;
+  a roll-up check such as `test` or `coverage` that is red because each PR
+  fails a different shard or test is several PR-local failures, not one
+  shared incident. When fewer than `min_prs` PRs have an annotation to
+  compare, the check-name rule stands. A red-main fact always files.
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
@@ -905,6 +911,7 @@ Policy decides whether a kind may write to an item; the content layer under
 `writeback.dedupe` decides whether *this* write is worth making. It applies
 only to comment kinds whose body the caller handed the gate as the preview
 (`sentinel`, `needs_decision_comment`, `supersession_notice`,
+`person_takeover_notice`,
 `duplicate_fix_notice`, `reporter_trust_hold`, `contributor_adopt`,
 `claim_comment`, `gate_comment`, `welcome_comment`, `blocked_repair`);
 `Allowed()` without a preview — labels, closes, hold-gate upkeep, task-list

@@ -64,6 +64,18 @@ func TestRepoLocalGateEvidenceIsCollapsed(t *testing.T) {
 	}
 }
 
+func TestDispatchSettlesOnRepoRulesAndExistingSettings(t *testing.T) {
+	for _, want := range []string{
+		"settles the question it covers. Apply it; it is not an open A/B.",
+		"Offer an owner configuration step only when you can name the exact existing setting (its documented key).",
+		"If the hive has no such setting, do not offer or recommend it.",
+	} {
+		if !strings.Contains(DispatchSatisfiesRepoGates, want) {
+			t.Errorf("DispatchSatisfiesRepoGates lacks %q", want)
+		}
+	}
+}
+
 func TestDispatchInstructionsNameTheRiskCategoriesAndTheClone(t *testing.T) {
 	for _, want := range []string{"AGENTS.md", "CLAUDE.md", "do not park", "security", "data loss", "irreversible", "governance", "spend", "credentials", "A/B"} {
 		if !strings.Contains(DispatchSatisfiesRepoGates, want) {

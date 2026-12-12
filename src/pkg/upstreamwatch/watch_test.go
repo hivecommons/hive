@@ -313,6 +313,44 @@ func TestWatchRun(t *testing.T) {
 	}
 }
 
+// TestWatchRun_ExcludePaths proves Options.ExcludePaths reaches Judge (#23217):
+// an upstream PR touching only excluded files the fork still carries is
+// skipped with the exclusion reason, and a mixed PR is filed listing only the
+// files that count.
+func TestWatchRun_ExcludePaths(t *testing.T) {
+	store := &memStore{state: State{}}
+	src := &fakeSource{items: []Item{
+		prItem(1, t0.Add(time.Hour), "macos/a.sh"),
+		prItem(2, t0.Add(2*time.Hour), "macos/b.sh", "a.go"),
+	}}
+	contents := &fakeContents{exists: map[string]bool{"macos/a.sh": true, "macos/b.sh": true, "a.go": true}}
+	filer := &fakeFiler{}
+	w := New(Options{Repo: "widgets", Upstream: testUpstream, Label: "upstream/port", ExcludePaths: []string{"macos/**"},
+		Now: func() time.Time { return t0.Add(72 * time.Hour) }},
+		src, contents, store, filer)
+	res, err := w.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Skipped, []string{RefPR(1)}) || !reflect.DeepEqual(res.Filed, []string{RefPR(2)}) {
+		t.Fatalf("Skipped/Filed = %v/%v, want [%s]/[%s]", res.Skipped, res.Filed, RefPR(1), RefPR(2))
+	}
+	rs := store.state["widgets"]
+	if rs == nil {
+		t.Fatal("no repo state saved")
+	}
+	rec, ok := rs.Record(RefPR(1))
+	if !ok || rec.Status != StatusSkipped || rec.Reason != ExcludedReason {
+		t.Errorf("%s record = %+v, want skipped with %q", RefPR(1), rec, ExcludedReason)
+	}
+	if len(filer.filed) != 1 {
+		t.Fatalf("filed %d issues, want 1", len(filer.filed))
+	}
+	if body := filer.filed[0].Body; !strings.Contains(body, "`a.go`") || strings.Contains(body, "macos/b.sh") {
+		t.Errorf("filed body must list a.go and not the excluded macos/b.sh:\n%s", body)
+	}
+}
+
 func TestWatchRun_NextRunResumesFromWatermark(t *testing.T) {
 	store := &memStore{state: State{}}
 	src := &fakeSource{items: []Item{

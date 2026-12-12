@@ -669,6 +669,14 @@ type WSMessage struct {
 	// routing authority; Model remains the canonical selection transport.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ModelState "unknown" (modelStateUnknown) says the relay has no model to
+	// report and knows it, where an omitted Model means only "no report" and
+	// keeps the last one (hivecommons/hive#23090). Agy's relay sends it once
+	// the footer naming the selection is gone, so the fleet and run records
+	// stop naming a model the pane no longer shows. Optional and additive on
+	// task_progress, task_complete and task_failed; honored only with an
+	// empty Model, and never stored.
+	ModelState string `json:"model_state,omitempty"`
 	// ModelVersion is the provider-reported model version a relay's CLI
 	// transcript detection exposes (hivecommons/hive#22346): optional and
 	// additive on task_complete / task_failed; an older relay omits it and
@@ -1343,6 +1351,28 @@ func prewalkFromMessage(msg WSMessage) prewalkInfo {
 // advisor_state (#21934), i.e. came from a relay that knows about them.
 func reportsRoleStates(msg WSMessage) bool {
 	return normalizeRoleState(msg.PrewalkState) != "" || normalizeRoleState(msg.AdvisorState) != ""
+}
+
+// modelStateUnknown is the model_state a relay sends when it knows it has no
+// model to report (hivecommons/hive#23090).
+const modelStateUnknown = "unknown"
+
+// reportsModelUnknown reports whether msg explicitly says the running model is
+// unknown: model_state "unknown" and no model. A frame that only omits the
+// model keeps the last one, as it always has.
+func reportsModelUnknown(msg WSMessage) bool {
+	return msg.Model == "" && msg.ModelState == modelStateUnknown
+}
+
+// forgetModelLocked drops the running model from the connection and its
+// profile mirror after a relay reported it unknown, so the fleet card and the
+// run records say unknown rather than the last model received. The caller
+// holds c.mu.
+func (c *ContributorConnection) forgetModelLocked() {
+	c.model = ""
+	if c.profile != nil {
+		c.profile.Model = ""
+	}
 }
 
 // advisorFromMessage is advisorFromReport for a single frame: the frame
@@ -5327,12 +5357,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		if handoffSeen && s.contributor.prewalk.phaseFor(reportedModel) == prewalkPhasePlanning {
 			reportedModel = s.contributor.prewalk.ExecutorModel
 		}
+		// #23090: an explicit unknown (agy's footer is gone) drops the model
+		// last received instead of keeping it, and no role effort is read
+		// from that stale model either.
+		modelUnknown := reportsModelUnknown(msg)
 		modelSwitched := false
 		// #21934: a model playing a prewalk role runs at that role's effort,
 		// whatever single effort the relay reported alongside it.
 		reportedEffort := msg.ReasoningEffort
 		effortModel := reportedModel
-		if effortModel == "" {
+		if effortModel == "" && !modelUnknown {
 			effortModel = s.contributor.model
 		}
 		if roleEffort := s.contributor.prewalk.roleEffort(effortModel); roleEffort != "" {
@@ -5350,6 +5384,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if s.contributor.profile != nil {
 				s.contributor.profile.Model = reportedModel
 			}
+		} else if modelUnknown {
+			s.contributor.forgetModelLocked()
 		}
 		if reportedEffort != "" {
 			s.contributor.reasoningEffort = reportedEffort
@@ -5537,6 +5573,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				if s.contributor.profile != nil {
 					s.contributor.profile.Model = msg.Model
 				}
+			} else if reportsModelUnknown(msg) {
+				s.contributor.forgetModelLocked()
 			}
 			s.contributor.currentTask = nil
 			// #2539: drop the previewable prompt with the task it belonged to
@@ -6134,6 +6172,8 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				if s.contributor.profile != nil {
 					s.contributor.profile.Model = msg.Model
 				}
+			} else if reportsModelUnknown(msg) {
+				s.contributor.forgetModelLocked()
 			}
 			s.contributor.currentTask = nil
 			s.contributor.tokenMintedAt = time.Time{}

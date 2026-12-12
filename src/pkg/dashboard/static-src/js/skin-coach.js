@@ -1,10 +1,13 @@
     // ── Skin Coach (RFC #22969, ADR-0102 section 9) ──────────────────────
     // A short interview plus a local signal collector proposes a personal
-    // look and an experience layer. Nothing applies until the person confirms
-    // with Apply. Signals are counts only (sections used, device classes,
-    // density changes), stay in localStorage on this spoke, and are never
-    // sent anywhere. This file contains no fetch call: there is no external
-    // telemetry path.
+    // look and an experience layer, and auto-tunes a full skin document the
+    // person previews and accepts in Skin Studio. Nothing applies until the
+    // person confirms: Apply for the quick path, or "Tune in Skin Studio"
+    // for the auto-tuned document, which lands as a Studio draft and is
+    // validated and saved through the Studio's own preview flow. Signals
+    // are counts only (sections used, device classes, density changes),
+    // stay in localStorage on this spoke, and are never sent anywhere. This
+    // file contains no fetch call: there is no external telemetry path.
     var SKIN_COACH_QUESTIONS = [
       { key: 'focus', title: 'What do you mostly do here?', options: [
         { value: 'watch', label: 'Watch agents' },
@@ -230,6 +233,93 @@
       hiveSkinCoachClose();
       return p;
     }
+    // ── Auto-tune: a tuned skin document for Skin Studio (#23049) ───────
+    // hiveSkinCoachKnownSections mirrors the section list Skin Studio reads,
+    // so a tuned document orders real sections even before the dashboard
+    // markup is present (for example in tests).
+    function hiveSkinCoachKnownSections() {
+      var ids = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-dashboard-section]'), function (el) {
+        if (el.id && ids.indexOf(el.id) < 0) ids.push(el.id);
+      });
+      if (!ids.length) {
+        ids = ['overview-section', 'governor', 'pr-throughput-section', 'repos-section', 'activity-monitor-section', 'inventory-section', 'cost-panel', 'faq-section'];
+      }
+      return ids;
+    }
+    function hiveSkinCoachUserPrefix() {
+      if (typeof window.hiveSkinStudioUserID === 'function') return window.hiveSkinStudioUserID();
+      var payload = (window.hiveSkinState && window.hiveSkinState.payload) || {};
+      var user = String(payload.user || 'local').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+      if (!user) user = 'local';
+      if (user.length > 39) user = user.slice(0, 39);
+      return user;
+    }
+    function hiveSkinCoachTopDevice(signals) {
+      var devices = (signals && signals.devices) || {};
+      var ranked = Object.keys(devices).sort(function (a, b) {
+        return (parseInt(devices[b], 10) || 0) - (parseInt(devices[a], 10) || 0);
+      });
+      return ranked[0] || '';
+    }
+    // hiveSkinCoachTunedDocument is pure: it turns a proposal plus the local
+    // signals into a complete skin document for Skin Studio. Top sections
+    // move first, untouched sections collapse (never hide), and a
+    // phone-heavy viewer gets a shorter phone layout. It writes nothing and
+    // applies nothing; the Studio draft is confirmed by the person there.
+    function hiveSkinCoachTunedDocument(proposal, signals) {
+      var p = proposal || {};
+      if (!p.theme || !p.tier) return null;
+      var s = signals || hiveSkinCoachSignals();
+      var known = hiveSkinCoachKnownSections();
+      var top = hiveSkinCoachTopSections(s, 3).map(function (item) { return item.id; })
+        .filter(function (id) { return known.indexOf(id) >= 0; });
+      var order = top.concat(known.filter(function (id) { return top.indexOf(id) < 0; }));
+      var collapse = [];
+      if (Object.keys(s.sections || {}).length) {
+        collapse = known.filter(function (id) {
+          return id !== 'overview-section' && !s.sections[id];
+        });
+      }
+      var layouts = { base: { order: order, collapse: collapse } };
+      var device = hiveSkinCoachTopDevice(s);
+      if (device === 'phone' || device === 'tablet') {
+        layouts.phone = { order: order.slice(0, 4), only: true };
+      }
+      return {
+        apiVersion: 'skins.hivecommons.dev/v1',
+        kind: 'Skin',
+        metadata: {
+          id: hiveSkinCoachUserPrefix() + '/coach-tune',
+          name: 'Coach tune',
+          version: '1.0.0',
+          license: 'CC-BY-4.0',
+          surfaces: ['spoke'],
+          author: hiveSkinCoachUserPrefix()
+        },
+        spec: {
+          theme: { base: p.theme, tokens: {}, light_tokens: {}, fonts: { ui: '', mono: '' } },
+          feel: { density: p.density || 'cozy' },
+          layouts: { spoke: layouts }
+        }
+      };
+    }
+    // hiveSkinCoachPreviewInStudio hands the tuned document to Skin Studio
+    // and opens Settings, Appearance, where the Studio lives. The draft is
+    // only a draft: the Studio validates it against the preview API and
+    // nothing is saved or applied until the person clicks Save there.
+    function hiveSkinCoachPreviewInStudio() {
+      var doc = hiveSkinCoachTunedDocument(_coachProposal, hiveSkinCoachSignals());
+      if (!doc) return null;
+      if (typeof window.hiveSkinStudioImportDraft === 'function') {
+        window.hiveSkinStudioImportDraft(doc, { source: 'coach' });
+      } else {
+        window.__hiveSkinStudioPendingDraft = doc;
+      }
+      hiveSkinCoachClose();
+      if (typeof openConfigDialog === 'function') openConfigDialog('governor', null, 'Appearance');
+      return doc;
+    }
     function hiveSkinCoachDismiss() {
       var record = hiveSkinCoachRecord();
       record.dismissedAt = new Date().toISOString();
@@ -322,6 +412,7 @@
         '</div>' +
         '<div class="skin-coach-actions">' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary" data-action="skinCoachApply">Apply</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachPreviewStudio">Tune in Skin Studio</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachTweak">Tweak</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachDismiss">Not now</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachNever">Never</button>' +
@@ -414,6 +505,7 @@
     function skinCoachBack() { hiveSkinCoachBack(); }
     function skinCoachSkip() { hiveSkinCoachSkip(); }
     function skinCoachApply() { return hiveSkinCoachApply(); }
+    function skinCoachPreviewStudio() { return hiveSkinCoachPreviewInStudio(); }
     function skinCoachTweak() { hiveSkinCoachTweak(); }
     function skinCoachDismiss() { hiveSkinCoachDismiss(); }
     function skinCoachNever() { hiveSkinCoachNever(); }

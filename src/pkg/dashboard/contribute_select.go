@@ -958,15 +958,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// (kubestellar/hive#4245). Every exclusion below keys on ref.Key(), so
 		// two zero-numbered external items are distinct work rather than one
 		// shared "repo#0".
-		ref          worksource.Ref
-		title        string
-		body         string
-		targetBranch string
-		url          string
-		stage        string
-		labels       []string
-		lane         string
-		isOwn        bool
+		ref            worksource.Ref
+		title          string
+		body           string
+		targetBranch   string
+		unparkDecision string
+		url            string
+		stage          string
+		labels         []string
+		lane           string
+		isOwn          bool
 		// interestMatch is true when the issue carries a label the contributor has
 		// opted into (#2637). It is a SOFT priority tier below own-work: matching
 		// work is offered first, but a contributor with no match still gets other
@@ -1481,8 +1482,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				body:     body,
 				targetBranch: h.wrongBaseTargetBranchKey(
 					itemKey, issueUpdatedAtFromMap(issue)),
-				url:   url,
-				stage: stage,
+				unparkDecision: stringFromAny(issue["unpark_decision"]),
+				url:            url,
+				stage:          stage,
 				// The issue's own labels travel with the candidate so the chosen
 				// task_assign can populate the Labels envelope field (kubestellar/
 				// hive#2393 item 8). They're already computed for filtering above.
@@ -1505,6 +1507,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				family: ghpkg.Issue{
 					Repo: repo.Full, Number: number, Title: title, Body: body,
 					Labels: labels, DependsOn: dependenciesFromIssueMap(issue),
+					UnparkDecision: stringFromAny(issue["unpark_decision"]),
 				},
 				openSubIssues: trackerHold.openSubIssues,
 				stackBlocked:  stackBlocked,
@@ -1948,8 +1951,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	}
 
 	if chosen.extEngine != "" {
+		hints := h.taskPromptRepoHints(chosen.repoFull)
+		hints.UnparkDecision = chosen.unparkDecision
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-			chosen.targetBranch, false, h.writingGuideSection(), h.taskPromptRepoHints(chosen.repoFull))
+			chosen.targetBranch, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
 			prompt += runStageWorktreePrompt(chosen.repoFull, chosen.ref.Key(), chosen.stage, gen)
 		}
@@ -2098,6 +2103,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// hive's guide on that hive's tasks. Unset renders nothing.
 	guide := h.writingGuideSection()
 	hints := h.taskPromptRepoHints(chosen.repoFull)
+	hints.UnparkDecision = chosen.unparkDecision
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
 	if chosen.bundle != nil {
@@ -2107,7 +2113,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		prompt += relayStackPromptSection(*chosen.stack)
 	}
 	if requestedRole != "" {
-		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels}
+		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels, UnparkDecision: chosen.unparkDecision}
 		prompt = wrapRoleTaskPrompt(prompt, requestedRole, h.roleKickPrompt(requestedRole, task))
 	}
 	if chosen.stage != "" {

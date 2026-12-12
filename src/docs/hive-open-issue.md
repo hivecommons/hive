@@ -134,6 +134,12 @@ To retract an issue you filed by mistake, use `hive-open-issue close --repo
 <owner/repo> <number>` — it goes through the watcher with the App token, so it
 works even when the agent's own scoped token cannot edit or comment.
 
+Use `hive-open-issue close --repo <owner/repo> <number> --state-reason
+not_planned` when declining work rather than completing it. The `close`-only
+flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
+Omitting it leaves GitHub's default (`completed`). The flag is ignored when
+closing a pull request and does not bypass any close gate for issues.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open

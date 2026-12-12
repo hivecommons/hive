@@ -179,7 +179,13 @@ func TestMutationBoundaryEndToEnd(t *testing.T) {
 func TestEffectBrokerEdges(t *testing.T) {
 	ctx := context.Background()
 	j := &journal{}
-	br := NewEffectBroker(j, 30*time.Millisecond)
+	// The TTL clock starts inside the boundary goroutine, so the pending check
+	// just below has to finish before the timer fires. A few tens of
+	// milliseconds is not a margin a loaded runner keeps (that is what made
+	// this test flake): the TTL only has to be short against the 5s wait for
+	// the abandonment below, not short against the next line the test runs.
+	const abandonTTL = 500 * time.Millisecond
+	br := NewEffectBroker(j, abandonTTL)
 	if _, err := br.EndEffect(ctx, "nope", callback.EndEffectRequest{}); !errors.Is(err, callback.ErrEffectUnknown) {
 		t.Fatalf("unknown = %v", err)
 	}

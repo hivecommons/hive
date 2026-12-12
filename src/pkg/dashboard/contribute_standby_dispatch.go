@@ -331,8 +331,10 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		return nil, fmt.Errorf("standby token mint failed: %w", err)
 	}
 	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
-	prompt := buildTaskPromptForContributor(ref, item.Title, canPush, h.writingGuideSection())
-	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels}
+	hints := h.taskPromptRepoHints(item.Repo)
+	hints.UnparkDecision = item.UnparkDecision
+	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, canPush, h.writingGuideSection(), hints)
+	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
 	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
 		prompt = buildStandbyTaskPrompt(prompt, lane, policy)
 	} else {

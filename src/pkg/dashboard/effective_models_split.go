@@ -146,6 +146,8 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 	for _, st := range rows {
 		rw := st.rework.finish()
 		row := st.row
+		row.EffortLabel = modelStatsEffortLabel(row.Effort, row.InferredRuns)
+		row.Heading = st.rc.headingWithEffort(row.EffortLabel)
 		row.FirstPassMerged, row.FirstPassMergeRate = rw.FirstPassMerged, rw.FirstPassMergeRate
 		row.AvgReviewRounds, row.AvgFixAttempts = rw.AvgReviewRounds, rw.AvgFixAttempts
 		row.Backends, row.Backend = joinedBackends(st.backends)

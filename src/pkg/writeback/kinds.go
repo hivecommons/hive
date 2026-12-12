@@ -56,6 +56,15 @@ const (
 	// KindSupersessionNotice is the supersession notice on a contributor PR
 	// whose claimed issue a merged PR already closed.
 	KindSupersessionNotice Kind = "supersession_notice"
+	// KindPersonTakeoverNotice is the one notice the opt-in person-PR
+	// takeover timer (governor.labels.stage.adoption.person_after,
+	// hivecommons/hive#19395) posts before it takes a person's idle
+	// sent-back PR over, and the timer's check when its grace runs out. It
+	// was gated as supersession_notice until hivecommons/hive#23229; with no
+	// writeback.kinds.person_takeover_notice of its own it still resolves
+	// to supersession_notice's policy (InheritsFrom), so an operator can
+	// loosen the timer without loosening every supersession notice.
+	KindPersonTakeoverNotice Kind = "person_takeover_notice"
 	// KindSupersessionClose closes a superseded contributor PR after the
 	// grace period.
 	KindSupersessionClose Kind = "supersession_close"
@@ -184,6 +193,7 @@ func DefaultKinds() map[Kind]KindPolicy {
 		KindStageLabel:           {MinLevel: 5, RequireLabel: true},
 		KindNeedsDecisionComment: {MinLevel: 5, RequireLabel: true},
 		KindSupersessionNotice:   {MinLevel: 5, RequireLabel: true},
+		KindPersonTakeoverNotice: {MinLevel: 5, RequireLabel: true},
 		KindSupersessionClose:    {MinLevel: 6, RequireLabel: true},
 		KindDuplicateFixNotice:   {MinLevel: 5, RequireLabel: true},
 		KindReporterTrustHold:    {MinLevel: 5, RequireLabel: true},
@@ -218,6 +228,16 @@ func DefaultKinds() map[Kind]KindPolicy {
 		KindStackRetarget: {MinLevel: 4, OwnOnly: true},
 	}
 }
+
+// kindInherits names, for a kind split out of an older one, the kind whose
+// writeback.kinds override it still follows (see Config.Policy).
+var kindInherits = map[Kind]Kind{
+	KindPersonTakeoverNotice: KindSupersessionNotice,
+}
+
+// InheritsFrom returns the kind whose writeback.kinds override k follows
+// before its own, or "" when k follows only its own.
+func (k Kind) InheritsFrom() Kind { return kindInherits[k] }
 
 // Kinds returns every known kind in a stable order; config validation and
 // the docs matrix are checked against it.
