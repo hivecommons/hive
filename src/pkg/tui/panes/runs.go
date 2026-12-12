@@ -16,8 +16,16 @@ type RunsMsg struct {
 	ObservedAt time.Time
 }
 
+// RunsErrMsg reports that the latest runs read failed. Reason is a short,
+// credential-free description (HTTP status or error category) the pane shows
+// instead of "waiting for data". The next RunsMsg clears it.
+type RunsErrMsg struct {
+	Reason string
+}
+
 type Runs struct {
 	stub
+	readErr    string
 	runs       []client.Run
 	selected   int
 	loaded     bool
@@ -35,7 +43,14 @@ func (p Runs) SelectedRun() (client.Run, bool) {
 
 func (p Runs) Update(msg tea.Msg) (Pane, tea.Cmd) {
 	switch msg := msg.(type) {
+	case RunsErrMsg:
+		p.readErr = msg.Reason
+		if p.readErr == "" {
+			p.readErr = "read failed"
+		}
+		return p, nil
 	case RunsMsg:
+		p.readErr = ""
 		p.runs = append([]client.Run(nil), msg.Runs...)
 		p.loaded = true
 		p.observedAt = msg.ObservedAt
@@ -66,14 +81,20 @@ func (p Runs) Update(msg tea.Msg) (Pane, tea.Cmd) {
 }
 
 func (p Runs) View(width, height int) string {
-	if !p.loaded {
+	if !p.loaded && p.readErr == "" {
 		return stubView(p.Title(), width, height)
 	}
 	if width <= 0 || height <= 0 {
 		return ""
 	}
+	if !p.loaded {
+		return contentView(p.Title(), "runs read failed: "+p.readErr+" (retrying)", width, height)
+	}
 
 	lines := []string{p.titleLine()}
+	if p.readErr != "" {
+		lines = append(lines, "stale: runs read failed: "+p.readErr+" (retrying)")
+	}
 	if len(p.runs) == 0 {
 		lines = append(lines, "", "no active runs")
 	} else {

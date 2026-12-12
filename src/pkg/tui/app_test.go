@@ -625,3 +625,13 @@ func TestRunsRejectUsesRejectRoute(t *testing.T) {
 		t.Fatalf("last path = %q, want reject route", gotPath)
 	}
 }
+
+func TestRunsFetchErrorReachesPane(t *testing.T) {
+	m := newModel()
+	next, _ := m.Update(fetchErrMsg{source: "runs", err: &client.APIError{StatusCode: http.StatusNotFound, Method: "GET", Path: "/api/runs", Body: "secret"}})
+	m = next.(model)
+	view := m.panes[paneRunsIndex].View(80, 6)
+	if !strings.Contains(view, "HTTP 404 Not Found") || strings.Contains(view, "secret") || strings.Contains(view, "waiting for data") {
+		t.Fatalf("runs pane did not show the failed read:\n%s", view)
+	}
+}

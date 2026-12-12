@@ -658,7 +658,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case fetchErrMsg:
-		// Swallowed on purpose — see fetchErrMsg's doc comment. Returning here
+		// Swallowed on purpose (except the runs read, which is surfaced
+		// below as a status line) — see fetchErrMsg's doc comment. Returning here
 		// rather than falling through to the broadcast below is the mechanism:
 		// the panes never see the error, so they never have to decide whether
 		// to clear their data, and the previous frame simply persists.
@@ -674,6 +675,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the pane would show a stale estimate until the next tick. Rebuilding
 		// here clears it in the same frame instead. It is skipped before the
 		// first successful token read, when there is no frame to rebuild.
+		if msg.source == "runs" {
+			return m.broadcast(panes.RunsErrMsg{Reason: fetchErrReason(msg.err)})
+		}
 		if msg.source == costFetchSource {
 			hadCost := m.costLoaded
 			m.costLoaded = false
