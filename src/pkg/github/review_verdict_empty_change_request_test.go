@@ -24,7 +24,7 @@ func TestRecordReviewVerdictEmptyChangeRequestIsNoVerdict(t *testing.T) {
 
 	recorded := c.recordReviewVerdict(context.Background(), ReviewRequest{
 		Repo: "o/r", Number: 9, Agent: "reviewer", Event: ReviewEventRecordVerdict,
-		Report: verdictWithFindings(t, "changes_requested"),
+		Report: verdictWithFindings(t, "changes_requested", []outputschema.Finding{}...),
 	}, dir)
 	if len(recorded) != 0 {
 		t.Fatalf("recorded an empty change request as a verdict: %+v", recorded)
