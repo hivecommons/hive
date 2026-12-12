@@ -140,7 +140,15 @@ type ObservationMetadata struct {
 	Version    string
 	ClusterID  string
 	HiveState  *hivestate.Trends
-	Now        time.Time
+	// HiveName, SpokeURL, Owners and OwnersHidden fill the reporting hive's
+	// line in the Affected-hives block so the hub can join later reports from
+	// other hives onto the same fleet issue (#23201). They are optional: the
+	// hub fills what an older spoke does not send.
+	HiveName     string
+	SpokeURL     string
+	Owners       []string
+	OwnersHidden bool
+	Now          time.Time
 }
 
 type State struct {
@@ -489,14 +497,18 @@ func localOnlyCondition(ev Evidence) bool {
 // deduplication stay in the publisher and hub relay.
 func BuildObservationReports(obs Observation, findings []ObservationFinding) []Report {
 	meta := ObservationMetadata{
-		HiveID:     obs.HiveID,
-		HiveSlug:   obs.HiveSlug,
-		ProjectOrg: obs.ProjectOrg,
-		ACMMLevel:  obs.ACMMLevel,
-		Version:    obs.Version,
-		ClusterID:  obs.Cluster,
-		HiveState:  obs.HiveState,
-		Now:        obs.Now,
+		HiveID:       obs.HiveID,
+		HiveSlug:     obs.HiveSlug,
+		ProjectOrg:   obs.ProjectOrg,
+		ACMMLevel:    obs.ACMMLevel,
+		Version:      obs.Version,
+		ClusterID:    obs.Cluster,
+		HiveState:    obs.HiveState,
+		HiveName:     obs.HiveName,
+		SpokeURL:     obs.SpokeURL,
+		Owners:       obs.Owners,
+		OwnersHidden: obs.OwnersHidden,
+		Now:          obs.Now,
 	}
 	reports := make([]Report, 0, len(findings))
 	for _, finding := range findings {
@@ -559,6 +571,29 @@ func BuildObservationReport(finding ObservationFinding, meta ObservationMetadata
 	fmt.Fprintf(&b, "| next step | %s |\n", observationCell(finding.NextStep))
 	fmt.Fprintf(&b, "| series | `%s` |\n", series)
 	fmt.Fprintf(&b, "| reported at | %s |\n", now.UTC().Format(time.RFC3339))
+
+	// The Affected-hives block names every hive the fleet issue covers. The
+	// hub appends a joining hive's line on each report, and a recovery removes
+	// only that hive's line; the issue closes when every affected hive has
+	// cleared. Observation reports carry no watched repository names, so the
+	// block names hives only and omits the repos/owners lines.
+	// The block is keyed by hive id so the relay's own affected entry (also
+	// keyed by the reporting hive id) merges into one line instead of adding a
+	// second. A report with no identity keeps the pre-block shape.
+	hiveKey := safeToken(meta.HiveID)
+	if hiveKey != "" {
+		entry := AffectedHive{
+			Hive:         hiveKey,
+			Name:         meta.HiveName,
+			URL:          meta.SpokeURL,
+			Owners:       meta.Owners,
+			OwnersHidden: meta.OwnersHidden,
+			Seen:         1,
+		}
+		b.WriteString("\n")
+		b.WriteString(AffectedBlock{Hives: []AffectedHive{entry}, Seen: 1}.Render())
+		b.WriteString("\n")
+	}
 
 	findingCopy := finding
 	findingCopy.Kind = kind
