@@ -257,6 +257,10 @@ type selfServiceRegisterRequest struct {
 	Org          string   `json:"org"`
 	Repos        []string `json:"repos"`
 	DashboardURL string   `json:"dashboard_url"`
+	// IsPublic is the public-directory choice. Nil (omitted) means public,
+	// matching hosted registration; an explicit false registers private
+	// (#23411).
+	IsPublic *bool `json:"is_public,omitempty"`
 }
 
 // selfServiceHiveView is what the API shows about a registration. It is built
@@ -268,6 +272,7 @@ type selfServiceHiveView struct {
 	Org                     string    `json:"org,omitempty"`
 	Repos                   []string  `json:"repos,omitempty"`
 	DashboardURL            string    `json:"dashboard_url,omitempty"`
+	IsPublic                *bool     `json:"is_public,omitempty"`
 	CreatedAt               time.Time `json:"created_at"`
 	OwnershipCheckedAt      time.Time `json:"ownership_checked_at,omitempty"`
 	LastAcceptedHeartbeatAt time.Time `json:"last_accepted_heartbeat_at,omitempty"`
@@ -316,7 +321,7 @@ stringData:
 
 func selfServiceView(h SelfServiceHive, online bool) selfServiceHiveView {
 	return selfServiceHiveView{
-		ID: h.ID, Owner: h.Owner, Org: h.Org, Repos: h.Repos, DashboardURL: h.DashboardURL,
+		ID: h.ID, Owner: h.Owner, Org: h.Org, Repos: h.Repos, DashboardURL: h.DashboardURL, IsPublic: h.IsPublic,
 		CreatedAt: h.CreatedAt, OwnershipCheckedAt: h.OwnershipCheckedAt,
 		LastAcceptedHeartbeatAt: h.LastAcceptedHeartbeatAt, Online: online,
 	}
@@ -326,6 +331,56 @@ func selfServiceView(h SelfServiceHive, online bool) selfServiceHiveView {
 // canonicalized so a bare login and its github: form compare equal.
 func selfServiceOwns(h SelfServiceHive, login string) bool {
 	return login != "" && canonicalizeLegacy(h.Owner) == canonicalizeLegacy(login)
+}
+
+// toggleSelfServiceVisibility persists a self-service hive owner's
+// public-directory choice and applies it to the live registry entry, the
+// self-service counterpart of handleToggleVisibility for hosted hives
+// (#23411). The stored choice is authoritative at heartbeat ingest; the
+// push to the spoke is best-effort, as there.
+func (s *HubServer) toggleSelfServiceVisibility(w http.ResponseWriter, r *http.Request, id, username string) {
+	if s.selfService == nil {
+		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
+		return
+	}
+	rec, ok := s.selfService.get(id)
+	if !ok {
+		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
+		return
+	}
+	if !selfServiceOwns(rec, username) {
+		http.Error(w, `{"error":"only the owner can change visibility"}`, http.StatusForbidden)
+		return
+	}
+	var body struct {
+		IsPublic bool `json:"is_public"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	if _, err := s.selfService.update(id, "", func(n *SelfServiceHive) error {
+		v := body.IsPublic
+		n.IsPublic = &v
+		return nil
+	}); err != nil {
+		s.logger.Error("self-service visibility toggle failed", "hive_id", id, "error", err)
+		http.Error(w, `{"error":"failed to save"}`, http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	for i := range s.registry.Hives {
+		if s.registry.Hives[i].ID == id {
+			s.registry.Hives[i].IsPublic = body.IsPublic
+			break
+		}
+	}
+	s.mu.Unlock()
+	s.publicActivity.invalidate()
+	s.logger.Info("audit: visibility toggled", "hive_id", id, "is_public", body.IsPublic, "by", username)
+	go s.pushVisibilityToSpoke(id, body.IsPublic)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = fmt.Fprintf(w, `{"ok":true,"is_public":%t}`, body.IsPublic)
 }
 
 // selfServiceCount is how many hives login has registered.
@@ -595,8 +650,9 @@ func (s *HubServer) selfServiceRegisterCore(w http.ResponseWriter, r *http.Reque
 	// the record: the count above ran before up to selfServiceMaxRepos() GitHub
 	// calls, so concurrent POSTs from one user could all have passed it.
 	maxPerUser := selfServiceMaxPerUser()
+	isPublic := body.IsPublic == nil || *body.IsPublic
 	rawKey, err := s.selfService.registerCapped(SelfServiceHive{
-		ID: id, Owner: login, Org: org, Repos: repos, DashboardURL: dashboardURL, OwnershipCheckedAt: now,
+		ID: id, Owner: login, Org: org, Repos: repos, DashboardURL: dashboardURL, IsPublic: &isPublic, OwnershipCheckedAt: now,
 		RepoProofs: selfServiceProofTimes(nil, repos, time.Time{}, now, repos),
 	}, maxPerUser)
 	if err != nil {

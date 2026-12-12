@@ -2439,6 +2439,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if saasVisibility != nil {
 		entry.IsPublic = *saasVisibility
 	}
+	// Self-service (byo-) hives carry their owner's public-directory choice
+	// on the stored record; when set it is authoritative over the spoke's
+	// self-report, mirroring the SaaS overlay above (#23411). Legacy
+	// records without a choice keep the spoke's report.
+	if saasVisibility == nil && IsSelfServiceHiveID(payload.HiveID) && s.selfService != nil {
+		if rec, ok := s.selfService.get(payload.HiveID); ok && rec.IsPublic != nil {
+			entry.IsPublic = *rec.IsPublic
+		}
+	}
 	if clusterID == "" && payload.ClusterID != "" {
 		clusterID = sanitizeHeartbeatField(payload.ClusterID)
 	}

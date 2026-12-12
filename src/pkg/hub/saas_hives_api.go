@@ -1963,7 +1963,13 @@ func (s *HubServer) handleToggleVisibility(w http.ResponseWriter, r *http.Reques
 
 	h := loadSaaSHive(id)
 	if h == nil {
-		http.Error(w, `{"error":"hive not found — only hosted hives can be toggled from here"}`, http.StatusNotFound)
+		// Self-service (byo-) hives have no SaaS record; their owner toggles
+		// visibility on the self-service record instead (#23411).
+		if IsSelfServiceHiveID(id) {
+			s.toggleSelfServiceVisibility(w, r, id, username)
+			return
+		}
+		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
 		return
 	}
 	if !userIsHiveOwner(username, h) {
