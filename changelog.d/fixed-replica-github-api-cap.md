@@ -1,0 +1,1 @@
+- Autoscaled reviewer and scanner replicas now each add their own GitHub API hourly cap to their lane's shared budget, so three reviewers at 300/h get 900/h instead of draining one 300 and stalling reviews on 429 (#23205).

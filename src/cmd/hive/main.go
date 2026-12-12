@@ -4845,12 +4845,14 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		}
 		stopWriteCounters := b.githubProxy.StartWriteCounterPersistence(proxy.WriteCountersPath)
 		b.preShutdownHooks.add("flush-write-counters", stopWriteCounters)
-		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIHourlyCap, b.cfg.GitHubAgentReserveFloor)
+		// The cap is the shared lane bucket's: each replica adds its own
+		// allowance (hivecommons/hive#23205).
+		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIBudgetCap, b.cfg.GitHubAgentReserveFloor)
 		// A review whose reads this proxy refused is no verdict, and its
 		// expiry does not spend review.max_redispatch (projectbluefin/utah-packages#959).
 		github.SetAgentGitHubRefusalFunc(b.githubProxy.AgentGitHubRefusal)
-		// A replica spends its base lane's hourly budget, so autoscaling a
-		// lane never multiplies the API allowance (hivecommons/hive#21236).
+		// A replica spends its base lane's hourly budget (hivecommons/hive#21236);
+		// AgentGitHubAPIBudgetCap sizes that bucket by the lane's replica count.
 		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
