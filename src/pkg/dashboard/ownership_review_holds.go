@@ -246,7 +246,7 @@ func reportedCheckNames(pr github.PullRequest) []string {
 // and names what still blocks: the unreported required checks, and for a
 // renamed one both reporting events — caller-prefixed names on pull
 // requests, and (if the repo uses a merge queue) possibly bare names
-// there — so no single required-context set need match both and a repo
+// there — so no single required-context set may match both and a repo
 // admin must reconcile protection with the caller triggers
 // (hivecommons/hive#23468). A recorded `/hive decision approve` does not
 // itself lift the hold, so its reason keeps the hold-lifting instruction
@@ -269,7 +269,7 @@ func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []re
 		pairs = append(pairs, "`"+r.required+"` as `"+r.reported+"`")
 	}
 	return lead + list + " not reported: this PR renames required check " + strings.Join(pairs, ", ") +
-		". On pull requests these checks report under the caller-prefixed names; if this repo uses a merge queue, they may report the bare names there instead, so no single set of required contexts need match both events. A repo admin must reconcile branch protection and the caller workflow triggers before this can merge."
+		". On pull requests these checks report under the caller-prefixed names; if this repo uses a merge queue, they may report the bare names there instead, so no single set of required contexts may match both events. A repo admin must reconcile branch protection and the caller workflow triggers before this can merge."
 }
 
 // answerableReviewHold reports whether a person's answer settles h: a

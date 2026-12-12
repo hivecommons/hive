@@ -51,7 +51,7 @@ func TestReviewAnsweredMissingRequiredCheck23468(t *testing.T) {
 			pr:   approved(pr, head, answerAt),
 			env:  ownershipEnv11565(6),
 			code: OwnershipReasonReviewAnsweredCheckMissing, band: cardBandTurnOther,
-			contains: []string{"@Danathar's approval answered Hive's review on this head", "required check actionlint not reported", "this PR renames required check `actionlint` as `actionlint / actionlint`", "On pull requests", "if this repo uses a merge queue", "no single set of required contexts need match both events", "A repo admin must reconcile branch protection"},
+			contains: []string{"@Danathar's approval answered Hive's review on this head", "required check actionlint not reported", "this PR renames required check `actionlint` as `actionlint / actionlint`", "On pull requests", "if this repo uses a merge queue", "no single set of required contexts may match both events", "A repo admin must reconcile branch protection"},
 			notHas:   []string{"needs a human decision"},
 		},
 		{
