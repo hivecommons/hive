@@ -793,7 +793,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
-		row.Unattributed = row.Model == modelfamily.Unknown
+		row.Unattributed = unattributedStatsModel(row.Model)
 		row.failureAttribution = attribution
 		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(*row)

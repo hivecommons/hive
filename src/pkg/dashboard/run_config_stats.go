@@ -330,7 +330,7 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		row.Backends, row.Backend = joinedBackends(st.backends)
 		row.ModelSpellings = sortedModelSpellings(st.spellings)
 		row.Runtime = runConfigRuntime(st.rc)
-		row.Unattributed = row.Model == modelfamily.Unknown
+		row.Unattributed = unattributedStatsModel(row.Model)
 		row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 		row.Score = effectiveModelScore(row.contributeEffectiveModelRow)
 		if sample.ranks(row.contributeEffectiveModelRow) {
@@ -469,7 +469,7 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 				Model: b.Model, Backend: b.Backend, PRs: c.PRs, MergedPRs: c.Merged,
 				FirstPassMerged: c.FirstPassMerged, FirstPassMergeRate: c.FirstPassMergeRate,
 				AvgReviewRounds: c.AvgReviewRounds, AvgFixAttempts: c.AvgFixAttempts,
-				Unattributed: b.Model == modelfamily.Unknown,
+				Unattributed: unattributedStatsModel(b.Model),
 			}
 			row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 			row.setRunStats(runStats[c.ConfigID])

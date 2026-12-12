@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/modelfamily"
 )
 
 // verifiedEffortDefault bounds a Copilot SDK default by successful catalog
@@ -115,6 +116,11 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		projected[i].RunConfig = &rc
 		projected[i].Effort, projected[i].EffortSource = effort, source
 	}
+	// Router aliases (#23362): rank by the resolved upstream, or keep an
+	// unresolved alias in its own bucket. Copies only; stored runs untouched.
+	for i, rec := range projected {
+		projected[i].Model = routerAliasStatsModel(rec)
+	}
 	// Match the effort split's PR numerator to its producing run. A trailer
 	// alone cannot prove when a CLI started, so it cannot infer a default.
 	byPR := map[string]TaskRunRecord{}
@@ -143,6 +149,14 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 			prCopies[i].HiveEffort = rc.ExecutorEffort
 		}
 	}
+	// The PR trailer carries only the alias; its producing run knows whether
+	// that alias resolved (#23362).
+	for i, pr := range prCopies {
+		if rec, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; ok &&
+			normalizeModelSource(rec.ModelSource) == modelSourceRouterAlias {
+			prCopies[i].HiveModel = routerAliasStatsModel(rec)
+		}
+	}
 	return prCopies, projected
 }
 
@@ -155,4 +169,30 @@ func modelStatsEffortLabel(effort string, inferredRuns int) string {
 		return effort + " · default"
 	}
 	return effort
+}
+
+// modelStatsUnresolvedAlias is the model id of the bucket that holds runs
+// whose model is a router alias with no recorded upstream
+// (hivecommons/hive#23356, #23362). It is its own bucket and never a
+// concrete model: an alias name says nothing about the model that answered.
+const modelStatsUnresolvedAlias = "router-alias-unresolved"
+
+// unattributedStatsModel reports whether a canonical model id names no
+// concrete model, so its row is listed but never ranked.
+func unattributedStatsModel(model string) bool {
+	return model == modelfamily.Unknown || model == modelStatsUnresolvedAlias
+}
+
+// routerAliasStatsModel is the model a run counts under in rankings. A router
+// alias with a recorded upstream counts under that resolved model; one without
+// goes to the unresolved bucket. Any other run keeps its reported model. The
+// source is read as stored, never inferred from the alias spelling.
+func routerAliasStatsModel(rec TaskRunRecord) string {
+	if normalizeModelSource(rec.ModelSource) != modelSourceRouterAlias {
+		return rec.Model
+	}
+	if resolved := strings.TrimSpace(rec.ResolvedModel); resolved != "" {
+		return resolved
+	}
+	return modelStatsUnresolvedAlias
 }

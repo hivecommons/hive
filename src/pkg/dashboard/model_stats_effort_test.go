@@ -239,3 +239,37 @@ func TestVerifiedEffortDefaultHistorySurvivesRestartAndBoundsChanges(t *testing.
 		t.Fatal("missing default metadata must break continuity")
 	}
 }
+
+func TestModelStatsRouterAliasesStayOutOfConcreteRankings(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(n int, source, resolved string) (TaskRunRecord, ghpkg.PullRequest) {
+		rec := TaskRunRecord{
+			TS: now.Format(time.RFC3339), Backend: "claude", Model: "my-router-alias",
+			ModelSource: source, ResolvedModel: resolved, DurationS: 60, PRVerified: true,
+			PRURL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n),
+		}
+		pr := ghpkg.PullRequest{Repo: "org/repo", Number: n, HiveAttributed: true, HiveModel: "my-router-alias", HiveBackend: "claude"}
+		return rec, pr
+	}
+	resolvedRun, resolvedPR := mk(1, modelSourceRouterAlias, "claude-opus-5.5")
+	unresolvedRun, unresolvedPR := mk(2, modelSourceRouterAlias, "")
+	directRun, directPR := mk(3, modelSourceObserved, "")
+	runs := []TaskRunRecord{resolvedRun, unresolvedRun, directRun}
+	prs := []ghpkg.PullRequest{resolvedPR, unresolvedPR, directPR}
+	gotPRs, gotRuns := (*Server)(nil).modelStatsEfforts(prs, runs)
+	if gotRuns[0].Model != "claude-opus-5.5" || gotPRs[0].HiveModel != "claude-opus-5.5" {
+		t.Fatalf("resolved alias should count under its upstream: %+v %+v", gotRuns[0], gotPRs[0])
+	}
+	if gotRuns[1].Model != modelStatsUnresolvedAlias || gotPRs[1].HiveModel != modelStatsUnresolvedAlias {
+		t.Fatalf("unresolved alias should use its own bucket: %+v %+v", gotRuns[1], gotPRs[1])
+	}
+	if gotRuns[2].Model != "my-router-alias" || gotPRs[2].HiveModel != "my-router-alias" {
+		t.Fatalf("direct model must be untouched: %+v %+v", gotRuns[2], gotPRs[2])
+	}
+	if runs[1].Model != "my-router-alias" {
+		t.Fatal("stored run must not be rewritten")
+	}
+	if !unattributedStatsModel(modelStatsUnresolvedAlias) || unattributedStatsModel("claude-opus-5.5") {
+		t.Fatal("only the unresolved bucket is unattributed")
+	}
+}
