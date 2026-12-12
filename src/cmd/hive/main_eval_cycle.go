@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
@@ -1946,6 +1946,9 @@ func runEvalCycle(
 	governorKickFairness.ObserveCycle(messages, deliveredKicks, reviewKickByMessage)
 	persistReviewDispatchState(reviewPlan, deliveredReviewKicks, logger)
 
+	// A review gate holding green heads on a subsystem that cannot clear them
+	// must file the hive's own issue rather than sit mute.
+	appendReviewStallSelfReports(cfg, actionable, reviewPlan, statusPayload, dashSrv)
 	publishFleetReportsWith(ctx, logger, dashSrv, statusPayload.FleetReport, newSelfReportPublishDeps(cfg, ghClient, dashSrv))
 
 	if agentStats := dashboard.CollectAgentStats(statusPayload); len(agentStats) > 0 {

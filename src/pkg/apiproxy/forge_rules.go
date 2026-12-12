@@ -1,8 +1,8 @@
 package apiproxy
 
 import (
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/proxy"
 )
 
 // AllowedByMode reports whether an HTTP method and path on any supported forge

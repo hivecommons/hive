@@ -1,6 +1,6 @@
 module github.com/hivecommons/hive
 
-go 1.26.11
+go 1.26.12
 
 require (
 	blitiri.com.ar/go/spf v1.6.0
@@ -93,6 +93,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/go-querystring v1.1.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
+	github.com/hivecommons/crux v0.4.1-0.20261212005909-c8542ecfb3e6
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
@@ -102,7 +103,7 @@ require (
 	go.uber.org/automaxprocs v1.6.0
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20240823005443-9b4947da3948 // indirect
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20260928230214-8a89bd6388cc // indirect
@@ -110,11 +111,3 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-// The Crux agent runtime is the nested module at ./crux (hivecommons/hive#13536,
-// Stage 2). The pseudo-version is a placeholder the replace below resolves, so
-// the root builds with or without src/go.work; the nested module never
-// requires or replaces the root.
-require github.com/hivecommons/hive/crux v0.0.0-00010101000000-000000000000
-
-replace github.com/hivecommons/hive/crux => ./crux

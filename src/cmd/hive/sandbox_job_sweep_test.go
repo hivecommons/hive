@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
-	"github.com/hivecommons/hive/crux/kubejob"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
+	"github.com/hivecommons/crux/kubejob"
 	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 )

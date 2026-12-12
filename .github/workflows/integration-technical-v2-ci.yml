@@ -150,7 +150,7 @@ jobs:
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
     - name: Vet
-      run: go vet ./... ./crux/...
+      run: go vet ./...
     - name: Price table staleness guard
       run: go run ./internal/tools/pricetable --check-age 60
   contract-tests:

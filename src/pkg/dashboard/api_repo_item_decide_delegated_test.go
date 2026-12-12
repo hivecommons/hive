@@ -646,7 +646,12 @@ func TestReparkFromEvents(t *testing.T) {
 func TestDelegatedDecisionStuckIssueWording(t *testing.T) {
 	pinDelegatedClock(t, "2026-10-28T22:00:00Z")
 	prior := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: "default-approve", Text: "approve", Rationale: "default"}
-	mock := &repoItemDecisionMock{issueLabels: []string{"help wanted", "triage/accepted", "approved-direction", "stage/045-needs-decision"}}
+	// The park lift cannot land (label deletes are refused), so the stuck
+	// state and its wording are what the operator must see.
+	mock := &repoItemDecisionMock{
+		issueLabels: []string{"help wanted", "triage/accepted", "approved-direction", "stage/045-needs-decision"},
+		removeError: http.StatusForbidden,
+	}
 	mock.priorComments = []string{delegatedecision.CommentBodyWith(prior, "h1", "writer", delegatedecision.CommentOptions{Kind: delegatedecision.KindIssue})}
 	srv := newDelegatedServer(t, mock)
 	w := postDelegated(t, srv, 7, "writer", `{"type":"issue","reason":"needs-decision","caption":"Needs decision"}`, nil)
@@ -684,6 +689,47 @@ func TestDelegatedDecisionStuckIssueWording(t *testing.T) {
 	// The follow-up comment carries the issue words too.
 	if len(mock.comments) != 1 || strings.Contains(mock.comments[0], "approved for merge") || !strings.Contains(mock.comments[0], "approved to proceed") {
 		t.Fatalf("comments = %v", mock.comments)
+	}
+}
+
+// TestDelegatedDecisionRepeatLiftsAStuckPark is hivecommons/hive#22827, the
+// hivecommons/crux#180 state: the decision is recorded, approved-direction is
+// applied, and stage/045-needs-decision never came off, so the issue is still
+// parked and every label-derived derivation keeps reading 045 as the reason.
+// A repeat click used to answer "no effect" and write nothing. It now runs the
+// idempotent un-park through the audited path: the park label comes off, no
+// second decision comment is posted, and the result says what was lifted.
+func TestDelegatedDecisionRepeatLiftsAStuckPark(t *testing.T) {
+	pinDelegatedClock(t, "2026-10-28T22:00:00Z")
+	prior := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: "default-approve", Text: "approve", Rationale: "default"}
+	mock := &repoItemDecisionMock{issueLabels: []string{"help wanted", "triage/accepted", "approved-direction", "stage/045-needs-decision"}}
+	mock.priorComments = []string{delegatedecision.CommentBodyWith(prior, "h1", "writer", delegatedecision.CommentOptions{Kind: delegatedecision.KindIssue})}
+	srv := newDelegatedServer(t, mock)
+
+	w := postDelegated(t, srv, 7, "writer", `{"type":"issue","reason":"needs-decision","caption":"Needs decision"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	job := decodeDelegatedJob(t, w)
+	if job.Status != delegatedJobStatusDone || job.Result == nil {
+		t.Fatalf("job = %+v", job)
+	}
+	if job.Result.Action != rowActionReleased || job.Result.Rule != delegatedecision.GlossaryParkLabelStuck {
+		t.Fatalf("result = %+v", job.Result)
+	}
+	if !strings.Contains(job.Result.Outcome, "outlived the decision recorded at 2026-10-28T12:01:00Z") {
+		t.Fatalf("outcome = %q", job.Result.Outcome)
+	}
+	if removed := strings.Join(mock.removed, ","); !strings.Contains(removed, "045-needs-decision") {
+		t.Fatalf("the park label was not lifted: removed=%v", mock.removed)
+	}
+	// Idempotent: the un-park reply is the only write on the timeline, and no
+	// second `/hive decision` comment repeats the recorded decision.
+	if len(mock.comments) != 1 || strings.HasPrefix(mock.comments[0], "/hive decision ") {
+		t.Fatalf("comments = %v", mock.comments)
+	}
+	if !strings.Contains(mock.comments[0], "Un-parked by @writer") {
+		t.Fatalf("expected the un-park reply, got %v", mock.comments)
 	}
 }
 

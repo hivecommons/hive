@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // matrixEntropyRun is the longest run of token-alphabet characters a Matrix

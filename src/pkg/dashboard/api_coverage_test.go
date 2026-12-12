@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"

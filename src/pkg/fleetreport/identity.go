@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // Hive identity rows (hivecommons/hive#13211). A runtime-error report names

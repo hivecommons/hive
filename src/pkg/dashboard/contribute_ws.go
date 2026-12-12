@@ -625,9 +625,12 @@ type WSMessage struct {
 	Retry          bool                `json:"retry,omitempty"`
 	// Priority, Mode and FixPRs mirror WSTaskAssign for Kind "fix-pr"
 	// task_assign messages (hivecommons/hive#12436).
-	Priority                     string         `json:"priority,omitempty"`
-	Mode                         string         `json:"mode,omitempty"`
-	FixPRs                       []WSFixPR      `json:"fix_prs,omitempty"`
+	Priority string    `json:"priority,omitempty"`
+	Mode     string    `json:"mode,omitempty"`
+	FixPRs   []WSFixPR `json:"fix_prs,omitempty"`
+	// FixOnly on a `ready` asks for queued fix-pr rework only, never a new
+	// issue (capability fix_only_ready_v1, hivecommons/hive#22785).
+	FixOnly                      bool           `json:"fix_only,omitempty"`
 	Nonce                        string         `json:"nonce,omitempty"`
 	ContributorID                string         `json:"contributor_id,omitempty"`
 	TrustTier                    string         `json:"trust_tier,omitempty"`
@@ -4612,7 +4615,12 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"username", s.contributor.profile.GitHubUsername,
 		"role", s.contributor.role,
 	)
-	task := h.selectTaskOrEval(s.contributor)
+	var task *WSMessage
+	if msg.FixOnly {
+		task = h.selectFixOnlyTask(s.contributor)
+	} else {
+		task = h.selectTaskOrEval(s.contributor)
+	}
 	switch {
 	case task == nil:
 		// Reached when the claim selectTask committed was released while its
@@ -5586,7 +5594,15 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if completedTask != nil {
 				h.completeWavefrontTask(completedTask, completedLabels, taskAssignedAt)
 				if !prDetail.Verified || !h.completeImplementStage(identityOf(s.contributor), completedTask.TaskID, time.Now()) {
-					h.releaseImplementStageUnverified(identityOf(s.contributor), completedTask.TaskID)
+					// #22741: a PR-less completion (no_work_needed, blocked,
+					// wrong_base, idle) is a normal end of the task, not a
+					// revocation, so the claim ledger says so.
+					releasePR := ""
+					if prDetail.Verified {
+						releasePR = msg.PRURL
+					}
+					releaseVerdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, releasePR)
+					h.releaseImplementStageUnverified(identityOf(s.contributor), completedTask.TaskID, completionReleaseReason(releaseVerdict))
 				}
 			}
 			if prDetail.Verified {

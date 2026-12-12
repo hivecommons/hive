@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hivecommons/hive/crux/inferencehealth"
+	"github.com/hivecommons/crux/inferencehealth"
 )
 
 // HealthHook returns an attempt hook that records provider faults in the same

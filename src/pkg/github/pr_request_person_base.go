@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 

@@ -93,7 +93,7 @@ jobs:
       run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     - name: Scan
       working-directory: src
-      run: govulncheck ./... ./crux/...
+      run: govulncheck ./...
   gosec:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -159,7 +159,7 @@ jobs:
       with:
         version: v2.13.1
         working-directory: src
-        args: ./... ./crux/...
+        args: ./...
         skip-cache: true
   action-pins:
     name: action pins resolve

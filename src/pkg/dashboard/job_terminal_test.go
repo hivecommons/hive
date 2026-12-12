@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/kubejob"
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/kubejob"
+	"github.com/hivecommons/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/forgejwt"
-	"github.com/hivecommons/hive/crux/proxy"
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/forgejwt"
+	"github.com/hivecommons/crux/proxy"
+	"github.com/hivecommons/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -132,21 +132,33 @@ func TestForgeRemoteResolverRefusesUnimplementedForges(t *testing.T) {
 // A Gitea repo is cloned from and pushed to its own instance with the gitea
 // block's token, never the forgejo block's, and its host is registered with
 // the proxy (hivecommons/hive#22079).
+//
+// The proxy's forge-host set is process-global and other tests in this
+// package (and work they leave running) register forgejo.example.com and
+// gitea.example.com in it, so this test clears the set first and uses hosts
+// no other test names: the negative assertion then sees only what this
+// resolution registered (hivecommons/hive#22862).
 func TestForgeRemoteResolverGitea(t *testing.T) {
+	const (
+		giteaHost   = "gitea-remote-resolver.example.com"
+		forgejoHost = "forgejo-remote-resolver.example.com"
+	)
+	proxy.SetForgeHosts(nil)
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 	t.Setenv("HIVE_TEST_GITEA_REMOTE_TOKEN", "gt_remote")
 	t.Setenv("HIVE_TEST_FORGEJO_REMOTE_TOKEN", "fj_remote")
 	cfg := giteaTestConfig()
-	cfg.Forgejo.URL = "https://forgejo.example.com"
+	cfg.Gitea.URL = "https://" + giteaHost + "/"
+	cfg.Forgejo.URL = "https://" + forgejoHost
 	cfg.Forgejo.TokenEnv = "HIVE_TEST_FORGEJO_REMOTE_TOKEN"
 	remote, ok, err := forgeRemoteResolver(func() *config.Config { return cfg })("team/app")
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if remote.BaseURL != "https://gitea.example.com" {
+	if remote.BaseURL != "https://"+giteaHost {
 		t.Fatalf("BaseURL = %q", remote.BaseURL)
 	}
-	if got := pushbroker.ForgeRepoURL(remote.BaseURL, "team/app"); got != "https://gitea.example.com/team/app.git" {
+	if got := pushbroker.ForgeRepoURL(remote.BaseURL, "team/app"); got != "https://"+giteaHost+"/team/app.git" {
 		t.Fatalf("repo URL = %q", got)
 	}
 	for _, tier := range agentmode.KnownTokenTiers {
@@ -155,10 +167,10 @@ func TestForgeRemoteResolverGitea(t *testing.T) {
 			t.Fatalf("tier %s: token = %q, %v; want the gitea block's token", tier, tok, err)
 		}
 	}
-	if !proxy.IsForgeHost("gitea.example.com") {
+	if !proxy.IsForgeHost(giteaHost) {
 		t.Fatal("resolving a gitea repo did not register its host with the proxy")
 	}
-	if proxy.IsForgeHost("forgejo.example.com") {
+	if proxy.IsForgeHost(forgejoHost) {
 		t.Fatal("resolving a gitea repo registered the forgejo block's host")
 	}
 }

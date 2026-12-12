@@ -180,7 +180,7 @@ concurrency:
 # dependency analysis is never narrowed). .github/scripts/crux-scope.sh
 # classifies the diff against the Crux package set — the nested Go module at
 # src/crux/ (module github.com/hivecommons/hive/crux: crux/agent/... and its
-# ring, addressed from src/ as ./crux/... through src/go.work) — as:
+# ring, addressed from src/ as through src/go.work) — as:
 #   crux-only  every change is inside the set: the agent slices run, the rest
 #              buckets keep only the selected Crux packages plus the
 #              always-on tree-scanning packages (internal/..., pkg/config,
@@ -849,262 +849,6 @@ jobs:
   # Each slice produces a PARTIAL coverage profile for crux/agent; the coverage
   # job below merges them by summing per-block counts before scoring, so the
   # agent floor is applied to the union, never to a partial run.
-  test-agent:
-    needs: [required-context-scope, list-packages]
-    if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    name: test (agent ${{ matrix.idx }}/5)
-    strategy:
-      fail-fast: false
-      matrix:
-        idx: [1, 2, 3, 4, 5]
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: src
-    steps:
-      # Affected-package selection (#12454): when this lane has nothing to
-      # test on a PR it still runs and reports success, so no context the
-      # aggregates or branch protection wait on can go missing. Anything but
-      # an explicit "nothing selected" runs the lane (fail toward testing).
-      - name: Affected-package selection
-        id: select
-        working-directory: .
-        env:
-          SELECTION: ${{ needs.list-packages.outputs.selection }}
-          RUN_LANE: ${{ needs.list-packages.outputs.run-agent }}
-        run: |
-          if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
-            echo "Affected-package selection: crux/agent is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.select.outputs.run == 'true'
-        with:
-          persist-credentials: ${{ !inputs.integration_candidate }}
-
-      # Populate the shared node-local Go tool cache under the runner pods'
-      # node-wide lock before setup-go, so parallel jobs on a cold cache (a
-      # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
-      # #10234). Never fails the job.
-      - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: steps.select.outputs.run == 'true'
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.select.outputs.run == 'true'
-        with:
-          cache: false
-          go-version-file: src/go.mod
-      - name: Guard shared Go cache (fall back when the runner volume is full)
-        if: steps.select.outputs.run == 'true'
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
-      # Fill GOMODCACHE up front with bounded retries so a transient
-      # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
-      # job's first module-fetching step; see .github/actions/go-mod-download-retry.
-      - name: Download Go modules (retry transient proxy resets)
-        if: steps.select.outputs.run == 'true'
-        uses: ./.github/actions/go-mod-download-retry
-
-      - name: Install gotestsum
-        if: steps.select.outputs.run == 'true'
-        run: |
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
-          "$(go env GOPATH)/bin/gotestsum" --version
-
-      # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
-      # v4 push compiles the whole tree (race + norace) and saves GOCACHE keyed
-      # by SHA; PR jobs restore the nearest ancestor via the prefix restore-key,
-      # turning the ~2-minute per-job -race recompile into an incremental one.
-      # Restore-only in PR jobs: balance/miss costs seconds, never correctness.
-      - name: Restore warm Go build cache
-        if: ${{ steps.select.outputs.run == 'true' && (!contains(vars.HIVE_RUNNER_LABELS, 'hive-runners')) }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/go-build
-          key: hive-go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: |
-            hive-go-build-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Restore cgo toolchain package cache
-        if: steps.select.outputs.run == 'true'
-        id: restore-cgo-apt-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ci/apt-cache/cgo-race
-          key: hive-cgo-race-apt-${{ runner.os }}-${{ runner.arch }}-gcc-libc6-dev-v2
-          restore-keys: |
-            hive-cgo-race-apt-${{ runner.os }}-${{ runner.arch }}-gcc-libc6-dev-
-            hive-cgo-race-apt-${{ runner.os }}-${{ runner.arch }}-
-            hive-cgo-race-apt-
-
-      # Bounded + annotated by .github/scripts/ci-install-tool.sh (#6648/#6870/#6935):
-      # skip apt when the tool already exists, install restored .debs offline
-      # when possible, retry short egress flakes with backoff, and fail loudly
-      # with a ::error:: if neither cache nor mirrors can provide the tool.
-      - name: Prepare cgo toolchain for race tests
-        if: steps.select.outputs.run == 'true'
-        id: prepare-cgo-toolchain
-        env:
-          HIVE_CI_APT_CACHE_DIR: ${{ github.workspace }}/.ci/apt-cache/cgo-race
-          HIVE_CI_MISSING_TOOLCHAIN_SOFT_FAIL: ${{ !inputs.integration_candidate && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci-install-tool.sh" \
-            --require gcc --for '-race tests' \
-            --apt 'gcc libc6-dev' --apk 'gcc musl-dev' --verify 'gcc --version'
-
-      - name: Save cgo toolchain package cache
-        if: ${{ steps.select.outputs.run == 'true' && (always() && steps.restore-cgo-apt-cache.outputs.cache-hit != 'true' && steps.prepare-cgo-toolchain.outputs.apt-cache-populated == 'true') }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ci/apt-cache/cgo-race
-          key: hive-cgo-race-apt-${{ runner.os }}-${{ runner.arch }}-gcc-libc6-dev-v2
-
-      # tmux is what makes HIVE_TEST_REQUIRE_BEHAVIOURAL legitimate below.
-      # ubuntu-latest happens to ship it, but "happens to" is not a guarantee —
-      # a runner image change would silently turn ~50 crux/agent tests back into
-      # skips, which is the exact failure #5388 exists to prevent. Install it
-      # explicitly and fail the job if it is absent, so the flag below is
-      # asserting something this lane actually enforces.
-      # Same bounded/annotated install path as the cgo steps (#6648).
-      - name: Install tmux (precondition for the behavioural gate)
-        if: ${{ steps.select.outputs.run == 'true' && (steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true') }}
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/ci-install-tool.sh" \
-            --require tmux --for 'the behavioural gate' \
-            --apt tmux --apk tmux --verify 'tmux -V'
-
-      - name: Test slice of crux/agent
-        if: ${{ steps.select.outputs.run == 'true' && (steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true') }}
-        env:
-          IDX: ${{ matrix.idx }}
-          TOTAL: ${{ strategy.job-total }}
-          # This lane GUARANTEES the preconditions the crux/agent skips gate on:
-          # tmux is installed and verified above, and the rest are t.TempDir()
-          # writes and TestMain-built fixtures. So a skip at a converted site
-          # here means the test broke, not that the environment is unsuitable —
-          # make it fatal (#5388). Only sites judged guaranteed were converted;
-          # genuine capability gates (tmuxAvailable() itself) stay permissive,
-          # matching the shell half's treatment of docker/tmux gates.
-          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
-        run: |
-          set -o pipefail
-          ROOT="$PWD"
-          export LC_ALL=C # Regex length guards below must count bytes.
-          export TEST_PACKAGE=github.com/hivecommons/hive/crux/agent
-          export TEST_DIR="$ROOT/crux/agent"
-          export TEST_BINARY="$ROOT/agent.test"
-          go test -c -race -cover -o "$TEST_BINARY" ./crux/agent
-          # Include Test/Example/Fuzz, but not opt-in benchmarks.
-          (cd "$TEST_DIR" && "$TEST_BINARY" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt
-          if [ ! -s all-tests.txt ]; then
-            echo "::error::go test -list produced no test functions for crux/agent — refusing to run an empty slice (fail closed)"
-            exit 1
-          fi
-          awk -v n="$TOTAL" -v i="$IDX" 'NR % n == i - 1' all-tests.txt > slice.txt
-          echo "slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions"
-          if [ ! -s slice.txt ]; then
-            echo "::error::empty agent slice — failing closed"
-            exit 1
-          fi
-          export CHUNK_DIR TEST_SHUFFLE=off
-          CHUNK_DIR=$(mktemp -d "$ROOT/test-chunks.XXXXXX")
-          split -l 1000 slice.txt "$CHUNK_DIR/chunk-"
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then TEST_SHUFFLE=on; fi
-          # raw-command preserves one JUnit/flake report across all chunks.
-          # gotestsum appends -test.run and package arguments on reruns.
-          cat > "$CHUNK_DIR/run.sh" <<'RUNNER'
-          #!/usr/bin/env bash
-          set -uo pipefail
-          cd "$TEST_DIR" || exit 1
-          run_chunk() {
-            local RUN="$1" PROFILE="$2"
-            # MAX_ARG_STRLEN is 131072 bytes; never approach it, even if a
-            # future test has an exceptionally long name. Guard before exec.
-            if [ "${#RUN}" -gt 120000 ]; then
-              echo "::error::chunk regex exceeds 120000 bytes; reduce chunk size" >&2
-              return 1
-            fi
-            go tool test2json -t -p "$TEST_PACKAGE" "$TEST_BINARY" \
-              -test.short -test.count=1 -test.v=test2json -test.timeout=10m \
-              -test.shuffle="$TEST_SHUFFLE" "$RUN" -test.coverprofile="$PROFILE"
-          }
-          if [ "$#" -gt 0 ]; then
-            # Reruns must not overwrite the first-pass coverage.
-            run_chunk "$1" "$CHUNK_DIR/rerun.out"
-            exit $?
-          fi
-          status=0
-          for chunk in "$CHUNK_DIR"/chunk-*; do
-            RUN="-test.run=^($(paste -sd'|' "$chunk"))$"
-            run_chunk "$RUN" "$chunk.out" || status=1
-          done
-          exit "$status"
-          RUNNER
-          status=0
-          if gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \
-            --rerun-fails-report=flaky-tests-agent-"$IDX".txt \
-            --junitfile junit-agent-"$IDX".xml --raw-command -- bash "$CHUNK_DIR/run.sh" \
-            2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-agent-"$IDX".log; then
-            :
-          else
-            status=1
-          fi
-          # The test binary runs under test2json, not the `go test` driver, so
-          # nothing prints the `ok <pkg>` / `FAIL <pkg>` summary line the
-          # coverage scorer classifies packages by (#14135). Append it.
-          if [ "$status" -eq 0 ]; then
-            printf 'ok  \t%s\t(slice %s/%s)\n' "$TEST_PACKAGE" "$IDX" "$TOTAL" >> test-agent-"$IDX".log
-          else
-            printf 'FAIL\t%s\t(slice %s/%s)\n' "$TEST_PACKAGE" "$IDX" "$TOTAL" >> test-agent-"$IDX".log
-          fi
-          # Sum first-pass counters for identical blocks; never count reruns.
-          # Do this even after test failure so the coverage gate has evidence.
-          awk 'FNR == 1 { next } { key=$1 " " $2; hits[key]+=$3 }
-            END { print "mode: atomic"; for (key in hits) print key, hits[key] }' \
-            "$CHUNK_DIR"/chunk-*.out > coverage-agent-"$IDX".out
-          exit "$status"
-
-      - name: Surface flaky reruns
-        id: flaky-reruns
-        if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-agent-${{ matrix.idx }}.txt" "agent ${{ matrix.idx }}/5"
-
-      - name: Upload flaky rerun report
-        if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: flaky-tests-agent-${{ matrix.idx }}
-          path: src/flaky-tests-agent-${{ matrix.idx }}.txt
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Slowest tests in this slice
-        if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "agent ${{ matrix.idx }}/5" test-agent-${{ matrix.idx }}.log
-
-      - name: Upload shard coverage artifacts
-        if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-shard-agent-${{ matrix.idx }}
-          path: |
-            src/coverage-agent-${{ matrix.idx }}.out
-            src/test-agent-${{ matrix.idx }}.log
-          if-no-files-found: warn
-          retention-days: 1
-
-  # Partition everything EXCEPT pkg/hub, crux/agent, pkg/dashboard and
-  # pkg/scheduler (which have dedicated sliced jobs above) into R balanced
-  # buckets, published as a matrix for test-rest. Greedy
-  # longest-processing-time assignment over static weight hints (measured
-  # seconds on CI under -short -race; unlisted packages default to 1s — they
-  # are all ≤ 5s). The hints only affect BALANCE, never MEMBERSHIP: a stale
-  # weight makes a bucket slower, not a package untested.
   list-packages:
     # Discovery uses only the checkout/event, not the scope verdict. Start it
     # alongside scope instead of paying another runner-queue round trip.
@@ -1254,7 +998,7 @@ jobs:
                 # tree-scanning packages (mirrors ALWAYS_PATTERNS in
                 # affected-go-packages.sh); a failure here falls back to the
                 # unnarrowed selection.
-                if go list ./crux/... \
+                if go list \
                      ./internal/... ./pkg/config ./pkg/rotation ./pkg/writeback > ../crux-pkgs.txt 2>/dev/null \
                    && [ -s ../crux-pkgs.txt ]; then
                   grep -Fx -f ../crux-pkgs.txt "$sel" > "$sel.crux" || true
@@ -1314,10 +1058,10 @@ jobs:
           # pkg/hubbackup, pkg/dashboard/webstatic et al. stay here.
           # ./internal/... carries the shared test helpers (internal/testutil)
           # and their contract tests, such as the time.Sleep ratchet in
-          # sleep_ratchet_test.go. ./crux/... is the nested Crux module
+          # sleep_ratchet_test.go. is the nested Crux module
           # (#13536), reachable from src/ through src/go.work; its manager
           # package crux/agent has the dedicated agent slices.
-          go list ./pkg/... ./cmd/... ./internal/... ./crux/... \
+          go list ./pkg/... ./cmd/... ./internal/... \
             | awk '$0 == "github.com/hivecommons/hive/pkg/hub" { next }
                    $0 == "github.com/hivecommons/hive/pkg/dashboard" { next }
                    $0 == "github.com/hivecommons/hive/pkg/scheduler" { next }
@@ -1894,14 +1638,13 @@ jobs:
     # outage does not make otherwise-mergeable PRs impossible to merge.
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
-    needs: [required-context-scope, list-packages, test-hub, test-sliced, test-agent, test-rest, test-dashboard-shuffle]
+    needs: [required-context-scope, list-packages, test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     steps:
       - name: Check shard results
         env:
           LIST_PACKAGES_RESULT: ${{ needs.list-packages.result }}
           TEST_HUB_RESULT: ${{ needs.test-hub.result }}
           TEST_SLICED_RESULT: ${{ needs.test-sliced.result }}
-          TEST_AGENT_RESULT: ${{ needs.test-agent.result }}
           TEST_REST_RESULT: ${{ needs.test-rest.result }}
           TEST_DASHBOARD_SHUFFLE_RESULT: ${{ needs.test-dashboard-shuffle.result }}
           RUN_TESTS: ${{ needs.required-context-scope.outputs.run-tests }}
@@ -1938,7 +1681,6 @@ jobs:
           if [ "${SELECTION:-}" = partial ]; then
             allow=()
             [ "${RUN_HUB:-true}" = false ] && allow+=(test-hub)
-            [ "${RUN_AGENT:-true}" = false ] && allow+=(test-agent)
             [ "${RUN_DASHBOARD:-true}" = false ] && allow+=(test-dashboard-shuffle "test-sliced (dashboard)")
             [ "${RUN_SCHEDULER:-true}" = false ] && allow+=("test-sliced (scheduler)")
             echo "Crux scope: ${CRUX_SCOPE:-<missing>}; lanes allowed to succeed without testing: ${allow[*]:-<none>}"
@@ -1948,7 +1690,6 @@ jobs:
             list-packages
             test-hub
             test-sliced
-            test-agent
             test-rest
             test-dashboard-shuffle
           )
@@ -1956,7 +1697,6 @@ jobs:
             "${LIST_PACKAGES_RESULT:-}"
             "${TEST_HUB_RESULT:-}"
             "${TEST_SLICED_RESULT:-}"
-            "${TEST_AGENT_RESULT:-}"
             "${TEST_REST_RESULT:-}"
             "${TEST_DASHBOARD_SHUFFLE_RESULT:-}"
           )
@@ -2039,7 +1779,7 @@ jobs:
     # outage does not make otherwise-mergeable PRs impossible to merge.
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
-    needs: [required-context-scope, list-packages, test-hub, test-sliced, test-agent, test-rest]
+    needs: [required-context-scope, list-packages, test-hub, test-sliced, test-rest]
     steps:
       - name: Report coverage not required for this diff
         if: ${{ needs.required-context-scope.result == 'success' && needs.required-context-scope.outputs.run-tests != 'true' }}
@@ -2066,7 +1806,6 @@ jobs:
           SCOPE_RESULT: ${{ needs.required-context-scope.result }}
           TEST_HUB_RESULT: ${{ needs.test-hub.result }}
           TEST_SLICED_RESULT: ${{ needs.test-sliced.result }}
-          TEST_AGENT_RESULT: ${{ needs.test-agent.result }}
           TEST_REST_RESULT: ${{ needs.test-rest.result }}
         run: |
           set -euo pipefail
@@ -2079,11 +1818,10 @@ jobs:
           # Shards that emit a coverage profile. `test-dashboard-shuffle` emits
           # none, so it is not required to score coverage — the `test` aggregate
           # still fail-closes on it.
-          names=(test-hub test-sliced test-agent test-rest)
+          names=(test-hub test-sliced test-rest)
           results=(
             "${TEST_HUB_RESULT:-}"
             "${TEST_SLICED_RESULT:-}"
-            "${TEST_AGENT_RESULT:-}"
             "${TEST_REST_RESULT:-}"
           )
 
@@ -2207,7 +1945,7 @@ jobs:
           # scores must still be bounded by the checked-out tree for this run.
           # This mirrors coverage-hourly.yml, whose `go test` command can only
           # emit packages that exist in the checkout.
-          go list ./pkg/... ./cmd/... ./internal/... ./crux/... | LC_ALL=C sort -u > ../existing-pkgs.txt
+          go list ./pkg/... ./cmd/... ./internal/... | LC_ALL=C sort -u > ../existing-pkgs.txt
           if [ ! -s ../existing-pkgs.txt ]; then
             echo "::error::go list produced no packages for coverage scoring"
             exit 1
@@ -2218,7 +1956,7 @@ jobs:
           # `coverage: 0.0%` lines a full run classifies below.
           : > ../no-test-pkgs.txt
           if [ "$SELECTION" = partial ]; then
-            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... ./crux/... \
+            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... \
               | { grep . || true; } | LC_ALL=C sort -u > ../no-test-pkgs.txt
           fi
 
@@ -2416,7 +2154,7 @@ jobs:
               case "$p" in */pkg/*|*/cmd/*|*/crux|*/crux/*) ;; *) continue ;; esac
               grep -Fxq "$p" ../existing-pkgs.txt && SELECTED_SCORED="$SELECTED_SCORED $p"
             done
-            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/... and ./crux/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
+            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/... and packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
             if [ -z "$TOTAL" ] && ! grep -q '/pkg/' <<<"$SELECTED_SCORED"; then
               TOTAL="n/a (no ./pkg/... package selected)"
             fi
@@ -2436,7 +2174,7 @@ jobs:
             exit 1
           fi
           # Same guard for the Crux module on a full run: its shards (the
-          # agent slices and the rest buckets holding ./crux/...) must have
+          # agent slices and the rest buckets holding) must have
           # produced profiles, or the module's floors are vacuously met.
           if [ "$SELECTION" != partial ] && [ -z "$CRUX_TOTAL" ]; then
             echo "COVERAGE GATE FAILED: no coverage data parsed for the Crux module (./crux/...)."
@@ -2633,7 +2371,7 @@ jobs:
     if: "!inputs.integration_candidate && (failure() || cancelled()) && github.event_name == 'schedule'"
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
-    needs: [list-packages, test-hub, test-sliced, test-agent, test-rest, test-dashboard-shuffle]
+    needs: [list-packages, test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     permissions:
       contents: read
       issues: write
@@ -2651,7 +2389,6 @@ jobs:
             const results = [
               '${{ needs.test-hub.result }}',
               '${{ needs.test-sliced.result }}',
-              '${{ needs.test-agent.result }}',
               '${{ needs.test-rest.result }}',
               '${{ needs.test-dashboard-shuffle.result }}',
               '${{ needs.list-packages.result }}',
@@ -2687,10 +2424,10 @@ jobs:
             });
 
   create-issues-on-flakes:
-    if: "!inputs.integration_candidate && always() && github.event_name == 'push' && (github.ref == 'refs/heads/v5' || github.ref == 'refs/heads/v6') && needs.test-hub.result == 'success' && needs.test-sliced.result == 'success' && needs.test-agent.result == 'success' && needs.test-rest.result == 'success' && needs.test-dashboard-shuffle.result == 'success'"
+    if: "!inputs.integration_candidate && always() && github.event_name == 'push' && (github.ref == 'refs/heads/v5' || github.ref == 'refs/heads/v6') && needs.test-hub.result == 'success' && needs.test-sliced.result == 'success' && needs.test-rest.result == 'success' && needs.test-dashboard-shuffle.result == 'success'"
     runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
-    needs: [test-hub, test-sliced, test-agent, test-rest, test-dashboard-shuffle]
+    needs: [test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     permissions:
       actions: read
       contents: read
@@ -2906,8 +2643,8 @@ jobs:
       - name: Compile tree into the build cache
         if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
         run: |
-          go build ./... ./crux/...
-          go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... > /dev/null
+          go build ./...
+          go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... > /dev/null
 
       - name: Save warm Go build cache
         continue-on-error: true

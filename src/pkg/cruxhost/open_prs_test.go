@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/api/callback"
+	"github.com/hivecommons/crux/api/callback"
 )
 
 // CreatePR asks the per-repo open-PRs gate before it opens anything, and a

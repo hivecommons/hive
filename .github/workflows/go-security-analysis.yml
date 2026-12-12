@@ -191,7 +191,7 @@ jobs:
 
       - name: Scan
         working-directory: src
-        run: govulncheck ./... ./crux/...
+        run: govulncheck ./...
 
   gosec:
     needs: required-context-scope
@@ -327,8 +327,8 @@ jobs:
           version: v2.13.1
           working-directory: src
           # src/go.work: ./... covers the root module only; the nested Crux
-          # module (#13536) is addressed as ./crux/... from src/.
-          args: ./... ./crux/...
+          # module (#13536) is addressed as from src/.
+          args: ./...
           skip-cache: true
 
   action-pins:

@@ -1,7 +1,7 @@
 package main
 
 import (
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 )
 
 // userSessionRuntime returns the boot's single Sessions runtime, creating it

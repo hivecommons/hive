@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/claude"
-	"github.com/hivecommons/hive/crux/claude/claudetest"
+	"github.com/hivecommons/crux/claude"
+	"github.com/hivecommons/crux/claude/claudetest"
 	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
 )

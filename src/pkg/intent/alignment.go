@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/jsonextract"
 )

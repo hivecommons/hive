@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
 )
 
 // Copilot model discovery is best-effort: every failure degrades to a static

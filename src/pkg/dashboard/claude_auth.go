@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/crux/claude"
 )
 
 const (

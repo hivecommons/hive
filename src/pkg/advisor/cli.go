@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/advisorhook"
+	"github.com/hivecommons/crux/advisorhook"
 )
 
 // HookSubcommand is the `hive advisor-hook` subcommand every supported

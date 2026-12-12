@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -316,7 +316,7 @@ func contributorLaneReviewerConfigured(cfg *config.Config) bool {
 // answeredOnly rule: with review.require_approval or review.fan_out off the
 // planner hands out only maintainer-answered fix work, never a review.
 func contributorLaneReviewDispatched(cfg *config.Config) bool {
-	return cfg != nil && cfg.Review.RequireApproval && cfg.Review.FanOut
+	return cfg != nil && cfg.Review.ReviewDispatchEnabled()
 }
 
 // contributorLaneVerdictFunc answers the contributor-lane reviewer gate from

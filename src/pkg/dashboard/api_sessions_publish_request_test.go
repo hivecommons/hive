@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // Session publish request (hivecommons/hive#21786): the dashboard files the

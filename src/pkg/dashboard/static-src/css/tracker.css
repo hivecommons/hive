@@ -1339,8 +1339,15 @@
          slop reaches --sp-1 above the pill and the rest of the tap target
          below it, into the strip line beside the step pill, so it never
          covers the title link above; z-index lifts it over the strip line,
-         which paints later. The … sits --sp-4 (8px) clear of the verb
-         before it, so a near miss on … never lands on Approve. */
+         which paints later. The step pill itself is lifted one layer higher
+         (hivecommons/hive#22816): the slop reaches ~28px down and used to
+         cover the pill below a Decide row, so a tap on the visible pill
+         started a decision. The strip row clips the pill and its own hit
+         pad, so lifting it claims only the strip row's box: the gap between
+         the gate and the strip row stays the gate's. The … sits --sp-4
+         (8px) clear of the verb before it, so a near miss on … never lands
+         on Approve. */
+      #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
       #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
@@ -1372,4 +1379,18 @@
       .ham-menu-sheet .ham-menu-hint, .ham-menu-sheet .ham-menu-note { font-size: var(--fs-sm); }
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
+    }
+    /* Phone header (hivecommons/hive#22815): at 390px the title row held
+       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
+       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
+       screen behind the body's overflow clip. Below 480px the title text takes
+       its own line (ellipsized if it is still too long) and the controls wrap
+       onto the line under it at their full tap size, so every one of them
+       stays inside the card; the empty badge / action spans drop out so their
+       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
+       (usage-mini.css), so they no longer paint over the controls. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
     }

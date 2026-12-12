@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 )
 
 // TestTunnelEgressRowsVerifyWithChain writes the same row the production sink

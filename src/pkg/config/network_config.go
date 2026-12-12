@@ -3,7 +3,7 @@ package config
 import (
 	"fmt"
 
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 )
 
 // NetworkConfig groups outbound-connectivity settings.

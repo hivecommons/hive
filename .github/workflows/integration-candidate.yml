@@ -284,7 +284,7 @@ jobs:
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
     - name: Vet
-      run: go vet ./... ./crux/...
+      run: go vet ./...
     - name: Price table staleness guard
       run: go run ./internal/tools/pricetable --check-age 60
     name: build-go
@@ -1991,7 +1991,7 @@ jobs:
       run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     - name: Scan
       working-directory: src
-      run: govulncheck ./... ./crux/...
+      run: govulncheck ./...
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   security-gosec:
@@ -2065,7 +2065,7 @@ jobs:
       with:
         version: v2.13.1
         working-directory: src
-        args: ./... ./crux/...
+        args: ./...
         skip-cache: true
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}

@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/agentsmd"
-	"github.com/hivecommons/hive/crux/skillreg"
+	"github.com/hivecommons/crux/agentsmd"
+	"github.com/hivecommons/crux/skillreg"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
@@ -232,7 +232,7 @@ var skillsRegistryDir = "/data/skills"
 // issue/PR lists; without a cap one long skill file could crowd out the actual
 // work queue. Skills are dropped whole (never truncated mid-body) so an agent
 // never receives half an instruction.
-const maxSkillsInjectionBytes = 8192
+const maxSkillsInjectionBytes = skillreg.MaxInjectionBytes
 
 // primeSkills resolves the hive-wide default skills (skills.default) plus the
 // skills agentName declares in config against the host-local skill registry,

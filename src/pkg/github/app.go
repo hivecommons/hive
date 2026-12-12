@@ -16,8 +16,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentmode"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

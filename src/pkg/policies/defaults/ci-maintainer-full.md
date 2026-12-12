@@ -275,7 +275,10 @@ number,mergedAt`) and say so in the report when the cap was hit.
 3. **Release-merge cadence** (`release_merges_per_day`): releases published
    in the week (`gh release list --repo <owner/repo> --limit 100 --json
    tagName,publishedAt`) divided by 7. Every release commit moves the base
-   and makes every open PR behind.
+   and makes every open PR behind. On a release line that releases
+   automatically per merge by policy (e.g. a tagged-release workflow), report
+   it as informational and never count it as over threshold: measures 1 and 2
+   already carry the real cost.
 4. **Approval-to-merge latency** (`approval_to_merge_median`,
    `approval_to_merge_p90`): for each merged PR, merge time minus its latest
    `APPROVED` review (`gh api repos/<owner/repo>/pulls/<N>/reviews`); skip
@@ -291,7 +294,7 @@ four numbers, last week's numbers beside them, and the caps you hit.
 | --- | --- |
 | `refreshes_per_merged_pr` | mean above 1.5 |
 | `refresh_cancelled_run_share` | above 20% of the week's pull_request runs |
-| `release_merges_per_day` | above 6 |
+| `release_merges_per_day` | above 6 (informational only on a line that releases automatically per merge) |
 | `approval_to_merge_median` / `approval_to_merge_p90` | median above 4h or p90 above 24h |
 
 **Escalate once.** When any threshold is crossed, keep ONE open issue per

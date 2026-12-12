@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/logread"
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logread"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // URLCredentialsKind is the redaction kind for credentials embedded in a URL

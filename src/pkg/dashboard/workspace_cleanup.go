@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/sandbox"
 )
 
 const (

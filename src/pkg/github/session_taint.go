@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/crux/sessiontaint"
 )
 
 // Session taint, phase 0 (hivecommons/hive#18987, docs/design/session-taint.md).

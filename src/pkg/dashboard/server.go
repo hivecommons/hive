@@ -21,9 +21,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentsmd"
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentsmd"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/compliance"
@@ -1126,9 +1126,12 @@ type FrontendMint struct {
 // when no skills directory is configured/derivable, so the UI can honestly show
 // "not configured" rather than a fabricated count.
 type FrontendSkills struct {
-	Available bool   `json:"available"`
-	Loaded    int    `json:"loaded"`
-	Dir       string `json:"dir,omitempty"`
+	Available bool `json:"available"`
+	Loaded    int  `json:"loaded"`
+	// Skipped is how many files in the directory the loader will not load.
+	// The dashboard renders a warning count on the Settings control from it.
+	Skipped int    `json:"skipped"`
+	Dir     string `json:"dir,omitempty"`
 }
 
 // HubBannerState is a banner message from the hub admin displayed on spoke dashboards.

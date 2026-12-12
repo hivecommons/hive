@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
 
@@ -292,6 +293,56 @@ func TestRedMainPRRequestPauseAndResume(t *testing.T) {
 	c.StampRedMain(actionable, nil, now)
 	if actionable.RedMain != nil {
 		t.Errorf("green main still stamped: %+v", actionable.RedMain)
+	}
+}
+
+// Active stacking on the fix-main PR (hivecommons/hive#22889): under mode
+// dependent or family, a new PR whose base is the head branch of the hive's
+// own fix-main PR opens while main is red. Mode off, a person's fix PR or
+// any other base keeps the pause.
+func TestRedMainPRRequestStackedOnFix(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	stacked := PRRequest{Repo: "widget", Head: "hive/new-thing", Base: "hive/fix-unit", Title: "feat: new thing", Body: "Fixes #9\n\nStacked on #77"}
+	stamp := func(c *Client, appAuthored bool) {
+		actionable := &ActionableResult{PRs: PRResult{Items: []PullRequest{
+			{Repo: "acme/widget", Number: 77, Labels: []string{"fixes-main"}, HeadRef: "hive/fix-unit", AppAuthored: appAuthored},
+		}}}
+		c.StampRedMain(actionable, nil, now)
+	}
+	policy := func(mode string) func(string) config.StackedPRsPolicy {
+		return func(repo string) config.StackedPRsPolicy {
+			pol := config.StackedPRsConfig{}.PolicyFor(repo)
+			pol.Mode = mode
+			return pol
+		}
+	}
+
+	c := redMainTestClient(now)
+	stamp(c, true)
+	if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+		t.Fatal("mode off must keep refusing a PR stacked on the fix")
+	}
+	for _, mode := range []string{config.StackModeDependent, config.StackModeFamily} {
+		c.SetStackedPRsPolicy(policy(mode))
+		if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r != "" {
+			t.Errorf("mode %s: a layer on the hive's fix-main PR must open: %s", mode, r)
+		}
+	}
+	other := stacked
+	other.Base = "main"
+	if r := c.redMainPRRequestRefusal(context.Background(), other, now); r == "" {
+		t.Error("a new PR on the red default branch must still be refused")
+	}
+	other.Base = ""
+	if r := c.redMainPRRequestRefusal(context.Background(), other, now); r == "" {
+		t.Error("a new PR with the default base must still be refused")
+	}
+
+	person := redMainTestClient(now)
+	person.SetStackedPRsPolicy(policy(config.StackModeDependent))
+	stamp(person, false)
+	if r := person.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+		t.Error("a PR stacked on a person's fix-main PR must still be refused")
 	}
 }
 

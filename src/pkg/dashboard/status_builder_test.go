@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
 
@@ -1704,5 +1705,35 @@ func TestBuildFeaturesSubscriptionGaugeHeader(t *testing.T) {
 	}
 	if m["subscription_gauge_header"] != true {
 		t.Fatalf("features JSON = %s, want subscription_gauge_header:true", raw)
+	}
+}
+
+// TestBuildLaneQueueDepthsCountsReviewerPRs pins hivecommons/hive#22933: the
+// reviewer lane owes PULL REQUEST reviews, so its depth must not be read off
+// the issue list (which left it at 0 while green PRs waited).
+func TestBuildLaneQueueDepthsCountsReviewerPRs(t *testing.T) {
+	cfg := &config.Config{
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{
+				"reviewer": {Enabled: true},
+				"quality":  {Enabled: true},
+			},
+		},
+		Review: config.ReviewConfig{RequireApproval: true, FanOut: true, ReviewerAgents: []string{"reviewer"}},
+	}
+	actionable := &github.ActionableResult{
+		Issues: github.IssueResult{Items: []github.Issue{{Number: 1, Lane: "quality"}}},
+		PRs: github.PRResult{Items: []github.PullRequest{
+			{Number: 10, Labels: []string{stagelabels.ReviewPending.Label()}},
+			{Number: 11, Labels: []string{stagelabels.ReviewPending.Label()}},
+			{Number: 12, Labels: []string{stagelabels.Fixing.Label()}},
+		}},
+	}
+	depths := buildLaneQueueDepths(cfg, actionable)
+	if depths["reviewer"] != 2 {
+		t.Fatalf("reviewer depth = %d, want 2 review-pending PRs", depths["reviewer"])
+	}
+	if depths["quality"] != 1 {
+		t.Fatalf("quality depth = %d, want its issue count", depths["quality"])
 	}
 }

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/hivecommons/hive/crux"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/crux"
+	cruxconfig "github.com/hivecommons/crux/config"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 )
 
 // hostedRuntime is the runtime as the boot sequence sees it: the crux.Runtime

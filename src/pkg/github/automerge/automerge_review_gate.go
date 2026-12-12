@@ -25,6 +25,7 @@ const (
 const (
 	ReviewGateOutcomeNoBundle         = prstage.ReviewGateOutcomeNoBundle
 	ReviewGateOutcomeAwaiting         = prstage.ReviewGateOutcomeAwaiting
+	ReviewGateOutcomeDispatchDisabled = prstage.ReviewGateOutcomeDispatchDisabled
 	ReviewGateOutcomeChangesRequested = prstage.ReviewGateOutcomeChangesRequested
 	ReviewGateOutcomeApproved         = "approved"
 	ReviewGateOutcomeHumanApproved    = "human-approved"
@@ -112,6 +113,13 @@ type ReviewGate struct {
 	Shadow func() bool
 	// Verdict resolves the swarm verdict for a head. nil reads as no bundle.
 	Verdict ReviewGateVerdictFunc
+	// DispatchEnabled reports whether the review planner is dispatching for
+	// new heads at all. nil is treated as true so existing callers keep the
+	// historical no-review-bundle wording. When it returns false and the head
+	// has no verdict, the outcome is review-dispatch-disabled: the gate still
+	// holds, but the reason says reviewing is not running rather than implying
+	// a review is on its way.
+	DispatchEnabled func() bool
 	// RecordShadow persists a would-have-held observation on the head's
 	// evidence bundle. Recording only; nil disables it.
 	RecordShadow func(fullRepo string, number int, head string, gate evidence.ShadowGate)
@@ -248,6 +256,13 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		verdict = gate.Verdict(fullRepo, number, head)
 	}
 	outcome := reviewGateOutcome(verdict)
+	// A missing bundle is only a review-in-progress while the planner is
+	// dispatching. With review dispatch off, no artifact can ever appear for
+	// this head: say so, so an operator is not left waiting for a review that
+	// cannot arrive. The gate still holds either way.
+	if outcome == ReviewGateOutcomeNoBundle && gate.DispatchEnabled != nil && !gate.DispatchEnabled() {
+		outcome = ReviewGateOutcomeDispatchDisabled
+	}
 	// The trusted-bot lane records the swarm verdict but never holds on it
 	// while auto_merge.trusted_bot_skip_review is on: CI is its safety gate.
 	enforce := mode == ReviewGateModeEnforce && !c.trustedBotReviewAdvisory(lane)

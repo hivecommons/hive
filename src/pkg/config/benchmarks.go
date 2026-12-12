@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 // BenchmarksConfig (top-level `benchmarks:`) governs what this hive

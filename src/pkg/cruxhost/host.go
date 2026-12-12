@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/api/callback"
-	"github.com/hivecommons/hive/crux/effects"
+	"github.com/hivecommons/crux/api/callback"
+	"github.com/hivecommons/crux/effects"
 )
 
 // This file is hive's end of the two stage-4 call-shaped Host setters

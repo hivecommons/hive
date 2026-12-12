@@ -193,7 +193,6 @@ pinned:
   # reachable from v6, and publishing from two lines would race on
   # hivecommons/crux main. v4 is feature-frozen and has no src/crux; v5 carries
   # the identical (inert) file so top-ups never conflict on it.
-  crux-sync.yml: [-v4, -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

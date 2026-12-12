@@ -22,7 +22,7 @@ source=https://github.com/hivecommons/hive/tree/03507543/src/crux
 hive_sha=03507543
 hive_ref=refs/heads/v5
 synced_at=2026-12-03T20:00:00Z
-module_rewrite=github.com/hivecommons/hive/crux -> github.com/hivecommons/crux
+module_rewrite=github.com/hivecommons/crux -> github.com/hivecommons/crux
 `
 
 // TestDecideCrossRepoCloseCrux175 is seeded from hivecommons/crux#175: the fix

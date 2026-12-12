@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 )
 
 // This file is the agent-credential integration for the mint: it turns an

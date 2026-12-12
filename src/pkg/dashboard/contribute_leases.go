@@ -768,8 +768,10 @@ func (h *ContributeWSHub) completeImplementStage(identity, taskID string, now ti
 // lease whose reported PR did NOT verify (#10090): the lease is revoked so the
 // relay cannot re-adopt it and the per-stage worktree is removed because nothing
 // owns it any more, but no stage_completed event fires — the run stays open for
-// a later generation to finish it properly.
-func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID string) {
+// a later generation to finish it properly. reason is the release reason the
+// claim ledger posts (completionReleaseReason), so a normal PR-less completion
+// is not recorded as a revocation (hivecommons/hive#22741).
+func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID, reason string) {
 	if h == nil || identity == "" || taskID == "" {
 		return
 	}
@@ -780,7 +782,7 @@ func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID strin
 		released = &copied
 	}
 	h.leaseMu.Unlock()
-	h.revokeLease(identity, taskID)
+	h.revokeLeaseWithReason(identity, taskID, reason)
 	if released == nil || released.stage == "" {
 		return
 	}
@@ -968,7 +970,35 @@ func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
 // resurrected from client fields. Only that task's entry goes; the identity's other
 // leases are untouched (#7774). An empty taskID revokes every lease the identity
 // holds — no production path passes one today, but the meaning is kept explicit.
+// The claim ledger records the release as leaseRevokedReason; task_complete
+// passes its own reason through revokeLeaseWithReason.
 func (h *ContributeWSHub) revokeLease(identity, taskID string) {
+	h.revokeLeaseWithReason(identity, taskID, leaseRevokedReason)
+}
+
+// leaseRevokedReason is the release reason for a lease the hub withdrew: the
+// TTL backstop, a refused resume, a failure, a disconnect or an operator
+// requeue.
+const leaseRevokedReason = "lease revoked"
+
+// completionReleaseReason is the release reason for a lease that ended because
+// the relay reported task_complete without a PR that kept the claim
+// (hivecommons/hive#22741). verdict is the normalized completion verdict; a bare
+// return to idle has no verdict worth naming.
+func completionReleaseReason(verdict string) string {
+	verdict = strings.TrimSpace(verdict)
+	if verdict == "" || verdict == completionVerdictIdle {
+		return "task completed without a PR"
+	}
+	return "task completed: " + verdict
+}
+
+// revokeLeaseWithReason is revokeLease with the release reason the integration
+// store and the claim ledger record. An empty reason means leaseRevokedReason.
+func (h *ContributeWSHub) revokeLeaseWithReason(identity, taskID, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		reason = leaseRevokedReason
+	}
 	if identity == "" {
 		return
 	}
@@ -1012,11 +1042,11 @@ func (h *ContributeWSHub) revokeLease(identity, taskID string) {
 	h.leaseMu.Unlock()
 	for _, l := range releasedLeases {
 		if h.server != nil {
-			h.server.integrationRelease(leaseClaimKey(&l), "contributor/"+identity, l.gen, "lease revoked")
+			h.server.integrationRelease(leaseClaimKey(&l), "contributor/"+identity, l.gen, reason)
 		}
 	}
 	for _, key := range releasedKeys {
-		h.releaseClaimForLease(identity, key, "lease revoked")
+		h.releaseClaimForLease(identity, key, reason)
 	}
 }
 

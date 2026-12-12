@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentsmd"
-	"github.com/hivecommons/hive/crux/paneclass"
-	"github.com/hivecommons/hive/crux/skillreg"
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentsmd"
+	"github.com/hivecommons/crux/paneclass"
+	"github.com/hivecommons/crux/skillreg"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
@@ -865,24 +865,30 @@ func buildPlatform(cfg *config.Config) *FrontendPlatform {
 }
 
 // buildSkills probes the conventional skills directory and reports the registry
-// state. The registry is not wired into the runtime yet, so this is best-effort
-// and honest-empty: when the directory does not exist it reports available=false
-// / loaded=0 ("not configured") rather than fabricating a count. When the dir is
-// present, skillreg.Load tolerates unreadable/malformed files and returns the
-// number of skills successfully loaded.
+// state. This is best-effort and honest-empty: when the directory does not exist
+// it reports available=false / loaded=0 ("not configured") rather than
+// fabricating a count. When the dir is present, ListFiles describes every "*.md"
+// without failing on one bad file, so Loaded and Skipped come from one read and
+// the Settings badge can say how many files the loader will refuse.
 func buildSkills() FrontendSkills {
 	dir := skillsConventionalDir
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return FrontendSkills{Available: false, Loaded: 0}
 	}
-	// Load tolerates a missing/unreadable dir and bad files; a returned error is
-	// only for a truly unexpected condition, so treat any error as "unavailable".
-	loaded, lErr := skillreg.NewRegistry().Load(dir, nil)
+	entries, lErr := skillreg.ListFiles(dir)
 	if lErr != nil {
 		return FrontendSkills{Available: false, Loaded: 0, Dir: dir}
 	}
-	return FrontendSkills{Available: true, Loaded: loaded, Dir: dir}
+	loaded, skipped := 0, 0
+	for _, e := range entries {
+		if e.Loaded {
+			loaded++
+		} else {
+			skipped++
+		}
+	}
+	return FrontendSkills{Available: true, Loaded: loaded, Skipped: skipped, Dir: dir}
 }
 
 // restartsLast24h counts the agent's restarts inside the rolling 24h window
@@ -2244,9 +2250,18 @@ func buildLaneQueueDepths(cfg *config.Config, actionable *github.ActionableResul
 		return nil
 	}
 	depths := make(map[string]int, len(cfg.Agents))
+	// Reviewer lanes work on PULL REQUESTS, not issues: counting issue.Lane
+	// left every reviewer depth at 0 while green PRs waited for review
+	// (hivecommons/hive#<issue>). The review-pending stage is the queue the
+	// planner and the merge gate both key on, so it is the honest depth.
+	reviewBacklog := reviewPendingPRs(actionable)
 	for lane := range cfg.Agents {
 		if lane == "scanner" {
 			depths[lane] = len(actionable.Issues.Items)
+			continue
+		}
+		if reviewerLane(cfg, lane) {
+			depths[lane] = reviewBacklog
 			continue
 		}
 		count := 0
@@ -2258,6 +2273,38 @@ func buildLaneQueueDepths(cfg *config.Config, actionable *github.ActionableResul
 		depths[lane] = count
 	}
 	return depths
+}
+
+// reviewerLane reports whether lane is one of the configured review agents
+// (review.reviewer_agents), plus the historical "reviewer" name so a hive that
+// leaves the list empty still reports its one reviewer lane.
+func reviewerLane(cfg *config.Config, lane string) bool {
+	if lane == "reviewer" {
+		return true
+	}
+	for _, r := range cfg.Review.ReviewerAgents {
+		if r == lane {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewPendingPRs counts open PRs wearing the review-pending stage label, the
+// work a reviewer lane owes. It is the PR analogue of the issue-lane count
+// buildLaneQueueDepths uses for every other lane.
+func reviewPendingPRs(actionable *github.ActionableResult) int {
+	want := stagelabels.ReviewPending.Label()
+	count := 0
+	for _, pr := range actionable.PRs.Items {
+		for _, label := range pr.Labels {
+			if label == want {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 func cloneStringSlice(in []string) []string {

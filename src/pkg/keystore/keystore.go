@@ -6,7 +6,7 @@
 package keystore
 
 import (
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 )
 
 // Provider, Envelope and Status are the crux types.

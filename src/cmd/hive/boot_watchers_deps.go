@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

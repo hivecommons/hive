@@ -19,21 +19,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	"github.com/hivecommons/hive/crux/posture"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	cruxconfig "github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/posture"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/inference"
-	"github.com/hivecommons/hive/crux/logscrub"
-	"github.com/hivecommons/hive/crux/proxy"
-	"github.com/hivecommons/hive/crux/pushbroker"
-	"github.com/hivecommons/hive/crux/taskmcp"
-	"github.com/hivecommons/hive/crux/trajectory"
-	"github.com/hivecommons/hive/crux/upstreamproxy"
-	"github.com/hivecommons/hive/crux/watchdog"
-	"github.com/hivecommons/hive/crux/watsonx"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/inference"
+	"github.com/hivecommons/crux/logscrub"
+	"github.com/hivecommons/crux/proxy"
+	"github.com/hivecommons/crux/pushbroker"
+	"github.com/hivecommons/crux/taskmcp"
+	"github.com/hivecommons/crux/trajectory"
+	"github.com/hivecommons/crux/upstreamproxy"
+	"github.com/hivecommons/crux/watchdog"
+	"github.com/hivecommons/crux/watsonx"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -1578,6 +1578,11 @@ func (b *boot) bootGovernor() {
 	// kicks ask agents to write for, from the resolver the issue relay uses.
 	b.sched.SetIssueWritingResolver(b.issueWritingResolver())
 	b.sched.SetSurgeDuration(b.gov.SurgeDuration)
+	// governor.stacked_prs.mode dependent/family (#22846) opens a stack
+	// layer only on a GitHub with native stacks; the probe is cached.
+	b.sched.SetNativeStacksAvailable(func() bool {
+		return b.ghClient != nil && b.ghClient.NativeStacksSupported(b.ctx)
+	})
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the
 	// dashboard prompt editor showed an empty box (hivecommons/hive#7390).
@@ -7110,10 +7115,10 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		go func(ghClient *github.Client) {
 			res, err := ghClient.MigrateHiveAppliedHolds(b.ctx)
 			if err != nil {
-				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped)
+				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 				return
 			}
-			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped)
+			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 		}(b.ghClient)
 		// Provenance-only migration. Retired reviewer labels map to agent/reviewer;
 		// redundant lane-origin labels are removed. Nothing reads origin/* as a gate,
