@@ -192,7 +192,7 @@ func ShowsAgentWorking(pane string) bool {
 		headlessTurnRunning(pane, ClaudeHeadlessRunningMarker, ClaudeHeadlessReadyMarker) {
 		return true
 	}
-	if ShowsBusyFooter(pane) || ShowsOMPMidTurn(pane) {
+	if ShowsBusyFooter(pane) || ShowsOMPMidTurn(pane) || ShowsCopilotBusyFooter(pane) {
 		return true
 	}
 	for _, marker := range agentWorkingMarkers {
@@ -589,6 +589,26 @@ func ShowsBusyFooter(pane string) bool {
 	return pane != "" &&
 		(cliBusyEscapeFooterRe.MatchString(pane) ||
 			strings.Contains(pane, CLIWaitingForBackgroundAgentsMarker))
+}
+
+// copilotWorkingSpinnerRe matches Copilot CLI's live activity row in any of
+// its rotating spinner frames. The literal "◉ Working" marker caught only one
+// frame, so a capture taken on "◎ Working" read as idle and a kicked turn was
+// settled mid-run (#23126). "●" and "○" are excluded: they also prefix
+// finished transcript entries and would keep an idle pane busy forever.
+var copilotWorkingSpinnerRe = regexp.MustCompile(`[◐◑◒◓◎◉] Working\b`)
+
+// copilotCtrlCInterruptRe matches the abort hint Copilot CLI 1.0.118 shows on
+// its footer only while a turn runs ("◎ Working · 1.8 KiB ctrl+c interrupt").
+// The idle footer binds ctrl+c to exit/quit, never to interrupt.
+var copilotCtrlCInterruptRe = regexp.MustCompile(`(?i)\bctrl\+c (?:to )?interrupt\b`)
+
+// ShowsCopilotBusyFooter reports whether the pane shows Copilot CLI's mid-turn
+// footer: a spinner-framed "Working" row or the "ctrl+c interrupt" hint.
+// Callers must pass the VISIBLE pane only.
+func ShowsCopilotBusyFooter(pane string) bool {
+	return pane != "" &&
+		(copilotWorkingSpinnerRe.MatchString(pane) || copilotCtrlCInterruptRe.MatchString(pane))
 }
 
 var spinnerReplacer = strings.NewReplacer(
