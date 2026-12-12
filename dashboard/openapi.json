@@ -45444,6 +45444,60 @@
         }
       }
     },
+    "/api/skins/palette": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Extract a palette from an image",
+        "description": "Owner only. Extracts the dominant colours of an uploaded PNG, JPEG or GIF screenshot or mood board (multipart \"image\" field, byte- and pixel-bounded, stdlib decoders only) and maps them onto skin colour tokens by lightness and colourfulness; returns the palette, the mapped tokens and a validating starter skin document for Skin Studio (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Palette, mapped tokens and a starter document"
+          }
+        }
+      }
+    },
+    "/api/skins/dtcg": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Import W3C Design Tokens (DTCG)",
+        "description": "Owner only. Maps a W3C Design Tokens (DTCG) JSON file (Figma variables, Tokens Studio, Penpot) onto skin colour, type and spacing tokens; only allowlisted tokens are emitted, and the response reports which source tokens matched and which were skipped (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mapped tokens, font stacks, and matched/skipped source paths"
+          }
+        }
+      }
+    },
     "/api/config/dashboard/theme": {
       "get": {
         "tags": [
