@@ -481,12 +481,23 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     degrades around it (the prow/lgtm binding is skipped and the lgtm label
 //     plus a PR comment stand in; the PR gate is forced off), says so once at
 //     boot and once per run, and nothing in the code is left to fix (#22303).
+//   - github_app_repo_not_covered: the App and its credentials are healthy and
+//     the installation is on the configured org; some configured repo is
+//     simply not ticked in the installation's repository access. Only an org
+//     owner can change that selection (or an operator can drop the repo from
+//     the hive config), and the dashboard already raises the repo-not-covered
+//     banner with the exact missing repos and the installation settings link.
+//     Filing the same condition upstream changes nothing, so every uncovered
+//     hive filed its own copy of one owner action (#14013, #14387, #14619,
+//     #17803, #19915, #22636, #23318). The class stays log-fed so the state is
+//     still recognised, counted and cleared, and the recurring line does not
+//     fall back to unclassified_error_repeated.
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered:
 		return true
 	}
 	return false
