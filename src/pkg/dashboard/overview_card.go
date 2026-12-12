@@ -866,10 +866,13 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	r := item.Reason
 	code := "verdict:" + r
 	switch r {
-	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable:
+	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"
 		if r == withheldReasonRepoUnmintable {
 			what = "Its repository is excluded after a GitHub App token mint failure"
+		}
+		if r == withheldReasonLiveGate {
+			what = "Refused by the live check moments ago"
 		}
 		reason := what + "; it comes back to the queue on its own."
 		if t, err := time.Parse(time.RFC3339, item.CooldownUntil); err == nil {

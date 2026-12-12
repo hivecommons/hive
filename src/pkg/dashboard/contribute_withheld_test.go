@@ -823,6 +823,7 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
+		withheldReasonLiveGate,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonMergedClaimStale,
 		contributorAdmissionReasonMergedPRClaim,
