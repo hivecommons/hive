@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.174.0)
+
+### Added
+
+- Admin MCP `sessions_list` and `session_log_read` tools: read the Inception (spek) sessions the caller may see, with their status, startup state and error, and the text a session's terminal shows (scrollback plus screen, scrubbed and bounded), so a stuck or failed session can be diagnosed without the dashboard. Read-only, with the dashboard's own session visibility rule.
+- `hivectl tui` shows the operator review queue under `Q`: each item's reference, what the operator must do and why, in the order `GET /api/review/queue` returns, with `j`/`k` navigation and `r` refresh, and an empty queue reads differently from an unavailable one. (#23377)
+
 ## 2026-12-12 (v6.173.1)
 
 ### Fixed
