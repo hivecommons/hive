@@ -394,6 +394,57 @@
       return '/terminal/?arg=' + encodeURIComponent(sessionsTmuxName(id)) + (code ? '&code=' + encodeURIComponent(code) : '');
     }
     function sessionsIsEnabled() { return window._sessionsEnabled === true; }
+    // Polling re-renders the toolbar and every pane header. A region is
+    // rewritten only when its markup changed, so it does not flash or lose
+    // hover, tooltips and scroll every tick; a region holding an open <details>
+    // menu waits until the menu closes (a later render catches it up).
+    // Returns whether it wrote.
+    const _sessionsRegionHtml = new WeakMap();
+    function sessionsPatchRegion(el, html) {
+      if (!el || _sessionsRegionHtml.get(el) === html) return false;
+      if (el.querySelector('details[open]')) return false;
+      el.innerHTML = html;
+      _sessionsRegionHtml.set(el, html);
+      return true;
+    }
+    // Run write(), then put focus that was inside el and got dropped by the
+    // rewrite back on the same control: by id, else by position.
+    const SESSIONS_FOCUSABLE = 'button, summary, input, select, textarea, a[href]';
+    function sessionsKeepFocus(el, doc, write) {
+      const active = doc.activeElement;
+      const inside = !!(el && active && active !== el && el.contains(active));
+      const id = inside ? active.id || '' : '';
+      const at = inside ? Array.prototype.indexOf.call(el.querySelectorAll(SESSIONS_FOCUSABLE), active) : -1;
+      write();
+      if (!inside || el.contains(active)) return;
+      const next = (id && doc.getElementById(id)) || el.querySelectorAll(SESSIONS_FOCUSABLE)[at];
+      if (next && next.focus) next.focus();
+    }
+    // The New session form's field values by id, so a rewrite (a CLI became
+    // available, a group appeared) keeps what the user already entered.
+    function sessionsFormValues(form) {
+      const values = {};
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (f.id) values[f.id] = f.type === 'checkbox' ? f.checked : f.value;
+      });
+      return values;
+    }
+    // A forgotten open ⋯ menu would hold its pane header stale indefinitely,
+    // so a click anywhere outside it closes it and lets the header update.
+    function sessionsCloseMenuOnOutsideClick(e) {
+      document.querySelectorAll('.sessions-pane-header details.sessions-menu[open]').forEach(function(d) {
+        if (!d.contains(e.target)) d.open = false;
+      });
+    }
+    function sessionsRestoreFormValues(form, values) {
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (!f.id || !Object.prototype.hasOwnProperty.call(values, f.id)) return;
+        const v = values[f.id];
+        if (f.type === 'checkbox') f.checked = !!v;
+        // A CLI that is no longer offered stays unselected rather than blank.
+        else if (f.tagName !== 'SELECT' || Array.prototype.some.call(f.options, function(o) { return o.value === v; })) f.value = v;
+      });
+    }
     // ── Voice notes helpers (unit-tested with a fake SpeechRecognition) ──
     function sessionsVoiceCtor(win) {
       if (!win) return null;
@@ -632,12 +683,28 @@
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
     }
-    function sessionsToolbarHtml() {
-      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
-      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions">' + sessionsTabsHtml() + '</div>'
+    // The toolbar shell; the tab strip (#sessions-tabs) and the form
+    // (#sessions-new) are filled as regions of their own by sessionsRenderChrome.
+    function sessionsToolbarHtml(can, formOpen) {
+      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions"></div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (_sessionsNewOpen && can.ok ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
-        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (_sessionsNewOpen && can.ok ? '' : ' hidden') + '>' + (_sessionsNewOpen && can.ok ? sessionsNewFormHtml() : '') + '</div>';
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (formOpen ? '' : ' hidden') + '></div>';
+    }
+    function sessionsRenderChrome(chrome) {
+      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
+      const formOpen = _sessionsNewOpen && can.ok;
+      sessionsKeepFocus(chrome, document, function() {
+        // Read the form before the shell patch: a shell rewrite replaces
+        // #sessions-new with an empty element and would lose the values.
+        const prev = document.getElementById('sessions-new');
+        const values = prev ? sessionsFormValues(prev) : {};
+        sessionsPatchRegion(chrome, sessionsToolbarHtml(can, formOpen));
+        sessionsPatchRegion(document.getElementById('sessions-tabs'), sessionsTabsHtml());
+        const form = document.getElementById('sessions-new');
+        if (!form) return;
+        if (sessionsPatchRegion(form, formOpen ? sessionsNewFormHtml() : '')) sessionsRestoreFormValues(form, values);
+      });
     }
     // The keyboard button and the "watching" badge of a running session.
     function sessionsKeyboardHtml(s) {
@@ -797,7 +864,7 @@
         host.appendChild(pane);
       }
       const head = pane.querySelector('.sessions-pane-header');
-      if (head) head.innerHTML = sessionsHeaderHtml(s);
+      if (head) sessionsKeepFocus(head, document, function() { sessionsPatchRegion(head, sessionsHeaderHtml(s)); });
       if (mode === 'terminal') { sessionsRefreshQueueUI(s); sessionsSyncKeyboardFrame(s); }
       return pane;
     }
@@ -827,13 +894,12 @@
       if (!root) {
         panel.innerHTML = '<div id="sessions-root" class="sessions-root"><div id="sessions-chrome"></div><div id="sessions-empty" class="sessions-note" hidden></div><div id="sessions-panes" class="sessions-panes"></div></div>';
         root = document.getElementById('sessions-root');
+        root.addEventListener('click', sessionsCloseMenuOnPick);
+        document.addEventListener('click', sessionsCloseMenuOnOutsideClick);
       }
       // Re-render only the chrome so live iframes and a half-typed input survive polling.
-      const chrome = document.getElementById('sessions-chrome');
-      const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs') ? (document.activeElement.id || '') : '';
       const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-new');
-      if (!typing) chrome.innerHTML = sessionsToolbarHtml();
-      if (focusId) { const f = document.getElementById(focusId); if (f) f.focus(); }
+      if (!typing) sessionsRenderChrome(document.getElementById('sessions-chrome'));
       const empty = document.getElementById('sessions-empty');
       empty.hidden = sessions.length > 0;
       empty.textContent = sessions.length ? '' : 'No sessions yet. Start one with “New session” to run a CLI agent here; everyone on this hive can watch or join it.';
@@ -846,6 +912,13 @@
       });
       sessionsShowSelected();
       sessionsSyncPreparingPoll(sessions);
+    }
+    // A pane header with an open ⋯ menu is not re-rendered, so picking an item
+    // closes the menu: the header then shows the outcome (a rename, a close).
+    function sessionsCloseMenuOnPick(e) {
+      const item = e.target && e.target.closest ? e.target.closest('.sessions-pane-header .sessions-menu-items button') : null;
+      const menu = item ? item.closest('details') : null;
+      if (menu) menu.open = false;
     }
     // Poll faster while any session is preparing, so the tab turns into a
     // terminal (or shows its failure) within seconds of the start finishing,
