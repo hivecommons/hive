@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.165.0)
+
+### Added
+
+- delegatedecision: approve the single recommended option; owner-only short-circuit (#23342)
+- Add the activity-detail Übersicht widget: a taller companion to the activity panel that draws the hive's work lanes (the same Open → Actionable → Claimed → PR in progress → CI / Review → Merge queue → Merged chevrons the Activity Monitor shows), each tracked item as a compact chevron progression with its age in the lane, and needs-human items flagged and counted in a "N need you" header beside a backlog / needs-human / moving summary. It reads a token-authenticated, read-only `GET /api/widget/activity-detail` that reuses the memoised stage-tracker payload and bounds the item list. Refs [#23277](https://github.com/hivecommons/hive/pull/23277), [#23054](https://github.com/hivecommons/hive/issues/23054), [#22969](https://github.com/hivecommons/hive/issues/22969).
+
+### Fixed
+
+- **Adopt / Adopt now are refused up front on a PR that edits GitHub workflow or action files** ([#23330](https://github.com/hivecommons/hive/issues/23330)). The adoption engine never supersedes such a head (it would publish the edits on a branch of the base repository), yet the decision endpoint (dashboard, API and admin MCP `repository.item_decision`) answered `adoption-queued` and the PR bounced back to `085-needs-decision` with `adoption-stalled:contributor-lane:workflow-path` on every pass. The endpoint now reads the PR's changed files and answers `refused` with the reason and the ways out (a maintainer pushes the fix and merges, cherry-picks it, or closes the PR as superseded), and the row shows Adopt now / Adopt disabled with that reason for a head known to carry such edits.
+- Auto-filed dedupe trackers and operations workflow-failure/startup-patrol alerts no longer reach the `stage/045-needs-decision` inbox. A dedupe tracker (`agent/dedupe`, `[dedupe] triage:` title, multi-item checklist body) is filed as the `triage/advisory` standing tracker, and an infrastructure alert from the scanner, operations or ci-maintainer lane is filed at `stage/010-actionable` in the operations lane; both drop a requested decision park, and a later `needs-human` / `needs-decision` label no longer re-parks them. A dedupe item that carries a single actionable fix still classifies normally.
+- Choosing a skin from the top-bar skin picker no longer fails with "Cannot read properties of undefined (reading 'getAttribute')". The handler expected the clicked button as an argument, but the generic action dispatcher passes it as `this`, so the picked skin (or the default look) was never applied. (#23340)
+- Prevent `no_work_needed` completions that wait on the next green run or whose issue's referenced check workflow still fails after the cited PR merged from landing in `verified_done` / Yours to close, and drop `hive/already-done` with an explanatory comment when a later run of the check still fails.
+
 ## 2026-12-12 (v6.164.7)
 
 ### Fixed

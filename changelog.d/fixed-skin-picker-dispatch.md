@@ -1,1 +1,0 @@
-- Choosing a skin from the top-bar skin picker no longer fails with "Cannot read properties of undefined (reading 'getAttribute')". The handler expected the clicked button as an argument, but the generic action dispatcher passes it as `this`, so the picked skin (or the default look) was never applied. (#23340)
