@@ -80,6 +80,9 @@ type RepoState struct {
 	// branch. It is separate from Watermark because commits on a branch are
 	// listed by their own cadence and must not move the PR/release window.
 	Branches map[string]*BranchState `json:"branches,omitempty"`
+	// Candidates is the upstream-candidates pass state, nil until the pass
+	// first runs for this repo.
+	Candidates *CandidateState `json:"candidates,omitempty"`
 }
 
 // BranchState is the durable commits-source state for one watched branch.
@@ -377,6 +380,13 @@ func (f *FileStore) Load() (State, error) {
 		for branch, bs := range r.Branches {
 			if bs == nil {
 				delete(r.Branches, branch)
+			}
+		}
+		if r.Candidates != nil {
+			for pr, rec := range r.Candidates.Records {
+				if rec == nil {
+					delete(r.Candidates.Records, pr)
+				}
 			}
 		}
 		out[key] = r

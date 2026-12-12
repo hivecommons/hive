@@ -1389,9 +1389,14 @@ primary first. Removing a repository also removes its upstream watch entry.
 `upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
 `repos`, a map of repository names to partial entries or `null` to remove an
 entry. Entries accept `upstream`, `sources`, `branch`, `pr_labels`,
-`exclude_paths`, `max_issues_per_run`, `label`, and `start_from`. `sources` includes `releases`,
-`prs`, and the opt-in `commits`; `branch` names the branch `commits` watches
-(blank = the upstream's default branch). A repository must already belong to the project.
+`exclude_paths`, `max_issues_per_run`, `label`, `start_from`, `candidates`,
+and `candidates_since`. `sources` includes `releases`, `prs`, and the opt-in
+`commits`; `branch` names the branch `commits` watches (blank = the upstream's
+default branch). `candidates: true` labels the fork's merged hive fix PRs the
+upstream still lacks `upstream-candidate`, and `candidates_since` is the
+`YYYY-MM-DD` merge date that scan starts from; see
+[Upstream candidates](upstream-watch.md#upstream-candidates). A repository must
+already belong to the project.
 Both operations require owner access, audit their saves, and refuse a
 confirmation if the settings read by the preview have changed.
 

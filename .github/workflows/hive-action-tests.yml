@@ -8,7 +8,7 @@ on:
       - '.github/workflows/hive-action-smoke.yml'
       - '.github/workflows/hive-action-tests.yml'
   push:
-    branches: [v6]
+    branches: [v6, v7]
     paths:
       - '.github/actions/hive/**'
       - '.github/scripts/test-hive-action-app-handle.sh'

@@ -10,10 +10,14 @@ existing fixer agents pick the port up like any other issue. For an upstream
 that pushes most of its work straight to a branch, the opt-in `commits` source
 instead keeps **one rolling sync issue per watched branch** listing every new
 direct commit, which a fixer answers with a single `upstream-sync` merge PR.
-It opens issues only, never PRs. Tracking issues:
+It opens issues only, never PRs. The opt-in `candidates` setting adds the
+other direction: it labels the fork's merged fix PRs the upstream still lacks
+`upstream-candidate`, without writing anything to the upstream (see
+[Upstream candidates](#upstream-candidates)). Tracking issues:
 [#9963](https://github.com/hivecommons/hive/issues/9963),
 [#9967](https://github.com/hivecommons/hive/issues/9967),
-[#23141](https://github.com/hivecommons/hive/issues/23141).
+[#23141](https://github.com/hivecommons/hive/issues/23141),
+[#23142](https://github.com/hivecommons/hive/issues/23142).
 
 ## Configuration
 
@@ -31,6 +35,8 @@ upstream_watch:
       max_issues_per_run: 5         # omit = no cap
       label: upstream/port          # default upstream/port
       start_from: 2026-06-01        # optional; first pass only
+      candidates: true              # optional; label fork fixes upstream still needs
+      candidates_since: 2026-01-01  # optional; where the candidates backfill starts
 ```
 
 | Key | Default | Notes |
@@ -45,11 +51,14 @@ upstream_watch:
 | `repos.<repo>.max_issues_per_run` | no cap | Must be positive when set. |
 | `repos.<repo>.label` | `upstream/port` | Label on filed issues. |
 | `repos.<repo>.start_from` | the fork point | `YYYY-MM-DD`. Where the repo's **first pass** starts (00:00 UTC on that date), instead of the fork's last commit in common with its upstream; it may be earlier or later than the fork point. Ignored once the repo has upstream-watch history (any saved ref or a non-zero watermark). |
+| `repos.<repo>.candidates` | `false` | Label the fork's merged hive fix PRs whose code-only diff still applies cleanly to the upstream default branch `upstream-candidate`. See [Upstream candidates](#upstream-candidates). Runs only while `enabled` is on. |
+| `repos.<repo>.candidates_since` | `start_from`, else the fork point | `YYYY-MM-DD`. Merge date the candidates scan starts from. Changing it restarts the scan from the new date; PRs already checked are not checked again. |
 
 Loading fails if a `repos` key is not in `project.repos`, `upstream` is not
 `owner/repo`, a source is unknown, `branch` is not a valid git branch name,
 `max_issues_per_run` is negative, an `exclude_paths` entry is blank or not a
-valid glob, or `start_from` is not a valid `YYYY-MM-DD` date.
+valid glob, or `start_from` or `candidates_since` is not a valid `YYYY-MM-DD`
+date.
 
 ## Reporter-trust acceptance
 
@@ -278,6 +287,75 @@ Only the upstream ref counts. A PR that mentions the fork issue's own number
 without a closing keyword is a weak reference, as before. Issues without a
 marker, and release markers (`owner/repo@<tag>`), are not matched.
 
+## Upstream candidates
+
+A fork also collects fixes the upstream may still need. With
+`candidates: true` on a repo, every watch pass ends with a candidates pass for
+that repo: it checks the fork's merged hive-authored fix PRs against the
+upstream default branch and labels the ones the upstream still lacks
+`upstream-candidate`. It is opt-in per repo and runs only while
+`upstream_watch.enabled` is on. Nothing is written to the upstream — no PR,
+issue or comment there; a person decides whether and how to offer a candidate.
+
+A merged fork PR is considered when both hold:
+
+- its title has the fix type: a leading 🐛 (or `:bug:`), or a Conventional
+  Commits `fix:`, `bugfix:` or `hotfix:` header, with an optional scope and
+  `!`, after an optional lane tag and emoji;
+- it is hive-authored: opened by this hive's App or another hive login,
+  labelled `author/hive` or `author/clanker`, or carrying the hive author
+  markers the author-kind rules recognise.
+
+Each such PR is checked once, against the head of the upstream default branch:
+
+1. The **code-only diff** is the PR's files without documentation (`*.md`,
+   `docs/`, `README`, `CHANGELOG`, `changelog.d/`, …), tests (`*_test.go`,
+   `*.test.*`, `*.spec.*`, `test/`, `tests/`, `testdata/`, `test_*.py`) and
+   the fork's own CI and agent tooling (`.github/`, `.claude/`,
+   `.gitlab-ci.yml`, …).
+2. Each code file's patch is applied to the upstream copy of the file with
+   `git apply` semantics and no fuzz: context and removed lines must match
+   exactly, whitespace included, though a hunk may sit at other line numbers.
+   An added file must be absent upstream; a removed one present and
+   identical. A file GitHub shows no patch for (binary, or a diff too large)
+   cannot be checked and does not apply.
+3. The patch is also applied in reverse, which tells an upstream that already
+   carries the change from one that diverged.
+
+| Status | Meaning | Label |
+|---|---|---|
+| `candidate` | The code-only diff applies cleanly and no upstream PR from the fork carries it. | Added, with a comment. |
+| `upstream` | The reverse applies: the upstream already carries the change, through a merged PR from the fork or fixed another way. | No. |
+| `sent` | It applies, but an open or merged upstream PR from the fork carries it: the same code-only patch id, or a title or body naming the fork PR as `owner/repo#N` or by URL. | No. |
+| `does_not_apply` | Neither direction applies; the reason names the first file and hunk that failed. | No. |
+| `no_code` | Only docs, tests or the fork's own CI changed. | No. |
+
+The label comes with a comment on the fork PR (hidden marker
+`<!-- hive:upstream-candidate -->`) naming the upstream commit checked and the
+files. Upstream references in it sit in code spans, so the fork comment does
+not cross-reference the upstream.
+
+**Backfill.** Turning the setting on backfills the fork's history: the first
+pass scans from `candidates_since`, else `start_from`, else the fork point,
+oldest merge first. A pass checks at most `max_issues_per_run` new PRs (20
+when it is unset) and saves a cursor — the merge time up to which every hive fix PR
+has been checked — so a long history is worked through over several passes,
+and a PR merged before the setting went on is marked *backfill*. Merged PRs
+come from GitHub search (`is:pr is:merged merged:A..B`), which trails a merge a
+little, so a pass stops 15 minutes short of now. A window with more than 1000
+merged PRs is halved until it fits; if it cannot be, the pass logs an error and
+a later `candidates_since` gets it moving.
+
+**Removal.** A labelled candidate is checked again once a day, at most the same
+cap per pass. Once it is no longer a candidate the label comes off with a
+comment (hidden marker `<!-- hive:upstream-candidate-removed -->`) saying why:
+it reached the upstream through the named PR from the fork, the upstream fixed
+it another way, it was sent upstream, or it stopped applying. Only a label the
+pass added is removed; one added by hand is left alone.
+
+A failed label or comment write records nothing, so the next pass checks the
+PR again. The writes go to the fork's own PRs only.
+
 ## Dashboard and API
 
 The Features tab of the dashboard carries an **Upstream Watch** panel: one
@@ -299,7 +377,14 @@ The panel is also the editor for the block, so `hive.yaml` is optional:
 - Each watched fork has its own row: `upstream` (blank = the GitHub fork
   parent), the sources (releases, merged PRs), the PR label filter, the
   exclude paths (comma-separated globs), the per-run cap and the issue label,
-  with **Save** and **Remove**.
+  the **Upstream candidates** checkbox and **Candidates since** date, with
+  **Save** and **Remove**.
+- A fork with candidates on (or with candidates history) lists its **upstream
+  candidates**: whether the scan is still backfilling, how far it has got,
+  the count per status, the open candidates newest merge first — fork PR, the
+  issue it closes, merge time, the reason and the upstream branch and commit
+  checked — and, folded, the latest checks of every other outcome with their
+  reason.
 
 Edits are persisted to the config and take effect on the next poll — no
 restart. Removing a repo in the Repos tab also drops its `upstream_watch`
@@ -332,7 +417,31 @@ JSON:
           "issue_url": "https://github.com/myorg/forked-thing/issues/77",
           "recorded_at": "2026-01-02T00:00:00Z"
         }
-      ]
+      ],
+      "candidates": {
+        "enabled": true,
+        "label": "upstream-candidate",
+        "since": "2025-11-01T00:00:00Z",
+        "cursor": "2025-12-30T10:00:00Z",
+        "enabled_at": "2026-01-02T04:00:00Z",
+        "last_run_at": "2026-01-02T04:00:00Z",
+        "backfilling": true,
+        "counts": {"candidate": 1, "upstream": 2, "does_not_apply": 1},
+        "open": [
+          {
+            "pr": 41,
+            "pr_url": "https://github.com/myorg/forked-thing/pull/41",
+            "title": "🐛 fix: nil deref on empty config",
+            "issue": 40,
+            "issue_url": "https://github.com/myorg/forked-thing/issues/40",
+            "merged_at": "2025-12-30T10:00:00Z", "backfill": true,
+            "status": "candidate", "reason": "applies cleanly upstream", "labeled": true,
+            "upstream_branch": "main", "upstream_sha": "4f2c9e1d0b7a",
+            "files": ["pkg/config/load.go"],
+            "checked_at": "2026-01-02T04:00:00Z"
+          }
+        ]
+      }
     }
   ]
 }
@@ -340,7 +449,10 @@ JSON:
 
 The response also carries `interval`, `project_repos` (the repos the editor
 may add) and, per repo, `config` — the entry as configured, which the editor
-prefills.
+prefills. `candidates` is absent for a repo with the setting off and no
+candidates history; its `recent` (same item shape as `open`) lists the latest
+checks of every outcome, newest first, and `upstream_pr` / `upstream_pr_url`
+name the upstream PR from the fork that carries a `sent` or `upstream` change.
 
 The GET endpoint is strictly read-only: it reads the config and the state file
 and never polls GitHub, so refreshing the panel costs no API quota. `state` is the
@@ -362,7 +474,7 @@ stored bare):
   "enabled": true,
   "interval": "6h",
   "repos": {
-    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs", "commits"], "branch": "main", "pr_labels": ["bug"], "exclude_paths": ["macos/**"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01"},
+    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs", "commits"], "branch": "main", "pr_labels": ["bug"], "exclude_paths": ["macos/**"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01", "candidates": true, "candidates_since": "2026-01-01"},
     "old-fork": null
   }
 }
@@ -404,8 +516,11 @@ The watermark, last-run time and per-ref outcomes (`filed`, `skipped`,
 `/data/upstream-watch.json` on the PVC, written atomically, so a restart never
 re-scans an upstream from zero. A `branches` map adds the commits source's own
 per-branch watermark, the open rolling issue number, the commit SHAs already
-listed on it and the newest listed SHA. A corrupt file stops the watch rather
-than refiling everything.
+listed on it and the newest listed SHA. A repo with candidates on adds a
+`candidates` object: the scan start, the cursor, when the setting was first
+seen on, the last run, and one record per checked fork PR (status, reason,
+the upstream commit and files checked, and whether the pass labelled it). A
+corrupt file stops the watch rather than refiling everything.
 
 Sources: `src/pkg/config/upstream_watch.go`, `src/pkg/upstreamwatch/`,
 `src/cmd/hive/upstream_watch.go`, `src/pkg/dashboard/api_upstream_watch.go`,

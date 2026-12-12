@@ -27,6 +27,7 @@ on:
   push:
     branches:
       - v5
+      - v7
     paths:
       - 'src/crux/pushbroker/**'
       - 'src/pkg/forge/**'
@@ -36,6 +37,7 @@ on:
   pull_request:
     branches:
       - v5
+      - v7
     paths:
       - 'src/crux/pushbroker/**'
       - 'src/pkg/forge/**'
