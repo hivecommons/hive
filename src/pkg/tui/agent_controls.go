@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -163,7 +164,7 @@ func sendAgentControl(api *client.Client, change panes.AgentChange) (client.Agen
 	case panes.AgentChangeUnpin:
 		return api.UnpinAgent(ctx, change.Agent, change.Value)
 	}
-	return client.AgentControlResult{}, nil
+	return client.AgentControlResult{}, fmt.Errorf("agent controls: unhandled change kind %d", change.Kind)
 }
 
 func (m model) handleAgentControlsSnapshot(msg agentControlsSnapshotMsg) (tea.Model, tea.Cmd) {
