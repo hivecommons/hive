@@ -589,6 +589,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
 | `github.(*Client).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).PostFleetReportCleared` | `status` |  |
 | `github.(*Client).PostFleetReportRecovery` | `status` |  |

@@ -1,0 +1,1 @@
+- Prevent `no_work_needed` completions that wait on the next green run or whose issue's referenced check workflow still fails after the cited PR merged from landing in `verified_done` / Yours to close, and drop `hive/already-done` with an explanatory comment when a later run of the check still fails.
