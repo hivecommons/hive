@@ -109,10 +109,18 @@ var tooSmallText = fmt.Sprintf("terminal too small (need %dx%d; comfortable %dx%
 // The colors come from theme (T25) rather than being written here: a literal
 // at the call site is a value chosen against ONE background, and the focus
 // border in particular was invisible on a light terminal. See theme.go.
+//
+// The unfocused rule pads one blank column on each side (#23393). Without it
+// an unfocused pane's content ran edge to edge, so two unfocused neighbours
+// touched: the Tokens COST column read straight into the Events timestamp
+// ("$8.1009:21:00"). The padding mirrors the focused border's side columns,
+// so a pane's content width is the same focused or not and changing focus
+// never reflows it.
 var (
 	unfocusedRule = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), true, false, false, false).
-			BorderForeground(theme.Border)
+			BorderForeground(theme.Border).
+			Padding(0, 1)
 	focusedBorder = lipgloss.NewStyle().
 			Border(lipgloss.ThickBorder()).
 			BorderForeground(theme.BorderFocus)
@@ -183,11 +191,16 @@ const (
 // terse by design (`tab focus` already stands for tab and shift+tab); the help
 // overlay is where a binding is spelled out in full.
 //
-// `C roster` (hivecommons/hive#23382) and `S sessions` sit AFTER `q quit` on
-// purpose: at the 100-column frame the strip is clipped right after
-// `? help q qui`, so a binding inserted earlier would push how to get help
-// and how to leave off narrower terminals. The help overlay lists both.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit C roster S sessions"
+// `C roster` (#23382) and `S sessions` sit AFTER `q quit` rather than with the
+// other overlays: at the 100-column frame the strip is clipped right after
+// `? help q quit`, and moving those two past the clip would hide how to get
+// help and how to leave — the two bindings the strip exists to make
+// discoverable. The help overlay lists `C` and `S` with the rest.
+//
+// `enter zoom` was dropped when `F fleet` was added (#23374): it duplicated
+// `z zoom`, and keeping it pushed `? help` past the 100-column clip. The help
+// overlay still lists `z / enter`.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit C roster S sessions"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -350,6 +363,13 @@ type model struct {
 	// pattern as pickerSeq/pickerID.
 	acmmSeq uint64
 	acmmID  uint64
+
+	// fleet is non-nil while the fleet controls overlay is open (#23374). It
+	// owns every key while visible, like the other overlays. fleetSeq and
+	// fleetID retire reads and writes belonging to a closed or reopened one.
+	fleet    *panes.FleetOverlay
+	fleetSeq uint64
+	fleetID  uint64
 
 	// hives is non-nil while the Hives overlay is open (#8128). It owns every
 	// key while visible, and owns them harder than the others: two of its
@@ -801,6 +821,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleACMMPacks(msg)
 	case acmmApplyMsg:
 		return m.handleACMMApply(msg)
+	case fleetSnapshotMsg:
+		return m.handleFleetSnapshot(msg)
+	case fleetActionMsg:
+		return m.handleFleetAction(msg)
 	case hivesLoadedMsg:
 		return m.handleHivesLoaded(msg)
 	case hivesProbeMsg:
@@ -860,6 +884,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// to type and fire an action the operator did not mean.
 		if m.acmm != nil {
 			return m.updateACMM(msg)
+		}
+		if m.fleet != nil {
+			return m.updateFleet(msg)
 		}
 		// The Hives overlay is modal for the same reason again. Two of its
 		// screens are TEXT FIELDS, so while one is composing, ordinary letters
@@ -973,6 +1000,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.contributorsVisible = true
 			m.contributors = m.contributors.Refreshing()
 			return m, m.fetchContributors()
+		case "F":
+			// GLOBAL, like A: the breaker, Drain mode and the boost act on the
+			// whole fleet, not on a selected agent. Shifted because each of them
+			// pauses, resumes or speeds up many agents at once.
+			return m.openFleet()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -1196,16 +1228,14 @@ func (m model) View() string {
 
 	cell := func(i, outerW, outerH int) string {
 		style := unfocusedRule
-		innerW := outerW
-		innerH := max(0, outerH-1)
 		if i == m.focus {
 			style = focusedBorder
-			innerW = max(0, outerW-2)
-			innerH = max(0, outerH-2)
 		}
-		// Chrome consumes whatever the selected style draws; the pane renders
-		// only the remaining interior. The clamp stays as a defence against
-		// later layout changes reserving more chrome.
+		// Chrome consumes whatever the selected style draws — border and
+		// padding alike — and the pane renders only the remaining interior.
+		// The clamp keeps a cell narrower than its chrome from going negative.
+		innerW := max(0, outerW-style.GetHorizontalFrameSize())
+		innerH := max(0, outerH-style.GetVerticalFrameSize())
 		return style.Render(m.panes[i].View(innerW, innerH))
 	}
 
@@ -1267,6 +1297,9 @@ func (m model) View() string {
 	}
 	if m.acmm != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.View(m.width))
+	}
+	if m.fleet != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))

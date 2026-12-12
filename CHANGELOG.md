@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.167.0)
+
+### Added
+
+- Owners can turn session publishing (`dashboard.sessions.publish`, still off by default) on and off from Settings → Dashboard → **Publish specs from sessions** and with the new admin MCP write operation `sessions.publish`, without editing deployment configuration. `GET /api/config/dashboard` and `settings_read` section `dashboard` now report the effective value and its source (`sessions.publish_effective`, `sessions.publish_source`), and both surfaces say so when `HIVE_SESSIONS_PUBLISH` overrides the saved value. Publish authorization is unchanged and sessions still hold no hive credential ([#23355](https://github.com/hivecommons/hive/issues/23355)).
+
+### Fixed
+
+- The self-merge review gate no longer holds a base-refreshed head at no-review-bundle when the owner re-approves it directly: the owner approval carried over the hive's base refresh still counts, under the same conditions as before (#23370).
+- `hivectl tui`: the Governor pane's `next eval` now counts down to the next evaluation (and says when it is delayed) instead of repeating the configured interval, and new `next` and `held` rows show the agents queued for it and the standby lanes the governor is holding (#23367).
+
 ## 2026-12-12 (v6.166.0)
 
 ### Added
