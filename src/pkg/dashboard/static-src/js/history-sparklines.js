@@ -272,6 +272,11 @@
 
     function sparkSvg(rawValues, color, times, id) {
       if (!rawValues || rawValues.length < 2) return '';
+      // RFC #22969 S-15: a skin may switch the history sparklines to
+      // another chart kind; the default (renderSparkline below) renders
+      // exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('history.sparklines', { values: rawValues, times }, { ariaLabel: id || 'history sparkline' });
+      if (skinned) return skinned;
       // Fill zero gaps: carry forward last non-zero value through consecutive zeros
       const values = [...rawValues];
       let lastNonZero = 0;

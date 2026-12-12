@@ -111,6 +111,14 @@
     function watchdogActivitySparkSvg(a) {
       const daily = Array.isArray(a.daily) ? a.daily : [];
       if (daily.length < 2) return '';
+      // RFC #22969 S-15: a skin may switch the watchdog activity sparkline
+      // to another chart kind; the default (the axis sparkline below)
+      // renders exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('watchdog.activity', {
+        values: daily.map((d) => d.count || 0),
+        times: daily.map((d) => Date.parse(d.date + 'T00:00:00Z'))
+      }, { ariaLabel: 'Watchdog actions per day' });
+      if (skinned) return skinned;
       const color = watchdogActivityColor(a);
       const verb = a.acting ? 'taken' : 'would have been taken';
       return axisSparkSvg(daily, d => d.count || 0, d => Date.parse(d.date + 'T00:00:00Z'), fmtSparkVal, color,

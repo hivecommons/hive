@@ -137,6 +137,11 @@ type slowStartState struct {
 	secondaryStreak     int
 	secondaryBackoffEnd time.Time
 	nextSearch          time.Time
+	// ownBucket marks the ledger of the hive's own installation bucket: the
+	// critical reserve and cold-start pacing (apibudget_reserve.go) apply to
+	// it. coldStartChecked is set once the cold-start rule has been applied.
+	ownBucket        bool
+	coldStartChecked bool
 }
 
 type slowStartTransport struct {
@@ -234,7 +239,11 @@ func (st *slowStartState) cautious(now time.Time) bool {
 // sharedSlowStartState is the process-wide pacing ledger every wrapped client
 // shares. The wrapper itself is cheap and constructed per client around the
 // CURRENT inner transport.
-var sharedSlowStartState = newSlowStartState()
+var sharedSlowStartState = func() *slowStartState {
+	st := newSlowStartState()
+	st.ownBucket = true
+	return st
+}()
 
 func slowStartWrap(inner http.RoundTripper) http.RoundTripper {
 	return &slowStartTransport{inner: inner, state: sharedSlowStartState}
@@ -260,6 +269,7 @@ func ResetRateLimitPacingForTest() {
 		st.secondaryStreak = 0
 		st.secondaryBackoffEnd = time.Time{}
 		st.nextSearch = time.Time{}
+		st.coldStartChecked = false
 		st.mu.Unlock()
 	}
 	resetPacingShedLogForTest()
@@ -395,6 +405,11 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// until it. Slots are claimed under the lock; the sleep happens outside it
 	// so pacing serializes REQUEST STARTS, not the lock.
 	st := t.state
+	if st.ownBucket {
+		if err := apiBudgetReserveRefusal(req, time.Now()); err != nil {
+			return nil, err
+		}
+	}
 	var slot time.Time
 	var wait time.Duration
 	var claimed bool
@@ -464,6 +479,11 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 	defer release()
 
 	resp, err := t.inner.RoundTrip(req)
+	if err == nil && resp != nil && st.ownBucket {
+		st.mu.Lock()
+		st.observeColdStartLocked(time.Now(), req)
+		st.mu.Unlock()
+	}
 
 	// Detect a secondary-limit 403 and enter (or extend) the caution window to
 	// its reset plus the slow-start tail. GitHub does NOT reliably attach

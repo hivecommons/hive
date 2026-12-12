@@ -81,6 +81,21 @@
   --vendor-anthropic: #d97706;
   --vendor-google: #4285f4;
 
+  /* Chart palette and chrome (RFC #22969 skins): what js/charts.js draws
+     with. A skin may retint every chart through these tokens alone. */
+  --chart-1: var(--brand);
+  --chart-2: var(--status-ok);
+  --chart-3: var(--status-info);
+  --chart-4: var(--acmm-level-5);
+  --chart-5: var(--status-warn);
+  --chart-6: var(--acmm-level-2);
+  --chart-7: var(--status-attention);
+  --chart-8: var(--status-neutral);
+  --chart-grid: var(--line-subtle);
+  --chart-axis: var(--text-muted);
+  --chart-stroke-w: 1.5px;
+  --chart-fill-opacity: 0.18;
+
   /* Component recipe metrics */
   --line-width: 1px;
   --focus-ring-width: 2px;

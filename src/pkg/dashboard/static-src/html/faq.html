@@ -270,6 +270,10 @@
   </div>
 
 </div><!-- /#hive-dashboard-root -->
+<!-- The toast container sits outside #hive-dashboard-root because the
+     root is a size container (RFC #22969 S-16) and layout containment would
+     re-anchor position: fixed toasts to the root box instead of the viewport. -->
+<div id="toast-container"></div>
 <!-- Kiosk call-to-action badge (#16236). The server replaces this comment
      with pkg/webassets/kioskcta markup at start-up; it sits outside
      #hive-dashboard-root because the Matrix and reader views hide the root. Visible
