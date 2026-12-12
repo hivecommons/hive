@@ -716,9 +716,14 @@ func toWire(p *crux.Process) api.Process {
 		StartFailureClass:  p.StartFailureClass,
 		// KickOutcome is the kind of the agent's most recent kicked turn,
 		// as reported by the kick-outcome classifier (#7421). Empty when no
-		// kick has been delivered yet. Used by the dashboard agent card to
-		// show what the agent last did.
-		KickOutcome: p.KickOutcome.Kind,
+		// kick has been delivered yet, or when the outcome is from a stale kick
+		// (one whose KickAt differs from the agent's LastKick). Used by the
+		// dashboard agent card to show what the agent last did.
+		var kickOutcome string
+		if p.KickOutcome.Settled(p.LastKick) {
+			kickOutcome = p.KickOutcome.Kind
+		}
+		KickOutcome: kickOutcome,
 	}
 }
 

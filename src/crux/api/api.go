@@ -163,7 +163,7 @@ type Process struct {
 	// as reported by the kick-outcome classifier (#7421). Empty when no
 	// kick has been delivered yet. Used by the dashboard agent card to
 	// show what the agent last did.
-	KickOutcome string `json:"kickOutcome"`
+	KickOutcome string `json:"kickOutcome,omitempty"`
 }
 
 // ProcessList is the body of GET /v1/agents, sorted by name.
