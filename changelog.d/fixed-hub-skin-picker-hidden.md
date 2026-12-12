@@ -1,1 +1,0 @@
-- The hub skin picker no longer opens on page load over the My Hives heading, and drops down below the Change button; the skin card, Jam banner and Skin of the Week rows now honor `hidden`. (#23413)
