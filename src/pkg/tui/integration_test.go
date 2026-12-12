@@ -2177,10 +2177,11 @@ func footerAdvertises(key string) bool {
 	case "enter":
 		// Help's "z / enter" zoom pair; the footer names only `z zoom` (#23374).
 		key = "z"
-	case "C":
-		// The Contributors roster (#23382) is deliberately left out of the
-		// strip: it would push the footer past comfortableWidth. See the
-		// footerText comment in app.go; help is where `C` is listed.
+	case "C", "Q":
+		// The Contributors roster (#23382) and the read-only review queue
+		// (#23377) are deliberately left out of the strip: either one would
+		// push the footer past comfortableWidth. See the footerText comment
+		// in app.go; help is where both are listed.
 		return true
 	case "i", "c":
 		// The agent detail view (#23376) and the agent controls (#23375) are
