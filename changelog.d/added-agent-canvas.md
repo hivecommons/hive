@@ -1,0 +1,1 @@
+- Agent-first `/ask` canvas page: ask Hive by typing or speaking and get answers as pinned cards, with a generated health view, while the classic dashboard stays as the fallback.
