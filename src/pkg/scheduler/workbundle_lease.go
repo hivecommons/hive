@@ -73,6 +73,9 @@ type bundleLease struct {
 	holder string
 	prs    []github.PullRequest
 	now    time.Time
+	// redMain is the kick's red-main facts (ActionableResult.RedMain), read
+	// by active stacking on the fix-main PR (stack_redmain.go, #22889).
+	redMain map[string]*github.RedMainFact
 }
 
 // RenewWorkBundles is the lease-renewal entry point for any bundle holder:

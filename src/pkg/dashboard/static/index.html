@@ -695,7 +695,11 @@
     .nav-chip--attention, .oc-waiting-on-you { --nav-chip-color: var(--status-attention); }
     .oc-waiting-on-you { flex: 0 0 auto; cursor: pointer; font-weight: 600; }
     .oc-waiting-on-you[hidden] { display: none; }
-    #oc-settings-btn { flex: 0 0 auto; }
+    #oc-settings-btn { flex: 0 0 auto; position: relative; }
+    /* Warning count for skill files the loader will skip. It is informational,
+       never an error, and hidden at zero. */
+    .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
+    .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }
@@ -2924,8 +2928,15 @@
          slop reaches --sp-1 above the pill and the rest of the tap target
          below it, into the strip line beside the step pill, so it never
          covers the title link above; z-index lifts it over the strip line,
-         which paints later. The … sits --sp-4 (8px) clear of the verb
-         before it, so a near miss on … never lands on Approve. */
+         which paints later. The step pill itself is lifted one layer higher
+         (hivecommons/hive#22816): the slop reaches ~28px down and used to
+         cover the pill below a Decide row, so a tap on the visible pill
+         started a decision. The strip row clips the pill and its own hit
+         pad, so lifting it claims only the strip row's box: the gap between
+         the gate and the strip row stays the gate's. The … sits --sp-4
+         (8px) clear of the verb before it, so a near miss on … never lands
+         on Approve. */
+      #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
       #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
@@ -2957,6 +2968,20 @@
       .ham-menu-sheet .ham-menu-hint, .ham-menu-sheet .ham-menu-note { font-size: var(--fs-sm); }
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
+    }
+    /* Phone header (hivecommons/hive#22815): at 390px the title row held
+       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
+       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
+       screen behind the body's overflow clip. Below 480px the title text takes
+       its own line (ellipsized if it is still too long) and the controls wrap
+       onto the line under it at their full tap size, so every one of them
+       stays inside the card; the empty badge / action spans drop out so their
+       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
+       (usage-mini.css), so they no longer paint over the controls. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
     }
     /* ---- Forge-owned merge queues rail (hivecommons/hive#18702) ------------
        Built from the tracker's own parts: the preparation rail's head line
@@ -4457,6 +4482,13 @@
     @media (max-width: 600px) {
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
     }
+    /* On a phone the corner block sat over the page's own header controls
+       (the activity monitor's ⚙ ⧉ ⛶ 📺, hivecommons/hive#22815): it is
+       position: fixed and takes taps. The same readings stay on the Overview
+       "Usage left" dials, so below 480px the mini block is not shown. */
+    @media (max-width: 480px) {
+      .usage-mini { display: none; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .usage-mini, .usage-mini--away, .usage-mini__tip { transition: none; }
     }
@@ -5641,6 +5673,10 @@
        features instead of one feature with parts, so the rule stays reserved
        for the section boundary and keeps meaning what it means. */
     .config-subgroup { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; opacity: 0.75; margin: var(--sp-7) var(--sp-0) var(--sp-4); }
+    /* Settings → Skills: a loaded/skipped badge beside each registry file. */
+    .skills-badge { display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .skills-badge.ok { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+    .skills-badge.warn { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
     /* Question auto-close section and its live schedule table (#9584). */
     .qa-section { margin: var(--sp-7) var(--sp-0); padding-top: var(--sp-6); border-top: 1px solid var(--border); }
     .qa-section-title { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: var(--sp-3); }
@@ -10518,7 +10554,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
       <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
       <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
-      <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span></button>
+      <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
@@ -37264,7 +37300,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
           const tip = `${model} · ${r.setup || 'unknown'}\n${r.configuration || ''}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name">${escapeHtml(model)}<span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name">${escapeHtml(model)}<span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
             <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
           </button>`;
         }).join('');
@@ -64898,6 +64934,7 @@ function burnAreaChart() {
       // Update Light health badge with hover detail
       renderNavbarHealthBadge(document.getElementById('oc-health'), data);
       renderProviderStrip(document.getElementById('oc-providers'), data.providers);
+      renderSettingsSkillsWarning(document.getElementById('oc-settings-skills-warn'), (data.platform || {}).skills);
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       renderGhRateLimits(data.ghRateLimits || {});
@@ -65187,6 +65224,28 @@ function burnAreaChart() {
         (p.next_action ? ' — ' + p.next_action : '')).join('\n');
       el.setAttribute('aria-label', 'AI providers needing attention: ' + bad.map(p => p.provider).join(', '));
       el.hidden = false;
+    }
+
+    // Skills skipped count (Settings → Skills): a file in the registry that the
+    // loader refuses is invisible until the tab is opened, so the Settings chip
+    // carries a warning count. Informational only — never an error, and a
+    // skipped file blocks nothing. Read from the /api/status poll the top bar
+    // already consumes; there is no separate fetch.
+    function renderSettingsSkillsWarning(el, skills) {
+      if (!el) return;
+      const skipped = Number(skills && skills.skipped) || 0;
+      if (skipped > 0) {
+        const noun = skipped === 1 ? 'skill file' : 'skill files';
+        el.textContent = String(skipped);
+        el.title = skipped + ' ' + noun + ' will not load — open Settings → Skills for the reason';
+        el.setAttribute('aria-label', el.title);
+        el.hidden = false;
+        return;
+      }
+      el.hidden = true;
+      el.textContent = '';
+      el.removeAttribute('title');
+      el.removeAttribute('aria-label');
     }
 
     function qualityDiagnosticsAgent(agents) {
@@ -73466,7 +73525,7 @@ function burnAreaChart() {
     // which is read-only hub-synced user/role data. It sits next to Model
     // Gateways because both are backend configuration.
     const GOVERNOR_BOB_TAB = 'Bob';
-    const GOVERNOR_CONFIG_TABS = ['General', 'Appearance', 'Dashboard', 'Agents', 'Thresholds', 'Labels', 'Repos', 'Workflows', 'Budget', 'Notifications', 'Channels', 'Health', 'Sensing', 'Logging', 'Features', 'Extensions', 'Knowledge', 'Inbox', 'Project Observability', 'Meetings', 'Meeting attendee', 'Advisory', 'Smart classifier', 'Work Source', 'Hub', 'Forge App', 'Model Gateways', GOVERNOR_BOB_TAB, 'Variables', 'Security', 'Compliance'];
+    const GOVERNOR_CONFIG_TABS = ['General', 'Appearance', 'Dashboard', 'Agents', 'Thresholds', 'Labels', 'Repos', 'Workflows', 'Budget', 'Notifications', 'Channels', 'Health', 'Sensing', 'Logging', 'Features', 'Extensions', 'Skills', 'Knowledge', 'Inbox', 'Project Observability', 'Meetings', 'Meeting attendee', 'Advisory', 'Smart classifier', 'Work Source', 'Hub', 'Forge App', 'Model Gateways', GOVERNOR_BOB_TAB, 'Variables', 'Security', 'Compliance'];
     const PIPELINE_STAGES = ['resolve-beads', 'track-prs', 'stale-check', 'repo-scan', 'coverage-gate', 'prompt-compose', 'budget-check', 'api-collect', 'final-compose'];
     const PIPELINE_STAGE_TIPS = {
       'resolve-beads': 'Fetch and inject knowledge beads (facts, patterns, gotchas) relevant to the agent\'s current task context.',
@@ -74805,6 +74864,9 @@ function burnAreaChart() {
         // Health tab loads it from its own endpoint.
         if (tabId === 'Health') { loadEscalationConfig(); loadWatchdogActivity(); }
         if (tabId === 'Channels') loadChannelsConfig();
+        // Settings → Skills renders a shell synchronously, then lists the
+        // server's /data/skills registry (hosted users cannot read it themselves).
+        if (tabId === 'Skills') loadSkillsPanel();
         // Opening the Model Gateways tab loads the live gateway list and
         // renders the manager into its container.
         if (tabId === 'Model Gateways') {
@@ -75109,6 +75171,7 @@ function burnAreaChart() {
         case 'Features': return renderGovFeatures(d.features || {}, d.auto_merge || {}, d.review || {});
         case 'Extensions': return renderGovExtensions(d.features || {});
         case 'Knowledge': return renderGovKnowledgeSharing();
+        case 'Skills': return renderGovSkills();
         case 'Inbox': return renderGovInbox();
         case 'Meetings': return renderGovMeetings();
         case 'Meeting attendee': return renderGovMeetingAttendee();
@@ -75134,6 +75197,237 @@ function burnAreaChart() {
       '</div>' +
         renderKnowledgePipelineSection() +
         renderKnowledgeConnectorsSection();
+    }
+
+    // ---- Settings → Skills ----
+    // The registry lives at /data/skills on the hive host. A hosted user has no
+    // PVC access, so this tab reads and writes it through /api/config/skills.
+    // The scheduler re-reads the directory on every kick, so a saved skill takes
+    // effect on the next kick — no restart.
+    const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+    let _skillsState = { data: null, editing: null };
+
+    function renderGovSkills() {
+      return '<div id="skills-panel" class="config-section"><h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Loading the skills registry…</p></div>';
+    }
+
+    async function loadSkillsPanel() {
+      const panel = document.getElementById('skills-panel');
+      if (!panel) return;
+      try {
+        const res = await fetch('/api/config/skills', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        _skillsState.data = data;
+        panel.innerHTML = renderSkillsPanel(data);
+      } catch (e) {
+        panel.innerHTML = '<h3>Skills</h3><p class="text-muted fs-base">Could not load the skills registry: ' + esc(e.message || String(e)) + '</p>';
+      }
+    }
+
+    function skillsRefs(name) {
+      const d = _skillsState.data || {};
+      const agents = (d.agents || []).filter(a => (a.skills || []).includes(name)).map(a => a.name);
+      return { agents, inDefault: (d.default || []).includes(name) };
+    }
+
+    function renderSkillsPanel(data) {
+      const skills = data.skills || [];
+      const cap = data.capBytes || 8192;
+      const rows = skills.length ? skills.map(s => {
+        const name = s.name || '';
+        const status = s.loaded
+          ? '<span class="skills-badge ok">loaded</span>'
+          : '<span class="skills-badge warn">skipped</span><div class="text-muted fs-sm">' + esc(s.skipReason || '') + '</div>';
+        const edit = SKILL_NAME_RE.test(name)
+          ? '<button class="hv-btn btn-secondary btn-sm" data-action="skillsEditSkill" data-arg0="' + esc(name) + '">Edit</button>'
+          : '';
+        return '<tr>' +
+          '<td><code>' + esc(name || s.file) + '</code><div class="text-muted fs-sm">' + esc(s.file) + '</div></td>' +
+          '<td>' + esc(s.version || '') + '</td>' +
+          '<td>' + esc(s.description || '') + '</td>' +
+          '<td>' + esc((s.tags || []).join(', ')) + '</td>' +
+          '<td>' + (s.size || 0) + ' B</td>' +
+          '<td>' + status + '</td>' +
+          '<td>' + edit + ' ' + (SKILL_NAME_RE.test(name)
+            ? '<button class="hv-btn btn-danger btn-sm" data-action="skillsDeleteSkill" data-arg0="' + esc(name) + '">Delete</button>'
+            : '') + '</td>' +
+        '</tr>';
+      }).join('') : '<tr><td colspan="7" class="text-muted">No skill files yet. Create one below.</td></tr>';
+
+      const agentRows = (data.agents || []).map(a =>
+        '<div class="config-field"><label><code>' + esc(a.name) + '</code> skills</label>' +
+        '<input data-skills-agent="' + esc(a.name) + '" placeholder="skill-a, skill-b" value="' + esc((a.skills || []).join(', ')) + '"></div>'
+      ).join('');
+
+      return '<h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Skills are named instruction snippets injected into an agent\'s kick when the agent (or <code>skills.default</code>) names them. Saved files take effect on the <strong>next agent kick — no restart</strong>. Each skill body may be at most ' + cap + ' bytes (8 KiB, the same cap the injector enforces).</p>' +
+        '<p class="text-muted fs-sm">These files live in <code>' + esc(data.dir || '/data/skills') + '</code>. Skills can also come from a repository\'s <code>skills/&lt;name&gt;.md</code> next to its <code>AGENTS.md</code>; those repo-local skills are resolved by name but are not listed here.</p>' +
+        '<div class="config-subgroup">Registry files</div>' +
+        '<table class="gov-table"><thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Tags</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        (skills.some(s => !s.loaded)
+          ? '<p class="text-muted fs-sm">A skipped file is present in the directory but the loader will not inject it — the reason is shown in its row. Fix it here or remove it.</p>'
+          : '') +
+        '<div class="config-subgroup">Create or edit a skill</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label>Name</label><input id="skills-name" placeholder="go-testing" value="' + esc(_skillsState.editing || '') + '"></div>' +
+          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0" aria-describedby="skills-version-help">' +
+            '<div class="config-help" id="skills-version-help">Optional; dotted numeric (1, 1.2 or 1.2.3). Defaults to 0.0.0.</div>' +
+            '<div class="field-error" id="skills-version-error" hidden></div></div>' +
+        '</div>' +
+        '<div class="config-field"><label>Description</label><input id="skills-description" placeholder="One-line summary"></div>' +
+        '<div class="config-field"><label>Tags (comma separated)</label><input id="skills-tags" placeholder="go, testing"></div>' +
+        '<div class="config-field"><label>Body</label>' +
+          '<textarea id="skills-body" rows="12" data-input-action="skillsCountBytes" data-arg-types="t" placeholder="Instructions the agent should follow."></textarea>' +
+          '<div class="config-help"><span id="skills-byte-count">0 / ' + cap + ' bytes</span> — the body only; front matter is not counted.</div>' +
+        '</div>' +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveSkill">Save skill</button> ' +
+        '<button class="hv-btn btn-secondary btn-sm" data-action="skillsNewSkill">New skill</button></div>' +
+        '<div class="config-subgroup">Default skills for every agent ' + yamlHint('skills.default[]') + '</div>' +
+        '<div class="config-field"><label>One name per line</label>' +
+          '<textarea id="skills-default" rows="4" placeholder="company-context">' + esc((data.default || []).join('\n')) + '</textarea>' +
+          '<div class="config-help">Defaults apply first, so an agent gets them even when added later by a level pack. Names may refer to a repo-local skill.</div>' +
+        '</div>' +
+        '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
+        (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveDeclarations">Save assignments</button></div>';
+    }
+
+    function skillsCountBytes(el) {
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      const bytes = new TextEncoder().encode(el.value).length;
+      const out = document.getElementById('skills-byte-count');
+      if (!out) return;
+      out.textContent = bytes + ' / ' + cap + ' bytes';
+      out.style.color = bytes > cap ? 'var(--red)' : '';
+    }
+
+    function skillsNewSkill() {
+      _skillsState.editing = '';
+      ['skills-name', 'skills-version', 'skills-description', 'skills-tags', 'skills-body'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      skillsClearVersionError();
+      skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+    }
+
+    function skillsClearVersionError() {
+      const el = document.getElementById('skills-version-error');
+      if (el) { el.hidden = true; el.textContent = ''; }
+    }
+
+    async function skillsEditSkill(name) {
+      _skillsState.editing = name;
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), { headers: _inceptionAuthHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+        const s = d.skill || {};
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+        set('skills-name', s.name || name);
+        set('skills-version', s.version || '');
+        set('skills-description', s.description || '');
+        set('skills-tags', (s.tags || []).join(', '));
+        set('skills-body', d.body || '');
+        skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+        const body = document.getElementById('skills-body');
+        if (body && body.scrollIntoView) body.scrollIntoView({ block: 'center' });
+      } catch (e) {
+        showToast('Could not load skill: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveSkill() {
+      const name = (document.getElementById('skills-name').value || '').trim().toLowerCase();
+      if (!SKILL_NAME_RE.test(name)) {
+        showToast('Skill name must be lowercase letters, numbers, and hyphens (1–64 chars, starting with a letter or number).', 'error');
+        return;
+      }
+      const body = {
+        version: (document.getElementById('skills-version').value || '').trim(),
+        description: (document.getElementById('skills-description').value || '').trim(),
+        tags: splitConfigLines(document.getElementById('skills-tags').value || ''),
+        body: document.getElementById('skills-body').value || '',
+      };
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      if (new TextEncoder().encode(body.body).length > cap) {
+        showToast('Skill body is larger than the ' + cap + '-byte cap and would be dropped from every kick.', 'error');
+        return;
+      }
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // A bad version is a field error, so it is shown beside the field
+          // rather than only as a transient toast.
+          if (res.status === 422) {
+            const verErr = document.getElementById('skills-version-error');
+            if (verErr) { verErr.textContent = d.error || 'Invalid version.'; verErr.hidden = false; }
+            return;
+          }
+          showToast(d.error || 'Save failed', 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" saved — applies on the next kick, no restart.', 'success');
+        _skillsState.editing = name;
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsDeleteSkill(name) {
+      const refs = skillsRefs(name);
+      let warning = 'Delete skill "' + name + '"? This removes ' + name + '.md from the registry.';
+      if (refs.agents.length || refs.inDefault) {
+        warning += '\n\nIt is still declared' +
+          (refs.agents.length ? ' by: ' + refs.agents.join(', ') : '') +
+          (refs.inDefault ? ' and in skills.default' : '') +
+          '. The server refuses to delete a declared skill; clear the declaration first.';
+      }
+      const ok = await hiveConfirm({ title: 'Delete skill', message: warning, confirmLabel: 'Delete' });
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'DELETE', headers: _inceptionAuthHeaders(),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const list = (d.referencingAgents || []).join(', ');
+          showToast((d.error || 'Delete failed') + (list ? ' (' + list + ')' : ''), 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" deleted.', 'success');
+        if (_skillsState.editing === name) _skillsState.editing = '';
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveDeclarations() {
+      const payload = { default: splitConfigLines(document.getElementById('skills-default').value || ''), agents: {} };
+      document.querySelectorAll('[data-skills-agent]').forEach(el => {
+        payload.agents[el.dataset.skillsAgent] = splitConfigLines(el.value || '');
+      });
+      try {
+        const res = await fetch('/api/config/skills', {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(d.error || 'Save failed', 'error'); return; }
+        showToast('Skill assignments saved — applies on the next kick, no restart.', 'success');
+        if (d && d.skills) { _skillsState.data = d; document.getElementById('skills-panel').innerHTML = renderSkillsPanel(d); }
+        else await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
     }
 
     // ---- Settings → Knowledge → Connectors (#11075) ----
@@ -90836,6 +91130,13 @@ function burnAreaChart() {
       const prFollowUpDefaults = f.prFollowUpDefaults || {};
       const platformDefaults = f.platformDefaults || {};
       const runsDefaults = f.runsDefaults || {};
+      // The planning-engine selector (#22712). The API reports the engines the
+      // running build registered, so an unlinked optional engine is not
+      // offered as a choice that would fail to install a runner.
+      const runsEngineLabels = { spektacular: 'Spektacular (default)', openspec: 'OpenSpec', speckit: 'Spec Kit' };
+      const runsEngines = Array.isArray(f.runsEngines) && f.runsEngines.length ? f.runsEngines : ['spektacular', 'openspec', 'speckit'];
+      const runsEngineSelected = f.runsEngine || runsDefaults.runsEngine || 'spektacular';
+      const runsEngineOptions = runsEngines.map(e => `<option value="${esc(e)}"${runsEngineSelected === e ? ' selected' : ''}>${esc(runsEngineLabels[e] || e)}</option>`).join('');
       const publicationAvailable = f.publicationAvailable === true;
       const publicationMinACMMLevel = f.publicationMinACMMLevel || 3;
       const cls = (_configState.data || {}).classifier || {};
@@ -92140,6 +92441,11 @@ function burnAreaChart() {
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Long-running runs ${settingHelpMark('settings', 'features', 'Long-running runs', `The spec, plan, and implement stages on one lease. Off by default; an absent runs block is zero behaviour change.`)}</div>
+          <div class="config-field">
+            <label for="runs-engine">Planning engine ${yamlHint('runs.engine')} ${settingHelpMark('settings', 'features', 'Planning engine', `The registered engine that observes spec and plan documents. Spektacular is the default. Selecting an engine does not turn it on: its own enabled switch below decides that, and a selected engine that is off installs no stage observer.`)}</label>
+            <select id="runs-engine" data-change-action="markDirty" data-arg0="features" data-arg1="runsEngine" data-arg-types="s,s,v">${runsEngineOptions}</select>
+            <div class="config-help">Each engine reads its own runs block. The selector never moves or copies another engine's settings.</div>
+          </div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.spektacularEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="spektacularEnabled"></div>
             <span class="config-toggle-label">Spek stage runner ${settingHelpMark('spektacular', '', 'Spek stage runner', `Polls the spektacular status verb for every active stage lease and advances the lease when the artifact reaches document_status final. A lease that expires without final is retried up to runs.max_stage_retries (${esc(String(f.maxStageRetries || ''))}) and then escalated for a decision. Hive never opens a Spek file; see src/docs/spektacular.md.`)}</span>
@@ -92148,6 +92454,24 @@ function burnAreaChart() {
             <label>Spektacular binary ${yamlHint('runs.spektacular.binary')} ${settingHelpMark('spektacular', '', 'Spektacular binary', `Path of the spektacular executable the runner shells out to. Empty resolves spektacular through PATH.`)}</label>
             <input type="text" value="${esc(f.spektacularBinary || '')}" placeholder="spektacular" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularBinary" data-arg-types="s,s,w">
             <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-2) var(--sp-0) var(--sp-0)">Poll every ${esc(String(f.spektacularPollS || ''))}s (runs.spektacular.poll_interval_s, yaml only).</p>
+          </div>
+          <div class="settings-subsection-title mt-5">OpenSpec engine</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.openspecEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="openspecEnabled"></div>
+            <span class="config-toggle-label">Enable the OpenSpec engine ${yamlHint('runs.openspec.enabled')} ${settingHelpMark('settings', 'features', 'OpenSpec engine', `The optional OpenSpec planning engine. It observes a run only when runs.engine selects openspec and this switch is on; enabling it also turns on the run-stage work source. See src/docs/spektacular.md for how its stages map.`)}</span>
+          </div>
+          <div class="config-field-row">
+            <div class="config-field"><label for="ext-openspec-binary">Binary ${yamlHint('runs.openspec.binary')} ${settingHelpMark('settings', 'features', 'OpenSpec binary', `Path of the openspec executable the engine shells out to. Empty resolves openspec through PATH.`)}</label><input id="ext-openspec-binary" type="text" value="${esc(f.openspecBinary || '')}" placeholder="${esc(runsDefaults.openspecBinary || 'openspec')}" data-change-action="markDirty" data-arg0="features" data-arg1="openspecBinary" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label for="ext-openspec-poll">Poll interval seconds ${yamlHint('runs.openspec.poll_interval_s')} ${settingHelpMark('settings', 'features', 'OpenSpec poll interval', `Seconds between status calls for one active OpenSpec stage. Must be at least one.`)}</label><input id="ext-openspec-poll" type="number" min="1" step="1" value="${esc(String(f.openspecPollIntervalS || runsDefaults.openspecPollIntervalS || ''))}" data-change-action="markDirty" data-arg0="features" data-arg1="openspecPollIntervalS" data-arg-types="s,s,N"></div>
+          </div>
+          <div class="settings-subsection-title mt-5">Spec Kit engine</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.speckitEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="speckitEnabled"></div>
+            <span class="config-toggle-label">Enable the Spec Kit engine ${yamlHint('runs.speckit.enabled')} ${settingHelpMark('settings', 'features', 'Spec Kit engine', `The optional Spec Kit planning engine. It observes a run only when runs.engine selects speckit and this switch is on; enabling it also turns on the run-stage work source. See src/docs/spektacular.md for how its stages map.`)}</span>
+          </div>
+          <div class="config-field-row">
+            <div class="config-field"><label for="ext-speckit-binary">Binary ${yamlHint('runs.speckit.binary')} ${settingHelpMark('settings', 'features', 'Spec Kit binary', `Path of the specify executable the engine shells out to. Empty resolves specify through PATH.`)}</label><input id="ext-speckit-binary" type="text" value="${esc(f.speckitBinary || '')}" placeholder="${esc(runsDefaults.speckitBinary || 'specify')}" data-change-action="markDirty" data-arg0="features" data-arg1="speckitBinary" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label for="ext-speckit-poll">Poll interval seconds ${yamlHint('runs.speckit.poll_interval_s')} ${settingHelpMark('settings', 'features', 'Spec Kit poll interval', `Seconds between status calls for one active Spec Kit stage. Must be at least one.`)}</label><input id="ext-speckit-poll" type="number" min="1" step="1" value="${esc(String(f.speckitPollIntervalS || runsDefaults.speckitPollIntervalS || ''))}" data-change-action="markDirty" data-arg0="features" data-arg1="speckitPollIntervalS" data-arg-types="s,s,N"></div>
           </div>
           <div class="settings-subsection-title mt-5">Stage checkpoints ${settingHelpMark('settings', 'features', 'Stage checkpoints', `A checkpoint holds the run at a stage boundary until the owner approves. All three are on when unset.`)}</div>
           <div class="config-toggle">

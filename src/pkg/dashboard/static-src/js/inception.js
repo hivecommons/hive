@@ -92,6 +92,28 @@
       el.hidden = false;
     }
 
+    // Skills skipped count (Settings → Skills): a file in the registry that the
+    // loader refuses is invisible until the tab is opened, so the Settings chip
+    // carries a warning count. Informational only — never an error, and a
+    // skipped file blocks nothing. Read from the /api/status poll the top bar
+    // already consumes; there is no separate fetch.
+    function renderSettingsSkillsWarning(el, skills) {
+      if (!el) return;
+      const skipped = Number(skills && skills.skipped) || 0;
+      if (skipped > 0) {
+        const noun = skipped === 1 ? 'skill file' : 'skill files';
+        el.textContent = String(skipped);
+        el.title = skipped + ' ' + noun + ' will not load — open Settings → Skills for the reason';
+        el.setAttribute('aria-label', el.title);
+        el.hidden = false;
+        return;
+      }
+      el.hidden = true;
+      el.textContent = '';
+      el.removeAttribute('title');
+      el.removeAttribute('aria-label');
+    }
+
     function qualityDiagnosticsAgent(agents) {
       return (agents || []).find(a => a && a.name === 'quality') || null;
     }

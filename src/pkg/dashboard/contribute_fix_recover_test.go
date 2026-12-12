@@ -1,11 +1,15 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -101,5 +105,60 @@ func TestFixRecoverBudget(t *testing.T) {
 	}
 	if !hub.takeFixRecovery("alice", "org/r#1", "h2", at.Add(fixRecoverInterval)) {
 		t.Fatal("a new head must get a fresh budget")
+	}
+}
+
+// hivecommons/hive#22742: rework requeued at ready (no fix queue entry, and
+// no nudge head yet in the stage record) reached the relay with an empty
+// title, URL and head, and with the bare reason code as its review ask. The
+// task now carries the PR's title, URL and current head, and the prompt
+// says what the hive wants done.
+func TestFixRecoverRequeuedTaskCarriesPRAndReasonInWords(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	key := stagelabels.Key("projectbluefin/utah-packages", 1420)
+	store.Observe(key, stagelabels.ReturnedToContributor, "fork-workflow-update")
+	store.NoteAuthor(key, "alice")
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+	fixPRStates(hub, nil)
+	const head = "81102469aabbccddeeff00112233445566778899"
+	const url = "https://github.com/projectbluefin/utah-packages/pull/1420"
+	reads := 0
+	hub.fixPRReadHook = func(_ context.Context, repo string, number int) (*gh.PullRequest, error) {
+		reads++
+		if repo != "projectbluefin/utah-packages" || number != 1420 {
+			t.Errorf("read %s#%d, want projectbluefin/utah-packages#1420", repo, number)
+		}
+		return &gh.PullRequest{
+			Title: gh.Ptr("fix: show progress during long package builds"), HTMLURL: gh.Ptr(url),
+			Head: &gh.PullRequestBranch{SHA: gh.Ptr(head)},
+		}, nil
+	}
+	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+
+	msg := hub.selectFixTask(c)
+	if msg == nil || msg.Kind != taskKindFixPR || len(msg.FixPRs) != 1 {
+		t.Fatalf("selectFixTask = %+v, want the requeued fix", msg)
+	}
+	if reads == 0 {
+		t.Fatal("the PR was never read for its title, URL and head")
+	}
+	pr := msg.FixPRs[0]
+	if msg.Title != "fix: show progress during long package builds" || msg.URL != url || pr.Title != msg.Title || pr.URL != url || pr.HeadSHA != head {
+		t.Fatalf("task_assign title=%q url=%q fix_prs=%+v, want the PR's title, URL and head", msg.Title, msg.URL, pr)
+	}
+	if !strings.Contains(msg.Prompt, "(head "+shortSHA(head)+") "+url) {
+		t.Errorf("prompt does not name the head and URL:\n%s", msg.Prompt)
+	}
+	if strings.Contains(msg.Prompt, "review ask: fork-workflow-update") || !strings.Contains(msg.Prompt, "merge the base branch into your branch") {
+		t.Errorf("prompt shows the bare reason code instead of the ask:\n%s", msg.Prompt)
+	}
+}
+
+// With nothing to fill it from, the prompt omits the head rather than
+// printing "(head )".
+func TestFixPRInstructionOmitsUnknownHead(t *testing.T) {
+	s := fixPRInstruction([]WSFixPR{{Repo: "o/r", Number: 1, ReviewAsks: []string{"address review"}}}, fixqueue.ModeBoundary)
+	if strings.Contains(s, "(head") || !strings.Contains(s, "- o/r#1\n") {
+		t.Fatalf("prompt with no head:\n%s", s)
 	}
 }

@@ -111,6 +111,12 @@ type CommitCIState struct {
 	SkippedByDesign []string
 	// Observed names every status context/check-run name seen on the SHA.
 	Observed map[string]bool
+	// SkippedCheckRuns names every completed check run on the SHA that
+	// concluded `skipped`, gating or not. A job whose `if:` skipped it
+	// reports under its own name, so a required context the job would
+	// have produced through a reusable workflow ("<job> / <inner job>")
+	// never appears (hivecommons/hive#22898); SkippedProducer reads it.
+	SkippedCheckRuns map[string]bool
 	// NotGreen names every status context and check run on the SHA that is
 	// red or still running, gating or not (for a check run, the run the walk
 	// judged). A caller asking about one named check reads it here: Reason
@@ -140,6 +146,34 @@ type CommitCIState struct {
 	// was measured from HeadFirstSeenAt instead; callers log it so a
 	// skew-handled head is distinguishable from a normally aged one.
 	HeadTimeAheadBy time.Duration
+}
+
+// SkippedProducer returns the name of the skipped job that would have
+// produced the required context missing on this head, or "" when none did.
+// A job that calls a reusable workflow reports its inner jobs as
+// "<job> / <inner job>"; when the caller job is skipped GitHub creates one
+// check run named "<job>" with conclusion skipped and never creates the
+// inner context, so no push, re-run or label brings it back while the
+// job's condition stays false (a fork head a workflow refuses, for one).
+// A skipped check run with the missing name itself also counts, though
+// the walk reads that one as present. The longest match wins.
+func (st CommitCIState) SkippedProducer(missing string) string {
+	missing = strings.TrimSpace(missing)
+	if missing == "" {
+		return ""
+	}
+	best := ""
+	for name := range st.SkippedCheckRuns {
+		if name == "" {
+			continue
+		}
+		if name == missing || strings.HasPrefix(missing, name+" / ") {
+			if len(name) > len(best) {
+				best = name
+			}
+		}
+	}
+	return best
 }
 
 // CommitCIOptions carries policy facts that are known to callers before the
@@ -650,6 +684,11 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		noteActivity(cr.GetStartedAt().Time)
 		if cr.GetStatus() != "completed" {
 			st.InFlight++
+		} else if strings.EqualFold(cr.GetConclusion(), CheckConclusionSkipped) {
+			if st.SkippedCheckRuns == nil {
+				st.SkippedCheckRuns = make(map[string]bool)
+			}
+			st.SkippedCheckRuns[name] = true
 		}
 		if requiredKnown {
 			if !required[name] {

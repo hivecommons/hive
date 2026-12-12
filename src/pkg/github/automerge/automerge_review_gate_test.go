@@ -404,3 +404,50 @@ func TestSelfMergeReviewGateReusesPriorApproval(t *testing.T) {
 		t.Fatalf("evaluations = %+v, want human-approved by alice overriding no-review-bundle", rec.evals)
 	}
 }
+
+// TestReviewGateDispatchDisabledReason pins hivecommons/hive#22933: with the
+// gate enforcing and the review planner not dispatching, a head with no
+// verdict must read review-dispatch-disabled, not the misleading
+// no-review-bundle that implies a review is on its way. The gate still holds.
+// A changes-requested verdict keeps its own reason and still blocks.
+func TestReviewGateDispatchDisabledReason(t *testing.T) {
+	tests := []struct {
+		name        string
+		verdict     ReviewGateVerdict
+		wantOutcome string
+	}{
+		{name: "no bundle with dispatch off", verdict: reviewGateNoBundle, wantOutcome: ReviewGateOutcomeDispatchDisabled},
+		{name: "unreadable artifact with dispatch off", verdict: reviewGateArtifactX, wantOutcome: ReviewGateOutcomeDispatchDisabled},
+		{name: "changes requested is unchanged", verdict: reviewGateChanges, wantOutcome: "changes-requested:correctness,security"},
+		{name: "approval still merges", verdict: reviewGateApproved, wantOutcome: ReviewGateOutcomeApproved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			merges := 0
+			fx := selfSweepFixture{mergeApplied: true, mergeCalls: &merges}
+			api := newSelfSweepGuardAPI(t, fx)
+			defer api.Close()
+			var rec reviewGateRecords
+			verdict := tt.verdict
+			c := newReviewGateSweepClient(api.URL, ReviewGate{
+				Mode:            func() string { return ReviewGateModeEnforce },
+				DispatchEnabled: func() bool { return false },
+				Verdict:         func(string, int, string) ReviewGateVerdict { return verdict },
+			}, &rec)
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			if err != nil {
+				t.Fatalf("trySweepSelfAuthoredPR error: %v", err)
+			}
+			if tt.wantOutcome == ReviewGateOutcomeApproved {
+				if reason != "" || merges != 1 {
+					t.Fatalf("reason = %q, merges = %d; want merge", reason, merges)
+				}
+			} else if reason != autoMergeReasonReviewGatePrefix+tt.wantOutcome || merges != 0 {
+				t.Fatalf("reason = %q, merges = %d; want held with %q", reason, merges, autoMergeReasonReviewGatePrefix+tt.wantOutcome)
+			}
+			if len(rec.evals) != 1 || rec.evals[0].Outcome != tt.wantOutcome {
+				t.Fatalf("evaluations = %+v, want one %q", rec.evals, tt.wantOutcome)
+			}
+		})
+	}
+}

@@ -174,3 +174,36 @@ func TestCustomersReopenStopsOnCancel(t *testing.T) {
 		t.Fatal("the retry did not stop when its context ended")
 	}
 }
+
+// A colony.db another process holds is transient: each retry's open must not
+// log the colony-only Error, only one Info until an open succeeds; any other
+// open failure stays an Error (#22858).
+func TestColonyOnlyLockedOpenLoggedOnceAtInfo(t *testing.T) {
+	customersColonyLockLogged.Store(false)
+	t.Cleanup(func() { customersColonyLockLogged.Store(false) })
+	var logs syncBuffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	for range 5 {
+		logColonyOnlyOpenFailure(logger, errTestLocked)
+	}
+	out := logs.String()
+	if strings.Contains(out, "level=ERROR") || strings.Contains(out, "colony-only store unavailable") {
+		t.Fatalf("a locked colony.db was logged as an error:\n%s", out)
+	}
+	if n := strings.Count(out, "level=INFO"); n != 1 {
+		t.Fatalf("logged a locked colony.db %d times, want once:\n%s", n, out)
+	}
+
+	// A successful open re-arms the Info line for the next lock.
+	customersColonyLockLogged.Store(false)
+	logColonyOnlyOpenFailure(logger, errTestLocked)
+	if n := strings.Count(logs.String(), "level=INFO"); n != 2 {
+		t.Fatalf("after a reset, %d Info lines, want 2:\n%s", n, logs.String())
+	}
+
+	var errLogs syncBuffer
+	logColonyOnlyOpenFailure(slog.New(slog.NewTextHandler(&errLogs, nil)), errors.New("customers: opening colony.db: unreadable"))
+	if !strings.Contains(errLogs.String(), "level=ERROR") || !strings.Contains(errLogs.String(), "colony-only store unavailable") {
+		t.Fatalf("a non-lock failure was not an error:\n%s", errLogs.String())
+	}
+}

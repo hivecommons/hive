@@ -28,6 +28,22 @@
     const stripRow = pill.parentElement;
     assert(stripRow.scrollWidth <= stripRow.clientWidth + tolerance, 'pill ' + index + ' strip row does not scroll sideways');
   }
+  // A Decide row's hit slop never covers the pill below it
+  // (hivecommons/hive#22816): the pill centre and 4 / 8px above it resolve
+  // to the pill in every row that carries a human gate.
+  for (const [index, pill] of pills.entries()) {
+    const row = pill.closest('.ham-row, .ham-sub');
+    if (!row.querySelector(':scope > .ham-row-head .ham-human-gate')) continue;
+    pill.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await frame();
+    const box = pill.getBoundingClientRect();
+    const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+    for (const dy of [0, -4, -8]) {
+      if (cy + dy < box.top) continue;
+      const at = document.elementFromPoint(cx, cy + dy);
+      assert(at === pill || pill.contains(at), 'gated pill ' + index + ' at centre' + (dy ? dy + 'px' : '') + ' hits the pill, not the gate: ' + (at?.className || at?.tagName || null));
+    }
+  }
   // Tap → sheet with the full strip.
   const first = pills[0];
   first.scrollIntoView({ block: 'center', behavior: 'instant' });

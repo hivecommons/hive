@@ -3266,7 +3266,12 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, c.workflowRunsAwaitingApproval(ctx, prs[i].Repo, prs[i].HeadSHA))
+			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			// A workflow that failed to load (startup_failure) never reports its
+			// required check: the PR is red, not running (hivecommons/hive#22916).
+			prs[i].CIActivity.WorkflowStartupFailures = startup
+			applyWorkflowStartupFailureCI(&prs[i])
 		}
 		// The listing is the head's complete observation; checks delivered
 		// by webhook since then are laid over it (hivecommons/hive#16521).
@@ -4394,6 +4399,9 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 		Inputs: labelMutationInputs(map[string]string{"labels": strings.Join(labels, ",")}, observed),
 	}, func(ctx context.Context) (effects.Result, error) {
 		_, _, apiErr := c.client.Issues.AddLabelsToIssue(ctx, owner, repoName, number, labels)
+		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
+			return c.observeIssueLabels(ctx, owner, repoName, number, labels, "")
+		})
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, issueWriteAPIErrorNotApplied(apiErr)
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observeIssueLabels(ctx, owner, repoName, number, labels, "")
@@ -4430,6 +4438,9 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		if githubStatusError(apiErr, http.StatusNotFound) {
 			apiErr = nil
 		}
+		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
+			return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)
+		})
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, issueWriteAPIErrorNotApplied(apiErr)
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)

@@ -177,7 +177,7 @@ func evalConfigKey(r EvalRunRecord) string {
 	effort := r.Effort
 	cfg := ""
 	if r.RunConfig != nil {
-		cfg = r.RunConfig.ID
+		cfg = r.RunConfig.current().ID
 		if model == "" {
 			model = r.RunConfig.ExecutorModel
 		}

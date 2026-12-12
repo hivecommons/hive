@@ -182,7 +182,6 @@ agents.<key>.session_recycle.enabled # TODO #11854
 agents.<key>.session_recycle.max_age # TODO #11854
 agents.<key>.session_recycle.max_rss_mb # TODO #11854
 agents.<key>.session_recycle.min_idle # TODO #11854
-agents.<key>.skills[] # TODO #11854
 agents.<key>.sort_order # TODO #11854
 agents.<key>.stale_timeout # TODO #11854
 agents.<key>.stats_display[].desc # TODO #11854
@@ -323,10 +322,14 @@ governor.ci.rerun_queue_limit # CI re-run back-off (#22615); yaml-only
 governor.stacked_prs.body_convention # stacked PRs (#22615); yaml-only
 governor.stacked_prs.enabled # stacked PRs (#22615); yaml-only
 governor.stacked_prs.head_containment # stacked PRs (#22615); yaml-only
+governor.stacked_prs.max_layers # active stacking (#22840); yaml-only
+governor.stacked_prs.mode # active stacking (#22840); yaml-only
 governor.stacked_prs.on_stack_merged # stacked PRs (#22615); yaml-only
 governor.stacked_prs.per_repo.<key>.body_convention # stacked PRs (#22615); yaml-only
 governor.stacked_prs.per_repo.<key>.enabled # stacked PRs (#22615); yaml-only
 governor.stacked_prs.per_repo.<key>.head_containment # stacked PRs (#22615); yaml-only
+governor.stacked_prs.per_repo.<key>.max_layers # active stacking (#22840); yaml-only
+governor.stacked_prs.per_repo.<key>.mode # active stacking (#22840); yaml-only
 governor.stacked_prs.per_repo.<key>.on_stack_merged # stacked PRs (#22615); yaml-only
 governor.backup.key_env # TODO #11854
 governor.backup.key_file # TODO #11854
@@ -735,6 +738,7 @@ review.recommendations.labels[] # TODO #11854
 review.recommendations.repos[] # TODO #11854
 review.reviewer_agents[] # TODO #11854
 review.revise_repos[] # TODO #11854
+review.stall_report_cycles # TODO #22933 (reviewer-stall self-report threshold; edited in hive.yaml, Settings control pending)
 review.verdict_labels.approve # TODO #13833
 review.verdict_labels.changes_requested # TODO #13833
 review.verdict_labels.requires_human # TODO #13833
@@ -787,7 +791,6 @@ shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
-skills.default[] # hive-wide default skills; yaml-only for now, Settings control pending (TODO #11854)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
@@ -938,12 +941,6 @@ runs.spektacular.hub_executor.max_concurrent # TODO #11854
 runs.spektacular.hub_executor.model # TODO #11854
 runs.spektacular.hub_executor.timeout_seconds # TODO #11854
 runs.spektacular.interview # TODO #11854
-runs.openspec.binary # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
-runs.openspec.enabled # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
-runs.openspec.poll_interval_s # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
-runs.speckit.binary # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
-runs.speckit.enabled # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
-runs.speckit.poll_interval_s # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
 task_mcp.launch_token_ttl # TODO #11854
 task_mcp.lease_rate_limit_per_minute # TODO #11854
 upstream_watch.repos.<key>.start_from # TODO #11854

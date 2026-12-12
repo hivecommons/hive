@@ -504,6 +504,30 @@ function claudeBypassConsent(text) {
   return { present, acceptSelected: present && CLAUDE_BYPASS_CONSENT_ACCEPT_SELECTED_RE.test(recent) };
 }
 
+// Claude Code's fullscreen-renderer upsell, drawn after the trust and
+// Bypass Permissions gates while ~/.claude.json's fullscreenUpsellSeenCount is
+// below its cap (hivecommons/hive#22725):
+//
+//   Try the new fullscreen renderer?
+//   ...
+//   ❯ 1. Yes, try it
+//     2. Not now
+//   Enter to confirm · Esc to cancel
+//
+// The modal hides the footer chrome classifyReadiness reads as ready, so
+// unrecognised it fell through to 'starting' and the relay waited silently
+// for CLI_READY_TIMEOUT_MS. The answer is always "Not now": switching the
+// agent (and, in local mode, the contributor's shared config) to another
+// renderer is not the relay's call. Title and both options are required so a
+// transcript that merely quotes the title cannot match.
+const CLAUDE_FULLSCREEN_UPSELL_TAIL_LINES = 25;
+function claudeFullscreenUpsell(text) {
+  const recent = paneTail(text, CLAUDE_FULLSCREEN_UPSELL_TAIL_LINES);
+  return /Try the new fullscreen renderer\?/.test(recent) &&
+    /\d\.\s*Yes, try it/.test(recent) &&
+    /2\.\s*Not now/.test(recent);
+}
+
 function blockingPromptKey(text, backend) {
   // codex: "Do you trust the contents of this directory?" → 1. Yes, continue
   if (/Do you trust the contents of this directory/.test(text)) return '1';
@@ -522,6 +546,8 @@ function blockingPromptKey(text, backend) {
   if (backend === 'claude') {
     const consent = claudeBypassConsent(text);
     if (consent.present) return consent.acceptSelected ? null : 'Down';
+    // The fullscreen-renderer upsell: option 2 is "Not now".
+    if (claudeFullscreenUpsell(text)) return '2';
   }
   const recent = paneTail(text, 15);
   // claude: the folder trust prompt opens with the cursor on "No, exit", so a
@@ -574,6 +600,7 @@ function classifyReadiness(text, backend) {
       if (/Select login method/.test(text)) return 'needs-login';
       if (/Choose the text style|trust this folder/.test(text)) return 'onboarding';
       if (claudeBypassConsent(text).present) return 'onboarding';
+      if (claudeFullscreenUpsell(text)) return 'onboarding';
       // The first alternation below is startup-only: a welcome banner, the
       // account line printed just after login, the first-run tip. That made
       // claude readiness a one-shot property of the SPLASH SCREEN — and

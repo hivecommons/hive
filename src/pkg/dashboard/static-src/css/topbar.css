@@ -156,7 +156,11 @@
     .nav-chip--attention, .oc-waiting-on-you { --nav-chip-color: var(--status-attention); }
     .oc-waiting-on-you { flex: 0 0 auto; cursor: pointer; font-weight: 600; }
     .oc-waiting-on-you[hidden] { display: none; }
-    #oc-settings-btn { flex: 0 0 auto; }
+    #oc-settings-btn { flex: 0 0 auto; position: relative; }
+    /* Warning count for skill files the loader will skip. It is informational,
+       never an error, and hidden at zero. */
+    .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
+    .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }

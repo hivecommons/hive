@@ -142,9 +142,16 @@ type stackCandidate struct {
 	BodyTrusted bool
 	// Native is the PR's native-stack membership (zero when none).
 	Native NativeStackEntry
-	// DependsOn is the same-repo PRs this PR's body says it must land after
-	// (`Depends-on: #N`): such a PR is never their carrier.
+	// DependsOn is the same-repo PRs this PR's body formally says it must
+	// land after (`Depends-on: #N`): such a PR is never their carrier. This
+	// is the veto with an actual hold behind it (SweepBlockedPRDependencies).
 	DependsOn map[int]bool
+	// StackedOn is the same-repo PRs this PR's prose says it lands after
+	// ("Stacked on #N", "Based on #N", ...). It only vetoes the inferred
+	// head-containment signal: an explicit trusted `Carries #N` declaration
+	// still wins. Unlike DependsOn, prose places no SweepBlockedPRDependencies
+	// hold, so the hive does not enforce "the prerequisite lands first".
+	StackedOn map[int]bool
 }
 
 // stackCommitSet is one PR head's own commits (those not on its base).
@@ -277,6 +284,33 @@ var stackCarriesLineRE = regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:\*\*)
 
 var stackRefRE = regexp.MustCompile(`#(\d+)`)
 
+// stackedOnRE matches the stacked-diff convention "Stacked on #487",
+// "stacked on top of #12 and #13", "Based on #9", "Builds on #9": the PR
+// is a later layer that must land AFTER the named PRs, even though it
+// targets the same base and so contains their commits. Every #N up to the
+// end of the sentence counts; a false match only keeps a PR out of the
+// carried set, which is the safe direction.
+var stackedOnRE = regexp.MustCompile(`(?i)\b(?:stacked\s+on(?:\s+top\s+of)?|based\s+on|builds\s+on|on\s+top\s+of)\b([^.\n:]*)`)
+
+// ParseStackedOn returns the same-repo PR numbers a body says this PR is
+// stacked on (lands after). Such a PR is never their carrier: the author
+// wants them merged first (hivecommons/hive#22637 canary: a dependent
+// "Stacked on #487" PR otherwise held #487 out of every merge lane).
+func ParseStackedOn(body string) []int {
+	var out []int
+	seen := map[int]bool{}
+	for _, m := range stackedOnRE.FindAllStringSubmatch(body, -1) {
+		for _, r := range stackRefRE.FindAllStringSubmatch(m[1], -1) {
+			n, err := strconv.Atoi(r[1])
+			if err == nil && n > 0 && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
 // ParseStackCarries returns the PR numbers a stack PR's body declares it
 // carries, in order, without duplicates.
 func ParseStackCarries(body string) []int {
@@ -314,6 +348,70 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 	type edge struct {
 		stack  int
 		signal string
+	}
+	// Depends-on is transitive: a PR that must land after #B, which must land
+	// after #A, must land after #A too, so it never carries #A either.
+	byNum := map[int]*stackCandidate{}
+	for i := range sorted {
+		byNum[sorted[i].Number] = &sorted[i]
+	}
+	for i := range sorted {
+		if len(sorted[i].DependsOn) == 0 {
+			continue
+		}
+		all := map[int]bool{}
+		queue := make([]int, 0, len(sorted[i].DependsOn))
+		for n := range sorted[i].DependsOn {
+			queue = append(queue, n)
+		}
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			if all[n] || n == sorted[i].Number {
+				continue
+			}
+			all[n] = true
+			if c := byNum[n]; c != nil {
+				for m := range c.DependsOn {
+					queue = append(queue, m)
+				}
+			}
+		}
+		sorted[i].DependsOn = all
+	}
+	// landsAfter is every PR a candidate must land after, through either
+	// kind of declaration. It gates only the inferred head-containment
+	// signal: a PR stacked on #B, which is stacked on #A, contains #A's head
+	// too but must not become #A's carrier. An explicit Carries declaration
+	// is checked first and is unaffected by prose (a stack PR that says
+	// "Carries #12" and "built on top of #12" still carries #12).
+	landsAfter := map[int]map[int]bool{}
+	for i := range sorted {
+		all := map[int]bool{}
+		queue := make([]int, 0, len(sorted[i].DependsOn)+len(sorted[i].StackedOn))
+		for n := range sorted[i].DependsOn {
+			queue = append(queue, n)
+		}
+		for n := range sorted[i].StackedOn {
+			queue = append(queue, n)
+		}
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			if all[n] || n == sorted[i].Number {
+				continue
+			}
+			all[n] = true
+			if c := byNum[n]; c != nil {
+				for m := range c.DependsOn {
+					queue = append(queue, m)
+				}
+				for m := range c.StackedOn {
+					queue = append(queue, m)
+				}
+			}
+		}
+		landsAfter[sorted[i].Number] = all
 	}
 	declared := map[int]map[int]bool{}
 	authorOf := map[int]string{}
@@ -361,8 +459,11 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 			}
 			switch {
 			case declared[s.Number][k.Number]:
+				// An explicit trusted declaration wins over prose: the
+				// author said they carry #N, and a "built on top of #N"
+				// sentence elsewhere in the body does not take that back.
 				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalBody})
-			case pol.HeadContainment && k.HeadSHA != "" && s.HeadSHA != "" && contains != nil && contains(s, k):
+			case pol.HeadContainment && !landsAfter[s.Number][k.Number] && k.HeadSHA != "" && s.HeadSHA != "" && contains != nil && contains(s, k):
 				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalHead})
 			}
 		}
@@ -459,7 +560,7 @@ func stackFingerprint(cands []stackCandidate, pol config.StackedPRsPolicy) strin
 	parts := make([]string, 0, len(cands)+1)
 	parts = append(parts, fmt.Sprintf("%t%t%t", pol.Enabled, pol.HeadContainment, pol.BodyConvention))
 	for _, k := range cands {
-		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body), stackDependsOnList(k.DependsOn)))
+		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v:%v:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body), stackDependsOnList(k.DependsOn), stackDependsOnList(k.StackedOn)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "|")
@@ -499,6 +600,12 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 				}
 				cand.DependsOn[d.Number] = true
 			}
+		}
+		for _, n := range ParseStackedOn(cand.Body) {
+			if cand.StackedOn == nil {
+				cand.StackedOn = map[int]bool{}
+			}
+			cand.StackedOn[n] = true
 		}
 		// Only a PR that declares a stack needs its trust worked out.
 		if pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0 {

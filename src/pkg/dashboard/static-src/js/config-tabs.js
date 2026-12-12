@@ -43,6 +43,9 @@
         // Health tab loads it from its own endpoint.
         if (tabId === 'Health') { loadEscalationConfig(); loadWatchdogActivity(); }
         if (tabId === 'Channels') loadChannelsConfig();
+        // Settings → Skills renders a shell synchronously, then lists the
+        // server's /data/skills registry (hosted users cannot read it themselves).
+        if (tabId === 'Skills') loadSkillsPanel();
         // Opening the Model Gateways tab loads the live gateway list and
         // renders the manager into its container.
         if (tabId === 'Model Gateways') {
@@ -347,6 +350,7 @@
         case 'Features': return renderGovFeatures(d.features || {}, d.auto_merge || {}, d.review || {});
         case 'Extensions': return renderGovExtensions(d.features || {});
         case 'Knowledge': return renderGovKnowledgeSharing();
+        case 'Skills': return renderGovSkills();
         case 'Inbox': return renderGovInbox();
         case 'Meetings': return renderGovMeetings();
         case 'Meeting attendee': return renderGovMeetingAttendee();
@@ -372,6 +376,237 @@
       '</div>' +
         renderKnowledgePipelineSection() +
         renderKnowledgeConnectorsSection();
+    }
+
+    // ---- Settings → Skills ----
+    // The registry lives at /data/skills on the hive host. A hosted user has no
+    // PVC access, so this tab reads and writes it through /api/config/skills.
+    // The scheduler re-reads the directory on every kick, so a saved skill takes
+    // effect on the next kick — no restart.
+    const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+    let _skillsState = { data: null, editing: null };
+
+    function renderGovSkills() {
+      return '<div id="skills-panel" class="config-section"><h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Loading the skills registry…</p></div>';
+    }
+
+    async function loadSkillsPanel() {
+      const panel = document.getElementById('skills-panel');
+      if (!panel) return;
+      try {
+        const res = await fetch('/api/config/skills', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        _skillsState.data = data;
+        panel.innerHTML = renderSkillsPanel(data);
+      } catch (e) {
+        panel.innerHTML = '<h3>Skills</h3><p class="text-muted fs-base">Could not load the skills registry: ' + esc(e.message || String(e)) + '</p>';
+      }
+    }
+
+    function skillsRefs(name) {
+      const d = _skillsState.data || {};
+      const agents = (d.agents || []).filter(a => (a.skills || []).includes(name)).map(a => a.name);
+      return { agents, inDefault: (d.default || []).includes(name) };
+    }
+
+    function renderSkillsPanel(data) {
+      const skills = data.skills || [];
+      const cap = data.capBytes || 8192;
+      const rows = skills.length ? skills.map(s => {
+        const name = s.name || '';
+        const status = s.loaded
+          ? '<span class="skills-badge ok">loaded</span>'
+          : '<span class="skills-badge warn">skipped</span><div class="text-muted fs-sm">' + esc(s.skipReason || '') + '</div>';
+        const edit = SKILL_NAME_RE.test(name)
+          ? '<button class="hv-btn btn-secondary btn-sm" data-action="skillsEditSkill" data-arg0="' + esc(name) + '">Edit</button>'
+          : '';
+        return '<tr>' +
+          '<td><code>' + esc(name || s.file) + '</code><div class="text-muted fs-sm">' + esc(s.file) + '</div></td>' +
+          '<td>' + esc(s.version || '') + '</td>' +
+          '<td>' + esc(s.description || '') + '</td>' +
+          '<td>' + esc((s.tags || []).join(', ')) + '</td>' +
+          '<td>' + (s.size || 0) + ' B</td>' +
+          '<td>' + status + '</td>' +
+          '<td>' + edit + ' ' + (SKILL_NAME_RE.test(name)
+            ? '<button class="hv-btn btn-danger btn-sm" data-action="skillsDeleteSkill" data-arg0="' + esc(name) + '">Delete</button>'
+            : '') + '</td>' +
+        '</tr>';
+      }).join('') : '<tr><td colspan="7" class="text-muted">No skill files yet. Create one below.</td></tr>';
+
+      const agentRows = (data.agents || []).map(a =>
+        '<div class="config-field"><label><code>' + esc(a.name) + '</code> skills</label>' +
+        '<input data-skills-agent="' + esc(a.name) + '" placeholder="skill-a, skill-b" value="' + esc((a.skills || []).join(', ')) + '"></div>'
+      ).join('');
+
+      return '<h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Skills are named instruction snippets injected into an agent\'s kick when the agent (or <code>skills.default</code>) names them. Saved files take effect on the <strong>next agent kick — no restart</strong>. Each skill body may be at most ' + cap + ' bytes (8 KiB, the same cap the injector enforces).</p>' +
+        '<p class="text-muted fs-sm">These files live in <code>' + esc(data.dir || '/data/skills') + '</code>. Skills can also come from a repository\'s <code>skills/&lt;name&gt;.md</code> next to its <code>AGENTS.md</code>; those repo-local skills are resolved by name but are not listed here.</p>' +
+        '<div class="config-subgroup">Registry files</div>' +
+        '<table class="gov-table"><thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Tags</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        (skills.some(s => !s.loaded)
+          ? '<p class="text-muted fs-sm">A skipped file is present in the directory but the loader will not inject it — the reason is shown in its row. Fix it here or remove it.</p>'
+          : '') +
+        '<div class="config-subgroup">Create or edit a skill</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label>Name</label><input id="skills-name" placeholder="go-testing" value="' + esc(_skillsState.editing || '') + '"></div>' +
+          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0" aria-describedby="skills-version-help">' +
+            '<div class="config-help" id="skills-version-help">Optional; dotted numeric (1, 1.2 or 1.2.3). Defaults to 0.0.0.</div>' +
+            '<div class="field-error" id="skills-version-error" hidden></div></div>' +
+        '</div>' +
+        '<div class="config-field"><label>Description</label><input id="skills-description" placeholder="One-line summary"></div>' +
+        '<div class="config-field"><label>Tags (comma separated)</label><input id="skills-tags" placeholder="go, testing"></div>' +
+        '<div class="config-field"><label>Body</label>' +
+          '<textarea id="skills-body" rows="12" data-input-action="skillsCountBytes" data-arg-types="t" placeholder="Instructions the agent should follow."></textarea>' +
+          '<div class="config-help"><span id="skills-byte-count">0 / ' + cap + ' bytes</span> — the body only; front matter is not counted.</div>' +
+        '</div>' +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveSkill">Save skill</button> ' +
+        '<button class="hv-btn btn-secondary btn-sm" data-action="skillsNewSkill">New skill</button></div>' +
+        '<div class="config-subgroup">Default skills for every agent ' + yamlHint('skills.default[]') + '</div>' +
+        '<div class="config-field"><label>One name per line</label>' +
+          '<textarea id="skills-default" rows="4" placeholder="company-context">' + esc((data.default || []).join('\n')) + '</textarea>' +
+          '<div class="config-help">Defaults apply first, so an agent gets them even when added later by a level pack. Names may refer to a repo-local skill.</div>' +
+        '</div>' +
+        '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
+        (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveDeclarations">Save assignments</button></div>';
+    }
+
+    function skillsCountBytes(el) {
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      const bytes = new TextEncoder().encode(el.value).length;
+      const out = document.getElementById('skills-byte-count');
+      if (!out) return;
+      out.textContent = bytes + ' / ' + cap + ' bytes';
+      out.style.color = bytes > cap ? 'var(--red)' : '';
+    }
+
+    function skillsNewSkill() {
+      _skillsState.editing = '';
+      ['skills-name', 'skills-version', 'skills-description', 'skills-tags', 'skills-body'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      skillsClearVersionError();
+      skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+    }
+
+    function skillsClearVersionError() {
+      const el = document.getElementById('skills-version-error');
+      if (el) { el.hidden = true; el.textContent = ''; }
+    }
+
+    async function skillsEditSkill(name) {
+      _skillsState.editing = name;
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), { headers: _inceptionAuthHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+        const s = d.skill || {};
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+        set('skills-name', s.name || name);
+        set('skills-version', s.version || '');
+        set('skills-description', s.description || '');
+        set('skills-tags', (s.tags || []).join(', '));
+        set('skills-body', d.body || '');
+        skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+        const body = document.getElementById('skills-body');
+        if (body && body.scrollIntoView) body.scrollIntoView({ block: 'center' });
+      } catch (e) {
+        showToast('Could not load skill: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveSkill() {
+      const name = (document.getElementById('skills-name').value || '').trim().toLowerCase();
+      if (!SKILL_NAME_RE.test(name)) {
+        showToast('Skill name must be lowercase letters, numbers, and hyphens (1–64 chars, starting with a letter or number).', 'error');
+        return;
+      }
+      const body = {
+        version: (document.getElementById('skills-version').value || '').trim(),
+        description: (document.getElementById('skills-description').value || '').trim(),
+        tags: splitConfigLines(document.getElementById('skills-tags').value || ''),
+        body: document.getElementById('skills-body').value || '',
+      };
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      if (new TextEncoder().encode(body.body).length > cap) {
+        showToast('Skill body is larger than the ' + cap + '-byte cap and would be dropped from every kick.', 'error');
+        return;
+      }
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // A bad version is a field error, so it is shown beside the field
+          // rather than only as a transient toast.
+          if (res.status === 422) {
+            const verErr = document.getElementById('skills-version-error');
+            if (verErr) { verErr.textContent = d.error || 'Invalid version.'; verErr.hidden = false; }
+            return;
+          }
+          showToast(d.error || 'Save failed', 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" saved — applies on the next kick, no restart.', 'success');
+        _skillsState.editing = name;
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsDeleteSkill(name) {
+      const refs = skillsRefs(name);
+      let warning = 'Delete skill "' + name + '"? This removes ' + name + '.md from the registry.';
+      if (refs.agents.length || refs.inDefault) {
+        warning += '\n\nIt is still declared' +
+          (refs.agents.length ? ' by: ' + refs.agents.join(', ') : '') +
+          (refs.inDefault ? ' and in skills.default' : '') +
+          '. The server refuses to delete a declared skill; clear the declaration first.';
+      }
+      const ok = await hiveConfirm({ title: 'Delete skill', message: warning, confirmLabel: 'Delete' });
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'DELETE', headers: _inceptionAuthHeaders(),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const list = (d.referencingAgents || []).join(', ');
+          showToast((d.error || 'Delete failed') + (list ? ' (' + list + ')' : ''), 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" deleted.', 'success');
+        if (_skillsState.editing === name) _skillsState.editing = '';
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveDeclarations() {
+      const payload = { default: splitConfigLines(document.getElementById('skills-default').value || ''), agents: {} };
+      document.querySelectorAll('[data-skills-agent]').forEach(el => {
+        payload.agents[el.dataset.skillsAgent] = splitConfigLines(el.value || '');
+      });
+      try {
+        const res = await fetch('/api/config/skills', {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(d.error || 'Save failed', 'error'); return; }
+        showToast('Skill assignments saved — applies on the next kick, no restart.', 'success');
+        if (d && d.skills) { _skillsState.data = d; document.getElementById('skills-panel').innerHTML = renderSkillsPanel(d); }
+        else await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
     }
 
     // ---- Settings → Knowledge → Connectors (#11075) ----

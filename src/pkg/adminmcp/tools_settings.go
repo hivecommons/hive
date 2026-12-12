@@ -72,6 +72,7 @@ var settingsSections = []SettingsSection{
 	{"knowledge_connectors", "/api/config/knowledge/connectors", "Knowledge connectors (credentials are named, never returned)."},
 	{"knowledge_connectors_status", "/api/config/knowledge/connectors/status", "Knowledge connector status and publish target."},
 	{"knowledge_agent_scopes", "/api/config/knowledge/agent-scopes", "Knowledge scopes per agent."},
+	{"skills", "/api/config/skills", "Skills registry (Settings → Skills): every file in /data/skills with its parsed metadata and whether the loader accepts it (with the skip reason when it does not), plus skills.default and each agent's skills."},
 	// Panels the Settings tabs load from outside /api/config.
 	{"upstream_watch", "/api/upstream-watch", "Upstream watch (Features tab): watched repos and their divergence."},
 	{"knowledge_public", "/api/knowledge/public", "Public knowledge sharing (Knowledge tab)."},
