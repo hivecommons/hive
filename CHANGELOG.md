@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.175.0)
+
+### Added
+
+- Inception (spek) sessions can now open in any repository the hive manages, not only the one configured workspace repo ([#23446](https://github.com/hivecommons/hive/issues/23446)): the New session form (and the Inbox "send to a session" dialog) offer a repository picker defaulting to the configured workspace repo, a session seeded from Inbox items defaults to the items' managed repository, and **Publish spec…** now authorizes against "the session's repository is still one the hive manages" instead of the single configured repo — so a spec written for a secondary repo files its RFC and child issues there. A free-form repository is still refused; only the configured workspace repo and `project.repos` entries qualify.
+
+### Fixed
+
+- The Inception session list no longer flips back to a stale state (a running tab showing as preparing, a deleted session returning, a blank terminal) when overlapping session list polls finish out of order. (#23432)
+- On a 1920px-wide screen, skins that place sections in the wide aside lane (Calm Hive, Broadsheet, Mission Control and others) now start that lane beside the first section instead of leaving a blank column beside Overview, and an aside section that is hidden no longer opens an empty lane ([#23457](https://github.com/hivecommons/hive/issues/23457)).
+
 ## 2026-12-12 (v6.174.0)
 
 ### Added
