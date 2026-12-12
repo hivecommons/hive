@@ -200,6 +200,7 @@ func (s ReviewStall) ReviewStallTitle() string {
 // the gate reason, the heads, the dispatch state, the resolved config keys and
 // the exact action.
 func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) string {
+	const autoscaleEnabledKey = "review.reviewers.autoscale.enabled"
 	var b strings.Builder
 	if s.Cause == ReviewStallCauseDispatchDisabled {
 		b.WriteString("gate reason: review-dispatch-disabled (no verdict can be produced: review dispatch is off)\n")
@@ -214,7 +215,7 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 	if len(s.Enforcers) > 0 {
 		fmt.Fprintf(&b, "verdict required by: %s\n", strings.Join(s.Enforcers, ", "))
 	}
-	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewer_autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
+	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, " + autoscaleEnabledKey + ", governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
 	b.WriteString("held heads:\n")
 	for _, p := range s.PRs {
 		fmt.Fprintf(&b, "  - #%d @ %s", p.Number, shortSHA(p.HeadSHA))
@@ -229,7 +230,7 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 	if s.Cause == ReviewStallCauseDispatchDisabled {
 		b.WriteString("action: set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict.\n")
 	} else {
-		b.WriteString("action: free reviewer capacity for this repository - add a reviewer replica or enable review.reviewer_autoscale - or the heads wait for a reviewer that is never idle.\n")
+		b.WriteString("action: free reviewer capacity for this repository: add a replica to a fixed reviewer pool or set " + autoscaleEnabledKey + ": true.\n")
 	}
 	return b.String()
 }
