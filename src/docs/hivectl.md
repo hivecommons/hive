@@ -681,7 +681,7 @@ whole grid area. Press `z` (or `enter`) to zoom the focused pane, and `z` or
 | Pane | Source | Cadence |
 |---|---|---|
 | **Agents** | `GET /api/agents`, joined with live per-agent state pushed over SSE | reconciliation loop |
-| **Governor** | `GET /api/status` (live mode/queue), `GET /api/config/governor` (eval interval) | reconciliation loop |
+| **Governor** | `GET /api/status` (live mode, queue, next evaluation, held lanes), `GET /api/config/governor` (eval interval) | reconciliation loop |
 | **Tokens** | `GET /api/tokens` (counts, required) + `GET /api/cost` (estimate, optional) | activity loop, fixed |
 | **Events** | `GET /api/audit` (newest-first operator/governor activity) | activity loop, fixed |
 | **Runs** | `GET /api/runs` (active run rows); approve/reject verifies `GET /api/runs/{key}` before posting to the plan gate | activity loop, fixed |
@@ -701,6 +701,16 @@ timer would make a *healthy* connection the reason they went stale. (This is
 what `tui T32` / [#5421](https://github.com/hivecommons/hive/issues/5421)
 fixed — earlier builds hung all seven reads off one timer, so a connected
 stream paradoxically made the Tokens and Events panes twelve times staler.)
+
+The **Governor** pane's `next eval` row counts down to the governor's next
+evaluation from the status payload's `nextKickAt` (`in 4m`). It reads `due now`
+for the first minute past that instant and `delayed 13m` after it, as the web
+dashboard's Governor section does. The activity loop re-measures it on every
+tick, so it keeps moving while a healthy stream only reconciles once a minute.
+A hive too old to send `nextKickAt` shows `within 5m`, the configured interval
+as an upper bound. The `next` row lists the agents queued for that evaluation
+(`nextAgents`), and `held` names the standby lanes the governor is holding,
+with the reason (`outreach (out of budget)`).
 
 Both loops fetch once immediately on startup, so the frame fills in before
 either interval elapses. A failed fetch never blanks a pane: the previous

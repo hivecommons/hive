@@ -43,7 +43,7 @@ type GovernorStatus struct {
 	ACMMLevelConfigured bool `json:"acmmLevelConfigured"`
 }
 
-// GovernorState mirrors dashboard.FrontendGovernor field-for-field.
+// GovernorState mirrors the dashboard.FrontendGovernor fields the TUI renders.
 type GovernorState struct {
 	// Active is true whenever the status builder ran buildGovernor at all — it
 	// is hardcoded true there (status_builder.go:1070), so a false here means
@@ -72,14 +72,27 @@ type GovernorState struct {
 	Thresholds GovernorThresholds `json:"thresholds"`
 
 	// NextKick is when the governor next evaluates, and it is a PRE-FORMATTED
-	// LOCAL-TIME DISPLAY STRING ("1/2 3:04 PM MST", formatHumanTime at
-	// status_builder.go:945), not RFC 3339. Two consequences for the pane that
-	// renders it (T7): it cannot be parsed back into an instant reliably (no
-	// seconds, server-local zone abbreviation), so a "in 3m12s" countdown has
-	// to come from GovernorEvalInterval rather than from this string; and it is
-	// empty when the governor has no evaluation interval configured, which is
-	// why the tag carries omitempty.
+	// LOCAL-TIME DISPLAY STRING ("1/2 3:04 PM MST", formatHumanTime), not
+	// RFC 3339, so it cannot be parsed back into an instant reliably (no
+	// seconds, server-local zone abbreviation). It is empty when the governor
+	// has no evaluation interval configured, which is why the tag carries
+	// omitempty.
 	NextKick string `json:"nextKick,omitempty"`
+
+	// NextKickAt is the same instant in RFC 3339 UTC, the form a countdown is
+	// computed from (buildGovernorWithLaneDepths). Hives that predate it send
+	// only NextKick.
+	NextKickAt string `json:"nextKickAt,omitempty"`
+
+	// NextAgents are the agents queued for the governor's next kicks
+	// (governor.State.PendingKicks).
+	NextAgents []string `json:"nextAgents,omitempty"`
+
+	// SuppressedLanes are the standby lanes the governor is holding, and
+	// LanePauseReasons says why, keyed by lane: "budget_exhausted" or a
+	// free-text reason.
+	SuppressedLanes  []string          `json:"suppressed_lanes,omitempty"`
+	LanePauseReasons map[string]string `json:"lane_pause_reasons,omitempty"`
 }
 
 // GovernorThresholds mirrors dashboard.FrontendThresholds. Idle is absent by
