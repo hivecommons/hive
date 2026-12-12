@@ -1,0 +1,9 @@
+{
+  "backend": "freebuff",
+  "tailLines": 15,
+  "expect": {
+    "getCLIState": "ready",
+    "classifyTmuxPane": "PANE_STATE_WORKING"
+  },
+  "note": "Real tmux capture-pane -p dump (freebuff 0.2.38, tmux -x 200 -y 50) mid-turn while the agent ran `sleep 20 && echo woke`: the 'working... <N>s ■ Esc' row sits above the input box and the placeholder reads 'Add to the current task (/ for commands)'. Footer cwd rewritten to /home/dev/workspace."
+}

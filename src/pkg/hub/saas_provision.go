@@ -3532,8 +3532,11 @@ spec:
             add:
             - NET_ADMIN
         readinessProbe:
+          # /api/readyz, NOT /api/health: health answers mid-boot, and with
+          # maxSurge=1/maxUnavailable=0 that early 200 retires the old pod for
+          # one that cannot serve yet. See pkg/dashboard/readiness.go.
           httpGet:
-            path: /api/health
+            path: /api/readyz
             port: {{.DashboardPort}}
           initialDelaySeconds: 5
           periodSeconds: 5

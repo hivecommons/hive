@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v5.482.0)
+
+### Added
+
+- **Freebuff as a T3 experimental contributor backend (local mode only).** `just contribute-hive freebuff local` now runs the free, ad-supported Codebuff CLI as a ClankeR. Freebuff has no sandbox, approval or model flag and no one-shot mode, so local mode refuses to launch without `HIVE_FREEBUFF_DANGEROUSLY_RUN_UNCONFINED=1` and container mode is refused up front. `detect_cli` checks `~/.config/manicode/credentials.json` (its `--version` exits 0 when signed out), and the relay's pane classifier reads Freebuff's TUI from real captures: idle, busy, and the "Press ENTER to login..." screen as needs-login rather than a prompt to dismiss.
+
+### Fixed
+
+- **Readiness now means serving, not "the HTTP server is wired"**: `/api/health` returned `200` as soon as `MarkReady` ran mid-boot (before the heartbeat and lane boot phases and before the governor loop started), so under `maxSurge: 1`/`maxUnavailable: 0` a rolling update could retire the only serving pod for one that was still booting, leaving the route with no ready endpoints. A new `/api/readyz` gates on every boot phase completing plus a bound listener, flips back to non-200 if the listener stops or config is lost, and is now the readinessProbe target in the hosted provisioner template and the base Deployment. `/api/health` keeps its startup/liveness semantics and `/api/livez` remains the liveness probe (v6 #23130, v6 PR #23131).
+
 ## 2026-12-11 (v5.481.1)
 
 ### Fixed

@@ -35,7 +35,7 @@ var digLLM = funcLLM{fn: func(_ context.Context, prompt string) (string, error) 
 
 // deepDiveHarness is bettyHarness with deep dives on and the follow-through
 // timings set.
-func deepDiveHarness(t *testing.T, m meetings.Meeting, progress, timeout time.Duration) *harness {
+func deepDiveHarness(t *testing.T, m meetings.Meeting, progress, timeout time.Duration, mut ...func(*Options)) *harness {
 	t.Helper()
 	resolved := config.MeetingsPersonaConfig{}.Resolve()
 	s := betty.SettingsFrom(resolved)
@@ -51,6 +51,9 @@ func deepDiveHarness(t *testing.T, m meetings.Meeting, progress, timeout time.Du
 		// Fast enough for the tests to see the dots move; production is
 		// DefaultProgressEditEvery (2 s).
 		o.ProgressEditEvery, o.ProgressMaxDuration = 15*time.Millisecond, 10*time.Second
+		for _, f := range mut {
+			f(o)
+		}
 	})
 	h.drops = drops
 	h.m.Platform, h.m.VoiceEnabled = m.Platform, m.VoiceEnabled
