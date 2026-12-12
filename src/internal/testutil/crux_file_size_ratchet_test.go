@@ -52,6 +52,9 @@ func TestCruxFileSizeRatchetRetainsV6ManagerCeiling(t *testing.T) {
 // TestCruxFileSizeRatchet fails when a non-test Go file under src/crux is over
 // its baseline, or over cruxFileSizeLimit when it is not in the baseline.
 func TestCruxFileSizeRatchet(t *testing.T) {
+	if _, err := os.Stat(cruxFileSizeRoot); err != nil {
+		t.Skipf("Crux is consumed as the external module github.com/hivecommons/crux on this line; there is no in-tree %s to measure", cruxFileSizeRoot)
+	}
 	baseline := loadCruxFileSizeBaseline(t)
 	sizes := measureCruxFileSizes(t)
 	if len(sizes) == 0 {

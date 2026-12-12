@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -156,6 +157,9 @@ type cruxOutboundEdge struct {
 // delete. It parses import declarations only, so it runs in well under a
 // second and is fully deterministic.
 func TestCruxOutboundRatchet(t *testing.T) {
+	if _, err := os.Stat(cruxModuleRoots[0]); err != nil {
+		t.Skipf("Crux is consumed as the external module github.com/hivecommons/crux on this line; the in-tree module boundary at %v no longer exists", cruxModuleRoots[0])
+	}
 	edges, files := measureCruxOutbound(t)
 	if files == 0 {
 		t.Fatalf("no .go files found under %v — is the test running from src/internal/testutil?", cruxModuleRoots)

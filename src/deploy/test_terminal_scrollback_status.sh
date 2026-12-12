@@ -43,8 +43,32 @@ fi
 
 # The format under test is read from the shipped sources, never restated here:
 # a copy would keep passing after the real one regressed.
-MANAGER="${ROOT}/src/crux/agent/manager.go"
+#
+# manager.go lives in the Crux module. On this line Crux is consumed as the
+# external module github.com/hivecommons/crux, so resolve its directory from
+# the Go module graph (go list) or, when the go tool is not on PATH here, from
+# the populated module cache. If neither can see the module, skip: this runner
+# has no copy of the format to compare against, and asserting against a stale
+# restatement would defeat the purpose.
+CRUX_MODULE="github.com/hivecommons/crux"
+CRUX_DIR=""
+if command -v go >/dev/null 2>&1; then
+  CRUX_DIR="$(cd "${ROOT}/src" && go list -m -f '{{.Dir}}' "$CRUX_MODULE" 2>/dev/null || true)"
+fi
+if [ -z "$CRUX_DIR" ] || [ ! -d "$CRUX_DIR" ]; then
+  MODCACHE="${GOMODCACHE:-$(go env GOMODCACHE 2>/dev/null || echo "${GOPATH:-${HOME}/go}/pkg/mod")}"
+  for d in "${MODCACHE}"/github.com/hivecommons/crux@*; do
+    [ -d "$d" ] && CRUX_DIR="$d"
+  done
+fi
+MANAGER="${CRUX_DIR}/agent/manager.go"
 ATTACH="${ROOT}/src/deploy/ttyd-tmux.sh"
+if [ -z "$CRUX_DIR" ] || [ ! -f "$MANAGER" ]; then
+  echo "  SKIP: $CRUX_MODULE/agent/manager.go is not available on this runner"
+  echo "        (no go tool and no populated module cache) — cannot cross-check the"
+  echo "        shipped tmux format against the Crux module here"
+  exit 0
+fi
 STATUS_FMT="$(sed -n 's/^\ttmuxStatusRight = "\(.*\)"$/\1/p' "$MANAGER" | head -1)"
 if [ -z "$STATUS_FMT" ]; then
   fail "extract tmuxStatusRight from manager.go" "the anchor moved — this test cannot verify the real format"
@@ -52,7 +76,7 @@ if [ -z "$STATUS_FMT" ]; then
   echo "=== Results: $PASS passed, $FAIL failed ==="
   exit 1
 fi
-pass "status format extracted from src/crux/agent/manager.go (not restated here)"
+pass "status format extracted from $CRUX_MODULE/agent/manager.go (not restated here)"
 
 # The attach path must carry the SAME format, or a session created before the
 # manager change gets a different terminal than one created after.

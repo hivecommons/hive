@@ -22,7 +22,7 @@ cd src/crux && GOWORK=off go build ./cmd/crux  # the same, proving the module bu
 
 The image ships the Hive-hosted one at `/usr/local/bin/crux`. The module's
 binary is what a downstream checkout of `github.com/hivecommons/hive/crux`
-builds; see [`src/crux/README.md`](../crux/README.md). `--version` prints the
+builds; see [`src/crux/README.md`](https://github.com/hivecommons/crux/blob/main/README.md). `--version` prints the
 version set with `-ldflags "-X main.version=…"` (`dev` otherwise).
 
 ## Commands

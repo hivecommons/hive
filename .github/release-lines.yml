@@ -168,9 +168,11 @@ pinned:
   # not a branch this workflow watches (v5 and v6 are release lines too, so
   # they must be excluded explicitly for the same reason — v6 reaches v4's
   # releases through v5).
+  v5-topup.yml: [v4, -v5, -v6, -v7]
   # Post-freeze intake gate for v4 (#7693, runbook §2). It watches PRs into
   # the ONE line the accepted freeze policy (#6346) applies to; v2 is sunset
   # and takes no PRs, and v5/v6 are exactly where non-critical work is sent.
+  v4-freeze-gate.yml: [v4, -v5, -v6, -v7]
   # Automated v5 -> v6 forward-merge cadence (#7563, Track 7). Its only branch
   # filter is the `push` trigger naming the line whose MOVEMENT it reacts to —
   # v5, the source of every v6 top-up. v4 is excluded for the same reason as
@@ -186,12 +188,6 @@ pinned:
   # v7 is the merge TARGET, not a trigger. v7 is not a release line, so it is
   # not listed in `release_lines`; that is deliberate.
   v7-sync.yml: [ -v5]
-  # Publishes src/crux to hivecommons/crux (#14138). crux is published from
-  # v6 ONLY (#21302): the trigger watches v6, `crux/vX.Y.Z` tags must be
-  # reachable from v6, and publishing from two lines would race on
-  # hivecommons/crux main. v4 is feature-frozen and has no src/crux; v5 carries
-  # the identical (inert) file so top-ups never conflict on it.
-  crux-sync.yml: [ -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

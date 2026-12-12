@@ -33,11 +33,10 @@ WORKDIR /src
 # populated. Mount contents never become image layers, so nothing here can
 # ship a stale artifact — the mount is an input cache for `go`, which
 # verifies modules against go.sum regardless of where they come from.
-# src/go.work makes this a two-module workspace (root + the nested Crux
-# module at src/crux, #13536): the root go.mod replaces the Crux module with
-# ./crux, so its go.mod/go.sum must be present before `go mod download`.
+# The root go.mod requires the published Crux module
+# (github.com/hivecommons/crux); `go mod download` fetches it like any other
+# dependency, so only the root module's files are copied here.
 COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
-COPY src/crux/go.mod src/crux/go.sum ./crux/
 RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
 

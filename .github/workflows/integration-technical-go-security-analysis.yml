@@ -93,7 +93,7 @@ jobs:
       run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     - name: Scan
       working-directory: src
-      run: govulncheck ./... ./crux/...
+      run: govulncheck ./...
   gosec:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -130,11 +130,8 @@ jobs:
     - name: Scan
       working-directory: src
       run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ./...'
-    - name: Scan crux module
-      working-directory: src/crux
-      run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text ./...'
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
   golangci-lint:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -159,7 +156,7 @@ jobs:
       with:
         version: v2.13.1
         working-directory: src
-        args: ./... ./crux/...
+        args: ./...
         skip-cache: true
   action-pins:
     name: action pins resolve

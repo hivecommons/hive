@@ -24,6 +24,20 @@ REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 LOG_PATH="/var/run/hive-metrics/token-access.jsonl"
 SPOOL_PATH="/var/run/hive-metrics/token-access-events"
 
+# The permissions watcher lives in the Crux module, which this line consumes as
+# the external module github.com/hivecommons/crux. Resolve its directory from
+# the module graph (or the populated module cache) instead of src/crux.
+CRUX_MODULE="github.com/hivecommons/crux"
+CRUX_DIR=""
+if command -v go >/dev/null 2>&1; then
+  CRUX_DIR="$(cd "${REPO_ROOT}/src" && go list -m -f '{{.Dir}}' "$CRUX_MODULE" 2>/dev/null || true)"
+fi
+if [ -z "$CRUX_DIR" ] || [ ! -d "$CRUX_DIR" ]; then
+  for d in "${GOMODCACHE:-${GOPATH:-${HOME}/go}/pkg/mod}"/github.com/hivecommons/crux@*; do
+    [ -d "$d" ] && CRUX_DIR="$d"
+  done
+fi
+
 ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL + 1)); }
 
@@ -92,7 +106,10 @@ fi
 # 7. The Go permissions watcher never has /var/run/hive-metrics in its roots,
 #    so nothing running as dev after boot can re-open the hole (#6238 / #6277
 #    moved umask handling around; the watcher's roots are the only mode-fixer).
-if grep -q '"/var/run/hive-metrics' "${REPO_ROOT}/src/crux/agent/permissions_watcher.go"; then
+WATCHER="${CRUX_DIR}/agent/permissions_watcher.go"
+if [ -z "$CRUX_DIR" ] || [ ! -f "$WATCHER" ]; then
+  echo "  SKIP: cannot locate ${CRUX_MODULE}/agent/permissions_watcher.go on this runner"
+elif grep -q '"/var/run/hive-metrics' "$WATCHER"; then
   bad "the permissions watcher walks /var/run/hive-metrics and could loosen the audit log"
 else
   ok "the permissions watcher does not walk /var/run/hive-metrics"

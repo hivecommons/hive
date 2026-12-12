@@ -11,7 +11,6 @@ ARG BASE_REGISTRY=mirror.gcr.io/library
 FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
-COPY src/crux/go.mod src/crux/go.sum crux/
 RUN go mod download
 COPY src/ .
 ARG TARGETOS
