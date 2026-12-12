@@ -1,1 +1,0 @@
-- fix: a `/hive decision approve` (or the dashboard Approve) that released a review swarm `requires_human` or `reject` hold at the merge gate is now recorded in the review hold release ledger, so `/api/review/pipeline` and the your-turn card drop the hold too instead of leaving the pull request in Decide with "Hive's review needs a human decision" (#23266).

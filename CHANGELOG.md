@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.162.0)
+
+### Added
+
+- **Fork fixes the upstream still needs are labelled `upstream-candidate`.** A fork opts in per repo with `upstream_watch.repos.<repo>.candidates: true` (and an optional `candidates_since: YYYY-MM-DD`). Each watch pass then checks the fork's merged hive-authored fix PRs against the upstream default branch. A PR whose code-only diff (no docs, tests or the fork's own CI) still applies cleanly gets the label and a comment naming the upstream commit checked. One the upstream already carries, one already sent upstream from the fork, and one that no longer applies are recorded with the reason. Turning it on backfills earlier fixes a capped batch per pass. A labelled candidate is checked again daily, and its label comes off with a note once the change reaches the upstream or stops applying. Nothing is ever written to the upstream. The Upstream Watch panel, `GET`/`PUT /api/upstream-watch` and the admin MCP `upstream_watch` operation show and set it ([#23142](https://github.com/hivecommons/hive/issues/23142)).
+
+### Changed
+
+- **A filer refused its own filed-for-help issue is told to wait, not to ask the owner** ([#23105](https://github.com/hivecommons/hive/issues/23105)). With `project.filed_for_help_release_after` set to a duration, the refusal now names the time the issue is handed back and tells the agent not to ask a maintainer to remove the `hive:filed-for-help` marker, so agents stop posting owner-asks that the setting already resolves.
+
+### Fixed
+
+- fix: a `/hive decision` posted on an issue after the hive lifted its park (a `blocked` review-backlog issue unblocked when its PR merged) is no longer silently ignored while the "What to reply" notice still offers it (#23115). The un-park sweep now answers it once on an open issue that carries the hive's notice, records the text as direction ("Direction recorded from @you"), adds `approved-direction` and writes the audit row, without touching the issue's stage.
+- The "failed to persist contributor knowledge state" warning now includes the underlying error in its message so repeated reports can be classified.
+- fix: a `/hive decision approve` (or the dashboard Approve) that released a review swarm `requires_human` or `reject` hold at the merge gate is now recorded in the review hold release ledger, so `/api/review/pipeline` and the your-turn card drop the hold too instead of leaving the pull request in Decide with "Hive's review needs a human decision" (#23266).
+- The supersession sweep no longer marks an open PR as superseded by a PR that merged before its claimed issue was last reopened, so a fix for a reused CI-alert issue is no longer parked for a person to approve; the close-on-merge reopen note now names a bot reopener instead of calling it a person ([#23267](https://github.com/hivecommons/hive/issues/23267)).
+- Sign the PR body of an adoption (supersede) copy with the `-- hive: agent=adoption` signature line, so repositories that require it no longer fail the copy's `signature` check and stall it ([#23272](https://github.com/hivecommons/hive/issues/23272)).
+- Dashboard no longer reserves an empty 480px aside column on viewports 1920px wide and up; the aside lane opens only when a section is placed in it ([#23280](https://github.com/hivecommons/hive/issues/23280)).
+- The hive's own PR whose only red check is outside the base branch's required set is no longer sent to `stage/070-fixing` and parked as fix-stalled on the owner; it waits on its review, soak or merge like a green head. A person's or contributor's PR is still returned with the optional check named (#23223).
+- On phone form factors the new bottom navigation bar no longer covers the open Hive Chat sheet; the sheet's send row was behind the bar and its taps were swallowed (regression from #23140, caught by the Hive Chat phone sweep).
+
+### Security
+
+- New `github.allowed_installation_accounts` lists, by numeric account ID, the accounts a hive accepts GitHub App installations from. When set, an installation on any other account never gets a token, its webhooks are dropped before any handler runs, and it is reported on its installation webhook and at startup. It stays installed unless the separate opt-in `github.remove_off_list_installations: true` is also set, in which case it is removed through `DELETE /app/installations/{id}`. The hive's own configured installation is never removed, nor is any installation of a shared App whose owner is not on the list. Settings → Forge App → GitHub webhooks shows the list and the refused installations (#22836).
+
 ## 2026-12-12 (v6.161.0)
 
 ### Added
