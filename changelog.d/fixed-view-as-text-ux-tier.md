@@ -1,0 +1,1 @@
+- The sessions "View as text" button now carries a beginner experience tag, so it shows at every dashboard tier and the untagged-control ratchet on v6 passes again.
