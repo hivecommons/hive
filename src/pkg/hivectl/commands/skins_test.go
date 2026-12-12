@@ -16,6 +16,24 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/theme"
 )
 
+// executeSkinsDev runs `skins dev` with an already-cancelled context. The
+// command still parses and validates its arguments and starts the preview, but
+// the closed context stops it immediately instead of blocking for Ctrl+C. A
+// plain Execute() waits forever for an interrupt, which made the flag tests
+// hang until the package-wide timeout.
+func executeSkinsDev(t *testing.T, stdin string, args ...string) string {
+	t.Helper()
+	var outBuf, errBuf strings.Builder
+	root := NewRootCommand(strings.NewReader(stdin), &outBuf, &errBuf)
+	root.SetArgs(args)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := root.ExecuteContext(ctx); err != nil {
+		t.Fatalf("skins dev %q: %v (stderr: %s)", args, err, errBuf.String())
+	}
+	return outBuf.String()
+}
+
 // TestSkinsValidateValidSkin tests that a valid skin passes validation.
 func TestSkinsValidateValidSkin(t *testing.T) {
 	validSkin := &skin.Skin{
@@ -1858,14 +1876,9 @@ func TestSkinsDevWithSurfaceFlag(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--surface", "hub", "--port", "0"})
-	err = root.Execute()
-	// Command will fail because it tries to start server on port 0 in test
-	// but we verify the flag parsing works
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--surface", "hub", "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -1903,12 +1916,9 @@ func TestSkinsDevWithFFFlag(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--ff", "phone", "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--ff", "phone", "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -1946,12 +1956,9 @@ func TestSkinsDevWithModeFlag(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--mode", "light", "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--mode", "light", "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -1989,12 +1996,9 @@ func TestSkinsDevWithNoOpenFlag(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--no-open", "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--no-open", "--port", "0")
+	if strings.Contains(out, "Skin preview running") {
+		t.Errorf("--no-open still printed the preview URL: %q", out)
 	}
 }
 
@@ -2032,12 +2036,9 @@ func TestSkinsDevFileFlag(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", "--file", skinPath, "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", "--file", skinPath, "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -2069,12 +2070,9 @@ func TestSkinsDevStdinFlag(t *testing.T) {
 	}
 	validSkin.Digest = digest
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(string(canonical)), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", "--stdin", "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, string(canonical), "skins", "dev", "--stdin", "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -2116,12 +2114,9 @@ func TestSkinsDevDirectory(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinDir, "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinDir, "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -2160,12 +2155,9 @@ func TestSkinsDevDefaultSurface(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
@@ -2208,12 +2200,9 @@ func TestSkinsDevDefaultMode(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs([]string{"skins", "dev", skinPath, "--port", "0"})
-	err = root.Execute()
-	if err != nil {
-		// Expected to fail in test environment
+	out := executeSkinsDev(t, "", "skins", "dev", skinPath, "--port", "0")
+	if !strings.Contains(out, "Skin preview running") {
+		t.Errorf("dev did not report a running preview: %q", out)
 	}
 }
 
