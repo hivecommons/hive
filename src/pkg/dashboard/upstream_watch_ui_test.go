@@ -40,7 +40,7 @@ func TestUpstreamWatchUIHasNoUndefinedCallees(t *testing.T) {
 		"loadUpstreamWatch", "esc", "showToast", "hiveConfirm", "putUpstreamWatch",
 		"upstreamWatchControls", "upstreamWatchRepoEditor", "upstreamWatchBare",
 		"upstreamWatchToggle", "upstreamWatchSaveInterval", "upstreamWatchAddFork",
-		"upstreamWatchSaveRepo", "upstreamWatchRemoveRepo",
+		"upstreamWatchSaveRepo", "upstreamWatchRemoveRepo", "upstreamCandidatesView",
 	} {
 		defined := regexp.MustCompile(`(?:function\s+` + regexp.QuoteMeta(fn) + `\s*\(|(?:const|let|var)\s+` + regexp.QuoteMeta(fn) + `\s*=)`)
 		if !jsDeclaredNear(html, fn, defined) {
@@ -58,6 +58,12 @@ func TestUpstreamWatchUIHasNoUndefinedCallees(t *testing.T) {
 		"it.issue_url", "it.state", "it.recorded_at",
 		"data.interval", "data.project_repos", "repo.config", "c.upstream",
 		"c.sources", "c.branch", "c.pr_labels", "c.max_issues_per_run", "c.label",
+		"c.candidates", "c.candidates_since", "repo.candidates", "cand.enabled",
+		"cand.backfilling", "cand.label", "cand.cursor", "cand.last_run_at",
+		"cand.counts", "cand.open", "cand.recent", "it.pr_url", "it.pr",
+		"it.title", "it.issue", "it.merged_at", "it.backfill", "it.status",
+		"it.reason", "it.upstream_pr", "it.upstream_pr_url", "it.upstream_branch",
+		"it.upstream_sha", "it.checked_at", "it.labeled",
 	} {
 		if !strings.Contains(html, field) {
 			t.Errorf("upstream-watch panel never reads %s", field)

@@ -1013,8 +1013,10 @@
     // /api/upstream-watch: upstream followed, watermark and last run,
     // surfaced/ported/dismissed counts, and the recent upstream refs with their
     // fork issue. Each recent PR row offers "port this" — the upstream patch
-    // the fixer agent is handed when it picks the issue up. Edits go to the
-    // owner-only PUT /api/config/upstream-watch.
+    // the fixer agent is handed when it picks the issue up. A fork with
+    // upstream candidates on also lists the merged hive fix PRs the upstream
+    // still lacks (#23142). Edits go to the owner-only PUT
+    // /api/config/upstream-watch.
     async function loadUpstreamWatch() {
       const out = document.getElementById('upstream-watch-panel');
       if (!out) return;
@@ -1038,6 +1040,7 @@
           rows.push(`<div class="mt-2"><strong>${esc(repo.repo)}</strong> follows ${repo.upstream ? `<code>${esc(repo.upstream)}</code>` : '<span class="text-warn">an unresolved upstream</span>'}</div>`);
           rows.push(upstreamWatchRepoEditor(repo));
           rows.push(`<div>Watermark ${esc(when(repo.watermark))} · last run ${esc(when(repo.last_run_at))} · surfaced ${repo.surfaced || 0} · ported ${repo.ported || 0} · dismissed ${repo.dismissed || 0} · skipped ${repo.skipped || 0}</div>`);
+          rows.push(upstreamCandidatesView(repo, when));
           const recent = Array.isArray(repo.recent) ? repo.recent : [];
           if (!recent.length) {
             rows.push('<div>No upstream items recorded yet.</div>');
@@ -1055,6 +1058,32 @@
       } catch (err) {
         out.textContent = `Failed to load upstream watch: ${err.message}`;
       }
+    }
+
+    // upstreamCandidatesView renders a fork's upstream candidates (#23142):
+    // the labelled merged hive fix PRs the upstream still lacks, newest merge
+    // first, then the latest checks of every other outcome with the reason.
+    function upstreamCandidatesView(repo, when) {
+      const cand = repo.candidates;
+      if (!cand) return '';
+      const counts = cand.counts || {};
+      const mode = cand.enabled ? (cand.backfilling ? 'on, backfilling' : 'on') : 'off';
+      const link = (url, text) => url ? `<a class="text-accent" href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+      const row = it => {
+        const issue = it.issue ? link(it.issue_url, `#${it.issue}`) : '—';
+        const via = it.upstream_pr ? ` (${link(it.upstream_pr_url, it.upstream_pr)})` : '';
+        const at = it.upstream_sha ? `<code>${esc(it.upstream_branch || '')}@${esc(String(it.upstream_sha).slice(0, 12))}</code>` : '—';
+        return `<tr><td>${link(it.pr_url, `#${it.pr}`)} ${esc(it.title || '')}</td><td>${issue}</td><td>${esc(when(it.merged_at))}${it.backfill ? ' (backfill)' : ''}</td><td>${esc(it.status || '')}</td><td>${esc(it.reason || '')}${via}</td><td>${at}</td><td>${esc(when(it.checked_at))}</td></tr>`;
+      };
+      const head = '<thead><tr><th>Fork PR</th><th>Issue</th><th>Merged</th><th>Status</th><th>Result</th><th>Checked against</th><th>Checked</th></tr></thead>';
+      const parts = [`<div class="mt-2"><strong>Upstream candidates</strong> (${esc(mode)}) · label <code>${esc(cand.label || 'upstream-candidate')}</code> · scanned through ${esc(when(cand.cursor))} · last run ${esc(when(cand.last_run_at))} · candidates ${counts.candidate || 0} · already upstream ${counts.upstream || 0} · sent ${counts.sent || 0} · does not apply ${counts.does_not_apply || 0} · no code ${counts.no_code || 0}</div>`];
+      const open = Array.isArray(cand.open) ? cand.open : [];
+      parts.push(open.length
+        ? `<table class="hv-upstream-watch-table">${head}<tbody>${open.map(row).join('')}</tbody></table>`
+        : `<div>${cand.last_run_at ? 'No open upstream candidates.' : 'Not checked yet — the next watch pass scans the merged fix PRs.'}</div>`);
+      const recent = (Array.isArray(cand.recent) ? cand.recent : []).filter(it => !(it.status === 'candidate' && it.labeled));
+      if (recent.length) parts.push(`<details><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
+      return parts.join('');
     }
 
     // upstreamWatchBare drops an org prefix so a YAML key spelled "org/repo"
@@ -1104,6 +1133,8 @@
           <label>PR labels <input type="text" data-uw-field="pr_labels" value="${esc(labels)}" placeholder="all merged PRs" title="Comma-separated. Only merged PRs carrying one of these labels are surfaced. Blank = all."></label>
           <label>Max issues per run <input type="number" min="0" data-uw-field="max_issues_per_run" value="${c.max_issues_per_run || 0}" title="0 = no cap"></label>
           <label>Issue label <input type="text" data-uw-field="label" value="${esc(c.label || '')}" placeholder="upstream/port"></label>
+          <label title="Label merged hive fix PRs in this fork whose code-only diff still applies cleanly to the upstream default branch as upstream-candidate. Nothing is sent upstream."><input type="checkbox" data-uw-field="candidates" ${c.candidates ? 'checked' : ''}> Upstream candidates</label>
+          <label>Candidates since <input type="date" data-uw-field="candidates_since" value="${esc(c.candidates_since || '')}" title="Merge date the candidates backfill starts from. Blank = start_from, else the fork point. Changing it restarts the scan from the new date."></label>
           <button class="hv-btn btn-secondary btn" data-action="upstreamWatchSaveRepo" data-repo="${esc(repo.repo)}">Save</button>
           <button class="hv-btn btn-secondary btn" data-action="upstreamWatchRemoveRepo" data-repo="${esc(repo.repo)}">Remove</button>
         </div>`;
@@ -1163,6 +1194,8 @@
         pr_labels: field('pr_labels').value.split(',').map(v => v.trim()).filter(Boolean),
         max_issues_per_run: Number.isFinite(cap) ? cap : 0,
         label: field('label').value.trim(),
+        candidates: field('candidates').checked,
+        candidates_since: field('candidates_since').value.trim(),
       } } }, `Saved upstream watch for ${repo}`);
     }
 

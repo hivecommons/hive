@@ -20,6 +20,8 @@ type upstreamWatchRepoPatch struct {
 	MaxIssuesPerRun *int      `json:"max_issues_per_run,omitempty"`
 	Label           *string   `json:"label,omitempty"`
 	StartFrom       *string   `json:"start_from,omitempty"`
+	Candidates      *bool     `json:"candidates,omitempty"`
+	CandidatesSince *string   `json:"candidates_since,omitempty"`
 }
 
 // handleUpstreamWatchConfigPut edits the upstream_watch block from the
@@ -121,6 +123,12 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 		}
 		if patch.StartFrom != nil {
 			entry.StartFrom = sanitizeString(*patch.StartFrom)
+		}
+		if patch.Candidates != nil {
+			entry.Candidates = *patch.Candidates
+		}
+		if patch.CandidatesSince != nil {
+			entry.CandidatesSince = sanitizeString(*patch.CandidatesSince)
 		}
 		next.Repos[bare] = entry
 	}

@@ -56,6 +56,7 @@ func TestUpstreamWatchConfigPutRejected(t *testing.T) {
 		{"bad branch", `{"repos":{"repo2":{"sources":["commits"],"branch":"bad..branch"}}}`, "invalid branch"},
 		{"negative cap", `{"repos":{"repo1":{"max_issues_per_run":-1}}}`, "max_issues_per_run"},
 		{"bad start_from", `{"repos":{"repo1":{"start_from":"June"}}}`, "start_from"},
+		{"bad candidates_since", `{"repos":{"repo1":{"candidates":true,"candidates_since":"June"}}}`, "candidates_since"},
 		{"foreign org", `{"repos":{"other/repo2":{}}}`, "not listed in project.repos"},
 	}
 	for _, tc := range cases {
@@ -130,6 +131,11 @@ func TestUpstreamWatchConfigPutEdits(t *testing.T) {
 		{"start_from round-trips", `{"repos":{"repo1":{"start_from":"2026-06-01"}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
 			if r := w.Repos["repo1"]; r.StartFrom != "2026-06-01" || r.Upstream != "up/stream" {
 				t.Errorf("repo1 = %+v, want start_from 2026-06-01 and upstream unchanged", r)
+			}
+		}},
+		{"candidates round-trip", `{"repos":{"repo1":{"candidates":true,"candidates_since":"2026-05-01"}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
+			if r := w.Repos["repo1"]; !r.Candidates || r.CandidatesSince != "2026-05-01" || r.Upstream != "up/stream" {
+				t.Errorf("repo1 = %+v, want candidates on since 2026-05-01 and upstream unchanged", r)
 			}
 		}},
 		{"commits source and branch", `{"repos":{"repo1":{"sources":["commits"],"branch":"NetHack-5.0"}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
