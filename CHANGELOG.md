@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.164.2)
+
+### Fixed
+
+- Hub feedback issue lookup (`GET /api/feedback/issues`) errors now return 424 with `X-Hive-Status` so the hosted Ingress does not hide the hub's JSON reason behind "hive unavailable", and the spoke escalates sustained feedback refresh failures (6+ consecutive failures spanning at least 1 hour) from INFO to WARN with the upstream reason ([#23268](https://github.com/hivecommons/hive/issues/23268)).
+- A `/hive decision <text>` on a hive-authored PR that needs no code change (for example "keep it as it is") no longer stalls the PR at `stage/070-fixing` forever: when the fix run for the decision ends with the head unchanged, the PR goes back to the owner at `stage/085-needs-decision` with a note to reply `/hive decision approve <reason>` to merge that head, and the decision reply now says the same for an owner who meant merge it as it is ([#23273](https://github.com/hivecommons/hive/issues/23273)).
+
 ## 2026-12-12 (v6.164.1)
 
 ### Fixed
