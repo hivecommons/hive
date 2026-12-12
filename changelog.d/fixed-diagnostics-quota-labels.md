@@ -1,1 +1,0 @@
-- The Diagnostics quota pills in the collapsed headline now show their full labels instead of clipping them to an ellipsis at 5.6rem. The quota fraction stays on one line and whole pills wrap onto another row on narrow screens rather than being cut off (#23235).
