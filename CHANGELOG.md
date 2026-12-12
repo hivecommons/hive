@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.170.0)
+
+### Added
+
+- The hub now stores and exposes the relay's optional `model_source` (observed, configured, router_alias or unknown) and `resolved_model` (kept only for a router alias) on the fleet, activity feed and run history, so a routed model alias is no longer read as the model that answered. (#23359)
+
+### Fixed
+
+- fix(dashboard): record model_source/resolved_model on failed runs (#23406)
+- **The `hivectl tui` Runs pane now shows a failed read instead of `waiting for data` forever.** A failed initial read names the HTTP status or "dashboard unreachable", a failed refresh keeps the last rows marked stale, and the next successful read clears the message.
+
 ## 2026-12-12 (v6.169.0)
 
 ### Added
