@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.165.1)
+
+### Fixed
+
+- **The hive no longer merges the base into a PR its own adoption copy supersedes** ([#23328](https://github.com/hivecommons/hive/issues/23328)). Once the hive opened a copy of a stalled contributor PR, the stale-red base refresh still treated the original (back at `stage/072-returned-to-contributor`) as a candidate and kept pushing `Merge branch 'master'` commits onto it as the hive App. Every unsolicited base sync (the stale-red and missing-check base refresh, the automerge behind-refresh, admitted-head recovery and prfollowup's owner-gated sync) now reads one stage-record check and leaves a superseded original's branch alone while its copy is open; a copy closed unmerged makes the original syncable again.
+
 ## 2026-12-12 (v6.165.0)
 
 ### Added
