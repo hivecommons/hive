@@ -1285,6 +1285,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	if cfg != nil {
 		org = cfg.Project.Org
 	}
+	env.reviewSwarm.org = org
 	env.reviewSwarm.answer = decisionAnswerLookup(org)
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)

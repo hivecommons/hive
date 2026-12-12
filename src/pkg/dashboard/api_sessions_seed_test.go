@@ -16,6 +16,55 @@ import (
 	"github.com/hivecommons/hive/pkg/inbox"
 )
 
+// A session created for seeded items opens in the items' repository when
+// they unanimously name a managed one (#23446); an explicit repo still
+// wins, and items naming no (or an unmanaged) repository keep the default.
+func TestSessionCreateSeedDefaultsToItemsRepo(t *testing.T) {
+	e := newSessionTestEnv(t, true)
+	src := withSeedInbox(t, e)
+	e.s.deps.Config.Project.Org = "acme"
+	e.s.deps.Config.Project.Repos = []string{"widgets", "other"}
+	e.s.deps.Config.Project.PrimaryRepo = "widgets"
+
+	src.items[1].Routes = map[string]*inbox.RouteState{
+		inbox.DestSpekRFC: {Status: inbox.StatusFiled, Repo: "acme/other"},
+	}
+	rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "seeded", "vendor": "claude", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("seeded create = %d: %s", rec.Code, rec.Body.String())
+	}
+	sess, _ := decodeSessionJSON(t, rec)["session"].(map[string]any)
+	id, _ := sess["id"].(string)
+	if sess["workspace_repo"] != "acme/other" {
+		t.Fatalf("seeded session workspace_repo = %v, want acme/other", sess["workspace_repo"])
+	}
+	if got := e.waitSettled(t, id); got.WorkspaceRepo != "acme/other" {
+		t.Fatalf("seeded record = %+v, want acme/other", got)
+	}
+
+	// An explicit pick beats the seed default.
+	rec = e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "explicit", "vendor": "claude", "repo": "acme/widgets", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("explicit seeded create = %d: %s", rec.Code, rec.Body.String())
+	}
+	sess, _ = decodeSessionJSON(t, rec)["session"].(map[string]any)
+	if sess["workspace_repo"] != "acme/widgets" {
+		t.Fatalf("explicit session workspace_repo = %v, want acme/widgets", sess["workspace_repo"])
+	}
+
+	// An unmanaged item repository is not a default: the configured
+	// workspace repo is used instead.
+	src.items[1].Routes[inbox.DestSpekRFC].Repo = "evil/widgets"
+	rec = e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "unmanaged", "vendor": "claude", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("unmanaged-seed create = %d: %s", rec.Code, rec.Body.String())
+	}
+	sess, _ = decodeSessionJSON(t, rec)["session"].(map[string]any)
+	if sess["workspace_repo"] != "acme/widgets" {
+		t.Fatalf("unmanaged-seed session workspace_repo = %v, want default acme/widgets", sess["workspace_repo"])
+	}
+}
+
 // seedTestSource is an inbox.Source with fixed items and contents.
 type seedTestSource struct {
 	items    []inbox.Item

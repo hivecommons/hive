@@ -191,6 +191,59 @@ func TestSessionsSweeperLocksSharedClonesAtBoot(t *testing.T) {
 	}
 }
 
+// A create may pick any repository the hive offers sessions in (#23446):
+// the list names them (default first), the pick is stored canonically and
+// opened, and an unmanaged or malformed pick is refused before anything
+// starts.
+func TestSessionsCreateWithExplicitRepo(t *testing.T) {
+	e := newSessionTestEnv(t, true)
+	e.s.deps.Config.Project.Org = "acme"
+	e.s.deps.Config.Project.Repos = []string{"widgets", "other"}
+	e.s.deps.Config.Project.PrimaryRepo = "widgets"
+
+	list := decodeSessionJSON(t, e.do(t, callerRW, "GET", "/api/sessions", nil))
+	ws, _ := list["workspace"].(map[string]any)
+	repos, _ := ws["repos"].([]any)
+	if len(repos) != 2 || repos[0] != "acme/widgets" || repos[1] != "acme/other" {
+		t.Fatalf("list workspace repos = %v, want [acme/widgets acme/other]", ws["repos"])
+	}
+	if ws["repo"] != "acme/widgets" {
+		t.Fatalf("list workspace repo = %v, want the default acme/widgets", ws["repo"])
+	}
+
+	rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "arch", "vendor": "claude", "repo": "ACME/Other"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("create with a managed repo = %d: %s", rec.Code, rec.Body.String())
+	}
+	sess, _ := decodeSessionJSON(t, rec)["session"].(map[string]any)
+	id, _ := sess["id"].(string)
+	if id == "" || sess["workspace_repo"] != "acme/other" {
+		t.Fatalf("created session = %v, want workspace_repo acme/other", sess)
+	}
+	got := e.waitSettled(t, id)
+	if got.Status != sessionStatusRunning || got.WorkspaceRepo != "acme/other" {
+		t.Fatalf("settled record = %+v, want running in acme/other", got)
+	}
+	if want := e.rt.SessionWorkspaceDir(id, "acme/other"); got.Workspace != want {
+		t.Errorf("record workspace = %q, want %q", got.Workspace, want)
+	}
+	started := e.rt.startedSpecs()
+	if len(started) != 1 || started[0].WorkspaceRepo != "acme/other" {
+		t.Fatalf("started specs = %+v, want one in acme/other", started)
+	}
+
+	for _, repo := range []string{"evil/widgets", "acme/gone", "not-a-repo", "https://github.com/acme/other"} {
+		before := len(e.rt.startedSpecs())
+		rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "bad", "vendor": "claude", "repo": repo})
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("create with repo %q = %d, want 400", repo, rec.Code)
+		}
+		if after := len(e.rt.startedSpecs()); after != before {
+			t.Errorf("create with repo %q started a session (%d -> %d specs)", repo, before, after)
+		}
+	}
+}
+
 // Without a project repo (or with a malformed one) sessions keep their own
 // empty work dir and the API says so.
 func TestSessionsWithoutWorkspaceRepo(t *testing.T) {
