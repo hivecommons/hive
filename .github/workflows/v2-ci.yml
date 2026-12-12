@@ -1005,6 +1005,7 @@ jobs:
           bash -n bin/contributor-relay.sh
           node bin/contributor-relay.test.js
           node --test bin/mlx-backend.test.js
+          node --test bin/model-rotation.test.js
 
       # bin/vibe-kanban-mirror.js (#10641): report-only hive → vibe-kanban
       # mirror, exercised against a fake MCP stdio server.
