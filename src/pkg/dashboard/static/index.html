@@ -10186,14 +10186,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
        lane does not exist and aside sections are ordinary full-span
        sections. */
     @media (min-width: 120rem) {
-      #hive-dashboard-root {
+      #hive-dashboard-root:has(> .region-aside) {
         grid-template-columns: repeat(12, minmax(0, 1fr)) minmax(var(--skin-aside-min), var(--skin-aside-max));
       }
-      #hive-dashboard-root > * { grid-column: 1 / -2; }
-      #hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / -2; }
-      #hive-dashboard-root > [data-dashboard-section].span-half { grid-column: span 6; }
-      #hive-dashboard-root > [data-dashboard-section].span-third { grid-column: span 4; }
-      #hive-dashboard-root > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
+      #hive-dashboard-root:has(> .region-aside) > * { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-full { grid-column: 1 / -2; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-half { grid-column: span 6; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].span-third { grid-column: span 4; }
+      #hive-dashboard-root:has(> .region-aside) > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
     }
 
     /* The owner's layout-lock policy hides the grips: viewers cannot reorder
