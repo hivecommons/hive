@@ -684,7 +684,7 @@ whole grid area. Press `z` (or `enter`) to zoom the focused pane, and `z` or
 | **Governor** | `GET /api/status` (live mode, queue, next evaluation, held lanes), `GET /api/config/governor` (eval interval) | reconciliation loop |
 | **Tokens** | `GET /api/tokens` (counts, required) + `GET /api/cost` (estimate, optional) | activity loop, fixed |
 | **Events** | `GET /api/audit` (newest-first operator/governor activity) | activity loop, fixed |
-| **Runs** | `GET /api/runs` (active run rows); approve/reject verifies `GET /api/runs/{key}` before posting to the plan gate | activity loop, fixed |
+| **Runs** | `GET /api/runs` (active run rows); approve/reject verifies `GET /api/runs/{key}` before posting to the plan gate; `GET /api/plans` and draft plans' `GET /api/plan/{epic}` for the plan gates section | activity loop, fixed |
 
 The **reconciliation loop** is what the SSE connection status affects: every
 5 seconds while the stream is down or has not proven itself yet, stretching to
@@ -763,7 +763,7 @@ only the configured enabled bit, with `—` in STATE.
 | `K` | Kick the selected agent now | Agents pane |
 | `r` | Focus the Runs pane | global |
 | `A` | Open the ACMM level overlay | global |
-| `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint | Agents / Runs panes |
+| `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint or plan gate | Agents / Runs panes |
 | `x` | Reject the selected run checkpoint | Runs pane |
 | `H` | Open the Hives overlay — your contributor profiles, with `enter` to switch | global |
 | `C` | Open the read-only Contributors roster (`r` refresh, `esc` close) | global |
@@ -823,6 +823,24 @@ checkpoint; `x` rejects it. Before either write the TUI checks `/api/role`,
 refetches the selected row via `GET /api/runs/{key}`, and then posts to the
 plan approve/reject route named by `plan_epic_id`. Non-human waits are no-ops
 with a footer explanation, and a 403 reads `owner access required`.
+
+Below the runs, a **PLAN GATES** section lists the plan gates waiting on the
+owner, read from `GET /api/plans` (and `GET /api/plan/{epic}` for draft plans).
+A `design` row is a plan whose design is `requested` or `needs_human`; a
+`child` row is an open `human_required` task in a draft plan. Each row names
+the plan, and a child row also names the child. `a` on a gate row opens a
+confirmation (`y` confirm, `n` / `esc` cancel) that shows the gate kind, the
+target plan and, for a child gate, the child. On `y` the TUI checks
+`/api/role`, re-reads `GET /api/plan/{epic}`, and sends only the selected
+gate's action: `POST /api/plan/{epic}/design/approve` for a design gate, or
+`POST /api/plan/{epic}/child/{child}` with
+`{"action":"retag","execution":"agent_suitable"}` for a child gate, which hands
+the task to the agent fleet as the web dashboard's plan review does. If the
+gate changed since it was listed, nothing is sent. Either way, the footer shows
+the server's result (a 403 reads `owner access required`) and the panes
+refresh; a gate leaves the list only when the next read says it is no longer
+pending. `x` on a gate row does nothing: there is no reject route for these
+gates.
 
 #### Pause / resume
 

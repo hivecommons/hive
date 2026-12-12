@@ -244,16 +244,7 @@ func (m *Manager) pollTmuxOutputForAgent(agent *AgentProcess, ctx context.Contex
 					switch agent.decideTokenRestart(now) {
 					case tokenRestartGiveUp:
 						if !agent.tokenRestartGaveUp {
-							agent.tokenRestartGaveUp = true
-							diag := m.diagnoseStuckLogin(agent)
-							agent.LastError = diag
-							m.logger.Warn("giving up on token-triggered restart: the agent is still at a login prompt",
-								"agent", agent.Name,
-								"attempts", agent.tokenRestartAttempts,
-								"restarts_24h", agent.tokenRestartsInWindow(now),
-								"window_max", tokenRestartWindowMax,
-								"diagnosis", diag,
-							)
+							m.logTokenRestartGiveUp(agent, tail, now)
 						}
 						// Deliberately NOT `continue`: this disables only the
 						// token-triggered restart. The TLS-error and hung-CLI

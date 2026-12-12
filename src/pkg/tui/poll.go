@@ -238,6 +238,7 @@ func (m model) pollActivity() tea.Cmd {
 		m.fetchCosts(),
 		m.fetchEvents(),
 		m.fetchRuns(),
+		m.fetchPlanGates(),
 	}
 	// The Contributors overlay refreshes on this cadence only while it is
 	// open: nothing else in the frame renders the roster, so reading it with

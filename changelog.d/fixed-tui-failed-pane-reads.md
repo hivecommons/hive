@@ -1,1 +1,0 @@
-- **The `hivectl tui` Runs pane now shows a failed read instead of `waiting for data` forever.** A failed initial read names the HTTP status or "dashboard unreachable", a failed refresh keeps the last rows marked stale, and the next successful read clears the message.
