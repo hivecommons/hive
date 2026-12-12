@@ -154,3 +154,55 @@ func TestFiledForHelpRefusal_ReleasePendingNoOwnerAsk(t *testing.T) {
 		t.Errorf("default refusal = %q, want it to keep pointing at a maintainer", def)
 	}
 }
+
+// TestFiledForHelpRelease_StripsMarkerAndNotes: with 24h, the filer's claim
+// at 25h drops the marker from the body and posts one note; at 23h nothing is
+// edited (hivecommons/hive#23286).
+func TestFiledForHelpRelease_StripsMarkerAndNotes(t *testing.T) {
+	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	f := &createClaimFake{issueBody: "someone take this\n\n" + FiledForHelpMarker("scanner"), issueCreated: filed}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+
+	if _, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(23*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {
+		t.Fatalf("at 23h: edits=%v comments=%v, want none", f.bodyEdits, f.comments)
+	}
+	f.mu.Unlock()
+
+	if reason, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(25*time.Hour)); err != nil || reason != "" {
+		t.Fatalf("at 25h: reason=%q err=%v, want admitted", reason, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodyEdits) != 1 || strings.Contains(f.bodyEdits[0], "filed-for-help") || !strings.Contains(f.bodyEdits[0], "someone take this") {
+		t.Fatalf("body edits at 25h = %q, want one edit without the marker", f.bodyEdits)
+	}
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], "released") {
+		t.Fatalf("comments at 25h = %q, want one release note", f.comments)
+	}
+}
+
+// A marker naming another agent is not the release's doing: nothing is edited.
+func TestFiledForHelpRelease_OtherAgentMarkerUntouched(t *testing.T) {
+	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	f := &createClaimFake{issueBody: FiledForHelpMarker("reviewer"), issueCreated: filed}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+
+	if _, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {
+		t.Fatalf("edits=%v comments=%v, want none", f.bodyEdits, f.comments)
+	}
+}

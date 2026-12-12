@@ -1,0 +1,1 @@
+- **Filed-for-help release drops the marker** — when `project.filed_for_help_release_after` admits the filer's claim, the hive now removes the `hive:filed-for-help` marker from the issue body and posts a one-line note saying it released the issue to its filer.
