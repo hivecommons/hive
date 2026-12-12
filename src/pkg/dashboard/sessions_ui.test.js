@@ -534,7 +534,7 @@ test('a click outside an open ⋯ menu closes it, so its pane header resumes upd
   } finally { delete global.document; }
 });
 
-test('an older session list response that lands after a newer one is dropped', async () => {
+function loadSessionsHarness() {
   const a = html.indexOf('const _sessionsUndeliveredSeen = {};');
   const b = html.indexOf('// Deep link: #section-sessions-section');
   assert.ok(a >= 0 && b > a, 'loadSessions block not found in index.html');
@@ -542,22 +542,53 @@ test('an older session list response that lands after a newer one is dropped', a
   const pending = [];
   const stubs = {
     SESSIONS_API: '/api/sessions',
-    fetch: () => new Promise(resolve => pending.push(resolve)),
+    fetch: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     sessionsHeaders: () => ({}), sessionsApplyVisibility() {}, sessionsLoadRole: async () => {},
     sessionsSettleDeletes() {}, sessionsPickSelected: () => '', sessionsClaimFocus: () => '', sessionsStoreGet: () => '',
     sessionsSelectedSession: () => null, sessionsSelectionGoneText: () => '', sessionsUndeliveredToasts: () => [],
     showToast() {}, dashboardClearInterval() {}, SESSIONS_SELECTED_KEY: 'k', sessionsIsEnabled: () => true,
   };
-  const body = 'let _sessionsData = { sessions: [] }, _sessionsLoaded = false, _sessionsSelected = "", _sessionsRole = "r";\n' +
+  const body = 'let _sessionsData = { sessions: [] }, _sessionsLoaded = true, _sessionsSelected = "", _sessionsRole = "r";\n' +
     html.slice(a, b) + '\nreturn { loadSessions, data: () => _sessionsData };';
-  const api = new Function('window', 'renderSessions', ...Object.keys(stubs), body)({}, () => rendered.push(api.data()), ...Object.values(stubs));
-  const reply = (sessions) => ({ ok: true, json: async () => ({ enabled: true, sessions }) });
+  const api = new Function('window', 'renderSessions', ...Object.keys(stubs), body)({}, () => rendered.push(api.data().sessions[0].status), ...Object.values(stubs));
+  const reply = (status) => ({ ok: true, json: async () => ({ enabled: true, sessions: [{ id: 'a', status }] }) });
+  return { api, rendered, pending, reply };
+}
+
+test('an older session list response that lands after a newer one is dropped', async () => {
+  const { api, rendered, pending, reply } = loadSessionsHarness();
   const first = api.loadSessions();
   const second = api.loadSessions();
-  pending[1](reply([{ id: 'a', status: 'running' }]));
+  pending[1].resolve(reply('running'));
   await second;
-  pending[0](reply([{ id: 'a', status: 'preparing' }]));
+  pending[0].resolve(reply('preparing'));
   await first;
   assert.strictEqual(api.data().sessions[0].status, 'running', 'the newer response wins');
-  assert.strictEqual(rendered.length, 1, 'the stale response is not rendered');
+  assert.deepStrictEqual(rendered, ['running'], 'the stale response is not rendered');
+});
+
+test('a slow session list response is applied while a newer request is still in flight', async () => {
+  // Polls start a new request every 2s/5s; when every response outlasts the
+  // interval, each one must still land or the list never updates.
+  const { api, rendered, pending, reply } = loadSessionsHarness();
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[0].resolve(reply('preparing'));
+  await first;
+  assert.deepStrictEqual(rendered, ['preparing'], 'the older response lands while nothing newer has');
+  pending[1].resolve(reply('running'));
+  await second;
+  assert.deepStrictEqual(rendered, ['preparing', 'running'], 'the newer response then lands over it');
+});
+
+test('a stale session list error after a newer response is ignored', async () => {
+  const { api, rendered, pending, reply } = loadSessionsHarness();
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[1].resolve(reply('running'));
+  await second;
+  pending[0].reject(new Error('network'));
+  await first;
+  assert.strictEqual(api.data().sessions[0].status, 'running', 'the stale error leaves the newer data');
+  assert.deepStrictEqual(rendered, ['running']);
 });
