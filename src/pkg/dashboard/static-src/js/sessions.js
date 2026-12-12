@@ -384,7 +384,27 @@
       const repo = ws && ws.repo ? String(ws.repo) : '';
       const path = ws && ws.path ? String(ws.path) : '';
       if (!repo) return 'No workspace repo is configured; sessions start in an empty directory.';
-      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', shared by every session on this hive.';
+      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', one persistent clone per repository.';
+    }
+    // The repositories a new session may open in (GET /api/sessions ->
+    // workspace.repos, #23446): the configured default plus the hive's
+    // managed project repos. Empty when the hive offers none.
+    function sessionsWorkspaceRepos(ws) {
+      const repos = ws && Array.isArray(ws.repos) ? ws.repos : [];
+      return repos.filter(function(r) { return r && typeof r === 'string'; });
+    }
+    // The New-session form's repository row: a picker over the offered
+    // repos (defaulting to the configured workspace repo) when there are
+    // any, else the plain workspace note.
+    function sessionsRepoFieldHtml(ws) {
+      const repos = sessionsWorkspaceRepos(ws);
+      if (!repos.length) {
+        return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
+      }
+      const def = ws && ws.repo ? String(ws.repo) : '';
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" class="campaigns-input">'
+        + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
+        + '</select></div>';
     }
     function sessionsSessionWorkspace(s) {
       return s ? { repo: s.workspace_repo || '', path: s.workspace || '' } : {};
@@ -678,7 +698,7 @@
         + '<div class="sessions-form-row"><label for="sessions-new-vendor">CLI</label><select id="sessions-new-vendor" class="campaigns-input">'
         + vendors.map(function(v) { return '<option value="' + esc(v.id) + '">' + esc(v.label || v.id) + '</option>'; }).join('') + '</select></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-shared">Share</label><input id="sessions-new-shared" type="checkbox"> <span>Let the team watch and type (read-write users)</span></div>'
-        + '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(_sessionsData.workspace)) + '</span></div>'
+        + sessionsRepoFieldHtml(_sessionsData.workspace)
         + '<div class="sessions-form-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsCreate">Start session</button>'
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
@@ -1093,6 +1113,8 @@
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const sharedBox = document.getElementById('sessions-new-shared');
       const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), shared: !!(sharedBox && sharedBox.checked) };
+      const repo = val('sessions-new-repo');
+      if (repo) body.repo = repo;
       if (!body.name) { showToast('Give the session a name.', 'error'); return; }
       if (!body.vendor) { showToast('Pick a CLI vendor.', 'error'); return; }
       try {

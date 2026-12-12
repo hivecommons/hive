@@ -1068,6 +1068,26 @@
     function inboxSessionTargets(sessions) {
       return (sessions || []).filter(s => s && s.status === 'running');
     }
+    // inboxSessionDefaultRepo: the repository a new session for these items
+    // opens in by default (#23446): the one repository the items name (their
+    // spek_rfc route repository) when it is one the hive offers and they
+    // agree on it, else the hive's configured workspace repo. The server
+    // derives the same default for a seed that carries no explicit repo.
+    function inboxSessionDefaultRepo(items, data) {
+      const ws = (data && data.workspace) || {};
+      const repos = Array.isArray(ws.repos) ? ws.repos.filter(function(r) { return r && typeof r === 'string'; }) : [];
+      let found = '';
+      for (const it of (items || [])) {
+        const st = it && it.routes ? it.routes.spek_rfc : null;
+        const r = st && st.repo ? String(st.repo) : '';
+        if (!r) continue;
+        const hit = repos.find(function(x) { return x === r; }) || repos.find(function(x) { return x.toLowerCase() === r.toLowerCase(); });
+        if (!hit) return ws.repo || '';
+        if (!found) found = hit;
+        else if (found !== hit) return ws.repo || '';
+      }
+      return found || ws.repo || '';
+    }
     function inboxSessionDialogHtml(items, data, last) {
       const vendors = (data.vendors || []).filter(v => v && v.available);
       const running = inboxSessionTargets(data.sessions);
@@ -1082,7 +1102,9 @@
         '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="inbox-session-name" maxlength="' + INBOX_SESSION_NAME_MAX + '" autocomplete="off" value="' + escapeHtml(inboxSessionName(items)) + '"></label>' +
         '<label class="muted-note inbox-field">Group<input class="kb-search-box mt-2" id="inbox-session-group" autocomplete="off" value="' + INBOX_SESSION_GROUP + '"></label>' +
         '<label class="muted-note inbox-field">CLI<select class="field-input field-input-block mt-2" id="inbox-session-vendor">' +
-        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label></div>' +
+        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label>' +
+        (() => { const ws = data.workspace || {}; const repos = Array.isArray(ws.repos) ? ws.repos.filter(r => r && typeof r === 'string') : []; if (!repos.length) return ''; const def = inboxSessionDefaultRepo(items, data); return '<label class="muted-note inbox-field">Repository<select class="field-input field-input-block mt-2" id="inbox-session-repo">' + repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === def ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('') + '</select></label>'; })() +
+        '</div>' +
         (vendors.length ? '' : '<p class="kc-error muted-xs">No CLI is installed on this hive.</p>') +
         '<label class="muted-note"><input type="radio" name="inbox-session-mode" value="existing" data-inbox-session-mode="existing"' + (running.length ? '' : ' disabled') + '> Add to a running session</label>' +
         '<select class="field-input field-input-block mt-2" id="inbox-session-existing" aria-label="Running session"' + (running.length ? '' : ' disabled') + '>' +
@@ -1116,7 +1138,9 @@
     function inboxSessionRequest(mode, keys, fields) {
       const items = keys.map(inboxKeyRef);
       if (mode === 'existing') return { path: '/api/sessions/' + encodeURIComponent(fields.session) + '/seed', body: { items: items } };
-      return { path: '/api/sessions', body: { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items } };
+      const body = { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items };
+      if (fields.repo) body.repo = fields.repo;
+      return { path: '/api/sessions', body };
     }
     // inboxSessionErrorText: a 409 for an item without text says how to fix it.
     function inboxSessionErrorText(status, data) {
@@ -1129,7 +1153,7 @@
       const modeEl = document.querySelector('[data-inbox-session-mode]:checked');
       const mode = modeEl ? modeEl.value : 'new';
       const errEl = document.getElementById('inbox-session-error');
-      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing') };
+      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing'), repo: val('inbox-session-repo') };
       const fail = m => { if (errEl) errEl.textContent = m; else showToast(m, 'error'); };
       if (mode === 'new' && (!fields.name || !fields.vendor)) { fail('A new session needs a name and a CLI.'); return; }
       if (mode === 'existing' && !fields.session) { fail('Pick a running session.'); return; }

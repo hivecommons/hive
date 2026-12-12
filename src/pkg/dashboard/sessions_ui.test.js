@@ -13,11 +13,12 @@ const end = html.indexOf('// ── Storage conveniences');
 assert.ok(start >= 0 && end > start, 'sessions helper block not found in index.html');
 const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistingGroups', 'sessionsPickSelected', 'sessionsTabOrder',
   'sessionsNextTab', 'sessionsViewMode', 'sessionsCheckInput', 'sessionsCheckUpload', 'sessionsCanCreate', 'sessionsTerminalPath',
-  'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
+  'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsWorkspaceRepos', 'sessionsRepoFieldHtml', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
   'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode',
   'sessionsPatchRegion', 'sessionsKeepFocus', 'sessionsFormValues', 'sessionsRestoreFormValues', 'sessionsCloseMenuOnOutsideClick'];
-const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const h = new Function('window', 'esc', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({}, esc);
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
 
@@ -332,12 +333,26 @@ test('#inception-section deep links and saved layouts alias to the Inception (sp
 
 test('workspace label names the shared checkout or says sessions start empty', () => {
   assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets', path: '/data/session-sandbox/workspace/acme/widgets' }), /acme\/widgets \(\/data\/session-sandbox\/workspace\/acme\/widgets\)/);
-  assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets' }), /Workspace: acme\/widgets, shared/);
+  assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets' }), /Workspace: acme\/widgets, one persistent clone per repository/);
   assert.match(h.sessionsWorkspaceLabel({}), /empty directory/);
   assert.match(h.sessionsWorkspaceLabel(undefined), /empty directory/);
   assert.deepStrictEqual(h.sessionsSessionWorkspace({ id: 'a', workspace_repo: 'acme/widgets', workspace: '/w' }), { repo: 'acme/widgets', path: '/w' });
   assert.deepStrictEqual(h.sessionsSessionWorkspace({ id: 'a' }), { repo: '', path: '' });
   assert.deepStrictEqual(h.sessionsSessionWorkspace(null), {});
+});
+
+test('repository picker lists the offered repos with the configured default selected, or the workspace note when there are none', () => {
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos({ repos: ['acme/widgets', '', 42, 'acme/other'] }), ['acme/widgets', 'acme/other']);
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos({}), []);
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos(undefined), []);
+  const field = h.sessionsRepoFieldHtml({ repo: 'acme/widgets', repos: ['acme/widgets', 'acme/other'] });
+  assert.match(field, /<label for="sessions-new-repo">Repository<\/label><select id="sessions-new-repo"/);
+  assert.match(field, /<option value="acme\/widgets" selected>acme\/widgets<\/option>/);
+  assert.match(field, /<option value="acme\/other">acme\/other<\/option>/);
+  assert.match(h.sessionsRepoFieldHtml({ repo: 'acme/other', repos: ['acme/widgets', 'acme/other'] }), /<option value="acme\/other" selected>/);
+  const none = h.sessionsRepoFieldHtml({ repo: 'acme/widgets', path: '/data/ws' });
+  assert.doesNotMatch(none, /sessions-new-repo/);
+  assert.match(none, /Workspace: acme\/widgets/);
 });
 
 test('a preparing session is its own view mode, counts as live and carries the server message with the clone hint', () => {
