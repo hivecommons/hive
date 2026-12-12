@@ -42,7 +42,7 @@ name: v7 Sync
 
 on:
   push:
-    branches: [v6]
+    branches: [v6, v7]
   schedule:
     # Daily safety net for anything the push trigger missed.
     - cron: '37 7 * * *'

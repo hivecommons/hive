@@ -41,7 +41,7 @@ on:
         type: string
         default: ''
   pull_request:
-    branches: [v6]
+    branches: [v6, v7]
     paths:
       - '.github/scripts/hive-chat-phone-sweep.js'
       - '.github/workflows/hive-chat-phone-sweep.yml'
