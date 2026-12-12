@@ -474,6 +474,15 @@ func NewContributorBackendReadingPublisher(dir, account, backend string) (*Manag
 			Backends: append([]string(nil), contributorGuardDefaultBackends[provider]...),
 		},
 	}})
+	// No hive process refreshes a standalone contributor's Claude login, and
+	// the relay will not run the CLI while the reading is unknown, so the
+	// probe itself redeems an expired access token (hivecommons/hive#23391).
+	for i, source := range m.probers {
+		if cp, ok := source.(ClaudeProber); ok {
+			cp.RefreshExpired = true
+			m.probers[i] = cp
+		}
+	}
 	m.contributorPublishDir = dir
 	m.contributorPublishAccount = account
 	m.contributorPublishSkipNotInstalled = true

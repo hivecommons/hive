@@ -179,6 +179,12 @@
       if (session.status === SESSIONS_STATUS_DELETING) return 'deleting';
       return 'terminal';
     }
+    // A running session whose terminal handoff failed in this browser shows
+    // the read-only scrollback until the user retries or re-selects its tab.
+    function sessionsPaneMode(role, session, frameFailed) {
+      const mode = sessionsViewMode(role, session);
+      return mode === 'terminal' && frameFailed ? 'scrollback' : mode;
+    }
     // Send (and upload) need a write role; the read role only watches.
     function sessionsCanSend(role, session) {
       return sessionsRoleCanWrite(role) && !!session && session.status === SESSIONS_STATUS_RUNNING;
@@ -211,6 +217,27 @@
     function sessionsQueuedToast(name, queued) {
       const pos = Number(queued && queued.position) || 1;
       return pos <= 1 ? 'Sent to ' + name + ' (delivered when the prompt is idle).' : 'Queued for ' + name + ' at position ' + pos + '.';
+    }
+    // A queued send the hive popped without typing it (queue.undelivered,
+    // #23430): "dropped" (no idle prompt) or "failed" (typing it failed).
+    function sessionsUndeliveredText(u) {
+      const what = (u && u.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(u && u.bytes) || 0);
+      return (u && u.outcome === 'dropped' ? 'Dropped' : 'Not delivered') + ': ' + what + (u && u.reason ? ' (' + u.reason + ')' : '');
+    }
+    // Toasts for your own undelivered sends not toasted before in this tab;
+    // seen (an object keyed by session id and item id) is updated in place.
+    function sessionsUndeliveredToasts(sessions, seen) {
+      const out = [];
+      (sessions || []).forEach(function(s) {
+        const list = (s && s.queue && Array.isArray(s.queue.undelivered)) ? s.queue.undelivered : [];
+        list.forEach(function(u) {
+          const key = s.id + ':' + (u && u.id);
+          if (!u || !u.mine || seen[key]) return;
+          seen[key] = true;
+          out.push(sessionsUndeliveredText(u) + ' in ' + (s.name || s.id) + '. Send it again if it is still needed.');
+        });
+      });
+      return out;
     }
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
@@ -464,6 +491,7 @@
         _sessionsUser = data.user || '';
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
+    const _sessionsUndeliveredSeen = {};
     async function loadSessions() {
       let prevSelected = null;
       try {
@@ -493,6 +521,7 @@
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
       const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);
       if (goneText) showToast(goneText, 'info');
+      sessionsUndeliveredToasts(_sessionsData.sessions, _sessionsUndeliveredSeen).forEach(function(msg) { showToast(msg, 'error'); });
       renderSessions();
     }
     // Deep link: #section-sessions-section?session=<id> opens the section
@@ -612,7 +641,7 @@
         const holder = s.keyboard_holder ? ' from ' + s.keyboard_holder : '';
         return '<button type="button" class="hv-btn btn-primary btn-sm sessions-keyboard-btn" data-action="sessionsKeyboard" data-arg0="' + esc(s.id) + '" data-arg1="' + SESSIONS_KEYBOARD_TAKE + '" title="Take the keyboard' + esc(holder) + '; their terminal becomes read-only">Take keyboard</button>';
       }
-      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching · you have the keyboard? no</span>';
+      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching (read-only)</span>';
     }
     function sessionsHeaderHtml(s) {
       const canManage = sessionsRoleCanWrite(_sessionsRole);
@@ -641,8 +670,13 @@
     function sessionsQueueHtml(s) {
       const q = (s && s.queue) || {};
       const items = Array.isArray(q.items) ? q.items : [];
-      if (!items.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
-      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite"><div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>'
+      const undelivered = Array.isArray(q.undelivered) ? q.undelivered : [];
+      if (!items.length && !undelivered.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
+      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite">'
+        + undelivered.map(function(u) {
+          return '<div class="sessions-queue-item sessions-queue-undelivered' + (u.mine ? ' mine' : '') + '" data-outcome="' + esc(u.outcome || '') + '"><span class="sessions-queue-user">' + esc(u.user || '') + '</span><span class="sessions-queue-state">' + esc(sessionsUndeliveredText(u)) + '</span></div>';
+        }).join('')
+        + (items.length ? '<div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>' : '')
         + items.map(function(it, i) {
           const what = (it.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(it.bytes) || 0);
           const state = it.delivering ? '<span class="sessions-queue-state">delivering…</span>' : '';
@@ -720,7 +754,8 @@
         }
         note = deleteFailed + '<div class="sessions-note">' + esc(lead) + esc(failedResume) + actions + '</div>';
       } else {
-        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.</div>';
+        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.'
+          + ' <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsRetryTerminal" data-arg0="' + esc(s.id) + '">Retry terminal</button></div>';
       }
       return note + '<pre class="sessions-log" id="sessions-log-' + esc(s.id) + '" tabindex="0" aria-label="Session scrollback">Loading scrollback…</pre>';
     }
@@ -728,7 +763,7 @@
       const host = document.getElementById('sessions-panes');
       if (!host) return null;
       let pane = document.getElementById('sessions-pane-' + s.id);
-      const mode = sessionsViewMode(_sessionsRole, s) === 'terminal' && _sessionsFrameFailed[s.id] ? 'scrollback' : sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (pane && pane.getAttribute('data-mode') !== mode) {
         // Mode changed (ended, resumed, role change): rebuild this pane only.
         delete _sessionsFrames[s.id];
@@ -816,9 +851,9 @@
       });
       const s = sessionsSelectedSession();
       if (!s) { sessionsStopLogPoll(); return; }
-      const mode = sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (mode === 'preparing' || mode === 'failed' || mode === 'deleting') { sessionsStopLogPoll(); return; }
-      if (mode === 'terminal' && !_sessionsFrameFailed[s.id]) { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
+      if (mode === 'terminal') { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
     }
 
     // ── Terminal iframe (lazy, kept alive when hidden) ──
@@ -900,10 +935,19 @@
       if (!id || id === _sessionsSelected) return;
       sessionsVoiceStop();
       _sessionsSelected = id;
+      // Coming back to a tab whose handoff failed tries the terminal again.
+      delete _sessionsFrameFailed[id];
       sessionsStoreSet(SESSIONS_SELECTED_KEY, id);
       renderSessions();
       const tab = document.getElementById('sessions-tab-' + id);
       if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus();
+    }
+    // "Retry terminal" in the scrollback note: forget the failed handoff so the
+    // pane is rebuilt as a terminal and attaches with a fresh handoff.
+    function sessionsRetryTerminal(id) {
+      if (!id) return;
+      delete _sessionsFrameFailed[id];
+      renderSessions();
     }
     function sessionsTabKey(id, ev) {
       if (!ev) return;

@@ -15,7 +15,7 @@ const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistin
   'sessionsNextTab', 'sessionsViewMode', 'sessionsCheckInput', 'sessionsCheckUpload', 'sessionsCanCreate', 'sessionsTerminalPath',
   'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
-  'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText'];
+  'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode'];
 const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
@@ -99,7 +99,8 @@ test('keyboard button: release for the holder, take for another writer, nothing 
   const js = html.slice(html.indexOf('function sessionsKeyboardHtml('), html.indexOf('function sessionsHeaderHtml('));
   assert.match(js, /data-action="sessionsKeyboard"[^>]*SESSIONS_KEYBOARD_RELEASE[^>]*>Release keyboard</);
   assert.match(js, /data-action="sessionsKeyboard"[^>]*SESSIONS_KEYBOARD_TAKE[^>]*>Take keyboard</);
-  assert.match(js, /class="sessions-watching"[^>]*>watching · you have the keyboard\? no</, 'a read-only viewer sees the watching pill');
+  assert.match(js, /class="sessions-watching" title="Your role can watch this session but not type into it">watching \(read-only\)</, 'a read-only viewer sees the plain watching pill');
+  assert.doesNotMatch(js, /you have the keyboard\?/, 'no placeholder copy in the badge');
 });
 
 test('presence line names the keyboard holder and the watchers', () => {
@@ -178,6 +179,37 @@ test('a successful send clears its draft only if it has not been edited', async 
     { route: '/a/input', method: 'POST', text: 'follow-up draft', submit: false },
     { route: '/a/input', method: 'POST', text: 'follow-up draft', submit: false },
   ]);
+});
+
+test('a failed terminal handoff falls back to scrollback until Retry terminal or re-selecting the tab (#23427)', () => {
+  // The fallback applies only to a running session whose handoff failed.
+  assert.strictEqual(h.sessionsPaneMode('owner', S('a', ''), true), 'scrollback');
+  assert.strictEqual(h.sessionsPaneMode('owner', S('a', ''), false), 'terminal');
+  assert.strictEqual(h.sessionsPaneMode('read', S('a', ''), undefined), 'terminal');
+  assert.strictEqual(h.sessionsPaneMode('owner', S('a', '', 'ended'), true), 'ended');
+  const pane = html.slice(html.indexOf('function sessionsEnsurePane('), html.indexOf('function renderSessions('));
+  assert.match(pane, /const mode = sessionsPaneMode\(_sessionsRole, s, _sessionsFrameFailed\[s\.id\]\);/);
+  const show = html.slice(html.indexOf('function sessionsShowSelected('), html.indexOf('async function sessionsHandoff('));
+  assert.match(show, /const mode = sessionsPaneMode\(_sessionsRole, s, _sessionsFrameFailed\[s\.id\]\);[^]*if \(mode === 'terminal'\) \{ sessionsStopLogPoll\(\); sessionsAttachTerminal\(s\);/);
+  const body = html.slice(html.indexOf('function sessionsPaneBodyHtml('), html.indexOf('function sessionsEnsurePane('));
+  assert.match(body, /could not be opened, so you see a read-only scrollback[^]*data-action="sessionsRetryTerminal" data-arg0="' \+ esc\(s\.id\) \+ '">Retry terminal</, 'the scrollback note offers Retry terminal');
+
+  // Drive the shipped select and retry actions with fakes.
+  const helpers = html.slice(start, end);
+  const actions = html.slice(html.indexOf('// ── Actions (data-action handlers) ──'), html.indexOf('function sessionsTabKey('));
+  let renders = 0;
+  const env = new Function('window', 'document', 'renderSessions', 'sessionsVoiceStop', 'sessionsStoreSet',
+    helpers + '\n' + actions + '\nreturn { sessionsSelect, sessionsRetryTerminal, failed: _sessionsFrameFailed, selected: () => _sessionsSelected };')(
+    {}, { getElementById: () => null, activeElement: null }, () => { renders++; }, () => {}, () => {});
+  env.failed.a = true;
+  env.sessionsRetryTerminal('a');
+  assert.strictEqual(env.failed.a, undefined, 'Retry terminal clears the failed flag');
+  assert.strictEqual(renders, 1, 'and re-renders so the pane attaches again');
+  env.sessionsSelect('a');
+  env.failed.b = true;
+  env.sessionsSelect('b');
+  assert.strictEqual(env.selected(), 'b');
+  assert.strictEqual(env.failed.b, undefined, 're-selecting the tab tries the terminal again');
 });
 
 test('a keyboard hand-over re-attaches the iframe with a fresh handoff', () => {
