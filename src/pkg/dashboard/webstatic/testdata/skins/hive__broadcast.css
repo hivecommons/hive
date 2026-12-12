@@ -1,0 +1,205 @@
+/* hive dashboard theme: broadcast */
+:root{
+  --accent: #ff6b57;
+  --acmm-level-2: #5ec8ff;
+  --acmm-level-5: #b18cff;
+  --brand: #f5a623;
+  --chart-1: #f5a623;
+  --chart-2: #ff6b57;
+  --chart-3: #5ec8ff;
+  --chart-4: #a6abb5;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #3d434d;
+  --line-subtle: #242830;
+  --shadow-card: none;
+  --shadow-modal: none;
+  --shadow-raised: none;
+  --status-attention: #ff8a3d;
+  --status-error: #ff5d5d;
+  --status-info: #5ec8ff;
+  --status-ok: #4ade80;
+  --status-warn: #f5a623;
+  --surface-0: #08090b;
+  --surface-1: #0e1013;
+  --surface-2: #14171b;
+  --surface-3: #1c2026;
+  --surface-terminal: #050607;
+  --text: #f4f5f7;
+  --text-faint: #737985;
+  --text-muted: #a6abb5;
+  --tv-root-font-size: 20px;
+  --tv-safe-inset: 2.5rem;
+  --tv-type-scale: 1.5;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --purple: var(--acmm-level-5);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+body.light-mode{
+  --accent: #ff6b57;
+  --acmm-level-2: #5ec8ff;
+  --acmm-level-5: #b18cff;
+  --brand: #f5a623;
+  --chart-1: #f5a623;
+  --chart-2: #ff6b57;
+  --chart-3: #5ec8ff;
+  --chart-4: #a6abb5;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #b8b0ba;
+  --line-subtle: #ddd4da;
+  --overlay-scrim: rgba(17, 24, 39, 0.36);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
+  --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
+  --status-attention: #ff8a3d;
+  --status-error: #ff5d5d;
+  --status-info: #5ec8ff;
+  --status-ok: #4ade80;
+  --status-warn: #f5a623;
+  --surface-0: #f8f1f2;
+  --surface-1: #efe9ec;
+  --surface-2: #fffbfa;
+  --surface-3: #e8dee3;
+  --surface-terminal: #1d2430;
+  --text: #111827;
+  --text-faint: #64748b;
+  --text-muted: #4b5563;
+  --tv-root-font-size: 20px;
+  --tv-safe-inset: 2.5rem;
+  --tv-type-scale: 1.5;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --purple: var(--acmm-level-5);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+/* A single amber bloom over a flat midnight desk; no scanlines. */
+body {
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(245, 166, 35, 0.10), rgba(0, 0, 0, 0) 55%),
+    linear-gradient(180deg, #0a0b0e, #08090b);
+}
+/* Extreme contrast: a huge ticker display over tiny stencil labels. */
+:root {
+  --fs-2xs: 0.55rem;
+  --fs-3xl: 3rem;
+  --fs-2xl: 2rem;
+}
+/* Hairline dividers instead of cards: the desk is flat. */
+.overview-card, .prt-card, .advisory-subsection-card {
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Lower-third labels: amber stencils under each readout. */
+.section-label, .dash-card-subtitle {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--brand);
+}
+/* Ticker headlines run in the UI face, oversized and tight. */
+.overview-header {
+  font-family: var(--font-ui);
+  font-size: var(--fs-3xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.02;
+}
+.hv-btn {
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  box-shadow: none;
+}
+/* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
+body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-center{justify-self:stretch!important;justify-content:safe center!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;overflow:hidden!important;z-index:1!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-right{justify-self:end!important;justify-content:flex-end!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;flex-wrap:nowrap!important;z-index:2!important;}
+body #oc-topbar.oc-topbar #oc-project-name.oc-project-title{text-align:left!important;justify-self:start!important;}
+body #repos.repo-grid .repo-card .repo-name{display:flex!important;align-items:center!important;gap:var(--sp-2) var(--sp-3)!important;flex-wrap:wrap!important;min-width:0!important;max-width:100%!important;justify-content:flex-start!important;justify-items:stretch!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name>a{flex:1 1 12rem!important;min-width:0!important;max-width:100%!important;text-align:left!important;justify-self:start!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-header-badges{flex:0 0 auto!important;justify-self:start!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-automerge-toggle{margin:0 0 0 auto!important;flex:0 0 auto!important;}
+body .oc-version-hive{--oc-version-hive-size:28px!important;--oc-version-bee-size:16px!important;--oc-version-bee-radius:9px!important;}
+body .oc-version-hive>svg{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;}
+body .oc-version-hive .oc-version-bee-orbit{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;overflow:visible!important;}
+body .oc-version-hive .oc-version-bee{width:var(--oc-version-bee-size)!important;height:calc(var(--oc-version-bee-size) * 0.667)!important;transform:translate3d(-50%,-50%,0) translate3d(var(--oc-version-bee-radius),0,0) rotate(90deg)!important;}
+/* below 1025px the sidebar is an off-canvas drawer (index.html), so the topbar must not reserve --sidebar-w */
+@media (max-width:1024px){body #oc-topbar.oc-topbar{left:var(--sp-0)!important;right:auto!important;width:100%!important;max-width:100%!important;}}
+@media (max-width:768px){body #oc-topbar.oc-topbar>.oc-topbar-center{display:none!important;}}

@@ -1,6 +1,15 @@
 {
   "skins": [
     {
+      "id": "hive/basic-view",
+      "version": "1.0.0",
+      "digest": "sha256:172c76a83ccbb16804c7581f33a9557292369c4e3da13454752a62a1cf3c5015",
+      "file": "hive__basic-view.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
       "id": "hive/blueprint",
       "version": "1.0.0",
       "digest": "sha256:a05f2c3b9fa2803addcbaa67802842e96b3d4831ee612f36cb090b7e5f53195c",
@@ -14,6 +23,15 @@
       "version": "1.0.0",
       "digest": "sha256:7c8c2728bd61516a94c51eaab1583e238b0fe7a7f382ea85c39cccabefbabf36",
       "file": "hive__boomstick-96.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/broadcast",
+      "version": "1.0.0",
+      "digest": "sha256:112205612cf6ab3cca6be0983287b04023bb3377383169d92431ec177b4bf964",
+      "file": "hive__broadcast.css",
       "surfaces": [
         "spoke"
       ]
@@ -41,6 +59,15 @@
       "version": "1.0.0",
       "digest": "sha256:f60de7cd8173027da41d33f7efd99480fd21bc5c9f5e63464547861aba882f6c",
       "file": "hive__cartridge.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/command",
+      "version": "1.0.0",
+      "digest": "sha256:93eb458c95f3c5154c60ef509160e84839286f1907f34826003317c7aa7227ef",
+      "file": "hive__command.css",
       "surfaces": [
         "spoke"
       ]
@@ -136,6 +163,15 @@
       ]
     },
     {
+      "id": "hive/editorial",
+      "version": "1.0.0",
+      "digest": "sha256:c9cdc7059f0e01a03e25ef2e78eba2c1ad14338f2f4bbcc8d61457cd4414a386",
+      "file": "hive__editorial.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
       "id": "hive/hive",
       "version": "1.0.0",
       "digest": "sha256:9a67a9b4216d5e6a2d037d76925a6f2688b82edb217ab6d9b8e298a1d67fbf89",
@@ -227,6 +263,15 @@
       "surfaces": [
         "spoke",
         "contributor"
+      ]
+    },
+    {
+      "id": "hive/phosphor",
+      "version": "1.0.0",
+      "digest": "sha256:60619ca11580f58f98089a7a91e0c8395df3e7b6d441bea7a80c39e627be5564",
+      "file": "hive__phosphor.css",
+      "surfaces": [
+        "spoke"
       ]
     },
     {
