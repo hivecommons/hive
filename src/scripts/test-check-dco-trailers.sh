@@ -579,12 +579,26 @@ PY
 # and an empty author-login stands for a commit GitHub could not attribute.
 # A spec starting `merge|` is a merge commit as GitHub reports it:
 # merge|sha|author-login|author-id|author-type|committer-login|verified|parents
+# A spec starting `sync|` is a person's base-sync merge with explicit parents:
+# sync|sha|author-login|author-id|author-email|parent,parent...|message
 pe_commits() {
   number="$1"; shift
   python3 - "$@" > "$(pe_fixture_name "repos/${pe_slug}/pulls/${number}/commits?per_page=100&page=1")" <<'PY'
 import json, sys
 out = []
 for spec in sys.argv[1:]:
+    if spec.startswith("sync|"):
+        _, sha, al, aid, ae, parents, msg = spec.split("|", 6)
+        out.append({
+            "sha": sha,
+            "parents": [{"sha": p} for p in parents.split(",")],
+            "author": {"login": al, "id": int(aid), "type": "User"},
+            "committer": {"login": al, "id": int(aid), "type": "User"},
+            "commit": {"author": {"email": ae}, "committer": {"email": ae},
+                       "message": msg.replace("\\n", "\n"),
+                       "verification": {"verified": True}},
+        })
+        continue
     if spec.startswith("merge|"):
         _, sha, al, aid, atype, cl, verified, parents = spec.split("|")
         out.append({
@@ -749,16 +763,53 @@ pe_ub_wrongid=$pe_sha
 pe_pulls "$pe_ub_wrongid" 9018 nina 1013
 pe_commits 9018 "$pe_ub_author" "merge|n700000000000000000000000000000000000000|hivecommons-hive[bot]|1015|Bot|web-flow|true|2"
 
+# A maintainer's signed base sync (#23300, the 6202d5ef shape of #23209): the
+# PR author's signed commit plus "Merge v6 into fix/..." by another person,
+# who signed it off, with both sign-offs on the squash. The merged-in parent
+# ($pe_fayez) is real history behind the squash. Accepted, and the sync backs
+# only its author's own sign-off. It is not exempt when its author's sign-off
+# is missing from the merge or from the squash, when the merged-in parent is
+# not history of the squash target, or when it merges another PR commit.
+pe_sync_author="p100000000000000000000000000000000000000|pia|1019|pia@example.com|pia|pia@example.com|fix\\n\\nSigned-off-by: Pia <pia@example.com>"
+pe_sync_msg="Merge v6 into fix/topic\\n\\nSigned-off-by: Max <max@example.com>"
+pe_sync_both=$'base sync\n\nSigned-off-by: Pia <pia@example.com>\nSigned-off-by: Max <max@example.com>'
+pe_commit 'Pia' '1019+pia@users.noreply.github.com' "$pe_sync_both"
+pe_sync=$pe_sha
+pe_pulls "$pe_sync" 9019 pia 1019
+pe_commits 9019 "$pe_sync_author" \
+  "sync|p200000000000000000000000000000000000000|max|1020|max@example.com|p100000000000000000000000000000000000000,${pe_fayez}|${pe_sync_msg}"
+pe_commit 'Pia' '1019+pia@users.noreply.github.com' "$pe_sync_both"
+pe_sync_unsigned=$pe_sha
+pe_pulls "$pe_sync_unsigned" 9020 pia 1019
+pe_commits 9020 "$pe_sync_author" \
+  "sync|p300000000000000000000000000000000000000|max|1020|max@example.com|p100000000000000000000000000000000000000,${pe_fayez}|Merge v6 into fix/topic"
+pe_commit 'Pia' '1019+pia@users.noreply.github.com' $'sync sign-off not on squash\n\nSigned-off-by: Pia <pia@example.com>'
+pe_sync_offsquash=$pe_sha
+pe_pulls "$pe_sync_offsquash" 9021 pia 1019
+pe_commits 9021 "$pe_sync_author" \
+  "sync|p400000000000000000000000000000000000000|max|1020|max@example.com|p100000000000000000000000000000000000000,${pe_fayez}|${pe_sync_msg}"
+pe_commit 'Pia' '1019+pia@users.noreply.github.com' "$pe_sync_both"
+pe_sync_notbase=$pe_sha
+pe_pulls "$pe_sync_notbase" 9022 pia 1019
+pe_commits 9022 "$pe_sync_author" \
+  "sync|p500000000000000000000000000000000000000|max|1020|max@example.com|p100000000000000000000000000000000000000,dead000000000000000000000000000000000000|${pe_sync_msg}"
+pe_commit 'Pia' '1019+pia@users.noreply.github.com' "$pe_sync_both"
+pe_sync_prparent=$pe_sha
+pe_pulls "$pe_sync_prparent" 9023 pia 1019
+pe_commits 9023 "$pe_sync_author" \
+  "p600000000000000000000000000000000000000|pia|1019|pia@example.com|pia|pia@example.com|more\\n\\nSigned-off-by: Pia <pia@example.com>" \
+  "sync|p700000000000000000000000000000000000000|max|1020|max@example.com|p100000000000000000000000000000000000000,p600000000000000000000000000000000000000|${pe_sync_msg}"
+
 run_pe() { # run_pe <env-assignments...>
   set +e
   output=$(env DCO_GITHUB_REPOSITORY="$pe_slug" DCO_GITHUB_API_FIXTURES="$pe_fix" \
-    DCO_SAME_PERSON_WINDOW=0 DCO_WAIVED_COMMITS= DCO_PR_EVIDENCE=true "$@" bash "$CHECKER" 30 HEAD 2>&1)
+    DCO_SAME_PERSON_WINDOW=0 DCO_WAIVED_COMMITS= DCO_PR_EVIDENCE=true "$@" bash "$CHECKER" 40 HEAD 2>&1)
   rc=$?
   set -e
 }
 
 run_pe
-for pe_pos in "$pe_fayez:19637:9ce6d34d" "$pe_sachin:15315:97a705ca" "$pe_riccardo:19386:3c7de542" "$pe_updated:19766:9e909106"; do
+for pe_pos in "$pe_fayez:19637:9ce6d34d" "$pe_sachin:15315:97a705ca" "$pe_riccardo:19386:3c7de542" "$pe_updated:19766:9e909106" "$pe_sync:9019:p1000000,p2000000"; do
   pe_s=${pe_pos%%:*}; pe_rest=${pe_pos#*:}
   if out_grep -q "^pr-noreply ${pe_s} .*evidence=pr#${pe_rest}\$" && ! out_grep -q "^FAIL ${pe_s}"; then
     pass "first private-email squash ${pe_s:0:8} is accepted on PR evidence (pr#${pe_rest})"
@@ -796,10 +847,14 @@ pe_expect_fail "$pe_ub_single" 'a single-parent bot commit' 'mismatched-signoff 
 pe_expect_fail "$pe_ub_otherbot" 'a web-flow merge by another GitHub App' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
 pe_expect_fail "$pe_ub_wrongid" 'a bot merge with the hive App login but another id' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
 pe_expect_fail "$pe_ub_only" 'a PR of only update-branch merges' 'mismatched-signoff .*pr-evidence=pr-has-no-commits$'
-if [ "$rc" -eq 1 ] && out_grep -q '4 pr-noreply; 0 same-person-noreply)'; then
-  pass "the run still fails on the negatives and the summary counts 4 pr-noreply"
+pe_expect_fail "$pe_sync_unsigned" 'a base sync its author never signed off' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
+pe_expect_fail "$pe_sync_offsquash" 'a base sync whose sign-off is not on the squash' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
+pe_expect_fail "$pe_sync_notbase" 'a sync merging a ref outside the target history' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
+pe_expect_fail "$pe_sync_prparent" 'a merge of another PR commit' 'mismatched-signoff .*pr-evidence=pr-commit-not-by-pr-author$'
+if [ "$rc" -eq 1 ] && out_grep -q '5 pr-noreply; 0 same-person-noreply)'; then
+  pass "the run still fails on the negatives and the summary counts 5 pr-noreply"
 else
-  bad "expected rc=1 and 4 pr-noreply in the summary (rc=${rc})"
+  bad "expected rc=1 and 5 pr-noreply in the summary (rc=${rc})"
   echo "$output" | sed 's/^/      | /'
 fi
 
@@ -824,7 +879,7 @@ else
 fi
 
 # Waiving every negative leaves only the positives, which pass on their own.
-run_pe "DCO_WAIVED_COMMITS=${pe_login} ${pe_id} ${pe_other} ${pe_multi} ${pe_unattr} ${pe_unsigned_pr} ${pe_nopr} ${pe_othermerge} ${pe_apierr} ${pe_commitserr} ${pe_nosignoff} ${pe_plain} ${pe_ub_human} ${pe_ub_otherbot} ${pe_ub_wrongid} ${pe_ub_unverified} ${pe_ub_single} ${pe_ub_only}"
+run_pe "DCO_WAIVED_COMMITS=${pe_login} ${pe_id} ${pe_other} ${pe_multi} ${pe_unattr} ${pe_unsigned_pr} ${pe_nopr} ${pe_othermerge} ${pe_apierr} ${pe_commitserr} ${pe_nosignoff} ${pe_plain} ${pe_ub_human} ${pe_ub_otherbot} ${pe_ub_wrongid} ${pe_ub_unverified} ${pe_ub_single} ${pe_ub_only} ${pe_sync_unsigned} ${pe_sync_offsquash} ${pe_sync_notbase} ${pe_sync_prparent}"
 if [ "$rc" -eq 0 ] && ! out_grep -q '^FAIL '; then
   pass "with the negatives waived the PR-evidence positives pass the run"
 else
