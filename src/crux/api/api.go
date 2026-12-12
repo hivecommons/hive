@@ -159,6 +159,11 @@ type Process struct {
 	KicksUndeliverable int    `json:"kicks_undeliverable,omitempty"`
 	BusyCondition      string `json:"busy_condition,omitempty"`
 	StartFailureClass  string `json:"start_failure_class,omitempty"`
+	// KickOutcome is the kind of the agent's most recent kicked turn,
+	// as reported by the kick-outcome classifier (#7421). Empty when no
+	// kick has been delivered yet. Used by the dashboard agent card to
+	// show what the agent last did.
+	KickOutcome string `json:"kickOutcome"`
 }
 
 // ProcessList is the body of GET /v1/agents, sorted by name.

@@ -714,6 +714,11 @@ func toWire(p *crux.Process) api.Process {
 		KicksUndeliverable: p.KicksUndeliverable,
 		BusyCondition:      p.BusyCondition,
 		StartFailureClass:  p.StartFailureClass,
+		// KickOutcome is the kind of the agent's most recent kicked turn,
+		// as reported by the kick-outcome classifier (#7421). Empty when no
+		// kick has been delivered yet. Used by the dashboard agent card to
+		// show what the agent last did.
+		KickOutcome: p.KickOutcome.Kind,
 	}
 }
 
