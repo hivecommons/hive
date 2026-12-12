@@ -19,7 +19,8 @@ import (
 //
 // The canvas speaks a closed component catalog — the phase-1 slice of
 // the RFC's A2UI sketch. A component is plain data with a type from a
-// fixed vocabulary (stat, table, text, link, diff); the page renders
+// fixed vocabulary (stat, table, text, link; config proposals render as a
+// separate diff card, not a catalog component); the page renders
 // every field with textContent, never as HTML, and ignores unknown
 // types. Narrowing the catalog now keeps the sandboxing question the
 // RFC leaves open small: nothing the agent side emits can inject
@@ -60,11 +61,12 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	if status == nil {
 		return nil
 	}
-	var running, needsLogin, paused, starting int
+	var running, needsLogin, paused, starting, held int
 	type attention struct{ name, state, backend, model string }
 	var rows []attention
 	for _, a := range status.Agents {
-		if strings.EqualFold(strings.TrimSpace(a.State), "running") {
+		isRunning := strings.EqualFold(strings.TrimSpace(a.State), "running")
+		if isRunning {
 			running++
 		}
 		if a.NeedsLogin {
@@ -73,11 +75,18 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 		if a.Paused {
 			paused++
 		}
-		if a.Starting {
+		if a.Starting && !isRunning {
 			starting++
 		}
+		// Held by the governor schedule or on-demand: parked on purpose, not
+		// down (same rule as pkg/tui/agent_state.go).
+		heldByMode := !isRunning && !a.Starting && !a.Paused &&
+			(a.OffByCadence || a.UnscheduledInMode || a.OnDemand)
+		if heldByMode {
+			held++
+		}
 		attn := a.NeedsLogin || a.Paused ||
-			(!a.Starting && !strings.EqualFold(strings.TrimSpace(a.State), "running"))
+			(!a.Starting && !isRunning && !heldByMode)
 		if !attn {
 			continue
 		}
@@ -95,8 +104,9 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	out := []canvasComponent{
 		{Type: "stat", Title: "Health", Label: "Agents running",
 			Value: fmt.Sprintf("%d/%d", running, len(status.Agents))},
-		{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", len(status.Agents)-running-starting)},
+		{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", len(status.Agents)-running-starting-held)},
 		{Type: "stat", Label: "Starting", Value: fmt.Sprintf("%d", starting)},
+		{Type: "stat", Label: "Held by schedule", Value: fmt.Sprintf("%d", held)},
 		{Type: "stat", Label: "Needs login", Value: fmt.Sprintf("%d", needsLogin)},
 		{Type: "stat", Label: "Paused", Value: fmt.Sprintf("%d", paused)},
 	}
@@ -140,9 +150,10 @@ func (s *Server) handleCanvasHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAgentCanvasPage serves the agent-first front page at GET /ask.
-// The document is static bytes; its inline script is hashed into the
-// CSP by webstatic.ApplyDocumentScriptSrcElem before writing, exactly
-// like the snapshot and contribute documents.
+// The document is a fixed constant, so it could join the startup hash
+// set; it uses the per-response webstatic.ApplyDocumentScriptSrcElem
+// path (built for rendered documents like /snapshot and /contribute)
+// so its hash stays pinned by TestDynamicHTMLHandlersStampDocumentCSP.
 func (s *Server) handleAgentCanvasPage(w http.ResponseWriter, r *http.Request) {
 	doc := []byte(agentCanvasPageHTML)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -247,12 +258,12 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
   function savePinned(cards) {
     try { localStorage.setItem(PINNED_KEY, JSON.stringify(cards)); } catch (e) {}
   }
-  function addPinButton(card, title, bodyText) {
+  function addPinButton(card, title, bodyText, comp) {
     var pin = el('button', 'pin', 'Pin');
     pin.type = 'button';
     pin.addEventListener('click', function () {
       var cards = pinnedCards();
-      cards.push({ title: title, text: bodyText });
+      cards.push({ title: title, text: bodyText, component: comp });
       savePinned(cards);
       renderSaved();
     });
@@ -261,9 +272,6 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
   function renderSaved() {
     savedGrid.textContent = '';
     pinnedCards().forEach(function (c, i) {
-      var card = el('article', 'card');
-      card.appendChild(el('h2', null, c.title || 'Saved card'));
-      card.appendChild(el('p', null, c.text || ''));
       var unpin = el('button', 'pin', 'Unpin');
       unpin.type = 'button';
       unpin.addEventListener('click', function () {
@@ -272,6 +280,17 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
         savePinned(cards);
         renderSaved();
       });
+      if (c.component && typeof c.component === 'object') {
+        var rescued = renderComponent(c.component, true);
+        if (rescued) {
+          rescued.appendChild(unpin);
+          savedGrid.appendChild(rescued);
+          return;
+        }
+      }
+      var card = el('article', 'card');
+      card.appendChild(el('h2', null, c.title || 'Saved card'));
+      card.appendChild(el('p', null, c.text || ''));
       card.appendChild(unpin);
       savedGrid.appendChild(card);
     });
@@ -279,7 +298,7 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
 
   // Closed catalog renderer: stat | table | text | link. Unknown types
   // are dropped, and every value is set via textContent.
-  function renderComponent(c) {
+  function renderComponent(c, skipPin) {
     if (!c || typeof c !== 'object') return null;
     var card = el('article', 'card');
     if (c.title) card.appendChild(el('h2', null, c.title));
@@ -315,7 +334,7 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     } else {
       return null;
     }
-    addPinButton(card, c.title || c.label || c.type, bodyText);
+    if (!skipPin) addPinButton(card, c.title || c.label || c.type, bodyText, c);
     return card;
   }
 
@@ -400,6 +419,9 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     var data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     history.push({ role: 'user', text: q });
+    if (!data.answer && data.accepted) {
+      renderAnswerCard('Sent to Hive Chat (#' + data.seq + '); open the dashboard chat for the reply.');
+    }
     if (data.answer) {
       history.push({ role: 'assistant', text: String(data.answer) });
       renderAnswerCard(String(data.answer));

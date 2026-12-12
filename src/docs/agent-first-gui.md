@@ -20,9 +20,10 @@ deliberately leaves open for maintainers.
 - **Generated health view.** On load the page fetches
   `GET /api/canvas/health`, a read-only projection of the current
   status snapshot onto the component catalog: stat cards (agents
-  running, stopped, needs-login, paused, governor mode) and a table
-  of agents needing attention. This is the RFC's "dashboard becomes a
-  generated view" for the health case, without an LLM in the loop.
+  running, stopped, starting, held by schedule, needs-login, paused,
+  governor mode) and a table of agents needing attention. This is
+  the RFC's "dashboard becomes a generated view" for the health
+  case, without an LLM in the loop.
 - **Pin to a saved view.** Any card can be pinned; pinned cards persist
   in the browser's local storage and can be removed again. Sharing a
   saved view beyond the browser is not in phase 1.
@@ -32,7 +33,7 @@ deliberately leaves open for maintainers.
 ## Component catalog (phase-1 A2UI slice)
 
 Cards are plain data with a `type` from a closed vocabulary served by
-the new health endpoint and the proposal path:
+the new health endpoint:
 
 | Type | Fields | Renders as |
 | --- | --- | --- |
@@ -40,7 +41,10 @@ the new health endpoint and the proposal path:
 | `table` | title, columns, rows | data table |
 | `text` | title, text | answer card |
 | `link` | label, url | link card |
-| `diff` | (config proposal) | before → after change card with confirm actions |
+
+A config proposal from `POST /api/chat` renders as a separate diff
+card (before → after change with confirm actions), not a catalog
+component.
 
 The page renderer drops unknown types and sets every server- or
 agent-supplied string with `textContent`, never as HTML. Keeping the
@@ -70,7 +74,7 @@ markup or scripts into the page.
 The RFC names three open questions; phase 1 does not settle them:
 
 1. **A2UI version to adopt.** Phase 1 uses a local closed catalog
-   (`stat`, `table`, `text`, `link`, `diff`) rather than an external
+   (`stat`, `table`, `text`, `link`) rather than an external
    A2UI spec, whose version and sandboxing model need a maintainer
    decision before generated components beyond this catalog are
    rendered.

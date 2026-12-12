@@ -21,13 +21,15 @@ func canvasTestStatus() *StatusPayload {
 			{Name: "alpha", State: "stopped", CLI: "agy", Model: "gemini", NeedsLogin: true},
 			{Name: "booter", State: "stopped", Starting: true, CLI: "claude", Model: "sonnet"},
 			{Name: "paused-one", State: "running", Paused: true, CLI: "claude", Model: "sonnet"},
+			{Name: "sleeper", State: "stopped", OffByCadence: true, CLI: "claude", Model: "sonnet"},
 		},
 	}
 }
 
 // TestBuildHealthCanvasCountsAndAttention pins the projection: running
 // includes a paused-but-running agent in the count, starting agents are
-// not "needing attention", needs-login/paused/stopped are, and rows come
+// not "needing attention", needs-login/paused/stopped are, held-by-
+// schedule agents are neither stopped nor attention, and rows come
 // out sorted by name. If the attention rule regresses to "every stopped
 // agent", booter appears and this fails.
 func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
@@ -42,14 +44,17 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 			table = &comps[i]
 		}
 	}
-	if got := stats["Agents running"]; got != "3/6" {
-		t.Errorf("Agents running = %q, want 3/6", got)
+	if got := stats["Agents running"]; got != "3/7" {
+		t.Errorf("Agents running = %q, want 3/7", got)
 	}
 	if got := stats["Stopped"]; got != "2" {
-		t.Errorf("Stopped = %q, want 2 (starting agents are not stopped)", got)
+		t.Errorf("Stopped = %q, want 2 (starting and held agents are not stopped)", got)
 	}
 	if got := stats["Starting"]; got != "1" {
 		t.Errorf("Starting = %q, want 1", got)
+	}
+	if got := stats["Held by schedule"]; got != "1" {
+		t.Errorf("Held by schedule = %q, want 1 (sleeper parked by cadence)", got)
 	}
 	if got := stats["Needs login"]; got != "1" {
 		t.Errorf("Needs login = %q, want 1", got)
@@ -134,7 +139,7 @@ func TestHandleCanvasHealthServesComponents(t *testing.T) {
 		// Closed catalog: an unknown type here would be dropped by the
 		// page silently; refuse to serve one.
 		switch c.Type {
-		case "stat", "table", "text", "link", "diff":
+		case "stat", "table", "text", "link":
 		default:
 			t.Errorf("component type %q outside the closed catalog", c.Type)
 		}
@@ -173,6 +178,10 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`{ role: 'user', text: q }`,
 		`{ role: 'assistant', text: String(data.answer) }`,
 		`a.href = /^(https?:|\/)/i.test(String(c.url || ''))`,
+		`if (!data.answer && data.accepted)`,
+		`Sent to Hive Chat (#' + data.seq + '); open the dashboard chat for the reply.`,
+		`component: comp`,
+		`renderComponent(c.component, true)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
