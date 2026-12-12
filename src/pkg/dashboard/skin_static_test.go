@@ -112,25 +112,31 @@ func skinAsideRules(t *testing.T) map[string]string {
 // experience layer, or its own hidden / display:none state) must not open
 // an empty lane either (#23457).
 func TestSkinAsideLaneGatedOnRegionAside(t *testing.T) {
+	rules := skinAsideRules(t)
 	gate := ""
-	for sel, decls := range skinAsideRules(t) {
+	for sel, decls := range rules {
 		if strings.Contains(decls, "grid-template-columns") {
 			gate = sel
 		}
 	}
-	// The main flow ends at grid line 13 in every layout, so it never spills
-	// into an open lane; `1 / -1` would cover the 13th track.
+	// On a wide viewport the main flow ends at grid line 13, so it never
+	// spills into an open lane; `1 / -1` would cover the 13th track. Only
+	// there: the landscape-tablet root has two columns, where line 13 would
+	// add implicit tracks.
+	for _, sel := range []string{
+		"#hive-dashboard-root > *",
+		"#hive-dashboard-root > [data-dashboard-section].span-full",
+	} {
+		if rules[sel] != "grid-column: 1 / 13;" {
+			t.Errorf("wide main-flow sections must stop at line 13, before the aside lane; %s has %q", sel, rules[sel])
+		}
+	}
 	raw, err := os.ReadFile("static-src/css/skin-layout.css")
 	if err != nil {
 		t.Fatalf("reading skin-layout.css: %v", err)
 	}
-	for _, rule := range []string{
-		"#hive-dashboard-root > * { grid-column: 1 / 13; }",
-		"#hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / 13; }",
-	} {
-		if !strings.Contains(string(raw), rule) {
-			t.Errorf("main-flow sections must stop at line 13, before the aside lane; missing %q", rule)
-		}
+	if !strings.Contains(string(raw), "#hive-dashboard-root > * { grid-column: 1 / -1; }") {
+		t.Error("outside the wide block every child must span the root's own columns (1 / -1)")
 	}
 	if !strings.HasPrefix(gate, "#hive-dashboard-root:has(> .region-aside") {
 		t.Fatalf("the 13th aside track must be gated on a placed aside section, got %q", gate)
