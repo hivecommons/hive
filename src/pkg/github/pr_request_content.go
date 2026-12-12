@@ -172,11 +172,19 @@ func attributionMarker(body string) (kind, key string) {
 		}
 	}
 	trimmed := strings.TrimSpace(strings.TrimLeft(lower, "—-"))
-	if strings.HasPrefix(trimmed, hivePrefix) {
+	// Only the run footer's shape counts: "hive:" followed by its first
+	// key=value field (agent=…, backend=…). A bare "hive:" prefix is ordinary
+	// code or config in managed repositories: a JS/TS object key
+	// (`hive: { ...shared },`) or a YAML map (`hive:`) (hivecommons/hive#23347).
+	if rest, ok := strings.CutPrefix(trimmed, hivePrefix); ok && hiveFooterFieldRE.MatchString(rest) {
 		return "hive run", hivePrefix
 	}
 	return "", ""
 }
+
+// hiveFooterFieldRE matches the first key=value field of the run footer, as it
+// follows the footer's "hive:" lead.
+var hiveFooterFieldRE = regexp.MustCompile(`^\s+[a-z][a-z0-9_]*=\S`)
 
 // addedInternalMetadata scans a unified patch and returns the new-file line of
 // the first leaked attribution marker. A marker on an added line is tolerated
