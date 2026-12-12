@@ -111,7 +111,7 @@ func TestList_ReleaseAllForkOriginIsNotApplicable(t *testing.T) {
 	if len(items) != 1 || !items[0].AllForkOrigin() || items[0].ForkOriginCommits != 2 {
 		t.Fatalf("items = %+v, want one all-fork-origin release", items)
 	}
-	j, err := Judge(context.Background(), &fakeContents{}, items[0])
+	j, err := Judge(context.Background(), &fakeContents{}, items[0], nil)
 	if err != nil {
 		t.Fatal(err)
 	}

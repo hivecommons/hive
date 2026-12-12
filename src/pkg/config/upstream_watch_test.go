@@ -34,14 +34,16 @@ func TestUpstreamWatchParsesAllKnobs(t *testing.T) {
 	cfg := parseUpstreamWatch(t, upstreamWatchBase+
 		"upstream_watch:\n  enabled: true\n  interval: 2h\n  repos:\n    acme/forked-thing:\n"+
 		"      upstream: origin/thing\n      sources: [releases]\n      pr_labels: [bug, security]\n"+
-		"      max_issues_per_run: 5\n      label: upstream/custom\n      start_from: 2026-06-01\n")
+		"      max_issues_per_run: 5\n      label: upstream/custom\n      start_from: 2026-06-01\n"+
+		"      exclude_paths: [\"macos/**\", \".github/workflows/macos-*\"]\n")
 	w := cfg.UpstreamWatch
 	r := w.Repos["acme/forked-thing"]
 	if !w.Enabled || w.Interval != 2*time.Hour {
 		t.Errorf("enabled/interval = %v/%s", w.Enabled, w.Interval)
 	}
 	if r.Upstream != "origin/thing" || len(r.Sources) != 1 || r.Sources[0] != "releases" ||
-		len(r.PRLabels) != 2 || r.MaxIssuesPerRun != 5 || r.Label != "upstream/custom" || r.StartFrom != "2026-06-01" {
+		len(r.PRLabels) != 2 || r.MaxIssuesPerRun != 5 || r.Label != "upstream/custom" || r.StartFrom != "2026-06-01" ||
+		len(r.ExcludePaths) != 2 || r.ExcludePaths[0] != "macos/**" || r.ExcludePaths[1] != ".github/workflows/macos-*" {
 		t.Errorf("repo parsed wrong: %+v", r)
 	}
 	if err := cfg.validateUpstreamWatch(); err != nil {
@@ -104,6 +106,8 @@ func TestUpstreamWatchValidation(t *testing.T) {
 		{"bad start_from", "forked-thing:\n      start_from: yesterday\n", "invalid start_from"},
 		{"start_from with time", "forked-thing:\n      start_from: \"2026-06-01T00:00:00Z\"\n", "invalid start_from"},
 		{"impossible start_from", "forked-thing:\n      start_from: \"2026-02-30\"\n", "invalid start_from"},
+		{"bad exclude_paths glob", "forked-thing:\n      exclude_paths: [\"[\"]\n", "invalid exclude_paths pattern"},
+		{"blank exclude_paths pattern", "forked-thing:\n      exclude_paths: [\"macos/**\", \" \"]\n", "blank pattern"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,12 @@ type UpstreamWatchRepo struct {
 	// PRLabels restricts merged PRs to those carrying one of these labels.
 	// Empty means all merged PRs.
 	PRLabels []string `yaml:"pr_labels,omitempty" json:"pr_labels,omitempty"`
+	// ExcludePaths are path globs for upstream files the fork keeps but does
+	// not support, in the auto_merge.human_merge_paths syntax ("dir/**" for a
+	// whole directory). A touched file that matches one does not count toward
+	// applicability, so an upstream change touching only such files is
+	// skipped instead of filed. Empty means no exclusions.
+	ExcludePaths []string `yaml:"exclude_paths,omitempty" json:"exclude_paths,omitempty"`
 	// MaxIssuesPerRun caps issues filed per run. Zero means no cap.
 	MaxIssuesPerRun int `yaml:"max_issues_per_run,omitempty" json:"max_issues_per_run,omitempty"`
 	// Label is applied to filed issues. Empty means DefaultUpstreamWatchLabel.
@@ -144,6 +151,14 @@ func (c *Config) validateUpstreamWatch() error {
 		}
 		if r.MaxIssuesPerRun < 0 {
 			return fmt.Errorf("upstream_watch.repos[%s]: max_issues_per_run must be positive, got %d", key, r.MaxIssuesPerRun)
+		}
+		for _, p := range r.ExcludePaths {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("upstream_watch.repos[%s]: exclude_paths must not contain a blank pattern", key)
+			}
+			if _, err := path.Match(p, ""); err != nil {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid exclude_paths pattern %q: %v", key, p, err)
+			}
 		}
 		if strings.TrimSpace(r.StartFrom) != "" {
 			if _, ok := r.StartFromTime(); !ok {
