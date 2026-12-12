@@ -1,0 +1,1 @@
+- **A bare skin reference now resolves to the newest prerelease in the local skin library.** The library ordered versions by `major.minor.patch` only, so with `2.0.0-rc.1` and `2.0.0-rc.2` imported, `owner/slug` served `rc.1`. It now uses the same semver precedence as the skin marketplace.
