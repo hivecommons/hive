@@ -766,6 +766,7 @@ only the configured enabled bit, with `—` in STATE.
 | `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint | Agents / Runs panes |
 | `x` | Reject the selected run checkpoint | Runs pane |
 | `H` | Open the Hives overlay — your contributor profiles, with `enter` to switch | global |
+| `C` | Open the read-only Contributors roster (`r` refresh, `esc` close) | global |
 | `?` | Toggle the help overlay (lists this table; dismisses on any key) | global |
 | `q` / `ctrl+c` | Quit | global |
 
@@ -785,6 +786,27 @@ overlay is the only way those reach the frame underneath again. The ACMM
 overlay is the one exception to "letters are bindings": once its typed
 confirmation is open, ordinary letters (including `p`, `a`, `A`, `K`) are
 literal text being typed into the confirmation phrase, not actions.
+
+#### Contributors
+
+`C` opens a read-only overlay listing the hive's contributors from
+`GET /api/contributors`: id, GitHub login, connection status (`connected` for a
+live relay connection, `online` for a recent heartbeat, otherwise `offline`),
+trust tier, session count and current task. Rows are keyed by contributor id,
+so two registrations under the same login stay two rows. `j`/`k` move the
+selection, `r` refreshes, and the roster also refreshes on the activity poll
+while the overlay is open. A failed read says so; it is never shown as an
+empty roster, and a failed refresh keeps the last good rows with a notice.
+
+#### Header health
+
+After `hive:`, `governor:` and `ws:`, the header shows `alerts:` (the system
+alerts from `GET /api/status`, with the count, worst severity and the most
+severe message) and `version:` (the running release or commit from
+`GET /api/version`, with `upgrade available` only when the server reports
+it). When either read fails or has not happened yet the field reads
+`unknown`, never `none`. Fields that do not fit the terminal width are shortened or
+dropped whole, after the original three fields, so the header never wraps.
 
 #### Runs
 

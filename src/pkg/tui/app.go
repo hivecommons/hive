@@ -48,6 +48,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -181,7 +182,12 @@ const (
 // binding that falls off the right edge is simply invisible. The footer is
 // terse by design (`tab focus` already stands for tab and shift+tab); the help
 // overlay is where a binding is spelled out in full.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit"
+//
+// `C roster` (hivecommons/hive#23382) is appended AFTER `q quit` on purpose:
+// at 100 columns the strip is already clipped inside `q quit`, so a binding
+// inserted earlier would push the quit key off narrower terminals. At the
+// comfortable width the whole strip fits.
+const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit C roster"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -508,6 +514,24 @@ type model struct {
 	tokensLoaded bool
 	costSummary  client.CostSummary
 	costLoaded   bool
+
+	// systemAlerts and version are the header's health fields
+	// (hivecommons/hive#23381). Unlike hive identity and governor mode they
+	// are NOT held through a failed read: alertsLoaded and versionLoaded are
+	// cleared by the failure, so the header says "unknown" instead of
+	// continuing to show a list that may no longer be true. A stale
+	// "alerts: none" during an outage would be exactly the false all-clear
+	// the header must never draw.
+	systemAlerts  []client.SystemAlert
+	alertsLoaded  bool
+	version       client.VersionStatus
+	versionLoaded bool
+
+	// contributors is the read-only roster overlay (hivecommons/hive#23382).
+	// It keeps its last read while closed so reopening shows the previous
+	// roster immediately while the refresh it triggers is in flight.
+	contributors        panes.Contributors
+	contributorsVisible bool
 }
 
 type streamHookEvent int
@@ -541,6 +565,7 @@ func newModel() model {
 			panes.NewEvents(),
 			panes.NewRuns(),
 		},
+		contributors:      panes.NewContributors(),
 		api:               client.New(),
 		reconcileInterval: pollInterval,
 		activityInterval:  pollInterval,
@@ -658,6 +683,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the pane would show a stale estimate until the next tick. Rebuilding
 		// here clears it in the same frame instead. It is skipped before the
 		// first successful token read, when there is no frame to rebuild.
+		//
+		// The header's health fields are the other exception: an unavailable
+		// read makes them unknown rather than leaving the last answer up.
+		switch msg.source {
+		case governorFetchSource:
+			m.alertsLoaded = false
+		case versionFetchSource:
+			m.versionLoaded = false
+		}
 		if msg.source == costFetchSource {
 			hadCost := m.costLoaded
 			m.costLoaded = false
@@ -691,6 +725,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// so it always carries the interval, never just what this fetch knew.
 		m.governorStatus = msg.status
 		m.governorLoaded = true
+		if msg.alerts != nil {
+			m.systemAlerts = msg.alerts
+			m.alertsLoaded = true
+		}
 		return m.broadcastGovernor()
 	case governorIntervalMsg:
 		m.governorInterval = msg.interval
@@ -724,6 +762,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.broadcastTokens()
+	case versionMsg:
+		m.version = msg.version
+		m.versionLoaded = true
+		return m, nil
+	case panes.ContributorsMsg:
+		// Overlay-only, so no grid delivery. Failures arrive here too rather
+		// than as fetchErrMsg: the overlay has to say a read failed, or an
+		// outage would look like an empty roster.
+		m.contributors = m.contributors.Apply(msg)
+		return m, nil
 	case hiveIDMsg:
 		// Header-only, so no pane delivery. An empty id is stored as-is: the
 		// hive genuinely has no configured identity and the header says so.
@@ -803,6 +851,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// hive names — are characters being typed, not bindings.
 		if m.hives != nil {
 			return m.updateHives(msg)
+		}
+		// The Contributors overlay is modal too: j/k move its own cursor and
+		// `r` refreshes it, so neither may reach the grid underneath.
+		if m.contributorsVisible {
+			return m.updateContributors(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -895,6 +948,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.acmm = &overlay
 			m.footerStatus = ""
 			return m, m.fetchACMM(m.acmmID)
+		case "C":
+			// GLOBAL and shifted, like A and H: the roster belongs to the
+			// hive, not to a focused pane or row.
+			m.contributorsVisible = true
+			m.contributors = m.contributors.Refreshing()
+			return m, m.fetchContributors()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -1162,7 +1221,7 @@ func (m model) View() string {
 	// by the time it clips. Inline(true) collapses the text to one line first,
 	// so MaxWidth truncates instead.
 	header := headerStyle.Width(m.width).Render(
-		lipgloss.NewStyle().Inline(true).MaxWidth(m.width).Render(m.headerText()))
+		lipgloss.NewStyle().Inline(true).MaxWidth(m.width).Render(m.headerLine(m.width)))
 	footerTextForFrame := footerText
 	if m.footerStatus != "" {
 		footerTextForFrame = m.footerStatus
@@ -1188,6 +1247,9 @@ func (m model) View() string {
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))
+	}
+	if m.contributorsVisible {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
 	}
 	if m.helpVisible {
 		// Place, not Join: the overlay sits ON the frame rather than taking
@@ -1772,6 +1834,131 @@ func (m model) headerText() string {
 		ws = wsConnected
 	}
 	return fmt.Sprintf(headerFormat, hive, governor, ws)
+}
+
+// headerSeparator joins header fields; the same three spaces headerFormat uses.
+const headerSeparator = "   "
+
+// headerHealthUnknown is what a health field says when no current reading
+// exists. It is a word rather than the dash the identity fields use, because
+// an empty-looking alert field is too easy to read as "nothing wrong".
+const headerHealthUnknown = "unknown"
+
+// headerLine is the header bar for a frame width: headerText's three fields,
+// then the health fields from hivecommons/hive#23381 (system alerts, then the
+// running version) as far as they fit.
+//
+// THE ORIGINAL FIELDS COME FIRST AND ARE NEVER DISPLACED. Each health field is
+// appended whole, in its full form when that fits and its compact form when
+// only that does; a field that does not fit at all is dropped together with
+// everything after it, so a lower-priority field can never take the place of
+// a higher one. The first alert's message goes last, because it is the only
+// part whose truncation by View's clip loses nothing that matters.
+func (m model) headerLine(width int) string {
+	line := m.headerText()
+	for _, field := range [][2]string{m.alertsHeaderField(), m.versionHeaderField()} {
+		fitted := false
+		for _, form := range field {
+			if candidate := line + headerSeparator + form; lipgloss.Width(candidate) <= width {
+				line = candidate
+				fitted = true
+				break
+			}
+		}
+		if !fitted {
+			return line
+		}
+	}
+	if msg := m.worstAlertMessage(); msg != "" {
+		line += headerSeparator + "! " + msg
+	}
+	return line
+}
+
+// alertsHeaderField returns the alerts field in its full and compact forms.
+func (m model) alertsHeaderField() [2]string {
+	if !m.alertsLoaded {
+		return [2]string{"alerts: " + headerHealthUnknown, "alerts: ?"}
+	}
+	if len(m.systemAlerts) == 0 {
+		return [2]string{"alerts: none", "alerts: 0"}
+	}
+	n := strconv.Itoa(len(m.systemAlerts))
+	if sev := m.worstAlert().Severity; sev != "" {
+		return [2]string{"alerts: " + n + " (" + sev + ")", "alerts: " + n}
+	}
+	return [2]string{"alerts: " + n, "alerts: " + n}
+}
+
+// versionHeaderField returns the version field in its full and compact forms.
+// "upgrade available" appears only when the server said so.
+func (m model) versionHeaderField() [2]string {
+	if !m.versionLoaded {
+		return [2]string{"version: " + headerHealthUnknown, "ver: ?"}
+	}
+	running := m.version.Running
+	if running == "" {
+		running = headerHealthUnknown
+	}
+	if !m.version.UpgradeAvailable {
+		return [2]string{"version: " + running, "ver: " + running}
+	}
+	full := "version: " + running + " (upgrade available"
+	if m.version.UpgradeTarget != "" {
+		full += ": " + m.version.UpgradeTarget
+	}
+	full += ")"
+	return [2]string{full, "ver: " + running + " (upgrade)"}
+}
+
+// worstAlert is the most severe current alert, the first of equals winning so
+// the header follows the server's order.
+func (m model) worstAlert() client.SystemAlert {
+	var worst client.SystemAlert
+	rank := -1
+	for _, alert := range m.systemAlerts {
+		if r := alertSeverityRank(alert.Severity); r > rank {
+			worst, rank = alert, r
+		}
+	}
+	return worst
+}
+
+func (m model) worstAlertMessage() string {
+	if !m.alertsLoaded || len(m.systemAlerts) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(m.worstAlert().Message)
+}
+
+func alertSeverityRank(severity string) int {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "critical", "error", "danger":
+		return 3
+	case "warning", "warn":
+		return 2
+	case "info", "notice":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// updateContributors handles keys while the Contributors overlay is open.
+// Everything it does not act on is swallowed, like the other overlays.
+func (m model) updateContributors(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "C":
+		m.contributorsVisible = false
+		return m, nil
+	case "ctrl+c":
+		return m.stopSSE(), tea.Quit
+	case "r":
+		m.contributors = m.contributors.Refreshing()
+		return m, m.fetchContributors()
+	}
+	m.contributors = m.contributors.Navigate(msg)
+	return m, nil
 }
 
 // tooSmallView renders the below-minimum frame: the message alone, centred in

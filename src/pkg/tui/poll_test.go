@@ -2306,3 +2306,168 @@ func TestActivityTickRearmsWhenTheFetchFails(t *testing.T) {
 		t.Fatal("an activity tick against an unreachable dashboard did not return")
 	}
 }
+
+// ── Header health: system alerts and version (hivecommons/hive#23381) ────────
+
+// healthDashboard serves /api/status and /api/version with switchable
+// failures, so one test can walk the header from a good read to an outage.
+type healthDashboard struct {
+	*httptest.Server
+	status      atomic.Value // string body for /api/status
+	version     atomic.Value // string body for /api/version
+	failStatus  atomic.Bool
+	failVersion atomic.Bool
+}
+
+func newHealthDashboard(t *testing.T) *healthDashboard {
+	t.Helper()
+	d := &healthDashboard{}
+	d.status.Store(`{"governor":{"active":true,"mode":"busy"}}`)
+	d.version.Store(`{"short":"abc1234","behind":false}`)
+	d.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/status":
+			if d.failStatus.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write([]byte(d.status.Load().(string)))
+		case "/api/version":
+			if d.failVersion.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write([]byte(d.version.Load().(string)))
+		case "/api/hive-id":
+			_, _ = w.Write([]byte(hiveIDFixture))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(d.Server.Close)
+	return d
+}
+
+// TestHeaderHealthIsUnknownBeforeAnyRead: a frame drawn before the first
+// poll must not claim there are no alerts.
+func TestHeaderHealthIsUnknownBeforeAnyRead(t *testing.T) {
+	pinDashboard(t, closedDashboard)
+	m := newModel()
+	line := m.headerLine(200)
+	for _, want := range []string{"alerts: unknown", "version: unknown"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("startup header %q does not contain %q", line, want)
+		}
+	}
+	if strings.Contains(line, "alerts: none") || strings.Contains(line, "upgrade") {
+		t.Errorf("startup header %q claims health it never read", line)
+	}
+}
+
+// TestHeaderUnavailableHealthIsNotAllClear walks the header through a good
+// read, then an outage of both health endpoints. The outage must turn both
+// fields back to unknown rather than leaving "none" on screen.
+func TestHeaderUnavailableHealthIsNotAllClear(t *testing.T) {
+	d := newHealthDashboard(t)
+	m := pollAndApply(t, pollTestModel(t, d.URL))
+
+	line := m.headerLine(200)
+	if !strings.Contains(line, "alerts: none") || !strings.Contains(line, "version: abc1234") {
+		t.Fatalf("healthy header = %q, want alerts: none and version: abc1234", line)
+	}
+	if !strings.HasPrefix(line, m.headerText()) {
+		t.Errorf("health fields displaced the core header: %q", line)
+	}
+
+	d.failStatus.Store(true)
+	d.failVersion.Store(true)
+	m = pollAndApply(t, m)
+
+	line = m.headerLine(200)
+	if strings.Contains(line, "alerts: none") {
+		t.Errorf("header %q still reports no alerts after /api/status became unavailable", line)
+	}
+	if !strings.Contains(line, "alerts: unknown") || !strings.Contains(line, "version: unknown") {
+		t.Errorf("header %q, want both health fields unknown during the outage", line)
+	}
+	// The governor mode keeps its last good value, as T29 specifies; only
+	// the health fields are invalidated.
+	if !strings.Contains(line, "governor: BUSY") {
+		t.Errorf("header %q lost the held governor mode", line)
+	}
+}
+
+func TestHeaderShowsCurrentSystemAlerts(t *testing.T) {
+	d := newHealthDashboard(t)
+	d.status.Store(`{"governor":{"active":true,"mode":"busy"},"systemAlerts":[
+	  {"id":"disk","severity":"warning","message":"disk 90% full"},
+	  {"id":"gh","severity":"error","message":"GitHub token expired"}]}`)
+	m := pollAndApply(t, pollTestModel(t, d.URL))
+
+	line := m.headerLine(200)
+	if !strings.Contains(line, "alerts: 2 (error)") {
+		t.Errorf("header %q, want the count and worst severity", line)
+	}
+	if !strings.Contains(line, "GitHub token expired") {
+		t.Errorf("header %q, want the most severe alert's message", line)
+	}
+
+	// Alerts clearing on the server clears them in the header.
+	d.status.Store(`{"governor":{"active":true,"mode":"busy"}}`)
+	m = pollAndApply(t, m)
+	if line := m.headerLine(200); !strings.Contains(line, "alerts: none") || strings.Contains(line, "GitHub") {
+		t.Errorf("header %q after alerts cleared", line)
+	}
+}
+
+// TestHeaderUpgradeShownOnlyWhenReported pins that "upgrade available" is the
+// server's verdict and never inferred.
+func TestHeaderUpgradeShownOnlyWhenReported(t *testing.T) {
+	d := newHealthDashboard(t)
+	d.version.Store(`{"release":"6.1.0","short":"abc1234","latestShort":"def5678"}`)
+	m := pollAndApply(t, pollTestModel(t, d.URL))
+	if line := m.headerLine(200); !strings.Contains(line, "version: v6.1.0") || strings.Contains(line, "upgrade") {
+		t.Errorf("header %q, want the running release and no upgrade claim", line)
+	}
+
+	d.version.Store(`{"release":"6.1.0","short":"abc1234","behind":true,"target":{"short":"def5678"}}`)
+	m = pollAndApply(t, m)
+	if line := m.headerLine(200); !strings.Contains(line, "version: v6.1.0 (upgrade available: def5678)") {
+		t.Errorf("header %q, want the reported upgrade", line)
+	}
+}
+
+// TestHeaderHealthFitsWithoutWrapping: at every supported width the header
+// is one line no wider than the terminal, and the core fields come first.
+func TestHeaderHealthFitsWithoutWrapping(t *testing.T) {
+	pinDashboard(t, closedDashboard)
+	m := newModel()
+	m.hiveID = "acme-prod"
+	m.governorStatus = client.GovernorStatus{GovernorState: client.GovernorState{Active: true, Mode: "surge"}}
+	m.alertsLoaded = true
+	m.systemAlerts = []client.SystemAlert{{ID: "x", Severity: "error", Message: strings.Repeat("very long alert message ", 10)}}
+	m.versionLoaded = true
+	m.version = client.VersionStatus{Running: "v6.1.0", UpgradeAvailable: true, UpgradeTarget: "def5678"}
+
+	for _, width := range []int{minWidth, 80, 100, comfortableWidth, 200} {
+		m.width, m.height = width, minHeight
+		line := m.headerLine(width)
+		if !strings.HasPrefix(line, m.headerText()) {
+			t.Errorf("width %d: header %q does not start with the core fields", width, line)
+		}
+		frame := m.View()
+		lines := strings.Split(frame, "\n")
+		if len(lines) != minHeight {
+			t.Errorf("width %d: frame is %d lines, want %d; the header wrapped", width, len(lines), minHeight)
+		}
+		if w := lipgloss.Width(lines[0]); w != width {
+			t.Errorf("width %d: header row is %d cells", width, w)
+		}
+		// At the 60-column minimum a routine hive id leaves no room for the
+		// alerts field; it is dropped whole rather than displacing `ws:`.
+		if width >= 80 && !strings.Contains(lines[0], "alerts: 1") {
+			t.Errorf("width %d: header row %q dropped the alert count", width, lines[0])
+		}
+	}
+}
