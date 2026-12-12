@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.164.7)
+
+### Fixed
+
+- The post-merge DCO monitor no longer fails a contributor's private-email squash because a maintainer merged the base branch into the pull request. The merged-PR evidence rule required every PR commit to belong to the PR author, so the squashes of #23209 (6202d5e) and #23214 (b4aac10) were reported as `pr-commit-not-by-pr-author`; it now also accepts a signed base sync: a merge whose first parent is a PR commit, whose other parents are already history of the branch the squash landed on, and whose author signed it off with that same `Signed-off-by` carried on the squash. That merge backs only its own author's sign-off. Unsigned merges, merges whose sign-off is not on the squash, and merges of anything outside the target history still fail. (#23300)
+
 ## 2026-12-12 (v6.164.6)
 
 ### Fixed
