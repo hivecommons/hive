@@ -1,0 +1,1 @@
+- Sign the PR body of an adoption (supersede) copy with the `-- hive: agent=adoption` signature line, so repositories that require it no longer fail the copy's `signature` check and stall it ([#23272](https://github.com/hivecommons/hive/issues/23272)).

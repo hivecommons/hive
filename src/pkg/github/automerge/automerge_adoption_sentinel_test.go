@@ -1,6 +1,7 @@
 package automerge
 
 import (
+	"strings"
 	"testing"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
@@ -23,5 +24,30 @@ func TestAdoptionPRBodyNamesTheAdoptedAuthorForSentinel(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A supersede copy must carry the `-- hive: agent=` signature line on a line
+// of its own, outside any code block, even when the body ends in one
+// (hivecommons/hive#23272).
+func TestSignAdoptionCopyBodyAddsSignatureLineOutsideCodeBlock(t *testing.T) {
+	obs := stageObservation{Number: 7, HeadSHA: "44428f31f051", Author: "mallory", BaseRef: "main", Display: "o/r", Title: "x", Reason: "check-failing:dco"}
+	obs.Detail.DCOUnsigned = 2
+	body := signAdoptionCopyBody(AdoptionPRBody(obs, stagelabels.Record{Reason: "check-failing:dco"}, true, ""))
+	inFence, found := false, false
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "```") {
+			inFence = !inFence
+			continue
+		}
+		if !inFence && strings.HasPrefix(line, "-- hive:") && strings.Contains(line, "agent=") {
+			found = true
+		}
+	}
+	if !found || inFence {
+		t.Fatalf("body has no signature line outside a code block:\n%s", body)
+	}
+	if again := signAdoptionCopyBody(body); again != body {
+		t.Fatalf("signing twice changed the body:\n%s", again)
 	}
 }
