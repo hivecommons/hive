@@ -12,7 +12,7 @@ Registry (**GHCR**).
 | `candidate` | A v5 build awaiting the observation/waiting period (“soak”) before stable promotion. |
 | `edge` | The newest v6 build, with no soak period; not the newest v5 stable build. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
 
-> **Promotion policy:** the channels diverge by release line and maturity. Every green merge to **`v5`** retags **`candidate`** (and `:latest`); **`stable`** advances later by digest through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes. Merges to **`v6`** retag **`edge`**, so `edge` is an active-development v6 build, not a synonym for `stable`. **`v4`** is a maintenance line: its builds publish only `v4-latest` and short-SHA tags, no channel (#7721 Phase 1).
+> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`** and **`edge`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is still published from `v6`, so it is not a synonym for `stable`. **`v5`** still publishes `:latest`, and its `docker.yml` may keep retagging `candidate` until #23194 merges. **`v7`** is a release line that publishes `v7-latest` and short-SHA tags; its own `docker.yml` still publishes `edge` as well until the follow-up edge cut named in #23260. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the
@@ -30,7 +30,7 @@ a read-only badge.
 
 ## Testing v6 changes
 
-`stable` is promoted from `v5`, so the default `:stable` image in the v6 docs and manifests is a v5 build and does not contain fixes that merged only to `v6`. To test a v6 change, run `edge` instead; the defaults stay on `:stable` ([#11742](https://github.com/hivecommons/hive/issues/11742)).
+`stable` is promoted from the `v6` candidate, so it can lag the newest `v6` build by the soak period. To test the newest `v6` change, run `edge` instead; the defaults stay on `:stable` ([#11742](https://github.com/hivecommons/hive/issues/11742)).
 
 - **Kubernetes / kind:** from the overlay directory, `kustomize edit set image ghcr.io/hivecommons/hive:edge`, then apply. On kind, `kind load docker-image ghcr.io/hivecommons/hive:edge --name hive` avoids re-pulling into each cluster.
 - **Docker Compose:** set `image: ghcr.io/hivecommons/hive:edge` in `src/docker-compose.yaml`.
@@ -44,13 +44,13 @@ podman inspect --format '{{index .Config.Labels "org.opencontainers.image.revisi
 
 ## How channels are published
 
-Channels are **retags, not rebuilds**. Each release line's `docker.yml` workflow adds fast-moving channels as extra tags in the same `docker buildx imagetools create` call that publishes the branch's `-latest` and immutable short-SHA tags, so a channel always points at an already-built, multi-arch digest. Builds of branch `v5` publish `candidate`; the separate stable-promotion workflow later retags `stable` to the digest for the newest build that crossed the 24-hour line after the soak gate passes. Builds of branch `v6` publish `edge`. All three images get their line's channels in both published orgs:
+Channels are **retags, not rebuilds**. Each release line's `docker.yml` workflow adds fast-moving channels as extra tags in the same `docker buildx imagetools create` call that publishes the branch's `-latest` and immutable short-SHA tags, so a channel always points at an already-built, multi-arch digest. Builds of branch `v6` publish `candidate` and `edge`; the separate stable-promotion workflow later retags `stable` to the digest for the newest `v6` build that crossed the 24-hour line after the soak gate passes. Builds of branch `v5` still publish `latest`, and `candidate` until #23194 merges. All three images get their line's channels in both published orgs:
 
 - `ghcr.io/hivecommons/hive` and `ghcr.io/kubestellar/hive`
 - `ghcr.io/hivecommons/hive-contributor` and `ghcr.io/kubestellar/hive-contributor`
 - `ghcr.io/hivecommons/hive-hub` and `ghcr.io/kubestellar/hive-hub`
 
-The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches (`v5`, `v6`) publish channels — a feature-branch build can never move a production channel.
+The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches (`v5`, `v6`, `v7`) publish channels - a feature-branch build can never move a production channel.
 
 Publishing is monotonic by workflow run number. Every successful multi-arch build receives its immutable short-SHA tag even if a newer merge has already reached the branch. If that exact short-SHA tag already exists, a re-run leaves it untouched. Moving tags (the branch's `-latest` tag and fast channels such as `candidate`/`edge`) advance only when that build is newer than the generation currently published; an older workflow that runs out of queue order publishes only any missing immutable tag. `stable` uses the same generation guard during digest promotion, so a delayed promotion cannot move it backwards over a newer stable. Registry inspection failures fail the publish or promotion job instead of producing a silent green skip.
 
