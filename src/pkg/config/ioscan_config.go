@@ -112,9 +112,14 @@ type IoscanClassifierConfig struct {
 	// ioscan.MaxClassifierTimeoutSeconds); zero uses
 	// ioscan.DefaultClassifierTimeoutSeconds. Read it via TimeoutOrDefault
 	// (hivecommons/hive#20784).
-	TimeoutS       int     `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
-	WarnThreshold  float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
-	BlockThreshold float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
+	TimeoutS int `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
+	// ReasoningEffort sets the OpenAI-compatible `reasoning_effort` field on
+	// model endpoint requests (e.g. "none" to disable thinking within the
+	// 180-token verdict cap); empty omits the field so the endpoint's default
+	// applies (hivecommons/hive#23258).
+	ReasoningEffort string  `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	WarnThreshold   float64 `yaml:"warn_threshold,omitempty" json:"warn_threshold,omitempty"`
+	BlockThreshold  float64 `yaml:"block_threshold,omitempty" json:"block_threshold,omitempty"`
 }
 
 // IsEnabled reports whether input/output scanning is active. Absent (nil)
@@ -211,6 +216,12 @@ func (c IoscanClassifierConfig) TimeoutOrDefault() time.Duration {
 	return time.Duration(c.TimeoutSecondsOrDefault()) * time.Second
 }
 
+// NormalizedReasoningEffort returns the trimmed, lower-cased reasoning_effort
+// configured for model endpoint requests, or "" when unset.
+func (c IoscanClassifierConfig) NormalizedReasoningEffort() string {
+	return strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
+}
+
 // CLIDailyQuotaOrDefault returns the per-UTC-day call quota used with a CLI
 // backend.
 func (c IoscanClassifierConfig) CLIDailyQuotaOrDefault() int {
@@ -237,6 +248,10 @@ func (c IoscanClassifierConfig) ValidateCLI() error {
 	// Zero means unset (the default); otherwise 1 to the maximum.
 	if c.TimeoutS < 0 || c.TimeoutS > ioscan.MaxClassifierTimeoutSeconds {
 		return fmt.Errorf("ioscan.classifier.timeout_s: %d is not between 1 and %d (0 uses the default, %d)", c.TimeoutS, ioscan.MaxClassifierTimeoutSeconds, ioscan.DefaultClassifierTimeoutSeconds)
+	}
+	if effort := c.NormalizedReasoningEffort(); effort != "" && ReasoningEffortRank(effort) < 0 {
+		return fmt.Errorf("ioscan.classifier.reasoning_effort: %q is invalid (accepted: %s, or empty for endpoint default)",
+			c.ReasoningEffort, strings.Join(ReasoningEffortLadder, ", "))
 	}
 	return nil
 }
