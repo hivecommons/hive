@@ -1,0 +1,1 @@
+- The self-merge review gate no longer holds a base-refreshed head at no-review-bundle when the owner re-approves it directly: the owner approval carried over the hive's base refresh still counts, under the same conditions as before (#23370).

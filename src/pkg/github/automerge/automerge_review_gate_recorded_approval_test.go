@@ -147,6 +147,7 @@ func TestSelfMergeReviewGateCarriedDecisionApproveClearsRefreshedHead(t *testing
 		name        string
 		decidedOn   ReviewGateVerdict
 		carriedFrom string
+		directOnB   bool
 		wantReason  string
 		wantOutcome string
 		wantBy      string
@@ -155,6 +156,10 @@ func TestSelfMergeReviewGateCarriedDecisionApproveClearsRefreshedHead(t *testing
 		{name: "approval carried from a changes_requested head", decidedOn: reviewGateChanges, carriedFrom: headA, wantOutcome: ReviewGateOutcomeHumanApproved, wantBy: "danathar"},
 		{name: "approval carried from an unreviewed head", decidedOn: reviewGateNoBundle, carriedFrom: headA, wantReason: autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle, wantOutcome: ReviewGateOutcomeNoBundle},
 		{name: "approval recorded on the refreshed head itself", decidedOn: reviewGateRequiresHuman, wantReason: autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle, wantOutcome: ReviewGateOutcomeNoBundle},
+		// hivecommons/hive#23370: the owner re-approves B directly after the
+		// carry; the newer direct record must not shadow the carried one.
+		{name: "direct re-approval over an approval carried from a changes_requested head", decidedOn: reviewGateChanges, carriedFrom: headA, directOnB: true, wantOutcome: ReviewGateOutcomeHumanApproved, wantBy: "danathar"},
+		{name: "direct re-approval over an approval carried from an unreviewed head", decidedOn: reviewGateNoBundle, carriedFrom: headA, directOnB: true, wantReason: autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle, wantOutcome: ReviewGateOutcomeNoBundle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +190,18 @@ func TestSelfMergeReviewGateCarriedDecisionApproveClearsRefreshedHead(t *testing
 				CommentedAt: reviewHoldVerdictAt.Add(time.Hour), RecordedAt: reviewHoldVerdictAt.Add(time.Hour),
 			}); err != nil {
 				t.Fatalf("record: %v", err)
+			}
+			if tc.directOnB {
+				// The owner's later approval recorded on B itself (the
+				// dashboard Approve / admin item_decision path).
+				if err := store.Record(review.HumanChangeRequest{
+					Repo: "acme/widget", Number: 253, HeadSHA: headB,
+					Source: review.HumanChangeRequestSourceDecision, SourceID: 2531,
+					Actor: "Danathar", Body: "approve", Kind: review.HumanChangeRequestKindApprove,
+					CommentedAt: reviewHoldVerdictAt.Add(2 * time.Hour), RecordedAt: reviewHoldVerdictAt.Add(2 * time.Hour),
+				}); err != nil {
+					t.Fatalf("record direct: %v", err)
+				}
 			}
 			c.humanChangeRequests = store
 
