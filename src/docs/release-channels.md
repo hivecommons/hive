@@ -9,10 +9,10 @@ Registry (**GHCR**).
 | Channel | Intended meaning |
 |---|---|
 | `stable` | Newest build promoted as generally safe to run. |
-| `candidate` | A v5 build awaiting the observation/waiting period (“soak”) before stable promotion. |
-| `edge` | The newest v6 build, with no soak period; not the newest v5 stable build. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
+| `candidate` | A v6 build awaiting the observation/waiting period (“soak”) before stable promotion. |
+| `edge` | The newest v6 build, with no soak period, so it can be ahead of `stable`. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
 
-> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`** and **`edge`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is still published from `v6`, so it is not a synonym for `stable`. **`v5`** still publishes `:latest`, and its `docker.yml` may keep retagging `candidate` until #23194 merges. **`v7`** is a release line that publishes `v7-latest` and short-SHA tags; its own `docker.yml` still publishes `edge` as well until the follow-up edge cut named in #23260. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
+> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`** and **`edge`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is still published from `v6`, so it is not a synonym for `stable`. **`v5`** still publishes `:latest`, and its `docker.yml` may keep retagging `candidate` until #23194 merges. **`v7`** is a release line that publishes only `v7-latest` and short-SHA tags: its `docker.yml` passes `v6` as the release branch, so a `v7` build adds no channel. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the

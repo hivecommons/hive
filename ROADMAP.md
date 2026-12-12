@@ -17,7 +17,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 | v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
 | v5 | `v5` | Release line (cuts `v5.x.y` tags) | `latest`, plus `v5-latest`; its `docker.yml` may still retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `edge` (plus `v6-latest`) |
-| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `v7-latest`; its own `docker.yml` still publishes `edge` until the follow-up edge cut |
+| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `v7-latest` and short-SHA tags only (its `docker.yml` names `v6` as the release branch, so no channel) |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
