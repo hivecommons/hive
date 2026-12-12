@@ -1,1 +1,0 @@
-- Count successful reviews and recorded verdicts in reviewer kick outcomes and statistics.
