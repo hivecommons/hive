@@ -1790,7 +1790,7 @@ func TestSkinsDevServerStartStop(t *testing.T) {
 	}
 
 	// Create a server that we can test
-	ctx, cancel := context.WithCancel(context.Background())
+	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	// We test the internal server logic by calling the handler functions directly
@@ -2235,8 +2235,7 @@ func TestSkinsDevReloadEndpoint(t *testing.T) {
 			},
 		},
 	}
-	canonical, err := skin.Canonical(validSkin)
-	if err != nil {
+	if _, err := skin.Canonical(validSkin); err != nil {
 		t.Fatalf("Canonical: %v", err)
 	}
 	digest, err := skin.Digest(validSkin)
@@ -2258,7 +2257,7 @@ func TestSkinsDevReloadEndpoint(t *testing.T) {
 			Author:     validSkin.Metadata.Author,
 			SourcePath: "test.yaml",
 		},
-		sk:         validSkin,
+		sk:         *validSkin,
 		sourcePath: "test.yaml",
 		port:       8080,
 	}
