@@ -1834,7 +1834,8 @@ func TestApplyStageLabelsRecordsVerdictReason(t *testing.T) {
 // hivecommons/hive#12538 (seen on #12457): the lane gates on required
 // checks only, so it soaks a PR whose rollup still shows a red optional
 // check and its reason reads as queued/pending. Any red check on the head
-// is red CI: 070/072, never 080 or 100. A red required check is already the
+// is red CI: 070/072, never 080 or 100 — except on the hive's own PR, whose
+// lane merges past a non-required check (hivecommons/hive#23223). A red required check is already the
 // lane's reason; a red optional one is named; a note left for an older head
 // does not bind the new one.
 func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
@@ -1851,7 +1852,11 @@ func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
 		// would be 100
 		{name: "soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
 		{name: "merge-failed with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "merge-failed", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
-		{name: "self-authored release-hold with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.Fixing, reason: named},
+		{name: "release-hold with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
+		// The hive's own PR: its lane merges past a red optional check, so
+		// the check is no repair stage (hivecommons/hive#23223).
+		{name: "self-authored release-hold with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.MergeQueue},
+		{name: "self-authored soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Hive, Lane: stageLaneSelf, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.PreMergeSoak},
 		// would be 080
 		{name: "author side done with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: "review-state-check", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
 		{name: "lane error with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: "review-state-check", Err: true, Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},

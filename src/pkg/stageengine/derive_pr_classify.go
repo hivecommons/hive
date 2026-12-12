@@ -518,6 +518,23 @@ func AuthorUpdateLapsedStage() stageVerdict {
 	return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 }
 
+// authorRedCheck names the red non-required check on the head that sends
+// the PR to its author's repair stage, or "" when none does. A person's or
+// a contributor's PR goes back with the check named (hivecommons/hive#12538):
+// its author sees the red rollup and may fix it. The hive's own PR does
+// not: the check is outside the base branch's resolved required set (the CI
+// gate records RedChecks only when it read that set), the lane merges past
+// it, and the hive's fixer has nothing it must repair, so 070 only parked
+// the PR as fix-stalled on the owner while its review or merge was due
+// (hivecommons/hive#23223, Danathar/akmods#394: an advisory mutation run
+// that timed out). The head takes the stage the rest of its evidence gives.
+func authorRedCheck(o stageObservation) string {
+	if FixingStage(o) == stagelabels.Fixing {
+		return ""
+	}
+	return o.Detail.RedCheck(o.HeadSHA)
+}
+
 // ClassifyStage maps one lane observation to a stage opinion. Reason
 // strings are the lane constants; see the maps above for the groups.
 func ClassifyStage(o stageObservation) stageVerdict {
@@ -566,7 +583,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := ForkGuardStage(o); ok {
 			return v
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if AuthorSideDone(o) {
@@ -616,7 +633,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if train.State == prstage.MergeTrainStateRebasing {
@@ -694,7 +711,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		// A 090 candidate: passDecision refines it through RouteHuman
@@ -733,7 +750,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := ForkGuardStage(o); ok {
 			return v
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if o.Detail.SentinelAlert || len(stagelabels.Holds(o.Labels)) > 0 {
@@ -819,11 +836,12 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// red optional one in the recorded reason.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+	if name := authorRedCheck(o); name != "" {
 		// The lane gates on required checks only, so it soaks (and merges)
 		// past a red optional check and its reason reads as queued or
-		// pending. A red check on the head is red CI to its author: the
-		// repair stage, with the check named, never 080 or 100.
+		// pending. A red check on a person's or contributor's head is red
+		// CI to its author: the repair stage, with the check named, never
+		// 080 or 100. The hive's own PR is exempt (authorRedCheck).
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
 	if strings.HasPrefix(reason, contributorLaneReasonSoaking) {
