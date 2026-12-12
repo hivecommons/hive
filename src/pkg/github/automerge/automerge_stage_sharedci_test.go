@@ -159,6 +159,8 @@ func TestApplyStageLabelsKeepsHeldWorkflowParkUntilCIIsKnown(t *testing.T) {
 		Enabled:          true,
 		HeldWorkflowRuns: func(string, int, string) []int64 { return runs },
 	})
+	reviewVerdict := ContributorLaneVerdict{Configured: true}
+	e.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict { return reviewVerdict }
 	e.checkSummary = func(context.Context, string, string, string) (hgithub.CommitChecksSummary, error) {
 		return hgithub.CommitChecksSummary{MissingRequired: []string{"actionlint"}}, nil
 	}
@@ -169,7 +171,7 @@ func TestApplyStageLabelsKeepsHeldWorkflowParkUntilCIIsKnown(t *testing.T) {
 		pr.Head.Repo = &gh.Repository{FullName: gh.Ptr("mallory/widget")}
 		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "required-check-missing:actionlint", false, nil)
 		e.noteStageRole("acme", "widget", number, stagelabels.RoleContributor)
-		e.noteStageVerdict("acme", "widget", number, ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"})
+		e.noteStageVerdict("acme", "widget", number, reviewVerdict)
 		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -206,6 +208,7 @@ func TestApplyStageLabelsKeepsHeldWorkflowParkUntilCIIsKnown(t *testing.T) {
 
 	// A conclusive empty result must release the old park on the same head.
 	runs = []int64{}
+	reviewVerdict = ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
 	api.reset()
 	observe(head, labels)
 	if !hasAdded(api, stagelabels.Reviewed.Label()) {
