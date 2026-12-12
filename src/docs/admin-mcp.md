@@ -1358,7 +1358,7 @@ primary first. Removing a repository also removes its upstream watch entry.
 `upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
 `repos`, a map of repository names to partial entries or `null` to remove an
 entry. Entries accept `upstream`, `sources`, `branch`, `pr_labels`,
-`max_issues_per_run`, `label`, and `start_from`. `sources` includes `releases`,
+`exclude_paths`, `max_issues_per_run`, `label`, and `start_from`. `sources` includes `releases`,
 `prs`, and the opt-in `commits`; `branch` names the branch `commits` watches
 (blank = the upstream's default branch). A repository must already belong to the project.
 Both operations require owner access, audit their saves, and refuse a

@@ -84,6 +84,10 @@ type Options struct {
 	// Branch is the upstream branch the commits source watches. Empty means
 	// the upstream's default branch.
 	Branch string
+	// ExcludePaths are the repo's upstream_watch exclude_paths globs. A
+	// touched file matching one does not count toward applicability (see
+	// Judge), so an upstream PR touching only such files is skipped.
+	ExcludePaths []string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -458,7 +462,7 @@ func (w *Watch) process(ctx context.Context, rs *RepoState, res *Result, justFil
 // issue is ever filed for it.
 func (w *Watch) handle(ctx context.Context, rs *RepoState, res *Result, item Item, filed *int, justFiled map[string]bool) error {
 	now := w.opts.now()
-	j, err := Judge(ctx, w.contents, item)
+	j, err := Judge(ctx, w.contents, item, w.opts.ExcludePaths)
 	if err != nil {
 		return fmt.Errorf("judge: %w", err)
 	}
