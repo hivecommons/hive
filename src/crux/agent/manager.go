@@ -1535,12 +1535,7 @@ func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
 		if AgentAvailableAtACMMLevel(name, level) {
 			continue
 		}
-		if existing.cancel != nil {
-			existing.cancel()
-		}
-		_ = m.tmuxCmd(existing, "kill-session", "-t", existing.tmuxSession).Run()
-		delete(m.idToName, existing.ID)
-		delete(m.agents, name)
+		m.removeAgentLocked(name, existing, true)
 		m.logger.Info("audit: agent removed by ACMM gate", "name", name, "id", existing.ID, "level", level, "session", existing.tmuxSession)
 	}
 }
@@ -1616,15 +1611,22 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 		if _, ok := allowedConfigs[name]; ok {
 			continue
 		}
-		if existing.cancel != nil {
-			existing.cancel()
-		}
-		_ = m.tmuxCmd(existing, "kill-session", "-t", existing.tmuxSession).Run()
-		delete(m.idToName, existing.ID)
-		delete(m.agents, name)
+		m.removeAgentLocked(name, existing, true)
 		m.logger.Info("audit: agent removed by reconcile", "name", name, "id", existing.ID, "session", existing.tmuxSession)
 	}
 	return added
+}
+
+func (m *Manager) removeAgentLocked(name string, agent *AgentProcess, killSession bool) {
+	if agent.cancel != nil {
+		agent.cancel()
+	}
+	if killSession {
+		_ = m.tmuxCmd(agent, "kill-session", "-t", agent.tmuxSession).Run()
+	}
+	delete(m.idToName, agent.ID)
+	delete(m.agents, name)
+	m.clearCondition(crux.ClassCavemanPluginMissing, name)
 }
 
 func (m *Manager) RemoveAgent(name string) {
@@ -1637,12 +1639,7 @@ func (m *Manager) RemoveAgent(name string) {
 		return
 	}
 
-	if agent.cancel != nil {
-		agent.cancel()
-	}
-
-	delete(m.idToName, agent.ID)
-	delete(m.agents, name)
+	m.removeAgentLocked(name, agent, false)
 	m.logger.Info("audit: agent removed", "name", name, "id", agent.ID)
 	m.audit(AuditAgentRemoved, name, auditFields(
 		"outcome", "success",
