@@ -172,6 +172,15 @@
       ]
     },
     {
+      "id": "hive/first-time",
+      "version": "1.0.0",
+      "digest": "sha256:f59d93ca71f241cf5205f0d0793a73041d7882e602cefac3e8476826f5a622a3",
+      "file": "hive__first-time.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
       "id": "hive/hive",
       "version": "1.0.0",
       "digest": "sha256:9a67a9b4216d5e6a2d037d76925a6f2688b82edb217ab6d9b8e298a1d67fbf89",

@@ -12,8 +12,8 @@ import (
 
 // launchSkinCount is the size of the authored launch collection (S-47's four
 // characterful skins, S-48's eight range skins, the TV wallboard, the four
-// radical default skins and the customer-first basic view).
-const launchSkinCount = 17
+// radical default skins, the customer-first basic view and the first-time skin).
+const launchSkinCount = 18
 
 // Every launch skin must load, validate, carry a digest that round-trips,
 // and compile the CSS a viewer would be served.
