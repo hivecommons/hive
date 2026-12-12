@@ -232,6 +232,29 @@ func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #23450: a colony.db lock the old pod still holds during a handover is
+// waited out by design; its retry WARNs stay in local logs, and only the
+// give-up ERROR is reportable.
+func TestColonyLockBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for i := range 6 {
+		logger.Warn(customersColonyLockRetryMessage, "attempt", i+1, "retry_in", "16s", "gives_up_in", "9m25s")
+		logger.Warn(hubCustomerColonyLockRetryMessage, "requested", "colony-only", "attempt", i+1, "retry_in", "16s", "gives_up_in", "1m0s")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("bounded colony.db lock retries produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "colony.db locked by another process; retrying"); n != 12 {
+		t.Fatalf("local logs lost the retry warnings: got %d, want 12: %s", n, out.String())
+	}
+	// A lock never released inside the window is the defect.
+	logger.Error("[customers] colony.db still locked by another process; the Customers section stays off until a restart", "attempts", 12)
+	logger.Error(customersColonyLockRetryMessage, "attempt", 1)
+	if len(*seen) != 2 {
+		t.Fatalf("colony.db lock give-up and ERROR-level retries must remain reportable: %+v", *seen)
+	}
+}
+
 // #21807: the self-report publisher's own delivery failure is not a hive
 // defect. A transient transport error (the upstream is briefly unreachable;
 // the publisher retries it with backoff) stays in local logs, and a

@@ -1,0 +1,1 @@
+- A hive whose new pod waits out the old pod's `colony.db` lock during a rolling update no longer self-reports the bounded `colony.db locked by another process; retrying` WARNs as `unclassified_error_repeated`; they stay in local logs, and a lock still held after the retry window is still reported ([#23450](https://github.com/hivecommons/hive/issues/23450)).

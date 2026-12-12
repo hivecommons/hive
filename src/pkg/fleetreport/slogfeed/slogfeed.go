@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || colonyLockBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -317,6 +317,36 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 	}
 	switch strings.TrimSpace(r.Message) {
 	case selfUpgradeRetryMessage, selfUpgradeRetryDeferredMessage:
+		return true
+	}
+	return false
+}
+
+// customersColonyLockRetryMessage and hubCustomerColonyLockRetryMessage are
+// the WARNs logged while a colony.db open waits out a lock another process
+// holds (src/cmd/hive/customers_reopen.go, #22690; src/pkg/hub/
+// customer_store.go, #20103). Keep the strings in sync.
+const (
+	customersColonyLockRetryMessage   = "[customers] colony.db locked by another process; retrying"
+	hubCustomerColonyLockRetryMessage = "hub customer store: colony.db locked by another process; retrying"
+)
+
+// colonyLockBoundedRetry is a colony.db open working through its bounded lock
+// retry. During a pod handover (a rolling update with surge) the old pod keeps
+// colony.db's flock until it exits, and it only exits once the new pod is
+// Ready, so the new pod retries in the background with doubling backoff and
+// opens the store when the lock frees. That is the handover working as
+// designed, yet five retries cross the repeat threshold within a minute and
+// filed as unclassified_error_repeated (hivecommons/hive#23450). The terminal
+// outcome stays reportable: a lock still held after the retry window logs
+// "colony.db still locked by another process ..." at ERROR, which this does
+// not match. The WARNs stay in local logs.
+func colonyLockBoundedRetry(r slog.Record) bool {
+	if r.Level != slog.LevelWarn {
+		return false
+	}
+	switch strings.TrimSpace(r.Message) {
+	case customersColonyLockRetryMessage, hubCustomerColonyLockRetryMessage:
 		return true
 	}
 	return false
