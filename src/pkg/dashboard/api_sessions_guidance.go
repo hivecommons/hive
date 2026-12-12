@@ -20,9 +20,11 @@ import (
 // no hive credential (crux/agent/usersession_workspace.go). With
 // dashboard.sessions.publish off, publishing an RFC, pushing or opening a pull
 // request needs the person's own login in the terminal, and the guidance says
-// so. With it on, the guidance names the hive's publish action (the hive files
-// the RFC and its child issues with its own credential, #21727) instead of
-// `gh auth login`; the session still pushes nothing. Only the workspace
+// so. With it on, the guidance tells the agent to write the handed-over
+// request (.hive/outbound/publish-<name>.json, #23442) and names the hive's
+// publish action (the hive files the RFC and its child issues with its own
+// credential, #21727) instead of `gh auth login`; the session still pushes
+// nothing itself. Only the workspace
 // repository ("org/repo", validated by config) and the session id (lower-case
 // hex) are interpolated: no person-supplied text.
 
@@ -43,7 +45,7 @@ const sessionGuidanceTmpl = "Hive session guide (sent by the hive when this sess
 
 // The publish sentence (%[3]s of sessionGuidanceTmpl), per dashboard.sessions.publish.
 const (
-	sessionGuidancePublishOn  = "To file the RFC, tell the person to use the hive's session publish action (the hive files the RFC issue and its child issues in this session's repository with its own credential and names them on each issue); they do not need to log in to GitHub here, and pushing the branch is not part of it. "
+	sessionGuidancePublishOn  = "To file the RFC: once the spec is ready, write `.hive/outbound/publish-<name>.json` in this worktree with exactly `{\"rfc\":{\"title\":\"...\",\"body\":\"...\"},\"children\":[{\"title\":\"...\",\"body\":\"...\"}]}` (at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, the file at most 1 MiB, and no other fields), and tell the person the `<name>`; then tell them to use the hive's session publish action (Publish spec… in the session menu), where the hive files the RFC issue and its child issues in this session's repository with its own credential, names them on each issue and pushes this session's branch; they do not need to log in to GitHub here, and the session pushes nothing itself. "
 	sessionGuidancePublishOff = "Filing them (`spektacular publish <name>`) or pushing the branch needs the person's own login in this terminal (for example `gh auth login`); otherwise they can copy the spec out and file it by hand. "
 )
 

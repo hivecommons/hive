@@ -72934,10 +72934,26 @@ function burnAreaChart() {
     }
 
     // ── Publish ──
+    // The names the publish dialog offers: the requests the session actually
+    // handed over (GET .../publish-requests, #23442), validated like the
+    // dialog's own name check so a stray server entry can never be posted.
+    function sessionsPublishRequestNames(data) {
+      const requests = data && Array.isArray(data.requests) ? data.requests : [];
+      return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
+    }
     async function sessionsPublish(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
-      const name = await hivePrompt({ title: 'Publish spec', label: 'Name of the spec the session handed over (.hive/outbound/publish-NAME.json). The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', validate: sessionsCheckPublishName });
+      let listed;
+      try {
+        listed = await sessionsApi('/' + encodeURIComponent(id) + '/publish-requests', 'GET');
+      } catch (e) { showToast('Could not list this session\'s handed-over specs: ' + e.message, 'error'); return; }
+      const requests = sessionsPublishRequestNames(listed);
+      if (!requests.length) {
+        showToast('This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found. Ask the session to write that file (with the rfc and children schema its hand-off guidance describes), then open Publish spec… again.', 'error');
+        return;
+      }
+      const name = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), validate: sessionsCheckPublishName });
       if (!name) return;
       try {
         const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
