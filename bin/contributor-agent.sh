@@ -170,6 +170,11 @@ fi
 # corrupt value leaves no half-written credential behind. The variable is
 # unset afterwards — the relay and CLI children have no reason to inherit a
 # second copy of the credential in their environment.
+# The marker beside the materialized file tells hive-quota-publisher this
+# login is the launcher's own, so it may refresh an expired access token
+# there (#23422); a stale marker from an earlier run is removed first so a
+# credential this launcher did not write is never treated as its own.
+rm -f "${HOME}/.claude/.credentials.json.hive-launcher" 2>/dev/null || true
 if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
   mkdir -p "${HOME}/.claude"
   _cred_tmp="$(mktemp "${HOME}/.claude/.credentials.json.tmp.XXXXXX")"
@@ -177,6 +182,7 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
       && [[ -s "$_cred_tmp" ]]; then
     chmod 600 "$_cred_tmp"
     mv "$_cred_tmp" "${HOME}/.claude/.credentials.json"
+    ( umask 077 && : > "${HOME}/.claude/.credentials.json.hive-launcher" )
     echo "Claude credential materialized from the delivered secret."
   else
     rm -f "$_cred_tmp"
