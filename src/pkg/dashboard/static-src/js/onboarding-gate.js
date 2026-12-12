@@ -1,6 +1,7 @@
     // ── Getting-started gate (RFC #22969, ADR-0102 section 6) ───────────
-    // Until the forge app is configured and a model provider is signed in,
-    // the dashboard shows only the setup path. The state comes from
+    // The first-time skin: until the forge app is configured, every available
+    // agent has a method and a model, and a model provider is signed in, the
+    // dashboard shows only the setup path. The state comes from
     // GET /api/onboarding/status and from the `onboarding` block of every
     // status frame, so a step completing opens the gate without a reload.
     // Presentation only: agents, the CLI, hivectl and every API keep working.
@@ -8,6 +9,18 @@
     var _onboardingGateStatus = null;
     var _onboardingGateRole = '';
     var _onboardingGateCelebrated = false;
+    var _onboardingGateReclaimTimer = null;
+
+    // FIRST_TIME_SKIN_ID is the built-in first-time skin (skins/launch/
+    // first-time.yaml). Its stylesheet is loaded under its own id so it can
+    // never collide with js/skins.js's runtime style element.
+    var FIRST_TIME_SKIN_ID = 'hive/first-time';
+    var FIRST_TIME_LINK_ID = 'hive-first-time-css';
+    // FIRST_RUN_MARKER_PREFIX scopes the "first run completed" marker to one
+    // person on one hive. localStorage is per browser/profile, which is the
+    // right scope for "do not override my own later skin choice".
+    var FIRST_RUN_MARKER_PREFIX = 'hive.first-run.completed.v1:';
+    var RECLAIM_TICK_MS = 30000;
 
     function hiveOnboardingGateModes() {
       return !(window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER);
@@ -29,13 +42,17 @@
     function hiveOnboardingGateStepTitle(id) {
       switch (id) {
         case 'github-app': return 'Install the Forge App (GitHub App)';
-        case 'logins': return 'Sign in to a model provider';
+        case 'methods': return 'Pick a method and model for each agent';
+        case 'models': return 'Choose models';
+        case 'logins': return 'Sign in to your AI provider';
         default: return String(id || 'Setup step').replace(/[-_]/g, ' ');
       }
     }
     function hiveOnboardingGateStepIcon(id) {
       switch (id) {
         case 'github-app': return '🔧';
+        case 'methods': return '🧭';
+        case 'models': return '🧠';
         case 'logins': return '🔑';
         default: return '•';
       }
@@ -48,13 +65,174 @@
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="welcomeRecheckGitHubApp" data-arg-types="e">Re-check</button>' +
           '</div>';
       }
+      if (id === 'methods' || id === 'models') {
+        return '<div class="onboarding-gate-actions">' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowAgentCard">Pick a method and model</button>' +
+          '</div>';
+      }
       if (id === 'logins') {
         return '<div class="onboarding-gate-actions">' +
-          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowLogin">Show me</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowLogin">Sign in</button>' +
           '</div>';
       }
       return '';
     }
+
+    // ── Reclaim countdown ────────────────────────────────────────────────
+    // Remaining time is derived ONLY from the server's reclaim_deadline. No
+    // client-side TTL, no guessed start: an absent or unparseable deadline
+    // returns null and the timer does not render.
+    function hiveOnboardingGateReclaimRemaining(deadline, now) {
+      var raw = String(deadline == null ? '' : deadline).trim();
+      if (!raw) return null;
+      var until = Date.parse(raw);
+      if (!isFinite(until)) return null;
+      var ms = until - (typeof now === 'number' ? now : Date.now());
+      if (ms <= 0) return { expired: true, ms: 0, text: '' };
+      return { expired: false, ms: ms, text: hiveOnboardingGateFormatRemaining(ms) };
+    }
+    function hiveOnboardingGateFormatRemaining(ms) {
+      var totalMinutes = Math.floor(ms / 60000);
+      var hours = Math.floor(totalMinutes / 60);
+      var minutes = totalMinutes % 60;
+      if (hours > 0) return hours + 'h ' + (minutes < 10 ? '0' + minutes : minutes) + 'm';
+      if (totalMinutes > 0) return totalMinutes + 'm';
+      return 'less than a minute';
+    }
+    function hiveOnboardingGateRenderReclaim(status) {
+      var el = document.getElementById('onboarding-gate-reclaim');
+      if (!el) return;
+      var remaining = hiveOnboardingGateReclaimRemaining(status && status.reclaim_deadline, Date.now());
+      if (!remaining) {
+        // Fail-safe copy: no deadline means no claim about a countdown or a
+        // reclaim. Neutral, and nothing is shown.
+        el.hidden = true;
+        el.textContent = '';
+        return;
+      }
+      el.hidden = false;
+      if (remaining.expired) {
+        // Never promise deletion the server has not performed. This hive's
+        // provisioner left a deadline; say the window ended and keep the
+        // steps front and center.
+        el.textContent = 'This hive was provisioned with a setup window that has ended. Finish the steps to keep it active.';
+        return;
+      }
+      el.textContent = 'Time left to finish setup: ' + remaining.text;
+    }
+    function hiveOnboardingGateStartReclaimTimer() {
+      if (_onboardingGateReclaimTimer) return;
+      // Rides the shared dashboard interval registry (paused while the tab
+      // is hidden) rather than adding a bare setInterval.
+      _onboardingGateReclaimTimer = true;
+      dashboardSetInterval('onboarding-gate-reclaim', function () {
+        if (_onboardingGateState !== 'gated') return;
+        hiveOnboardingGateRenderReclaim(_onboardingGateStatus);
+      }, RECLAIM_TICK_MS);
+    }
+    function hiveOnboardingGateStopReclaimTimer() {
+      if (!_onboardingGateReclaimTimer) return;
+      dashboardClearInterval('onboarding-gate-reclaim');
+      _onboardingGateReclaimTimer = null;
+    }
+
+    // ── The first-time skin stylesheet ───────────────────────────────────
+    function hiveOnboardingGateSkinFormFactor() {
+      var ff = '';
+      try {
+        if (typeof window.hiveFormFactorCurrent === 'function') ff = window.hiveFormFactorCurrent();
+        if (!ff) ff = document.documentElement.getAttribute('data-ff') || '';
+      } catch (e) { ff = ''; }
+      return ff;
+    }
+    function hiveOnboardingGateApplyFirstTimeSkin() {
+      var link = document.getElementById(FIRST_TIME_LINK_ID);
+      if (!link) {
+        link = document.createElement('link');
+        link.id = FIRST_TIME_LINK_ID;
+        link.rel = 'stylesheet';
+        var head = document.head || document.getElementsByTagName('head')[0];
+        if (!head) return;
+        head.appendChild(link);
+      }
+      var href = '/api/skin.css?skin=' + encodeURIComponent(FIRST_TIME_SKIN_ID) + '&surface=spoke';
+      var ff = hiveOnboardingGateSkinFormFactor();
+      if (ff) href += '&ff=' + encodeURIComponent(ff);
+      if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+      document.documentElement.setAttribute('data-skin-first-time', 'on');
+    }
+    function hiveOnboardingGateRemoveFirstTimeSkin() {
+      var link = document.getElementById(FIRST_TIME_LINK_ID);
+      if (link && link.parentNode) link.parentNode.removeChild(link);
+      document.documentElement.removeAttribute('data-skin-first-time');
+    }
+
+    // ── Auto-switch, once and only once ──────────────────────────────────
+    // When the three conditions first become true, hand the hive back to the
+    // beginner experience tier at its ACMM level: persist a per-person
+    // "first run completed" choice through the existing selection API, set the
+    // personal tier to beginner, and lift the gate. A person who already has
+    // a personal skin pick is never overridden, and the marker makes the
+    // switch idempotent across reloads.
+    function hiveOnboardingGateHiveKey(status) {
+      try {
+        if (typeof hiveExperienceHiveID === 'function') {
+          var id = hiveExperienceHiveID(status || window._lastStatus || {});
+          if (id) return id;
+        }
+      } catch (e) {}
+      var s = status || window._lastStatus || {};
+      return String((s && s.hiveId) || 'local');
+    }
+    function hiveFirstRunMarkerKey(status) {
+      return FIRST_RUN_MARKER_PREFIX + hiveOnboardingGateHiveKey(status);
+    }
+    function hiveFirstRunCompleted(status) {
+      try { return localStorage.getItem(hiveFirstRunMarkerKey(status)) === '1'; } catch (e) { return false; }
+    }
+    function hiveFirstRunMarkCompleted(status) {
+      try { localStorage.setItem(hiveFirstRunMarkerKey(status), '1'); } catch (e) {}
+    }
+    // Pure guard: switch only when this person has not completed first run and
+    // has no personal skin pick. An explicit pick always wins.
+    function hiveFirstRunShouldSwitch(source, status) {
+      if (hiveFirstRunCompleted(status)) return false;
+      return String(source || '') !== 'person';
+    }
+    async function hiveFirstRunAutoSwitch(status) {
+      if (hiveFirstRunCompleted(status)) return false;
+      // A personal pick is an explicit choice: never override it.
+      var source = '';
+      try {
+        var res = await fetch('/api/skins', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+        var payload = res && res.ok ? await res.json() : null;
+        source = (payload && payload.effective && payload.effective.source) || '';
+      } catch (e) { source = ''; }
+      if (!hiveFirstRunShouldSwitch(source, status)) {
+        hiveFirstRunMarkCompleted(status);
+        return false;
+      }
+      // The beginner experience tier for this hive's ACMM level. The
+      // experience layer decides what shows at that level; the skin returns
+      // to the hive default look.
+      try {
+        if (typeof hiveExperienceSetTier === 'function') hiveExperienceSetTier('beginner', status || window._lastStatus || {});
+      } catch (e) {}
+      try {
+        await fetch('/api/skins/selection', {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          // Empty skin_id clears this person's selection so the hive default
+          // (the beginner tier's look) applies. Persisting the choice is what
+          // makes the switch survive a reload.
+          body: JSON.stringify({ skin_id: '', scope: 'person' })
+        });
+      } catch (e) {}
+      hiveFirstRunMarkCompleted(status);
+      return true;
+    }
+
     function hiveOnboardingGateRender(status) {
       var target = document.getElementById('onboarding-gate');
       if (!target || !status) return;
@@ -63,7 +241,7 @@
       };
       var steps = Array.isArray(status.steps) ? status.steps : [];
       var done = steps.filter(function (step) { return step && step.done === true; }).length;
-      var total = steps.length || 2;
+      var total = steps.length || 3;
       var owner = hiveOnboardingGateCanAct(_onboardingGateRole);
       var hiveID = hiveExperienceHiveID(status);
       var title = document.getElementById('onboarding-gate-hive-name');
@@ -79,9 +257,11 @@
       var note = document.getElementById('onboarding-gate-role-note');
       if (note) {
         note.textContent = owner
-          ? 'Finish these steps to open the dashboard. Agents keep working while this gate is up.'
+          ? 'Finish these steps to open your hive. Agents keep working while this gate is up.'
           : 'This hive is still being set up. An owner finishes the steps below; the dashboard opens for everyone when they are done.';
       }
+      hiveOnboardingGateRenderReclaim(status);
+      hiveOnboardingGateRenderOptional(status, owner);
       var list = document.getElementById('onboarding-gate-steps');
       if (!list) return;
       list.innerHTML = steps.map(function (step) {
@@ -98,11 +278,21 @@
         '</div>';
       }).join('');
     }
+    // Optional step hook; the budget step registers itself from
+    // js/onboarding-budget.js so this file stays about the three conditions.
+    function hiveOnboardingGateRenderOptional(status, owner) {
+      if (typeof window.hiveOnboardingBudgetRender === 'function') {
+        window.hiveOnboardingBudgetRender(status, owner);
+      }
+    }
+
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
       window.hiveOnboardingGateOpen = true;
       document.body.classList.add('onboarding-gate-open');
+      hiveOnboardingGateApplyFirstTimeSkin();
+      hiveOnboardingGateStartReclaimTimer();
       // The gate owns the first screen; the Getting Started dialog would
       // duplicate the same steps on top of it.
       if (typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
@@ -112,6 +302,8 @@
       if (gate) gate.hidden = true;
       window.hiveOnboardingGateOpen = false;
       document.body.classList.remove('onboarding-gate-open');
+      hiveOnboardingGateStopReclaimTimer();
+      hiveOnboardingGateRemoveFirstTimeSkin();
       if (wasGated && !_onboardingGateCelebrated) {
         _onboardingGateCelebrated = true;
         document.body.classList.add('onboarding-just-opened');
@@ -119,6 +311,12 @@
         if (typeof showToast === 'function') {
           showToast('Setup complete - welcome to your hive.', 'success');
         }
+        // Switch to the beginner experience at this hive's ACMM level, then
+        // repaint the stored look once the server no longer forces the
+        // first-time look. No reload.
+        hiveFirstRunAutoSwitch(_onboardingGateStatus).then(function () {
+          if (typeof window.hiveSkinRefresh === 'function') window.hiveSkinRefresh();
+        });
       }
     }
     function hiveApplyOnboardingGate(status) {
@@ -163,6 +361,75 @@
         return null;
       }
     }
+    // ── Optional budget step ─────────────────────────────────────────────
+    // Recommended, never required: it is rendered outside #onboarding-gate-
+    // steps and never contributes to onboarding.done. The presets and their
+    // token numbers come from the server (budget_presets), and saving uses the
+    // existing owner-only PUT /api/config/governor/budget. When the budget is
+    // exhausted the governor suspends agent kicks until the window resets
+    // (budget-ignore agents keep running); it does not kill running agents.
+    var _onboardingBudgetPresets = [];
+    function hiveOnboardingBudgetRender(status, owner) {
+      var host = document.getElementById('onboarding-gate-optional');
+      if (!host) return;
+      var presets = status && Array.isArray(status.budget_presets) ? status.budget_presets : [];
+      _onboardingBudgetPresets = presets;
+      if (!presets.length) { host.hidden = true; host.innerHTML = ''; return; }
+      host.hidden = false;
+      var esc = typeof escapeHtml === 'function' ? escapeHtml : function (v) { return String(v == null ? '' : v); };
+      var header = '<div class="onboarding-gate-optional-head">' +
+        '<h3>Set a budget <span class="onboarding-gate-optional-tag">optional, recommended</span></h3>' +
+        '<p>The governor suspends agent kicks when the token budget for the window runs out, and resumes when the window resets. Agents on the budget-ignore list keep running. You can change this any time in Settings &rarr; Budget.</p>' +
+        '</div>';
+      if (!owner) {
+        host.innerHTML = header + '<p class="onboarding-gate-optional-readonly">An owner can set the budget for this hive.</p>';
+        return;
+      }
+      var buttons = presets.map(function (p) {
+        return '<button type="button" data-ux-tier="beginner" class="hv-btn ' + (p.recommended ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-action="hiveOnboardingBudgetChoose" data-arg0="' + esc(p.id) + '">' +
+          esc(p.label) + ' &middot; ' + esc(String(p.totalTokens)) + ' tokens / ' + esc(String(p.periodDays)) + 'd' +
+          (p.recommended ? ' (recommended)' : '') +
+          '</button>';
+      }).join(' ');
+      host.innerHTML = header +
+        '<div class="onboarding-gate-actions">' + buttons + '</div>' +
+        '<p class="onboarding-gate-optional-readonly">Prefer an exact number or a dollar cap? Use Settings &rarr; Budget. <button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveOnboardingBudgetSkip">Skip for now</button></p>';
+    }
+    function onboardingBudgetFindPreset(id) {
+      for (var i = 0; i < _onboardingBudgetPresets.length; i++) {
+        if (_onboardingBudgetPresets[i] && _onboardingBudgetPresets[i].id === id) return _onboardingBudgetPresets[i];
+      }
+      return null;
+    }
+    window.hiveOnboardingBudgetChoose = async function () {
+      var preset = onboardingBudgetFindPreset(this && this.dataset ? this.dataset.arg0 : '');
+      if (!preset) return;
+      try {
+        var res = await fetch('/api/config/governor/budget', {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ totalTokens: preset.totalTokens, periodDays: preset.periodDays })
+        });
+        if (!res.ok) {
+          var data = await res.json().catch(function () { return null; });
+          if (typeof showToast === 'function') showToast((data && (data.error || data.message)) || 'Could not save the budget', 'error');
+          return;
+        }
+        if (window._lastStatus && window._lastStatus.budget) {
+          window._lastStatus.budget.BUDGET_WEEKLY = preset.totalTokens;
+        }
+        if (typeof showToast === 'function') showToast('Budget set to ' + preset.label + ' (' + preset.totalTokens + ' tokens / ' + preset.periodDays + ' days).', 'success');
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('Could not save the budget', 'error');
+      }
+    };
+    window.hiveOnboardingBudgetSkip = function () {
+      var host = document.getElementById('onboarding-gate-optional');
+      if (host) { host.hidden = true; host.innerHTML = ''; }
+    };
+    window.hiveOnboardingBudgetRender = hiveOnboardingBudgetRender;
+
     document.addEventListener('DOMContentLoaded', function () {
       if (!hiveOnboardingGateModes()) return;
       hiveLoadOnboardingStatus();

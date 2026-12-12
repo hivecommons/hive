@@ -52,6 +52,8 @@ function harness() {
     'onboarding-gate-progress-bar': element('onboarding-gate-progress-bar'),
     'onboarding-gate-role-note': element('onboarding-gate-role-note'),
     'onboarding-gate-steps': element('onboarding-gate-steps'),
+    'onboarding-gate-reclaim': element('onboarding-gate-reclaim'),
+    'onboarding-gate-optional': element('onboarding-gate-optional'),
     'skin-coach-overlay': element('skin-coach-overlay'),
     'skin-coach-body': element('skin-coach-body'),
     'skin-coach-close': element('skin-coach-close'),
@@ -74,10 +76,19 @@ function harness() {
 
   const body = element('body');
   const documentElement = element('html');
+  const head = element('head');
+  head.appendChild = () => {};
   const document = {
     body,
     documentElement,
+    head,
     hidden: false,
+    createElement(tag) {
+      const el = element('created-' + tag);
+      el.appendChild = () => {};
+      el.parentNode = null;
+      return el;
+    },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     dispatchEvent() {},
     getElementById(id) { return elements[id] || null; },
@@ -114,7 +125,13 @@ function harness() {
       get length() { return store.size; },
     },
     fetch: () => Promise.resolve({ ok: false, json: async () => null }),
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    setTimeout, clearTimeout,
+    // Timers in the gate (the 30s countdown tick) must not keep the test
+    // process alive: stub them so the harness never schedules real work.
+    setInterval: () => 0, clearInterval: () => {},
+    // The gate rides the shared dashboard interval registry (defined with the
+    // dashboard helpers); stub it so the countdown never schedules real work.
+    dashboardSetInterval: () => 0, dashboardClearInterval: () => {},
     Date, JSON, Promise, Object, Array, String, Number, parseInt, isFinite,
     CustomEvent: function CustomEvent(type, opts) { this.type = type; this.detail = opts && opts.detail; },
     showToast: (message, kind) => toasts.push([kind, message]),
@@ -161,7 +178,7 @@ test('gate stays closed until required steps finish, then opens without a reload
   assert.equal(h.body.classList.contains('onboarding-gate-open'), true);
   assert.equal(h.elements['onboarding-gate'].hidden, false);
   assert.match(h.elements['onboarding-gate-steps'].innerHTML, /Install the Forge App/);
-  assert.match(h.elements['onboarding-gate-steps'].innerHTML, /Sign in to a model provider/);
+  assert.match(h.elements['onboarding-gate-steps'].innerHTML, /Sign in to your AI provider/);
   assert.match(h.elements['onboarding-gate-progress-text'].textContent, /0 of 2/);
 
   // A partial or stale frame does not flash the dashboard open.
@@ -354,4 +371,65 @@ test('untagged-control ratchet: the shipped dashboard controls carry an experien
     'untagged dashboard controls rose to ' + untagged + ' (baseline ' + UNTAGGED_CONTROL_BASELINE + '): ' +
     'tag the new control with data-ux-tier, and data-acmm-min where the ACMM level matters, ' +
     'or lower the baseline in the same PR that removes untagged controls');
+});
+
+test('the reclaim countdown renders only from a valid server deadline', () => {
+  const h = harness();
+  const remaining = h.ctx.hiveOnboardingGateReclaimRemaining;
+  // Absent, empty and invalid deadlines never render a timer.
+  assert.equal(remaining('', Date.now()), null);
+  assert.equal(remaining(undefined, Date.now()), null);
+  assert.equal(remaining('not-a-time', Date.now()), null);
+  // Valid deadline: derived from the server value, never a client TTL.
+  const now = Date.parse('2026-12-11T10:00:00Z');
+  const r = remaining('2026-12-11T12:30:00Z', now);
+  assert.equal(r.expired, false);
+  assert.equal(r.text, '2h 30m');
+  // A passed deadline is "expired", not a negative countdown.
+  const past = remaining('2026-12-11T09:00:00Z', now);
+  assert.equal(past.expired, true);
+
+  h.ctx.hiveApplyOnboardingGate({ done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }], reclaim_deadline: '2099-12-11T12:30:00Z' });
+  assert.equal(h.elements['onboarding-gate-reclaim'].hidden, false);
+  assert.match(h.elements['onboarding-gate-reclaim'].textContent, /Time left to finish setup/);
+
+  h.ctx.hiveApplyOnboardingGate({ done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }] });
+  assert.equal(h.elements['onboarding-gate-reclaim'].hidden, true);
+  assert.equal(h.elements['onboarding-gate-reclaim'].textContent, '');
+});
+
+test('auto-switch to the beginner tier happens once and never overrides a personal pick', async () => {
+  const h = harness();
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 4 };
+  h.store.clear();
+  // No personal pick: the switch runs, sets beginner and marks completion.
+  const first = await h.ctx.hiveFirstRunAutoSwitch(h.window._lastStatus);
+  assert.equal(first, true);
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'beginner');
+  assert.equal(h.store.get('hive.first-run.completed.v1:h1'), '1');
+  // Idempotent: a second call does nothing.
+  assert.equal(await h.ctx.hiveFirstRunAutoSwitch(h.window._lastStatus), false);
+
+  // A person with a personal skin pick is never overridden, and a completed
+  // first run is never re-switched.
+  const h2 = harness();
+  h2.window._lastStatus = { hiveId: 'h2', acmmLevel: 2 };
+  h2.store.clear();
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('person', h2.window._lastStatus), false);
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('device', h2.window._lastStatus), true);
+  h2.ctx.hiveFirstRunMarkCompleted(h2.window._lastStatus);
+  assert.equal(h2.ctx.hiveFirstRunShouldSwitch('device', h2.window._lastStatus), false);
+  assert.equal(await h2.ctx.hiveFirstRunAutoSwitch(h2.window._lastStatus), false);
+});
+
+test('the optional budget step is never part of the required steps', () => {
+  const h = harness();
+  h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [{ id: 'github-app', done: false, reason: 'x' }],
+    budget_presets: [{ id: 'small', label: 'Small', totalTokens: 5000000, periodDays: 7, recommended: true }],
+  });
+  assert.doesNotMatch(h.elements['onboarding-gate-steps'].innerHTML, /budget/i);
+  assert.equal(h.elements['onboarding-gate-optional'].hidden, false);
+  assert.match(h.elements['onboarding-gate-optional'].innerHTML, /optional, recommended/);
 });

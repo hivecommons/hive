@@ -968,11 +968,17 @@ var publicExactPaths = map[string]struct{}{
 	// fetches both with no credential and follows no redirect. The spoke
 	// answers 404 unless forgejo.integration.serve_key_list is on, and then
 	// serves public keys only.
-	forgejoDiscoveryPath:   {},
-	forgejoKeyListPath:     {},
-	ssoHandoffPath:         {},
-	"/tokens.css":          {},
-	spokeWidgetSummaryPath: {},
+	forgejoDiscoveryPath:         {},
+	forgejoKeyListPath:           {},
+	ssoHandoffPath:               {},
+	"/tokens.css":                {},
+	spokeWidgetSummaryPath:       {},
+	spokeWidgetSkinPath:          {},
+	spokeWidgetPanelActivity:     {},
+	spokeWidgetPanelCost:         {},
+	spokeWidgetPanelGovernor:     {},
+	spokeWidgetPanelContributors: {},
+	spokeWidgetPanelCustomers:    {},
 	// The desktop companion's settings route (#18596); see
 	// spokeCompanionMeetingsPath.
 	spokeCompanionInfoPath: {},
@@ -1086,6 +1092,23 @@ const knowledgeExportPath = "/api/knowledge/export"
 // Authorization, so the hub never forwards it to GitHub); anything else is a
 // 401.
 const spokeWidgetSummaryPath = "/api/widget/summary"
+
+// spokeWidgetSkinPath and the focused widget panel paths are the newer
+// read-only widget surfaces (RFC #22969 S-51 and the focused Übersicht
+// widgets). Like the summary they authenticate with the owner-minted
+// X-Hive-Widget-Token, never a browser session, so the hub's auth_request
+// gate must wave them through; the spoke admits them only with a hub
+// session, the shared token, or the widget token. Without these entries a
+// hosted hive's widget got the same auth-signin 302 as the webhook relay
+// before #13231: the token never reached the spoke.
+const (
+	spokeWidgetSkinPath          = "/api/widget/skin"
+	spokeWidgetPanelActivity     = "/api/widget/activity"
+	spokeWidgetPanelCost         = "/api/widget/cost"
+	spokeWidgetPanelGovernor     = "/api/widget/governor"
+	spokeWidgetPanelContributors = "/api/widget/contributors"
+	spokeWidgetPanelCustomers    = "/api/widget/customers"
+)
 
 // spokeCompanionInfoPath and spokeCompanionMeetingsPath are the spoke's
 // desktop companion routes (#18596). The companion app has no browser

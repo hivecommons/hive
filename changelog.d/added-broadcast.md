@@ -1,0 +1,1 @@
+- **Broadcast skin** — a live news desk default: one dominant activity stream, a lower-third ticker, a thin counter rail, flat midnight with amber readouts, hairline dividers and ten-foot TV type.

@@ -42318,6 +42318,111 @@
         }
       }
     },
+    "/api/widget/activity": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the activity widget payload",
+        "description": "Recent runs, pull requests and issues the hive opened and the merges it landed, aggregate counts only, for the focused Ubersicht activity widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/cost": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the cost widget payload",
+        "description": "Token and spend totals with a bounded history series for the focused Ubersicht cost widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/governor": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the governor widget payload",
+        "description": "Governor state at a glance: gates, budgets, holds and paused lanes, for the focused Ubersicht governor widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/contributors": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the contributors widget payload",
+        "description": "Aggregate contributor activity (merges, pull requests, reviews) for the focused Ubersicht contributors widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/customers": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the customers widget payload",
+        "description": "Derived customer aggregates only - counts and distributions, never names, domains or per-customer rows - for the focused Ubersicht customers widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/widget/export": {
       "get": {
         "tags": [

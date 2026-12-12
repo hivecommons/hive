@@ -2359,6 +2359,21 @@ func provisionTemplateUseApp(req *CreateHiveRequest, cluster *ClusterConfig) boo
 // app_id, so a freshly provisioned spoke starts life holding ALL of them rather
 // than waiting for the heartbeat's additional-key delivery to catch up. Pass nil
 // to provision with only the primary key (the pre-existing behaviour).
+// firstRunSince is the RFC3339 instant a hub-provisioned hive's first-run
+// window starts: the last claim time when the hive has one, else its creation
+// time. Empty for a record with neither, so the spoke renders no countdown
+// rather than inventing one. Pure so the derivation is testable without a
+// cluster.
+func firstRunSince(h *SaaSHive) string {
+	if h == nil {
+		return ""
+	}
+	if claimedAt := strings.TrimSpace(h.AssignedAt); claimedAt != "" {
+		return claimedAt
+	}
+	return strings.TrimSpace(h.CreatedAt)
+}
+
 func provisionHive(h *SaaSHive, req *CreateHiveRequest, cluster *ClusterConfig, fleetKeys map[int64]fleetAppKey, logger *slog.Logger) error {
 	dir := filepath.Join(saasHivesDir, h.ID, "manifests")
 	// Best-effort: a failed mkdir surfaces via the os.Create error below.
@@ -2533,8 +2548,15 @@ func provisionHive(h *SaaSHive, req *CreateHiveRequest, cluster *ClusterConfig, 
 		// Per-hive customers hub import match key (HIVE_CUSTOMER_MATCH_KEY).
 		"CustomerMatchKey": provisionCustomerMatchKey(h.ID),
 		// Cluster-aware fields.
-		"HubPublicURL":       hubPublicURL(),
-		"ClusterID":          cluster.ID,
+		"HubPublicURL": hubPublicURL(),
+		"ClusterID":    cluster.ID,
+		// ProvisionedAt starts the spoke's first-run reclaim countdown. It is
+		// the claim time when the hive has one, else its creation time: a pool
+		// placeholder may sit unclaimed for days, and the owner's 24 hours must
+		// begin when the hive is handed to them, not when the slot was made.
+		// Read-only on the spoke (HIVE_PROVISIONED_AT); a hand-seeded record
+		// with no timestamp simply renders no countdown.
+		"ProvisionedAt":      firstRunSince(h),
 		"DashboardHost":      dashboardHost,
 		"DashboardURL":       dashboardURL,
 		"DashboardPort":      dashboardPort,
@@ -3607,6 +3629,14 @@ spec:
               fieldPath: metadata.namespace
         - name: HIVE_LEVEL
           value: "{{.ACMMLevel}}"
+        # First-run window start (RFC #22969 first-time skin). The spoke derives
+        # its countdown deadline as this plus its own 24h TTL — the browser
+        # never guesses. Emitted only when the hub has a timestamp, so an
+        # unclaimed or hand-seeded slot shows no timer.
+        {{- if .ProvisionedAt}}
+        - name: HIVE_PROVISIONED_AT
+          value: "{{.ProvisionedAt}}"
+        {{- end}}
         - name: HIVE_HUB_URL
           value: {{.HubPublicURL}}
         # The spoke must know the hub registry cluster it belongs to before it
