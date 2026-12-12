@@ -797,7 +797,7 @@
     // plain-text view of the scrollback for content longer than a screen.
     function sessionsCopyHintHtml(s) {
       return '<div class="sessions-copy-hint"><span class="sessions-note">' + esc(SESSIONS_COPY_HINT) + '</span>'
-        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-ux-tier="beginner" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
         + ' title="Open the session\'s scrollback as plain text you can select, copy or save">View as text</button></div>';
     }
     function sessionsPaneBodyHtml(s, mode) {
