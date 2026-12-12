@@ -384,6 +384,27 @@ const unparkApproveAnsweredReply = "`/hive approve` was already accepted for thi
 // recommendation and no options; the park stays.
 const unparkApproveNothingReply = "`/hive approve` accepts the recommendation a park names, and this one names none: neither the issue nor the hive's comments on it recommend an option. The issue stays parked. Reply `/hive decision <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
 
+// unparkApproveAsDecisionNote explains why `/hive approve <instructions>`
+// un-parked an issue whose park named no recommendation
+// (hivecommons/hive#23246).
+const unparkApproveAsDecisionNote = "This park named no recommendation, so your `/hive approve` instructions were handled as `/hive decision`."
+
+// hasApproveInstructions reports whether `/hive approve` carried trailing
+// instructions on its command line (beyond bare punctuation), so a park with
+// no recommendation can record them as `/hive decision` instead of refusing
+// and leaving the issue parked (hivecommons/hive#23246).
+func (c unparkCommand) hasApproveInstructions() bool {
+	if c.Kind != unparkCommandApprove {
+		return false
+	}
+	for _, r := range c.Decision {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // unparkCommandDecisionText is the decision recorded for an accepted command.
 func unparkCommandDecisionText(command unparkCommand) string {
 	return unparkCommandDecisionTextFor(command, unparkMenu{})
