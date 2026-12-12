@@ -120,7 +120,7 @@ func TestRemoveAffectedClearsOneHiveAndKeepsTheRest(t *testing.T) {
 	if len(blk.Repos) != 1 || blk.Repos[0] != "acme/widget" {
 		t.Fatalf("repos union dropped: %v", blk.Repos)
 	}
-	if strings.Contains(next, "h1") {
+	if strings.Contains(next, "- h1 ") {
 		t.Fatalf("recovered hive still named:\n%s", next)
 	}
 

@@ -929,8 +929,10 @@ func TestHubSelfReportRecoverKeepsFleetIssueOpenWhileOtherHivesRemain(t *testing
 	if !ok || len(blk.Hives) != 1 || blk.Hives[0].Hive != "h2" {
 		t.Fatalf("patched affected block = %+v ok=%t:\n%s", blk, ok, patchedBody)
 	}
-	if strings.Contains(patchedBody, "h1") {
-		t.Fatalf("cleared hive still named:\n%s", patchedBody)
+	// The fingerprint marker still carries "h1:queue-growth"; the hive bullet
+	// is what must be gone.
+	if strings.Contains(patchedBody, "- h1 ") {
+		t.Fatalf("cleared hive still named in the affected block:\n%s", patchedBody)
 	}
 	// The recovery made one body patch and no second (close) patch.
 	if strings.Join(paths, ",") != "GET /search/issues,POST /repos/hivecommons/hive/issues/7/comments,PATCH /repos/hivecommons/hive/issues/7" {
