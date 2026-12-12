@@ -271,6 +271,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Rework = stageTrackerReworkFor(*it, login, stage, rec, hasRec, fixWork, now)
 		}
 		if it.Takeover = stageTrackerTakeover(*it, rec, hasRec, presence, rerouteCandidates, adoptionClock, now); it.Takeover != nil {
+			s.stageTrackerTakeoverWorkflowFence(it.Takeover, *it, rec, hasRec)
 			it.Caption = stageTrackerTakeoverCaption(it.Caption, it.Takeover)
 		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
