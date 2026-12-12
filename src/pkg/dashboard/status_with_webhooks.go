@@ -5,12 +5,22 @@ import (
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
+// frontendGovernorWithHold attaches the live reduced Drain mode (producer hold)
+// summary to GET /api/status's governor object at serve time (#23234), matching
+// how handleStatusSummary attaches live boost and producer_hold state without
+// exposing owner-only metadata.
+type frontendGovernorWithHold struct {
+	FrontendGovernor
+	ProducerHold *producerHoldStatus `json:"producer_hold,omitempty"`
+}
+
 // statusWithWebhooks adds the live webhook health block (#11177) and the
 // governor loop's pacing (evalMode, lastWakeReason) to the cached status
 // payload at serve time, so neither is a whole eval cycle stale.
 type statusWithWebhooks struct {
 	statusWithWriteback
-	Webhooks github.WebhookHealth `json:"webhooks"`
+	Governor frontendGovernorWithHold `json:"governor"`
+	Webhooks github.WebhookHealth     `json:"webhooks"`
 	// CIFailureSignals is the webhook CI-failure signal store: retained
 	// signals, the last one, webhook-triggered kicks and unmatched heads.
 	CIFailureSignals github.CIFailureSignalsStatus `json:"ci_failure_signals"`
