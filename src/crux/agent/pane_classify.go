@@ -671,6 +671,15 @@ func paneShowsStartupRateLimit(lines []string) bool {
 }
 
 func paneShowsLoginPrompt(lines []string) bool {
+	_, ok := loginPromptLine(lines)
+	return ok
+}
+
+// loginPromptLine returns the first pane line paneShowsLoginPrompt reads as a
+// login prompt. The token-restart give-up logs it (#23412): a selfreport of an
+// agent "still at a login prompt" with both credential files looking correct
+// is undiagnosable remotely unless it says which line the detector matched.
+func loginPromptLine(lines []string) (string, bool) {
 	// A rate-limited validation banner ends with "Use /login to
 	// re-authenticate", but /login is not the remedy: the token was never
 	// rejected, GitHub just refused to CHECK it. Reading it as a login prompt
@@ -679,7 +688,7 @@ func paneShowsLoginPrompt(lines []string) bool {
 	// latched the give-up flag, leaving healthy agents parked on the banner
 	// for the rest of the day. The poller handles this state on its own lane.
 	if paneShowsStartupRateLimit(lines) {
-		return false
+		return "", false
 	}
 	for _, line := range lines {
 		// An upstream authorization failure is not a login prompt, whatever
@@ -688,13 +697,13 @@ func paneShowsLoginPrompt(lines []string) bool {
 			continue
 		}
 		if (lineHasLoginDirective(line) && !authHitIsSourceText(line, "/login")) || ompLoginScreenLineRe.MatchString(line) {
-			return true
+			return line, true
 		}
 		for _, pat := range loginPromptPatterns {
 			if strings.Contains(line, pat) && !authHitIsSourceText(line, pat) {
-				return true
+				return line, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
