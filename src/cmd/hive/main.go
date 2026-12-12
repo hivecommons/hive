@@ -4445,6 +4445,10 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// project.filed_for_help_release_after is cached on the client for
+		// the claim gate, so a hive.yaml edit must re-install it here or the
+		// gate keeps the boot value while forge-relay readers see the new one.
+		b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 		// governor.labels.priority (and the legacy priority_order it
 		// replaces) are process-wide ranking state, so a config file edit
 		// applies on the next reload without a restart

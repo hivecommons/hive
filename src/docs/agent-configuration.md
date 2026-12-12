@@ -1321,12 +1321,12 @@ The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`
 **Drain mode** is the producer kill switch. It pauses every `produces` agent, **in every governor mode**, in one click. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the untimed producers render dimmed with their class badge, the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
 
 - **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running.
-- **Idempotent and concurrency-safe.** A second engage while already engaged is a no-op that returns the current state and never overwrites the saved originals, so two clicks or two tabs converge instead of fighting. Release while not engaged is likewise a no-op.
+- **Idempotent and concurrency-safe.** A second engage while already engaged is a no-op that returns the current state and never overwrites the saved originals, so two clicks or two tabs converge instead of fighting. Passing `"extend": true` updates an engaged hold's supplied fields without overwriting the saved originals: omitting both `for_s` and `until` preserves the current deadline (`for_s: 0` clears it to unbounded), and omitting `reason` preserves the existing reason. Release while not engaged is likewise a no-op.
 - **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". An expired `until` releases automatically on the next status reconcile and is audited as `expired`.
-- **Audited.** `producer_hold` / `producer_release` record the span paused/restored and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
+- **Audited.** `producer_hold` / `producer_release` record the span paused/restored, `via` (`dashboard`, `admin-mcp`, or `expired`), and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
 - **Never automatic.** The auto-balancer below never engages Drain mode; at most it suggests a pause.
 
-Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"..."}` and returns the current state either way.
+Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
 
 ### The deterministic auto-balancer
 
@@ -1687,10 +1687,10 @@ project:
 An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to remove the marker by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
 
 - empty (the default): today's behaviour; only a maintainer removing the marker lets the filer claim it.
-- a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working.
+- a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working. Until then the filer's refusal names the release time and tells the agent to wait rather than ask a maintainer to remove the marker.
 - `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
 
-The setting has no dashboard or admin-MCP control yet; set it in `hive.yaml`. An unparsable or non-positive duration keeps the default.
+The setting can be set in `hive.yaml`, in the dashboard Settings view (Labels tab), or through the admin MCP (`project.filed_for_help_release`). An unparsable or non-positive duration keeps the default.
 
 ```yaml
 project:

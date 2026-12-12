@@ -279,9 +279,13 @@
     @media (min-width: 769px) and (max-width: 900px) {
       #oc-gh-budget .nav-chip__label { display: none; }
     }
-    @container oc-topbar (max-width: 1000px) {
+    /* The label alone is up to 440px, so with the skins chips in the same group the
+       right cluster outgrew its track and painted over the left and center groups
+       (#23279). Drop it well before the bar is that narrow, and let the chip ellipsize. */
+    @container oc-topbar (max-width: 1750px) {
       #oc-gh-budget .nav-chip__label { display: none; }
     }
+    #oc-gh-budget { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 
     /* Light main content area */
     body.light-mode {

@@ -340,8 +340,8 @@ capped at 256 KiB.
 
 | Tool                           | Returns                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hive_status`                  | Hive status summary                                                                                                                              |
-| `fleet_status`                 | Fleet state, including memory limit and out-of-memory kills (see note 1)                                                                         |
+| `hive_status`                  | Hive status summary (includes reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged)              |
+| `fleet_status`                 | Fleet state, including reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1) |
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
@@ -558,7 +558,9 @@ The sections:
   loader accepts it, plus `skills.default` and each agent's skills).
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
-- **Panels the tabs load:** `upstream_watch`, `linear_agent`,
+- **Panels the tabs load:** `producer_hold` (Drain mode state: `engaged`,
+  `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
+  `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
@@ -1209,12 +1211,12 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
-| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
+| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`                                                                                                                                                                                                                 |
+| Stale contributor PRs        | `governor.stage_labels`, `project.filed_for_help_release`                                                                                                                                                                                                                 |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
@@ -1387,9 +1389,14 @@ primary first. Removing a repository also removes its upstream watch entry.
 `upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
 `repos`, a map of repository names to partial entries or `null` to remove an
 entry. Entries accept `upstream`, `sources`, `branch`, `pr_labels`,
-`exclude_paths`, `max_issues_per_run`, `label`, and `start_from`. `sources` includes `releases`,
-`prs`, and the opt-in `commits`; `branch` names the branch `commits` watches
-(blank = the upstream's default branch). A repository must already belong to the project.
+`exclude_paths`, `max_issues_per_run`, `label`, `start_from`, `candidates`,
+and `candidates_since`. `sources` includes `releases`, `prs`, and the opt-in
+`commits`; `branch` names the branch `commits` watches (blank = the upstream's
+default branch). `candidates: true` labels the fork's merged hive fix PRs the
+upstream still lacks `upstream-candidate`, and `candidates_since` is the
+`YYYY-MM-DD` merge date that scan starts from; see
+[Upstream candidates](upstream-watch.md#upstream-candidates). A repository must
+already belong to the project.
 Both operations require owner access, audit their saves, and refuse a
 confirmation if the settings read by the preview have changed.
 
@@ -1528,6 +1535,11 @@ The timer keys are widening the same way: a repository added to
 `person_grace` where repositories are listed, lets the hive take over a
 person's PR it could not take over before (see
 [stage-labels.md](labels-and-control-signals/stage-labels.md#a-persons-idle-pr-the-opt-in-takeover-timer)).
+
+`project.filed_for_help_release` sets `project.filed_for_help_release_after`
+through `PUT /api/config/governor/labels` (owner only): `release_after` is a
+positive Go duration such as `24h`, `off`, or `""` to keep the filed-for-help
+marker until a maintainer removes it.
 
 `agent.cadences` and `writeback.kind_policy` change two more settings an
 owner otherwise changes on the dashboard, through the endpoints those
@@ -1893,6 +1905,20 @@ without the emoji) on or off.
 {"operation": "governor.general_settings", "args": {"eval_interval_s": 300}}
 {"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
 {"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
+```
+
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
+
+- **`action` is required:** `"hold"` or `"release"`.
+- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; on a new hold, omitting both (or passing `for_s: 0`) creates an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
+- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged sends `extend: true` and updates only supplied fields without overwriting the saved original cadences: omitting both `for_s` and `until` preserves the current deadline (pass `for_s: 0` to explicitly remove the deadline), and omitting `reason` preserves the existing reason (so a bare `{"action": "hold"}` on an engaged hold is a no-op).
+- **Preview names affected producers:** `write_preview` reads `settings_read` section `producer_hold` and lists the producing agents that will be paused, kept paused, or restored.
+- **Exact restore and audit:** `action: "release"` restores every saved `(mode, agent)` cadence byte-for-byte, and both actions write `producer_hold` / `producer_release` audit rows with `via=admin-mcp`.
+
+```json
+{"operation": "governor.producer_hold", "args": {"action": "hold", "for_s": 28800, "reason": "overnight drain"}}
+{"operation": "governor.producer_hold", "args": {"action": "hold", "until": "2026-12-12T18:00:00Z"}}
+{"operation": "governor.producer_hold", "args": {"action": "release"}}
 ```
 
 ### Contributor queue

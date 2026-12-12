@@ -27,6 +27,7 @@ func governorWriteOps() []WriteOp {
 		governorThresholdScalingOp{},
 		governorGeneralSettingsOp{},
 		governorBoostOp{},
+		governorProducerHoldOp{},
 	}
 }
 

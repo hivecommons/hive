@@ -23,7 +23,7 @@ on:
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/workflows/*.yml'
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
     paths:
       - '.github/scripts/pr-auto-update.sh'
       - '.github/scripts/test_pr-auto-update.sh'

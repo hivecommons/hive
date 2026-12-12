@@ -36,12 +36,17 @@ func TestClassifyStageRepoAutoMergeDisabledFromHeadEvidence(t *testing.T) {
 			for _, lane := range []string{stageLaneSelf, stageLaneTrusted, stageLaneContributor} {
 				obs := stageObservation{Lane: lane, HeadSHA: goldenHead, Reason: reason, Labels: tc.labels, Detail: tc.detail}
 				got := ClassifyStage(obs)
-				want := tc.want
+				want, wantHuman := tc.want, tc.wantHuman
+				if tc.name == "approve and red" && lane == stageLaneSelf {
+					// The hive's own PR is not sent to 070 by a check outside
+					// the required set (hivecommons/hive#23223).
+					want, wantHuman = stagelabels.ReadyForHumanMerge, true
+				}
 				if want == stagelabels.Fixing {
 					want = FixingStage(stageObservation{Lane: lane})
 				}
-				if got.Stage != want || got.Rank != stageRankOwned || got.Human != tc.wantHuman || got.Terminal {
-					t.Fatalf("%s lane: got %+v, want stage %v rank owned human=%v", lane, got, want, tc.wantHuman)
+				if got.Stage != want || got.Rank != stageRankOwned || got.Human != wantHuman || got.Terminal {
+					t.Fatalf("%s lane: got %+v, want stage %v rank owned human=%v", lane, got, want, wantHuman)
 				}
 				if want == stagelabels.ReadyForHumanMerge {
 					recorded := got.Reason

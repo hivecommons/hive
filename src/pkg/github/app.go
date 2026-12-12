@@ -314,6 +314,11 @@ func (a *AppAuth) mintInstallationTokenWithOptions(ctx context.Context, installa
 	mintCtx, cancel := mintContext(ctx)
 	defer cancel()
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	if err := a.checkInstallationAllowed(mintCtx, jwtClient, installationID); err != nil {
+		return "", time.Time{}, err
+	}
 	installToken, _, err := jwtClient.Apps.CreateInstallationToken(mintCtx, installationID, opts)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("creating installation token: %w", err)
@@ -367,6 +372,14 @@ func (a *AppAuth) ScopedTokenForRepos(ctx context.Context, tier agentmode.TokenT
 		opts.Repositories = repos
 	}
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	checkCtx, checkCancel := mintContext(ctx)
+	err = a.checkInstallationAllowed(checkCtx, jwtClient, installationID)
+	checkCancel()
+	if err != nil {
+		return "", err
+	}
 	mint := func() (*gh.InstallationToken, error) {
 		mintCtx, cancel := mintContext(ctx)
 		defer cancel()

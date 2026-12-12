@@ -3,9 +3,9 @@ name: Post-merge DCO trailer check
 on:
   push:
     branches:
-      - v4
       - v5
       - v6
+      - v7
   # The checker itself is in scope, not just the history it checks. Until this
   # filter was added, src/scripts/test-check-dco-trailers.sh existed but no
   # workflow ever ran it — a change to the checker (or to the waiver logic that

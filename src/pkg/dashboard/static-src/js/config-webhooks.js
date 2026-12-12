@@ -44,6 +44,7 @@
     function webhookStatusChip(d) {
       const h = d.health || {};
       if (d.polling_only) return chip('polling (owner chose polling)', 'muted');
+      if (h.mode_reason_code === 'not_reachable') return chip('polling (not reachable from GitHub)', 'muted');
       if (d.verification === 'none') return chip('not configured', 'muted');
       if (h.events_1h > 0 || h.healthy) return chip(`receiving · ${h.events_1h || 0}/1h`, 'ok');
       if (h.last_event_at) return chip('quiet · last ' + webhookAgo(h.last_event_at), 'warn');
@@ -91,9 +92,10 @@
         ${row('Verification', code(d.verification || 'none') + (relayHeld && !direct ? ' <span class="wh-muted">— hub relay; the GitHub App installation delivers through the hub, nothing to set up</span>' : ''))}
         ${row('Last event', h.last_event_at ? esc(formatDashboardDateTime(h.last_event_at)) + ' <span class="wh-muted">(' + esc(webhookAgo(h.last_event_at)) + ')</span>' : '<span class="wh-muted">none yet</span>')}
         ${row('Deliveries (1h)', esc(String(h.events_1h || 0)) + ' <span class="wh-muted">· ' + esc(String(h.invalidations_1h || 0)) + ' cache patches · ' + esc(String(h.ci_events_1h || 0)) + ' CI events</span>')}
-        ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="wh-warn">' + esc(h.mode_reason) + '</span>' : ''))}
+        ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="' + (h.mode_reason_code === 'not_reachable' ? 'wh-muted' : 'wh-warn') + '">' + esc(h.mode_reason) + '</span>' : ''))}
         ${d.polling_only ? '<div class="wh-muted wh-note">This hive is set polling-only (<code>github.webhooks.polling_only</code>): it cannot receive webhooks, so polling is by design. The missing-webhook warnings stay silenced while that is set; unset it to be warned again.</div>' : ''}
-        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only) ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
+        ${h.mode_reason_code === 'not_reachable' ? '<div class="wh-muted wh-note">This hive has never received a delivery and GitHub cannot reach its payload URL, so polling is by design and no warning is raised. To receive webhooks, set <code>dashboard.public_url</code> to an address GitHub can reach.</div>' : ''}
+        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only && h.mode_reason_code !== 'not_reachable') ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
       </div>`;
 
       html += `<div class="wh-card">
@@ -111,7 +113,30 @@
         ${row('Optional', Object.entries(d.optional_events || {}).map(([k, v]) => code(k) + ' <span class="wh-muted">— ' + esc(v) + '</span>').join('<br>'))}
         ${renderWebhookCreateBlock(d)}
       </div>`;
+      html += renderInstallationAllowlistCard(d.installation_allowlist);
       host.innerHTML = html;
+    }
+
+    /* App installation allowlist (hivecommons/hive#22836): which accounts may
+       install this hive's App, and the installations it refused. Read-only;
+       edited as github.allowed_installation_accounts in hive.yaml. */
+    function renderInstallationAllowlistCard(al) {
+      const a = al || {};
+      const code = (t) => `<code class="wh-code">${esc(t)}</code>`;
+      const row = (label, valueHtml) => forgeAppRow(label, valueHtml);
+      const accounts = (a.accounts || []).map(x => code((x.login || '?') + ' · ' + x.id)).join(' ');
+      const rejected = (a.rejected || []).slice(0, 10).map(r =>
+        `<div class="wh-small">${esc(formatDashboardDateTime(r.at))} · ${code((r.account_login || '?') + ' · ' + r.account_id)} installation ${esc(String(r.installation_id))} · ${esc(r.source)} · ${r.removed ? 'removed' : '<span class="wh-warn">not removed</span>'}${r.detail ? ' <span class="wh-muted">— ' + esc(r.detail) + '</span>' : ''}</div>`).join('');
+      return `<div class="wh-card">
+        <div class="wh-card-title wh-card-head">App installation allowlist</div>
+        ${a.enabled
+          ? row('Allowed accounts', accounts)
+          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs); every other installation is refused and its webhooks dropped. It is also uninstalled only if you opt in with <code>github.remove_off_list_installations: true</code>.</div>'}
+        ${a.enabled ? row('Off-list installs', a.remove_off_list
+          ? 'uninstalled <span class="wh-muted">(<code>github.remove_off_list_installations</code> is on)</span>'
+          : 'report-only <span class="wh-muted">(left installed; set <code>github.remove_off_list_installations: true</code> to uninstall)</span>') : ''}
+        ${a.enabled ? row('Rejected installs', rejected || '<span class="wh-muted">none</span>') : ''}
+      </div>`;
     }
 
     function renderWebhookSecretBlock(d) {

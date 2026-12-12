@@ -38,6 +38,7 @@ var settingsReadExcludedRoutes = map[string]string{
 // tabs load when opened (renderConfigTab in static/index.html). Each must be a
 // settings_read section too.
 var settingsPageOtherRoutes = []string{
+	"/api/producers/hold",
 	"/api/upstream-watch",
 	"/api/knowledge/public",
 	"/api/linear/agent/status",

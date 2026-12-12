@@ -282,6 +282,8 @@ project:
 #       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
+#       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate
+#       candidates_since: 2026-01-01   # optional merge date to scan from; default start_from, else the fork point
 
 ioscan:
   enabled: true                           # default: true; scans untrusted text before agent kicks
@@ -291,6 +293,7 @@ ioscan:
     enabled: false                        # default: false; optional LLM judge for semantic plain-English injections
     model: ""                             # empty uses governor.litellm default_model, then gpt-4o-mini
     backend: ""                           # empty = HTTP endpoint; "claude" runs the classifier through the tool-less CLI (copilot/codex/gemini refused at boot)
+    reasoning_effort: ""                  # model endpoint only: optional OpenAI reasoning_effort (e.g. "none" to disable thinking within the 180-token cap); empty omits it
     cli_budget_per_eval: 8                # CLI backend only: classifier calls per scheduler pass
     cli_daily_quota: 500                  # CLI backend only: classifier calls per UTC day
     warn_threshold: 0.55                  # advisory bead/audit threshold
@@ -1290,7 +1293,9 @@ github:
   # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
   # the intended mode, so the dashboard raises neither webhook banner and
   # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
-  # keep the missing/dead-webhook warning banners (#23188).
+  # keep the missing/dead-webhook warning banners (#23188). A hive that never
+  # had a delivery and whose dashboard.public_url names a private, tailnet or
+  # local host is detected without this key (not_reachable, #23269).
   # webhooks:
   #   polling_only: true
 

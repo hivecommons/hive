@@ -4830,7 +4830,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	status := s.status
 	snapshot := s.statusForDashboard(status, now)
 	s.statusMu.RUnlock()
-	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: s.webhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
+	payload := statusWithWebhooks{
+		statusWithWriteback:          snapshot,
+		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.liveProducerHoldState()},
+		Webhooks:                     s.webhookHealthSnapshot(),
+		CIFailureSignals:             github.CIFailureSignals().Snapshot(),
+		MatrixEnabled:                s.currentMatrixConfig().Active(),
+		ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now),
+	}
 	if s.deps != nil && s.deps.EvalLoop != nil {
 		loop := s.deps.EvalLoop()
 		payload.EvalLoopStatus = &loop
@@ -4882,6 +4889,9 @@ func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {
 		if boost := governorBoostPayloadFrom(s.deps.Governor.GetState()); boost.Active {
 			summary.Governor.Boost = &boost
 		}
+	}
+	if hold := s.liveProducerHoldState(); hold != nil {
+		summary.Governor.ProducerHold = hold
 	}
 	statusJSONResponse(w, r, summary)
 }
@@ -4975,6 +4985,9 @@ type StatusSummaryGovernor struct {
 	// Boost is the timed governor boost, when one is running (#21677). It is
 	// read live from the governor so hive_status never reports a stale state.
 	Boost *governorBoostPayload `json:"boost,omitempty"`
+	// ProducerHold is the reduced Drain mode summary (#23234), when engaged,
+	// read live from config so hive_status never reports a stale state.
+	ProducerHold *producerHoldStatus `json:"producer_hold,omitempty"`
 }
 
 func buildStatusSummary(status *StatusPayload) StatusSummaryPayload {

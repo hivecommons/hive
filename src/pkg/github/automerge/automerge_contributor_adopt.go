@@ -532,6 +532,15 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 	return b.String()
 }
 
+// signAdoptionCopyBody ends a supersede copy's body with the `-- hive: agent=`
+// signature line, on a line of its own outside any code block. Repositories
+// that require the line fail the copy's `signature` check without it
+// (hivecommons/hive#23272). The adoption step wrote the copy, not a model, so
+// the line says so.
+func signAdoptionCopyBody(body string) string {
+	return hgithub.AppendTrailer(body, hgithub.InvocationMeta{Agent: "adoption", Backend: "none", Model: "none"})
+}
+
 // adoptionBodyCause is the parenthetical opening the superseding PR body.
 func adoptionBodyCause(reason string, wait adoptionWait) string {
 	switch reason {
@@ -1527,7 +1536,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
-				Body:  gh.Ptr(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy)),
+				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
 			})
 			if apiErr != nil {
 				return effects.Result{}, effects.NotApplied(apiErr)

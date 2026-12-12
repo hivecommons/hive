@@ -141,6 +141,11 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateGitHubIdentities(); err != nil {
 		return err
 	}
+	for i, a := range c.GitHub.AllowedInstallationAccounts {
+		if a.ID <= 0 {
+			return fmt.Errorf("github.allowed_installation_accounts[%d].id must be the account's positive numeric ID (logins can be renamed, so they are not matched)", i)
+		}
+	}
 	if c.GitHub.GraphQLPRBatchPageSize < 0 || c.GitHub.GraphQLPRBatchPageSize > 100 {
 		return fmt.Errorf("github.graphql_pr_batch_page_size must be between 1 and 100, or 0 for the default")
 	}

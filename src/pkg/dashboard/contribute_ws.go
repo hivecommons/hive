@@ -4437,7 +4437,10 @@ func (s *wsSession) handleKnowledgeState(msg WSMessage) {
 	}
 	profile, err := saveContributorKnowledgeState(username, loaded, errText)
 	if err != nil {
-		s.h.logger.Warn("[contribute-ws] failed to persist contributor knowledge state",
+		// The self-report classifier keys on the message text, so the cause
+		// goes in the message too (hivecommons/hive#23264); a bare message
+		// filed every distinct failure under one unclassifiable issue.
+		s.h.logger.Warn("[contribute-ws] failed to persist contributor knowledge state: "+err.Error(),
 			"username", username, "error", err)
 		return
 	}

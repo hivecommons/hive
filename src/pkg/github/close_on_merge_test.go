@@ -502,7 +502,7 @@ func TestCloseOnMergeReopenDecision(t *testing.T) {
 		{
 			name:         "different PR merged after the reopen still closes despite the marker",
 			pr:           mergedAt(mergedTestPR(43, "hive[bot]", "scanner/other", "Fixes #7"), "2026-10-10T12:00:00Z"),
-			comments:     []string{closeOnMergeReopenedComment(mergedTestPR(42, "hive[bot]", "x", ""))},
+			comments:     []string{closeOnMergeReopenedComment(mergedTestPR(42, "hive[bot]", "x", ""), IssueEvent{Event: "reopened", Actor: "alice"})},
 			timeline:     []map[string]any{reopenTimelineEvent("reopened", "2026-10-09T15:51:05Z", "maintainer", "User")},
 			wantAction:   CloseOnMergeClosed,
 			wantReason:   "closed_completed",
@@ -926,6 +926,35 @@ func TestCloseOnMergeListedIssueWithOpenSubIssues(t *testing.T) {
 			// A second backfill pass writes nothing either.
 			f.listGets = 0
 			check(t, f, c.CloseOnMergeBackfill(context.Background(), opts))
+		})
+	}
+}
+
+// hivecommons/hive#23267: a CI-alert workflow's github-actions[bot] reopen
+// was announced as "Reopened by a person". The marker key stays the same.
+func TestCloseOnMergeReopenedCommentNamesBotReopener(t *testing.T) {
+	pr := mergedTestPR(281, "hive[bot]", "x", "")
+	for _, tc := range []struct {
+		name   string
+		reopen IssueEvent
+		want   string
+		reject string
+	}{
+		{"person", IssueEvent{Event: "reopened", Actor: "alice"}, "Reopened by a person after #281 merged.", ""},
+		{"bot login suffix", IssueEvent{Event: "reopened", Actor: "github-actions[bot]"}, "Reopened by `github-actions[bot]` after #281 merged.", "a person"},
+		{"bot user type", IssueEvent{Event: "reopened", Actor: "alert-app", ActorIsBot: true}, "Reopened by `alert-app` after #281 merged.", "a person"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := closeOnMergeReopenedComment(pr, tc.reopen)
+			if !strings.HasPrefix(body, closeOnMergeReopenedMarker(281)+"\n") {
+				t.Fatalf("body %q lost the reopened marker", body)
+			}
+			if !strings.Contains(body, tc.want) {
+				t.Fatalf("body %q, want %q", body, tc.want)
+			}
+			if tc.reject != "" && strings.Contains(body, tc.reject) {
+				t.Fatalf("body %q calls a bot reopen %q", body, tc.reject)
+			}
 		})
 	}
 }
