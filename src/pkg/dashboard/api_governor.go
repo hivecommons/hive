@@ -3481,6 +3481,7 @@ func cloneGovernorUpstreamWatch(in config.UpstreamWatchConfig) config.UpstreamWa
 	for key, repo := range in.Repos {
 		repo.Sources = append([]string(nil), repo.Sources...)
 		repo.PRLabels = append([]string(nil), repo.PRLabels...)
+		repo.ExcludePaths = append([]string(nil), repo.ExcludePaths...)
 		out.Repos[key] = repo
 	}
 	return out

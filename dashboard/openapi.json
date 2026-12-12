@@ -29705,6 +29705,13 @@
                           },
                           "description": "Only surface upstream PRs carrying one of these labels; empty means all."
                         },
+                        "exclude_paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Path globs (auto_merge.human_merge_paths syntax, e.g. macos/**) for upstream files the fork keeps but does not support. Matching files do not count toward applicability, so an upstream PR touching only them is skipped; empty means none."
+                        },
                         "max_issues_per_run": {
                           "type": "integer",
                           "description": "Cap on fork issues opened per run."

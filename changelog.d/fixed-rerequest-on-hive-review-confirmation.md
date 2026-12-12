@@ -1,0 +1,1 @@
+- A contributor PR whose change request was fixed and confirmed by the hive's own review of the current head now re-requests the reviewer, instead of waiting on them with no GitHub ask (#23112).

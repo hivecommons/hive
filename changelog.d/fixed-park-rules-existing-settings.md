@@ -1,1 +1,0 @@
-- Agents now apply a rule already written in the repo's instruction files instead of parking it as an open A/B, and no longer recommend owner hive settings that do not exist.

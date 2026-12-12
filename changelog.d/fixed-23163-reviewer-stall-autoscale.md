@@ -1,1 +1,0 @@
-- Reviewer capacity stall reports now point operators to the correct Hive setting, `review.reviewers.autoscale.enabled` ([#23163](https://github.com/hivecommons/hive/issues/23163)).
