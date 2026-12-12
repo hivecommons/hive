@@ -144,3 +144,58 @@ func cavemanNpmCachePath(agentDir string, uid int) string {
 	}
 	return fmt.Sprintf("%s-u%d", cache, uid)
 }
+
+// cavemanUninstallArgv builds the argv that drops the registered caveman
+// plugin so a reinstall repopulates a cache whose hook file is missing. A
+// non-empty userSpec runs it as the agent user for the same reason the
+// installer does.
+func cavemanUninstallArgv(userSpec string) []string {
+	argv := []string{"claude", "plugin", "uninstall", "caveman@caveman"}
+	if userSpec != "" {
+		argv = append([]string{"su-exec", userSpec}, argv...)
+	}
+	return argv
+}
+
+// repairCavemanForAgent removes a caveman plugin registration whose hook file
+// is missing and reinstalls it, so the launch self-heals instead of only
+// disabling the plugin. The installer sees the stale registration as already
+// installed and leaves the broken cache in place, hence the uninstall first.
+func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
+	home := AgentHome(agent.Name, agent.UID, backend)
+	userSpec := ""
+	if agent.UID == 0 {
+		home = os.Getenv("HOME")
+		if home == "" {
+			home = "/root"
+		}
+	} else {
+		userSpec = m.agentExecUserSpec(agent)
+	}
+	argv := cavemanUninstallArgv(userSpec)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = filepath.Join("/data/agents", agent.Name)
+	if userSpec != "" {
+		cmd.Env = agentSubprocessEnv("HOME=" + home)
+	} else {
+		cmd.Env = append(os.Environ(), "HOME="+home)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		m.logger.Warn("caveman uninstall failed", "agent", agent.Name, "error", err, "output", string(out))
+	}
+	m.installCavemanForAgent(agent, backend)
+}
+
+// probeAndRepairCaveman inspects the caveman hooks and, when one is missing
+// and repair is allowed, repairs once and inspects again, so the plugin is
+// only disabled when the repair did not restore the hook. repaired reports
+// whether a repair ran.
+func probeAndRepairCaveman(probe func() (missing, healthy bool), repair func(), allowRepair bool) (missing, healthy, repaired bool) {
+	missing, healthy = probe()
+	if !missing || !allowRepair {
+		return missing, healthy, false
+	}
+	repair()
+	missing, healthy = probe()
+	return missing, healthy, true
+}
