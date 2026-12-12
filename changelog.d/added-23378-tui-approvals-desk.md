@@ -1,0 +1,1 @@
+- `hivectl tui` gains an approvals desk on `D`: it lists the requests waiting for an operator decision and approves or denies the one under the cursor, or a selected group, after a y/n confirmation that names them, then re-reads the list and reports each request the server did not resolve. (#23378)
