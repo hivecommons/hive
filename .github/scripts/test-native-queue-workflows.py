@@ -13,7 +13,7 @@ VERIFIER_CONTEXTS = ("verify PR contents", "PR Type", "PR Issue")
 
 
 def workflow(name):
-    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
 class NativeQueueWorkflows(unittest.TestCase):
@@ -71,7 +71,7 @@ class NativeQueueWorkflows(unittest.TestCase):
         self.assertEqual(checkout["ref"],
                          "${{ github.event.merge_group.base_sha || format('refs/heads/{0}', github.event.pull_request.base.ref) }}")
         self.assertFalse(checkout["persist-credentials"])
-        manifest = yaml.safe_load((ROOT / ".github/release-lines.yml").read_text())
+        manifest = yaml.safe_load((ROOT / ".github/release-lines.yml").read_text(encoding="utf-8"))
         # The admission gate covers the active feature lines (v5 and v6) and
         # not feature-frozen v4, however the manifest spells that: v6 became a
         # `release_lines` entry on 2026-11-07, so it is covered without an extra.
@@ -156,7 +156,7 @@ class NativeQueueWorkflows(unittest.TestCase):
             % "|".join(re.escape(c) for c in VERIFIER_CONTEXTS))
         found, scanned = [], 0
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            data = yaml.safe_load(path.read_text())
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
             scanned += 1
             for key, job in (data.get("jobs") or {}).items():
                 if not isinstance(job, dict):
@@ -195,7 +195,7 @@ class NativeQueueWorkflows(unittest.TestCase):
                     self.assertNotIn(context, str(step.get("run", "")), step.get("name"))
 
         for file in ("changelog-fragment-guard.yml", "notice-autofix.yml", "cli-pin-bump.yml"):
-            self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(), file)
+            self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(encoding="utf-8"), file)
 
     def test_notice_autofix_installs_gh_before_using_it(self):
         # The self-hosted runner pool has no gh; the re-run step failed with
@@ -215,12 +215,12 @@ class NativeQueueWorkflows(unittest.TestCase):
         # the only evidence for that context; the gate trusts it only from the
         # App bot named in the repository variable, or (fork runs, #21074) in
         # the checked-in base-branch config of the trusted checkout.
-        config = json.loads((ROOT / ".github/hive-pr-gate.json").read_text())
+        config = json.loads((ROOT / ".github/hive-pr-gate.json").read_text(encoding="utf-8"))
         self.assertEqual(config["creator_login"], "hivecommons-hive[bot]")
         policy = workflow("native-queue-policy.yml")["jobs"]["policy"]
         self.assertEqual(policy["env"]["HIVE_PR_GATE_CREATOR_LOGIN"],
                          "${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}")
-        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text()
+        script = (ROOT / ".github/scripts/native-queue-policy.cjs").read_text(encoding="utf-8")
         self.assertIn("const HIVE_STATUS_CHECKS = new Set(['verify PR contents']);", script)
 
     def test_gosec_concurrency_fits_the_runner_cpu_limit(self):
@@ -231,7 +231,7 @@ class NativeQueueWorkflows(unittest.TestCase):
         # in hivecommons/hive#16040. The pod CPU limit is a ceiling, not an
         # OOM diagnosis or memory proof: it only bounds worker fanout.
         values = yaml.safe_load(
-            (ROOT / "src/deploy/ci-runners/lke/hive-runners-lke-values.yaml").read_text())
+            (ROOT / "src/deploy/ci-runners/lke/hive-runners-lke-values.yaml").read_text(encoding="utf-8"))
         runner = next(c for c in values["template"]["spec"]["containers"]
                       if c["name"] == "runner")
         cpu = str(runner["resources"]["limits"]["cpu"])
