@@ -1,6 +1,7 @@
 package panes
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -98,7 +99,14 @@ const helpDismiss = "press any key to dismiss"
 // between a pane's content and the chrome around it. That keeps this function
 // independent of the terminal size, which in turn is what lets the golden test
 // pin it without a running program.
-func Help() string {
+func Help() string { return HelpSized(0, 0) }
+
+// HelpSized is Help constrained to a width x height terminal (either <= 0 means
+// unconstrained). Rows wider than the box are truncated, the blank spacer lines
+// are dropped when the table is too tall, and if it still does not fit the
+// remaining rows are cut with a "+N more" line. The border, title and dismiss
+// hint always stay visible.
+func HelpSized(width, height int) string {
 	bindings := HelpBindings()
 
 	// Column widths are measured from the data rather than hardcoded, so a
@@ -115,6 +123,31 @@ func Help() string {
 		return helpKeyStyle.Width(keyW).Render(b.Keys) + "  " +
 			lipgloss.NewStyle().Width(actionW).Render(b.Action) + "  " +
 			b.Scope
+	}
+
+	// Anything that must fit a terminal is laid out line by line so the height
+	// can be trimmed. A natural-size render (width/height <= 0) is unchanged.
+	innerW, innerH := 0, 0
+	if width > 0 {
+		innerW = max(1, width-4) // border (2) + horizontal padding (2)
+	}
+	if height > 0 {
+		innerH = max(1, height-2) // border (2)
+	}
+	if innerH > 0 {
+		// Count what the natural layout would take; if it fits, fall through.
+		natural := 4 // title, blank, blank, footer
+		for _, b := range bindings {
+			if b.Available {
+				natural++
+			}
+		}
+		if un := unavailableBindings(bindings); len(un) > 0 {
+			natural += 2 + len(un)
+		}
+		if natural > innerH {
+			return helpCompact(bindings, row, innerW, innerH)
+		}
 	}
 
 	var body strings.Builder
@@ -142,8 +175,47 @@ func Help() string {
 	body.WriteString("\n")
 	body.WriteString(helpFootStyle.Render(helpDismiss))
 
+	if innerW > 0 {
+		return helpBoxStyle.Render(clampLines(body.String(), innerW))
+	}
 	return helpBoxStyle.Render(body.String())
 }
+
+// helpCompact lays the table out for a terminal too short for the natural
+// layout: no spacer lines, rows truncated to innerW, and a "+N more" line
+// replacing whatever rows do not fit in innerH lines.
+func helpCompact(bindings []Binding, row func(Binding) string, innerW, innerH int) string {
+	var rows []string
+	for _, b := range bindings {
+		rows = append(rows, row(b))
+	}
+	lines := []string{helpTitleStyle.Render("Keybindings")}
+	room := innerH - 2 // title and dismiss hint
+	if room < len(rows) {
+		keep := max(0, room-1)
+		more := len(rows) - keep
+		rows = append(rows[:keep:keep], helpFootStyle.Render("+"+itoa(more)+" more"))
+	}
+	lines = append(lines, rows...)
+	lines = append(lines, helpFootStyle.Render(helpDismiss))
+	return helpBoxStyle.Render(clampLines(strings.Join(lines, "\n"), innerW))
+}
+
+// clampLines truncates every line of s to at most w cells.
+func clampLines(s string, w int) string {
+	if w <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if lipgloss.Width(l) > w {
+			lines[i] = lipgloss.NewStyle().MaxWidth(w).Render(l)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // unavailableBindings returns the rows whose keys are not wired yet.
 func unavailableBindings(bindings []Binding) []Binding {

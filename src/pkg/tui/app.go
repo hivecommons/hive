@@ -1242,7 +1242,7 @@ func (m model) View() string {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.picker.View(m.width))
 	}
 	if m.acmm != nil {
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.View(m.width))
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.ViewSized(m.width, m.height))
 	}
 	if m.fleet != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
@@ -1260,7 +1260,7 @@ func (m model) View() string {
 		// panes.Help() sizes itself to its content; centring it is this
 		// layer's job, the same split pane.go draws between content and the
 		// chrome around it.
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.Help())
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.HelpSized(m.width, m.height))
 	}
 	return frame
 }
