@@ -152,12 +152,47 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ Widget** row downloads `GET /api/widget`
-with the same dashboard authentication as the rest of the API. The compact
-payload mirrors the headline dashboard readouts: agent names and
+The account/avatar menu's **Export → ⬇ Widget** row exports a ready
+`hive-status.widget/` for
+[Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
+canonical widget source with this hive's origin, a freshly minted read-only
+widget token and the skin choice baked in, shown in the dashboard's in-app
+export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
+Minting rotates the hive's single widget token, so a previously exported
+widget stops updating until it is re-exported. The same endpoint
+(`GET /api/widget/export`) produces one widget per panel
+(`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
+(`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
+look).
+
+The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
+the widget token in the `X-Hive-Widget-Token` header, like the iPhone
+widget's summary) for the resolved palette, fonts and radius of the hive's
+current skin — dark and light variants, following the macOS appearance —
+and re-reads it at most every 10 minutes, only re-rendering when the skin
+digest changes. Offline or unauthenticated, the widget keeps its built-in
+plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
-issue/open PR counts, 7-day PR throughput (opened/merged/closed), spoke version
-and upgrade availability, and the fleet breaker state.
+issue/open PR counts, 7-day PR throughput, spoke version and upgrade
+availability, and the fleet breaker state) remains available for scripts.
+
+## Form factors
+
+The dashboard detects the device it is rendered on and writes the class on
+the root element: `<html data-ff="phone|tablet|desktop|wide|tv">`
+(phone under 640px wide or a coarse pointer in portrait under 820px; tablet
+for touch pointers up to 1366px, including an iPad with a trackpad; desktop
+below 1920px; wide from 1920px; tv for pointer-less screens from 1280px
+and `?display=1&density=tv`). Append `?ff=<class>` to any dashboard URL to
+pin a class for that tab — the device preview frames and the Skin Studio
+use it to preview a layout on another device. On a phone the four primary
+destinations move into a bottom bar (the sidebar drawer keeps the full
+navigation), safe-area insets and `dvh` sizing are respected, and
+`<meta name="theme-color">` follows the applied skin; `dashboard.pwa_display:
+standalone` in `hive.yaml` asks for the chrome-less app presentation when
+installed to a home screen. On a TV (`?ff=tv`) the type scales up for a
+10-foot read, the viewport keeps an overscan-safe inset, arrow keys move
+focus spatially and a bottom ticker carries the live status readouts.
 
 ## Reorder sections
 

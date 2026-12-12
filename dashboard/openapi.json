@@ -41777,6 +41777,206 @@
         }
       }
     },
+    "/api/widget/skin": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the resolved widget skin palette",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht"]
+            },
+            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+          },
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin. Empty resolves the hive default look."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget skin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string"
+                    },
+                    "skin": {
+                      "type": "string",
+                      "description": "Resolved skin id@version, or local/overrides for the operator palette."
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "dark": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "light": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "fonts": {
+                      "type": "object",
+                      "properties": {
+                        "ui": {
+                          "type": "string"
+                        },
+                        "mono": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "radius": {
+                      "type": "integer"
+                    },
+                    "density": {
+                      "type": "string"
+                    },
+                    "panels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "charts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown target or panel"
+          },
+          "401": {
+            "description": "Missing, invalid or revoked credentials"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      }
+    },
+    "/api/widget/export": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Export a ready Übersicht widget",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin into the widget; default follow (track the hive's current look)."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          },
+          {
+            "name": "per_panel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "When 1, return one widget file per panel instead of one combined widget."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "hiveUrl": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The freshly minted widget token plaintext, shown once like the mint endpoint."
+                    },
+                    "rotated": {
+                      "type": "boolean",
+                      "description": "True when a previous widget token existed and was replaced."
+                    },
+                    "skin": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "contents": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
     "/api/presence": {
       "get": {
         "tags": [
@@ -58095,6 +58295,42 @@
   },
   "components": {
     "schemas": {
+      "WidgetPalette": {
+        "type": "object",
+        "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",
+        "properties": {
+          "background": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "string"
+          },
+          "border": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "string"
+          },
+          "warn": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "info": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          }
+        }
+      },
       "ReconcileRow": {
         "type": "object",
         "description": "One agent or model row of the ADR-0027 P4 reconciliation report. Null token and cost fields mean the report did not observe that side; they are never zero.",

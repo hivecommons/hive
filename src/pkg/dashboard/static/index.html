@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <!-- Browser chrome follows the page background; skin-engine.js rewrites it
+       on skin and light/dark changes (RFC #22969 S-19). -->
+  <meta name="theme-color" id="hive-theme-color" content="#0d1117">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>">
   <meta property="og:title" content="Hive Dashboard — AI Agent Orchestration for Open Source">
   <meta property="og:description" content="Real-time dashboard for a Hive AI agent swarm. Monitor agents, governor mode, issues, PRs, and contributor activity across open source projects.">
@@ -7724,7 +7727,6 @@
        grid cells (one 280px cell truncated Endpoint and hid Charged/Req/304/429 entirely).
        min-width:0 stops the grid item from growing to the table's min-content width. */
     .gh-api-budget-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-6); grid-column: span 2; min-width: 0; }
-    @media (max-width: 640px) { .gh-api-budget-card { grid-column: span 1; } }
     .gh-api-budget-label { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: var(--sp-4); font-weight: 600; }
     .gh-api-budget-row { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-sm); line-height: 1.45; }
     .gh-api-budget-strong { font-weight: 600; }
@@ -10856,6 +10858,155 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     width: auto;
   }
 }
+    /* Form factors (RFC #22969 S-18..S-21): keyed on <html data-ff="…">,
+       never a raw max-width query (the S-22 ratchet); the defaults live in
+       tokens.css. */
+
+    /* Phone (S-19): bottom bar (4 + More = the drawer), safe areas, dvh. */
+    html[data-ff="phone"] {
+      --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+    }
+    html[data-ff="phone"] body {
+      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="phone"] .oc-bottom-bar {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: stretch;
+      justify-content: space-around;
+      gap: var(--sp-0);
+      height: var(--bottom-bar-h);
+      padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
+      background: var(--bg-soft);
+      border-top: 1px solid var(--line);
+      box-shadow: var(--shadow-bar);
+    }
+    .oc-bottom-bar-item {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--sp-1);
+      min-height: var(--tap-target-touch);
+      padding: var(--sp-1) var(--sp-2);
+      background: none;
+      border: var(--sp-0);
+      border-radius: var(--r-sm);
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .oc-bottom-bar-item .oc-nav-emoji {
+      font-size: var(--tap-glyph);
+      line-height: 1;
+    }
+    .oc-bottom-bar-item.active,
+    .oc-bottom-bar-item:active {
+      color: var(--text);
+      background: var(--panel-strong);
+    }
+    html[data-ff="phone"] .hive-chat-fab {
+      bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+    }
+
+    /* Tablet (S-20): touch-first even with a trackpad; halves in landscape. */
+    html[data-ff="tablet"] {
+      --tap-target: var(--tap-target-touch);
+    }
+    html[data-ff="tablet"] .oc-nav-item .oc-nav-actions,
+    html[data-ff="tablet"] .oc-sidebar-group-header .oc-group-actions {
+      display: flex;
+    }
+    html[data-ff="tablet"] .oc-sidebar-resize {
+      display: none;
+    }
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-5);
+      align-items: start;
+    }
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #overview-section,
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #activity-monitor-section {
+      grid-column: 1 / -1;
+    }
+
+    /* TV (S-21): 10-foot type, safe inset, focus ring (spatial-nav.js),
+       no nav rail, bottom ticker (tv-ticker.js). */
+    html[data-ff="tv"] {
+      font-size: var(--tv-root-font-size);
+    }
+    html[data-ff="tv"] :focus-visible {
+      outline: var(--tv-focus-ring-w) solid var(--brand);
+      outline-offset: 2px;
+    }
+    /* The sidebar's inline display:flex beats stylesheet rules. */
+    html[data-ff="tv"] .oc-sidebar {
+      transform: translateX(-100%);
+      visibility: hidden;
+    }
+    html[data-ff="tv"] .oc-sidebar-resize,
+    html[data-ff="tv"] .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="tv"] body {
+      padding: var(--tv-safe-inset);
+      padding-left: calc(var(--sp-7) + var(--tv-safe-inset));
+      padding-bottom: calc(var(--tv-safe-inset) + 3em);
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .hive-tv-ticker {
+      display: none;
+    }
+    html[data-ff="tv"] .hive-tv-ticker {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: center;
+      gap: var(--sp-6);
+      min-height: calc(var(--tv-safe-inset) * 2 + 2em);
+      padding: var(--sp-2) var(--tv-safe-inset) var(--sp-2) var(--tv-safe-inset);
+      background: color-mix(in srgb, var(--bg-soft) 92%, transparent);
+      border-top: 1px solid var(--line);
+      font-size: var(--fs-md);
+      color: var(--muted);
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .hive-tv-ticker-item {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-3);
+    }
+    .hive-tv-ticker-item .hive-tv-ticker-time {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html[data-ff="tv"] .hive-tv-ticker {
+        justify-content: flex-start;
+      }
+    }
+
+/* GitHub API budget card: one column on phones (was a raw 640px rule). */
+html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
   </style>
   <link rel="stylesheet" href="/api/theme.css" id="hive-theme-css">
 </head>
@@ -11369,6 +11520,137 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     document.addEventListener('DOMContentLoaded', renderStyleState);
   }
 })();
+// Form-factor detection (RFC #22969 S-18): writes <html data-ff> before
+// first paint. Resolve order: ?ff=, the viewer pin (hive.skin.ff.<id>),
+// then the RFC §5 matchMedia table. Advisory layout metadata only.
+(function(){
+  var FF_ATTR = 'data-ff';
+  var ORIENT_ATTR = 'data-orient';
+  var PIN_KEY_PREFIX = 'hive.skin.ff.';
+  var FORM_FACTORS = ['phone', 'tablet', 'desktop', 'wide', 'tv'];
+
+  var PHONE_MAX_W = 640;
+  var PHONE_COARSE_PORTRAIT_MAX_W = 820;
+  var TABLET_MAX_W = 1366;
+  var WIDE_MIN_W = 1920;
+  var TV_MIN_W = 1280;
+  var TABLET_TOUCH_POINTS = 1;
+  var TV_UA_RE = /TV|SmartTV|AppleTV|CrKey|GoogleTV|Web0S|WebOS|Tizen|HbbTV|BRAVIA|NetCast|Viera|FireTV|AFT[BTSM]/i;
+  function tvUA(){
+    try { return TV_UA_RE.test((window.navigator && window.navigator.userAgent) || ''); } catch (e) { return false; }
+  }
+
+  function ffParam(){
+    try { return new URL(window.location.href).searchParams.get('ff') || ''; } catch (e) { return ''; }
+  }
+  function hiveId(){
+    try { return (window._lastStatus && window._lastStatus.hiveId) || ''; } catch (e) { return ''; }
+  }
+  function storageKey(){
+    return PIN_KEY_PREFIX + (hiveId() || 'local');
+  }
+  function readStoredFF(){
+    try { return String(localStorage.getItem(storageKey()) || ''); } catch (e) { return ''; }
+  }
+  function validFF(ff){
+    return FORM_FACTORS.indexOf(String(ff || '')) !== -1;
+  }
+
+  window.hiveFormFactorDetect = function(m){
+    m = m || {};
+    var width = Number(m.width || 0);
+    var height = Number(m.height || 0);
+    var coarse = !!m.coarse || (Number(m.maxTouchPoints || 0) > TABLET_TOUCH_POINTS);
+    var portrait = height > width;
+    if (m.pointerNone && m.tvUA && width >= TV_MIN_W) return 'tv';
+    if (m.displayTV) return 'tv';
+    if (width < PHONE_MAX_W) return 'phone';
+    if (coarse && portrait && width < PHONE_COARSE_PORTRAIT_MAX_W) return 'phone';
+    if (coarse && width <= TABLET_MAX_W) return 'tablet';
+    if (width >= WIDE_MIN_W) return 'wide';
+    return 'desktop';
+  };
+
+  window.hiveFormFactor = function(opts){
+    opts = opts || {};
+    var param = String(opts.param !== undefined ? opts.param : ffParam());
+    if (validFF(param)) return param;
+    var stored = String(opts.stored !== undefined ? opts.stored : readStoredFF());
+    var sharedSurface = !!(opts.sharedSurface !== undefined ? opts.sharedSurface : (window.hiveKioskMode && window.hiveKioskMode()) || (window.hiveDisplayMode && window.hiveDisplayMode()));
+    if (validFF(stored) && !sharedSurface) return stored;
+    var detect = opts.detect || {};
+    return window.hiveFormFactorDetect({
+      width: detect.width !== undefined ? detect.width : (window.innerWidth || 0),
+      height: detect.height !== undefined ? detect.height : (window.innerHeight || 0),
+      coarse: detect.coarse !== undefined ? detect.coarse : !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches),
+      pointerNone: detect.pointerNone !== undefined ? detect.pointerNone : !!(window.matchMedia && window.matchMedia('(pointer: none)').matches),
+      tvUA: detect.tvUA !== undefined ? detect.tvUA : tvUA(),
+      maxTouchPoints: detect.maxTouchPoints !== undefined ? detect.maxTouchPoints : (window.navigator && window.navigator.maxTouchPoints) || 0,
+      displayTV: detect.displayTV !== undefined ? detect.displayTV : window.HIVE_DISPLAY_DENSITY === 'tv',
+    });
+  };
+
+  var _current = '';
+  function metrics(){
+    return {};
+  }
+  function resolve(){
+    return window.hiveFormFactor({ detect: metrics() });
+  }
+  function orientation(){
+    try { return (window.innerWidth || 0) > (window.innerHeight || 0) ? 'landscape' : 'portrait'; } catch (e) { return ''; }
+  }
+  function apply(){
+    var ff = resolve();
+    var changed = ff !== _current;
+    _current = ff;
+    var root = document.documentElement;
+    root.setAttribute(FF_ATTR, ff);
+    root.setAttribute(ORIENT_ATTR, orientation());
+    if (changed && _current) {
+      try { window.dispatchEvent(new CustomEvent('hive-ff-change', { detail: { formFactor: ff } })); } catch (e) {}
+    }
+    return ff;
+  }
+
+  window.hiveFormFactorCurrent = function(){ return _current; };
+  window.hiveFormFactorPin = function(ff){
+    ff = String(ff || '').trim();
+    if (ff === '') {
+      try { localStorage.removeItem(storageKey()); } catch (e) {}
+    } else if (validFF(ff)) {
+      try { localStorage.setItem(storageKey(), ff); } catch (e) {}
+    } else {
+      return false;
+    }
+    apply();
+    return true;
+  };
+
+  apply();
+
+  var _queued = false;
+  function scheduleApply(){
+    if (_queued) return;
+    _queued = true;
+    (window.requestAnimationFrame || function(fn){ setTimeout(fn, 16); })(function(){
+      _queued = false;
+      apply();
+    });
+  }
+  window.addEventListener('resize', scheduleApply, { passive: true });
+  window.addEventListener('orientationchange', scheduleApply, { passive: true });
+  if (window.matchMedia) {
+    var watch = ['(pointer: coarse)', '(pointer: fine)', '(pointer: none)', '(orientation: portrait)'];
+    for (var i = 0; i < watch.length; i++) {
+      try {
+        var mq = window.matchMedia(watch[i]);
+        if (mq.addEventListener) mq.addEventListener('change', scheduleApply);
+        else if (mq.addListener) mq.addListener(scheduleApply);
+      } catch (e) {}
+    }
+  }
+})();
 // ── Skin engine boot link (RFC #22969 S-06, ADR-0102) ──
 // Decides which skin this viewer sees and wires <link id="hive-skin-css">.
 //
@@ -11463,9 +11745,33 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   function themeLink(){
     return document.getElementById(THEME_LINK_ID);
   }
-  function skinHref(ref){
-    return '/api/skin.css?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
+  // The form factor rides along on the skin stylesheet request so the
+  // server resolves the per-device layout (RFC #22969 S-18); read at
+  // request time so a rotate re-resolves with the next apply.
+  function currentFF(){
+    try {
+      if (typeof window.hiveFormFactorCurrent === 'function') return window.hiveFormFactorCurrent();
+    } catch (e) {}
+    try { return document.documentElement.getAttribute('data-ff') || ''; } catch (e) { return ''; }
   }
+  function skinHref(ref){
+    var href = '/api/skin.css?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
+    var ff = currentFF();
+    if (ff) href += '&ff=' + encodeURIComponent(ff);
+    return href;
+  }
+
+  // hiveSkinSyncThemeColor keeps <meta name="theme-color"> (S-19) on the
+  // applied look, read from the computed body background after the
+  // stylesheet lands so it tracks skins and light/dark alike.
+  window.hiveSkinSyncThemeColor = function(){
+    var meta = document.getElementById('hive-theme-color');
+    if (!meta || !document.body) return;
+    try {
+      var bg = getComputedStyle(document.body).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') meta.setAttribute('content', bg);
+    } catch (e) {}
+  };
 
   // hiveSkinApply swaps the stylesheet now. The link swap is the whole
   // change — compiled CSS carries the tokens — wrapped in a view transition
@@ -11478,6 +11784,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       link.id = SKIN_LINK_ID;
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
+      // First moment the computed body background reflects the new look.
+      link.onload = window.hiveSkinSyncThemeColor;
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -11536,6 +11844,9 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     if (link) link.remove();
     var theme = themeLink();
     if (theme) theme.disabled = false;
+    // Follow the restored default stylesheet after its first frame (S-19).
+    var sync = window.hiveSkinSyncThemeColor;
+    if (typeof sync === 'function' && window.requestAnimationFrame) window.requestAnimationFrame(sync);
   };
 
   // hiveSkinValidRef shares the ref shape with the runtime UI (the try-on bar
@@ -11559,10 +11870,20 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // Policy re-check: the pick was applied from the cache before the policy
-  // was known; once /api/skins answers, a hive with viewer_choice off reverts
-  // to the default look.
+  // A form-factor change re-applies the current skin so the stylesheet
+  // request carries the new class (S-18); guarded for the node test realm.
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('hive-ff-change', function(){
+      var current = window.hiveSkinCurrent();
+      if (current && current !== SAFE_MODE) window.hiveSkinApply(current);
+    });
+  }
+
+  // Policy re-check once /api/skins answers (viewer_choice off reverts to
+  // the default look); the same pass syncs theme-color for the default
+  // look, where no skin link ever loads (S-19).
   document.addEventListener('DOMContentLoaded', function(){
+    window.hiveSkinSyncThemeColor();
     if (!readStoredRef()) return;
     fetch('/api/skins?surface=' + SURFACE)
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -11885,11 +12206,11 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
-      <a class="oc-nav-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <a class="oc-nav-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
-      <a class="oc-nav-item" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
@@ -11921,7 +12242,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       </div>
       <!-- The control panel and activity links sit outside the collapsible
            tree body, so collapsing "All agents" keeps them visible. -->
-      <a class="oc-nav-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
       <a class="oc-nav-item" data-section="agent-activity-section" data-action="ocNavigate" data-arg0="agent-activity-section"><span class="oc-nav-emoji">📡</span><span class="oc-nav-text">Activity</span></a>
       <div class="oc-tree-toggle" data-action="ocToggleAgentTree" data-arg-types="t">
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">All agents <span id="oc-agent-tree-count" class="oc-tree-count">(0)</span></span>
@@ -12022,6 +12343,16 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
        block turns it on. Its id is registered in OVERLAY_SELECTOR so the
        existing installModalScrollLock() observer body-locks scroll for free. -->
   <div id="oc-drawer-backdrop"></div>
+
+  <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the
+       sidebar drawer), shown only under <html data-ff="phone">. -->
+  <nav id="oc-bottom-bar" class="oc-bottom-bar" aria-label="Primary sections">
+    <a class="oc-bottom-bar-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">🍩</span><span class="oc-bottom-bar-label">Overview</span></a>
+    <a class="oc-bottom-bar-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">📍</span><span class="oc-bottom-bar-label">Activity</span></a>
+    <a class="oc-bottom-bar-item" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">📈</span><span class="oc-bottom-bar-label">Throughput</span></a>
+    <a class="oc-bottom-bar-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section" data-ux-tier="beginner"><span class="oc-nav-emoji" aria-hidden="true">🎛</span><span class="oc-bottom-bar-label">Agents</span></a>
+    <button type="button" class="oc-bottom-bar-item" data-action="ocOpenNavDrawer" data-ux-tier="beginner" aria-label="More sections" title="More sections"><span class="oc-nav-emoji" aria-hidden="true">☰</span><span class="oc-bottom-bar-label">More</span></button>
+  </nav>
   <!-- Light top bar (hidden by default) -->
   <header id="oc-topbar" class="oc-topbar">
     <div class="oc-topbar-left">
@@ -12125,7 +12456,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
-          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/widget" data-arg1="hive-widget.json" data-arg-types="s,s" title="View Übersicht widget JSON">⬇ Widget</button>
+          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ Widget</button>
           <button type="button" id="oc-gh-menu-iphone-widget" class="avatar-menu-item" data-action="openIPhoneWidgetModal" title="Put this hive on your iPhone Home Screen">📱 iPhone widget</button>
           <button type="button" id="oc-gh-menu-download" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/download" data-arg1="hive.yaml" data-arg-types="s,s" hidden>View hive.yaml</button>
           <button type="button" id="oc-gh-menu-config-export" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/export" data-arg1="hive-config.json" data-arg-types="s,s" hidden>Export effective config (JSON)</button>
@@ -37745,6 +38076,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const theme = src.searchParams.get('theme');
       if (theme !== null) out.searchParams.set('theme', theme);
+      // Carry the applied skin so a wall screen keeps the look it was built
+      // with (RFC #22969 S-21); view parameters only, like every other param
+      // this link carries — never a token.
+      const skin = src.searchParams.get('skin') || (typeof window.hiveSkinCurrent === 'function' ? window.hiveSkinCurrent() : '');
+      if (skin) out.searchParams.set('skin', skin);
       if (src.searchParams.get('density') === 'tv') out.searchParams.set('density', 'tv');
       if (src.searchParams.get('shift') === '1') out.searchParams.set('shift', '1');
       out.hash = STAGE_TRACKER_POPOUT_HASH;
@@ -78005,6 +78341,10 @@ function burnAreaChart() {
         try {
           const data = JSON.parse(e.data);
           render(data);
+          // TV ticker (js/tv-ticker.js, RFC #22969 S-21): the same frame feeds
+          // the bottom strip on the tv form factor; every other form factor's
+          // hook drops it.
+          if (typeof window.hiveTVTickerFrame === 'function') window.hiveTVTickerFrame(data);
           if (conn) {
             conn.className = 'connection live';
             conn.innerHTML = '<span class="dot-live">●</span> live';
@@ -78245,6 +78585,245 @@ function burnAreaChart() {
       return fetch('/api/timeline').then(r => r.json()).then(d => { window._timelineData = d; }).catch(() => {});
     }
     const TIMELINE_REFRESH_MS = 60000;
+// ── Spatial navigation for the tv form factor (RFC #22969 S-21) ──
+// Arrow keys move focus between the focusable elements on screen, the way a
+// TV remote's D-pad does: pick the best candidate in the pressed direction
+// — closest along the primary axis, tie-broken by alignment on the cross
+// axis. No library, no DOM mutation: it only calls focus(), so the page's
+// own :focus-visible styling (the 4px brand ring in css/form-factors.css)
+// paints the selection.
+//
+// Active only while <html data-ff="tv"> — on any other form factor the
+// arrows keep their meaning (text carets, chart panes) and this listener
+// stays dormant.
+(function(){
+  var DIRECTIONS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  // A candidate this many px of overlap (or less) on the cross axis counts
+  // as "in line" with the current element, preferred over farther ones.
+  var ALIGNMENT_TOLERANCE_PX = 24;
+  var FOCUSABLE_SELECTOR = [
+    'a[href]', 'button:not([disabled])', 'input:not([disabled])',
+    'select:not([disabled])', 'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(',');
+
+  function rectCenter(r){
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+
+  // hiveSpatialNavPick is the pure scoring core: given the current
+  // rectangle, the candidate rectangles and a direction, return the index
+  // of the best candidate or -1. Rects are plain {left, top, width, height}
+  // objects (DOMRect works), so the node tests can drive it without a
+  // browser.
+  //
+  // A candidate qualifies when its center moved in the pressed direction.
+  // Score = primary-axis distance; the cross-axis misalignment is added as
+  // a penalty once it exceeds the tolerance, so an in-line neighbor always
+  // wins over an equally distant diagonal one.
+  window.hiveSpatialNavPick = function(current, rects, dir){
+    if (!current || !rects || !rects.length) return -1;
+    var horizontal = dir === 'left' || dir === 'right';
+    var forward = dir === 'right' || dir === 'down';
+    var from = rectCenter(current);
+    var best = -1;
+    var bestScore = Infinity;
+    for (var i = 0; i < rects.length; i++) {
+      var r = rects[i];
+      if (!r || r === current) continue;
+      var to = rectCenter(r);
+      var primary = horizontal ? to.x - from.x : to.y - from.y;
+      if (forward ? primary <= 0 : primary >= 0) continue;
+      var distance = Math.abs(primary);
+      var cross = horizontal ? Math.abs(to.y - from.y) : Math.abs(to.x - from.x);
+      var penalty = Math.max(0, cross - ALIGNMENT_TOLERANCE_PX);
+      var score = distance + penalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  function isTV(){
+    var root = document.documentElement;
+    return !!(root && root.getAttribute('data-ff') === 'tv');
+  }
+
+  // An open dialog, menu or popover owns the arrow keys: its own keyboard
+  // handling moves focus through its actions (the tracker decision dialog's
+  // ArrowDown entry), so the D-pad must not pull focus out from under it or
+  // wander the page behind it. Visibility is measured, not assumed, because
+  // the document keeps closed dialogs in the tree.
+  var OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"]';
+  function overlayOpen(){
+    var overlays = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (var i = 0; i < overlays.length; i++) {
+      if (overlays[i].getClientRects().length) return true;
+    }
+    return false;
+  }
+
+  function visibleFocusables(){
+    var els = document.querySelectorAll(FOCUSABLE_SELECTOR);
+    var out = [];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var rect = el.getBoundingClientRect();
+      // Offscreen targets (the hidden sidebar, a closed dialog's controls)
+      // are not remote-reachable.
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (rect.bottom < 0 || rect.top > (window.innerHeight || 0) || rect.right < 0 || rect.left > (window.innerWidth || 0)) continue;
+      var style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function onKey(e){
+    var dir = DIRECTIONS[e.key];
+    if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!isTV()) return;
+    if (overlayOpen()) return;
+    // Let the browser handle arrows inside inputs — a TV search field is a
+    // keyboard like any other.
+    var tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    var focusables = visibleFocusables();
+    if (!focusables.length) return;
+    var active = document.activeElement;
+    var current = null;
+    var rects = [];
+    for (var i = 0; i < focusables.length; i++) {
+      var rect = focusables[i].getBoundingClientRect();
+      rects.push(rect);
+      if (focusables[i] === active) current = rect;
+    }
+    var picked = window.hiveSpatialNavPick(current || { left: 0, top: 0, width: 1, height: 1 }, rects, dir);
+    if (picked >= 0) {
+      e.preventDefault();
+      focusables[picked].focus();
+    }
+  }
+
+  document.addEventListener('keydown', onKey);
+})();
+// ── TV ticker (RFC #22969 S-21) ──
+// A bottom strip on the tv form factor fed by the live status stream: the
+// headline readouts a person glance-reads from across the room (governor
+// queue, agents, needs-human counts), newest last, each stamped with the
+// time it arrived. sse-bootstrap.js calls window.hiveTVTickerFrame(data) on
+// every frame; this module keeps the newest TICKER_MAX_ITEMS entries and
+// re-renders the strip only when a line changed, so a 5-second poll does
+// not repaint the DOM every frame.
+//
+// The strip exists only under <html data-ff="tv"> (css/form-factors.css);
+// on every other form factor the frames are received and dropped.
+(function(){
+  var TICKER_ID = 'hive-tv-ticker';
+  var TICKER_MAX_ITEMS = 6;
+  // One line per source, refreshed in place: the newest frame's readouts
+  // replace the previous line for that source.
+  var SOURCES = ['governor', 'agents', 'waiting'];
+
+  function isTV(){
+    var root = document.documentElement;
+    return !!(root && root.getAttribute('data-ff') === 'tv');
+  }
+
+  function tickerEl(){
+    var el = document.getElementById(TICKER_ID);
+    if (!el) {
+      el = document.createElement('div');
+      el.id = TICKER_ID;
+      el.className = 'hive-tv-ticker';
+      el.setAttribute('aria-live', 'off');
+      el.setAttribute('aria-label', 'Hive activity ticker');
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function esc(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // hiveTVTickerLines is the pure frame→lines mapping so the node tests can
+  // drive it with fixture status payloads.
+  window.hiveTVTickerLines = function(data){
+    if (!data) return [];
+    var lines = [];
+    var gov = data.governor || {};
+    if (gov.active !== undefined || gov.issues !== undefined || gov.prs !== undefined) {
+      lines.push({
+        source: 'governor',
+        text: '🚦 ' + (gov.mode || 'idle') + ' · ' + (gov.issues || 0) + ' issues · ' + (gov.prs || 0) + ' PRs',
+      });
+    }
+    var agents = data.agents || [];
+    if (agents.length) {
+      var running = 0;
+      for (var i = 0; i < agents.length; i++) if (agents[i] && agents[i].state === 'running') running++;
+      lines.push({ source: 'agents', text: '🐝 ' + agents.length + ' agents · ' + running + ' running' });
+    }
+    var yourTurn = data.yourTurn || data.your_turn;
+    if (yourTurn && (yourTurn.issues || yourTurn.prs)) {
+      lines.push({ source: 'waiting', text: '👤 your turn: ' + (yourTurn.issues || 0) + ' issues · ' + (yourTurn.prs || 0) + ' PRs' });
+    }
+    return lines;
+  };
+
+  var _lastHtml = '';
+  function render(lines){
+    var html = '';
+    for (var i = 0; i < lines.length; i++) {
+      html += '<span class="hive-tv-ticker-item">' + esc(lines[i].text) +
+        '<span class="hive-tv-ticker-time">' + esc(lines[i].at || '') + '</span></span>';
+    }
+    if (html === _lastHtml) return;
+    _lastHtml = html;
+    tickerEl().innerHTML = html;
+  }
+
+  var _queue = [];
+  function note(lines){
+    // The shared dashboard timezone helpers (js/refresh.js) keep the ticker's
+    // clock on the viewer's chosen zone and 12/24h preference.
+    var stamp = formatDashboardTime(new Date(), { hour: 'numeric', minute: '2-digit' });
+    var seen = {};
+    for (var i = 0; i < lines.length; i++) {
+      seen[lines[i].source] = true;
+      lines[i].at = stamp;
+      // Replace this source's previous line, keeping newest-last order.
+      for (var j = _queue.length - 1; j >= 0; j--) {
+        if (_queue[j].source === lines[i].source) _queue.splice(j, 1);
+      }
+      _queue.push(lines[i]);
+    }
+    // Drop lines whose source stopped reporting (a feature turned off).
+    for (var k = _queue.length - 1; k >= 0; k--) {
+      if (lines.length && !seen[_queue[k].source]) _queue.splice(k, 1);
+    }
+    while (_queue.length > TICKER_MAX_ITEMS) _queue.shift();
+    render(_queue);
+  }
+
+  // sse-bootstrap.js calls this on every status frame.
+  window.hiveTVTickerFrame = function(data){
+    if (!isTV()) return;
+    note(window.hiveTVTickerLines(data));
+  };
+
+  // A form-factor switch to tv mid-session (the ?ff= override, a pin)
+  // rebuilds the strip from the last frame the stream already delivered.
+  window.addEventListener('hive-ff-change', function(e){
+    if (e && e.detail && e.detail.formFactor === 'tv') tickerEl();
+  });
+})();
     // ── Ask AI help (#19184) ─────────────────────────────────────────
     // Loads the shared panel component (pkg/askai/web, served from 'self'
     // at /ask-panel.js) only when /api/config says ask is on. With ask off
@@ -81267,8 +81846,16 @@ function burnAreaChart() {
       if (current.pathname === next.pathname && current.search === next.search) return;
       link.href = href;
     }
-    function themePreview() { const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
-    function themePreviewClear() { document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
+    // Hover previews are a pointer affordance: on the touch form factors
+    // (phone, tablet — RFC #22969 S-20 "no hover previews") a hover is a
+    // tap about to happen, and swapping the stylesheet on it would flash a
+    // look the viewer never chose. The card's own click still applies.
+    function themePreviewTouchBlocked() {
+      const ff = typeof window.hiveFormFactorCurrent === 'function' ? window.hiveFormFactorCurrent() : '';
+      return ff === 'phone' || ff === 'tablet';
+    }
+    function themePreview() { if (themePreviewTouchBlocked()) return; const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
+    function themePreviewClear() { if (themePreviewTouchBlocked()) return; document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
 
     // ---- Settings → Skins (RFC #22969 S-11, issue #23021) ----
     // One tab for the whole look layer. Gallery renders the catalogue
@@ -103825,6 +104412,13 @@ function burnAreaChart() {
         closeDrawer();
       });
       window.hiveCloseMobileDrawer = closeDrawer;
+      // The phone bottom bar's More button (css/form-factors.css, RFC #22969
+      // S-19) reaches the drawer through the same toggle the topbar hamburger
+      // uses, so there is exactly one drawer state machine.
+      window.ocOpenNavDrawer = function() {
+        if (isOpen()) { closeDrawer(); return; }
+        toggle.click();
+      };
     })();
 
     (function initSidebarResize() {
@@ -104276,6 +104870,49 @@ function burnAreaChart() {
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+       row fetches a ready widget file with this hive's origin, a freshly
+       minted read-only widget token and the skin choice baked in, and shows
+       it in the in-app export viewer (copy-based, like every other export —
+       the dashboard does not synthesize browser file downloads). Minting
+       rotates the hive's single widget token, so a previously exported
+       widget stops updating until it is re-exported; the toast says so.
+       Per-panel and pinned-skin variants come from the same endpoint:
+       ?per_panel=1 and ?skin=<ref>. */
+    async function openWidgetExport() {
+      hiveCloseGHUserMenu();
+      const skin = (typeof window.hiveSkinCurrent === 'function' && window.hiveSkinCurrent()) || '';
+      let resp;
+      try {
+        resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { credentials: 'same-origin', cache: 'no-store' });
+      } catch (e) {
+        showToast('Widget export failed: network error', 'error');
+        return;
+      }
+      if (!resp.ok) {
+        let msg = 'Widget export failed (' + resp.status + ')';
+        try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
+        showToast(msg, 'error');
+        return;
+      }
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.files) || !data.files.length) {
+        showToast('Widget export returned no files', 'error');
+        return;
+      }
+      if (data.rotated && typeof showToast === 'function') {
+        showToast('A new widget token was minted — previously exported widgets need a re-export to keep updating.', 'info');
+      }
+      const file = data.files[0];
+      hiveExportViewer({
+        title: 'Übersicht widget',
+        filename: file.name,
+        text: file.contents,
+        note: 'Copy this into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+      });
+    }
+    window.openWidgetExport = openWidgetExport;
+
     async function downloadHiveBackup() {
       const btn = document.getElementById('oc-gh-menu-backup');
       if (btn && btn.dataset.busy === '1') return;
