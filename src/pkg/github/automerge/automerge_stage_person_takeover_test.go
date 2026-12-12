@@ -641,7 +641,7 @@ func TestAdoptionPersonTimerWording(t *testing.T) {
 	if adoptionTrigger(AdoptReasonPersonTimer, "check-failing:unit") != AdoptTriggerPersonTimer {
 		t.Fatal("trigger")
 	}
-	for _, s := range []string{adoptionBodyCause(AdoptReasonPersonTimer, adoptionWait{}), adoptionCloseFirstCause(AdoptReasonPersonTimer)} {
+	for _, s := range []string{adoptionBodyCause(AdoptReasonPersonTimer, adoptionWait{}), adoptionCloseFirstCause(AdoptReasonPersonTimer, "")} {
 		if !strings.Contains(s, "takeover timer") {
 			t.Fatalf("cause %q does not name the timer", s)
 		}

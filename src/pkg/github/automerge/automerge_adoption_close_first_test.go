@@ -133,7 +133,7 @@ func TestAdoptionCloseFirstCommentText(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := AdoptionCloseFirstComment(obs, "acme-hive", 90, tc.reason)
+			body := AdoptionCloseFirstComment(obs, "acme-hive", 90, tc.reason, "")
 			for _, want := range []string{AdoptionMarkerPrefix, "mode=supersede", "superseded_by=90", "head=aaa", "close_first=true", "Superseded by hive: re-authored as #90 with the same commits and sign-off ", tc.want, "This PR is closed; if #90 fails, hive reopens it."} {
 				if !strings.Contains(body, want) {
 					t.Fatalf("missing %q in\n%s", want, body)
@@ -646,5 +646,49 @@ func TestSplitStageKey(t *testing.T) {
 func TestAdoptReasonOperatorText(t *testing.T) {
 	if !strings.Contains(adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), "maintainer asked") || !strings.Contains(adoptionBodyCause(AdoptReasonOperator, adoptionWait{}), "maintainer's request") {
 		t.Fatalf("%q / %q", adoptReasonText(AdoptReasonOperator, time.Hour, false, adoptionWait{}), adoptionBodyCause(AdoptReasonOperator, adoptionWait{}))
+	}
+}
+
+// hivecommons/hive#23265: an operator's Adopt now supersede must say an
+// operator asked, never red CI or unanswered review asks, and no reason
+// may fall through to another reason's text.
+func TestAdoptionCauseTextPerReason(t *testing.T) {
+	obs := stageObservation{Owner: "acme", Repo: "widget", Number: 7, HeadSHA: "aaa"}
+	body := AdoptionCloseFirstComment(obs, "acme-hive", 90, AdoptReasonOperatorForced, "@Danathar")
+	for _, bad := range []string{"CI stayed red", "unavailable"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("forced close note says %q:\n%s", bad, body)
+		}
+	}
+	if !strings.Contains(body, "because an operator (@Danathar) asked for it with Adopt now") || !strings.Contains(body, "reason=operator-forced") {
+		t.Fatalf("forced close note does not name the operator:\n%s", body)
+	}
+	if got := adoptionCloseFirstCause(AdoptReasonOperatorForced, ""); got != "an operator asked for it with Adopt now" {
+		t.Fatalf("forced cause without login = %q", got)
+	}
+	wait := adoptionWait{red: true, asks: []string{"fix the test"}}
+	if got := adoptionBodyCause(AdoptReasonOperatorForced, wait); !strings.Contains(got, "operator's request") || strings.Contains(got, "red") || strings.Contains(got, "review asks") {
+		t.Fatalf("forced body cause = %q", got)
+	}
+
+	all := []string{
+		AdoptReasonOffline, AdoptReasonUnregistered, AdoptReasonGrace, AdoptReasonOperator,
+		AdoptReasonDCORehome, AdoptReasonSignoffRehome, AdoptReasonInPlaceStalled, AdoptReasonRebaseRehome,
+		AdoptReasonPushRehome, AdoptReasonOperatorForced, AdoptReasonPersonTimer,
+	}
+	fallback := adoptionCloseFirstCause("no-such-reason", "")
+	for _, r := range all {
+		if r != AdoptReasonGrace && adoptionCloseFirstCause(r, "") == fallback {
+			t.Errorf("close-first cause for %q falls through to %q", r, fallback)
+		}
+	}
+	// The body cause of the presence/grace reasons reads the wait state
+	// on purpose; every other reason has its own text.
+	waitBased := map[string]bool{AdoptReasonOffline: true, AdoptReasonUnregistered: true, AdoptReasonGrace: true}
+	bodyFallback := adoptionBodyCause("no-such-reason", wait)
+	for _, r := range all {
+		if !waitBased[r] && adoptionBodyCause(r, wait) == bodyFallback {
+			t.Errorf("body cause for %q falls through to %q", r, bodyFallback)
+		}
 	}
 }

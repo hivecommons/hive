@@ -485,7 +485,13 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 		b.WriteString(CarriedFenceMarker(rec.AdoptDiffFence, obs.Number))
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, adoptionBodyCause(rec.AdoptReason, adoptionWaitFor(obs)), obs.Author)
+	cause := adoptionBodyCause(rec.AdoptReason, adoptionWaitFor(obs))
+	if rec.AdoptReason == AdoptReasonOperatorForced {
+		if by, _ := rec.AdoptionForced(); by != "" && by != stagelabels.AdoptForcedByPersonTimer {
+			cause = "adopted at @" + strings.TrimPrefix(strings.TrimSpace(by), "@") + "'s request with Adopt now"
+		}
+	}
+	fmt.Fprintf(&b, "Supersedes #%d (%s; original commits by @%s preserved).\n\n", obs.Number, cause, obs.Author)
 	for _, c := range adoptionCloses(obs.Body) {
 		b.WriteString(c)
 		b.WriteString("\n")
@@ -556,6 +562,8 @@ func adoptionBodyCause(reason string, wait adoptionWait) string {
 		return "adopted in place, re-homed for DCO repair"
 	case AdoptReasonOperator:
 		return "adopted at a maintainer's request"
+	case AdoptReasonOperatorForced:
+		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
 	}
@@ -1587,7 +1595,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		// A person's PR the takeover timer adopted stays open until its
 		// copy merges (hivecommons/hive#19395): its author may still come
 		// back to it.
-		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, rec.AdoptDiffFence, now)
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, forcedBy, rec.AdoptDiffFence, now)
 	}
 	body := AdoptionComment(obs, policy.HiveID, superseding, reason, grace, online)
 	if forcedBy == stagelabels.AdoptForcedByPersonTimer {
