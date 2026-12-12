@@ -181,7 +181,7 @@ const (
 // binding that falls off the right edge is simply invisible. The footer is
 // terse by design (`tab focus` already stands for tab and shift+tab); the help
 // overlay is where a binding is spelled out in full.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit"
+const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives C contrib ? help q quit"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -356,6 +356,13 @@ type model struct {
 	// closed and reopened. Same pattern as acmmSeq/acmmID.
 	hivesSeq uint64
 	hivesID  uint64
+
+	// contributors is non-nil while the read-only Contributors overlay is open
+	// (#23382). contributorsSeq and contributorsID retire superseded overlays,
+	// as acmmSeq/acmmID do. See contributors.go.
+	contributors    *panes.ContributorsOverlay
+	contributorsSeq uint64
+	contributorsID  uint64
 
 	// hivesEnv is where the contributor's hive profiles live and how a new one
 	// is registered. It is the TUI's one non-dashboard data source; see
@@ -753,6 +760,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case contributorsMsg:
+		return m.handleContributors(msg)
 	case attachReadyMsg:
 		if msg.err != nil {
 			m.attachPending = false
@@ -803,6 +812,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// hive names — are characters being typed, not bindings.
 		if m.hives != nil {
 			return m.updateHives(msg)
+		}
+		if m.contributors != nil {
+			return m.updateContributors(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -903,6 +915,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// its lowercase twin would be one missed shift away from a list
 			// whose keys include a removal.
 			return m.openHives()
+		case "C":
+			// GLOBAL, like A: the roster is a property of the hive, not of a
+			// focused pane or row.
+			return m.openContributors()
 		case "K":
 			if m.focus != paneAgentsIndex || m.kickPending != "" {
 				return m, nil
@@ -1188,6 +1204,9 @@ func (m model) View() string {
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))
+	}
+	if m.contributors != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
 	}
 	if m.helpVisible {
 		// Place, not Join: the overlay sits ON the frame rather than taking

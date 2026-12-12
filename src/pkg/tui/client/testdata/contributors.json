@@ -1,0 +1,56 @@
+{
+  "contributors": [
+    {
+      "github_username": "octocat",
+      "contributor_id": "c-001",
+      "registration_token": "",
+      "token_issued_at": "2026-11-01T00:00:00Z",
+      "token_expires_at": "2027-02-01T00:00:00Z",
+      "token_last_used_at": "2026-12-12T15:00:00Z",
+      "trust_tier": "trusted",
+      "cli_backend": "claude",
+      "model": "opus",
+      "preferred_role": "builder",
+      "registered_at": "2026-10-01T00:00:00Z",
+      "total_tasks_completed": 42,
+      "total_tasks_completed_with_pr": 40,
+      "total_tasks_failed": 3,
+      "last_active": "2026-12-12T15:59:00Z",
+      "rate_limits": {"max_concurrent_tasks": 2, "max_tasks_per_hour": 10, "max_tasks_per_day": 50},
+      "abandoned": 0,
+      "active": true,
+      "online": true,
+      "current_task": {"task_id": "t-1", "kind": "issue", "repo": "hivecommons/hive", "number": 101, "title": "Fix the thing"},
+      "active_tasks": [
+        {"task_id": "t-1", "kind": "issue", "repo": "hivecommons/hive", "number": 101, "title": "Fix the thing"}
+      ],
+      "sessions": 2
+    },
+    {
+      "github_username": "octocat",
+      "contributor_id": "c-002",
+      "registration_token": "",
+      "token_issued_at": "2026-11-01T00:00:00Z",
+      "token_expires_at": "2027-02-01T00:00:00Z",
+      "token_last_used_at": "0001-01-01T00:00:00Z",
+      "trust_tier": "newcomer",
+      "registered_at": "2026-11-15T00:00:00Z",
+      "total_tasks_completed": 0,
+      "total_tasks_completed_with_pr": 0,
+      "total_tasks_failed": 0,
+      "rate_limits": {"max_concurrent_tasks": 1, "max_tasks_per_hour": 5, "max_tasks_per_day": 20},
+      "abandoned": 0
+    }
+  ],
+  "contributorPool": {
+    "active": 1,
+    "online": 1,
+    "registered": 2,
+    "online_ids": ["c-001"],
+    "online_logins": ["octocat"],
+    "presence_window": "15m0s",
+    "abandoned": 0,
+    "abandoned_by_login": {}
+  },
+  "clanker_stats": {}
+}

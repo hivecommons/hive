@@ -59,6 +59,9 @@ func HelpBindings() []Binding {
 		// of hives this MACHINE lends a CLI to, not a property of the hive the
 		// rest of the frame describes.
 		{Keys: "H", Action: "Open the Hives overlay (switch, add, remove, rename)", Scope: "global", Available: true},
+		// Global like `A`: the contributor roster is a property of the hive,
+		// not of a focused pane. Read-only (#23382).
+		{Keys: "C", Action: "Open the Contributors overlay (read-only roster)", Scope: "global", Available: true},
 	}
 }
 

@@ -252,6 +252,7 @@ Notes the sketch encodes, for the tasks that implement it:
 | `a` | Attach to the selected agent, or approve the selected run checkpoint | Agents / Runs panes | T22, [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `x` | Reject the selected run checkpoint | Runs pane | [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `H` | Open the Hives overlay: the contributor profiles this machine can lend a CLI to, with `enter` to switch, `a` add, `d` remove, `r` rename | global | [#8128](https://github.com/hivecommons/hive/issues/8128) |
+| `C` | Open the Contributors overlay: the read-only contributor roster from `GET /api/contributors`, active and online contributors first, `j`/`k` to move, `r` to refresh | global | [#23382](https://github.com/hivecommons/hive/issues/23382) |
 | `?` | Toggle the help overlay | global | T23 |
 | `q` / `ctrl+c` | Quit | global | T1 |
 
@@ -276,6 +277,13 @@ Conventions these bindings assume:
   at a pane, and it reads and writes through `pkg/hivectl`, the same functions
   `hivectl hives` uses. It is also the only overlay with text fields: while one
   is composing, ordinary letters are characters, not bindings.
+- **The Contributors overlay is read-only.** `C` shows each roster entry with
+  its status (active, online or offline), trust tier and current task, and the
+  selected entry's detail. Entries are keyed by contributor ID and never merged
+  by login, so two relays under one GitHub account are two rows. A failed read
+  says so and keeps the last roster on screen; an empty roster says the hive
+  has no contributors. Trust changes, revocation and requeue stay on the web
+  dashboard.
 
 ---
 
