@@ -1,7 +1,6 @@
                                                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
        ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓       
        ┃ Keybindings                                                                        ┃       
        ┃                                                                                    ┃       
@@ -18,6 +17,7 @@
        ┃ a                Attach agent / approve run                            Agents/Runs ┃       
        ┃ x                Reject selected run                                   Runs pane   ┃       
        ┃ H                Open the Hives overlay (switch, add, remove, rename)  global      ┃       
+       ┃ C                Open the Contributors roster (r refresh, esc close)   global      ┃       
        ┃ S                List Inception sessions and attach to one             global      ┃       
        ┃ F                Open fleet controls (breaker, Drain mode, boost)      global      ┃       
        ┃ D                Open the approvals inbox (approve or deny)            global      ┃       

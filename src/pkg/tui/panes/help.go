@@ -60,6 +60,9 @@ func HelpBindings() []Binding {
 		// of hives this MACHINE lends a CLI to, not a property of the hive the
 		// rest of the frame describes.
 		{Keys: "H", Action: "Open the Hives overlay (switch, add, remove, rename)", Scope: "global", Available: true},
+		// Global for the same reason as `A`: the roster belongs to the hive,
+		// not to a focused pane. Read-only (hivecommons/hive#23382).
+		{Keys: "C", Action: "Open the Contributors roster (r refresh, esc close)", Scope: "global", Available: true},
 		{Keys: "S", Action: "List Inception sessions and attach to one", Scope: "global", Available: true},
 		{Keys: "F", Action: "Open fleet controls (breaker, Drain mode, boost)", Scope: "global", Available: true},
 		{Keys: "D", Action: "Open the approvals inbox (approve or deny)", Scope: "global", Available: true},

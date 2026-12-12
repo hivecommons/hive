@@ -626,6 +626,126 @@ func TestRunsRejectUsesRejectRoute(t *testing.T) {
 	}
 }
 
+// ── Contributors overlay (hivecommons/hive#23382) ────────────────────────────
+
+func contributorsDashboard(t *testing.T, status int, body string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/contributors" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	pinDashboard(t, server.URL)
+}
+
+// openContributors presses C on a sized model and settles the fetch it issues.
+func openContributors(t *testing.T) model {
+	t.Helper()
+	m := newModel()
+	m.width, m.height = 120, 30
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("C")})
+	m = next.(model)
+	if !m.contributorsVisible {
+		t.Fatal("C did not open the Contributors overlay")
+	}
+	if cmd == nil {
+		t.Fatal("opening the overlay issued no roster read")
+	}
+	next, _ = m.Update(cmd())
+	return next.(model)
+}
+
+func TestContributorsOverlayDistinguishesEmptyFromFailedRead(t *testing.T) {
+	t.Run("empty roster", func(t *testing.T) {
+		contributorsDashboard(t, http.StatusOK, `{"contributors":[]}`)
+		view := openContributors(t).View()
+		if !strings.Contains(view, "no contributors registered") {
+			t.Errorf("empty roster not reported as empty:\n%s", view)
+		}
+		if strings.Contains(view, "failed") {
+			t.Errorf("empty roster reported as a failure:\n%s", view)
+		}
+	})
+	t.Run("failed read", func(t *testing.T) {
+		contributorsDashboard(t, http.StatusBadGateway, `upstream down`)
+		view := openContributors(t).View()
+		if !strings.Contains(view, "contributors read failed") {
+			t.Errorf("failed read not reported:\n%s", view)
+		}
+		if strings.Contains(view, "no contributors registered") {
+			t.Errorf("failed read drawn as an empty roster:\n%s", view)
+		}
+	})
+}
+
+func TestContributorsOverlayKeepsSameNameEntriesDistinct(t *testing.T) {
+	contributorsDashboard(t, http.StatusOK, `{"contributors":[
+	  {"contributor_id":"c-laptop","github_username":"octo","active":true},
+	  {"contributor_id":"c-server","github_username":"octo","online":true}]}`)
+	m := openContributors(t)
+	view := m.View()
+	for _, want := range []string{"c-laptop", "c-server", "connected", "online"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("overlay missing %q:\n%s", want, view)
+		}
+	}
+
+	// j moves the overlay's cursor, not the grid's focus.
+	focus := m.focus
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	m = next.(model)
+	if sel, _ := m.contributors.Selected(); sel.ID != "c-server" {
+		t.Errorf("after j selected %q, want c-server", sel.ID)
+	}
+	if m.focus != focus {
+		t.Error("a key in the overlay reached the grid")
+	}
+}
+
+func TestContributorsOverlayRefreshAndClose(t *testing.T) {
+	contributorsDashboard(t, http.StatusOK, `{"contributors":[{"contributor_id":"c-1","github_username":"alice"}]}`)
+	m := openContributors(t)
+
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = next.(model)
+	if cmd == nil {
+		t.Fatal("r issued no roster read")
+	}
+	if !strings.Contains(m.View(), "refreshing") {
+		t.Error("refresh in flight is not shown")
+	}
+	if msg, ok := cmd().(panes.ContributorsMsg); !ok || msg.Err != nil || len(msg.Contributors) != 1 {
+		t.Fatalf("refresh produced %#v", msg)
+	}
+
+	// While open, the activity poll refreshes the roster too.
+	found := false
+	for _, msg := range drain(m.pollActivity()) {
+		if _, ok := msg.(panes.ContributorsMsg); ok {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the activity poll does not refresh an open roster")
+	}
+
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.contributorsVisible {
+		t.Fatal("esc did not close the overlay")
+	}
+	for _, msg := range drain(m.pollActivity()) {
+		if _, ok := msg.(panes.ContributorsMsg); ok {
+			t.Error("the roster is still polled with the overlay closed")
+		}
+	}
+}
+
 func TestRunsFetchErrorReachesPane(t *testing.T) {
 	m := newModel()
 	next, _ := m.Update(fetchErrMsg{source: "runs", err: &client.APIError{StatusCode: http.StatusNotFound, Method: "GET", Path: "/api/runs", Body: "secret"}})
