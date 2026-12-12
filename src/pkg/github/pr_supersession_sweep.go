@@ -464,6 +464,13 @@ func (c *Client) detectSupersessionDetail(ctx context.Context, prRepo string, pr
 		if err != nil {
 			return supersessionDetail{}, err
 		}
+		if ok && c.issueReopenedSince(ctx, claim.Repo, claim.Issue, resolved.MergedAt) {
+			// The issue was reopened after this closer merged (a CI-alert
+			// workflow reusing one issue, hivecommons/hive#23267), so the
+			// close that stands now is not this closer's: whoever closed it
+			// again did, and the old merge did not supersede this PR.
+			ok = false
+		}
 		if ok && c.supersessionFollowsCloser(prRepo, pr, resolved) {
 			// Opened after this closer merged and naming it: the PR builds
 			// on the merged change, so that closer did not supersede it.
@@ -618,6 +625,28 @@ func sameRepoPullURL(rawURL, owner, repo string, number int) bool {
 	}
 	want := "/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number)
 	return strings.EqualFold(strings.TrimSuffix(u.Path, "/"), want)
+}
+
+// issueReopenedSince reports whether the issue's timeline holds a reopened
+// event after since (a closer's merge time). A zero since or a timeline read
+// failure answers false, which keeps the closer as before this check.
+func (c *Client) issueReopenedSince(ctx context.Context, repo string, issue int, since time.Time) bool {
+	if since.IsZero() {
+		return false
+	}
+	events, err := c.IssueTimelineSince(ctx, repo, issue, since)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Debug("supersession sweep: reading issue timeline for reopens failed", "issue", repo+"#"+strconv.Itoa(issue), "error", err)
+		}
+		return false
+	}
+	for _, ev := range events {
+		if ev.Event == "reopened" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) issueClosingCommit(ctx context.Context, owner, repo string, issue int) (string, error) {
