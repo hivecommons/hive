@@ -401,9 +401,13 @@ func TestOnboardingStatus_GateDisabled(t *testing.T) {
 func TestBudgetPresetWritesGovernorConfig(t *testing.T) {
 	s := govServer(t)
 	preset := FirstTimeBudgetPresets(4)[1] // medium
+	// criticalPct is sent explicitly because the test fixture builds its
+	// config without the production defaults (config.Defaults sets 90); the
+	// budget PUT validates the effective post-update values.
 	rec := doPut(s, "/api/config/governor/budget", map[string]any{
 		"totalTokens": preset.TotalTokens,
 		"periodDays":  preset.PeriodDays,
+		"criticalPct": 90,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT budget = %d: %s", rec.Code, rec.Body.String())

@@ -129,6 +129,9 @@ function harness() {
     // Timers in the gate (the 30s countdown tick) must not keep the test
     // process alive: stub them so the harness never schedules real work.
     setInterval: () => 0, clearInterval: () => {},
+    // The gate rides the shared dashboard interval registry (defined with the
+    // dashboard helpers); stub it so the countdown never schedules real work.
+    dashboardSetInterval: () => 0, dashboardClearInterval: () => {},
     Date, JSON, Promise, Object, Array, String, Number, parseInt, isFinite,
     CustomEvent: function CustomEvent(type, opts) { this.type = type; this.detail = opts && opts.detail; },
     showToast: (message, kind) => toasts.push([kind, message]),
