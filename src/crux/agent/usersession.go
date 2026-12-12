@@ -278,7 +278,7 @@ func (r *UserSessionRuntime) Start(spec crux.UserSessionSpec) error {
 	// (usersession_startup.go).
 	r.seedOnboarding(spec, uid, cwd)
 	session := UserSessionTmuxName(spec.ID)
-	create := newSessionCommands(session, cwd)
+	create := userSessionCreateCommands(session, cwd)
 	// Keep the pane (and its scrollback) after the CLI exits so a late viewer
 	// can still read what happened; Probe reports it as Dead. The clipboard
 	// escape is refused server-wide: a session has no business writing to the
@@ -305,6 +305,36 @@ func (r *UserSessionRuntime) Start(spec crux.UserSessionSpec) error {
 	}
 	r.logger.Info("user session started", "id", spec.ID, "vendor", spec.Vendor, "uid", uid, "cwd", cwd)
 	return nil
+}
+
+// userSessionCreateCommands is the tmux argv that creates a user session's
+// server and pane (#23435). It is NOT newSessionCommands: that setup is built
+// for headless agent panes whose output the manager archives as a log, and two
+// of its parts are wrong for a terminal a person works in:
+//
+//   - alternate-screen off (#9579) pushes every full-screen redraw of the CLI
+//     into scrollback, so copy-mode history and the log capture fill with
+//     repeated frames. A user session keeps tmux's default (on): a CLI that
+//     renders on the alternate screen leaves history untouched and the capture
+//     shows its current frame.
+//   - the live-clock status line redrawn every 2 seconds (#4399) is an agent
+//     pane label; ttyd-tmux.sh already sets its own status line for the length
+//     of each attach and restores it afterwards.
+//
+// What a user session does keep: the deep history-limit, raised before
+// new-session for the same pane-creation reason as the agent setup (#3694);
+// an initial -x/-y size, because the CLI starts and the startup-screen
+// detector reads the pane before any client attaches (tmux's window-size
+// default then hands the window to the attaching client); and the wheel
+// binding that enters copy-mode.
+func userSessionCreateCommands(session, dir string) []string {
+	return []string{
+		"set-option", "-g", "history-limit", strconv.Itoa(tmuxHistoryLimit()), ";",
+		"new-session", "-d", "-s", session, "-c", dir,
+		"-x", strconv.Itoa(tmuxPaneWidth()), "-y", strconv.Itoa(defaultTmuxPaneHeight), ";",
+		"bind-key", "-n", tmuxWheelBindingKey,
+		"if-shell", "-F", tmuxWheelBindingCond, tmuxWheelBindingThen, tmuxWheelBindingElse,
+	}
 }
 
 // environmentCommands removes every credential name from the session

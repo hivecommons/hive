@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.172.0)
+
+### Added
+
+- `hivectl tui` lists plan design gates and human_required child work under the Runs pane; `a` on one opens a confirmation naming the plan (and the child), then sends only that gate's approval, and reports the server result and refreshes instead of marking it approved locally. (#23379)
+
+### Changed
+
+- The fleet card, activity feed and run history now label a router-alias model as `alias · router alias (upstream unknown)`, or `alias → resolved_model` when the upstream was recorded, kept separate from the effort suffix, whose tooltip clarifies that `observed` there refers to effort. (#23360)
+
+### Fixed
+
+- The PR content check no longer refuses an added line just because it starts with `hive:`: a JS/TS object key (`hive: { ...shared },`) or a YAML `hive:` map in a managed repository now passes, and only the run footer shape (`hive:` followed by a `key=value` field such as `agent=` or `backend=`, with or without the `-- ` lead-in) is still rejected ([#23347](https://github.com/hivecommons/hive/issues/23347)).
+- The `agent_login_restart_gave_up` self-report now shows what the agent's CLI actually printed ([#23412](https://github.com/hivecommons/hive/issues/23412)). When the token-triggered restart gives up on an agent still at a login prompt, the WARN carries the login line the detector matched and a bounded, redacted tail of the pane, and the Claude diagnosis states the provider's last live verdict on the credential. Before, a report whose credential and session files both looked correct ended with "check the CLI's own output in the agent terminal", which nobody reading a fleet report can do.
+- The hub skin picker no longer opens on page load over the My Hives heading, and drops down below the Change button; the skin card, Jam banner and Skin of the Week rows now honor `hidden`. (#23413)
+
 ## 2026-12-12 (v6.171.0)
 
 ### Added

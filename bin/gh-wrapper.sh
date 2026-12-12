@@ -193,6 +193,20 @@ if ! _contributor_mode; then
     # mangled a multiline command) hung until the tool timeout and read as a
     # network failure. Fail loud and instant instead.
     export GH_PROMPT_DISABLED=1
+  elif [[ -n "${HIVE_SESSION_ID:-}" ]]; then
+    # A dashboard user session (crux/agent/usersession_home.go sets
+    # HIVE_SESSION_ID) holds no hive credential by design: its environment is
+    # an allowlist that refuses every GH_/GITHUB_ name, and no token cache is
+    # delivered to it. The person at the terminal files with their OWN login
+    # (`gh auth login`, stored in the session HOME), as the session guidance
+    # and src/docs/inception.md say. Denying here told them to report a token
+    # fault that does not exist and made that documented path impossible
+    # (#23443). Run the real gh unchanged: no hive token is injected on this
+    # path, and the agent gates below are for hive agents, not a person's own
+    # identity. Grants nothing an agent lacks: the variable only matters when
+    # no scoped token was delivered (the branch above wins otherwise), and
+    # without one the caller could equally run the real gh binary directly.
+    exec "$REAL_GH" "$@"
   elif [[ -n "${HIVE_NO_GITHUB_FORGE:-}" ]]; then
     # Every repo of this hive is on another forge (#20222), so no GitHub token
     # is ever minted and there is nothing for the operator to repair. Say so,

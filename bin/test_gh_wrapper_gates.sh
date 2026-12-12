@@ -631,6 +631,42 @@ nogh_check "non-Forgejo no-GitHub hive: generic hint" "$rc" "$out" \
   "reason=no_github_repo" "forge: gitlab" "do not report a token fault" "hive's relays" \
   -- "hive-clone" "hive-gh pr view"
 
+# ── #23443: a user session runs the person's own gh login ────────────────────
+# A dashboard session holds no hive token by design, and its guidance tells the
+# person to file with their own `gh auth login`. The wrapper used to refuse
+# that with the token-delivery fault text. With HIVE_SESSION_ID set and no
+# scoped token, the call must reach the real gh unchanged with no hive token
+# injected; without HIVE_SESSION_ID the fail-loud denial stays.
+echo "-- user session passes gh through to the person's own login (#23443) --"
+session_run() {
+  : >"$STUB_LOG"
+  env -u GH_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_TOKEN \
+  HIVE_GH_WRAPPER_REAL_GH="$STUB" \
+  STUB_LOG="$STUB_LOG" \
+  HIVE_SESSION_ID="$1" \
+  HIVE_AGENT_TOKEN_CACHE="$EMPTY_CACHE" \
+  HIVE_CONTRIBUTOR_MODE="false" \
+  bash "$WRAPPER" auth login --hostname github.com 2>&1
+}
+out="$(session_run sess-1)"; rc=$?
+if [[ $rc -eq 0 && "$(cat "$STUB_LOG")" == "auth login --hostname github.com" && "$out" != *"BLOCKED"* ]]; then
+  echo "  PASS: session gh auth login reaches the real gh unchanged"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: session gh auth login reaches the real gh unchanged"
+  echo "        got rc=$rc out='$out' stub='$(cat "$STUB_LOG")'"
+  FAIL=$((FAIL + 1))
+fi
+out="$(session_run "")"; rc=$?
+if [[ $rc -eq 1 && "$out" == *"reason=token_cache_unavailable"* && ! -s "$STUB_LOG" ]]; then
+  echo "  PASS: without HIVE_SESSION_ID a missing token still fails loud"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: without HIVE_SESSION_ID a missing token still fails loud"
+  echo "        got rc=$rc out='$out'"
+  FAIL=$((FAIL + 1))
+fi
+
 # ── #4044: author gate must work for App INSTALLATION tokens ─────────────────
 # Staff agents hold ghs_ installation tokens, for which `gh api user` 403s
 # unconditionally — the #3982 oracle could NEVER resolve for them, so every
