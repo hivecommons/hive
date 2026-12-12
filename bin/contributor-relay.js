@@ -5738,7 +5738,7 @@ function noteOmpDefaultFallback(text) {
   refreshDetectedModel();
 }
 
-// How far back in one omp session lastOmpSessionModel reads. Every assistant
+// How far back in one omp session lastOmpSessionRecord reads. Every assistant
 // turn carries its model, so the scan normally stops in the first chunk; the
 // cap only bounds a session whose recent records are one huge tool result.
 const OMP_SESSION_MAX_BYTES = 4194304; // 4 MiB
@@ -5757,14 +5757,33 @@ function ompSessionRecordModel(obj) {
   return `${provider}${rec.model}`;
 }
 
-// lastOmpSessionModel returns the model named by the newest model_change or
-// assistant record in an omp session, or '' when none is within
-// OMP_SESSION_MAX_BYTES of the end.
-function lastOmpSessionModel(file) {
+// ompSessionRecordUpstream returns the upstream model an omp assistant
+// record says served the turn (#23358): the response metadata omp stores
+// beside the requested model (`responseModel`, or `response_model`), when the
+// omp version records it. It is the endpoint's own answer, never derived from
+// the alias string, and '' for every other record (a model_change names what
+// was requested, not what answered).
+function ompSessionRecordUpstream(obj) {
+  if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
+  const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
+  if (rec.role !== 'assistant') return '';
+  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
+  return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
+}
+
+// lastOmpSessionRecord returns { model, upstream } from the newest
+// model_change or assistant record in an omp session: the model it names and,
+// for an assistant record, the upstream model its response metadata names
+// (#23358). Both '' when none is within OMP_SESSION_MAX_BYTES of the end.
+function lastOmpSessionRecord(file) {
   return lastJsonlMatch(file, OMP_SESSION_MAX_BYTES, (line) => {
     if (!line.includes('"model_change"') && !line.includes('"assistant"')) return null;
-    try { return ompSessionRecordModel(JSON.parse(line.toString('utf8'))) || null; } catch (_) { return null; }
-  }) || '';
+    try {
+      const obj = JSON.parse(line.toString('utf8'));
+      const model = ompSessionRecordModel(obj);
+      return model ? { model, upstream: ompSessionRecordUpstream(obj) } : null;
+    } catch (_) { return null; }
+  }) || { model: '', upstream: '' };
 }
 
 // detectOmpSelection returns { model, effort, advisorModel, advisorEffort,
@@ -5798,11 +5817,14 @@ function detectOmpSelection() {
     // so a single tail read would fall back to config.yml, which under
     // prewalk is the planner (#22029).
     try {
-      const recorded = lastOmpSessionModel(newest);
-      const running = splitOmpSelection(recorded);
+      const recorded = lastOmpSessionRecord(newest);
+      const running = splitOmpSelection(recorded.model);
       if (running.model) {
         out.model = running.model;
         out.source = 'transcript';
+        // #23358: the upstream model the same record's response metadata
+        // names. Set only when present, so every other reading keeps its shape.
+        if (recorded.upstream) out.upstreamModel = recorded.upstream;
         // A session record carries the model but not the level; keep the
         // configured effort only when it was configured for this model.
         out.effort = running.effort || (configured.model === running.model ? configured.effort : '');
@@ -6021,6 +6043,16 @@ const REASONING_EFFORT_DEFAULT = 'default';
 // progress tick, so a mid-session `/model` switch is reflected within one
 // PROGRESS_REPORT_INTERVAL_MS.
 let detectedModel = '';
+// Where detectedModel came from (#23358): the detector's own source label,
+// 'transcript', 'config', 'fallback' or 'footer' ('transcript' for the
+// MODEL_DETECTORS backends, which read only session records), '' when none.
+// reportedModelSource() turns it into the wire vocabulary.
+let detectedModelSource = '';
+// The upstream model the CLI's recorded response metadata names for a routed
+// request (#23358), with the model it was recorded for: { forModel, model },
+// both '' when nothing is recorded. Only ever reported as resolved_model for a
+// router_alias, and only while forModel is still the model being reported.
+let detectedUpstream = { forModel: '', model: '' };
 // The rest of a SELECTION_DETECTORS reading (#7760): the effort in effect when
 // the backend carries it in its own config rather than a flag, and the second
 // model that reviewed the work. All '' for backends without a selection
@@ -6269,6 +6301,7 @@ function detectRunningSelection() {
       executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
       executorEffort: sanitizeDeclaredValue(sel.executorEffort || ''),
       advisorOffNow: sel.advisorOffNow === true,
+      upstreamModel: sanitizeDeclaredValue(sel.upstreamModel || ''),
     };
   } catch (_) { return null; }
 }
@@ -6379,6 +6412,13 @@ function refreshDetectedModel() {
   } else {
     detectedPrewalkHandoff = '';
   }
+  // #23358: the model's provenance moves with the model, so a value kept
+  // from an earlier read keeps its source too.
+  if (m) detectedModelSource = sel ? sel.source : 'transcript';
+  else if (!detectedModel) detectedModelSource = '';
+  detectedUpstream = sel && m && sel.upstreamModel
+    ? { forModel: m, model: sel.upstreamModel }
+    : (BACKEND === 'litellm' ? litellmRecordedUpstream() : { forModel: '', model: '' });
   detectedRoleStates = ompRoleStates();
   return effectiveModel();
 }
@@ -6486,6 +6526,169 @@ function reportedEffortSource() {
   return EFFORT_SOURCE_INFERRED_DEFAULT;
 }
 
+// --- Model identity provenance (#23356, relay child #23358) ----------------
+//
+// A router alias such as `9router/hive-free` says nothing about the upstream
+// model that answered, so the model travels with its provenance, the same way
+// reasoning_effort_source travels with the effort. model_source is a closed
+// vocabulary: observed (the CLI's own records of the model it runs, served by
+// a provider the CLI ships with), configured (AGENT_MODEL or a config file
+// only, not evidence of the served model), router_alias (the selection
+// resolves through a user-defined provider or an inference route) or unknown.
+// resolved_model rides along only for a router_alias, and only when the CLI
+// recorded response metadata naming an upstream model other than the alias.
+// Whether a selection is routed is decided from the provider definition,
+// never from the alias name. Nothing but the model fields is read: no
+// prompts, completions, credentials or request bodies.
+const MODEL_SOURCE_OBSERVED = 'observed';
+const MODEL_SOURCE_CONFIGURED = 'configured';
+const MODEL_SOURCE_ROUTER_ALIAS = 'router_alias';
+const MODEL_SOURCE_UNKNOWN = 'unknown';
+
+// A provider config file larger than this is not read for routing; the
+// selection is then not proven routed and reports its other provenance.
+const PROVIDER_CONFIG_MAX_BYTES = 1048576; // 1 MiB
+
+function readProviderConfig(file) {
+  try {
+    if (fs.statSync(file).size > PROVIDER_CONFIG_MAX_BYTES) return null;
+    return fs.readFileSync(file, 'utf8');
+  } catch (_) { return null; }
+}
+
+// ompRoutedProviders returns the lowercased ids of the providers omp's
+// models.yml (else models.yaml) defines with their own non-empty `baseUrl`:
+// user-defined endpoints, so a model served through one is a router alias.
+// Same deliberately small block-style YAML subset as omp-backend.js: a
+// top-level `providers:` mapping, each provider a key at one indent, its
+// fields at the first deeper indent. Only the `baseUrl` key is looked at.
+function ompRoutedProviders() {
+  const out = new Set();
+  let text = null;
+  for (const name of ['models.yml', 'models.yaml']) {
+    text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
+    if (text !== null) break;
+  }
+  if (text === null) return out;
+  let inProviders = false;
+  let childIndent = -1;
+  let fieldIndent = -1;
+  let current = '';
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/\r$/, '');
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      inProviders = /^providers:\s*(#.*)?$/.test(line);
+      current = '';
+      continue;
+    }
+    if (!inProviders) continue;
+    if (childIndent < 0) childIndent = indent;
+    if (indent === childIndent) {
+      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(\s|$)/.exec(trimmed);
+      current = m ? m[1].replace(/^(["'])(.*)\1$/, '$2').toLowerCase() : '';
+      fieldIndent = -1;
+      continue;
+    }
+    if (!current || indent < childIndent) continue;
+    if (fieldIndent < 0) fieldIndent = indent;
+    if (indent !== fieldIndent) continue;
+    const f = /^["']?baseUrl["']?\s*:\s*(.*?)\s*$/.exec(trimmed);
+    if (f && f[1].replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim()) out.add(current);
+  }
+  return out;
+}
+
+// piRoutedProvider says whether pi's models.json defines `provider` as a
+// custom provider with its own non-empty `baseUrl` (#23358). Only that key is
+// read; the provider's apiKey and headers are never touched.
+function piRoutedProvider(provider) {
+  const dir = PI_ENV.PI_CODING_AGENT_DIR || path.join(PI_ENV.HOME || MODEL_DETECT_HOME, '.pi', 'agent');
+  const text = readProviderConfig(path.join(dir, 'models.json'));
+  if (text === null) return false;
+  let models;
+  try { models = JSON.parse(text); } catch (_) { return false; }
+  const providers = models && typeof models.providers === 'object' && models.providers ? models.providers : {};
+  const def = Object.prototype.hasOwnProperty.call(providers, provider) ? providers[provider] : null;
+  return !!(def && typeof def === 'object' && typeof def.baseUrl === 'string' && def.baseUrl.trim());
+}
+
+// modelIsRouterAlias says whether `model` resolves through a user-defined
+// provider or endpoint (#23358): every litellm selection (an inference route
+// by definition), an omp selection whose provider models.yml defines with a
+// baseUrl, or a pi selection whose provider models.json defines with one.
+// Decided from the provider definition, never from the model's name.
+function modelIsRouterAlias(model) {
+  if (BACKEND === 'litellm') return true;
+  if (BACKEND === 'omp') {
+    const slash = model.indexOf('/');
+    return slash > 0 && ompRoutedProviders().has(model.slice(0, slash).toLowerCase());
+  }
+  if (BACKEND === 'pi') return PI_SELECTION.valid && piRoutedProvider(PI_SELECTION.provider);
+  return false;
+}
+
+// litellmRecordedUpstream reads the model the LiteLLM route's own responses
+// named (#23358): litellm runs the claude binary, whose transcript records
+// each response's `model` field. Only a transcript written since this relay
+// started counts (bounded like newestCodexRollout, #21736), and only for the
+// alias AGENT_MODEL names; anything else is { forModel: '', model: '' }.
+function litellmRecordedUpstream() {
+  const none = { forModel: '', model: '' };
+  if (!MODEL) return none;
+  try {
+    const newest = newestByMtime(claudeTranscriptFiles());
+    if (!newest || fs.statSync(newest).mtimeMs < Date.parse(relayStartedAt)) return none;
+    for (const obj of tailLinesReversed(newest)) {
+      const up = obj && obj.message && obj.message.model;
+      if (looksLikeModelName(up)) return { forModel: MODEL, model: sanitizeDeclaredValue(up) };
+    }
+  } catch (_) {}
+  return none;
+}
+
+// reportedModelSource is the provenance of the model sent to the hub
+// (#23358): router_alias when the selection resolves through a user-defined
+// provider, else observed when the CLI's own records name it (a session
+// record, or omp's startup fallback warning and agy's model footer, both the
+// CLI's own report of what it runs) or the observed prewalk handoff, else
+// configured when it comes only from AGENT_MODEL or a config file, else
+// unknown. Like reportedEffortSource, the model and its source come from the
+// same precedence, so they always agree.
+function reportedModelSource() {
+  const model = effectiveModel();
+  if (!model) return MODEL_SOURCE_UNKNOWN;
+  let routed = false;
+  try { routed = modelIsRouterAlias(model); } catch (_) {}
+  if (routed) return MODEL_SOURCE_ROUTER_ALIAS;
+  if (detectedPrewalkHandoff && model === detectedPrewalkHandoff) return MODEL_SOURCE_OBSERVED;
+  if (MODEL && model === MODEL) return MODEL_SOURCE_CONFIGURED;
+  if (model === detectedModel) {
+    if (detectedModelSource === 'config') return MODEL_SOURCE_CONFIGURED;
+    if (detectedModelSource) return MODEL_SOURCE_OBSERVED;
+  }
+  return MODEL_SOURCE_UNKNOWN;
+}
+
+// modelSourceFields returns model_source and, for a router alias whose
+// recorded response metadata names a different upstream model, resolved_model
+// (#23358). Both additive: an older hub ignores them, and resolved_model is
+// omitted whenever it is not known, never guessed from the alias.
+function modelSourceFields() {
+  const source = reportedModelSource();
+  const out = { model_source: source };
+  if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
+  const model = effectiveModel();
+  const up = detectedUpstream.model;
+  if (!up || detectedUpstream.forModel !== model) return out;
+  const slash = model.indexOf('/');
+  const bare = slash > 0 ? model.slice(slash + 1) : model;
+  if (up !== model && up !== bare) out.resolved_model = up;
+  return out;
+}
+
 // progressModelFields returns the optional model/effort fields piggybacked on
 // periodic task_progress reports, so the hub can track a mid-session model
 // switch. An empty model is omitted entirely (an older hub ignores the
@@ -6500,6 +6703,9 @@ function progressModelFields() {
   // #22390: the provenance travels beside the value; an older hub ignores
   // it, and an older relay omitting it reads as unknown hub-side.
   out.reasoning_effort_source = reportedEffortSource();
+  // #23358: the model's provenance, and the upstream a router alias resolved
+  // to when its responses recorded one. Additive; an older hub ignores them.
+  Object.assign(out, modelSourceFields());
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
   return out;
 }
@@ -13110,6 +13316,9 @@ function handleMessage(data, hub) {
         // #22390: where that effort came from. Additive and optional; an
         // older hub ignores it, an older relay omits it (read as unknown).
         reasoning_effort_source: reportedEffortSource(),
+        // #23358: model_source, plus resolved_model for a router alias whose
+        // responses named an upstream model. Additive; older hubs ignore them.
+        ...modelSourceFields(),
         // #7760: the second model that reviews this contributor's work, when
         // its CLI runs one. Optional and additive; an older hub ignores it.
         ...advisorFields(),
@@ -14369,6 +14578,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // provenance reporter and the refresh, exported so the precedence and
     // the transcript shapes are tested behaviourally.
     reportedEffortSource,
+    // #23358 model identity provenance.
+    reportedModelSource,
+    modelSourceFields,
+    modelIsRouterAlias,
     explicitReasoningEffort,
     refreshObservedEffort,
     observedClaudeEffort,
