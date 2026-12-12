@@ -804,6 +804,7 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
 | `agent_log_read` | `/api/diag/agents/{name}/log` | `/api/agents/{name}/log` | any authenticated role |
 | `agent_kicks_list` | `/api/diag/agents/{name}/kicks` | `/api/agents/{name}/kicks` | any authenticated role |
 | `agent_kick_read` | `/api/diag/agents/{name}/kicks/{id}` | `/api/agents/{name}/kicks/{id}` | any authenticated role |
+| `kick_outcomes_read` | `/api/diag/kick-outcomes` | `/api/kick-outcomes` | any authenticated role; detail for owner/read-write |
 | `run_log_read` | `/api/diag/runs/{key}/log` | `/api/runs/{key}/log` | `RoleRead`, in `handleRunLog` |
 | `run_detail_read` | `/api/diag/runs/{key}/detail` | `/api/runs/{key}/detail` | any authenticated role; pane tails only for `paneTailViewer` |
 | `health_deep_read` | `/api/diag/health` | `/api/health/deep` | public |
@@ -823,6 +824,15 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
 - **Prompt history.** Each entry's agent, trigger and prompt are scrubbed. A prompt over 8 KiB
   keeps its first 8 KiB and is flagged `cut` with `full_bytes`. Entries are kept newest first
   while the result fits, with `entries_total` and `cut_entries` reported.
+- **Kick outcomes.** `kick_outcomes_read` (`api_diag_kick_outcomes.go`) adds the selections the
+  endpoint has no parameter for: `role` reads the same per-agent list for every configured agent
+  whose effective agent role matches (the configured role, or the agent name when unset), and
+  `outcome` / `since` filter the selection by derived kind and outcome time. `counts` is a count
+  per outcome kind for the selection, zero included, so an unproductive share is read without
+  paging. Each agent in a role read is fetched through the same wrapped endpoint as the caller,
+  so a read-only caller still gets only each agent's latest one-line summary; the role read does
+  not invent a wider role rule. The quoted text stays redacted and capped and the result carries
+  `untrusted_content`; no terminal log is read.
 - **Configuration.** The effective configuration is the seed merged with the dashboard overlay
   by `config.MergeLayersYAML`, as provenance computes it. Every key of the effective
   configuration and of each raw layer is listed with `layer`: the tracked provenance layer,

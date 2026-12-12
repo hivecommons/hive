@@ -19,8 +19,10 @@ func adminMCPOwnerVerified(r *http.Request) bool {
 // /api/diag routes as the caller. The results bound themselves, so CapResult
 // and the shared limit do not apply. The configuration read is refused with
 // the typed adminmcp.ErrOwnerUnverified before any request unless the outer
-// request was verified as owner by this hive; only then is the verified-owner
-// marker copied onto the inner request.
+// request was verified as owner by this hive. The verified-owner marker is
+// copied onto the inner request whenever this hive's own authentication set
+// it, because a wrapped endpoint that treats an unverified owner as
+// read-only (GET /api/kick-outcomes) asks for it.
 func (p dashboardAdminMCPProvider) readDiag(tool string, args map[string]any) (any, error) {
 	path, err := adminmcp.DiagReadPath(tool, args)
 	if err != nil {
@@ -41,7 +43,13 @@ func (p dashboardAdminMCPProvider) readDiag(tool string, args map[string]any) (a
 	if p.role != "" {
 		req.Header.Set("X-Hive-Role", p.role)
 	}
-	if owner {
+	// Carry this hive's verified-owner marker for every diagnostic read, as
+	// getVerified does for the other tools. Most wrapped endpoints look only
+	// at the role; GET /api/kick-outcomes also asks whether the owner is
+	// verified before showing detail (viewerHasWriteAccess), so dropping the
+	// marker would hide detail from a real owner. The marker is set only when
+	// this hive's own authentication verified the outer request.
+	if p.ownerVerified && isOwnerRole(p.role) {
 		req.Header.Set(ownerRoleVerifiedHeader, "true")
 	}
 	p.server.mux.ServeHTTP(rec, req)
