@@ -121,7 +121,33 @@ jobs:
       - name: Self-test the docs citation checker
         run: bash src/scripts/test-check-docs-citations.sh
 
+      # Citations point into the Crux module, which this line consumes as the
+      # external github.com/hivecommons/crux. Check out the commit src/go.mod
+      # pins so the checker can verify them without a Go toolchain or a warm
+      # module cache on this hosted runner.
+      - name: Resolve the pinned Crux commit
+        id: crux
+        run: |
+          set -euo pipefail
+          ref="$(awk '$1 == "github.com/hivecommons/crux" {print $2; exit}' src/go.mod)"
+          if [ -z "$ref" ]; then
+            echo "::error::src/go.mod does not require github.com/hivecommons/crux"
+            exit 1
+          fi
+          echo "sha=${ref##*-}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned Crux source for citation checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hivecommons/crux
+          ref: ${{ steps.crux.outputs.sha }}
+          path: .crux-src
+          persist-credentials: false
+          fetch-depth: 1
+
       - name: Check src/docs file:line citations
+        env:
+          CRUX_SRC_DIR: ${{ github.workspace }}/.crux-src
         run: python3 src/scripts/check-docs-citations.py src/docs
 
       # The sidebar and Settings tables in the dashboard UI map are generated

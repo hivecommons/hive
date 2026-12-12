@@ -31,6 +31,7 @@ second --fix run is a no-op. --fix exits non-zero while any drift remains.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -151,7 +152,17 @@ class Resolver:
         Crux is consumed as github.com/hivecommons/crux (not a src/ subtree on
         this line), but docs still cite its source as src/crux/... or crux/...
         so the citation must resolve against the pinned module, not be dropped.
+
+        Order: an explicit CRUX_SRC_DIR, then the .crux-src checkout the Docs
+        Link Check workflow makes at src/go.mod's pinned commit (this job has
+        no Go toolchain requirement), then the Go module cache.
         """
+        for candidate in (
+            Path(os.environ["CRUX_SRC_DIR"]) if os.environ.get("CRUX_SRC_DIR") else None,
+            self.repo_root / ".crux-src",
+        ):
+            if candidate is not None and (candidate / "agent").is_dir():
+                return candidate
         try:
             proc = subprocess.run(
                 ["go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux"],
