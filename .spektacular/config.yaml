@@ -1,0 +1,43 @@
+schema: 5
+written_by: 0.35.0
+skills_version: 0.35.0
+name: hive
+command: spektacular
+agent: claude
+spec_trigger_threshold: moderate
+epic_split_threshold: moderate
+auto_commit: "off"
+log:
+    provider: file
+    level: standard
+    retention: 10
+    config:
+        directory: logs
+spec:
+    provider: file
+    id_method: timestamp
+    config:
+        directory: specs
+plan:
+    provider: file
+    strict_spec_changes: false
+    config:
+        directory: plans
+    task_id:
+        provider: uuid
+changelog:
+    provider: file
+    config:
+        directory: changelog
+epic:
+    provider: file
+    strict_dependencies: false
+    config:
+        directory: epics
+implement:
+    worktrees: true
+    goal_check:
+        enabled: true
+repos:
+    - name: hive
+      location: .

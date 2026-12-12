@@ -1,0 +1,24 @@
+{
+  "kind": "spec",
+  "run_id": "81ffd50bc5f66e991a220f9d3761c2c5",
+  "current_step": "finished",
+  "completed_steps": [
+    "new",
+    "interview",
+    "overview",
+    "requirements",
+    "acceptance_criteria",
+    "constraints",
+    "technical_approach",
+    "success_metrics",
+    "non_goals",
+    "verification",
+    "split",
+    "finished"
+  ],
+  "created_at": "2026-12-12T14:59:16.706594905Z",
+  "updated_at": "2026-12-12T17:49:54.976581566Z",
+  "data": {
+    "name": "20261212145916-d2bcc1da-sidebar-group-reorder"
+  }
+}
