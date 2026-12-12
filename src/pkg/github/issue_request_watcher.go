@@ -1817,6 +1817,42 @@ func hiveDecisionDowngradeNote(question string) string {
 	return "Hive did not park this: engineering decision taken by hive — " + question + ". Owner may override with `/hive hold` or `needs-human`."
 }
 
+// dedupeTrackerTitlePrefix is the exact title opener of the dedupe agent's
+// rolling checklist. Together with the agent/dedupe lane label it identifies a
+// dedupe tracker; the body check below keeps a single actionable fix filed
+// under that title from being buried as a tracker.
+const dedupeTrackerTitlePrefix = "[dedupe] triage:"
+
+// isDedupeTrackerRequest reports whether req is the dedupe agent's rolling
+// tracker: the agent/dedupe lane, the exact `[dedupe] triage:` title opener,
+// and a dedupe-checklist body that carries more than one task line. A body
+// with one task line is one actionable change, not a tracker, so it
+// classifies normally and is not buried.
+func isDedupeTrackerRequest(req IssueRequest, body string) bool {
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Title)), dedupeTrackerTitlePrefix) {
+		return false
+	}
+	if !issueHasLabel(req.Labels, dedupeAgentLabelName) {
+		return false
+	}
+	if _, _, ok := parseDedupeChecklist(body); !ok {
+		return false
+	}
+	return dedupeChecklistTaskLineCount(body) > 1
+}
+
+// dedupeChecklistTaskLineCount counts the checkbox task lines of a dedupe
+// checklist body, ticked or open.
+func dedupeChecklistTaskLineCount(body string) int {
+	n := 0
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if dedupeTaskLineDonePattern.MatchString(line) || dedupeTaskLineOpenPattern.MatchString(line) {
+			n++
+		}
+	}
+	return n
+}
+
 // issueCreateLabels is the label set and body a `needs_decision` issue
 // request is created with: the configured decision park label, or — when
 // the hive takes the engineering decision itself — stage/010-actionable in
@@ -1824,6 +1860,20 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(ctx context.Context, req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
+	// Auto-filed noise classes are classified at filing time so they never
+	// reach the decision inbox: a dedupe tracker is a rolling checklist the
+	// hive works itself (the `triage/advisory` standing tracker), and an
+	// operations-family infrastructure alert is operational work at 010.
+	// Both drop a requested decision park; neither asks a person anything.
+	if isDedupeTrackerRequest(req, createBody) {
+		labels = removeDecisionParkLabels(labels, c.needsDecisionLabel())
+		return appendLabelIfMissing(labels, dedupeAdvisoryLabelName), createBody, d
+	}
+	if operationalAlertTitle(req.Title) && isOperationalAlertFiler(req.Agent, req.Labels) {
+		labels = removeDecisionParkLabels(labels, c.needsDecisionLabel())
+		labels = appendLabelIfMissing(labels, operationsLaneLabelName)
+		return appendLabelIfMissing(labels, stagelabels.Actionable.Label()), createBody, d
+	}
 	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
 		// confirm or accept is parked on the configured decision label
