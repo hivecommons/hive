@@ -69,6 +69,9 @@ type ReviewStall struct {
 	// Cycles is the largest wait count among the named heads (0 when dispatch
 	// is off and no per-head wait exists).
 	Cycles int
+	// Enforcers names the config knobs that still require a verdict while
+	// dispatch is off. Set by the caller; empty for a no-free-reviewer stall.
+	Enforcers []string
 }
 
 // Key identifies the self-report across cycles: cause plus repo. It is the
@@ -208,7 +211,10 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 	if s.Cycles > 0 {
 		fmt.Fprintf(&b, "longest wait: %d dispatch cycles\n", s.Cycles)
 	}
-	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewer_autoscale.enabled\n")
+	if len(s.Enforcers) > 0 {
+		fmt.Fprintf(&b, "verdict required by: %s\n", strings.Join(s.Enforcers, ", "))
+	}
+	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewer_autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
 	b.WriteString("held heads:\n")
 	for _, p := range s.PRs {
 		fmt.Fprintf(&b, "  - #%d @ %s", p.Number, shortSHA(p.HeadSHA))
@@ -221,7 +227,7 @@ func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) s
 		b.WriteString("\n")
 	}
 	if s.Cause == ReviewStallCauseDispatchDisabled {
-		b.WriteString("action: set review.fan_out: true (or turn review.require_approval off) so the swarm can review these heads; the gate cannot clear without a verdict.\n")
+		b.WriteString("action: set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict.\n")
 	} else {
 		b.WriteString("action: free reviewer capacity for this repository - add a reviewer replica or enable review.reviewer_autoscale - or the heads wait for a reviewer that is never idle.\n")
 	}

@@ -834,7 +834,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		// Filed unclaimed = filed for outside help (#17299): the filer's
 		// later claim is refused by IssueStartBlockReason. --parent children
 		// are the hive's own decomposition backlog, so they stay unmarked.
-		body = withFiledForHelpMarker(body, req.Agent)
+		// project.filed_for_help_release_after: off writes no marker
+		// (hivecommons/hive#23105): a hive with no outside contributors
+		// leaves its self-filed issues to the filer.
+		if off, _ := c.filedForHelpRelease(); !off {
+			body = withFiledForHelpMarker(body, req.Agent)
+		}
 	}
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)

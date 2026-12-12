@@ -58,6 +58,30 @@ func TestKickOutcomeRelayActionsFileOnTheKick(t *testing.T) {
 	kickOutcomeAgentAction(s, github.AgentAction{Agent: "a", Kind: "unknown", At: now})
 }
 
+func TestKickOutcomeRelayWritesFileTheirOwnKind(t *testing.T) {
+	for relay, want := range map[string]string{
+		github.AgentActionIssueCreate:   kickoutcome.KindFiledIssue,
+		github.AgentActionClose:         kickoutcome.KindClosed,
+		github.AgentActionClaim:         kickoutcome.KindClaimed,
+		github.AgentActionRequestReview: kickoutcome.KindRequestedReview,
+		github.AgentActionEditPR:        kickoutcome.KindEditedPR,
+		github.AgentActionLabel:         kickoutcome.KindLabelled,
+	} {
+		s, _ := kickoutcome.Open("", nil)
+		now := time.Now()
+		s.Delivered("a", now)
+		kickOutcomeAgentAction(s, github.AgentAction{Agent: "a", Kind: relay, Repo: "org/repo", Number: 9, At: now.Add(time.Second), NoOp: true})
+		kickOutcomeAgentAction(s, github.AgentAction{Agent: "a", Kind: github.AgentActionComment, At: now.Add(time.Second), NoOp: true})
+		if r := s.Records("a", 0)[0]; r.CommentAt != nil || r.IssueFiled != nil || r.Closed != nil || r.Claimed != nil || r.ReviewRequested != nil || r.PREdited != nil || r.Labelled != nil {
+			t.Fatalf("%s: a write that changed nothing was filed: %+v", relay, r)
+		}
+		kickOutcomeAgentAction(s, github.AgentAction{Agent: "a", Kind: relay, Repo: "org/repo", Number: 9, At: now.Add(time.Second)})
+		if d := s.Recent("a", 1)[0]; d.Kind != want || d.Repo != "org/repo" || d.Number != 9 {
+			t.Fatalf("%s: %+v", relay, d)
+		}
+	}
+}
+
 func TestKickOutcomeDeliveredIgnoresOtherEvents(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	kickOutcomeDelivered(s, crux.KickEvent{Agent: "a", Event: crux.KickEventQueued, At: time.Now()})

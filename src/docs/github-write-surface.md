@@ -450,8 +450,8 @@ agent to answer. The proxy lets it answer in place, and nothing wider
 
 | Route | Allowed when |
 | --- | --- |
-| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it |
-| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, opening agent only |
+| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it, or the agent the sweep last routed the PR's review to while that kick is younger than `RoutedReplyWindow` (24 hours) |
+| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, the opening agent or the agent the review was routed to |
 | `DELETE /repos/{o}/{r}/issues/comments/{id}`, `DELETE /repos/{o}/{r}/pulls/comments/{id}` | GitHub reports the comment was written by the hive's own identity (the App bot, or a reference repo's write login), it is younger than `OwnCommentDeleteWindow` (15 minutes), and it sits on a PR the calling agent opened (read from the comment's own `pull_request_url` or `issue_url`, never the request path, and checked against the audit trail as for replies) |
 
 Every agent posts as the same App bot, so the author check alone would let one
@@ -464,6 +464,14 @@ duplicate redirect) does not make the PR that agent's, so feedback is not
 routed to an agent whose every reply the gate would refuse (on
 Danathar/zfs-kinoite-complex#678 the agent that reused the PR was kicked and
 all four of its replies were handed to a person).
+When the opener is not available (paused, or paused in every governor mode,
+like `operations` in the level-5 pack), the sweep falls back to the review
+fixer (`review.fixer_agent`, else `scanner`). It records which agent it kicked
+for the PR, and the gate lets that one agent reply on that one PR as well, so
+the fallback's replies are posted rather than all handed to a person
+([#22880](https://github.com/hivecommons/hive/issues/22880)). The record is
+replaced by the next kick and lapses after `RoutedReplyWindow`; it never
+allows a delete.
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
 agent is told to stop rather than probe another route. The exception is a

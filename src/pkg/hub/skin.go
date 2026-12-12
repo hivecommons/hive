@@ -137,11 +137,7 @@ func (s *HubServer) handleHubSkinCSS(w http.ResponseWriter, r *http.Request) {
 // storefront in hivecommons/docs (S-45), preserving the path and query so a
 // shared /skins/<owner>/<slug> link lands on that skin's page.
 func (s *HubServer) handleSkinsRedirect(w http.ResponseWriter, r *http.Request) {
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv(hubSkinsGalleryURLEnv)), "/")
-	if base == "" {
-		base = hubSkinsGalleryDefaultURL
-	}
-	target := base
+	target := hubSkinsGalleryBase()
 	if rest := r.PathValue("path"); rest != "" {
 		target += "/" + rest
 	}
@@ -149,6 +145,17 @@ func (s *HubServer) handleSkinsRedirect(w http.ResponseWriter, r *http.Request) 
 		target += "?" + r.URL.RawQuery
 	}
 	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// hubSkinsGalleryBase is the storefront root every hub surface links to
+// (the redirect, the skin card, the Skin of the Week detail link), with
+// HIVE_HUB_SKINS_URL as the staging and test override.
+func hubSkinsGalleryBase() string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv(hubSkinsGalleryURLEnv)), "/")
+	if base == "" {
+		base = hubSkinsGalleryDefaultURL
+	}
+	return base
 }
 
 // hubSkinTheme resolves a skin ref to the theme it compiles from. No ref and

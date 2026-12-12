@@ -1595,12 +1595,12 @@ One agent reaches its template by **role** rather than by `kick_template`: an ag
 | Decision | Where it lives | Why |
 |---|---|---|
 | Is the lane awake? | Go, before any template is read | Below ACMM L5 the lane is dormant: scheduled kicks are skipped (logged as `dormant below ACMM 5`), and a forced kick is a stand-down. An edited template must not be able to wake a lane on a low-trust hive. |
-| Is there work? | Go, before any template is read | An empty escalated queue means scheduled kicks are skipped (logged as `nothing to adjudicate`) and a forced kick is a stand-down with no repo-rotation instructions ([#11045](https://github.com/hivecommons/hive/issues/11045), [#11046](https://github.com/hivecommons/hive/issues/11046)). A template must not be able to manufacture a contract with nothing to adjudicate. |
+| Is there work? | Go, before any template is read | An empty escalated queue means scheduled kicks are skipped (logged as `nothing to adjudicate`) and a forced kick is a stand-down with no repo-rotation instructions ([#11045](https://github.com/hivecommons/hive/issues/11045), [#11046](https://github.com/hivecommons/hive/issues/11046)). The queue holds only escalated PRs one of the hive's own identities authored, so PRs the contract tells the agent to skip do not count as work ([#23127](https://github.com/hivecommons/hive/issues/23127)). A template must not be able to manufacture a contract with nothing to adjudicate. |
 | May this agent close a PR? | Go, rendered into `${REVIEWER_CLOSE_AUTHORITY}` | Closing is operator-only below ACMM L6. Whether an agent may close a human-queued PR is a trust decision, not wording. |
 
 So the worst an override can do is change the *wording* of a kick that was already going to be sent. The template-specific variables are `${REVIEWER_WORK_LIST}`, `${REVIEWER_MAX_PRS}`, `${REVIEWER_PASSED_LABEL}`, `${REVIEWER_RECOMMEND_CLOSE_LABEL}`, `${REVIEWER_HANDOFF_LABEL}`, `${REVIEWER_HANDOFF_PREFIX}`, `${REVIEWER_CLOSE_AUTHORITY}` and `${REVIEWER_MERGE_AFTER_GREEN}` (what happens to a repaired PR once its checks are green: at ACMM L5 it carries `ready-for-review` and waits for a maintainer, at L6 the sweep merges it), alongside the usual built-ins.
 
-Do not confuse it with `reviewer-queue.md`, which belongs to the pack-defined `reviewer` agent in the L5/L6 packs: that agent wakes on a 30-minute cadence, works the open PR queue in advisory mode and routes `requires_human` / `reject` verdicts to a maintainer via the triage label itself. Because a `kick_template` shadows the role-based routing, that agent never reaches this lane; the L5/L6 packs therefore ship a separate template-less `adjudicator` agent (`role: reviewer`, `mode: ISSUES_AND_PRS`, 30-minute cadence) to work escalated PRs ([#9477](https://github.com/hivecommons/hive/issues/9477)). Its work list covers every escalated hive PR the hub lists — the escalated rows of `ci_failing` plus the `escalated` list in `ci-failing.json`, which carries conflicted, green, and pending escalations that have no failing check.
+Do not confuse it with `reviewer-queue.md`, which belongs to the pack-defined `reviewer` agent in the L5/L6 packs: that agent wakes on a 30-minute cadence, works the open PR queue in advisory mode and routes `requires_human` / `reject` verdicts to a maintainer via the triage label itself. Because a `kick_template` shadows the role-based routing, that agent never reaches this lane; the L5/L6 packs therefore ship a separate template-less `adjudicator` agent (`role: reviewer`, `mode: ISSUES_AND_PRS`, 30-minute cadence) to work escalated PRs ([#9477](https://github.com/hivecommons/hive/issues/9477)). Its work list covers every escalated hive PR the hub lists — the escalated rows of `ci_failing` plus the `escalated` list in `ci-failing.json`, which carries conflicted, green, and pending escalations that have no failing check. Only PRs that one of the hive's own identities authored are listed: the GitHub App bot, `project.ai_author`, or a `github.additional_bot_logins` entry. The contract tells the adjudicator to skip any other author, so an escalated PR opened by another bot, such as a `github-actions[bot]` workflow PR, is never offered to it. A lane whose only escalations are such PRs is idle, and its scheduled kick is not sent ([#23127](https://github.com/hivecommons/hive/issues/23127)).
 
 Portable agents bundle everything — config plus a `promptTemplate` — in a single `AgentDefinition` YAML you can import from a URL in the dashboard. The reference schema is [`../AGENT-DEFINITION.md`](../AGENT-DEFINITION.md), and a worked example lives at [`../examples/agents/customized-agent.yaml`](../examples/agents/customized-agent.yaml).
 
@@ -1680,6 +1680,21 @@ Before parking, the default policies have the agent check the target repository'
 ```yaml
 project:
   agent_issue_decision_policy: resolve  # resolve (default) or escalate
+```
+
+### Releasing a filed-for-help issue to its filer (`project.filed_for_help_release_after`)
+
+An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to remove the marker by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
+
+- empty (the default): today's behaviour; only a maintainer removing the marker lets the filer claim it.
+- a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working.
+- `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
+
+The setting has no dashboard or admin-MCP control yet; set it in `hive.yaml`. An unparsable or non-positive duration keeps the default.
+
+```yaml
+project:
+  filed_for_help_release_after: 24h  # empty (default), a duration, or off
 ```
 
 ### Reference repos: what agents may study (`project.reference_repos`)

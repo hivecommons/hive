@@ -141,6 +141,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 	client.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+	client.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 	// Pre-dispatch open-PR guard (hivecommons/hive#14799,
 	// scanner.skip_issues_with_open_pr, default on).
 	client.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())

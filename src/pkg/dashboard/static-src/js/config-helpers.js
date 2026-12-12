@@ -1099,7 +1099,8 @@
       const box = (v, label) => `<label><input type="checkbox" data-uw-field="source" value="${v}" ${sources.includes(v) ? 'checked' : ''}> ${label}</label>`;
       return `<div class="hv-upstream-watch-edit config-field" data-repo="${esc(repo.repo)}">
           <label>Upstream <input type="text" data-uw-field="upstream" value="${esc(c.upstream || '')}" placeholder="fork parent" title="owner/repo this fork follows. Blank = the GitHub fork parent."></label>
-          ${box('releases', 'Releases')} ${box('prs', 'Merged PRs')}
+          ${box('releases', 'Releases')} ${box('prs', 'Merged PRs')} ${box('commits', 'Direct commits')}
+          <label>Branch <input type="text" data-uw-field="branch" value="${esc(c.branch || '')}" placeholder="upstream default branch" title="Branch the Direct commits source watches. Blank = the upstream's default branch."></label>
           <label>PR labels <input type="text" data-uw-field="pr_labels" value="${esc(labels)}" placeholder="all merged PRs" title="Comma-separated. Only merged PRs carrying one of these labels are surfaced. Blank = all."></label>
           <label>Max issues per run <input type="number" min="0" data-uw-field="max_issues_per_run" value="${c.max_issues_per_run || 0}" title="0 = no cap"></label>
           <label>Issue label <input type="text" data-uw-field="label" value="${esc(c.label || '')}" placeholder="upstream/port"></label>
@@ -1151,13 +1152,14 @@
       const field = name => row.querySelector(`[data-uw-field="${name}"]`);
       const sources = Array.from(row.querySelectorAll('[data-uw-field="source"]')).filter(b => b.checked).map(b => b.value);
       if (!sources.length) {
-        showToast('Pick at least one source (releases or merged PRs)', 'error');
+        showToast('Pick at least one source (releases, merged PRs or direct commits)', 'error');
         return;
       }
       const cap = parseInt(field('max_issues_per_run').value, 10);
       putUpstreamWatch({ repos: { [repo]: {
         upstream: field('upstream').value.trim(),
         sources,
+        branch: field('branch').value.trim(),
         pr_labels: field('pr_labels').value.split(',').map(v => v.trim()).filter(Boolean),
         max_issues_per_run: Number.isFinite(cap) ? cap : 0,
         label: field('label').value.trim(),

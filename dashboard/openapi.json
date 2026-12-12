@@ -42191,7 +42191,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42225,7 +42231,13 @@
                           "enum": [
                             "opened_pr",
                             "pushed_commit",
+                            "filed_issue",
+                            "closed",
+                            "claimed",
                             "commented",
+                            "requested_review",
+                            "edited_pr",
+                            "labelled",
                             "recorded_beads",
                             "stood_down",
                             "refused",
@@ -42260,7 +42272,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42301,6 +42319,14 @@
                           },
                           "sha": {
                             "type": "string"
+                          },
+                          "repo": {
+                            "type": "string",
+                            "description": "The repository of the item a filed_issue, closed, claimed, requested_review, edited_pr or labelled kick wrote to."
+                          },
+                          "number": {
+                            "type": "integer",
+                            "description": "The issue or pull request number of that item."
                           },
                           "beads": {
                             "type": "object",
@@ -44271,99 +44297,6 @@
         }
       }
     },
-    "/api/skins": {
-      "get": {
-        "tags": [
-          "System"
-        ],
-        "summary": "Skin catalog",
-        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0) plus the skins installed in the local library, with swatches, surfaces and digest, for a one-click skin switcher. default names the hive's current look: dashboard.skin, else hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin, viewer_choice the dashboard.skins.viewer_choice policy and allowed_sources the dashboard.skins.allowed_sources policy.",
-        "parameters": [
-          {
-            "name": "surface",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "spoke",
-                "contributor"
-              ]
-            },
-            "description": "Optional surface. Only skins that apply to it are listed or served."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Skin catalog",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "skins": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "description": "Skin id, hive/<theme id> for a built-in."
-                          },
-                          "version": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "description": {
-                            "type": "string"
-                          },
-                          "author": {
-                            "type": "string"
-                          },
-                          "license": {
-                            "type": "string"
-                          },
-                          "dark": {
-                            "type": "boolean"
-                          },
-                          "swatches": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "surfaces": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "digest": {
-                            "type": "string"
-                          },
-                          "source": {
-                            "type": "string",
-                            "description": "Where the skin comes from; \"built-in\" today."
-                          }
-                        }
-                      }
-                    },
-                    "default": {
-                      "type": "string"
-                    },
-                    "safe": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/skin.css": {
       "get": {
         "tags": [
@@ -44685,6 +44618,410 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/skins": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin catalogue and effective look",
+        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0), the skins installed in the local library and the saved skin documents, with swatches, surfaces, digest and validity, for a one-click switcher. default names the hive's current look: dashboard.skin, else hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin, viewer_choice the dashboard.skins.viewer_choice policy and allowed_sources the allowed_sources policy. selection and effective are the resolved skin for the caller and ?device=, with server-rendered CSS and every per-device layout; an unselected, missing or invalid skin resolves to the built-in theme.",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "contributor"
+              ]
+            },
+            "description": "Optional surface. Only skins that apply to it are listed or served."
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "description": "Layout form factor for the resolved selection."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Skin id, hive/<theme id> for a built-in."
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "license": {
+                            "type": "string"
+                          },
+                          "dark": {
+                            "type": "boolean"
+                          },
+                          "swatches": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "surfaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "built-in",
+                              "installed",
+                              "saved"
+                            ]
+                          },
+                          "selected": {
+                            "type": "boolean",
+                            "description": "True for the skin the resolved selection names."
+                          },
+                          "problems": {
+                            "type": "array",
+                            "description": "Coded problems for a saved document that no longer validates."
+                          },
+                          "valid": {
+                            "type": "boolean",
+                            "description": "False for a saved document that no longer validates; built-ins are valid."
+                          }
+                        }
+                      }
+                    },
+                    "default": {
+                      "type": "string"
+                    },
+                    "safe": {
+                      "type": "string"
+                    },
+                    "api_version": {
+                      "type": "string"
+                    },
+                    "surface": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "user": {
+                      "type": "string",
+                      "description": "The caller identity the selection was resolved for."
+                    },
+                    "viewer_choice": {
+                      "type": "boolean"
+                    },
+                    "selection": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "device",
+                            "hive",
+                            "default"
+                          ]
+                        },
+                        "fallback": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "effective": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "fallback": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "css": {
+                          "type": "string"
+                        },
+                        "layouts": {
+                          "type": "object"
+                        },
+                        "charts": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "schema_url": {
+                      "type": "string"
+                    },
+                    "authoring_url": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Save a skin",
+        "description": "Validates a skin document through the skin package, computes its digest, stores it in dashboard.skins.documents and optionally selects it for the caller. Refuses an invalid document with coded problems and a 400.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "document": {
+                    "type": "object"
+                  },
+                  "select": {
+                    "type": "boolean"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "device",
+                      "hive"
+                    ]
+                  },
+                  "device": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved skin and effective look"
+          },
+          "400": {
+            "description": "Coded validation problems"
+          },
+          "409": {
+            "description": "No writable config source"
+          }
+        }
+      }
+    },
+    "/api/skins/preview": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Validate and preview a skin",
+        "description": "Validates a pasted or file-loaded skin document without saving it and returns coded problems, the canonical JSON, the digest and, when valid, the generated CSS and per-device layouts. Used by Skin Studio and by the agent-assisted authoring flow.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "document": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Validation result, with generated CSS when the document is valid"
+          }
+        }
+      }
+    },
+    "/api/skins/selection": {
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Choose a skin",
+        "description": "Persists a one-click skin choice in dashboard.skins. scope person writes the caller's choice, device writes a per-device fallback, and hive writes the owner-only default. An empty skin_id clears the choice.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skin_id": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "device",
+                      "hive"
+                    ]
+                  },
+                  "device": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Effective look after the choice"
+          },
+          "400": {
+            "description": "Unknown skin or device"
+          },
+          "403": {
+            "description": "Owner access required for the hive default, or viewer choice is off"
+          }
+        }
+      }
+    },
+    "/api/skins/schema": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin JSON Schema",
+        "description": "The generated JSON Schema for a skin document, served for browsers and editors. The spoke still re-validates in Go; the schema is a convenience, not the gate.",
+        "responses": {
+          "200": {
+            "description": "JSON Schema of a skin document"
+          }
+        }
+      }
+    },
+    "/api/skins/authoring": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin authoring contract",
+        "description": "The bounded prompt contract a person hands their own AI agent, plus the schema and limits. No network service is contacted; the person pastes or loads the JSON their agent returns into Skin Studio.",
+        "responses": {
+          "200": {
+            "description": "Prompt contract, schema and limits"
+          }
+        }
+      }
+    },
+    "/api/skins/document": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Read a saved skin",
+        "description": "Returns the full saved skin document so Skin Studio can edit or duplicate it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved skin document"
+          },
+          "404": {
+            "description": "No saved skin has that id"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Delete a saved skin",
+        "description": "Owner-only removal of a saved skin. Every selection that named it is cleared in the same write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "No saved skin has that id"
           }
         }
       }
@@ -49359,6 +49696,299 @@
           },
           "503": {
             "description": "No hub URL"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Skin marketplace catalogue (proxied from the hub)",
+        "description": "Returns the hub's skin catalogue with query parameters forwarded (RFC #22969 S-38). The spoke caches it with the hub's ETag for a minute and revalidates; ?refresh=1 forces revalidation. When the hub is unreachable the response is 502 with the last cached catalogue and stale=true.",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "any value forces revalidation with the hub"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalogue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "index": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hub unreachable; the last cached catalogue rides the body with stale=true"
+          },
+          "503": {
+            "description": "No hub URL configured"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/installed": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Installed marketplace skins",
+        "description": "Lists the skins this hive installed from the marketplace: versions with digest, signature, channel, tier and remix attribution, the applied (selected) version, and the auto-update pin.",
+        "responses": {
+          "200": {
+            "description": "Installed skins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/publish": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Publish a skin to the hub marketplace",
+        "description": "Validates the skin document, sets its digest, and posts it to the hub with the spoke's heartbeat credential, relaying the hub's answer. Owner role; audited as skin_publish.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Published (hub answer relayed)"
+          },
+          "422": {
+            "description": "The skin document does not validate, or the hub refused it"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/{version}/install": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Install a skin from the hub marketplace (verified)",
+        "description": "Fetches owner/slug@version's bundle from the hub and verifies it before anything is stored: the digest against the canonical bytes, the full document validation, and the hub's Ed25519 signature (the same key pair as heartbeat responses). Keeps the last 3 versions. Owner role; audited as skin_install.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "installed": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "remixOf": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or yanked skin"
+          },
+          "422": {
+            "description": "Verification failed; nothing was stored"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          },
+          "503": {
+            "description": "No hub URL or skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/rollback": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Roll a skin back to its previous installed version",
+        "description": "Re-applies the previous version and pins it, so auto-update cannot immediately undo the rollback. Owner role; audited as skin_rollback.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rolled back and pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rolledBackTo": {
+                      "type": "string"
+                    },
+                    "pinned": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown skin"
+          },
+          "409": {
+            "description": "No earlier version to roll back to"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/pin": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Pin or unpin a skin against auto-update",
+        "description": "Body {pinned: boolean}. Owner role; audited as skin_pin.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pinned"
+                ],
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pin state stored"
+          },
+          "404": {
+            "description": "Unknown skin"
           }
         }
       }

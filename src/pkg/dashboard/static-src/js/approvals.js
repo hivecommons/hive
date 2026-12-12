@@ -411,6 +411,7 @@
       const now = Math.floor(Date.now() / 1000);
 
       maybeRefreshGhRateLimits(ghRateLimits);
+      renderGhBudgetChip(ghRateLimits);
       const coreStatus = debugGhRateLimitStatus(core);
       if (coreStatus.limit > 0 && !coreStatus.resetPassed && coreStatus.remainingPct <= GH_RATE_CRITICAL_REMAINING_PCT && core.reset) {
         const resetDate = new Date(core.reset);
@@ -497,7 +498,7 @@
         if (!res.ok) return;
         const fresh = await res.json();
         if (!fresh || !fresh.core || !window._lastStatus) return;
-        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget });
+        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget, projection: fresh.projection || null, projection_reason: fresh.projection_reason || '' });
         window._lastStatus.api_budget = fresh.api_budget || fresh.apiBudget || window._lastStatus.api_budget;
         renderGhRateLimits(window._lastStatus.ghRateLimits);
         renderDebugSection();

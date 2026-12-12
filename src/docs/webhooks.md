@@ -44,6 +44,26 @@ accepted delivery, or a healthy webhook window, clears the no-deliveries
 banner, and configuring a secret (or receiving a relay key) clears the
 not-configured banner.
 
+A hive that cannot receive webhooks at all — behind NAT, on a private
+tailnet, anywhere GitHub cannot reach it — declares that instead of being
+warned forever:
+
+```yaml
+github:
+  webhooks:
+    polling_only: true
+```
+
+While `github.webhooks.polling_only` is set, neither banner is raised (and a
+banner raised before it was set clears on the next cycle), the default
+unchanged. Polling is not silent about it: `/api/status.webhooks` reports
+`mode: polling` with `mode_reason_code: owner_chose_polling` and
+`mode_reason: polling (owner chose polling) — …`, the health checks pass
+naming the owner's choice, and Settings → GitHub → Webhooks reads "polling
+(owner chose polling)" and stops offering one-click hook creation. The
+API-budget cost of polling stays visible in the rate-limit views; unset the
+key and the banners come back.
+
 - The secret is **per-hive**. Generate it with `POST
   /api/config/github/webhooks/secret` (the **Generate secret** button). It is
   written only to this hive's own `/data/github-webhook-secret.key` and shown
@@ -286,6 +306,7 @@ These are the acceptance criteria of #13373 and the tests that hold them.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `github.webhooks.polling_only` | `false` | the owner declares this hive cannot receive webhooks at all, so polling is by design: neither webhook banner is raised and `/api/status` reports `mode_reason_code: owner_chose_polling` instead (#23188) |
 | `governor.eval_interval_s` | `300` | legacy polling cadence; the base tick in polling mode |
 | `governor.eval_interval_webhook_s` | `900` | the base tick in webhook mode; `0` disables webhook mode (always poll) |
 | `governor.eval_interval_max_s` | `1800` | cap on either tick after the API-budget stretch |
@@ -338,7 +359,7 @@ forgestate:
 
 Webhook mode is only safe while deliveries actually arrive. The governor
 therefore keeps a small cadence **mode** machine on top of the raw health
-window (`src/pkg/github/webhook_mode.go:149`, `observe`) and recomputes it
+window (`src/pkg/github/webhook_mode.go:155`, `observe`) and recomputes it
 wherever it recomputes the eval interval
 (`evalIntervalAndModeForConfig`, `src/cmd/hive/api_budget_decision.go:115`),
 including the re-check timer that fires as the health window closes
@@ -356,13 +377,13 @@ States and transitions:
     (plus a 30 s clock-skew allowance, `webhookActivityClockSkew`,
     `src/pkg/github/webhook_mode.go:44`). The reconcile pass reports that
     newest `updated_at` through `RecordGitHubActivity`
-    (`src/pkg/github/webhook_mode.go:232`). Silence alone — a quiet
+    (`src/pkg/github/webhook_mode.go:238`). Silence alone — a quiet
     repository overnight — is **not** degradation and keeps the stretched
     tick; or
   - deliveries are failing: the receiver saw a delivery (direct or relayed
     by the hub) whose signature did not verify or whose payload did not
     decode, newer than the last good delivery and inside the window
-    (`RecordWebhookDeliveryFailure`, `src/pkg/github/webhook_mode.go:251`,
+    (`RecordWebhookDeliveryFailure`, `src/pkg/github/webhook_mode.go:257`,
     called from `src/pkg/dashboard/api_github_webhook.go:84`). A wrong
     `GITHUB_WEBHOOK_SECRET` on a spoke therefore shows up as polling mode
     with `mode_reason: deliveries failing verification`, not as a silent

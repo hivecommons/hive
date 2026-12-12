@@ -67,6 +67,9 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	// Version number of the hub's desired-permissions manifest (#22483);
 	// carries no secret and no instruction.
 	"PermissionsManifestVersion": heartbeatFieldAllowed,
+	// Skin catalogue update pointers (RFC #22969 S-35): public marketplace
+	// data; the spoke verifies every bundle before applying anything.
+	"SkinUpdates": heartbeatFieldAllowed,
 	// Response signature binding.
 	"SigHiveID":   heartbeatFieldAllowed,
 	"SigSeq":      heartbeatFieldAllowed,

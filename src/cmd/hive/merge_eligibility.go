@@ -1494,6 +1494,43 @@ func hiveAuthoredPR(pr github.PullRequest) bool {
 	return strings.HasPrefix(author, "app/")
 }
 
+// hiveBotAuthoredPR reports whether the PR's GitHub author is one of this
+// hive's own identities: the App bot (pr.AppAuthored), project.ai_author, the
+// effective AI author, or a github.additional_bot_logins entry. Any other bot
+// account does not count — unlike isHiveAgentAuthor, which treats every
+// non-dependency [bot] as ours to break fix loops on — so a
+// github-actions[bot] workflow PR is not the reviewer lane's to adjudicate
+// unless the operator lists that login (hivecommons/hive#23127).
+func hiveBotAuthoredPR(cfg *config.Config, pr github.PullRequest) bool {
+	if pr.AppAuthored {
+		return true
+	}
+	author := canonicalAuthorLogin(pr.Author)
+	if author == "" || cfg == nil {
+		return false
+	}
+	own := append([]string{cfg.GitHub.BotLogin(), cfg.Project.AIAuthor, cfg.EffectiveAIAuthor()}, cfg.GitHub.AdditionalBotLogins...)
+	for _, login := range own {
+		if canonicalAuthorLogin(login) == author {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalAuthorLogin folds the spellings one account has across GitHub
+// surfaces ("app/<slug>" in gh output, "<slug>[bot]" in REST) into the REST
+// form, lowercased. The [bot] suffix is kept: a person whose login equals an
+// App's slug is a different account.
+func canonicalAuthorLogin(login string) string {
+	login = strings.ToLower(strings.TrimSpace(login))
+	slug, app := strings.CutPrefix(login, "app/")
+	if !app || slug == "" || strings.HasSuffix(slug, "[bot]") {
+		return slug
+	}
+	return slug + "[bot]"
+}
+
 // rebaseAttempts is the conflict loop-guard ledger; tests swap it.
 var rebaseAttempts = rebasemerge.SharedAttempts
 
@@ -1816,6 +1853,13 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		// to push its own commits there (hivecommons/hive#19110, #19102,
 		// #19063; the attribution check counts no Co-authored-by).
 		PersonAuthored bool `json:"person_authored,omitempty"`
+		// HiveBotAuthored marks a PR authored by one of this hive's own
+		// identities (hiveBotAuthoredPR). The reviewer lane lists only rows
+		// that carry it: its contract tells the adjudicator to skip every PR
+		// this hive's bot did not author, so offering one — a
+		// github-actions[bot] bump PR the escalation sweep tracks as a bot
+		// PR — only buys a kick that ends in a skip (hivecommons/hive#23127).
+		HiveBotAuthored bool `json:"hive_bot_authored,omitempty"`
 		// DeferredIncident is the open [shared-ci] incident issue this red
 		// PR was already deferred to (github.PullRequest.SharedCIIncident,
 		// hivecommons/hive#10528); only red PRs carry one. It applies to a
@@ -2013,6 +2057,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			BaseRed:         pr.AllFailuresBaseRed(),
 			AppAuthored:     scheduler.PRAppAuthored(pr),
 			PersonAuthored:  !adopted && !hiveAuthoredPR(pr) && !pr.AuthorNonHuman,
+			HiveBotAuthored: hiveBotAuthoredPR(cfg, pr),
 			HeadPushedAt:    scheduler.PRHeadPushedAt(pr),
 			Issues:          scheduler.PRIssueNumbers(pr),
 		}

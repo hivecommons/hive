@@ -11,6 +11,112 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.156.0)
+
+### Added
+
+- **A re-targeted stack layer gets its CI started.** When no check has started on a layer 10 minutes after the hive re-targeted it, the hive closes and reopens the PR once so `reopened` workflows run at the new base, records this in its existing re-target note, and retries a failed reopen every pass instead of ever leaving the PR closed; after a restart it reopens a layer an earlier process left closed whatever the stacking mode, bounded to layers closed within the last 24 hours (#22847).
+
+### Fixed
+
+- Contributor relay: a `fix-pr` interrupt that preempts a local PR review cycle now tells the agent to park and resume the review cycle itself, instead of a nonexistent `repo#0` issue with a hub claim (#23063).
+- A hive that cannot receive webhooks (behind NAT, on a private tailnet) can now set `github.webhooks.polling_only: true`: neither the `webhook-not-configured` nor the `webhook-no-deliveries` dashboard banner is raised, while `/api/status` and Settings → GitHub → Webhooks still say "polling (owner chose polling)" (`mode_reason_code: owner_chose_polling`) so the choice stays visible (#23188).
+
+## 2026-12-11 (v6.155.0)
+
+### Added
+
+- Upstream watch can now follow upstreams that push straight to a branch instead of merging pull requests ([#23141](https://github.com/hivecommons/hive/issues/23141)). Add `commits` to `upstream_watch.repos.<repo>.sources` and set `branch` (default: the upstream's default branch); the watch files one rolling `upstream: sync <owner/repo>@<branch>` issue listing the new commits with their subjects and touched files, appends later commits to that same issue, drops commits the `prs` source already handles, fork-origin commits and commits the fork already carries, and closes the issue once the fork's default branch contains the listed range. The dashboard's Upstream Watch editor and the `upstream_watch` admin MCP tool expose the new source and branch.
+- **Active stacking now reaches contributor-relay work.** With `governor.stacked_prs.mode` set to `dependent` or `family`, contributor sessions are offered dependency-blocked issues, family siblings and new work on a red main as native-stack layers, with the same planners and guards as the hive's own agents. A relay-opened PR counts as the hive's own prerequisite through the same relay ownership record hive-open-pr already trusts, and a family sibling already being worked holds the other siblings until its layer PR is open. A planned task's prompt carries the stacked base, `Stacked on #N`, and never-push-to-the-prerequisite instruction; `mode: off` leaves the relay offer unchanged (#22903).
+
+### Fixed
+
+- Governor → PRs by model, Operations → Most effective models and MCP `pr_models_read` now group one model's spelling variants into a single row instead of splitting its PRs across look-alike rows ([#23154](https://github.com/hivecommons/hive/issues/23154)). A dash between version segments and letter case no longer split `claude-sonnet-5-5` from `claude-sonnet-5.5`, while a provider prefix or `:128k`-style tag still names a distinct configuration; a legacy record from a CLI that never reports prewalk/advisor joins that CLI's current `roles not reported` rows, and legacy omp rows stay separate. The bold heading now names the CLI and effort (for example **claude-sonnet-5.5 (medium) · claude**), and the tooltip lists the merged spellings (`seen as: …`) so remaining rows of one model are distinguishable without hovering over the configuration line.
+- A delta re-review no longer charges the PR for the base branch's changes when the new head is only the hive's own merge of the base. The `DELTA RE-REVIEW` prompt used to hand the reviewer the compare from the previous head, which for such a head lists the base's files, so the security perspective read a Tier 1 or Tier 2 policy change already reviewed and merged on the base as the PR's own and returned `requires_human`: the hive parked a PR for its owner over a commit the hive itself pushed (Danathar/openaudible-autoupdate#284). The prompt now names the base's files, says they are the base's own changes and not the PR's, keeps them out of the delta's file list, and tells the reviewer to judge only the PR's own hunks in a file both sides changed; a base merge alone never changes the verdict for the PR's own change. The base-sync re-stamp of an approve is unchanged ([#23185](https://github.com/hivecommons/hive/issues/23185)).
+
+## 2026-12-11 (v6.154.0)
+
+### Added
+
+- **GitHub API burn rate and projected run-out** ([#23151](https://github.com/hivecommons/hive/issues/23151)): `/api/gh-rate-limits`, `/api/status` and the admin MCP's `github_api_usage` now carry a `projection` — charged core calls per minute over the last 10 minutes, `agent:*` proxy calls included, with the calls and the times left to conserve, critical and zero before the reset (or `lasts_until_reset`) and the top burners — computed whether or not API budget pacing is on, plus `api_budget.recent`, the conserve and critical stretches of the last 24 hours. A ⏳ GitHub API chip in the dashboard top bar shows calls left, the reset and the burn, turns amber or red when the pace reaches conserve or critical before the reset, and opens Debug → GitHub API budget, which gains Burn rate, At this pace, Top burners and Ran low (24h) rows.
+- **Skins: hub preview renderer, screenshot job, Skin Jam banner and Skin of the Week.** The hub serves a sandboxed read-only fixture dashboard at `/skins/preview/{owner}/{slug}/{version}?surface=&ff=&mode=` (and `POST /skins/preview` for unsaved Skin Studio documents, never stored) so marketplace listing pages can iframe any catalogue skin or built-in safely: fixture data only, no scripts, CSP `default-src 'none'`, framing limited to the hub and the docs storefront, skins re-validated before rendering. A new `src/scripts/skin-preview-shots.mjs` job captures the listing screenshots (`screens/<version>/<ff>-<mode>.webp` in the catalogue, served at `/skins/preview/…/screen/{name}`) following the Dashboard Mobile Shots harness. My Hives also gains the Skin Jam banner and the Skin of the Week card (`/api/skins/jam`, `/api/skins/week`), driven by the catalogue's ratings and installs with admin curation seams (`skin-jam.json`, `skin-of-week.json` in the catalogue root, the pin expiring after a week) ([#23045](https://github.com/hivecommons/hive/issues/23045), [#23053](https://github.com/hivecommons/hive/issues/23053), part of [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
+## 2026-12-11 (v6.153.0)
+
+### Added
+
+- Skins: a `?skin=` try-on bar (preview banner with Copy skin link, Apply and Dismiss, no bar for `?skin=off` safe mode) and a Settings → Skins tab with a Gallery (hover preview and one-click apply over the built-in, installed and saved catalogue), owner-only Layouts (per-device skin picks), Policy (viewer_choice, allowed_sources, min_tier, channel, auto_update) and Advanced (library import, hub install, export, document management, authoring contract) sections, with the Skin Studio moved into the tab (#23020, #23021; umbrella #22969).
+- **Active stacking re-targets the next layer when a layer closes unmerged.** With `governor.stacked_prs.mode` set to `dependent` or `family`, when a hive-built stack layer is closed without merging the hive re-targets the next hive layer to the closed layer's base, labels it `hive/stack-retargeted` and leaves a note; every automerge lane refuses it until each check on its head has run again at the new base and passed, so a green from the old base never merges it. Merged layers and stacks a person built are left alone (#22847).
+
+### Fixed
+
+- When review feedback on a hive-opened PR is routed to a fallback agent because the agent that opened it is not available, the proxy's review-thread gate now lets that routed agent reply in the PR's review threads (on that PR only, for 24 hours after the kick), instead of refusing every reply and handing it to a person (#22880).
+- **A stale `--force-with-lease` push now actually refreshes.** When an agent's rework push was refused with `(stale info)` or `(fetch first)`, the push relay's recovery fetched the remote branch into a hive-owned scratch repository that git refused to open (it had no `HEAD` and no `refs/`), so every refresh failed with `lease rejected: could not refresh the remote branch: fatal: not a git repository` until the request ran out of attempts and raised a `push_branch_lease_rejected` fleet report. The scratch repository is now complete, and it carries the checkout's shallow list, so the fetched head is compared correctly from a shallow clone as well. A rework whose remote moved only by a fast-forward or by the lane's own commits is pushed again with the refreshed lease, as the documented recovery always intended. ([#23108](https://github.com/hivecommons/hive/issues/23108))
+- The adjudicator (reviewer lane) is no longer kicked again and again for an escalated PR its contract tells it to skip. The lane's work list offered every escalated PR, including another bot's, such as a `github-actions[bot]` workflow PR that the bot-PR fix-loop sweep had escalated. The adjudicator skipped it on every kick and nothing changed. `ci-failing.json` rows now carry `hive_bot_authored`, which is set only when one of the hive's own identities authored the PR (the GitHub App bot, `project.ai_author`, or a `github.additional_bot_logins` entry). The lane lists only marked rows, so a lane whose only escalations belong to other bots is idle and its scheduled kick is not sent ([#23127](https://github.com/hivecommons/hive/issues/23127)).
+- The "review dispatch is disabled" self-report no longer fires on a hive that simply has review off: it now files only when a merge gate still requires a swarm verdict (`governor.review_gate.mode: enforce`, or the contributor lane's `require_reviewer_verdict` with a reviewer agent configured), names that knob, and advises `review.require_approval: true` instead of `review.fan_out: true`, which on its own dispatches no reviewer (#23165).
+
+## 2026-12-11 (v6.152.0)
+
+### Added
+
+- **Skin tools in the admin MCP and a public hub skins MCP** ([#23055](https://github.com/hivecommons/hive/issues/23055), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): the admin MCP gains `skins_list` (the catalogue behind `GET /api/skins`, paged, with a `surface` filter), `skins_get` (one full skin document as canonical JSON with its digest, from the built-ins or the local library) and `skins_validate` (the same coded plain-language validation the import runs, without storing), plus two-step confirmed write operations `skins.import`, `skins.delete` and `skins.select` onto the owner-only, audited library endpoints; and the hub serves a public, read-only skins MCP at `POST /api/skins/mcp` whose four tools (`skins_catalogue`, `skins_detail`, `skins_reviews`, `skins_get`) browse and verify the marketplace catalogue, with no mutations, no credentials and results marked untrusted content.
+
+### Changed
+
+- Sentinel no longer raises `sensitive_path` for a workflow change that only edits `concurrency:` blocks (top-level or job-level `group` / `cancel-in-progress`) or YAML comments; a hunk that also touches permissions, triggers, `env`, `uses`, runners or secrets still alerts ([#23064](https://github.com/hivecommons/hive/issues/23064)).
+
+### Fixed
+
+- A fork PR whose base changed a `.github/workflows/` file, in a repository that does not require a current base, is no longer adopted in place when the lane reason names the base sync (`fork-workflow-update`) or the contributor lane's own refusal reads `behind`: the App cannot push that sync to a fork, so adopting could never finish it. Such a PR now stays with its author instead, and a head already stuck in that adoption escalates to `needs-decision` at once instead of waiting out the 074 idle dwell (#22988).
+- **Kick outcomes count every relay write.** A kick whose agent filed an issue, closed or claimed an item, requested a review, edited a pull request or changed labels through the relay no longer ends as "Ended — no visible action". Each write has its own outcome (`filed_issue`, `closed`, `claimed`, `requested_review`, `edited_pr`, `labelled`), ranked after a pull request and a push and around a comment, and `GET /api/kick-outcomes` plus the agent detail panel name the item it touched. A write that failed or changed nothing (a reused or folded issue, an already-posted verification comment, reviewers already pending, an empty label or edit request) is still not counted as an action. (hivecommons/hive#23125)
+
+## 2026-12-11 (v6.151.0)
+
+### Added
+
+- Skins: one-click skin swap from the topbar and Settings, a persisted per-person and per-device selection with pre-paint application and a default-look fallback, Skin Studio in Settings → Appearance (colours, fonts, density, per-device section layout, widget and chart choices, live phone/desktop preview, save, duplicate, reset, export), agent-assisted authoring through a bounded prompt contract with server-side validation, coded problems and a diff before apply, and per-device layouts in one document that keep the activity monitor's phone geometry (26px action row, 44px targets, 11px text floor) (#22993, #23000, #23001, #23002, #23003; umbrella #22969).
+- **hivectl skins subcommands** ([#23040](https://github.com/hivecommons/hive/issues/23040), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): new `hivectl skins validate` (validate a skin document and print coded plain-language problems), `hivectl skins pack` (produce the canonical JSON bundle and its sha256 digest), `hivectl skins schema` (emit the JSON Schema for skin documents), and `hivectl skins rollback` (roll the hive's selected skin back to the derived default from `dashboard.theme` via the owner-only config API).
+
+## 2026-12-11 (v6.150.0)
+
+### Added
+
+- **Skins launch collection** ([#23050](https://github.com/hivecommons/hive/issues/23050), [#23051](https://github.com/hivecommons/hive/issues/23051), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): twelve original first-party skins — Mixtape 2000, Boomstick '96, Neon Coast, Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint, Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default — embedded as validated skin documents under `src/pkg/dashboard/skin/launch/` and registered as built-ins beside the theme presets (own palettes, typography, feel, per-device layouts including TV tickers, and look-layer chart and widget choices), with the built-in screenshot-matrix sidecars regenerated to cover them.
+- **Optional stage-label debounce.** `governor.labels.stage.debounce` (off by default, at most `1h`) holds a PR's stage-label move until the stage the hive wants has held that long. A PR that bounces between two stages, such as `070-fixing` and `050-review-pending`, no longer restarts the repository's labeled/unlabeled workflows on every bounce. The stage record still moves at once. Terminal moves, moves into the merge queue, moves away from `080`/`095`/`100` (an approval label must not stay on an unreviewed head) and a PR's first stage label are never held. Role, author-kind, `stage/stalled`, DCO, merge-method and model labels are written as before; while a stage move is held, only the stage label waits. (hivecommons/hive#22942)
+
+## 2026-12-11 (v6.149.0)
+
+### Added
+
+- 📖 skins: document the skin format, first-skin tutorial, agent authoring contract, experience layers and review policy (S-49) (#23052)
+- **A hive can release a filed-for-help issue back to its filer** ([#23105](https://github.com/hivecommons/hive/issues/23105)). New `project.filed_for_help_release_after`: a duration such as `24h` admits the filing agent's own claim of an issue it filed without `--claim` once the issue is that old, and `off` stops the `hive:filed-for-help` marker being written, so self-filed issues are the filer's at once. Empty (the default) keeps today's behaviour, where only a maintainer removing the marker lets the filer take it. Hives with no outside contributors no longer collect stranded issues that need an owner to clear the marker by hand.
+- **Skins: the hub and spoke marketplace machinery.** The hub gains a skin catalogue under the workflow marketplace dir: immutable signed `name@version` bundles, a signed `skins-index.json` with ETag, ratings (Bayesian mean), votes (one per account, no self-votes), reports (three distinct accounts hide a skin pending review), deduped download counts, distinct-hive install counts and a 14-day trending rank, plus release channels (`edge` → `candidate` → `stable` via an hourly soak-promotion job with an admin pause), a heartbeat `skin_updates` callback with spoke apply-failure reports, and admin moderation (review queue, approve, feature, unlist, restore, yank, takedown). The spoke gains `GET /api/marketplace/skins` (ETag-cached hub proxy), verified install (digest + document + Ed25519 signature against the hub's SSO public key before anything is stored), publish, rollback (re-apply and pin the previous version; the last three versions are kept), pin, and patch-only auto-update driven by the heartbeat callback. Signature contract: `pkg/spoke` skinsig.go, bundle wire form `skin.CanonicalBundle` ([#23042](https://github.com/hivecommons/hive/issues/23042), [#23043](https://github.com/hivecommons/hive/issues/23043), [#23044](https://github.com/hivecommons/hive/issues/23044), [#23046](https://github.com/hivecommons/hive/issues/23046), [#23047](https://github.com/hivecommons/hive/issues/23047), part of [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
+### Fixed
+
+- The "Your move" box on a PR that only waits on a standing change request now names the reviewer and says to re-review or dismiss, instead of offering `/hive decision approve`, which is refused (#23111).
+
+## 2026-12-11 (v6.148.0)
+
+### Added
+
+- Copilot agents can now set a reasoning effort for a concrete model: the dashboard offers only the levels the Copilot CLI catalog advertises for that model, labels the "default" choice with the model's advertised default, launches the next session with `--reasoning-effort`, and clears an effort the newly selected model does not offer (with a warning). The Copilot `auto` model is now shown as "Copilot Fusion (Auto)", which names no Fusion tier, and it has no per-model effort picker ([#23087](https://github.com/hivecommons/hive/issues/23087)).
+- Repositories can keep a `Depends-on:` PR blocked until named base-branch workflows succeed on the dependency's merge commit ([#23095](https://github.com/hivecommons/hive/issues/23095)).
+
+## 2026-12-11 (v6.147.0)
+
+### Added
+
+- **Skin engine config, boot link, local library and screenshot matrix** ([#22994](https://github.com/hivecommons/hive/issues/22994), RFC [#22969](https://github.com/hivecommons/hive/issues/22969), ADR-0102): new `dashboard.skin`, `dashboard.skins` and `dashboard.onboarding` config keys (with `dashboard.theme` kept as a working alias) behind owner-only `GET/PUT /api/config/dashboard/skin`; `js/skin-engine.js` applies a viewer's per-device skin pick before first paint (`?skin=off` safe mode, try-on and instant swap, fallback to the default look when a skin fails to load); owners can import and delete skin documents in a local library at `/data/skins` through `POST /api/skins/import` and `DELETE /api/skins/{owner}/{slug}/{version}` (owner-only, audited), with manifests at `GET /api/skins/{owner}/{slug}/{version}` and installed skins listed in `GET /api/skins`; and the Dashboard Mobile Shots workflow now captures every built-in skin at the reference phone and tablet sizes in light and dark, proving gate G1 (zero visual change: each skin's CSS is byte-identical to its theme preset's).
+- review backlog: re-reviews re-check the backlog items blocked on the PR, note the ones reported fixed, and close them as completed when the PR merges at the head reported fixed, even if the file is still on the base; a push that is not re-confirmed fixed clears the mark (#23071)
+
+### Fixed
+
+- fix: the hub no longer re-dispatches `fix-pr` tasks to a contributor whose PR's only failure the hive triaged as transient (#22886). The CI gate's bare `check-failure` / `status-*` tokens are now the same nudge class as the lane's `check-failing:<name>`, so the reason flapping between the two on one unchanged head is no longer a fresh nudge and a fresh task every few minutes; and a head whose every failing check carries the hive's own `hive-ci-transient` triage is answered at the stage-072 nudge with a gated failed-jobs re-run, once per head, instead of a fix task the contributor can only answer with "nothing to change". Where the write-back gate refuses the re-run (a contributor PR without the review opt-in label), the nudge proceeds as before, once per head plus the usual re-nudge.
+- Inference prompt dismissal no longer runs several loops at once for one agent, and its timeout warning is logged once per wedged agent (only while a menu is still showing), so a stuck agent no longer floods the fleet self-report with `inference prompt dismissal timed out` (#22991).
+- fix: a green CI run no longer lifts a `needs-human` the escalation ledger did not raise, or one on a PR parked for a person's decision, and a `needs-human` + `stage/085-needs-decision` park stays at 085 while the reviewer verdict is pending, so an agent's owner-decision ask can no longer be cleared and merged without the owner (#23096)
+- Hive refuses an agent's PR request for an issue it filed for outside help before recording a claim, and parks an existing PR by that agent at `stage/085-needs-decision` with a note naming the issue marker.
+
 ## 2026-12-11 (v6.146.1)
 
 ### Fixed

@@ -250,6 +250,11 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"Activity": mirrorFieldDropped,
 	// Dropped: consent to receive flags, which only the primary may deliver.
 	"SelfExperimentsOptIn": mirrorFieldDropped,
+	// Dropped: skin marketplace reports (RFC #22969): installed skins, active
+	// usage and apply results are counted against the primary hub's catalogue;
+	// a mirrored copy would double-count them.
+	"Skins":       mirrorFieldDropped,
+	"SkinApplies": mirrorFieldDropped,
 }
 
 // heartbeatMirrorResponseHarmless names the HeartbeatResponse fields that

@@ -133,7 +133,7 @@ func collectEffectiveModelEvidence(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		if user := strings.ToLower(strings.TrimSpace(rec.Username)); user != "" {
 			ev.runContributors[user]++
 		}
-		ev.runConfigs[rec.EffectiveRunConfig().ID]++
+		ev.runConfigs[groupedRunConfig(rec.EffectiveRunConfig()).ID]++
 	}
 	return out
 }

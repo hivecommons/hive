@@ -396,6 +396,33 @@ type HeartbeatPayload struct {
 	// from older spokes; answered only while HIVE_HUB_HEARTBEAT_PROTOCOL is
 	// on (heartbeat_protocol.go).
 	Protocol *HeartbeatProtocol `json:"protocol,omitempty"`
+	// Skins is the spoke's installed marketplace skin report (RFC #22969
+	// S-35): id, version and channel per skin, at most 32 entries, so the
+	// hub can answer skin_updates on the same beat. Absent from older or
+	// skinless spokes; entries are re-sanitized here whatever the spoke sent.
+	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are the skin apply results the spoke reports on this beat:
+	// {id@version, ok, reason}. Failures block channel promotion and notify
+	// authors; successes just confirm. Absent from older spokes.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result a spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// HeartbeatSkinReport is one installed marketplace skin a spoke reports.
+type HeartbeatSkinReport struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel,omitempty"`
+	// ActiveHives is the number of viewers using this skin on the spoke
+	// (report_usage aggregates; 0 = not reported).
+	ActiveHives int `json:"active_hives,omitempty"`
 }
 
 const (
@@ -556,6 +583,20 @@ type HeartbeatResponse struct {
 	// installation is below the manifest: the hive should re-run its App
 	// permission preflight now instead of waiting for its poll.
 	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
+	// SkinUpdates is the skin_updates callback (RFC #22969 S-35): for each
+	// skin the spoke reported, the newest version published on the spoke's
+	// channel (or better) that the spoke does not have yet. The spoke
+	// verifies the bundle signature and digest before applying anything.
+	SkinUpdates []HeartbeatSkinUpdate `json:"skin_updates,omitempty"`
+}
+
+// HeartbeatSkinUpdate is one available skin update riding a heartbeat.
+type HeartbeatSkinUpdate struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+	Digest  string `json:"digest"`
+	Tier    string `json:"tier,omitempty"`
 }
 
 // HubBanner is a message from the hub admin displayed on spoke dashboards.

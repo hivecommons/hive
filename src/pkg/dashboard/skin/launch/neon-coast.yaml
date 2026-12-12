@@ -1,0 +1,115 @@
+# Neon Coast - a sunset coast at night: indigo sky into hot pink, teal and
+# gold neon, a gradient horizon behind everything. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/neon-coast
+  name: Neon Coast
+  version: "1.0.0"
+  description: Sunset coast at night. Indigo sky into hot pink, teal and gold neon over a gradient horizon.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, city, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: neon-coast
+    name: Neon Coast
+    description: Indigo, hot pink, teal and gold sunset palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#14102b'
+      --surface-1: '#1c1740'
+      --surface-2: '#241d52'
+      --surface-3: '#2e2666'
+      --surface-terminal: '#0d0a1f'
+      --line-subtle: '#3d3378'
+      --line-strong: '#ff4fa3'
+      --text: '#f4f0ff'
+      --text-muted: '#a89fd0'
+      --text-faint: '#7a719f'
+      --brand: '#ffc857'
+      --accent: '#ff4fa3'
+      --status-ok: '#2ee6c8'
+      --status-warn: '#ffc857'
+      --status-attention: '#ff9e64'
+      --status-error: '#ff5d8f'
+      --status-info: '#6ea8ff'
+      --acmm-level-2: '#2ee6c8'
+      --acmm-level-5: '#b18cff'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    background:
+      image: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20640%20400'%20preserveAspectRatio='xMidYMid%20slice'%3E%3Cdefs%3E%3ClinearGradient%20id='s'%20x1='0'%20y1='0'%20x2='0'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%231b1440'/%3E%3Cstop%20offset='0.55'%20stop-color='%2343206b'/%3E%3Cstop%20offset='0.8'%20stop-color='%23b13a7e'/%3E%3Cstop%20offset='1'%20stop-color='%23ff4fa3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='640'%20height='400'%20fill='url(%23s)'/%3E%3Ccircle%20cx='320'%20cy='336'%20r='72'%20fill='%23ffc857'%20opacity='0.92'/%3E%3Ccircle%20cx='320'%20cy='336'%20r='96'%20fill='%23ffc857'%20opacity='0.18'/%3E%3Crect%20y='364'%20width='640'%20height='36'%20fill='%2314102b'/%3E%3Cg%20fill='%23ffffff'%3E%3Ccircle%20cx='70'%20cy='52'%20r='1.6'%20opacity='0.9'/%3E%3Ccircle%20cx='150'%20cy='96'%20r='1.2'%20opacity='0.7'/%3E%3Ccircle%20cx='236'%20cy='40'%20r='1.4'%20opacity='0.8'/%3E%3Ccircle%20cx='420'%20cy='70'%20r='1.3'%20opacity='0.75'/%3E%3Ccircle%20cx='508'%20cy='120'%20r='1.7'%20opacity='0.85'/%3E%3Ccircle%20cx='580'%20cy='48'%20r='1.2'%20opacity='0.65'/%3E%3Ccircle%20cx='360'%20cy='130'%20r='1.1'%20opacity='0.6'/%3E%3C/g%3E%3C/svg%3E"
+      scope: page
+      size: cover
+      opacity: 0.3
+      attachment: fixed
+    custom_css: |
+      /* Neon signage: cards glow on hover like lit tube signs. */
+      .theme-card:hover, .agent-card:hover {
+        box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 40%, transparent);
+      }
+      /* Round map-rail chips for the repo strip. */
+      .repo-grid {
+        border-radius: 18px;
+      }
+      .section-label {
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--brand);
+      }
+      /* Headlights on the horizon: a gold underline for section titles. */
+      .overview-header {
+        background-image: linear-gradient(to right, var(--brand), rgba(255, 200, 87, 0));
+        background-repeat: no-repeat;
+        background-size: 100% 2px;
+        background-position: 0 100%;
+      }
+  feel:
+    density: roomy
+    corners: round
+    shadows: deep
+    motion: full
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, customers-section, activity-monitor-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          pr-throughput-section: third
+          review-queue-section: third
+          repos-section: third
+        widgets:
+          overview-section:
+            chart: donut
+            range: 24h
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+      tv:
+        order: [overview-section, runs-section, agents-section, review-queue-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: line
+      share: donut
+    gridlines: subtle
+    curve: monotone

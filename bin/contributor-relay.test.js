@@ -17811,6 +17811,28 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#23063 preempting a local PR review cycle names the review, not repo#0, on park and resume', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: `${relay.LOCAL_TASK_ID_PREFIX}1`, kind: 'review', repo: 'projectbluefin/actions', number: 0, title: 'Review open PRs for comments', synthetic: true });
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-r', { mode: 'preempt' })), hub);
+    const interrupt = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(/Park the PR review cycle you were running/.test(interrupt), interrupt);
+    assert.ok(!/#0/.test(interrupt) && !/claim stays alive/.test(interrupt), interrupt);
+    const sendsMid = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_FAILED_MARKER} fix-r ci blocked`]);
+    const resume = relay.__tmuxSends().slice(sendsMid).join('\n');
+    assert.ok(/Resume the PR review cycle you were running now, with the same repositories/.test(resume), resume);
+    assert.ok(!/#0/.test(resume), resume);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#22997 a preempting fix does not replace a primary prompt still queued for CLI readiness', () => {
   const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
   const log = console.log; console.log = () => {};
@@ -19905,6 +19927,24 @@ test('#7924 the label is for GitHub issue tasks only', () => {
     relay.markIssueBlocked(null, 'r');
     assert.strictEqual(relay.__commands.slice(before).filter(c => /gh /.test(c)).length, 0);
   } finally { teardown(relay); }
+});
+
+test('fix-pr tasks do not claim the needs-human label', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'fix-pr', repo: 'foo/bar', number: 0 }, PERSON_BLOCKED_REASON);
+    relay.markIssueBlocked(null, PERSON_BLOCKED_REASON);
+    const after = relay.__commands.slice(before);
+    assert.strictEqual(after.filter(c => /gh /.test(c)).length, 0,
+      `non-issue tasks must not label: ${JSON.stringify(after)}`);
+    assert.ok(!logged.some(l => /applying 'needs-human' instead of/.test(l)),
+      `no line may claim the label was applied, got: ${JSON.stringify(logged)}`);
+    assert.strictEqual(logged.filter(l => /not applying 'needs-human' label; task kind is not eligible/.test(l)).length, 2,
+      `expected one not-applying line per non-issue task, got: ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
 });
 
 test('hub announcement and operator message attribute only valid sender logins', () => {

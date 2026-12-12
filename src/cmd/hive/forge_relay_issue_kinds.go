@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
@@ -103,8 +104,9 @@ func forgeClaimRefusal(cfg *config.Config, agent, ownLabel string, view forge.Is
 	if gate.Reason != "" {
 		return gate.Reason
 	}
-	if filedBy := github.ParseFiledForHelpMarker(view.Body); filedBy != "" && strings.EqualFold(claims.ReplicaBase(filedBy), claims.ReplicaBase(agent)) {
-		return github.ClaimBlockReasonFiledForHelpPrefix + filedBy + "; it was filed without --claim, so it is open for others - leave it to them unless a maintainer removes the filed-for-help marker"
+	off, after := cfg.Project.EffectiveFiledForHelpRelease()
+	if reason := github.FiledForHelpRefusal(github.ParseFiledForHelpMarker(view.Body), agent, off, after, view.CreatedAt, time.Now()); reason != "" {
+		return reason
 	}
 	for _, l := range view.Labels {
 		if !claims.IsClaimedByLabel(l) {
