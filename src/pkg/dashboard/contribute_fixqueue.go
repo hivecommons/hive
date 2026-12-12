@@ -1184,10 +1184,18 @@ var relayCLICredentialFailures = []string{
 // headless agent CLI itself exited with an error.
 const relayHeadlessCLIErrorPrefix = "headless cli exited with error:"
 
+// relayCLIModelUnavailable is the lower-cased refusal an agent CLI prints
+// when the model the contributor configured is unknown to its provider or
+// not granted to the contributor's account ("model `x` does not exist or you
+// lack access"). A fix-pr assignment names no model, so the model is the
+// contributor's own setting (hivecommons/hive#23459).
+const relayCLIModelUnavailable = "does not exist or you lack access"
+
 // relayEnvironmentFailure reports whether a relay's task_failed blames the
 // contributor's runtime rather than the work: the relay declared
 // failure_kind "environment", or reason shows its agent CLI could not
-// authenticate or has exhausted its organization's monthly spend limit.
+// authenticate, has exhausted its organization's monthly spend limit, or
+// cannot reach the model the contributor configured.
 // The relay may send no kind for these failures, hence the reason match.
 // The answer picks a log level and the run record's failure kind
 // (recordedTaskFailureKind); it never touches retries or cooldowns.
@@ -1196,10 +1204,12 @@ func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 		return true
 	}
 	lower := strings.ToLower(reason)
-	// Match the CLI's own refusal, not a generic mention of a spend limit in
-	// task output. This is the contributor's provider account, not the hub.
+	// Match the CLI's own refusal, not a generic mention of a spend limit or
+	// a missing model in task output. This is the contributor's provider
+	// account, not the hub.
 	if strings.Contains(lower, relayHeadlessCLIErrorPrefix) &&
-		strings.Contains(lower, "you've hit your org's monthly spend limit") {
+		(strings.Contains(lower, "you've hit your org's monthly spend limit") ||
+			strings.Contains(lower, relayCLIModelUnavailable)) {
 		return true
 	}
 	for _, phrase := range relayCLICredentialFailures {

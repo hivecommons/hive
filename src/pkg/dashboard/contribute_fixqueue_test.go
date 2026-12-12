@@ -471,6 +471,8 @@ func TestFixQueueGiveUpLevelFollowsFailureCause(t *testing.T) {
 		{"declared environment failure", WSMessage{Reason: "headless CLI exited with error: code 1", FailureKind: TaskFailureKindEnvironment}, slog.LevelInfo},
 		{"CLI organization spend limit", WSMessage{Reason: "headless CLI exited with error: code 1: You've hit your org's monthly spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage · your weekly limit resets Dec 8, 3pm (UTC)"}, slog.LevelInfo},
 		{"task mentioning spend limit", WSMessage{Reason: "tests failed: monthly spend limit calculation incorrect"}, slog.LevelWarn},
+		{"CLI model unavailable", WSMessage{Reason: "headless CLI exited with error: code 1: agent loop failed: model failed: model `muse-ember` does not exist or you lack access [request_id=9b92dbb3-7cab-48b2-a87a-6f77308971c4]"}, slog.LevelInfo},
+		{"task mentioning missing model", WSMessage{Reason: "tests failed: model `x` does not exist or you lack access"}, slog.LevelWarn},
 		{"work failure", WSMessage{Reason: "headless CLI exited with error: code 1: tests still failing"}, slog.LevelWarn},
 	}
 	for _, tc := range cases {

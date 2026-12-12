@@ -24,6 +24,7 @@ func TestRecordedTaskFailureKindClassifiesAccountRefusals(t *testing.T) {
 		{"spend limit, unknown kind", WSMessage{Reason: spendLimitReason, FailureKind: "bogus"}, TaskFailureKindEnvironment},
 		{"CLI not logged in, no kind", WSMessage{Reason: "headless CLI exited with error: code 1: Not logged in · Please run /login"}, TaskFailureKindEnvironment},
 		{"credential phrase without CLI prefix", WSMessage{Reason: "TestLogin failed: got \"invalid api key\""}, TaskFailureKindUnspecified},
+		{"CLI model unavailable, no kind", WSMessage{Reason: "headless CLI exited with error: code 1: agent loop failed: model failed: model `muse-ember` does not exist or you lack access"}, TaskFailureKindEnvironment},
 		{"declared task failure kept", WSMessage{Reason: spendLimitReason, FailureKind: TaskFailureKindTask}, TaskFailureKindTask},
 		{"work failure stays unspecified", WSMessage{Reason: "headless CLI exited with error: code 1: tests still failing"}, TaskFailureKindUnspecified},
 	}
