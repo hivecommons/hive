@@ -123,7 +123,7 @@ How to read it:
 - `↓N vs candidate` (amber) — N commits are on `candidate` that `stable` does not have: the promotion backlog for that hop.
 - `↑N` (blue) — N commits are on this channel that its upstream does not have. Both arrows can appear at once: the channels follow different branches, and a branch synced from another both carries commits the other lacks and misses commits merged since the sync. GitHub's compare API reports this as *diverged*, and the UI shows **both** counts rather than collapsing them into a direction that does not exist. The tooltip spells out the full sentence.
 - `in sync with candidate` — the two stages resolve to the same commit (or the compare returned no counts).
-- `↓N 3d 5h vs candidate` — when a row is a plain ancestor of its upstream (compare status *behind*), the amber duration after the count is how much **older** the promoted build is than the upstream's: the difference between the two rows' commit timestamps. It appears only for that pure-behind case. A *diverged* pair (`candidate` on v5 vs `edge` on v6) shares no single line of history, so a time gap there would compare two unrelated clocks — those rows show commit counts only.
+- `↓N 3d 5h vs candidate` — when a row is a plain ancestor of its upstream (compare status *behind*), the amber duration after the count is how much **older** the promoted build is than the upstream's: the difference between the two rows' commit timestamps. It appears only for that pure-behind case. A *diverged* pair (for example, a `stable` still on a v5 build vs `candidate` on v6) shares no single line of history, so a time gap there would compare two unrelated clocks — those rows show commit counts only.
 - **No distance shown at all** — the compare could not be resolved. This is deliberate: rendering `0` would read as "level with upstream", the one answer that must never be guessed, since it turns a stalled promotion into a healthy-looking row.
 
 Each row also carries the **commit timestamp** of the build it points at (`<sha> 2026-09-21 16:51`, viewer's local time, minute precision; the tooltip has the UTC RFC3339 value). It is the committer date of that SHA, fetched hub-side (`pkg/hub/channel_commit_date.go`) and cached permanently. A row whose date could not be fetched shows no stamp rather than a placeholder.
@@ -148,7 +148,7 @@ The hive's tracked channel is stored hub-side in the per-hive metadata record (`
 
 ## Spoke navbar badge
 
-A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v5) · floating`. The linked short SHA identifies the running build, `stable (v5)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v5-latest` renders as `a1b2c3d · v5 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v5 · pinned`.
+A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
 
 The tooltip includes the running SHA, channel when present, built-from branch, authoritative Deployment image ref, and tracking mode. The spoke derives both channel and tracking mode server-side from its cached in-cluster Deployment image lookup; browser code does not infer mutability from tag strings. If the Deployment cannot be read (for example, during a plain `docker run`) or its image ref is malformed, the badge says `tracking unknown` and the API does not expose the untrusted ref. This preserves the distinction between unknown provenance and an intentional pin. The channel portion was introduced by [#3762](https://github.com/hivecommons/hive/pull/3762); the tracking detail is specified by [#6321](https://github.com/hivecommons/hive/issues/6321).
 
@@ -171,7 +171,7 @@ a newer image. Your hive still has to notice that target and roll onto it. The
 normal path is:
 
 1. **A build becomes eligible for `stable`.** The stable-promotion workflow runs
-   about hourly and promotes the newest `v5` build that passed the
+   about hourly and promotes the newest `v6` candidate that passed the
    [24-hour stable soak](stable-soak-policy.md). Moving `stable` is a retag of an
    already-built image, not a rebuild.
 2. **The hub refreshes its channel answer.** The hub caches channel resolution
@@ -217,7 +217,7 @@ normal path is:
    `autoUpdate.heldReason` / `heldAt`, so a missed window is explained instead
    of only showing the previous upgrade. On a `stable` hive the `Next update`
    / `overdue since` line is the **channel's** next promotion estimate (the
-   newest `v5` build's 24-hour soak deadline), not your hive's daily or weekly
+   newest `v6` candidate's 24-hour soak deadline), not your hive's daily or weekly
    window; `overdue since` means a build crossed the soak line and the hub has
    not promoted it yet, and says nothing about whether your hive rolled.
    While a hub-managed spoke drains in-flight agent kicks before restarting
@@ -280,7 +280,8 @@ All three images have their line's channels in the `hivecommons` org:
 `ghcr.io/kubestellar/hive-contributor` stopped updating on 2026-12-01. Anything
 still pinned to them keeps pulling stale tags; switch to the
 `ghcr.io/hivecommons/...` names above. Only release branches
-(`v5`, `v6`) publish channels, never feature branches.
+that own a channel (`v6`, and `v5` until #23194 merges) publish channels, never
+`v7` or feature branches.
 
 Publishing is monotonic by workflow run number. Each successful multi-arch
 build gets its immutable short-SHA tag even if a newer merge already landed.
