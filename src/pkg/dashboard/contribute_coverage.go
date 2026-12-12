@@ -85,7 +85,7 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		return nil
 	}
 	type candidate struct {
-		role, login, identity, tier string
+		role, login, identity, account, tier string
 	}
 	var candidates []candidate
 	h.mu.RLock()
@@ -107,7 +107,7 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
 		}
-		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), tier: tier})
+		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
 	}
 	h.mu.RUnlock()
 
@@ -131,7 +131,7 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		if _, held := h.contributorQuotaHoldActive(cand.identity, now); held {
 			continue
 		}
-		if h.tierRateLimitReached(cand.identity, cand.tier, now).Reason != "" {
+		if h.tierRateLimitReached(cand.account, cand.tier, now).Reason != "" {
 			continue
 		}
 		if byRole[cand.role] == nil {

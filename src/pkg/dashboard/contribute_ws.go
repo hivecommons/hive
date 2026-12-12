@@ -4913,7 +4913,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		h.revokeLease(identityOf(contributor), msg.TaskID)
 		h.auditRelay(contributor, agentaudit.AuditRelayTaskDeclined, declined, "reason", auditRelayText(msg.Reason))
 		if msg.Reason == taskDeclinedOutOfScope {
-			h.unrecordAssignment(identityOf(contributor), assignedAt)
+			h.unrecordAssignment(accountOf(contributor), assignedAt)
 		}
 		h.logger.Info("[contribute-ws] task declined by contributor preflight",
 			"username", contributor.profile.GitHubUsername,
@@ -6869,14 +6869,26 @@ func sanitizeSessionLabel(s string) string {
 	return b.String()
 }
 
-func identityOf(c *ContributorConnection) string {
+// accountOf returns the bare per-account identity (the ContributorID, or the
+// GitHub username when no ID is recorded) WITHOUT the session suffix. The
+// tier-limit accounting in selection — concurrent holds and the hourly/daily
+// assignment windows — keys on the account, so distinct HIVE_SESSION relays
+// under one account share one allowance instead of multiplying it per relay
+// (#23486). Leases, cooldowns, failure streaks and ownership stay keyed on
+// the session-scoped identityOf, so concurrent relays still hold independent
+// task slots.
+func accountOf(c *ContributorConnection) string {
 	if c == nil || c.profile == nil {
 		return ""
 	}
-	base := c.profile.ContributorID
-	if base == "" {
-		base = c.profile.GitHubUsername
+	if c.profile.ContributorID != "" {
+		return c.profile.ContributorID
 	}
+	return c.profile.GitHubUsername
+}
+
+func identityOf(c *ContributorConnection) string {
+	base := accountOf(c)
 	// Session-scoped identity (multi-session-per-account): a distinct session
 	// label lets concurrent relays under one account hold independent task
 	// leases/cooldowns/ownership. Empty session preserves the historical bare

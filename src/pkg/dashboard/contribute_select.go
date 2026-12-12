@@ -64,12 +64,12 @@ const (
 	// hub.disabled_tiers, so the operator has switched that tier off.
 	taskUnavailableTierDisabled = "tier_disabled"
 	// taskUnavailableConcurrencyLimit: assigning would exceed the tier's
-	// tier_limits.max_concurrent for this identity (counting every live
-	// connection this identity holds).
+	// tier_limits.max_concurrent for this account (counting every live
+	// connection across all of the account's sessions, #23486).
 	taskUnavailableConcurrencyLimit = "concurrency_limit"
 	// taskUnavailableHourlyLimit / taskUnavailableDailyLimit (#2566): assigning
 	// would exceed the tier's tier_limits.max_per_hour / max_per_day for this
-	// identity, counting the assignments handed out inside the trailing
+	// account, counting the assignments handed out inside the trailing
 	// rateLimitHourWindow / rateLimitDayWindow. These mirror the enforced-refusal
 	// shape of taskUnavailableConcurrencyLimit (#2436) and the tier_disabled gate:
 	// the fields were admin-writable and displayed by the #2562 control-plane but
@@ -178,10 +178,12 @@ type tierRateLimitHit struct {
 	Count, Max int
 }
 
-// tierRateLimitReached is the one rule for "this identity has used up its
+// tierRateLimitReached is the one rule for "this account has used up its
 // hourly or daily task allowance" (#2566). selectTaskPass refuses work with it,
 // and RoleCoverage uses it so a relay that selection refuses for this reason
-// does not count as contributor-first cover.
+// does not count as contributor-first cover. Callers pass the per-account key
+// (accountOf), so distinct sessions under one account share one allowance
+// (#23486); leases, cooldowns and failure streaks stay session-scoped.
 //
 // The limits are hub.tier_limits[tier] for the connection's trust tier, and
 // nothing else: config load fills in the shipped row for each built-in tier
@@ -294,7 +296,7 @@ func (h *ContributeWSHub) rollbackAssignmentClaim(c *ContributorConnection, task
 	c.currentTaskGen = h.nextTaskGen()
 	c.mu.Unlock()
 	h.revokeLease(identityOf(c), taskID)
-	h.unrecordAssignment(identityOf(c), assignedAt)
+	h.unrecordAssignment(accountOf(c), assignedAt)
 	if releaseClaim && task.Forge == config.ForgeForgejo {
 		if ledger := h.claimsLedger(); ledger != nil {
 			ledger.ReleaseByHolderID(identityOf(c), "assignment not delivered", task.Key)
@@ -731,10 +733,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	}
 
 	// activeIssues tracks issues already held by SOME live connection so we do
-	// not double-assign the same work item. identityHolds counts, per identity,
-	// how many tasks that identity currently holds across ALL of its live
-	// connections — the source of truth for the #2436 finding 3 concurrency gate
-	// (one identity opening several connections must not exceed MaxConcurrent).
+	// not double-assign the same work item. identityHolds counts, per account,
+	// how many tasks that account currently holds across ALL of its live
+	// connections and sessions — the source of truth for the #2436 finding 3
+	// concurrency gate (one account opening several connections or sessions
+	// must not exceed MaxConcurrent, #23486).
 	activeIssues := make(map[string]bool)
 	identityHolds := make(map[string]int)
 	h.mu.RLock()
@@ -745,7 +748,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			for _, key := range conn.currentTask.heldKeys() {
 				activeIssues[key] = true
 			}
-			identityHolds[identityOf(conn)]++
+			identityHolds[accountOf(conn)]++
 		}
 		conn.mu.Unlock()
 	}
@@ -795,13 +798,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// shipped, at the task_assign site below.
 	if h.server.deps != nil && h.server.deps.Config != nil {
 		if limits, ok := h.server.deps.Config.Hub.TierLimits[tier]; ok {
-			if limits.MaxConcurrent > 0 && identityHolds[identityOf(c)] >= limits.MaxConcurrent {
+			if limits.MaxConcurrent > 0 && identityHolds[accountOf(c)] >= limits.MaxConcurrent {
 				h.logger.Warn("[contribute-ws] refusing task: concurrency limit reached",
 					"username", identityOf(c), "tier", tier,
-					"held", identityHolds[identityOf(c)], "max_concurrent", limits.MaxConcurrent)
+					"held", identityHolds[accountOf(c)], "max_concurrent", limits.MaxConcurrent)
 				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
 					"concurrency limit for tier "+tier+": holding "+
-						strconv.Itoa(identityHolds[identityOf(c)])+" of "+
+						strconv.Itoa(identityHolds[accountOf(c)])+" of "+
 						strconv.Itoa(limits.MaxConcurrent))
 				return h.taskUnavailable(taskUnavailableConcurrencyLimit)
 			}
@@ -809,7 +812,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	}
 	// The hourly/daily caps live in tierRateLimitReached, which RoleCoverage
 	// shares, so a relay refused here is never reported as covering its role.
-	switch hit := h.tierRateLimitReached(identityOf(c), tier, time.Now()); hit.Reason {
+	switch hit := h.tierRateLimitReached(accountOf(c), tier, time.Now()); hit.Reason {
 	case taskUnavailableHourlyLimit:
 		h.logger.Warn("[contribute-ws] refusing task: hourly rate limit reached",
 			"username", identityOf(c), "tier", tier,
@@ -1890,9 +1893,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// max_per_day. Recorded here, under the lock, so the next selection's count
 	// is exact; a refused pass (which returns early above) never consumes a slot,
 	// and a claim that fails to ship hands its slot back through
-	// rollbackAssignment (#7775). Uses the same identity key as the concurrency
+	// rollbackAssignment (#7775). Uses the same account key as the concurrency
 	// gate.
-	h.recordAssignment(identityOf(c), assignedAt)
+	h.recordAssignment(accountOf(c), assignedAt)
 
 	// The ledger claim is the record every other taker reads: a hive agent's
 	// claim gate (issueClaimCommit) and its kick filter see the ledger, never
