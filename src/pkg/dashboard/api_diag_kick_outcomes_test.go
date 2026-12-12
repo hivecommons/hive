@@ -34,7 +34,24 @@ func (f *kickOutcomeDiagFixture) Recent(agent string, n int) (any, any) {
 	if len(kicks) == 0 {
 		return nil, []any{}
 	}
-	return kicks[0], kicks
+	return kickOutcomeDiagSummary(kicks[0]), kicks
+}
+
+// kickOutcomeDiagSummary is the one-line shape Recent promises for its latest
+// return: kind, summary and time only. Returning the stored kick verbatim
+// leaks the detail fields (trigger, times, quote) into a read-only read.
+func kickOutcomeDiagSummary(entry any) any {
+	m, ok := entry.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]any, 4)
+	for _, k := range []string{"id", "kind", "summary", "at"} {
+		if v, ok := m[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func kickOutcomeDiagServer(t *testing.T) *Server {
@@ -265,6 +282,9 @@ func TestDiagKickOutcomesThroughInHiveProvider(t *testing.T) {
 
 func TestDiagKickOutcomesRoleStaysUnderTheResultCap(t *testing.T) {
 	s := kickOutcomeDiagServer(t)
+	// This test owns the whole role: kickOutcomeDiagServer also configures a
+	// reviewer with no kicks, which is not what a cap test wants to measure.
+	s.deps.Config.Agents = map[string]config.AgentConfig{}
 	// A role of many agents, each with a full ten-kick history: over the cap
 	// unless the role read trims. Each kick repeats an agent-written quote so
 	// the result is genuinely large.
