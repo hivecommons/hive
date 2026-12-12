@@ -21,6 +21,10 @@ type ProducerHoldConfig struct {
 	Until *time.Time `yaml:"until,omitempty" json:"until,omitempty"`
 	// Reason is the operator's free-text note, shown in the banner.
 	Reason string `yaml:"reason,omitempty" json:"reason,omitempty"`
+	// SetBy is the identity that engaged or last updated Drain mode.
+	SetBy string `yaml:"set_by,omitempty" json:"set_by,omitempty"`
+	// SetAt is when Drain mode was engaged or last updated.
+	SetAt *time.Time `yaml:"set_at,omitempty" json:"set_at,omitempty"`
 	// Saved is mode -> agent -> the cadence that was in place before the first
 	// engage. Empty when not engaged. A second engage must never overwrite it.
 	Saved map[string]map[string]Cadence `yaml:"saved,omitempty" json:"saved,omitempty"`

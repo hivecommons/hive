@@ -1053,7 +1053,3 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
-governor.producer_hold.engaged # runtime state of Drain mode (#22459), written by POST /api/producers/hold; not an operator setting
-governor.producer_hold.until # see governor.producer_hold.engaged
-governor.producer_hold.reason # see governor.producer_hold.engaged
-governor.producer_hold.saved.<key> # see governor.producer_hold.engaged

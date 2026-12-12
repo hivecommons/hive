@@ -340,8 +340,8 @@ capped at 256 KiB.
 
 | Tool                           | Returns                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hive_status`                  | Hive status summary                                                                                                                              |
-| `fleet_status`                 | Fleet state, including memory limit and out-of-memory kills (see note 1)                                                                         |
+| `hive_status`                  | Hive status summary (includes `governor.producer_hold` while Drain mode is engaged)                                                              |
+| `fleet_status`                 | Fleet state, including `governor.producer_hold` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1)                   |
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
@@ -558,7 +558,9 @@ The sections:
   loader accepts it, plus `skills.default` and each agent's skills).
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
-- **Panels the tabs load:** `upstream_watch`, `linear_agent`,
+- **Panels the tabs load:** `producer_hold` (Drain mode state: `engaged`,
+  `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
+  `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
@@ -1209,7 +1211,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
-| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
+| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
@@ -1893,6 +1895,20 @@ without the emoji) on or off.
 {"operation": "governor.general_settings", "args": {"eval_interval_s": 300}}
 {"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
 {"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
+```
+
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the current Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`) or from `governor.producer_hold` in `hive_status` and `fleet_status` while a hold is engaged.
+
+- **`action` is required:** `"hold"` or `"release"`.
+- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; omit both for an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
+- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged updates `until` (and `reason` when supplied, preserving the existing reason otherwise) without overwriting the saved original cadences.
+- **Preview names affected producers:** `write_preview` reads `settings_read` section `producer_hold` and lists the producing agents that will be paused, kept paused, or restored.
+- **Exact restore and audit:** `action: "release"` restores every saved `(mode, agent)` cadence byte-for-byte, and both actions write `producer_hold` / `producer_release` audit rows with `via=admin-mcp`.
+
+```json
+{"operation": "governor.producer_hold", "args": {"action": "hold", "for_s": 28800, "reason": "overnight drain"}}
+{"operation": "governor.producer_hold", "args": {"action": "hold", "until": "2026-12-12T18:00:00Z"}}
+{"operation": "governor.producer_hold", "args": {"action": "release"}}
 ```
 
 ### Contributor queue
