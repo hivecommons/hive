@@ -858,6 +858,86 @@ func TestHubSelfReportIngestCreateRetriesWithKnownLabelsNeverNone(t *testing.T) 
 	}
 }
 
+// TestSelfReportObservationFallbackLabelsKeepObservationAndPark: a fleet
+// observation must never be created without its observation label, and must be
+// parked at stage/045-needs-decision so it cannot enter the contributor queue,
+// even when the spoke's label set is rejected and the relay falls back.
+func TestSelfReportObservationFallbackLabelsKeepObservationAndPark(t *testing.T) {
+	for name, labels := range map[string][]string{
+		"fallback": selfReportFallbackLabels(selfReportObservationClass),
+		"minimal":  selfReportMinimalLabels(selfReportObservationClass),
+	} {
+		joined := strings.Join(labels, ",")
+		for _, want := range []string{selfReportObservationLabel, config.DefaultNeedsDecisionLabel} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("%s labels = %v, missing %q", name, labels, want)
+			}
+		}
+	}
+	if got := selfReportMinimalLabels("agent_stall"); strings.Join(got, ",") != selfReportRelayLabel {
+		t.Fatalf("non-observation minimal labels = %v, want just %s", got, selfReportRelayLabel)
+	}
+}
+
+// TestHubSelfReportRecoverKeepsFleetIssueOpenWhileOtherHivesRemain: one hive
+// recovering from a fleet observation clears only its own affected line. The
+// issue closes only when the last affected hive clears.
+func TestHubSelfReportRecoverKeepsFleetIssueOpenWhileOtherHivesRemain(t *testing.T) {
+	resetSelfReportRate(t)
+	var paths []string
+	var patchedBody string
+	body := "<!-- hive-fleet-fingerprint:h1:queue-growth -->\n" +
+		fleetreport.AffectedBlock{Hives: []fleetreport.AffectedHive{
+			{Hive: "h1", Owners: []string{"alice"}, Seen: 1},
+			{Hive: "h2", Owners: []string{"bob"}, Seen: 1},
+		}, Seen: 2}.Render()
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		switch {
+		case r.URL.Path == "/search/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{
+				"number": 7, "html_url": "https://github.com/hivecommons/hive/issues/7",
+				"body":   body,
+				"labels": []map[string]any{{"name": "hive-observation"}},
+			}}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/hivecommons/hive/issues/7":
+			var payload map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Fatalf("decode patch: %v", err)
+			}
+			patchedBody = payload["body"]
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7})
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+		}
+	}
+	interceptFeedbackGitHub(t, handler)
+	s := npsTestHub("h1")
+	req := `{"action":"recover","hive_id":"h1","fingerprint":"h1:queue-growth","class":"observation","repo":"acme/widgets","body":"cleared"}`
+	rec := selfReportIngest(s, req, s.heartbeatKeyFor("h1"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var out selfReportRelayResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || !out.OK || out.Reason != selfReportStillAffectedReason {
+		t.Fatalf("response=%s err=%v", rec.Body.String(), err)
+	}
+	blk, ok := fleetreport.ParseAffected(patchedBody)
+	if !ok || len(blk.Hives) != 1 || blk.Hives[0].Hive != "h2" {
+		t.Fatalf("patched affected block = %+v ok=%t:\n%s", blk, ok, patchedBody)
+	}
+	if strings.Contains(patchedBody, "h1") {
+		t.Fatalf("cleared hive still named:\n%s", patchedBody)
+	}
+	// The recovery made one body patch and no second (close) patch.
+	if strings.Join(paths, ",") != "GET /search/issues,POST /repos/hivecommons/hive/issues/7/comments,PATCH /repos/hivecommons/hive/issues/7" {
+		t.Fatalf("github calls = %v", paths)
+	}
+}
+
 // selfReportLegacyBody is what a spoke still on a pre-#13470 build sends for
 // a standalone ACMM-shortfall report: a "Fleet report:" title and no class
 // (hivecommons/hive#13567 was one, from 5.186.4-22-g20cec0241).

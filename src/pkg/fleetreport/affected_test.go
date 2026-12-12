@@ -97,6 +97,52 @@ func TestAffectedBlockPerHiveOwnersRoundTrip(t *testing.T) {
 	}
 }
 
+// TestRemoveAffectedClearsOneHiveAndKeepsTheRest pins the fleet-issue close
+// rule: a recovering hive removes only its own line, and the remaining count
+// tells the relay whether the issue may close.
+func TestRemoveAffectedClearsOneHiveAndKeepsTheRest(t *testing.T) {
+	body := AffectedBlock{
+		Hives: []AffectedHive{
+			{Hive: "h1", Name: "Hosted One", Owners: []string{"alice"}, Seen: 2},
+			{Hive: "h2", Owners: []string{"bob"}, Seen: 1},
+		},
+		Repos: []string{"acme/widget"},
+		Seen:  3,
+	}.Render()
+	next, remaining, changed := RemoveAffected(body, "h1")
+	if !changed || remaining != 1 {
+		t.Fatalf("RemoveAffected changed=%t remaining=%d, want true/1", changed, remaining)
+	}
+	blk, ok := ParseAffected(next)
+	if !ok || len(blk.Hives) != 1 || blk.Hives[0].Hive != "h2" {
+		t.Fatalf("remaining block = %+v ok=%t:\n%s", blk, ok, next)
+	}
+	if len(blk.Repos) != 1 || blk.Repos[0] != "acme/widget" {
+		t.Fatalf("repos union dropped: %v", blk.Repos)
+	}
+	if strings.Contains(next, "h1") {
+		t.Fatalf("recovered hive still named:\n%s", next)
+	}
+
+	// The last hive leaves the block empty, so the caller closes the issue.
+	last, remaining, changed := RemoveAffected(next, "h2")
+	_ = last
+	if !changed || remaining != 0 {
+		t.Fatalf("last removal changed=%t remaining=%d, want true/0", changed, remaining)
+	}
+
+	// A body with no block is legacy single-owner: unchanged, remaining 0.
+	legacy := "<!-- hive-fleet-fingerprint:x -->\n| hive id | h1 |"
+	same, remaining, changed := RemoveAffected(legacy, "h1")
+	if same != legacy || remaining != 0 || changed {
+		t.Fatalf("legacy body changed: same=%t remaining=%d changed=%t", same == legacy, remaining, changed)
+	}
+	// A hive not present changes nothing.
+	if _, _, changed := RemoveAffected(body, "h9"); changed {
+		t.Fatal("removing an absent hive reported a change")
+	}
+}
+
 func TestAffectedBlockLegacyInlineGainsOwnersOnNextSweep(t *testing.T) {
 	// The exact block hivecommons/hive#12529 carried.
 	legacy := "<!-- hive:selfreport fp=92fd hive=hosted-llm-d-incubation-llm-d-fast-m-yfzz -->\n\n" +

@@ -34,6 +34,9 @@ const (
 	// selfReportCreateDeferredReason answers a join_only request that found no
 	// issue to join; cmd/hive mirrors this literal.
 	selfReportCreateDeferredReason = "create_deferred"
+	// selfReportStillAffectedReason answers a recovery that cleared one hive
+	// while other hives on the same fleet issue still report the condition.
+	selfReportStillAffectedReason = "still_affected"
 )
 
 // selfReportRate reuses the feedback limiter shape (per-hive, 24h window,
@@ -311,6 +314,24 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 			npsJSONError(w, "failed to comment on observation issue", http.StatusBadGateway)
 			return
 		}
+		// A fleet observation is one issue per cause covering many hives. A
+		// recovering hive clears only its own line; the issue closes when no
+		// affected hive remains. A body with no affected block is a legacy
+		// single-owner observation and closes immediately, as before.
+		if newBody, remaining, changed := fleetreport.RemoveAffected(existing.Body, req.HiveID); changed && remaining > 0 {
+			if err := patchHubGitHubIssueBody(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, newBody); err != nil {
+				if s.logger != nil {
+					s.logger.Error("selfreport relay: could not drop the recovered hive from the affected block", "hive", req.HiveID, "issue", existing.Number, "error", err)
+				}
+				npsJSONError(w, "failed to update observation issue", http.StatusBadGateway)
+				return
+			}
+			if s.logger != nil {
+				s.logger.Info("selfreport relay: hive cleared but other hives are still affected", "hive", req.HiveID, "issue", existing.Number, "remaining", remaining)
+			}
+			writeSelfReportRelayResponse(w, http.StatusOK, selfReportRelayResponse{OK: true, Number: existing.Number, URL: existing.URL, Reason: selfReportStillAffectedReason})
+			return
+		}
 		if err := closeHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number); err != nil {
 			if s.logger != nil {
 				s.logger.Error("selfreport relay: recovery close failed", "hive", req.HiveID, "issue", existing.Number, "error", err)
@@ -375,10 +396,21 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 		// (hivecommons/hive#12539); the seen marker above names the hive.
 		_ = postHubGitHubIssueLabels(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, []string{selfReportRelayLabel})
 		// Every hive-filed report (runtime-error and ACMM shortfall, #13470)
-		// carries the block; observation issues do not, and the hub never
-		// appends one to them.
-		if strings.Contains(existing.Body, fleetreport.AffectedBlockStart) {
-			if newBody, changed := fleetreport.UpdateAffected(existing.Body, s.selfReportAffectedEntry(req, time.Now()), req.Repos, true); changed {
+		// carries the block, and a fleet observation now carries one too so the
+		// issue closes only when every affected hive has cleared. An
+		// observation filed by an older spoke has no block: seed it with the
+		// hive named in its evidence and this joining hive, so from now on the
+		// close rule can see everyone. Spokes must still not append a block to
+		// a non-observation issue that has none.
+		joinBody, hasBlock := existing.Body, strings.Contains(existing.Body, fleetreport.AffectedBlockStart)
+		if !hasBlock && req.Class == selfReportObservationClass {
+			if owner := selfReportObservationHiveID(existing.Body); owner != "" {
+				joinBody, _ = fleetreport.UpdateAffected(existing.Body, fleetreport.AffectedHive{Hive: owner, Seen: 1}, nil, false)
+				hasBlock = true
+			}
+		}
+		if hasBlock {
+			if newBody, changed := fleetreport.UpdateAffected(joinBody, s.selfReportAffectedEntry(req, time.Now()), req.Repos, true); changed {
 				if err := patchHubGitHubIssueBody(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, existing.Number, newBody); err != nil && s.logger != nil {
 					s.logger.Warn("selfreport relay: could not update affected-hives block", "hive", req.HiveID, "issue", existing.Number, "error", err)
 				}
@@ -437,7 +469,7 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 		// how hivecommons/hive#13465 landed unlabelled (#13470).
 		res, status, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, selfReportFallbackLabels(req.Class))
 		if err != nil && status == http.StatusUnprocessableEntity {
-			res, _, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, []string{selfReportRelayLabel})
+			res, _, err = postHubGitHubIssue(r.Context(), client, feedbackGitHubAPIBase, token, owner, repo, req.Title, req.Body, selfReportMinimalLabels(req.Class))
 		}
 	}
 	if err != nil {
@@ -455,14 +487,28 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 }
 
 // selfReportFallbackLabels is the create retry's label set when the spoke's
-// full set was rejected: the core self-report labels plus the observation
-// label for observation reports. All of them exist in the report repo.
+// full set was rejected: the core self-report labels plus, for observation
+// reports, the observation label and the needs-decision park. A fleet
+// observation must never land in the contributor queue, so the retry keeps it
+// parked for a person exactly like the primary label set does.
 func selfReportFallbackLabels(class string) []string {
 	labels := fleetreport.CoreSelfReportLabels()
 	if class == selfReportObservationClass {
-		labels = append(labels, selfReportObservationLabel)
+		labels = append(labels, selfReportObservationLabel, config.DefaultNeedsDecisionLabel)
 	}
 	return labels
+}
+
+// selfReportMinimalLabels is the last-resort label set when even the fallback
+// set was rejected. An observation keeps its observation label and park so it
+// never enters the contributor queue; an observation that cannot carry them is
+// better retried than created unlabelled. Non-observation reports keep the
+// relay label alone, as before.
+func selfReportMinimalLabels(class string) []string {
+	if class == selfReportObservationClass {
+		return []string{selfReportRelayLabel, selfReportObservationLabel, config.DefaultNeedsDecisionLabel}
+	}
+	return []string{selfReportRelayLabel}
 }
 
 // selfReportLegacyRetiredReason is the 410 body an old spoke gets when its
@@ -546,22 +592,55 @@ func findSelfReportTrackerForHive(ctx context.Context, client *http.Client, apiB
 	return feedbackIssueResult{}, nil
 }
 
-// selfReportObservationBelongsToHive reads the evidence field emitted by
-// fleetreport.BuildObservationReport. Missing, malformed or duplicate ownership
-// fields fail closed, including when the fingerprint looks hive-scoped.
+// selfReportObservationBelongsToHive reports whether a hive may comment on or
+// clear a matched observation issue. A fleet observation is filed once per
+// cause and covers many hives, so membership is the issue's Affected-hives
+// block when it has one: any hive listed there may recover itself. Issues
+// filed before the block existed fall back to the evidence field emitted by
+// fleetreport.BuildObservationReport, where missing, malformed or duplicate
+// ownership fields fail closed, including when the fingerprint looks
+// hive-scoped.
 func selfReportObservationBelongsToHive(body, hiveID string) bool {
+	want := strings.TrimSpace(hiveID)
+	if want == "" {
+		return false
+	}
+	if blk, ok := fleetreport.ParseAffected(body); ok && len(blk.Hives) > 0 {
+		wantKey := fleetreport.NormalizeHiveKey(want)
+		for _, h := range blk.Hives {
+			if fleetreport.NormalizeHiveKey(h.Hive) == wantKey {
+				return true
+			}
+		}
+		return false
+	}
+	return selfReportObservationHiveID(body) == want
+}
+
+// selfReportObservationHiveID returns the single hive id recorded in the
+// observation's evidence table, or "" when the row is missing, duplicated or
+// malformed. It is the fallback ownership proof for issues filed before the
+// Affected-hives block existed.
+func selfReportObservationHiveID(body string) string {
 	found := false
+	id := ""
 	for _, line := range strings.Split(body, "\n") {
 		cells := strings.Split(strings.TrimSpace(line), "|")
 		if len(cells) < 2 || strings.TrimSpace(cells[1]) != "hive id" {
 			continue
 		}
-		if found || len(cells) != 4 || strings.TrimSpace(cells[0]) != "" || strings.TrimSpace(cells[3]) != "" || strings.TrimSpace(cells[2]) != hiveID {
-			return false
+		// A second ownership row is ambiguous: fail closed even when the first
+		// row's value is empty.
+		if found || len(cells) != 4 || strings.TrimSpace(cells[0]) != "" || strings.TrimSpace(cells[3]) != "" {
+			return ""
 		}
 		found = true
+		id = strings.TrimSpace(cells[2])
 	}
-	return found
+	if !found {
+		return ""
+	}
+	return id
 }
 
 func writeSelfReportRelayResponse(w http.ResponseWriter, status int, resp selfReportRelayResponse) {
