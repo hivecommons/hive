@@ -1,0 +1,1 @@
+- On a 1920px-wide screen, skins that place sections in the wide aside lane (Calm Hive, Broadsheet, Mission Control and others) now start that lane beside the first section instead of leaving a blank column beside Overview, and an aside section that is hidden no longer opens an empty lane ([#23457](https://github.com/hivecommons/hive/issues/23457)).
