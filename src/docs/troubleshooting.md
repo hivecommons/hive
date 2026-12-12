@@ -984,12 +984,14 @@ If the status bar shows `[live]` and output really has stopped, the agent is idl
 
 The browser terminal is a live `tmux` attach rendered by ttyd/xterm.js, which means **two** things own the mouse and neither is your browser:
 
-1. **tmux mouse mode owns an ordinary drag** (it is what makes the scroll wheel page back through history). Hold **⇧ Shift** while dragging to bypass it and make a normal terminal selection.
+1. **tmux mouse mode owns an ordinary drag** (it is what makes the scroll wheel page back through history). Hold **⇧ Shift** (on macOS, **⌥ Option**) while dragging to bypass it and make a normal terminal selection.
 2. **xterm.js keeps that selection in its own model, not in the page**, so until [#9941](https://github.com/hivecommons/hive/issues/9941) the browser's Copy command had nothing of the pane to copy — ⌘C appeared to work and pasted whatever the clipboard already held, most visibly in Firefox.
 
 With the selection made, **⌘C** (macOS) or **Ctrl+Shift+C** (Linux/Windows) copies it; the terminal page now answers that gesture itself, as it does the browser's Edit ▸ Copy. A plain **Ctrl+C** is deliberately left alone — it is still SIGINT for the agent's pane. Pasting in is the browser's own: **⌘V** or **Ctrl+Shift+V**.
 
 **An ordinary drag inside an agent CLI selects in the CLI, not the terminal.** Agent CLIs turn mouse reporting on, so tmux hands a plain drag to the application, which copies its selection with an OSC 52 escape (and may toast a tmux paste hint). The browser terminal now forwards that copy to your clipboard ([#9941](https://github.com/hivecommons/hive/issues/9941)); if your browser refused the write, press ⌘C or Ctrl+Shift+C once on the terminal and the CLI's last copy is put on the clipboard from inside that keystroke.
+
+**In an Inception (spek) session a plain drag copies nothing.** Sessions keep tmux's `set-clipboard off`, so a session can never write to a viewer's clipboard, and the CLI's OSC 52 copy is dropped ([#23444](https://github.com/hivecommons/hive/issues/23444)). Select with Shift-drag (Option-drag on macOS) and press Ctrl+Shift+C or ⌘C, as the hint under the terminal says, or press **View as text** next to that hint: it opens the session's last 5000 lines of scrollback as plain text you can select or copy whole, which also reaches content that spans many screens.
 
 **For a login URL, prefer the dashboard's 🔑 *Copy login URL* button** on the agent card. It captures the pane server-side and rejoins wrapped lines, so the OAuth URL arrives whole; a Shift-drag selection of a wrapped URL copies the wrap's newlines with it and the link silently fails at the identity provider.
 
