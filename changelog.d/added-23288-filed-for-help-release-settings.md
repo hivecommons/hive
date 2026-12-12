@@ -1,1 +1,0 @@
-- Settings -> Labels and the admin MCP (`project.filed_for_help_release`) can now set `project.filed_for_help_release_after`, so releasing a filed-for-help issue to its filer no longer needs a `hive.yaml` edit ([#23288](https://github.com/hivecommons/hive/issues/23288)).

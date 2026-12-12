@@ -217,3 +217,18 @@ func TestJobOptionsFromConfigRuntimeClassEnv(t *testing.T) {
 		t.Errorf("RuntimeClassName = %q, want the env override kata-clh", got)
 	}
 }
+
+// The Job gets the cache root only as a template; the launcher narrows it to
+// the kick's own entry at launch (#23309).
+func TestJobOptionsVenvCacheIsEntryTemplate(t *testing.T) {
+	job := config.SandboxJobConfig{WorkspaceClaim: "hive-data"}
+	opts := jobOptionsForKick(job, time.Minute, "/data/cache/sandbox-venvs")
+	if opts.VenvCache == nil || opts.VenvCache.SubPath != "cache/sandbox-venvs" || opts.VenvCache.MountPath != "/data/cache/sandbox-venvs" {
+		t.Fatalf("VenvCache = %+v", opts.VenvCache)
+	}
+	for _, v := range opts.ExtraVolumes {
+		if v.Name == "hive-venv-cache" {
+			t.Fatalf("cache root mounted unconditionally: %+v", v)
+		}
+	}
+}
