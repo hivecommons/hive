@@ -7700,10 +7700,10 @@
     .mini-health-dot.warn { fill: var(--yellow); }
     .mini-health-dot.bad { fill: var(--red); }
     .mini-health-dot.unknown { fill: var(--muted); }
-    .debug-quota-strip { gap: var(--sp-2); width: auto; max-width: min(360px, 40vw); }
-    .debug-quota-chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; height: 24px; padding: 0 var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--muted); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
-    .debug-quota-label { color: var(--text); max-width: 5.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .debug-quota-frac { font-variant-numeric: tabular-nums; color: currentColor; }
+    .debug-quota-strip { gap: var(--sp-2); width: auto; max-width: none; height: auto; flex-wrap: wrap; overflow: visible; }
+    .debug-quota-chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; height: 24px; flex: 0 0 auto; white-space: nowrap; padding: 0 var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--muted); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
+    .debug-quota-label { color: var(--text); white-space: nowrap; }
+    .debug-quota-frac { font-variant-numeric: tabular-nums; color: currentColor; white-space: nowrap; }
     .debug-quota-gauge { width: 54px; height: 10px; flex: 0 0 auto; }
     .debug-quota-gauge-track { fill: var(--surface-1); stroke: var(--line-subtle); stroke-width: 1; }
     .debug-quota-gauge-fill { fill: var(--green); }
