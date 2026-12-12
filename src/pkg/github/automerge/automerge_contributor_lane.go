@@ -1397,12 +1397,26 @@ func contributorLaneLinkedIssues(body, fullRepo string) []int {
 // CI workflow/action definitions and test deletion. It returns "" when the
 // diff may be merged unattended.
 func contributorLaneDiffReason(files []intent.ChangedFile) string {
-	for _, f := range files {
-		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
-			return contributorLaneReasonWorkflowPath
-		}
+	if AdoptionWorkflowFenced(files) {
+		return contributorLaneReasonWorkflowPath
 	}
 	return contributorLaneTestsRemovedReason(files)
+}
+
+// AdoptionWorkflowFenced reports whether files edit a GitHub workflow or
+// action definition (contributorLaneWorkflowPaths), the diff fence
+// contributorLaneDiffReason calls contributor-lane:workflow-path. A forced
+// or requested adoption of such a head is always refused: supersession
+// would publish the edits on a branch of the base repository
+// (AdoptionWorkflowRefusedComment). The dashboard reads it before it
+// accepts Adopt / Adopt now (hivecommons/hive#23330).
+func AdoptionWorkflowFenced(files []intent.ChangedFile) bool {
+	for _, f := range files {
+		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
+			return true
+		}
+	}
+	return false
 }
 
 // contributorLaneTestsRemovedReason is contributorLaneDiffReason's test
