@@ -480,10 +480,15 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
 
+  // The generic action dispatcher (tooltips-dialogs.js) calls handlers with
+  // the clicked element as `this` and passes no positional argument unless
+  // data-arg-types asks for one, so read the element from `this` and keep an
+  // explicit first argument working for direct callers.
   async function chooseFromMenu(el) {
+    var target = el && typeof el.getAttribute === 'function' ? el : this;
     closeMenu();
     try {
-      await choose(el.getAttribute('data-skin-id') || '', 'person');
+      await choose((target && target.getAttribute ? target.getAttribute('data-skin-id') : '') || '', 'person');
     } catch (e) {
       toast(e.message, 'error');
     }
