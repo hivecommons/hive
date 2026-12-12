@@ -152,7 +152,7 @@ jobs:
           # (stable moves only via promote-stable.yml after soak), v5 keeps :latest
           # only, v4 is maintenance and publishes no channel — see the
           # RELEASE_BRANCH/CHANNELS args on each publish step below.
-          LONG_LIVED: "v4 v5 mk dd v6"
+          LONG_LIVED: "v5 mk dd v6 v7"
           EVENT: ${{ github.event_name }}
           TARGET_SHA: ${{ inputs.release_sha || github.sha }}
           RELEASE_VERSION: ${{ inputs.release_version || '' }}

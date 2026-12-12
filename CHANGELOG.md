@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.160.1)
+
+### Fixed
+
+- The collapsed Diagnostics row now shows the full label on each GitHub quota pill and keeps the quota fraction on one line; on narrow screens whole pills wrap instead of clipping labels ([#23235](https://github.com/hivecommons/hive/issues/23235)).
+- A contributor PR whose change request was fixed and confirmed by the hive's own review of the current head now re-requests the reviewer, instead of waiting on them with no GitHub ask (#23112).
+- Review-gate self-reports now file one fleet issue per cause instead of one per repository, with an Affected-hives block that closes only when every affected hive has cleared; `governor.review_gate.mode: enforce` now implies review dispatch when a reviewer is configured (including after a dashboard overlay replaces the review block), observation fallback labels keep the observation label and park at `stage/045-needs-decision`, and the stall report shows resolved config values and the correct `review.reviewers.autoscale.enabled` setting (#23198, #23201, #23163).
+
 ## 2026-12-12 (v6.160.0)
 
 ### Added
