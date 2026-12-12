@@ -57933,6 +57933,48 @@
         }
       }
     },
+    "/api/canvas/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Health view as canvas components",
+        "description": "Read-only health view for the /ask canvas: the same status snapshot the dashboard health section reads, rendered as composable canvas components. Answers 503 until the first status snapshot exists (#23416).",
+        "responses": {
+          "200": {
+            "description": "Health components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timestamp": {
+                      "type": "string"
+                    },
+                    "components": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "timestamp",
+                    "components"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "503": {
+            "description": "No status snapshot yet"
+          }
+        }
+      }
+    },
     "/api/ask/status": {
       "get": {
         "tags": [
