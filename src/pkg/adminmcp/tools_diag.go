@@ -29,6 +29,8 @@ const (
 	ToolPromptHistoryRead   = "prompt_history_read"
 	ToolConfigEffectiveRead = "config_effective_read"
 	ToolKickOutcomesRead    = "kick_outcomes_read"
+	ToolSessionsList        = "sessions_list"
+	ToolSessionLogRead      = "session_log_read"
 
 	// DiagPathPrefix is where the dashboard serves the diagnostic reads.
 	DiagPathPrefix = "/api/diag"
@@ -42,6 +44,12 @@ const (
 	DiagResultByteCap = 128 * 1024
 	// DiagPromptEntryBytes is where one prompt history entry is cut.
 	DiagPromptEntryBytes = 8 * 1024
+
+	// SessionLogDefaultLines and SessionLogMaxLines are the scrollback lines
+	// GET /api/sessions/{id}/log captures by default and at most; they mirror
+	// the dashboard's own limits so session_log_read documents them.
+	SessionLogDefaultLines = 1000
+	SessionLogMaxLines     = 5000
 )
 
 // KickOutcomeKinds is the closed outcome vocabulary GET /api/kick-outcomes
@@ -69,7 +77,8 @@ var ErrOwnerUnverified = fmt.Errorf("%w: configuration reads need the owner role
 func DiagTool(tool string) bool {
 	switch tool {
 	case ToolAgentLogRead, ToolAgentKicksList, ToolAgentKickRead, ToolRunLogRead, ToolRunDetailRead,
-		ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead, ToolKickOutcomesRead:
+		ToolHealthDeepRead, ToolPromptHistoryRead, ToolConfigEffectiveRead, ToolKickOutcomesRead,
+		ToolSessionsList, ToolSessionLogRead:
 		return true
 	}
 	return false
@@ -198,6 +207,24 @@ func DiagReadPath(tool string, args map[string]any) (string, error) {
 				values.Set(key, strconv.Itoa(n))
 			}
 		}
+	case ToolSessionsList:
+		path = DiagPathPrefix + "/sessions"
+	case ToolSessionLogRead:
+		id, err := diagRequired(args, "session")
+		if err != nil {
+			return "", err
+		}
+		if strings.Contains(id, "/") || strings.Contains(id, "..") {
+			return "", fmt.Errorf("session must be an id from sessions_list")
+		}
+		path = DiagPathPrefix + "/sessions/" + url.PathEscape(id) + "/log"
+		lines, err := diagIntArg(args, "lines")
+		if err != nil {
+			return "", err
+		}
+		if lines > 0 {
+			values.Set("lines", strconv.Itoa(lines))
+		}
 	case ToolHealthDeepRead:
 		path = DiagPathPrefix + "/health"
 	case ToolPromptHistoryRead:
@@ -265,7 +292,7 @@ func DiagReadPath(tool string, args map[string]any) (string, error) {
 }
 
 func diagTextTool(tool string) bool {
-	return tool == ToolAgentLogRead || tool == ToolAgentKickRead || tool == ToolRunLogRead
+	return tool == ToolAgentLogRead || tool == ToolAgentKickRead || tool == ToolRunLogRead || tool == ToolSessionLogRead
 }
 
 func diagRequired(args map[string]any, key string) (string, error) {
@@ -324,6 +351,8 @@ func diagToolDefs() []struct{ name, desc string } {
 		{ToolPromptHistoryRead, fmt.Sprintf("Read the prompts recently delivered to agents (GET /api/prompt-history), newest first; optional agent and window_hours (default 24, at most 168). Each prompt is scrubbed and cut at %d KiB; at most %d KiB in total, keeping the newest entries, with truncation disclosed. Requires the read-write role. Read-only.", DiagPromptEntryBytes/1024, DiagResultByteCap/1024) + untrusted},
 		{ToolConfigEffectiveRead, "Read this hive's effective configuration and its provenance: every configured key with the layer that set it and the layers it overrode, whether the dashboard overlay was rejected and why, and whether the last-good configuration was used. Values are shown only for keys and environment names on a documented non-secret list (listed in the result); every other key or name is shown only as set or not set. agent_github_api_hourly_caps gives the API proxy's effective GitHub API hourly cap per agent. The raw configuration file is never returned. Page with offset/next_offset. Requires the owner role as verified by this hive. Read-only."},
 		{ToolKickOutcomesRead, "Read what each kick of an agent came to (GET /api/kick-outcomes, scrubbed and bounded). With no filter, every agent's latest kick as a one-line summary (kind, summary, at) under agents. With agent, that agent's last kicks under kicks: trigger, start/end times, outcome kind, PR/branch/sha, refusal code and the quoted stand-down/refusal text where the caller's role allows detail. With role (agent role, e.g. reviewer or scanner), the same per-agent lists for every configured agent in that role under agents, so a fleet-wide pattern is one call. Optional outcome (one of " + strings.Join(KickOutcomeKinds, ", ") + ") and since (RFC3339, or a duration such as 24h or 7d) filter the selection; counts holds a count per outcome kind. Read-only; a read-only role keeps the one-line summary only. Never returns raw terminal text." + kickOutcomesUntrusted},
+		{ToolSessionsList, fmt.Sprintf("List the Inception (spek) terminal sessions this caller may see (GET /api/sessions), under response.sessions: id, name, group, vendor, creator, status (preparing, running, ended, failed, deleting), message, error, startup (the screen a running session is stopped at), attached viewers, keyboard holder, workspace and the input queue; response also says whether sessions are enabled. A private session is listed only for its creator and owners, as on the dashboard. Pass an id to session_log_read. Kept under %d KiB: the oldest sessions are dropped first and listed in trimmed. Any authenticated role. Read-only.", DiagResultByteCap/1024) + untrusted},
+		{ToolSessionLogRead, fmt.Sprintf("Read what one Inception (spek) session's terminal shows (GET /api/sessions/{id}/log): the tmux scrollback plus the visible screen as text, so a stuck, failed or waiting session can be diagnosed without the dashboard. Optional lines of scrollback (default %d, at most %d).", SessionLogDefaultLines, SessionLogMaxLines) + bounds + " The result also carries the session's status. A private session is readable only by its creator and owners; an unknown or hidden id answers not found. Any authenticated role. Read-only." + untrusted},
 	}
 }
 
@@ -361,6 +390,12 @@ func diagSchema(tool string) (map[string]any, []string) {
 		}, []string{}
 	case ToolConfigEffectiveRead:
 		return map[string]any{"offset": map[string]any{"type": "integer", "minimum": 0, "description": "Keys to skip; pass the previous answer's next_offset to read the next page."}}, []string{}
+	case ToolSessionLogRead:
+		return map[string]any{
+			"session":   map[string]any{"type": "string", "minLength": 1, "description": "Session id, as sessions_list shows it."},
+			"lines":     map[string]any{"type": "integer", "minimum": 1, "maximum": SessionLogMaxLines, "description": fmt.Sprintf("Lines of scrollback the dashboard endpoint captures (default %d, at most %d) before the byte bound.", SessionLogDefaultLines, SessionLogMaxLines)},
+			"max_bytes": maxBytes,
+		}, []string{"session"}
 	case ToolKickOutcomesRead:
 		return map[string]any{
 			"agent":   map[string]any{"type": "string", "minLength": 1, "description": "Agent name, as agents_list shows it. Reads that agent's last kicks; unset reads every agent."},
