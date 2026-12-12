@@ -328,6 +328,22 @@ func (p Agents) agentLine(agent client.Agent, selected bool, width int) string {
 	if name == "" {
 		name = agent.Name
 	}
+	state := p.rowState(agent)
+	return clipAgentLine(fmt.Sprintf("%s %s %s %s %s %s %s %s",
+		cursor,
+		statusGlyph(state.Status),
+		agentColumn(name, agentNameWidth),
+		agentColumn(stateWord(state), agentStateWidth),
+		agentColumn(agent.Model, agentModelWidth),
+		agentColumn(relativeActivity(state.LastActivity, p.observedAt), agentLastWidth),
+		agentColumn(relativeNext(state.NextKick, p.observedAt), agentNextWidth),
+		agentColumn(agent.Backend, agentBackendWidth),
+	), width)
+}
+
+// rowState is the state a row renders: the status feed's when present, else
+// the configured enabled bit.
+func (p Agents) rowState(agent client.Agent) AgentState {
 	state, ok := p.states[agent.Name]
 	if !ok {
 		// GET /api/agents has only the configured enabled bit. It is enough
@@ -340,16 +356,19 @@ func (p Agents) agentLine(agent client.Agent, selected bool, width int) string {
 			state.Label = "disabled"
 		}
 	}
-	return clipAgentLine(fmt.Sprintf("%s %s %s %s %s %s %s %s",
-		cursor,
-		statusGlyph(state.Status),
-		agentColumn(name, agentNameWidth),
-		agentColumn(stateWord(state), agentStateWidth),
-		agentColumn(agent.Model, agentModelWidth),
-		agentColumn(relativeActivity(state.LastActivity, p.observedAt), agentLastWidth),
-		agentColumn(relativeNext(state.NextKick, p.observedAt), agentNextWidth),
-		agentColumn(agent.Backend, agentBackendWidth),
-	), width)
+	return state
+}
+
+// SelectedAgentState returns the config-key name of the row under the cursor
+// with the state word and detail (the blocked or paused reason, or what it is
+// working on) that the row shows. The agent detail view reuses these rather
+// than deriving its own, so the two never disagree.
+func (p Agents) SelectedAgentState() (name, label, detail string, ok bool) {
+	if p.selected < 0 || p.selected >= len(p.agents) {
+		return "", "", "", false
+	}
+	agent := p.agents[p.selected]
+	return agent.Name, stateWord(p.rowState(agent)), p.selectedDetail(), true
 }
 
 // selectedDetail is the selected row's Detail on one line.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -95,6 +96,23 @@ done
 if [ ! -e "$d/$name" ]; then exit ` + userSessionOutboundMissingExitText + `; fi
 if [ ! -f "$d/$name" ]; then exit ` + userSessionOutboundSymlinkExitText + `; fi
 cat -- "$d/$name"`
+
+// userSessionOutboundListScript (run as the session uid): $1 the session cwd.
+// It prints the handed-over request file names, one per line, refusing a
+// symlink at .hive or .hive/outbound. A missing outbound directory lists
+// nothing. Symlinked or non-regular entries are skipped: they cannot be
+// published (ReadPublishRequest refuses them), so they are not offered.
+const userSessionOutboundListScript = `set -e
+ws=$1
+d="$ws/` + userSessionOutboundDir + `"
+for p in "$ws/.hive" "$d"; do
+  if [ -L "$p" ]; then exit ` + userSessionOutboundSymlinkExitText + `; fi
+done
+if [ ! -d "$d" ]; then exit 0; fi
+for f in "$d"/` + userSessionPublishRequestPrefix + `*` + userSessionPublishRequestSuffix + `; do
+  if [ ! -e "$f" ] || [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
+  printf '%s\n' "${f##*/}"
+done`
 
 // userSessionPublishRequestFile is the file name for a publish NAME.
 func userSessionPublishRequestFile(name string) (string, error) {
@@ -215,4 +233,48 @@ func (r *UserSessionRuntime) ReadPublishRequest(id, workspace, name string) (*Us
 		return nil, outputErr("reading publish request", err, out)
 	}
 	return ParseUserSessionPublishRequest(out)
+}
+
+// ListPublishRequests lists the names of the session's handed-over publish
+// requests, read as the session uid like ReadPublishRequest. A session that
+// has handed nothing over lists nothing (an empty slice, no error). Names
+// that could not be handed over through userSessionPublishRequestFile are
+// skipped; listing never validates a request body, so a malformed request
+// is still listed and refused when it is published.
+func (r *UserSessionRuntime) ListPublishRequests(id, workspace string) ([]string, error) {
+	if err := checkUserSessionID(id); err != nil {
+		return nil, err
+	}
+	cwd, err := userSessionInboxCwd(id, workspace)
+	if err != nil {
+		return nil, err
+	}
+	uid, err := r.sessionUID(id)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), userSessionUploadTimeout)
+	defer cancel()
+	out, err := r.priv(ctx, userSessionSpec(uid), nil, "sh", "-c", userSessionOutboundListScript, "sh", cwd)
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == userSessionOutboundSymlinkExit {
+			return nil, crux.ErrUserSessionOutboundSymlink
+		}
+		return nil, outputErr("listing publish requests", err, out)
+	}
+	names := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		file := strings.TrimSpace(line)
+		if !strings.HasPrefix(file, userSessionPublishRequestPrefix) || !strings.HasSuffix(file, userSessionPublishRequestSuffix) {
+			continue
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(file, userSessionPublishRequestPrefix), userSessionPublishRequestSuffix)
+		if _, err := userSessionPublishRequestFile(name); err != nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }

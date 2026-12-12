@@ -54,6 +54,8 @@
     .sessions-terminal { height: 65vh; min-height: 20em; border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--terminal-bg); }
     .sessions-frame { width: 100%; height: 100%; border: 0; display: block; background: var(--terminal-bg); }
     .sessions-log { height: 65vh; min-height: 20em; overflow: auto; margin: 0; padding: var(--sp-4); background: var(--terminal-bg); color: var(--terminal-fg, var(--fg)); border: 1px solid var(--border); border-radius: var(--r); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sessions-copy-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+    .sessions-copy-hint .sessions-note { flex: 1 1 20em; min-width: 0; }
     .sessions-input { display: grid; gap: var(--sp-3); }
     .sessions-input-label { font-size: var(--fs-xs); color: var(--muted); }
     .sessions-input-text { width: 100%; box-sizing: border-box; resize: vertical; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-4); font-family: var(--font-mono); font-size: var(--fs-sm); }

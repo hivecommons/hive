@@ -278,8 +278,9 @@ CURRENT_UID=$(id -u)
 # viewport (the reported symptom). Enable mouse mode instead so the wheel drives
 # copy-mode and scrolls back through the pane's history normally, and raise the
 # session history-limit so panes created later in the session get a deep buffer.
-# Both are per-session options restored to their previous values on detach so
-# an agent CLI that manages mouse mode itself is not permanently altered.
+# Both are per-session options restored to their previous values once the last
+# browser viewer leaves (see TTYD_OPTS_SAVE below) so an agent CLI that manages
+# mouse mode itself is not permanently altered.
 #
 # NOTE: tmux reads history-limit at PANE creation, so the raise below CANNOT
 # deepen the pane that already exists when the browser attaches. The
@@ -312,8 +313,8 @@ TTYD_HISTORY_LIMIT="${HIVE_TTYD_HISTORY_LIMIT:-50000}"
 # (newSessionCommands in src/crux/agent/manager.go). This attach-time set is the
 # same defense in depth as the history-limit raise above: it reaches sessions
 # created before that change, or outside the manager. Saved and restored around
-# the attach so an agent CLI that manages its own status line is not permanently
-# altered.
+# the browser viewers (TTYD_OPTS_SAVE below) so an agent CLI that manages its
+# own status line is not permanently altered.
 #   * a pane whose application grabbed the mouse never enters copy-mode at all
 #     (the wheel rebind below forwards the wheel to the app), so the status line
 #     claimed a bare "[live]" no matter how far back the operator had scrolled
@@ -330,18 +331,44 @@ TTYD_STATUS_RIGHT_LENGTH="${HIVE_TTYD_STATUS_RIGHT_LENGTH:-140}"
 TTYD_DETACH_RETRIES="${HIVE_TTYD_DETACH_RETRIES:-20}"
 TTYD_DETACH_RETRY_SEC="${HIVE_TTYD_DETACH_RETRY_SEC:-0.25}"
 
+# The options above are SESSION (and server-global) state shared by every
+# client, and a session routinely has several browser viewers: the keyboard
+# holder plus read-only watchers, and a keyboard hand-over detaches and
+# re-attaches clients. Saving them per attach and restoring them per detach
+# let the FIRST viewer to leave put back the pre-attach values under everyone
+# still watching: wheel scrolling and the labelled status line vanished from
+# the other tabs (#23428). Worse, an unset session-level `mouse` was saved as
+# "" and written back as `mouse ""`, which tmux reads as off.
+#
+# So the attaches are reference counted on the tmux server itself, in the
+# session user option @hive-ttyd-viewers. The increment that takes it from 0
+# to 1 snapshots the current values into @hive-ttyd-prev-* in the SAME tmux
+# command list, and the decrement that takes it back to 0 restores them and
+# clears the bookkeeping in the same list. tmux runs one client's command list
+# without interleaving another's, so two viewers arriving or leaving at once
+# cannot both take the snapshot or restore under a viewer that just counted
+# itself in. The snapshot holds the effective values (#{mouse} is 0 or 1,
+# never empty), and the restore only runs when a snapshot was taken
+# (@hive-ttyd-saved), so nothing is ever written back empty. The nested
+# commands inherit the session from `if-shell -t`. A viewer killed outright
+# (SIGKILL) leaves the count above zero: the viewer options then simply stay
+# applied, which is the state a browser terminal wants anyway.
+TTYD_OPTS_SAVE="set-option -F @hive-ttyd-prev-mouse '#{mouse}' ; set-option -F @hive-ttyd-prev-history-limit '#{history-limit}' ; set-option -F @hive-ttyd-prev-status-right '#{status-right}' ; set-option -F @hive-ttyd-prev-status-right-length '#{status-right-length}' ; set-option -F @hive-ttyd-prev-status-interval '#{status-interval}' ; set-option @hive-ttyd-saved 1"
+TTYD_OPTS_RESTORE="if-shell -F '#{@hive-ttyd-saved}' \"set-option -F mouse '#{@hive-ttyd-prev-mouse}' ; set-option -F history-limit '#{@hive-ttyd-prev-history-limit}' ; set-option -gF status-right '#{@hive-ttyd-prev-status-right}' ; set-option -gF status-right-length '#{@hive-ttyd-prev-status-right-length}' ; set-option -gF status-interval '#{@hive-ttyd-prev-status-interval}'\" ; set-option -u @hive-ttyd-saved ; set-option -u @hive-ttyd-viewers ; set-option -u @hive-ttyd-prev-mouse ; set-option -u @hive-ttyd-prev-history-limit ; set-option -u @hive-ttyd-prev-status-right ; set-option -u @hive-ttyd-prev-status-right-length ; set-option -u @hive-ttyd-prev-status-interval"
+
 # attach_with runs the attach lifecycle. $1 is an optional command prefix
 # (e.g. "su-exec <spec>") so the same logic serves both the owner and non-owner
 # paths without duplication.
 attach_with() {
   local run=("$@")
-  local prev_mouse prev_history exit_code=0
-  local prev_status prev_interval prev_status_len
-  prev_mouse=$("${run[@]}" tmux -S "$TMUX_SOCKET" show-option -t "$SESSION" -v mouse 2>/dev/null || echo "on")
-  prev_history=$("${run[@]}" tmux -S "$TMUX_SOCKET" show-option -t "$SESSION" -gv history-limit 2>/dev/null || echo "")
-  prev_status=$("${run[@]}" tmux -S "$TMUX_SOCKET" show-option -t "$SESSION" -gv status-right 2>/dev/null || echo "")
-  prev_interval=$("${run[@]}" tmux -S "$TMUX_SOCKET" show-option -t "$SESSION" -gv status-interval 2>/dev/null || echo "")
-  prev_status_len=$("${run[@]}" tmux -S "$TMUX_SOCKET" show-option -t "$SESSION" -gv status-right-length 2>/dev/null || echo "")
+  local exit_code=0 counted=0
+  # Count this viewer in; the first one snapshots the options (see
+  # TTYD_OPTS_SAVE). Only a viewer that was counted in counts itself out.
+  if "${run[@]}" tmux -S "$TMUX_SOCKET" \
+      set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|+:#{@hive-ttyd-viewers},1}' \; \
+      if-shell -F -t "$SESSION" '#{==:#{@hive-ttyd-viewers},1}' "$TTYD_OPTS_SAVE" 2>/dev/null; then
+    counted=1
+  fi
   "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" mouse on 2>/dev/null || true
   "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" history-limit "$TTYD_HISTORY_LIMIT" 2>/dev/null || true
   "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right "$TTYD_STATUS_RIGHT" 2>/dev/null || true
@@ -430,20 +457,14 @@ attach_with() {
     done
     exit_code=0
   fi
+  # Count this viewer out; the last one restores the snapshot. The trap stays
+  # armed until then so a late hang-up cannot kill the script mid-count.
+  if [ "$counted" -eq 1 ]; then
+    "${run[@]}" tmux -S "$TMUX_SOCKET" \
+      set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|-:#{@hive-ttyd-viewers},1}' \; \
+      if-shell -F -t "$SESSION" '#{e|<=:#{@hive-ttyd-viewers},0}' "$TTYD_OPTS_RESTORE" 2>/dev/null || true
+  fi
   trap - HUP TERM INT
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" mouse "$prev_mouse" 2>/dev/null || true
-  if [ -n "$prev_history" ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" history-limit "$prev_history" 2>/dev/null || true
-  fi
-  if [ -n "$prev_status" ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right "$prev_status" 2>/dev/null || true
-  fi
-  if [ -n "$prev_status_len" ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right-length "$prev_status_len" 2>/dev/null || true
-  fi
-  if [ -n "$prev_interval" ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-interval "$prev_interval" 2>/dev/null || true
-  fi
   return "$exit_code"
 }
 

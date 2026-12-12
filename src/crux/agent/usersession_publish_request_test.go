@@ -18,7 +18,10 @@ const testPublishPayload = `{"rfc":{"title":"RFC: thing","body":"why"},"children
 // realShellHandler runs the fixed outbound scripts on a real shell as the
 // test's own uid (no su-exec) and returns their stdout and exit status.
 func realShellHandler(c fakePrivCall) (bool, []byte, error) {
-	if len(c.argv) < 6 || c.argv[0] != "sh" || (c.argv[2] != userSessionOutboundWriteScript && c.argv[2] != userSessionOutboundReadScript) {
+	if len(c.argv) < 5 || c.argv[0] != "sh" || (c.argv[2] != userSessionOutboundWriteScript && c.argv[2] != userSessionOutboundReadScript && c.argv[2] != userSessionOutboundListScript) {
+		return false, nil, nil
+	}
+	if c.argv[2] != userSessionOutboundListScript && len(c.argv) < 6 {
 		return false, nil, nil
 	}
 	cmd := exec.Command("sh", c.argv[1:]...)
@@ -148,6 +151,9 @@ func TestPublishRequestSymlinkRefused(t *testing.T) {
 	if _, err := r.ReadPublishRequest(testSessionID, "", testPublishName); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
 		t.Errorf("symlinked outbound dir on read: %v", err)
 	}
+	if _, err := r.ListPublishRequests(testSessionID, ""); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+		t.Errorf("symlinked outbound dir on list: %v", err)
+	}
 	// A symlinked request file.
 	if err := os.Remove(outDir); err != nil {
 		t.Fatal(err)
@@ -166,6 +172,46 @@ func TestPublishRequestSymlinkRefused(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(secret); string(b) != testPublishPayload {
 		t.Errorf("symlink target was overwritten: %q", b)
+	}
+}
+
+func TestListPublishRequests(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	// Nothing handed over yet: an empty list, not an error.
+	names, err := r.ListPublishRequests(testSessionID, "")
+	if err != nil || len(names) != 0 {
+		t.Fatalf("empty list = %v, %v", names, err)
+	}
+	for _, name := range []string{"my-rfc", "alpha"} {
+		if _, err := r.StorePublishRequest(testSessionID, "", name, []byte(testPublishPayload), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outDir := filepath.Join(userSessionWorkDir(testSessionID), ".hive", "outbound")
+	// Entries that are not publishable hand-overs are not offered: a name
+	// the publish route would refuse, a non-request file and a symlink.
+	for _, planted := range []string{"publish-bad name!.json", "other.json"} {
+		if err := os.WriteFile(filepath.Join(outDir, planted), []byte(testPublishPayload), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte(testPublishPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(outDir, "publish-linked.json")); err != nil {
+		t.Fatal(err)
+	}
+	names, err = r.ListPublishRequests(testSessionID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "alpha" || names[1] != "my-rfc" {
+		t.Errorf("names = %v, want [alpha my-rfc]", names)
+	}
+	if _, err := r.ListPublishRequests("../etc", ""); err == nil {
+		t.Error("foreign session id accepted")
 	}
 }
 
