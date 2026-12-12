@@ -108,10 +108,18 @@ var tooSmallText = fmt.Sprintf("terminal too small (need %dx%d; comfortable %dx%
 // The colors come from theme (T25) rather than being written here: a literal
 // at the call site is a value chosen against ONE background, and the focus
 // border in particular was invisible on a light terminal. See theme.go.
+//
+// The unfocused rule pads one blank column on each side (#23393). Without it
+// an unfocused pane's content ran edge to edge, so two unfocused neighbours
+// touched: the Tokens COST column read straight into the Events timestamp
+// ("$8.1009:21:00"). The padding mirrors the focused border's side columns,
+// so a pane's content width is the same focused or not and changing focus
+// never reflows it.
 var (
 	unfocusedRule = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), true, false, false, false).
-			BorderForeground(theme.Border)
+			BorderForeground(theme.Border).
+			Padding(0, 1)
 	focusedBorder = lipgloss.NewStyle().
 			Border(lipgloss.ThickBorder()).
 			BorderForeground(theme.BorderFocus)
@@ -1114,16 +1122,14 @@ func (m model) View() string {
 
 	cell := func(i, outerW, outerH int) string {
 		style := unfocusedRule
-		innerW := outerW
-		innerH := max(0, outerH-1)
 		if i == m.focus {
 			style = focusedBorder
-			innerW = max(0, outerW-2)
-			innerH = max(0, outerH-2)
 		}
-		// Chrome consumes whatever the selected style draws; the pane renders
-		// only the remaining interior. The clamp stays as a defence against
-		// later layout changes reserving more chrome.
+		// Chrome consumes whatever the selected style draws — border and
+		// padding alike — and the pane renders only the remaining interior.
+		// The clamp keeps a cell narrower than its chrome from going negative.
+		innerW := max(0, outerW-style.GetHorizontalFrameSize())
+		innerH := max(0, outerH-style.GetVerticalFrameSize())
 		return style.Render(m.panes[i].View(innerW, innerH))
 	}
 

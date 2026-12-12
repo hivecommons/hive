@@ -1,0 +1,1 @@
+- `hivectl tui`: unfocused panes now keep a blank column at each edge, so neighbouring panes no longer run together (a Tokens cost no longer reads straight into the next Events timestamp) and changing focus no longer reflows a pane's content (#23393).
