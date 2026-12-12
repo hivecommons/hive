@@ -6068,7 +6068,7 @@ function renderClankers(list){
     var pwLabel=ccPrewalkLabel(c);
     // #22390: the model line carries the effort WITH its provenance
     // ("high · observed", or default-legacy for a pre-provenance relay).
-    var modelBit=pwLabel?'':(c.model?(esc(c.model)+(ccEffortWithSource(c)?(' ('+ccEffortWithSource(c)+')'):'')):'');
+    var modelBit=pwLabel?'':(c.model?(ccModelWithSource(c)+(ccEffortWithSource(c)?(' (<span title="'+'observed, explicit_override and inferred_default here describe where the reasoning effort came from, not the identity of the model'+'">'+ccEffortWithSource(c)+'</span>)'):'')):'');
     var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
@@ -6567,14 +6567,14 @@ function ccRenderRuns(user,data){
       if(rc.mode==='solo'){
         // #22390: the effort shows with its provenance, and a legacy
         // "default" with no source reads default-legacy, never observed.
-        bits.push(esc(rc.executor_model||'unknown')+(rc.executor_effort?(' ('+ccEffortWithSource({effort:rc.executor_effort,effort_source:r.effort_source})+')'):''));
+        bits.push((rc.executor_model?ccModelWithSource(r,rc.executor_model):'unknown')+(rc.executor_effort?(' ('+ccEffortWithSource({effort:rc.executor_effort,effort_source:r.effort_source})+')'):''));
       }else{
         bits.push(esc(rc.summary));
       }
     }else{
       // A legacy model may be the planner, not the executor; missing roles
       // must not make an assisted run look like a solo run of that model.
-      var recorded=r.model?('recorded model: '+esc(r.model)):esc(r.backend||'');
+      var recorded=r.model?('recorded model: '+ccModelWithSource(r)):esc(r.backend||'');
       var advisor=ccAdvisorLabel(r);
       if(advisor)recorded+=(recorded?' + ':'')+advisor;
       bits.push((recorded?recorded+' | ':'')+(rc&&rc.legacy?'legacy / ':'')+'configuration unknown');
@@ -7826,6 +7826,21 @@ function ccEffortWithSource(o){
   if(src==='unknown'&&ef.toLowerCase()==='default')return 'default-legacy';
   return esc(ef)+' &middot; '+esc(src);
 }
+// ccModelWithSource renders a model name with its identity provenance
+// (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
+// router_alias with no resolved_model reads "alias &middot; router alias
+// (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
+// and observed / configured / unknown / absent render the model unchanged.
+// Kept apart from the effort suffix, which is never merged with this marker.
+// Accepts the fleet, activity and runs records alike. Already escaped.
+function ccModelWithSource(o,model){
+  var m=String(model!==undefined?model:(o&&o.model)||'').trim();
+  if(!m)return '';
+  if(!o||String(o.model_source||'').trim().toLowerCase()!=='router_alias')return esc(m);
+  var rm=String(o.resolved_model||'').trim();
+  if(rm)return esc(m)+' &rarr; '+esc(rm);
+  return esc(m)+' &middot; router alias (upstream unknown)';
+}
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model
 // at that effort), and nesting the effort inside the model branch would drop
@@ -7833,7 +7848,7 @@ function ccEffortWithSource(o){
 // bare '()' or a dangling 'with' can never be emitted.
 function ccFormatLoadout(e,cls){
   if(!e||!e.cli)return '';
-  var m=e.model?esc(e.model):'';
+  var m=ccModelWithSource(e);
   var ef=ccEffortWithSource(e);
   var text='via '+esc(e.cli)+' CLI';
   // #21253: omp prewalk names its planner and executor, each with its effort.
@@ -7871,7 +7886,7 @@ function ccNarrate(e){
       // #21934: the one line booked for a prewalk handoff names both roles.
       if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
         body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
-      }else body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
+      }else body=who+' switched to <span class="ref">'+(e.model?ccModelWithSource(e):'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
       loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
