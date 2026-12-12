@@ -303,6 +303,8 @@ forgejo.integration.require_contributor_identity # refuse a contributor with no 
 forgejo.integration.rest_audience # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19920)
 forgejo.login # hive's own Forgejo username for repo-limited tokens that cannot read GET /user; yaml-only for now, Settings control pending; see docs/integrations/forgejo.md (#19994)
 github.additional_bot_logins[] # TODO #11854
+github.allowed_installation_accounts[].id # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
+github.allowed_installation_accounts[].login # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
 github.attention.admitter.<key> # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
 github.attention.digest_recipients[] # opt-in attention digest recipients; yaml-only, see docs/notifications.md (#16271)
 github.attention.flap_window # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
