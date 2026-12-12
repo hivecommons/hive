@@ -252,6 +252,7 @@ Notes the sketch encodes, for the tasks that implement it:
 | `a` | Attach to the selected agent, or approve the selected run checkpoint | Agents / Runs panes | T22, [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `x` | Reject the selected run checkpoint | Runs pane | [#8309](https://github.com/hivecommons/hive/issues/8309) |
 | `H` | Open the Hives overlay: the contributor profiles this machine can lend a CLI to, with `enter` to switch, `a` add, `d` remove, `r` rename | global | [#8128](https://github.com/hivecommons/hive/issues/8128) |
+| `S` | Open the Inception sessions overlay: list `GET /api/sessions`, `enter` attaches to the selected session by id through the remote-terminal path | global | [#23380](https://github.com/hivecommons/hive/issues/23380) |
 | `?` | Toggle the help overlay | global | T23 |
 | `q` / `ctrl+c` | Quit | global | T1 |
 

@@ -62,6 +62,7 @@ func HelpBindings() []Binding {
 		// Global for the same reason as `A`: the roster belongs to the hive,
 		// not to a focused pane. Read-only (hivecommons/hive#23382).
 		{Keys: "C", Action: "Open the Contributors roster (r refresh, esc close)", Scope: "global", Available: true},
+		{Keys: "S", Action: "List Inception sessions and attach to one", Scope: "global", Available: true},
 	}
 }
 

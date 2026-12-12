@@ -183,11 +183,11 @@ const (
 // terse by design (`tab focus` already stands for tab and shift+tab); the help
 // overlay is where a binding is spelled out in full.
 //
-// `C roster` (hivecommons/hive#23382) is appended AFTER `q quit` on purpose:
-// at 100 columns the strip is already clipped inside `q quit`, so a binding
-// inserted earlier would push the quit key off narrower terminals. At the
-// comfortable width the whole strip fits.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit C roster"
+// `C roster` (hivecommons/hive#23382) and `S sessions` sit AFTER `q quit` on
+// purpose: at the 100-column frame the strip is clipped right after
+// `? help q qui`, so a binding inserted earlier would push how to get help
+// and how to leave off narrower terminals. The help overlay lists both.
+const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit C roster S sessions"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -362,6 +362,16 @@ type model struct {
 	// closed and reopened. Same pattern as acmmSeq/acmmID.
 	hivesSeq uint64
 	hivesID  uint64
+
+	// sessions is non-nil while the Inception sessions overlay is open
+	// (#23380). It owns every key while visible, like the other overlays.
+	sessions *panes.SessionsOverlay
+
+	// sessionsSeq and sessionsID retire superseded sessions overlays, so a
+	// list or attach result for one the operator closed and reopened is
+	// dropped. Same pattern as acmmSeq/acmmID.
+	sessionsSeq uint64
+	sessionsID  uint64
 
 	// hivesEnv is where the contributor's hive profiles live and how a new one
 	// is registered. It is the TUI's one non-dashboard data source; see
@@ -801,6 +811,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case sessionsListMsg:
+		return m.handleSessionsList(msg)
+	case sessionAttachReadyMsg:
+		return m.handleSessionAttachReady(msg)
+	case sessionAttachDoneMsg:
+		return m.handleSessionAttachDone(msg)
 	case attachReadyMsg:
 		if msg.err != nil {
 			m.attachPending = false
@@ -856,6 +872,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// `r` refreshes it, so neither may reach the grid underneath.
 		if m.contributorsVisible {
 			return m.updateContributors(msg)
+		}
+		if m.sessions != nil {
+			return m.updateSessions(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -962,6 +981,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// its lowercase twin would be one missed shift away from a list
 			// whose keys include a removal.
 			return m.openHives()
+		case "S":
+			// GLOBAL and shifted, like A and H: Inception sessions are the
+			// hive's, not a row of any pane, and `s` stays free.
+			return m.openSessions()
 		case "K":
 			if m.focus != paneAgentsIndex || m.kickPending != "" {
 				return m, nil
@@ -1250,6 +1273,9 @@ func (m model) View() string {
 	}
 	if m.contributorsVisible {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
+	}
+	if m.sessions != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.sessions.View(m.width))
 	}
 	if m.helpVisible {
 		// Place, not Join: the overlay sits ON the frame rather than taking
