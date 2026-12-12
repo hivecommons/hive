@@ -378,16 +378,12 @@ func Allowlist(path string) (map[string]string, error) {
 }
 
 // cruxModuleDir returns the directory of the external Crux module, or "" when
-// it cannot be located. Order: CRUX_SRC_DIR, the .crux-src checkout the docs
-// lane uses, then the Go module cache via go list.
+// it cannot be located. Order: the .crux-src checkout the docs lane uses, then
+// the Go module cache via go list. (No environment override here: tests always
+// have the go tool, and keeping the module path out of os.Getenv avoids a
+// path-traversal taint flow with no privilege boundary to protect.)
 func cruxModuleDir(repoRoot string) string {
-	for _, candidate := range []string{
-		os.Getenv("CRUX_SRC_DIR"),
-		filepath.Join(repoRoot, ".crux-src"),
-	} {
-		if candidate == "" {
-			continue
-		}
+	if candidate := filepath.Join(repoRoot, ".crux-src"); candidate != "" {
 		if st, err := os.Stat(filepath.Join(candidate, "config")); err == nil && st.IsDir() {
 			return candidate
 		}
