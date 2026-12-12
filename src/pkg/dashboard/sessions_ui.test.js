@@ -535,7 +535,7 @@ test('a click outside an open ⋯ menu closes it, so its pane header resumes upd
 });
 
 test('an older session list response that lands after a newer one is dropped', async () => {
-  const a = html.indexOf('let _sessionsLoadSeq');
+  const a = html.indexOf('const _sessionsUndeliveredSeen = {};');
   const b = html.indexOf('// Deep link: #section-sessions-section');
   assert.ok(a >= 0 && b > a, 'loadSessions block not found in index.html');
   const rendered = [];
