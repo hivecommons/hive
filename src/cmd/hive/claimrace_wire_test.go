@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // TestIssueClaimCommit_TwoReplicaRaceExactlyOneWins drives the hub wiring of
@@ -92,5 +93,16 @@ func TestIssueClaimCommit_RenewalAndStaleReclaim(t *testing.T) {
 	}
 	if c, ok := l.Lookup("o/r", 7); !ok || c.Holder != "scanner-4" {
 		t.Fatalf("holder after reclaim = %+v, %v; want scanner-4", c, ok)
+	}
+}
+
+// With the claims ledger disabled the commit admits and reports the claim as
+// unrecorded, so the relay releases the filed-for-help marker itself
+// (hivecommons/hive#23286).
+func TestIssueClaimCommit_NoLedgerReportsUnrecorded(t *testing.T) {
+	commit := issueClaimCommit(func() *claims.Ledger { return nil }, "acme")
+	won, holder, err := commit(context.Background(), "repo", 1, "scanner")
+	if err != nil || !won || holder != github.IssueClaimUnrecorded {
+		t.Fatalf("commit = (%v, %q, %v), want (true, IssueClaimUnrecorded, nil)", won, holder, err)
 	}
 }
