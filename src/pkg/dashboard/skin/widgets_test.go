@@ -159,7 +159,7 @@ func TestWidgetsRegistryInvariants(t *testing.T) {
 			t.Fatalf("duplicate widget id %q", def.ID)
 		}
 		seen[def.ID] = true
-		if !knownSection(def.Section) {
+		if def.Section != settingsSectionContext && !knownSection(def.Section) {
 			t.Errorf("%s: section %q is not a dashboard section", def.ID, def.Section)
 		}
 		for _, kind := range def.Charts {
@@ -184,6 +184,11 @@ func TestWidgetsRegistryInvariants(t *testing.T) {
 		t.Error("throughput.trend must allow bars")
 	}
 }
+
+// settingsSectionContext names the Settings dialog as a widget context:
+// compliance.trend and watchdog.activity render in the dialog's tabs, not
+// in a dashboard section.
+const settingsSectionContext = "settings"
 
 func containsString(list []string, s string) bool {
 	for _, v := range list {

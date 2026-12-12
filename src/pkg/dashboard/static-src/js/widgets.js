@@ -131,15 +131,15 @@
         charts: ['bar', 'donut', 'treemap', 'stacked-bar', 'heat-strip'], defaultChart: 'bar', sizes: ['s', 'm', 'l']
       });
       window.hiveRegisterWidget({
-        id: 'compliance.trend', section: 'audit-section', data: 'series',
+        id: 'compliance.trend', section: 'settings', data: 'series',
         charts: ['heat-strip', 'bars', 'sparkline', 'line'], defaultChart: 'heat-strip', sizes: ['s', 'm']
       });
       window.hiveRegisterWidget({
-        id: 'evidence.sentinel', section: 'evidence-section', data: 'series',
+        id: 'evidence.sentinel', section: 'pr-throughput-section', data: 'series',
         charts: ['sparkline', 'line', 'area', 'bars', 'step'], defaultChart: 'sparkline', sizes: ['s', 'm']
       });
       window.hiveRegisterWidget({
-        id: 'watchdog.activity', section: 'agents-section', data: 'series',
+        id: 'watchdog.activity', section: 'settings', data: 'series',
         charts: ['sparkline', 'line', 'area', 'bars', 'step'], defaultChart: 'sparkline', sizes: ['s', 'm']
       });
       window.hiveRegisterWidget({

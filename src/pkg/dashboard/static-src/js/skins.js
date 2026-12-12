@@ -215,7 +215,7 @@
     cacheEffective(effective, state.device);
     try { localStorage.setItem(DEVICE_KEY, state.device); } catch (e) {}
     applySkinLayout(layoutForDevice(effective, state.device));
-    // dashboard.skins.lock_layout hides the layout grips (RFC #22969 S-17).
+    // The owner's layout-lock policy hides the layout grips (RFC #22969 S-17).
     if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!payload.lock_layout);
     renderMenu();
     document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));

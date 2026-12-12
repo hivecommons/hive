@@ -70,7 +70,7 @@
       #hive-dashboard-root > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
     }
 
-    /* dashboard.skins.lock_layout hides the grips: viewers cannot reorder
+    /* The owner's layout-lock policy hides the grips: viewers cannot reorder
        or hide sections while the owner has locked the arrangement. */
     body.dashboard-layout-locked [data-dashboard-grip],
     body.dashboard-layout-locked .oc-nav-drag-handle,

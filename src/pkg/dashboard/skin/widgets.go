@@ -1,9 +1,6 @@
 package skin
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // widgets.go is the Go mirror of the browser widget registry
 // (static-src/js/widgets.js, RFC #22969 S-13). The registry is the one list
@@ -52,9 +49,9 @@ var widgetDefs = []WidgetDef{
 	{"subscription.gauge", "overview-section", "gauge", []string{"arc", "number", "bar"}, "arc", []string{"s", "m"}},
 	{"history.sparklines", "governor", "series", []string{"sparkline", "line", "area", "bars", "step"}, "sparkline", []string{"s", "m"}},
 	{"tokens.by-backend", "token-panel", "series", []string{"bar", "donut", "treemap", "stacked-bar", "heat-strip"}, "bar", []string{"s", "m", "l"}},
-	{"compliance.trend", "audit-section", "series", []string{"heat-strip", "bars", "sparkline", "line"}, "heat-strip", []string{"s", "m"}},
-	{"evidence.sentinel", "evidence-section", "series", []string{"sparkline", "line", "area", "bars", "step"}, "sparkline", []string{"s", "m"}},
-	{"watchdog.activity", "agents-section", "series", []string{"sparkline", "line", "area", "bars", "step"}, "sparkline", []string{"s", "m"}},
+	{"compliance.trend", "settings", "series", []string{"heat-strip", "bars", "sparkline", "line"}, "heat-strip", []string{"s", "m"}},
+	{"evidence.sentinel", "pr-throughput-section", "series", []string{"sparkline", "line", "area", "bars", "step"}, "sparkline", []string{"s", "m"}},
+	{"watchdog.activity", "settings", "series", []string{"sparkline", "line", "area", "bars", "step"}, "sparkline", []string{"s", "m"}},
 	{"agents.cards", "agents-section", "none", nil, "", []string{"s", "m", "l"}},
 	{"tracker.rows", "activity-monitor-section", "none", nil, "", []string{"s", "m", "l"}},
 	{"people.graph", "contributors-section", "none", nil, "", []string{"s", "m", "l"}},
@@ -107,13 +104,4 @@ func WidgetChartAllowed(id, chart string) bool {
 		return false
 	}
 	return slices.Contains(def.Charts, chart)
-}
-
-// widgetChartLabel renders the widget's chart list for a validation message.
-func widgetChartLabel(id string) string {
-	def, ok := WidgetByID(id)
-	if !ok {
-		return ""
-	}
-	return strings.Join(def.Charts, ", ")
 }

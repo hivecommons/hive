@@ -87,6 +87,7 @@ func compileMerged(l Layout) LayoutSnapshot {
 		}
 	}
 	snap.Layout.Main = order
+	snap.Only = l.Only
 	for _, id := range l.Collapse {
 		if knownSection(id) {
 			snap.Collapsed[aliasSection(id)] = true

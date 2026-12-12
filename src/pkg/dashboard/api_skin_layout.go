@@ -12,7 +12,7 @@ import (
 // skin's spec.layouts for a surface and form factor into the layout
 // snapshot the dashboard applies (the same shape
 // dashboardApplySnapshotState consumes), together with the skin's identity
-// and the layout policy (dashboard.skins.lock_layout). Public like
+// and the owner's layout-lock policy. Public like
 // /api/skin.css: presentation only, never data or permissions.
 
 // skinLayoutFormFactors are the form factors a layout may be compiled for;
