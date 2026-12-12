@@ -187,6 +187,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// auto_merge.nudge_repeat_after (hivecommons/hive#17067): the
 		// same-reason re-nudge window the legacy renudge_interval defers to.
 		"nudgeRepeatAfter": cfg.AutoMerge.NudgeRepeatAfter,
+		// project.filed_for_help_release_after (hivecommons/hive#23105,
+		// #23288): empty, a Go duration, or "off".
+		"filedForHelpReleaseAfter": cfg.Project.FiledForHelpReleaseAfter,
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328): the fold window for a changed
 		// failing-check set.
@@ -882,6 +885,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// NudgeRepeatAfter is auto_merge.nudge_repeat_after
 		// (hivecommons/hive#17067); a Go duration, empty restores 72h.
 		NudgeRepeatAfter *string `json:"nudge_repeat_after"`
+		// FiledForHelpReleaseAfter is project.filed_for_help_release_after
+		// (hivecommons/hive#23288): empty, a positive Go duration, or "off".
+		FiledForHelpReleaseAfter *string `json:"filed_for_help_release_after"`
 		// StageNudgeCICooldown is
 		// governor.labels.stage.contributor_nudge.ci_failure_cooldown
 		// (hivecommons/hive#17328); a Go duration, empty restores 6h.
@@ -1013,6 +1019,10 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.FiledForHelpReleaseAfter != nil && !config.ValidateFiledForHelpReleaseAfter(*body.FiledForHelpReleaseAfter) {
+		jsonError(w, "filed_for_help_release_after must be empty, off, or a positive Go duration such as 24h", http.StatusBadRequest)
+		return
+	}
 	for name, v := range map[string]*string{
 		"stage_nudge_renudge_interval":    body.StageNudgeRenudge,
 		"nudge_repeat_after":              body.NudgeRepeatAfter,
@@ -1117,6 +1127,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	prevIssueFilter := s.deps.Config.Project.IssueFilter
 	prevWritingGuide := s.deps.Config.Project.WritingGuide
 	prevNudgeRepeatAfter := s.deps.Config.AutoMerge.NudgeRepeatAfter
+	prevFiledForHelpReleaseAfter := s.deps.Config.Project.FiledForHelpReleaseAfter
 
 	if body.Labels != nil {
 		filtered := make([]string, 0, len(*body.Labels))
@@ -1205,6 +1216,14 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	if body.NudgeRepeatAfter != nil {
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = strings.TrimSpace(*body.NudgeRepeatAfter)
 	}
+	if body.FiledForHelpReleaseAfter != nil {
+		s.deps.Config.Project.FiledForHelpReleaseAfter = strings.TrimSpace(*body.FiledForHelpReleaseAfter)
+		// The claim gate reads the value cached on the GitHub client, so
+		// install it now rather than at the next restart.
+		if s.deps.GHClient != nil {
+			s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
+		}
+	}
 	if body.StageNudgeCICooldown != nil {
 		s.deps.Config.Governor.Labels.Stage.ContributorNudge.CIFailureCooldown = strings.TrimSpace(*body.StageNudgeCICooldown)
 	}
@@ -1260,6 +1279,7 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Project.IssueFilter = prevIssueFilter
 		s.deps.Config.Project.WritingGuide = prevWritingGuide
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = prevNudgeRepeatAfter
+		s.deps.Config.Project.FiledForHelpReleaseAfter = prevFiledForHelpReleaseAfter
 		if body.LabelPriority != nil {
 			github.SetLabelPriorityMapping(prevLabels.NormalizedLabelPriorities())
 		}
@@ -1269,6 +1289,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			}
 			if body.RequireLabels != nil || body.HardSuppressLabels != nil || nextReporterTrust != nil {
 				s.deps.GHClient.SetIssueFilter(prevIssueFilter)
+			}
+			if body.FiledForHelpReleaseAfter != nil {
+				s.deps.GHClient.SetFiledForHelpRelease(s.deps.Config.Project.EffectiveFiledForHelpRelease())
 			}
 		}
 		writeConfigSaveError(w, err, "label settings unchanged")
