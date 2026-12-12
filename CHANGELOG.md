@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.157.0)
+
+### Added
+
+- **Skins layout wave: charts, widgets, grid and compiled layouts** ([#23022](https://github.com/hivecommons/hive/issues/23022), [#23023](https://github.com/hivecommons/hive/issues/23023), [#23024](https://github.com/hivecommons/hive/issues/23024), [#23025](https://github.com/hivecommons/hive/issues/23025), [#23026](https://github.com/hivecommons/hive/issues/23026), [#23027](https://github.com/hivecommons/hive/issues/23027), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): `js/charts.js` renders the twelve chart kinds a skin may switch a widget to (`hiveChart`: sparkline, line, area, bars, step, stacked-bar, bar, donut, treemap, arc, number, heat-strip), each with `role="img"`, an aria-label summary and a "Show data" table, styled only by the new `--chart-*` tokens, with an SVG ratchet so hand-written chart markup outside charts.js may only shrink; `js/widgets.js` registers the first sixteen dashboard widgets (mirrored in `src/pkg/dashboard/skin/widgets.go` with a drift test, so `spec.layouts.*.widgets` chart overrides validate against the same list the browser renders from); the throughput, cost and budget charts and the history, compliance, evidence and watchdog sparklines now render behind that abstraction — a skin that does not override the chart kind keeps today's output byte for byte, and `#hive-dashboard-root` is now a 12-column grid with `full`/`half`/`third` spans, an `aside` region on wide screens and per-section container queries (the default dashboard renders exactly as before); `GET /api/skin/layout` compiles a skin's layouts (base plus form-factor block) into the layout snapshot shape the dashboard applies; the skins runtime's layout apply now carries the grid spans, regions and widget chart preferences, marks the skin's arrangement as the layout menu's baseline (the "(modified)" state with a Reset to skin action), and `dashboard.skins.lock_layout: true` hides the layout grips.
+
+### Fixed
+
+- Copilot CLI agents are no longer marked as finished while still working: the 1.0.118 busy footer (a rotating spinner such as `◎ Working` and the `ctrl+c interrupt` hint) now counts as active work, so a kicked turn is not settled and its turn-end log is not archived mid-run ([#23126](https://github.com/hivecommons/hive/issues/23126)).
+- The review-stall self-report now counts the repository's `stage/050-review-pending` PRs as its review queue depth. With review dispatch disabled the report used to read `review queue depth: 0` beside the green heads the gate was holding, because it reported the dispatch plan's empty wait list instead of the reviewer backlog (#23203).
+- Fix the upstream watch choosing the wrong previous release for a release's commit list when GitHub's release list is not in publish order.
+
 ## 2026-12-12 (v6.156.2)
 
 ### Fixed
