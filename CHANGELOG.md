@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.163.0)
+
+### Added
+
+- A hive that GitHub cannot deliver webhooks to is now detected without `github.webhooks.polling_only`: when it has never accepted a delivery (remembered across restarts in `/data/github-webhook-delivered`) and its payload URL names a private, loopback, link-local or CGNAT address, or a `*.ts.net`, `*.local`, `localhost`, `*.internal`, `*.home.arpa` or single-label host, neither webhook banner is raised and `/api/status.webhooks` reports `mode_reason_code: not_reachable` with `polling (webhooks not reachable from GitHub: …)`. A hive whose deliveries worked and then stopped still gets the `webhook-no-deliveries` banner. A `*.ts.net` host may be a public Tailscale Funnel host, so one-click webhook creation stays offered for it ([#23269](https://github.com/hivecommons/hive/issues/23269)).
+- Settings -> Labels and the admin MCP (`project.filed_for_help_release`) can now set `project.filed_for_help_release_after`, so releasing a filed-for-help issue to its filer no longer needs a `hive.yaml` edit ([#23288](https://github.com/hivecommons/hive/issues/23288)).
+
+### Fixed
+
+- Fixed the dashboard top bar's right-hand chips overflowing onto the status pills: the GitHub API budget chip now goes icon-only on bars up to 1750px wide and can shrink with an ellipsis (#23279).
+- **A caveman plugin whose hook file is missing is repaired at launch** ([#23299](https://github.com/hivecommons/hive/issues/23299)). The launch now uninstalls and reinstalls the plugin once and re-checks it, so the plugin is only disabled for that launch if the repair fails, instead of always asking a person to reinstall.
+
 ## 2026-12-12 (v6.162.0)
 
 ### Added

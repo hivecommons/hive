@@ -1,1 +1,0 @@
-- **A caveman plugin whose hook file is missing is repaired at launch** ([#23299](https://github.com/hivecommons/hive/issues/23299)). The launch now uninstalls and reinstalls the plugin once and re-checks it, so the plugin is only disabled for that launch if the repair fails, instead of always asking a person to reinstall.

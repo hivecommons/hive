@@ -1,1 +1,0 @@
-- Fixed the dashboard top bar's right-hand chips overflowing onto the status pills: the GitHub API budget chip now goes icon-only on bars up to 1750px wide and can shrink with an ellipsis (#23279).
