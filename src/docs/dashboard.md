@@ -174,7 +174,7 @@ digest changes. Offline or unauthenticated, the widget keeps its built-in
 plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
 issue/open PR counts, 7-day PR throughput, spoke version and upgrade
-availability, and the fleet breaker state) remains available for scripts.
+availability, and the fleet breaker state) remains available for scripts. The same export flow also ships five focused widgets — activity, cost, governor, contributors and customers — described under [Focused Übersicht widgets](#focused-übersicht-widgets) at the end of this page.
 
 ## Form factors
 
@@ -1777,3 +1777,30 @@ to control requirements.
 
 Details, including which settings can be toggled inline, are in
 [Compliance controls](compliance.md#using-the-compliance-tab).
+
+## Focused Übersicht widgets
+
+Beyond the combined `hive-status.widget.jsx`, the repository ships five focused
+widgets under `dashboard/ubersicht/` — one panel each, phone-widget sized, so an
+operator can place only the readout they want on a desktop. Each is skin-aware
+in the same way as the combined widget: it reads `GET /api/widget/skin` with
+the read-only widget token in the `X-Hive-Widget-Token` header, re-reads it at
+most every 10 minutes, re-renders only when the skin digest changes, and keeps
+its built-in plain palette when the skin or the data is absent. Every widget
+polls on a bounded, named interval and carries no hive-specific strings.
+
+| Widget | File | Reads | Shows |
+| --- | --- | --- | --- |
+| Activity | `activity.widget.jsx` | `GET /api/widget/activity` | Recent runs, PRs and issues opened, merges, and a compact per-bucket merge sparkline over the last 24 hours. |
+| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, and a cumulative-spend sparkline. |
+| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the budget, hold counts, queue and paused lanes. |
+| Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
+| Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
+
+The five endpoints are read-only and aggregate-only, registered like
+`/api/widget/summary` and `/api/widget/skin`, and admitted by the widget token
+only — a request carrying the token against any other path, or any non-GET
+method, is refused. The customers endpoint returns counts and distributions
+only: no customer name, identity, domain or repository can appear in its
+payload, the same boundary the data-sharing rule draws between derived
+aggregates (fine, labelled) and private domains (never).
