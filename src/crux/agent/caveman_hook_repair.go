@@ -18,8 +18,8 @@ import (
 const cavemanHookProbe = `
 const fs = require('fs');
 const path = require('path');
-const home = process.argv[1];
-const workdir = path.resolve(process.argv[2]);
+const home = process.env.CAVEMAN_HOME;
+const workdir = path.resolve(process.env.CAVEMAN_WORKDIR);
 const registry = path.join(home, '.claude', 'plugins', 'installed_plugins.json');
 function readJSON(file, nofollow) {
   let fd;
@@ -103,14 +103,16 @@ type cavemanHookProbeResult struct {
 }
 
 func inspectCavemanHooks(home, workdir, userSpec string) (cavemanHookProbeResult, error) {
-	argv := []string{"node", "-e", cavemanHookProbe, home, workdir}
-	if userSpec != "" {
-		argv = append([]string{"su-exec", userSpec}, argv...)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Env = agentSubprocessEnv("HOME=" + home)
+	var cmd *exec.Cmd
+	if userSpec == "" {
+		cmd = exec.CommandContext(ctx, "node", "-e", cavemanHookProbe)
+	} else {
+		cmd = exec.CommandContext(ctx, "su-exec", userSpec, "node", "-e", cavemanHookProbe)
+	}
+	// su-exec can reset HOME to the account's passwd entry.
+	cmd.Env = agentSubprocessEnv("HOME="+home, "CAVEMAN_HOME="+home, "CAVEMAN_WORKDIR="+workdir)
 	var out cavemanProbeOutput
 	cmd.Stdout = &out
 	cmd.Stderr = &out
