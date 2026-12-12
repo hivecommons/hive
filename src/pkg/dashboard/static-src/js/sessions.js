@@ -688,7 +688,7 @@
     function sessionsToolbarHtml(can, formOpen) {
       return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions"></div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" data-ux-tier="intermediate" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '" data-ux-tier="intermediate"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
         + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (formOpen ? '' : ' hidden') + '></div>';
     }
     function sessionsRenderChrome(chrome) {
