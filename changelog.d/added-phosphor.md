@@ -1,1 +1,0 @@
-- **Phosphor skin** — a green-on-black glass terminal default: monospace everywhere, dense single-column activity/agents/runs, 1px border-first rules, square corners, no shadows and a faint CRT scanline wash.
