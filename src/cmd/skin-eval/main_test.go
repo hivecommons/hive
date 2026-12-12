@@ -800,6 +800,40 @@ CC-BY-4.0
 	}
 }
 
+// TestEvaluateAllReportsUnreadableBrief covers the per-brief error branch: one
+// brief that cannot be read is reported as a failed result instead of aborting
+// the run, so a single bad file cannot hide the rest of the fleet.
+func TestEvaluateAllReportsUnreadableBrief(t *testing.T) {
+	briefsDir := t.TempDir()
+	broken := filepath.Join(briefsDir, "broken.md")
+	if err := os.Symlink(filepath.Join(briefsDir, "does-not-exist.md"), broken); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	results, err := evaluateAll(briefsDir)
+	if err != nil {
+		t.Fatalf("evaluateAll: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("results = %#v", results)
+	}
+	if results[0].Pass || results[0].Error == "" || results[0].BriefID != "broken" {
+		t.Fatalf("unreadable brief = %#v", results[0])
+	}
+}
+
+// TestParseWidgetsSize covers the optional size attribute on a widget line.
+func TestParseWidgetsSize(t *testing.T) {
+	var widgets []WidgetSpec
+	parseWidgets("overview.kpis", "tiles [a, b], chart bars, range 7d, size wide", &widgets)
+	if len(widgets) != 1 {
+		t.Fatalf("widgets = %#v", widgets)
+	}
+	if widgets[0].Size != "wide" {
+		t.Errorf("Size = %q, want %q", widgets[0].Size, "wide")
+	}
+}
+
 // TestRunEval tests the runEval function with a temp directory.
 func TestRunEval(t *testing.T) {
 	tmpDir := t.TempDir()
