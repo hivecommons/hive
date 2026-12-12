@@ -87,4 +87,5 @@
     .sessions-queue-item.mine .sessions-queue-user { color: var(--fg); font-weight: var(--fw-semibold); }
     .sessions-queue-pos { font-family: var(--font-mono); }
     .sessions-queue-state { color: var(--accent); }
+    .sessions-queue-undelivered .sessions-queue-state { color: var(--red); }
     .sessions-queue-item .hv-btn { margin-left: auto; }
