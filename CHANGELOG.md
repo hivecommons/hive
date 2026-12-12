@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.172.1)
+
+### Changed
+
+- The model statistics now count a router alias under the upstream model the CLI recorded and keep an alias with no recorded upstream in its own unranked bucket, so an alias name is never ranked as a concrete model. (#23362)
+
+### Fixed
+
+- A standalone Claude contributor whose credential the launcher materialized (`HIVE_CLAUDE_CREDENTIALS_B64`, e.g. `just contribute-k8s`) no longer deadlocks in the `CONTRIBUTOR QUOTA GUARD` `unknown` hold once its OAuth access token expires while idle or stopped: `hive-quota-publisher` now redeems the refresh token in that launcher-created credentials file and publishes a live reading, instead of waiting for a `claude` CLI run the relay would never start. The operator's personal `~/.claude` login (`just contribute-hive claude local`) and any credentials file reached through a symlink are never refreshed by the publisher, and the write-back updates only the `claudeAiOauth` block, so `mcpOAuth` and other keys survive ([#23391](https://github.com/hivecommons/hive/issues/23391)).
+- Inception (spek): after a failed terminal handoff the read-only scrollback now offers a **Retry terminal** button, and switching back to the tab also tries the live terminal again, so a transient error no longer needs a page reload; the viewer badge for roles that can only watch now reads `watching (read-only)` ([#23427](https://github.com/hivecommons/hive/issues/23427), [#23431](https://github.com/hivecommons/hive/issues/23431)).
+
 ## 2026-12-12 (v6.172.0)
 
 ### Added
