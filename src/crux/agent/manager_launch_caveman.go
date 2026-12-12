@@ -185,3 +185,17 @@ func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
 	}
 	m.installCavemanForAgent(agent, backend)
 }
+
+// probeAndRepairCaveman inspects the caveman hooks and, when one is missing
+// and repair is allowed, repairs once and inspects again, so the plugin is
+// only disabled when the repair did not restore the hook. repaired reports
+// whether a repair ran.
+func probeAndRepairCaveman(probe func() (missing, healthy bool), repair func(), allowRepair bool) (missing, healthy, repaired bool) {
+	missing, healthy = probe()
+	if !missing || !allowRepair {
+		return missing, healthy, false
+	}
+	repair()
+	missing, healthy = probe()
+	return missing, healthy, true
+}
