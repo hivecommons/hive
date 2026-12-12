@@ -1436,3 +1436,13 @@ func TestSweepIssueUnparkCommandsPRDecisionBranchMovedAfterTheCommand(t *testing
 		}
 	})
 }
+
+// hivecommons/hive#23273: a decision worded as "keep it as it is" is
+// recorded as changes requested; the reply names the approve form so an
+// owner who meant merge it as it is can say so.
+func TestPRDecisionRecordedReplyNamesApproveForMergeAsIs(t *testing.T) {
+	reply := renderPRDecisionRecordedReply("ann", "0123456789abcdef0123456789abcdef01234567")
+	if !strings.Contains(reply, "If you meant merge it as it is, reply `/hive decision approve <reason>`") {
+		t.Fatalf("reply does not name the approve form: %q", reply)
+	}
+}
