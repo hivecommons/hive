@@ -6,10 +6,16 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+// cruxModule is the external module Crux is consumed as on this line. Its
+// config leaf is aliased by pkg/config, so its structs must be indexed for the
+// aliases to resolve to leaves rather than whole maps.
+const cruxModule = "github.com/hivecommons/crux"
 
 // Leaf is one operator-facing hive.yaml setting reachable from config.Config.
 type Leaf struct {
@@ -54,6 +60,15 @@ func ConfigLeaves(repoRoot string) ([]Leaf, error) {
 		filepath.Join("pkg", "attentionbudget"),
 	} {
 		if err := c.collect(fset, repoRoot, rel); err != nil {
+			return nil, err
+		}
+	}
+	// The in-tree crux/config above only exists on lines that still vendor the
+	// module (and in test fixtures). On this line the same package lives in the
+	// pinned external module; index it under the same "crux/config" key so the
+	// pkg/config aliases keep resolving.
+	if dir := cruxModuleDir(repoRoot); dir != "" {
+		if err := c.collectDir(fset, filepath.Join(dir, "config"), filepath.Join("crux", "config")); err != nil {
 			return nil, err
 		}
 	}
@@ -207,6 +222,10 @@ func (c *collected) resolve(expr ast.Expr, imports map[string]string) (*structDe
 					return decl, name, ok
 				}
 			}
+			if rel, ok := strings.CutPrefix(path, cruxModule+"/"); ok {
+				decl, ok := c.byDir[filepath.ToSlash(filepath.Join("crux", rel))+"."+t.Sel.Name]
+				return decl, name, ok
+			}
 			return nil, "", false
 		}
 		decl, ok := c.byPkg[name]
@@ -222,6 +241,12 @@ func (c *collected) collect(fset *token.FileSet, repoRoot, rel string) error {
 	if _, err := os.Stat(dir); err != nil && rel != filepath.Join("pkg", "config") {
 		return nil
 	}
+	return c.collectDir(fset, dir, rel)
+}
+
+// collectDir indexes the structs under an absolute directory, keying them by
+// rel (relative to src/) so qualified-type resolution stays uniform.
+func (c *collected) collectDir(fset *token.FileSet, dir, rel string) error {
 	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -350,4 +375,30 @@ func Allowlist(path string) (map[string]string, error) {
 		out[path] = line
 	}
 	return out, s.Err()
+}
+
+// cruxModuleDir returns the directory of the external Crux module, or "" when
+// it cannot be located. Order: CRUX_SRC_DIR, the .crux-src checkout the docs
+// lane uses, then the Go module cache via go list.
+func cruxModuleDir(repoRoot string) string {
+	for _, candidate := range []string{
+		os.Getenv("CRUX_SRC_DIR"),
+		filepath.Join(repoRoot, ".crux-src"),
+	} {
+		if candidate == "" {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(candidate, "config")); err == nil && st.IsDir() {
+			return candidate
+		}
+	}
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", cruxModule).Output()
+	if err != nil {
+		return ""
+	}
+	dir := strings.TrimSpace(string(out))
+	if st, statErr := os.Stat(filepath.Join(dir, "config")); statErr != nil || !st.IsDir() {
+		return ""
+	}
+	return dir
 }
