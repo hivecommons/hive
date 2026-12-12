@@ -32,14 +32,14 @@ function load(data, opts) {
   const prompts = [];
   const opened = [];
   const body = html.slice(helpersStart, helpersEnd) + '\n' + html.slice(headStart, headEnd) + '\n' + html.slice(publishStart, publishEnd)
-    + '\nreturn { sessionsCanPublish, sessionsCheckPublishName, sessionsPublishResultText, sessionsHeaderHtml, sessionsPublish,'
+    + '\nreturn { sessionsCanPublish, sessionsCheckPublishName, sessionsPublishResultText, sessionsHeaderHtml, sessionsPublish, sessionsPublishRequestNames,'
     + ' setData: (d) => { _sessionsData = d; }, setRole: (r, u) => { _sessionsRole = r; _sessionsUser = u; } };';
   const win = { open: (url, target, features) => opened.push([url, target, features]) };
   const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'sessionsApi', body);
   const h = fn(win, esc,
     (msg, type, extra) => toasts.push({ msg, type, extra }),
     (cfg) => { prompts.push(cfg); return Promise.resolve(o.prompt === undefined ? 'my-spec' : o.prompt); },
-    (p, method, b) => { calls.push([p, method, b]); return o.api ? o.api(p, method, b) : Promise.resolve({ ok: true, publish: {} }); });
+    (p, method, b) => { calls.push([p, method, b]); return o.api ? o.api(p, method, b) : Promise.resolve({ ok: true, requests: ['my-spec'], publish: {} }); });
   h.setData(data);
   h.setRole(o.role === undefined ? 'read-write' : o.role, o.user === undefined ? 'alice' : o.user);
   return { h, toasts, calls, prompts, opened };
@@ -50,13 +50,17 @@ const D = (publish, sessions) => ({ enabled: true, sessions: sessions || [S()], 
 
 test('enabled: the session menu offers Publish spec, which calls publish-request and shows the RFC', async () => {
   const filed = { repo: 'org/repo', push: { branch: 'hive-session/abc123', commit: 'deadbeef' }, rfc: { number: 42, url: 'https://github.com/org/repo/issues/42', existed: false }, children: [{ number: 43 }, { number: 44 }] };
-  const env = load(D(true), { api: () => Promise.resolve({ ok: true, publish: filed }) });
+  const env = load(D(true), { api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec', 'other-spec'] } : { ok: true, publish: filed }) });
   assert.match(env.h.sessionsHeaderHtml(S()), /data-action="sessionsPublish" data-arg0="abc123"[^>]*>Publish spec…</);
 
   await env.h.sessionsPublish('abc123');
   assert.strictEqual(env.prompts.length, 1);
   assert.strictEqual(env.prompts[0].validate('ok-name'), true);
-  assert.deepStrictEqual(env.calls, [['/abc123/publish-request', 'POST', { name: 'my-spec' }]]);
+  assert.deepStrictEqual(env.prompts[0].options, [{ value: 'my-spec', label: '' }, { value: 'other-spec', label: '' }]);
+  assert.strictEqual(env.prompts[0].defaultValue, '');
+  assert.match(env.prompts[0].label, /publish-my-spec\.json/);
+  assert.match(env.prompts[0].label, /publish-other-spec\.json/);
+  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec' }]]);
   assert.strictEqual(env.toasts.length, 1);
   assert.strictEqual(env.toasts[0].type, 'success');
   assert.strictEqual(env.toasts[0].msg, 'Published to org/repo: RFC #42 and 2 child issues; pushed hive-session/abc123.');
@@ -66,14 +70,29 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
 });
 
 test('enabled: a refusal or failure toasts the server error; a cancelled prompt posts nothing', async () => {
-  const env = load(D(true), { api: () => Promise.reject(new Error('no publish request "my-spec" in this session')) });
+  const env = load(D(true), { api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: ['my-spec'] }) : Promise.reject(new Error('no publish request "my-spec" in this session')) });
   await env.h.sessionsPublish('abc123');
   assert.deepStrictEqual(env.toasts.map((t) => [t.msg, t.type]), [['Could not publish: no publish request "my-spec" in this session', 'error']]);
+  assert.strictEqual(env.prompts[0].defaultValue, 'my-spec', 'a single handed-over request is prefilled');
 
   const cancelled = load(D(true), { prompt: null });
   await cancelled.h.sessionsPublish('abc123');
-  assert.deepStrictEqual(cancelled.calls, []);
+  assert.deepStrictEqual(cancelled.calls, [['/abc123/publish-requests', 'GET', undefined]]);
   assert.deepStrictEqual(cancelled.toasts, []);
+});
+
+test('enabled: no handed-over request says so plainly and posts nothing', async () => {
+  const env = load(D(true), { api: () => Promise.resolve({ ok: true, requests: [] }) });
+  await env.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(env.prompts, []);
+  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined]]);
+  assert.strictEqual(env.toasts.length, 1);
+  assert.strictEqual(env.toasts[0].type, 'error');
+  assert.match(env.toasts[0].msg, /has not handed over a spec yet/);
+  assert.match(env.toasts[0].msg, /\.hive\/outbound\/publish-<name>\.json/);
+  assert.deepStrictEqual(env.h.sessionsPublishRequestNames({ requests: ['ok-name', 'bad name', '', '../x'] }), ['ok-name']);
+  assert.deepStrictEqual(env.h.sessionsPublishRequestNames(null), []);
+  assert.deepStrictEqual(env.h.sessionsPublishRequestNames({}), []);
 });
 
 test('disabled: no Publish action in the menu and no request', async () => {

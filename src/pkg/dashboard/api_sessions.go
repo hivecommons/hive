@@ -197,6 +197,7 @@ func (s *Server) registerSessionRoutes() {
 	s.mux.HandleFunc("DELETE /api/sessions/{id}/input/{queue_id}", s.handleSessionInputCancel)
 	s.mux.HandleFunc("POST /api/sessions/{id}/seed", s.handleSessionSeed)
 	s.mux.HandleFunc("POST /api/sessions/{id}/publish", s.handleSessionPublish)
+	s.mux.HandleFunc("GET /api/sessions/{id}/publish-requests", s.handleSessionPublishRequests)
 	s.mux.HandleFunc("POST /api/sessions/{id}/publish-request", s.handleSessionPublishRequest)
 }
 
