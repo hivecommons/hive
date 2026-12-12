@@ -5294,6 +5294,10 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	deps.spawn("dashboard-serve", func() {
 		if err := deps.serve(b.dashSrv); err != nil {
 			b.logger.Error("dashboard server failed", "error", err)
+			// Never leave the readiness gate open behind a dead listener: a
+			// failed Start (port already bound, static FS unreadable) must not
+			// read as Ready just because MarkReady ran.
+			b.dashSrv.MarkListenerStopped("dashboard server failed: " + err.Error())
 		}
 	})
 
@@ -5420,20 +5424,25 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		fmt.Sprintf("build=%s version=%s; %s", gitShort, reportedVersion(),
 			pausedRestoreDetail(b.cfg.EnabledAgents(), b.onDemandFromPack, b.agentMgr.AllStatuses())), "")
 
-	// Mark the dashboard READY as soon as the HTTP server can serve requests —
-	// which is NOW: config is loaded, GitHub client/App auth are wired, the
-	// dashboard deps are set, and the listener (dashboard-serve above) is up.
-	// None of /api/*, /sso, /open, /api/livez or /api/health depend on the agent
-	// fleet being up; the frontend already handles agents appearing over time.
+	// Mark the dashboard READY as soon as its HTTP server is wired — config is
+	// loaded, GitHub client/App auth are wired, the dashboard deps are set, and
+	// the listener (dashboard-serve above) is starting. This is the /api/health
+	// and /api/livez signal: none of /api/*, /sso, /open or /api/livez depend on
+	// the agent fleet being up, and the frontend already handles agents
+	// appearing over time.
 	//
 	// This MUST precede the staggered agent-launch loop below. That loop sleeps
 	// ~15s per agent (× the whole fleet = several minutes) and previously ran
 	// BEFORE MarkReady, so /api/livez returned 503 "starting" for the entire
 	// launch window. The liveness probe (period 30s × failureThreshold 3 ≈ 90s)
-	// then SIGKILLed the container (exit 137) before readiness was ever reached
-	// on cold start, and rolling upgrades left the Service with no Ready endpoint
-	// for minutes → 503s on /open and /sso. Flipping ready here makes the pod
-	// Ready in seconds and moves the fleet spin-up entirely off the critical path.
+	// then SIGKILLed the container (exit 137) before health was ever reached on
+	// cold start.
+	//
+	// This is NOT the readiness signal. The readinessProbe targets /api/readyz,
+	// whose gate opens only after every boot phase has completed (see
+	// runBoot); /api/health answering here only proves the HTTP server is up,
+	// and reporting Ready on that basis let a rollout retire the old pod while
+	// the new one was still booting.
 	b.dashSrv.MarkReady()
 
 	// Launch the persistent (non-on-demand) agents in the BACKGROUND so the

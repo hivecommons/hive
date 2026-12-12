@@ -1086,7 +1086,7 @@ Queue label for human/owner merge action; the sweep also requires its normal aut
 
 **Release or override.** Remove label; head changes can de-queue
 
-**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:366-374`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:283`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
+**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:366-374`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:291`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
 
 #### `reviewer-passed`
 

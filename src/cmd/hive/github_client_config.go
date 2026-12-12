@@ -177,6 +177,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// restart would forget every recorded (path, shape) pair.
 	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
+	// The same floors arm the shared transport's hard reserve below
+	// github.api_critical and its cold-start pacing (#22866).
+	github.SetAPIBudgetFloors(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts
 	// within hours can be given more room without a rebuild.

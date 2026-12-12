@@ -56,6 +56,7 @@ func TestUpstreamWatchConfigPutRejected(t *testing.T) {
 		{"bad branch", `{"repos":{"repo2":{"sources":["commits"],"branch":"bad..branch"}}}`, "invalid branch"},
 		{"negative cap", `{"repos":{"repo1":{"max_issues_per_run":-1}}}`, "max_issues_per_run"},
 		{"bad start_from", `{"repos":{"repo1":{"start_from":"June"}}}`, "start_from"},
+		{"bad exclude_paths glob", `{"repos":{"repo1":{"exclude_paths":["macos/["]}}}`, "invalid exclude_paths pattern"},
 		{"foreign org", `{"repos":{"other/repo2":{}}}`, "not listed in project.repos"},
 	}
 	for _, tc := range cases {
@@ -130,6 +131,17 @@ func TestUpstreamWatchConfigPutEdits(t *testing.T) {
 		{"start_from round-trips", `{"repos":{"repo1":{"start_from":"2026-06-01"}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
 			if r := w.Repos["repo1"]; r.StartFrom != "2026-06-01" || r.Upstream != "up/stream" {
 				t.Errorf("repo1 = %+v, want start_from 2026-06-01 and upstream unchanged", r)
+			}
+		}},
+		{"exclude_paths round-trips trimmed", `{"repos":{"repo1":{"exclude_paths":[" macos/** ","",".github/workflows/macos-*"]}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
+			r := w.Repos["repo1"]
+			if len(r.ExcludePaths) != 2 || r.ExcludePaths[0] != "macos/**" || r.ExcludePaths[1] != ".github/workflows/macos-*" || r.Upstream != "up/stream" {
+				t.Errorf("repo1 = %+v, want the two trimmed exclude_paths and upstream unchanged", r)
+			}
+		}},
+		{"exclude_paths cleared by an empty list", `{"repos":{"repo1":{"exclude_paths":[]}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {
+			if r := w.Repos["repo1"]; len(r.ExcludePaths) != 0 || r.Upstream != "up/stream" {
+				t.Errorf("repo1 = %+v, want no exclude_paths and upstream unchanged", r)
 			}
 		}},
 		{"commits source and branch", `{"repos":{"repo1":{"sources":["commits"],"branch":"NetHack-5.0"}}}`, func(t *testing.T, w config.UpstreamWatchConfig) {

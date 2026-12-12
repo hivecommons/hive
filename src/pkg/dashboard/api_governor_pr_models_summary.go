@@ -93,11 +93,16 @@ type governorPRModelsSummary struct {
 type governorPRModelSummaryRow struct {
 	Model string `json:"model"`
 	// Heading is the bold one-line name of the row: the canonical model, its
-	// effort and the CLI, with the field that tells look-alike rows apart
-	// appended when needed (hivecommons/hive#23154). Setup stays the pill.
+	// effort label and the CLI, with the field that tells look-alike rows
+	// apart appended when needed (hivecommons/hive#23154, #23109). Setup
+	// stays the pill.
 	Heading        string   `json:"heading"`
 	CLI            string   `json:"cli,omitempty"`
 	ModelSpellings []string `json:"model_spellings,omitempty"`
+	Effort         string   `json:"effort"`
+	EffortLabel    string   `json:"effort_label"`
+	InferredRuns   int      `json:"inferred_runs,omitempty"`
+	UnknownRuns    int      `json:"unknown_runs,omitempty"`
 	Setup          string   `json:"setup"`
 	ConfigID       string   `json:"config_id"`
 	Configuration  string   `json:"configuration"`
@@ -227,6 +232,8 @@ func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiv
 			r := governorPRModelSummaryRow{
 				Model: b.Model, Heading: c.Heading, CLI: c.CLI, ModelSpellings: c.ModelSpellings,
 				Setup: prModelSummarySetup(c.Mode, c.Legacy), ConfigID: c.ConfigID,
+				Effort: governorPRModelEffortKey(c.Effort), EffortLabel: modelStatsEffortLabel(c.Effort, c.InferredRuns),
+				InferredRuns: c.InferredRuns, UnknownRuns: c.UnknownRuns,
 				Configuration: c.Configuration, Legacy: c.Legacy,
 				PRs: c.PRs, MergedPRs: c.Merged, Runs: counts.runs,
 				headingDetail: c.headingDetail,

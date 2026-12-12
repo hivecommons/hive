@@ -67,6 +67,12 @@ const (
 	SkinAutoUpdateMinor = "minor"
 )
 
+// Dashboard PWA display modes (dashboard.pwa_display, RFC #22969 S-19).
+const (
+	PWADisplayBrowser    = "browser"
+	PWADisplayStandalone = "standalone"
+)
+
 // Onboarding steps the getting-started gate may require (dashboard.onboarding
 // .required_steps); the ids are the welcome checklist steps in
 // static-src/js/welcome.js.
@@ -437,6 +443,25 @@ func (c *DashboardSkinsConfig) Remove(id string) bool {
 // GateEnabled is the effective dashboard.onboarding.gate (default on).
 func (d DashboardOnboardingConfig) GateEnabled() bool {
 	return d.Gate == nil || *d.Gate
+}
+
+// PWADisplayOrDefault is the effective dashboard.pwa_display (default
+// browser, the pre-option behaviour).
+func PWADisplayOrDefault(d DashboardConfig) string {
+	if v := strings.TrimSpace(d.PWADisplay); v != "" {
+		return v
+	}
+	return PWADisplayBrowser
+}
+
+// ValidateDashboardPWADisplay validates dashboard.pwa_display.
+func ValidateDashboardPWADisplay(raw string) error {
+	switch strings.TrimSpace(raw) {
+	case "", PWADisplayBrowser, PWADisplayStandalone:
+		return nil
+	default:
+		return fmt.Errorf("dashboard.pwa_display %q: must be %s or %s", raw, PWADisplayBrowser, PWADisplayStandalone)
+	}
 }
 
 // RequiredStepsOrDefault is the effective dashboard.onboarding.required_steps.
