@@ -1,0 +1,1 @@
+- The hive's own PR whose only red check is outside the base branch's required set is no longer sent to `stage/070-fixing` and parked as fix-stalled on the owner; it waits on its review, soak or merge like a green head. A person's or contributor's PR is still returned with the optional check named (#23223).
