@@ -175,8 +175,12 @@ loops, so the proxy enforces two safeguards:
 - **Replicas share their base lane's budget.** The budget bucket is the base
   agent name, not the replica name: `scanner`, `scanner-2` and `scanner-3`
   spend one `agents.scanner` allowance between them, and the same holds for
-  reviewer replicas. Autoscaling a lane therefore raises its concurrency
-  without multiplying the GitHub API allowance ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  reviewer replicas ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  That bucket's cap is the per-agent cap times the number of agents in the
+  lane (base, replicas and review heads), so each autoscaled replica brings
+  its own allowance: three reviewers at 300/h share a 900/h bucket
+  ([#23205](https://github.com/hivecommons/hive/issues/23205)). The
+  `agent_caps` rows show it as `budget_cap`.
   A `429` names the replica that hit the cap and the budget key it was charged
   to, so an operator can still see which pane spent it.
 - `github.agent_reserve_floor` (default `400`) protects the shared core bucket.
@@ -439,7 +443,9 @@ tab shows it under the toggle.
 
 `burn_per_min` is the hive's own charged core calls per minute over the last
 10 minutes, as measured. Agent calls, `304` answers, and search and GraphQL
-calls are not counted. Right after the setting is saved, and until the loop
+calls are not counted, because pacing can only slow the hive's own loop. The
+[projection](#burn-rate-and-projected-run-out) uses a wider rate that also
+counts agent calls. Right after the setting is saved, and until the loop
 next looks, the general-advanced block shows the saved value with the reason
 `saved; applies from the next eval cycle`.
 
@@ -455,6 +461,66 @@ sets how many `top_consumers` rows come back (default 10, at most 50).
 `?usage=1` adds `by_caller`, `window_totals`, `window_seconds`,
 `top_consumers_total`, `core_reset_in_seconds`, `api_budget_thresholds` and
 `agent_caps`. Without them the payload is what it always was.
+
+### Burn rate and projected run-out
+
+The core bucket's `remaining` says how many calls are left now. It does not say
+whether they last until the reset. `GET /api/gh-rate-limits`, `/api/status`
+(`ghRateLimits`) and the admin MCP's `github_api_usage` therefore carry a
+`projection` ([#23151](https://github.com/hivecommons/hive/issues/23151)): the
+current pace, carried forward from `core.remaining` to the API reserve
+(conserve mode), the critical floor and zero.
+
+**What it counts.** Charged core calls per minute over the last 10 minutes,
+from every caller that spends the hive's own bucket: the hive's sweeps and
+steps, and agents' calls through the GitHub proxy. It leaves out calls billed
+to a different bucket: the reviewer App's, the unauthenticated per-IP bucket,
+an App-JWT call, search and GraphQL. A `304` is free and is not counted. The
+projection reads the hive's in-memory count, so it spends no API call, and it
+is there whether or not [API budget pacing](#api-budget-pacing) is on.
+
+| Field                                        | Meaning                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `burn_per_min`                               | The charged core calls per minute.                                                                                       |
+| `burn_span_s`                                | The span the rate covers: 600 seconds, or less while the history is shorter.                                             |
+| `basis`                                      | Which calls the rate counts, in words.                                                                                   |
+| `calls_to_conserve`, `calls_to_critical`     | Calls left before `remaining` falls below `github.api_reserve` and `github.api_critical`; `0` once it has.               |
+| `conserve_at`, `critical_at`, `exhausted_at` | When the burn reaches the reserve, the critical floor and zero. `null` when it is already past, or not before the reset. |
+| `lasts_until_reset`                          | `true` when calls are left and the burn reaches no further threshold before `core.reset`.                                |
+| `top_burners`                                | Up to five callers spending the most over the span, each with `caller` and `per_min`.                                    |
+
+A 7,200-call hive with 5,589 left, burning 130 calls a minute, reaches the
+800-call reserve in about 37 minutes. If the window resets in 25 minutes,
+`conserve_at` is `null` and `lasts_until_reset` is `true`. If it resets in 45
+minutes, `conserve_at` is set, and the hive will be in conserve mode for the
+last eight minutes of the hour unless the pace drops.
+
+`projection` is `null`, with `projection_reason` saying why, until there is
+something to project from: no rate-limit reading yet, a window that has
+already reset, or less than 5 minutes of recorded calls (right after a
+restart).
+
+**Recent modes.** `api_budget.recent` lists the conserve and critical
+stretches of the last 24 hours, newest first, at most 50: `mode`, `entered`,
+`left` (`null` while it is still the mode), `duration_s` and `remaining`
+(calls left when it began). It is kept in memory, so it starts empty after a
+restart. `api_budget.since` only covers the current mode.
+
+**On the dashboard.** A ⏳ **GitHub API** chip in the top bar shows the calls
+left, the reset countdown and the burn on every page. It turns amber when the
+projection reaches conserve before the reset, and red when it reaches the
+critical floor or zero, so the warning comes before the 10%-free banner. It
+also follows the current mode and the share left: amber at conserve or 25% free,
+red at critical or 10% free. Its tooltip holds the whole projection, the top
+burners and the last day's stretches. Clicking it opens Debug → GitHub API
+budget, which shows the same reading in the **Burn rate**, **At this pace**,
+**Top burners** and **Ran low (24h)** rows. The chip shows at every
+experience tier; Diagnostics only shows in the Advanced view, so below it the
+click says where the card is instead. On a narrow bar the chip shows only its
+icon and keeps its colour.
+
+The projection assumes the pace holds. It cannot see calls another
+application makes against the same App installation.
 
 ### Changing the agent caps
 

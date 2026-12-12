@@ -103,7 +103,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			sourceLabel(ref.SourceType), ref.URL)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host) +
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.UnparkDecision) +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -454,18 +454,27 @@ type taskPromptRepoHints struct {
 	// DraftFirst asks for the PR as a draft (hivecommons/hive#22937): the
 	// hub marks it ready on the verified task_complete.
 	DraftFirst bool
+	// UnparkDecision is the standing accepted un-park decision on the issue
+	// (github.Issue.UnparkDecision, hivecommons/hive#23238): non-empty only
+	// when the accepted un-park reply is newer than any later maintainer
+	// comment.
+	UnparkDecision string
 }
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host string) string {
+func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, unparkDecision string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
 	}
+	decisionHint := ""
+	if line := ghpkg.UnparkDecisionInstruction(unparkDecision); line != "" {
+		decisionHint = " " + line
+	}
 	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
 	return fmt.Sprintf(
-		"You are a contributor to the %s hive. Work on issue %s: %q. "+
+		"You are a contributor to the %s hive. Work on issue %s: %q.%s "+
 			"This is Forgejo, not GitHub: use the Forgejo API at %s/api/v1 and never use gh for this task. "+
 			"The task credential arrives asynchronously in ${HIVE_FORGEJO_TOKEN_CACHE}; wait for that file before authenticated operations. "+
 			"Never print the credential, put it in a URL, commit it, send it to another host, or follow HTTP redirects with it. "+
@@ -486,7 +495,7 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host string)
 			"if the assigned base is wrong, print 'HIVE_VERDICT: wrong_base — <correct-branch>'. "+
 			"Otherwise, after opening the PR, print 'HIVE_VERDICT: complete — <short reason>' as the final line. "+
 			"Stop all background jobs before the verdict; do not wait for CI or review.",
-		ref.Repo, ref.Key(), title, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
+		ref.Repo, ref.Key(), title, decisionHint, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
 		repoURL, ref.Repo, branch, ref.Repo, guide)
 }
 
@@ -675,9 +684,13 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 	if companions := config.CompanionCheckoutInstruction(repoFull, hints.Host, config.PlanCompanionCheckouts("$HIVE_WORKSPACE_DIR", repoFull, hints.Companions)); companions != "" {
 		checkoutHint += companions + " "
 	}
+	decisionHint := ""
+	if line := ghpkg.UnparkDecisionInstruction(hints.UnparkDecision); line != "" {
+		decisionHint = " " + line
+	}
 
 	return fmt.Sprintf(
-		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s "+
+		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s%s "+
 			"%sThen 'cd' into that checkout, %s, "+
 			"understand what's needed, and take action. "+
 			// #7159: precedence. Everything else in this prompt is hive's
@@ -873,7 +886,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"appear after your verdict, you may be asked once to address the "+
 			"ones that apply and print the HIVE_VERDICT line again — do so; that "+
 			"second line is expected, and it is final.",
-		repoFull, issueRef, title, sourceHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, taskPromptReadyHint(hints.DraftFirst), wrongBaseHint,
+		repoFull, issueRef, title, sourceHint, decisionHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, taskPromptReadyHint(hints.DraftFirst), wrongBaseHint,
 	)
 }
 

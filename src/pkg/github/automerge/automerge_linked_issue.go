@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
@@ -44,8 +45,24 @@ var linkedIssueParkLabels = append([]string{
 	config.DefaultNeedsHumanLabel,
 }, config.LegacyNeedsDecisionLabels...)
 
+// filedForHelpReleased reports whether project.filed_for_help_release_after,
+// read through the transport, hands an issue filed at createdAt back to its
+// filer (hivecommons/hive#23105). A transport without the setting never
+// releases.
+func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
+	t, ok := c.transport.(interface {
+		FiledForHelpRelease() (bool, time.Duration)
+	})
+	if !ok {
+		return false
+	}
+	off, after := t.FiledForHelpRelease()
+	return hgithub.FiledForHelpReleased(off, after, createdAt, c.clock())
+}
+
 // filedForHelpGate runs before merge admission, not only once CI is green.
-// Neither approval on the PR nor a new head removes the marker on the issue.
+// Neither approval on the PR nor a new head removes the marker on the issue;
+// project.filed_for_help_release_after releases it as the claim gate does.
 func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	app := c.transport.AppBotLogin()
 	text := pr.GetTitle() + "\n" + pr.GetBody()
@@ -62,7 +79,7 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 	if meta, _ := hgithub.ParseAttributionTrailer(pr.GetBody()); meta.Agent == "" && agent() == "" {
 		return "", nil
 	}
-	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent)
+	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
 	if err != nil {
 		return linkedIssueReasonCheck, err
 	}
@@ -127,7 +144,7 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 		}
 		if filer := hgithub.ParseFiledForHelpMarker(issue.GetBody()); filer != "" {
 			agent := hgithub.PROpeningAgent(fullRepo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBody(), c.transport.AppBotLogin())
-			if strings.EqualFold(filer, agent) {
+			if strings.EqualFold(filer, agent) && !c.filedForHelpReleased(issue.GetCreatedAt().Time) {
 				return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
 			}
 		}

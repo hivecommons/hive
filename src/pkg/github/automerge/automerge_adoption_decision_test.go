@@ -48,8 +48,16 @@ func TestAdoptionStalledReasonAfterDecision(t *testing.T) {
 	inPlace := stagelabels.Record{AdoptedHead: "aaa", AdoptMode: stagelabels.AdoptModeInPlace, AdoptedAt: headSince, AdoptedHeadAt: headSince}
 	red := stageObservation{HeadSHA: "aaa", Reason: "check-failing:Canary", LaneReason: "check-failing:Canary"}
 	changes := stageObservation{HeadSHA: "aaa", Reason: autoMergeReasonHumanChangesRequested, LaneReason: autoMergeReasonHumanChangesRequested}
+	forkWorkflowUpdate := stageObservation{HeadSHA: "aaa", Reason: autoMergeReasonForkWorkflowUpdate, LaneReason: autoMergeReasonForkWorkflowUpdate}
+	// The head was adopted in place this very sweep: the generic 074 dwell
+	// has not even started yet.
+	freshInPlace := stagelabels.Record{AdoptedHead: "aaa", AdoptMode: stagelabels.AdoptModeInPlace, AdoptedAt: now, AdoptedHeadAt: now}
 	forkStall := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
 	changesStall := stagelabels.LaneReasonAdoptionStalledPrefix + autoMergeReasonHumanChangesRequested
+	// hivecommons/hive#22988: an in-place adoption whose only unmet need is
+	// the base sync the App cannot push can never finish by waiting, so it
+	// escalates at once rather than after the 074 idle dwell.
+	workflowStall := stagelabels.LaneReasonAdoptionStalledPrefix + autoMergeReasonForkWorkflowUpdate
 	for _, tc := range []struct {
 		name    string
 		obs     stageObservation
@@ -65,6 +73,8 @@ func TestAdoptionStalledReasonAfterDecision(t *testing.T) {
 		{"in place 16h, decided a minute ago", changes, inPlace, now.Add(-time.Minute), ""},
 		{"in place, 074 dwell from the decision spent", changes, inPlace, now.Add(-dwell074), changesStall},
 		{"decision older than the head clock changes nothing", red, inPlace, now.Add(-20 * time.Hour), stagelabels.LaneReasonAdoptionStalledPrefix + "check-failing:Canary"},
+		{"adopted in place for fork-workflow-update escalates at once, no decision", forkWorkflowUpdate, freshInPlace, time.Time{}, workflowStall},
+		{"adopted in place for fork-workflow-update, decided a minute ago", forkWorkflowUpdate, freshInPlace, now.Add(-time.Minute), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := adoptionStalledReasonWith(tc.obs, tc.rec, policy, now, false, tc.decided); got != tc.want {

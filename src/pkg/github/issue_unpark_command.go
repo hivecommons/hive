@@ -156,6 +156,10 @@ type unparkCommand struct {
 	// first line so the reply's `Decision:` round-trip is unchanged; the PR
 	// path hands Text to the author agent verbatim (hivecommons/hive#14679).
 	Text string
+	// treatedAsDecision is true when `/hive approve <instructions>` answered a
+	// park that named no recommendation and was handled as `/hive decision`
+	// (hivecommons/hive#23246).
+	treatedAsDecision bool
 }
 
 // decisionApprovalWordPunct is the trailing punctuation an approving word
@@ -894,23 +898,17 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
 	}
 
-	if command.RequestsIssueClose() {
-		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
-			return false, err
-		}
-		result.Replies++
-		return true, nil
-	}
-
-	// `/hive approve` records what the menu says it accepts, and is refused
-	// when there is nothing to accept. A typed release proposal and the
-	// label-driven pointer reply (no label approval) answer it themselves.
-	// Approve needs no recommendation on a `blocked` park, where it means
-	// "the blocker is cleared" (hivecommons/hive#12376), or on an owner
-	// step, where it accepts the step the hive proposed.
-	// An owner step an accepted `/hive approve` already answered, parked
-	// again, is not answered by a second approve: it would un-park the
-	// issue only for the agent to park it once more.
+	// `/hive approve` records what the menu says it accepts; when the park
+	// names no recommendation and no options, trailing instructions on
+	// `/hive approve <instructions>` are handled as `/hive decision`
+	// (hivecommons/hive#23246), while bare `/hive approve` is refused. A
+	// typed release proposal and the label-driven pointer reply (no label
+	// approval) answer it themselves. Approve needs no recommendation on a
+	// `blocked` park, where it means "the blocker is cleared"
+	// (hivecommons/hive#12376), or on an owner step, where it accepts the
+	// step the hive proposed. An owner step an accepted `/hive approve`
+	// already answered, parked again, is not answered by a second approve:
+	// it would un-park the issue only for the agent to park it once more.
 	if command.Kind == unparkCommandApprove && !(releasePolicy.enabled && menu.releaseStep != nil) && (!labelDriven || la.enabled) &&
 		menu.ownerStep && menu.approveAnswered {
 		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveAnsweredReply); err != nil {
@@ -923,13 +921,27 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		!menu.ownerStep && menu.releaseStep == nil && !unparkTextsProposeOwnerStep(issue, comments) && !labelPresent(issueLabelNames(issue.Labels), issueBlockedLabel) {
 		decision, ok := menu.approveDecision()
 		if !ok {
-			if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveNothingReply); err != nil {
-				return false, err
+			if command.hasApproveInstructions() {
+				command.Kind = unparkCommandDecision
+				command.treatedAsDecision = true
+			} else {
+				if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkApproveNothingReply); err != nil {
+					return false, err
+				}
+				result.Replies++
+				return true, nil
 			}
-			result.Replies++
-			return true, nil
+		} else {
+			command.Decision = decision
 		}
-		command.Decision = decision
+	}
+
+	if command.RequestsIssueClose() {
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
 	}
 
 	if labelDriven {
@@ -947,7 +959,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 						return false, err
 					}
 				}
-				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
+				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, menu, result, audit)
 			}
 		}
 		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), body); err != nil {
@@ -1020,8 +1032,11 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	if err != nil {
 		return false, err
 	}
-	decision := unparkCommandDecisionText(command)
+	decision := unparkCommandDecisionTextFor(command, menu)
 	reply := renderUnparkAcceptedReplyFiltered(actor, decision, removed, hasNeedsHuman, needsHuman, c.unparkIssueFilterNote(labels, removed))
+	if command.treatedAsDecision {
+		reply += "\n\n" + unparkApproveAsDecisionNote
+	}
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
 	}
@@ -1136,7 +1151,7 @@ func (c *Client) postLabelApprovalReply(ctx context.Context, owner, repo string,
 // park labels the hive itself added, adds the approval label unless an
 // external needs-human remains, and says which labels it left alone and who
 // added them.
-func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, menu unparkMenu, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
 	labels := issueLabelNames(issue.Labels)
 	events, err := c.listIssueLabelEvents(ctx, owner, repo, number)
@@ -1230,10 +1245,13 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		return false, err
 	}
 	removed = append(removed, gone...)
-	decision := unparkCommandDecisionText(command)
+	decision := unparkCommandDecisionTextFor(command, menu)
 	reply := renderUnparkLabelDrivenAcceptedReply(actor, decision, removed, kept, stayingStage, lingering, acknowledge)
 	if note := c.unparkIssueFilterNote(labels, removed); note != "" {
 		reply += "\n\n" + note
+	}
+	if command.treatedAsDecision {
+		reply += "\n\n" + unparkApproveAsDecisionNote
 	}
 	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
 		return false, err
@@ -1755,7 +1773,8 @@ func parseUnparkCommand(body string) (unparkCommand, bool) {
 	}
 	switch strings.ToLower(fields[1]) {
 	case string(unparkCommandApprove):
-		return unparkCommand{Kind: unparkCommandApprove}, true
+		decision := strings.TrimSpace(strings.Join(fields[2:], " "))
+		return unparkCommand{Kind: unparkCommandApprove, Decision: decision, Text: decisionText(body, decision)}, true
 	case string(unparkCommandHelp):
 		return unparkCommand{Kind: unparkCommandHelp}, true
 	case string(unparkCommandDone):

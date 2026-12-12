@@ -1,1 +1,0 @@
-- fix: a green CI run no longer lifts a `needs-human` the escalation ledger did not raise, or one on a PR parked for a person's decision, and a `needs-human` + `stage/085-needs-decision` park stays at 085 while the reviewer verdict is pending, so an agent's owner-decision ask can no longer be cleared and merged without the owner (#23096)

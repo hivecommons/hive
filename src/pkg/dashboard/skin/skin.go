@@ -59,7 +59,22 @@ var (
 	shadows        = []string{"flat", "soft", "deep"}
 	motions        = []string{"none", "subtle", "full"}
 	sounds         = []string{"off", "default"}
+	// chartKinds lists every chart kind js/charts.js renders (RFC #22969
+	// S-12: the twelve kinds) plus table, the data-table-only view the skin
+	// menu offers. skin.ChartKindNames mirrors this list to the browser
+	// registry; the drift test keeps the two from parting.
+	chartKinds     = []string{"sparkline", "line", "area", "bars", "step", "stacked-bar", "bar", "donut", "treemap", "arc", "number", "heat-strip", "table"}
+	chartSlots     = []string{"series", "share", "gauge", "distribution"}
+	chartRanges    = []string{"24h", "7d", "14d", "30d"}
+	chartGridlines = []string{"none", "subtle", "strong"}
+	chartCurves    = []string{"linear", "monotone", "step"}
 )
+
+// MaxWidgetsPerLayout bounds how many widget choices one layout may carry.
+const MaxWidgetsPerLayout = 16
+
+// MaxTilesPerWidget bounds a widget's tile list.
+const MaxTilesPerWidget = 12
 
 // hideDenylist mirrors DASHBOARD_HIDE_DENYLIST in static-src/js/layout.js:
 // sections no skin or viewer may hide.
@@ -118,6 +133,7 @@ type Spec struct {
 	Theme   ThemeSpec         `json:"theme" yaml:"theme"`
 	Feel    *Feel             `json:"feel,omitempty" yaml:"feel,omitempty"`
 	Layouts Layouts           `json:"layouts,omitempty" yaml:"layouts,omitempty"`
+	Charts  *Charts           `json:"charts,omitempty" yaml:"charts,omitempty"`
 	Assets  map[string]string `json:"assets,omitempty" yaml:"assets,omitempty"`
 }
 
@@ -155,4 +171,24 @@ type Layout struct {
 	Only     bool                `json:"only,omitempty" yaml:"only,omitempty"`
 	Spans    map[string]string   `json:"spans,omitempty" yaml:"spans,omitempty"`
 	Regions  map[string][]string `json:"regions,omitempty" yaml:"regions,omitempty"`
+	// Widgets picks the widgets a section shows, keyed by section or
+	// "<section>.<slot>" (for example overview.kpis). It is presentation
+	// only: a widget choice never changes what an agent may do.
+	Widgets map[string]Widget `json:"widgets,omitempty" yaml:"widgets,omitempty"`
+}
+
+// Widget is one bounded widget choice inside a layout.
+type Widget struct {
+	Tiles []string `json:"tiles,omitempty" yaml:"tiles,omitempty"`
+	Chart string   `json:"chart,omitempty" yaml:"chart,omitempty"`
+	Range string   `json:"range,omitempty" yaml:"range,omitempty"`
+}
+
+// Charts is a skin's chart styling: which chart each generic slot uses, the
+// token palette those charts draw from, and gridline/curve choices.
+type Charts struct {
+	Defaults  map[string]string `json:"defaults,omitempty" yaml:"defaults,omitempty"`
+	Palette   []string          `json:"palette,omitempty" yaml:"palette,omitempty"`
+	Gridlines string            `json:"gridlines,omitempty" yaml:"gridlines,omitempty"`
+	Curve     string            `json:"curve,omitempty" yaml:"curve,omitempty"`
 }

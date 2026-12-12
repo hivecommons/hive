@@ -19,7 +19,7 @@
 #   hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--close-on-merge] [--needs-decision] [--no-consolidate <reason>] [--bundle-directive <consolidate|separate|parallel>]
 #   hive-open-issue comment --repo <owner/repo> <number|url> --body "<b>" [--needs-decision|--withdraw-decision] [--blocked-by <n[,n]>] [--blocked-on-pr <n|owner/repo#n>] [--not-agent-work <verdict>]
 #   hive-open-issue claim   --repo <owner/repo> <number|url>
-#   hive-open-issue close   --repo <owner/repo> <number|url> [--override-reason "..."]
+#   hive-open-issue close   --repo <owner/repo> <number|url> [--state-reason <completed|not_planned>] [--override-reason "..."]
 #   hive-open-issue label   --repo <owner/repo> <number|url> [--label a,b] [--remove-label c]
 #   hive-open-issue request-review --repo <owner/repo> <number|url> [--reviewer a,b] [--team-reviewer t]
 #   hive-open-issue edit-pr --repo <owner/repo> <number|url> [--title "<t>"] [--body "<b>"|--body-file f]
@@ -199,7 +199,7 @@ case "${1:-}" in
 esac
 
 REPO=""; TITLE=""; BODY=""; BODY_FILE=""; NUMBER=""
-OVERRIDE_REASON=""
+OVERRIDE_REASON=""; STATE_REASON=""
 PARENT=""
 BLOCKED_BY=()
 CLOSE_ON_MERGE=0
@@ -217,7 +217,7 @@ LABELS=()
 REMOVE_LABELS=()
 REVIEWERS=()
 TEAM_REVIEWERS=()
-SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --bundle-directive, --step-kind, --release-tag, --release-target, --override-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
+SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --bundle-directive, --step-kind, --release-tag, --release-target, --override-reason, --state-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|-R) REPO="$2"; shift 2;;
@@ -244,6 +244,24 @@ while [ $# -gt 0 ]; do
     --parent=*) PARENT="${1#*=}"; shift;;
     --blocked-by=*) BLOCKED_BY+=("${1#*=}"); shift;;
     --override-reason=*) OVERRIDE_REASON="${1#*=}"; shift;;
+    --state-reason|--state-reason=*)
+      if [ "$KIND" != "close" ]; then
+        echo "hive-open-issue: --state-reason only applies to close; nothing was written." >&2
+        exit 2
+      fi
+      if [ "$1" = "--state-reason" ]; then
+        shift
+        STATE_REASON="${1:-}"
+      else
+        STATE_REASON="${1#*=}"
+      fi
+      case "$STATE_REASON" in
+        completed|not_planned) ;;
+        *)
+          echo "hive-open-issue: --state-reason requires completed or not_planned; nothing was written." >&2
+          exit 2;;
+      esac
+      shift;;
     --close-on-merge) CLOSE_ON_MERGE=1; shift;;
     --needs-decision) NEEDS_DECISION=1; shift;;
     --withdraw-decision) WITHDRAW_DECISION=1; shift;;
@@ -502,7 +520,7 @@ REMOVE_LABELS_JSON="$(printf '%s\n' "${REMOVE_LABELS[@]:-}" | python3 -c 'import
 REVIEWERS_JSON="$(printf '%s\n' "${REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 TEAM_REVIEWERS_JSON="$(printf '%s\n' "${TEAM_REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 BLOCKED_BY_JSON="$(printf '%s\n' "${BLOCKED_BY[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
-python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" "${BUNDLE_DIRECTIVE:-}" <<'PY'
+python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" "${BUNDLE_DIRECTIVE:-}" "$STATE_REASON" <<'PY'
 import json, os, re, sys
 temporary, path, kind, repo, title, body, agent, labels, number, dry_run, parent, remove_labels, reviewers, team_reviewers, blocked_by, needs_decision, blocked_on_pr = sys.argv[1:18]
 no_consolidate = sys.argv[22]
@@ -510,6 +528,7 @@ withdraw_decision = sys.argv[23]
 blocked_on_pr_repo = sys.argv[24].strip()
 not_agent_work = sys.argv[25]
 bundle_directive = sys.argv[26]
+state_reason = sys.argv[27]
 labels = [part.strip() for value in json.loads(labels)
           for part in value.split(",") if part.strip()]
 remove_labels = [part.strip() for value in json.loads(remove_labels)
@@ -605,6 +624,8 @@ elif kind == "close":
     req["number"] = int(number)
     if body:
         req["override_reason"] = body
+    if state_reason:
+        req["state_reason"] = state_reason
 else:
     req["title"] = title
     req["body"] = body

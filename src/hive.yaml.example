@@ -279,6 +279,7 @@ project:
 #       upstream: origin-owner/thing   # optional owner/repo
 #       sources: [releases, prs]       # default: both
 #       pr_labels: [bug, security]     # empty = all merged PRs
+#       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
 
@@ -1285,6 +1286,13 @@ github:
   # Batch open PR detail and CI rollups with GraphQL during scans (default true).
   graphql_pr_batch: true
   graphql_pr_batch_page_size: 50
+  # Set webhooks.polling_only: true only when this hive cannot receive
+  # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
+  # the intended mode, so the dashboard raises neither webhook banner and
+  # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
+  # keep the missing/dead-webhook warning banners (#23188).
+  # webhooks:
+  #   polling_only: true
 
   # Option 2: GitHub App (recommended for production)
   # app_id: 12345

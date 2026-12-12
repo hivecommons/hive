@@ -71,6 +71,26 @@ type GitHubAppIdentity struct {
 	AllowApprove interface{} `yaml:"allow_approve,omitempty" json:"-"`
 }
 
+// GitHubWebhooksConfig holds the owner's explicit webhook stance for this
+// hive (hivecommons/hive#23188).
+type GitHubWebhooksConfig struct {
+	// PollingOnly declares that this hive cannot receive webhooks at all
+	// (behind NAT, on a private tailnet, ...), so polling is the intended
+	// mode rather than a silent fallback. While set, the dashboard raises
+	// neither webhook banner and /api/status reports mode_reason_code
+	// owner_chose_polling instead of no_secret/no_deliveries. The API-budget
+	// cost of polling stays visible in the rate-limit views; this only
+	// silences the "set up a webhook" banners the owner cannot act on.
+	PollingOnly bool `yaml:"polling_only,omitempty" json:"polling_only,omitempty"`
+}
+
+// WebhookPollingOnly reports whether the owner declared this hive
+// polling-only (github.webhooks.polling_only). Default false preserves the
+// #22441 webhook banners.
+func (g GitHubConfig) WebhookPollingOnly() bool {
+	return g.Webhooks.PollingOnly
+}
+
 type GitHubConfig struct {
 	SharedUIDReadToken bool   `yaml:"shared_uid_read_token,omitempty" json:"shared_uid_read_token,omitempty"`
 	AppID              int64  `yaml:"app_id"`
@@ -199,6 +219,9 @@ type GitHubConfig struct {
 	Notifications GitHubNotificationsConfig `yaml:"notifications,omitempty" json:"notifications,omitempty"`
 	// Attention is an opt-in, single-admitter condition episode ledger.
 	Attention attention.Config `yaml:"attention,omitempty" json:"attention,omitempty"`
+	// Webhooks holds the owner's explicit webhook stance; see
+	// GitHubWebhooksConfig (#23188).
+	Webhooks GitHubWebhooksConfig `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	// OAuthBaseURLOverride and OAuthAPIURLOverride redirect the DEVICE-FLOW LOGIN
 	// endpoints away from public github.com. They are a TEST SEAM ONLY — see the
 	// comment on OAuthBaseURL(). They carry the `-` yaml tag so they can never be
@@ -900,19 +923,31 @@ func (g GitHubConfig) ResolvedAppSlug() string {
 	return DefaultGitHubAppSlug
 }
 
-// NormalizedAppSlug returns AppSlug after applying public-github.com slug
-// migrations. GitHub Enterprise and third-party forges keep their explicit
-// slugs untouched.
+// NormalizedAppSlug returns AppSlug after applying slug migrations for THIS
+// hive's forge.
+//
+// THE FORGE IS THE SOURCE OF TRUTH, NEVER app_id. An app_id is an opaque number
+// that carries no forge information on its own, so letting it select the
+// normalization rule is how a public-forge hive carrying the enterprise App ID
+// had its slug rewritten to the enterprise slug: the second rule overwrote the
+// first because both matched. Reading the forge once, from Forge(), makes that
+// mixed state impossible to "normalize" into a coherent-looking wrong answer —
+// it stays visibly wrong (and is refused by ForgeIdentityMismatches).
+//
+// Public github.com applies the public migration. The known enterprise host
+// applies the enterprise migration. Any other forge (a third GHE instance) keeps
+// its explicit slug untouched, exactly as before.
 func (g GitHubConfig) NormalizedAppSlug() string {
 	slug := strings.TrimSpace(g.AppSlug)
 	if slug == "" {
 		return ""
 	}
-	if g.AppID == EnterpriseGitHubAppID || g.IsGHE() {
-		return NormalizeEnterpriseGitHubAppSlug(slug)
-	}
-	if g.AppID == PublicGitHubAppID || !g.IsGHE() {
+	forge := normalizeForgeHost(g.Forge())
+	switch {
+	case forge == ForgePublic:
 		return NormalizePublicGitHubAppSlug(slug)
+	case forge == normalizeForgeHost(EnterpriseGitHubBaseURL):
+		return NormalizeEnterpriseGitHubAppSlug(slug)
 	}
 	return slug
 }
@@ -935,6 +970,71 @@ func NormalizeEnterpriseGitHubAppSlug(slug string) string {
 		return EnterpriseGitHubAppSlug
 	}
 	return slug
+}
+
+// forgeOfKnownAppSlug maps a KNOWN Hive/Visual Hive App slug to the forge that
+// registered it, or "" for any other slug.
+//
+// It is the slug-side companion to ForgeOfAppID, and exists for the same
+// reason: the install link is built from a slug, so a slug that positively
+// belongs to another forge's App registry must be refused even when the app_id
+// is absent or stale. Unknown slugs are never a mismatch — a per-instance App
+// (katamari-hive, acme-ghe) is a legitimate deployment.
+func forgeOfKnownAppSlug(slug string) string {
+	switch {
+	case strings.EqualFold(slug, PublicGitHubAppSlug),
+		strings.EqualFold(slug, LegacyGitHubAppSlug),
+		strings.EqualFold(slug, VizHivePublicAppSlug):
+		return ForgePublic
+	case strings.EqualFold(slug, EnterpriseGitHubAppSlug),
+		strings.EqualFold(slug, LegacyEnterpriseGitHubAppSlug),
+		strings.EqualFold(slug, VizHiveEnterpriseAppSlug):
+		return normalizeForgeHost(EnterpriseGitHubBaseURL)
+	}
+	return ""
+}
+
+// ForgeOfAppSlug is the exported form of forgeOfKnownAppSlug, for callers in
+// pkg/hub that must refuse a slug belonging to another forge's App registry.
+// Same contract: "" for an unrecognised slug, and unknown is never a mismatch.
+func ForgeOfAppSlug(slug string) string { return forgeOfKnownAppSlug(slug) }
+
+// AppInstallMismatch reports why this hive's App identity cannot be used to
+// build a GitHub App install link, or "" when it can.
+//
+// The install link names an App registry: github.com/apps/<slug> on public
+// GitHub, <host>/github-apps/<slug> on Enterprise. Those registries are
+// separate, so a link built from an App registered on the OTHER host sends the
+// user to a page that cannot list their repos — the exact live failure where a
+// github.com org was shown a github.ibm.com install URL. When the resolved
+// app_id or slug positively belongs to a different forge than the link's base,
+// there is no correct URL to emit; callers must render "not available" rather
+// than a plausible wrong link.
+//
+// Unknown App IDs and slugs are not mismatches (third forge, self-hosted).
+func (g GitHubConfig) AppInstallMismatch() string {
+	forge := normalizeForgeHost(g.Forge())
+	// An explicit `forge:` and populated forge URLs must agree. If they do not,
+	// no single forge is authoritative enough to build a link from. Empty URLs
+	// are silence, not disagreement, and are resolved from the explicit forge
+	// by AppInstallURL.
+	if strings.TrimSpace(g.Forge_) != "" && (strings.TrimSpace(g.BaseURL) != "" || strings.TrimSpace(g.APIURL) != "") {
+		if urlForge := normalizeForgeHost(g.HostLabel()); urlForge != forge {
+			return "forge " + forge + " does not match api_url/base_url forge " + urlForge +
+				" — the App install link would point at the wrong registry"
+		}
+	}
+	if appForge := ForgeOfAppID(g.ResolvedAppID()); appForge != "" && normalizeForgeHost(appForge) != forge {
+		return "app_id " + strconv.FormatInt(g.ResolvedAppID(), 10) + " does not belong to forge " + forge +
+			" (it is the App on " + appForge + ") — the App install link would 404"
+	}
+	if slug := g.ResolvedAppSlug(); slug != "" {
+		if slugForge := forgeOfKnownAppSlug(slug); slugForge != "" && normalizeForgeHost(slugForge) != forge {
+			return "app_slug " + strconv.Quote(slug) + " does not belong to forge " + forge +
+				" (it is the App on " + slugForge + ") — the App install link would 404"
+		}
+	}
+	return ""
 }
 
 // BotLogin returns the GitHub App bot login ("<app-slug>[bot]") when a GitHub
@@ -1043,14 +1143,30 @@ func (g GitHubConfig) AppAuthoredPRsEnabled() bool {
 // legible message naming the missing config instead of a button that 404s.
 // Public github.com keeps the default, where it is correct by construction.
 func (g GitHubConfig) AppInstallURL() string {
+	// A cross-forge identity has NO correct install URL. Return "" rather than
+	// a link into the wrong registry; callers render the mismatch message from
+	// AppInstallMismatch(). This is the live bug this guard exists for: a
+	// github.com hive handed the github.ibm.com App produced
+	// github.ibm.com/github-apps/.../installations/new, whose picker cannot see
+	// any github.com repo.
+	if msg := g.AppInstallMismatch(); msg != "" {
+		return ""
+	}
+	forge := normalizeForgeHost(g.Forge())
 	base := strings.TrimRight(g.ResolvedBaseURL(), "/")
-	if g.IsGHE() {
+	if forge != ForgePublic {
+		// The forge came from an explicit `forge:` with no URL fields: derive
+		// the base from it rather than letting ResolvedBaseURL fall back to
+		// github.com.
+		if strings.TrimSpace(g.BaseURL) == "" && strings.TrimSpace(g.APIURL) == "" {
+			base = "https://" + forge
+		}
 		// An explicit slug wins; otherwise only the forge-identity table may
 		// supply one — never DefaultGitHubAppSlug, which names no App here.
 		slug := strings.TrimSpace(g.AppSlug)
 		slug = NormalizeEnterpriseGitHubAppSlug(slug)
 		if slug == "" {
-			if id, ok := forgeIdentities[g.Forge()]; ok {
+			if id, ok := forgeIdentities[forge]; ok {
 				slug = id.AppSlug
 			}
 		}

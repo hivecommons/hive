@@ -100,8 +100,12 @@ comment (`hive recommends: …`, carrying the `hive:delegated-decision` marker) 
 the delegate's verdict, not the park's text, so it never replaces the options or
 the recommended option the notice offers. When there are no
 options and no recommendation, the notice offers only `/hive decision <your
-instructions>`, and a `/hive approve` gets a reply saying the park names no
-recommendation; the issue stays parked. On a `blocked` park and on an owner
+instructions>`, and a bare `/hive approve` gets a reply saying the park names no
+recommendation; the issue stays parked. When `/hive approve <instructions>`
+includes trailing instructions on its command line on such a park, Hive handles
+it as `/hive decision <instructions>`, un-parks the issue with those
+instructions recorded, and notes that in its reply
+([#23246](https://github.com/hivecommons/hive/issues/23246)). On a `blocked` park and on an owner
 step `/hive approve` keeps its meaning (the blocker is cleared; accept the
 proposed step) and needs no recommendation.
 

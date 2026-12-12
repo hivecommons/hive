@@ -203,6 +203,7 @@
           "CIFailureCooldown": ""
         },
         "PresenceWindow": "",
+        "Debounce": "",
         "ContributorGraceOnline": "",
         "ContributorGraceOffline": "",
         "AbandonAfter": "",
@@ -469,6 +470,7 @@
     "AppSignedCommits": null,
     "notifications": {},
     "attention": {},
+    "webhooks": {},
     "OAuthBaseURLOverride": "",
     "OAuthAPIURLOverride": ""
   },
@@ -532,6 +534,7 @@
     "AgentsDir": "/data/agent-configs",
     "NousDir": "/data/nous",
     "WorkflowsDir": "",
+    "SkinsDir": "",
     "SessionRetentionDays": null
   },
   "tokens": {

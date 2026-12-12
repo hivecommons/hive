@@ -67,6 +67,14 @@ type ProjectConfig struct {
 	// 512 are raised to 512.
 	StyleMaxBytes int `yaml:"style_max_bytes,omitempty"`
 
+	// FiledForHelpReleaseAfter lets a hive hand an issue it filed for outside
+	// help back to its filer (hivecommons/hive#23105). Empty keeps the
+	// filed-for-help binding (#17299) until a maintainer removes the marker;
+	// a duration ("24h") admits the filing agent's own claim once the issue
+	// is that old; "off" never writes the marker, so a self-filed issue is
+	// the filer's to claim at once. See EffectiveFiledForHelpRelease.
+	FiledForHelpReleaseAfter string `yaml:"filed_for_help_release_after,omitempty" json:"filed_for_help_release_after,omitempty"`
+
 	// PausedRepos is the per-repo agent pause: the repos in Repos that are
 	// currently quiet. It is a RUN-STATE, and deliberately a SEPARATE list
 	// rather than a field on a per-repo object, because #6111 (per-repo ACMM

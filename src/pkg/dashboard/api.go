@@ -39,12 +39,19 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerClaimsRoutes()
 	s.registerWorkflowRoutes()
 	s.registerTaskWorkflowRoutes()
+	// Skin marketplace surface (RFC #22969 S-38): hub proxy, verified
+	// install, publish, rollback and pin. Routes register unconditionally;
+	// handlers answer "not enabled" when deps.SkinLibrary is nil.
+	s.registerSkinMarketplaceRoutes()
 	// Approval desk (RFC #4000). Routes register unconditionally; the handlers
 	// report "not enabled" when deps.ApprovalInbox is nil, so a disabled desk is
 	// an honest 200 the panel can render rather than a 404 that looks broken.
 	s.registerApprovalRoutes()
 	s.registerSwarmRoutes()
 	s.registerLogReadRoutes()
+	// Skins look layer (RFC #22969). Routes register unconditionally; with
+	// no saved documents they resolve to the built-in theme.
+	s.registerSkinRoutes()
 
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/version/release-notes", s.handleVersionReleaseNotes)
@@ -53,6 +60,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/theme.css", s.handleThemeCSS)
 	s.mux.HandleFunc("GET /api/skins", s.handleSkinsList)
 	s.mux.HandleFunc("GET /api/skin.css", s.handleSkinCSS)
+	s.mux.HandleFunc("GET /api/skin/layout", s.handleSkinLayout)
 	s.mux.HandleFunc("POST /api/skins/import", s.handleSkinsImport)
 	s.mux.HandleFunc("GET /api/skins/{owner}/{slug}/{version}", s.handleSkinManifest)
 	s.mux.HandleFunc("DELETE /api/skins/{owner}/{slug}/{version}", s.handleSkinDelete)
@@ -713,6 +721,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// (#22797, api_config_skills.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerSkillsRoutes()
+	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
+	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
+	// The manifest is served with the display member resolved from
+	// dashboard.pwa_display; the exact path wins over the static "GET /"
+	// file server, and it is not an /api/ path, so the OpenAPI parity scan
+	// ignores it like the other page routes.
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
 }
 
 var (

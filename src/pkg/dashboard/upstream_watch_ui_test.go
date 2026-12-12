@@ -57,7 +57,8 @@ func TestUpstreamWatchUIHasNoUndefinedCallees(t *testing.T) {
 		"it.upstream_ref", "it.upstream_url", "it.diff_url", "it.issue_number",
 		"it.issue_url", "it.state", "it.recorded_at",
 		"data.interval", "data.project_repos", "repo.config", "c.upstream",
-		"c.sources", "c.pr_labels", "c.max_issues_per_run", "c.label",
+		"c.sources", "c.branch", "c.pr_labels", "c.max_issues_per_run", "c.label",
+		"c.exclude_paths",
 	} {
 		if !strings.Contains(html, field) {
 			t.Errorf("upstream-watch panel never reads %s", field)

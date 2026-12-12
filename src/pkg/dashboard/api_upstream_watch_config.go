@@ -15,10 +15,12 @@ import (
 type upstreamWatchRepoPatch struct {
 	Upstream        *string   `json:"upstream,omitempty"`
 	Sources         *[]string `json:"sources,omitempty"`
+	Branch          *string   `json:"branch,omitempty"`
 	PRLabels        *[]string `json:"pr_labels,omitempty"`
 	MaxIssuesPerRun *int      `json:"max_issues_per_run,omitempty"`
 	Label           *string   `json:"label,omitempty"`
 	StartFrom       *string   `json:"start_from,omitempty"`
+	ExcludePaths    *[]string `json:"exclude_paths,omitempty"`
 }
 
 // handleUpstreamWatchConfigPut edits the upstream_watch block from the
@@ -56,6 +58,7 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 	for k, v := range prev.Repos {
 		v.Sources = append([]string(nil), v.Sources...)
 		v.PRLabels = append([]string(nil), v.PRLabels...)
+		v.ExcludePaths = append([]string(nil), v.ExcludePaths...)
 		next.Repos[k] = v
 	}
 
@@ -106,6 +109,9 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 		if patch.Sources != nil {
 			entry.Sources = upstreamWatchCleanList(*patch.Sources)
 		}
+		if patch.Branch != nil {
+			entry.Branch = sanitizeString(*patch.Branch)
+		}
 		if patch.PRLabels != nil {
 			entry.PRLabels = upstreamWatchCleanList(*patch.PRLabels)
 		}
@@ -117,6 +123,9 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 		}
 		if patch.StartFrom != nil {
 			entry.StartFrom = sanitizeString(*patch.StartFrom)
+		}
+		if patch.ExcludePaths != nil {
+			entry.ExcludePaths = upstreamWatchCleanList(*patch.ExcludePaths)
 		}
 		next.Repos[bare] = entry
 	}

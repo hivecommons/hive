@@ -3399,6 +3399,12 @@ func buildGHRateLimits(ghClient *github.Client, ctx context.Context, cfg *config
 				})
 			}
 			result["top_consumers"] = top
+			// The burn projection (#23151): null with projection_reason while
+			// there is too little call history to measure a rate.
+			result["projection"] = limits.Projection
+			if limits.ProjectionReason != "" {
+				result["projection_reason"] = limits.ProjectionReason
+			}
 		}
 	}
 	// Per-agent proxy caps and calls in the current hour (github_api_cap_view.go).
@@ -3764,6 +3770,9 @@ func apiBudgetMap(snapshot github.APIBudgetSnapshot) map[string]any {
 	}
 	if !snapshot.Since.IsZero() {
 		out["since"] = snapshot.Since.Format(time.RFC3339)
+	}
+	if len(snapshot.Recent) > 0 {
+		out["recent"] = snapshot.Recent
 	}
 	return out
 }

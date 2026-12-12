@@ -92,9 +92,33 @@
   function themeLink(){
     return document.getElementById(THEME_LINK_ID);
   }
-  function skinHref(ref){
-    return '/api/skin.css?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
+  // The form factor rides along on the skin stylesheet request so the
+  // server resolves the per-device layout (RFC #22969 S-18); read at
+  // request time so a rotate re-resolves with the next apply.
+  function currentFF(){
+    try {
+      if (typeof window.hiveFormFactorCurrent === 'function') return window.hiveFormFactorCurrent();
+    } catch (e) {}
+    try { return document.documentElement.getAttribute('data-ff') || ''; } catch (e) { return ''; }
   }
+  function skinHref(ref){
+    var href = '/api/skin.css?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
+    var ff = currentFF();
+    if (ff) href += '&ff=' + encodeURIComponent(ff);
+    return href;
+  }
+
+  // hiveSkinSyncThemeColor keeps <meta name="theme-color"> (S-19) on the
+  // applied look, read from the computed body background after the
+  // stylesheet lands so it tracks skins and light/dark alike.
+  window.hiveSkinSyncThemeColor = function(){
+    var meta = document.getElementById('hive-theme-color');
+    if (!meta || !document.body) return;
+    try {
+      var bg = getComputedStyle(document.body).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') meta.setAttribute('content', bg);
+    } catch (e) {}
+  };
 
   // hiveSkinApply swaps the stylesheet now. The link swap is the whole
   // change — compiled CSS carries the tokens — wrapped in a view transition
@@ -107,6 +131,8 @@
       link.id = SKIN_LINK_ID;
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
+      // First moment the computed body background reflects the new look.
+      link.onload = window.hiveSkinSyncThemeColor;
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -153,11 +179,26 @@
   // server-rendered /api/theme.css link carries the look again.
   window.hiveSkinReset = function(){
     clearStoredRef();
+    window.hiveSkinUnapply();
+  };
+
+  // hiveSkinUnapply removes the engine's stylesheet link and restores the
+  // server-rendered default link WITHOUT clearing the stored pick, so a
+  // dismissed ?skin= try-on (S-10) hands the look back to whoever applies the
+  // stored selection next (js/skins.js) instead of forgetting it.
+  window.hiveSkinUnapply = function(){
     var link = skinLink();
     if (link) link.remove();
     var theme = themeLink();
     if (theme) theme.disabled = false;
+    // Follow the restored default stylesheet after its first frame (S-19).
+    var sync = window.hiveSkinSyncThemeColor;
+    if (typeof sync === 'function' && window.requestAnimationFrame) window.requestAnimationFrame(sync);
   };
+
+  // hiveSkinValidRef shares the ref shape with the runtime UI (the try-on bar
+  // and the gallery) so they never offer a ref the engine would refuse.
+  window.hiveSkinValidRef = validRef;
 
   window.hiveSkinSelected = function(){ return readStoredRef(); };
   window.hiveSkinCurrent = function(){
@@ -176,10 +217,20 @@
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // Policy re-check: the pick was applied from the cache before the policy
-  // was known; once /api/skins answers, a hive with viewer_choice off reverts
-  // to the default look.
+  // A form-factor change re-applies the current skin so the stylesheet
+  // request carries the new class (S-18); guarded for the node test realm.
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('hive-ff-change', function(){
+      var current = window.hiveSkinCurrent();
+      if (current && current !== SAFE_MODE) window.hiveSkinApply(current);
+    });
+  }
+
+  // Policy re-check once /api/skins answers (viewer_choice off reverts to
+  // the default look); the same pass syncs theme-color for the default
+  // look, where no skin link ever loads (S-19).
   document.addEventListener('DOMContentLoaded', function(){
+    window.hiveSkinSyncThemeColor();
     if (!readStoredRef()) return;
     fetch('/api/skins?surface=' + SURFACE)
       .then(function(r){ return r.ok ? r.json() : null; })
