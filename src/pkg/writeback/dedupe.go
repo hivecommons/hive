@@ -79,6 +79,7 @@ var ContentDedupeKinds = map[Kind]bool{
 	KindSentinel:             true,
 	KindNeedsDecisionComment: true,
 	KindSupersessionNotice:   true,
+	KindPersonTakeoverNotice: true,
 	KindDuplicateFixNotice:   true,
 	KindReporterTrustHold:    true,
 	KindContributorAdopt:     true,

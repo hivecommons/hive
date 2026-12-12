@@ -27,6 +27,7 @@ upstream_watch:
       sources: [releases, prs]      # default: both; add commits for direct pushes
       branch: main                  # commits source only; default = upstream default branch
       pr_labels: [bug, security]    # empty = all merged PRs
+      exclude_paths: ["macos/**", ".github/workflows/macos-*"]  # optional
       max_issues_per_run: 5         # omit = no cap
       label: upstream/port          # default upstream/port
       start_from: 2026-06-01        # optional; first pass only
@@ -40,14 +41,15 @@ upstream_watch:
 | `repos.<repo>.sources` | `[releases, prs]` | Known values: `releases`, `prs`, `commits`. Use `commits` when the upstream pushes most work straight to a branch instead of merging it through PRs; it is opt-in because it can surface every direct push. |
 | `repos.<repo>.branch` | upstream default branch | Branch the `commits` source watches. Ignored unless `commits` is enabled. |
 | `repos.<repo>.pr_labels` | all merged PRs | Only PRs carrying one of these labels. |
+| `repos.<repo>.exclude_paths` | none | Path globs for upstream files the fork keeps but does not support, such as a platform it dropped. Same syntax as `auto_merge.human_merge_paths`: `*` stays within one path segment, `dir/**` matches everything under a `dir` directory at any depth (so `macos/**` also matches `tools/macos/x`), and `**/*.ext` matches a suffix anywhere. A touched file that matches does not count toward [applicability](#the-loop): a PR whose every file matches is skipped with the reason `every upstream file matches exclude_paths`, and a filed issue lists only the files that do not match. Releases and the rolling commits issue are not filtered. |
 | `repos.<repo>.max_issues_per_run` | no cap | Must be positive when set. |
 | `repos.<repo>.label` | `upstream/port` | Label on filed issues. |
 | `repos.<repo>.start_from` | the fork point | `YYYY-MM-DD`. Where the repo's **first pass** starts (00:00 UTC on that date), instead of the fork's last commit in common with its upstream; it may be earlier or later than the fork point. Ignored once the repo has upstream-watch history (any saved ref or a non-zero watermark). |
 
 Loading fails if a `repos` key is not in `project.repos`, `upstream` is not
 `owner/repo`, a source is unknown, `branch` is not a valid git branch name,
-`max_issues_per_run` is negative, or `start_from` is not a valid `YYYY-MM-DD`
-date.
+`max_issues_per_run` is negative, an `exclude_paths` entry is blank or not a
+valid glob, or `start_from` is not a valid `YYYY-MM-DD` date.
 
 ## Reporter-trust acceptance
 
@@ -93,8 +95,11 @@ repo under `upstream_watch.repos`, in key order, one pass:
    difficulty (`easy`, `moderate`, `hard`) from files and lines changed.
 4. Checks applicability without a checkout: through the GitHub contents API,
    at least one touched file must exist on the fork's default branch. An item
-   with none is recorded as `skipped`. Releases carry no file list and are
-   always applicable.
+   with none is recorded as `skipped`. Files matching the repo's
+   `exclude_paths` are left out first: a PR whose every file matches is
+   recorded as `skipped` with the reason `every upstream file matches
+   exclude_paths`, without probing the fork. Releases carry no file list and
+   are always applicable.
 5. Checks whether the fork already carries the change (see
    [Already in the fork](#already-in-the-fork)). An item it carries is
    recorded as `skipped` with the reason `already in the fork as <sha>
@@ -155,6 +160,9 @@ watermark, oldest first. It leaves out:
 - commits the fork's default branch already carries, using the same presence
   check described below (shared commit, or a rewrite/cherry-pick with a
   matching patch-id).
+
+`exclude_paths` does not filter this source: a direct commit touching only
+excluded files still lands in the rolling issue.
 
 The rest become one rolling issue per branch, titled
 `upstream: sync <owner/repo>@<branch>`, carrying the configured label (default
@@ -290,7 +298,8 @@ The panel is also the editor for the block, so `hive.yaml` is optional:
   stores.
 - Each watched fork has its own row: `upstream` (blank = the GitHub fork
   parent), the sources (releases, merged PRs), the PR label filter, the
-  per-run cap and the issue label, with **Save** and **Remove**.
+  exclude paths (comma-separated globs), the per-run cap and the issue label,
+  with **Save** and **Remove**.
 
 Edits are persisted to the config and take effect on the next poll — no
 restart. Removing a repo in the Repos tab also drops its `upstream_watch`
@@ -338,7 +347,8 @@ and never polls GitHub, so refreshing the panel costs no API quota. `state` is t
 recorded outcome as the watch knows it — `surfaced` while the fork issue is
 open, `ported` once the issue is completed, `dismissed` when it was closed as
 *not planned* or labelled `upstream/dismissed`, `skipped` when no touched file
-exists in the fork or the fork already carries the change. A repo that is configured but has never run appears with
+exists in the fork, every touched file matches `exclude_paths`, or the fork
+already carries the change. A repo that is configured but has never run appears with
 empty times and zero counts; an unreadable state file is reported as
 `state_error` rather than silently looking idle.
 
@@ -352,7 +362,7 @@ stored bare):
   "enabled": true,
   "interval": "6h",
   "repos": {
-    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs", "commits"], "branch": "main", "pr_labels": ["bug"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01"},
+    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs", "commits"], "branch": "main", "pr_labels": ["bug"], "exclude_paths": ["macos/**"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01"},
     "old-fork": null
   }
 }

@@ -234,6 +234,7 @@ workflow hand-off), when it started and ended, and what it came to:
 |---|---|
 | `opened_pr` | the relay opened a pull request for the agent during the kick (or within 15 minutes after its turn ended); the record keeps the PR number and URL |
 | `pushed_commit` | the relay pushed a branch for the agent; the record keeps the branch and sha |
+| `reviewed` | the relay posted a review or review-thread reply, or successfully recorded a structured review verdict |
 | `filed_issue` | the relay filed a new issue for the agent; the record keeps the repository and issue number. A finding the relay folded into an existing issue, or an issue it reused, is not a filed issue |
 | `closed` | the relay closed an issue or pull request for the agent; the record keeps the repository and number |
 | `claimed` | the relay claimed an issue for the agent; the record keeps the repository and issue number |

@@ -98,6 +98,8 @@ type SandboxKickSpec struct {
 	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
 	// disables the shared cache for this kick (the runtime cannot mount it).
 	VenvCacheDir string
+	// VenvExtraKeyFiles are workspace-relative runtime dependency files.
+	VenvExtraKeyFiles []string
 	// venvDir is the cache entry this kick's .venv links to, set by workspace
 	// prep. Unexported: it is derived, never configured.
 	venvDir string

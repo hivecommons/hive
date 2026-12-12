@@ -13,6 +13,7 @@ import "time"
 const (
 	AgentActionPush          = "push"
 	AgentActionComment       = "comment"
+	AgentActionReview        = "review"
 	AgentActionLabel         = "label"
 	AgentActionClaim         = "claim"
 	AgentActionClose         = "close"

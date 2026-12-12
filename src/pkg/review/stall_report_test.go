@@ -91,7 +91,10 @@ func TestReviewStallEvidenceNamesAction(t *testing.T) {
 	}
 	starved := ReviewStall{Cause: ReviewStallCauseNoReviewer, Repo: "acme/widget",
 		PRs: []ReviewStallPR{{Number: 2, HeadSHA: "beef", WaitReason: ReviewWaitNoFreeReviewer, WaitCycles: 7}}}
-	if ev := starved.ReviewStallEvidence(true, 5); !strings.Contains(ev, "no-review-bundle") || !strings.Contains(ev, "cycles=7") {
-		t.Fatalf("starved evidence = %s", ev)
+	ev = starved.ReviewStallEvidence(true, 5)
+	for _, want := range []string{"no-review-bundle", "cycles=7", "review.reviewers.autoscale.enabled,", "set review.reviewers.autoscale.enabled: true"} {
+		if !strings.Contains(ev, want) {
+			t.Fatalf("starved evidence missing %q:\n%s", want, ev)
+		}
 	}
 }

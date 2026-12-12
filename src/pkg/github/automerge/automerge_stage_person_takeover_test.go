@@ -674,7 +674,113 @@ func TestPersonTakeoverNoticeRefusedByTheGateReadsNothing(t *testing.T) {
 	if !r.PersonNoticeAt.IsZero() || !r.PersonCheckBackoff(f.clock.now()) {
 		t.Fatalf("refused notice must back off without a countdown: %+v", r)
 	}
-	if suppressed := gate.Recent(); len(suppressed) == 0 || suppressed[0].Kind != writeback.KindSupersessionNotice {
+	if suppressed := gate.Recent(); len(suppressed) == 0 || suppressed[0].Kind != writeback.KindPersonTakeoverNotice {
 		t.Fatalf("suppressed=%+v", suppressed)
+	}
+}
+
+// installPersonGate puts an L6 write-back gate on the fixture's client whose
+// kinds come from *kinds on every decision, so a test can change them
+// mid-countdown.
+func (f *abandonFixture) installPersonGate(kinds *map[string]writeback.KindPolicyOverride) *writeback.Gate {
+	gate := writeback.New(writeback.Config{}, writeback.Deps{
+		LevelFor:   func(string) int { return 6 },
+		RepoListed: func(string) bool { return true },
+		Config:     func() writeback.Config { return writeback.Config{Kinds: *kinds} },
+		Now:        f.clock.now,
+	}, "")
+	f.e.transport.(*hgithub.Client).SetWritebackGate(gate)
+	return gate
+}
+
+// hivecommons/hive#23229: the takeover notice has its own write-back kind.
+// With supersession_notice still needing the opt-in label and
+// person_takeover_notice not, an owner's unlabelled idle 072 PR in a
+// person_repos repository gets the notice and is handed to Adopt now after
+// person_grace, while a supersession notice on the same PR stays refused.
+func TestPersonTakeoverOwnWritebackKind(t *testing.T) {
+	f := newPersonFixture(t, false)
+	no := false
+	kinds := map[string]writeback.KindPolicyOverride{
+		string(writeback.KindPersonTakeoverNotice): {RequireLabel: &no},
+	}
+	gate := f.installPersonGate(&kinds)
+	p := personPolicy(false)
+	f.clock.advance(personAfterTest + time.Minute)
+	if n, takeover, err := f.takeover(t, p); err != nil || n != 1 || takeover || len(f.api.posted) != 1 {
+		t.Fatalf("notice: n=%d takeover=%v err=%v posted=%q", n, takeover, err, f.api.posted)
+	}
+	f.clock.advance(config.DefaultPersonTakeoverGrace + time.Minute)
+	if n, takeover, err := f.takeover(t, p); err != nil || n != 0 || !takeover {
+		t.Fatalf("after the grace: n=%d takeover=%v err=%v", n, takeover, err)
+	}
+	if r := f.rec(t); r.AdoptForcedBy != stagelabels.AdoptForcedByPersonTimer || !r.PersonTakeoverPending() {
+		t.Fatalf("Adopt now mark: %+v", r)
+	}
+	if s := gate.Recent(); len(s) != 0 {
+		t.Fatalf("the takeover was refused somewhere: %+v", s)
+	}
+	if d := gate.Decide(f.obs.Display, writebackItemForObservation(f.obs), writeback.KindSupersessionNotice); d.Allowed || d.Reason != writeback.ReasonNeedsLabel {
+		t.Fatalf("supersession_notice on the same unlabelled PR: %+v, want refused for want of the label", d)
+	}
+}
+
+// With no person_takeover_notice policy of its own, the timer is gated
+// exactly as it was under supersession_notice: refused on an unlabelled PR
+// by default, allowed once an operator lifts the label on
+// supersession_notice.
+func TestPersonTakeoverKindFollowsSupersessionNoticeByDefault(t *testing.T) {
+	for _, lifted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "defaults", true: "supersession_notice without label"}[lifted], func(t *testing.T) {
+			f := newPersonFixture(t, false)
+			kinds := map[string]writeback.KindPolicyOverride{}
+			if lifted {
+				no := false
+				kinds[string(writeback.KindSupersessionNotice)] = writeback.KindPolicyOverride{RequireLabel: &no}
+			}
+			gate := f.installPersonGate(&kinds)
+			f.clock.advance(personAfterTest + time.Minute)
+			n, _, err := f.takeover(t, personPolicy(false))
+			if err != nil || (n == 1) != lifted || (len(f.api.posted) == 1) != lifted {
+				t.Fatalf("n=%d err=%v posted=%q (lifted=%v)", n, err, f.api.posted, lifted)
+			}
+			if !lifted {
+				if s := gate.Recent(); len(s) != 1 || s[0].Kind != writeback.KindPersonTakeoverNotice || s[0].Reason != writeback.ReasonNeedsLabel {
+					t.Fatalf("suppressed=%+v", s)
+				}
+			}
+		})
+	}
+}
+
+// The gate is asked again when the grace runs out: an operator who takes
+// the permission back during the grace withdraws the countdown, and
+// nothing is read or taken over.
+func TestPersonTakeoverGateRefusalAtGraceExpiryWithdrawsCountdown(t *testing.T) {
+	f := newPersonFixture(t, false)
+	no := false
+	kinds := map[string]writeback.KindPolicyOverride{
+		string(writeback.KindPersonTakeoverNotice): {RequireLabel: &no},
+	}
+	gate := f.installPersonGate(&kinds)
+	p := personPolicy(false)
+	f.clock.advance(personAfterTest + time.Minute)
+	if n, _, err := f.takeover(t, p); err != nil || n != 1 {
+		t.Fatalf("notice: n=%d err=%v", n, err)
+	}
+	kinds = map[string]writeback.KindPolicyOverride{}
+	f.clock.advance(config.DefaultPersonTakeoverGrace + time.Minute)
+	reads := f.api.reads
+	if n, takeover, err := f.takeover(t, p); err != nil || n != 0 || takeover {
+		t.Fatalf("after the grace: n=%d takeover=%v err=%v", n, takeover, err)
+	}
+	if f.api.reads != reads {
+		t.Fatalf("refused takeover read %d times", f.api.reads-reads)
+	}
+	if r := f.rec(t); !r.PersonNoticeAt.IsZero() || r.PersonTakeoverPending() {
+		t.Fatalf("refused takeover kept its countdown: %+v", r)
+	}
+	if s := gate.Recent(); len(s) != 1 || s[0].Kind != writeback.KindPersonTakeoverNotice {
+		t.Fatalf("suppressed=%+v", s)
 	}
 }

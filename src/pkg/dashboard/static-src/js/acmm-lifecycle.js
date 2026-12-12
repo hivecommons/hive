@@ -907,6 +907,11 @@
     function prtMetricSpark(values, times, color, label, fmt, id) {
       const series = prtFiniteSeries(values, times);
       if (series.values.length < 2) return '';
+      // RFC #22969 S-14: a skin may switch this widget's chart kind; the
+      // default (sparkline) keeps the hand-tuned render below.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('throughput.metric-sparks',
+        { values: series.values, times: series.times }, { ariaLabel: label + ' sparkline' });
+      if (skinned) return `<span class="prt-metric-spark">${skinned}</span>`;
       const title = prtSparkTitle(series.values, fmt);
       return `<span class="prt-metric-spark">${renderSparkline(null, series.values, {
         color,
@@ -994,6 +999,17 @@
     }
     function prtTrendSvg(series, opts) {
       if (!Array.isArray(series) || series.length < 2) return '';
+      // RFC #22969 S-14: a skin may switch the throughput trend to another
+      // chart kind; the default (the 100% stacked area below) renders
+      // exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('throughput.trend', {
+        series: ['hive', 'human', 'other'].map(key => ({
+          name: key === 'other' ? 'other automation' : key,
+          values: series.map(p => Math.max(0, Number(p && p[key]) || 0))
+        })),
+        times: series.map(p => Date.parse(p && p.t))
+      }, { ariaLabel: opts && opts.ariaLabel });
+      if (skinned) return skinned;
       opts = opts || {};
       const w = Number(opts.width) || 360, h = Number(opts.height) || 120, pad = opts.pad == null ? 10 : Number(opts.pad);
       const innerH = Math.max(1, h - pad*2);

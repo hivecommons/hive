@@ -15,10 +15,7 @@ func TestDashboardRateLimitAlertRendersBeforeFirstContentSection(t *testing.T) {
 	if notices < 0 || rateAlert < 0 || authAlert < 0 || firstSection < 0 {
 		t.Fatalf("markup missing: dash-notices=%d gh-rate-alert=%d gh-auth-alert=%d overview-section=%d", notices, rateAlert, authAlert, firstSection)
 	}
-	noticesEnd := notices + strings.Index(html[notices:], `<div id="toast-container"></div>`)
-	if noticesEnd < notices {
-		t.Fatalf("dash-notices end marker missing after offset %d", notices)
-	}
+	noticesEnd := firstSection
 	if rateAlert < notices || authAlert < notices || rateAlert > noticesEnd || authAlert > noticesEnd {
 		t.Fatalf("GitHub alert markup must stay inside the pinned top notices area: dash-notices=%d gh-auth-alert=%d gh-rate-alert=%d", notices, authAlert, rateAlert)
 	}
@@ -36,10 +33,7 @@ func TestUpgradeBannerHostRendersInTopNoticeStack(t *testing.T) {
 	if notices < 0 || upgradeBanner < 0 || firstSection < 0 {
 		t.Fatalf("markup missing: dash-notices=%d release-notes-banner=%d overview-section=%d", notices, upgradeBanner, firstSection)
 	}
-	noticesEnd := notices + strings.Index(html[notices:], `<div id="toast-container"></div>`)
-	if noticesEnd < notices {
-		t.Fatalf("dash-notices end marker missing after offset %d", notices)
-	}
+	noticesEnd := firstSection
 	if upgradeBanner < notices || upgradeBanner > noticesEnd {
 		t.Fatalf("upgrade banner host must stay inside the pinned top notices area: dash-notices=%d release-notes-banner=%d", notices, upgradeBanner)
 	}

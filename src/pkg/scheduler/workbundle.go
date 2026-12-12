@@ -596,6 +596,10 @@ func (s *Scheduler) renderWorkBundle(w WorkBundle) (string, bool) {
 	fmt.Fprintf(&b, "  %dm %s %s [%s] %s\n",
 		root.AgeMinutes, issueDisplayRef(root), issuePriorityMarker(root),
 		strings.Join(labels, ","), title)
+	if decisionLine, decisionFailClosed := s.unparkDecisionKickLine(root); decisionLine != "" || decisionFailClosed {
+		failClosed = failClosed || decisionFailClosed
+		b.WriteString(decisionLine)
+	}
 	fmt.Fprintf(&b, "    ↳ WORK PACKAGE (%d children bundled at dispatch): implement the bundled children together - claim the ROOT %s (one claim covers the family), NOT the children\n",
 		len(w.Children), issueDisplayRef(root))
 	fmt.Fprintf(&b, "    ↳ why bundled: %s\n", w.Reason)

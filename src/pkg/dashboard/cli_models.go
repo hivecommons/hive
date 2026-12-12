@@ -732,8 +732,9 @@ type cliModelNotice struct {
 }
 
 type cliModelCacheEntry struct {
-	result cliModelResult
-	at     time.Time
+	result         cliModelResult
+	at             time.Time
+	effortDefaults []verifiedEffortDefault
 }
 
 // cliModelCache is a short-TTL per-backend cache guarding the discovery probes.
@@ -786,8 +787,9 @@ type cliModelLastGoodFile struct {
 	// capability across a restart, so a replayed catalog still offers the
 	// effort picker (hivecommons/hive#23087). Older files lack them; the
 	// picker then waits for the first live probe.
-	ReasoningEfforts        map[string][]string `json:"reasoning_efforts,omitempty"`
-	DefaultReasoningEfforts map[string]string   `json:"default_reasoning_efforts,omitempty"`
+	ReasoningEfforts        map[string][]string     `json:"reasoning_efforts,omitempty"`
+	DefaultReasoningEfforts map[string]string       `json:"default_reasoning_efforts,omitempty"`
+	VerifiedEffortDefaults  []verifiedEffortDefault `json:"verified_effort_defaults,omitempty"`
 }
 
 func newCLIModelCache() *cliModelCache {
@@ -855,14 +857,19 @@ func (c *cliModelCache) loadLastGood() {
 		if json.Unmarshal(raw, &f) != nil || f.Backend == "" || len(f.Models) == 0 || f.At.IsZero() {
 			continue
 		}
-		c.lastGood[f.Backend] = cliModelCacheEntry{
+		e := cliModelCacheEntry{
 			result: cliModelResult{
 				models:                  append([]string(nil), f.Models...),
 				reasoningEfforts:        f.ReasoningEfforts,
 				defaultReasoningEfforts: f.DefaultReasoningEfforts,
 			},
-			at: f.At,
+			at:             f.At,
+			effortDefaults: f.VerifiedEffortDefaults,
 		}
+		if f.Backend == "copilot" && len(e.effortDefaults) == 0 {
+			e.effortDefaults = recordVerifiedEffortDefaults(cliModelCacheEntry{}, e.result, e.at)
+		}
+		c.lastGood[f.Backend] = e
 	}
 }
 
@@ -878,6 +885,7 @@ func (c *cliModelCache) persistLastGood(backend string, e cliModelCacheEntry) {
 	raw, err := json.Marshal(cliModelLastGoodFile{
 		Backend: backend, Models: e.result.models, At: e.at,
 		ReasoningEfforts: e.result.reasoningEfforts, DefaultReasoningEfforts: e.result.defaultReasoningEfforts,
+		VerifiedEffortDefaults: e.effortDefaults,
 	})
 	if err != nil {
 		return
@@ -1054,6 +1062,9 @@ func (c *cliModelCache) set(backend string, r cliModelResult) {
 				defaultReasoningEfforts: r.defaultReasoningEfforts,
 			},
 			at: now,
+		}
+		if backend == "copilot" {
+			e.effortDefaults = recordVerifiedEffortDefaults(c.lastGood[backend], r, now)
 		}
 		c.lastGood[backend] = e
 		c.persistLastGood(backend, e)
