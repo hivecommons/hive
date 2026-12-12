@@ -1,0 +1,1 @@
+- infra: v7 = v6-latest content + external crux (image line) (#23341)
