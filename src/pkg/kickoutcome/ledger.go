@@ -101,14 +101,14 @@ func NonProgressing(kind string) bool {
 }
 
 // Progressing reports an outcome that is visible work: a pull request, a
-// push, another relay write (a filed issue, a close, a claim, a comment, a
+// push, a review, another relay write (a filed issue, a close, a claim, a comment, a
 // review request, a pull request edit, a label) or a recorded bead. It resets
 // a run. Every other kind (governor "ended" and "stand-down", a refusal) is
 // neutral: it neither extends nor clears a run, because it says nothing
 // either way.
 func Progressing(kind string) bool {
 	switch kind {
-	case KindOpenedPR, KindPushedCommit, KindFiledIssue, KindClosed, KindClaimed, KindCommented,
+	case KindOpenedPR, KindPushedCommit, KindReviewed, KindFiledIssue, KindClosed, KindClaimed, KindCommented,
 		KindRequestedReview, KindEditedPR, KindLabelled, KindRecordedBeads:
 		return true
 	}
