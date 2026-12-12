@@ -43,7 +43,8 @@ const (
 	DefaultReviewStallSelfReportCycles = 6
 
 	// ReviewStallFingerprintPrefix names the self-report fingerprint family:
-	// review-stall:<cause>:<repo>. One open issue per cause and repository.
+	// review-stall:<cause>. One open issue per cause for the whole fleet; the
+	// affected-hives block on the issue names which hives it covers.
 	ReviewStallFingerprintPrefix = "review-stall"
 )
 
@@ -62,24 +63,158 @@ type ReviewStallPR struct {
 // ReviewStall is one self-report the hive owes: a cause, a repository, and the
 // heads it is holding.
 type ReviewStall struct {
-	Cause       string
-	Repo        string
+	Cause string
+	Repo  string
+	// Hive is the id of the hive reporting this repository. The fleet issue is
+	// filed once per cause, so the aggregate names how many hives are affected;
+	// the issue's affected-hives block carries the fleet-wide set.
+	Hive        string
 	PRs         []ReviewStallPR
 	DispatchOff bool
 	// Cycles is the largest wait count among the named heads (0 when dispatch
 	// is off and no per-head wait exists).
 	Cycles int
+	// Enforcers names the config knobs that still require a verdict while
+	// dispatch is off. Set by the caller; empty for a no-free-reviewer stall.
+	Enforcers []string
+	// ResolvedConfig is the operator-facing rendering of the knobs that decide
+	// this gate, with their resolved values. The caller sets it from the live
+	// config; the key-name-only line is kept for pure callers that have no
+	// config to read.
+	ResolvedConfig string
 }
 
-// Key identifies the self-report across cycles: cause plus repo. It is the
-// fingerprint suffix the caller stamps on the observation.
+// Key identifies the self-report across cycles: the cause alone. One issue per
+// cause is filed for the whole fleet, so two repositories stalled for the same
+// cause share a fingerprint and one issue. The repository is still named in
+// the title and the per-repo breakdown.
 func (s ReviewStall) Key() string {
-	return strings.ToLower(strings.TrimSpace(s.Cause)) + ":" + strings.ToLower(strings.TrimSpace(s.Repo))
+	return stallCauseKey(s.Cause)
 }
 
 // Fingerprint is the stable observation fingerprint for this stall.
 func (s ReviewStall) Fingerprint() string {
 	return ReviewStallFingerprintPrefix + ":" + s.Key()
+}
+
+func stallCauseKey(cause string) string {
+	return strings.ToLower(strings.TrimSpace(cause))
+}
+
+// ReviewStallGroup is every stall of one cause in this cycle, aggregated into
+// the single fleet issue the hub files per cause. PlanReviewStalls still
+// returns one ReviewStall per repository; GroupReviewStalls folds them by
+// cause for the title, body and fingerprint.
+type ReviewStallGroup struct {
+	Cause  string
+	Stalls []ReviewStall
+}
+
+// GroupReviewStalls folds per-repository stalls into one group per cause,
+// ordered by cause. The order is stable so a cycle's reports are deterministic.
+func GroupReviewStalls(stalls []ReviewStall) []ReviewStallGroup {
+	byCause := map[string]*ReviewStallGroup{}
+	for _, s := range stalls {
+		key := stallCauseKey(s.Cause)
+		g := byCause[key]
+		if g == nil {
+			g = &ReviewStallGroup{Cause: strings.TrimSpace(s.Cause)}
+			byCause[key] = g
+		}
+		g.Stalls = append(g.Stalls, s)
+	}
+	out := make([]ReviewStallGroup, 0, len(byCause))
+	for _, g := range byCause {
+		sort.Slice(g.Stalls, func(i, j int) bool {
+			if g.Stalls[i].Repo != g.Stalls[j].Repo {
+				return g.Stalls[i].Repo < g.Stalls[j].Repo
+			}
+			return g.Stalls[i].Hive < g.Stalls[j].Hive
+		})
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return stallCauseKey(out[i].Cause) < stallCauseKey(out[j].Cause) })
+	return out
+}
+
+// Key identifies the aggregate across cycles: the cause alone.
+func (g ReviewStallGroup) Key() string { return stallCauseKey(g.Cause) }
+
+// Fingerprint is the stable observation fingerprint for the cause's fleet
+// issue.
+func (g ReviewStallGroup) Fingerprint() string {
+	return ReviewStallFingerprintPrefix + ":" + g.Key()
+}
+
+// Repos is the sorted, de-duplicated set of repositories this group holds.
+func (g ReviewStallGroup) Repos() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range g.Stalls {
+		repo := strings.TrimSpace(s.Repo)
+		if repo == "" || seen[strings.ToLower(repo)] {
+			continue
+		}
+		seen[strings.ToLower(repo)] = true
+		out = append(out, repo)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PRCount is the total number of held heads across every repository.
+func (g ReviewStallGroup) PRCount() int {
+	total := 0
+	for _, s := range g.Stalls {
+		total += len(s.PRs)
+	}
+	return total
+}
+
+// HiveCount is the number of distinct hives named by the group. A caller that
+// has not stamped a hive id (the pure detector and its tests) still reports
+// the one hive that is filing.
+func (g ReviewStallGroup) HiveCount() int {
+	seen := map[string]bool{}
+	for _, s := range g.Stalls {
+		if hive := strings.TrimSpace(s.Hive); hive != "" {
+			seen[hive] = true
+		}
+	}
+	if len(seen) == 0 {
+		return 1
+	}
+	return len(seen)
+}
+
+// Cycles is the longest per-head wait across every repository.
+func (g ReviewStallGroup) Cycles() int {
+	longest := 0
+	for _, s := range g.Stalls {
+		if s.Cycles > longest {
+			longest = s.Cycles
+		}
+	}
+	return longest
+}
+
+// Enforcers is the merge-gate knob list, identical across the group's stalls.
+func (g ReviewStallGroup) Enforcers() []string {
+	for _, s := range g.Stalls {
+		if len(s.Enforcers) > 0 {
+			return s.Enforcers
+		}
+	}
+	return nil
+}
+
+func (g ReviewStallGroup) resolvedConfig() string {
+	for _, s := range g.Stalls {
+		if v := strings.TrimSpace(s.ResolvedConfig); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // StallCandidate is one open PR the self-report considers.
@@ -183,55 +318,106 @@ func waitKey(repo string, number int, head string) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number) + "@" + strings.ToLower(strings.TrimSpace(head))
 }
 
-// ReviewStallTitle is the observation title for a stall: what is wrong, where,
-// and how many heads it holds.
+// ReviewStallTitle is the observation title for a stall: what is wrong, how
+// much it holds, and where. It delegates to the one-stall group so the title
+// always names the aggregate counts.
 func (s ReviewStall) ReviewStallTitle() string {
-	cause := "review dispatch is disabled"
-	if s.Cause == ReviewStallCauseNoReviewer {
-		cause = "no reviewer became free"
+	return ReviewStallGroup{Cause: s.Cause, Stalls: []ReviewStall{s}}.ReviewStallTitle()
+}
+
+// ReviewStallTitle is the fleet-issue title: the cause, the number of affected
+// repositories and hives, and the total number of held heads.
+func (g ReviewStallGroup) ReviewStallTitle() string {
+	return fmt.Sprintf("Review gate holding %d green PR(s) across %d repo(s) and %d hive(s): %s",
+		g.PRCount(), len(g.Repos()), g.HiveCount(), stallCausePhrase(g.Cause))
+}
+
+func stallCausePhrase(cause string) string {
+	if cause == ReviewStallCauseNoReviewer {
+		return "no reviewer became free"
 	}
-	return fmt.Sprintf("Review gate holding %d green PR(s) in %s: %s", len(s.PRs), s.Repo, cause)
+	return "review dispatch is disabled"
+}
+
+// ReviewStallEvidence is the single-stall rendering, kept for pure callers and
+// tests that hold one repository. It renders the same aggregate shape.
+func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) string {
+	return ReviewStallGroup{Cause: s.Cause, Stalls: []ReviewStall{s}}.ReviewStallEvidence(dispatchEnabled, queueDepth)
 }
 
 // ReviewStallEvidence renders the diagnostics an operator needs in one place:
-// the gate reason, the heads, the dispatch state, the resolved config keys and
-// the exact action.
-func (s ReviewStall) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) string {
+// the gate reason, the aggregate counts, the per-repository breakdown with the
+// held heads, the dispatch state, the resolved config values and the action.
+func (g ReviewStallGroup) ReviewStallEvidence(dispatchEnabled bool, queueDepth int) string {
 	var b strings.Builder
-	if s.Cause == ReviewStallCauseDispatchDisabled {
+	if g.Cause == ReviewStallCauseDispatchDisabled {
 		b.WriteString("gate reason: review-dispatch-disabled (no verdict can be produced: review dispatch is off)\n")
 	} else {
 		b.WriteString("gate reason: no-review-bundle (head owes a verdict; the planner never dispatched one)\n")
 	}
 	fmt.Fprintf(&b, "dispatch enabled: %t\n", dispatchEnabled)
 	fmt.Fprintf(&b, "review queue depth: %d\n", queueDepth)
-	if s.Cycles > 0 {
-		fmt.Fprintf(&b, "longest wait: %d dispatch cycles\n", s.Cycles)
+	if cycles := g.Cycles(); cycles > 0 {
+		fmt.Fprintf(&b, "longest wait: %d dispatch cycles\n", cycles)
 	}
-	b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewer_autoscale.enabled\n")
-	b.WriteString("held heads:\n")
-	for _, p := range s.PRs {
-		fmt.Fprintf(&b, "  - #%d @ %s", p.Number, shortSHA(p.HeadSHA))
-		if p.WaitReason != "" {
-			fmt.Fprintf(&b, " (reason=%s cycles=%d)", p.WaitReason, p.WaitCycles)
-		}
-		if p.CIState != "" {
-			fmt.Fprintf(&b, " ci=%s", p.CIState)
-		}
-		b.WriteString("\n")
+	if enforcers := g.Enforcers(); len(enforcers) > 0 {
+		fmt.Fprintf(&b, "verdict required by: %s\n", strings.Join(enforcers, ", "))
 	}
-	if s.Cause == ReviewStallCauseDispatchDisabled {
-		b.WriteString("action: set review.fan_out: true (or turn review.require_approval off) so the swarm can review these heads; the gate cannot clear without a verdict.\n")
+	if resolved := g.resolvedConfig(); resolved != "" {
+		fmt.Fprintf(&b, "resolved config: %s\n", resolved)
 	} else {
-		b.WriteString("action: free reviewer capacity for this repository - add a reviewer replica or enable review.reviewer_autoscale - or the heads wait for a reviewer that is never idle.\n")
+		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewers.autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
 	}
+	fmt.Fprintf(&b, "affected cause: %s\n", strings.TrimSpace(g.Cause))
+	fmt.Fprintf(&b, "affected hives: %d\n", g.HiveCount())
+	fmt.Fprintf(&b, "affected repos: %d\n", len(g.Repos()))
+	fmt.Fprintf(&b, "held green PRs: %d\n", g.PRCount())
+	b.WriteString("per-repo breakdown:\n")
+	for _, s := range g.Stalls {
+		hive := strings.TrimSpace(s.Hive)
+		if hive == "" {
+			hive = "this hive"
+		}
+		fmt.Fprintf(&b, "  - %s (hive %s): %d held\n", strings.TrimSpace(s.Repo), hive, len(s.PRs))
+		for _, p := range s.PRs {
+			fmt.Fprintf(&b, "    - #%d @ %s", p.Number, shortSHA(p.HeadSHA))
+			if p.WaitReason != "" {
+				fmt.Fprintf(&b, " (reason=%s cycles=%d)", p.WaitReason, p.WaitCycles)
+			}
+			if p.CIState != "" {
+				fmt.Fprintf(&b, " ci=%s", p.CIState)
+			}
+			b.WriteString("\n")
+		}
+	}
+	fmt.Fprintf(&b, "action: %s\n", g.ReviewStallAction())
 	return b.String()
+}
+
+// ReviewStallAction is the single thing an operator can do to clear this
+// stall. The observation's next step uses it instead of repeating the whole
+// evidence block, so the report says what to change as well as what is wrong.
+func (s ReviewStall) ReviewStallAction() string {
+	return ReviewStallGroup{Cause: s.Cause}.ReviewStallAction()
+}
+
+// ReviewStallAction is the single next action for the cause.
+func (g ReviewStallGroup) ReviewStallAction() string {
+	if g.Cause == ReviewStallCauseDispatchDisabled {
+		return "set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict."
+	}
+	return "free reviewer capacity for these repositories: add a replica to a fixed reviewer pool or set review.reviewers.autoscale.enabled: true."
 }
 
 // ReviewStallCauseLabel is the observation kind for a stall, stable per cause
 // so the fleet report groups them.
 func (s ReviewStall) ReviewStallCauseLabel() string {
-	if s.Cause == ReviewStallCauseDispatchDisabled {
+	return ReviewStallGroup{Cause: s.Cause}.ReviewStallCauseLabel()
+}
+
+// ReviewStallCauseLabel is the observation kind for the cause's fleet issue.
+func (g ReviewStallGroup) ReviewStallCauseLabel() string {
+	if g.Cause == ReviewStallCauseDispatchDisabled {
 		return "review_dispatch_disabled"
 	}
 	return "review_no_free_reviewer"

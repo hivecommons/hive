@@ -168,9 +168,9 @@ test('split by effort renders one ranked row per (model, effort) with its own nu
     assert.deepStrictEqual(rows.map(r => r.effort), ['high', 'medium', 'unknown'], 'one row per effort, ranked first');
     const out = lifted.render(split);
     assert.strictEqual((out.match(/data-label="1st pass"/g) || []).length, 3, 'three data rows');
-    assert.ok(out.includes('<span class="gov-pr-model-rank">#1</span>claude-opus-5.5<span class="gov-pr-model-effort"'), 'high ranked #1 with an effort chip');
-    assert.ok(out.includes('<span class="gov-pr-model-rank">#2</span>claude-opus-5.5<span class="gov-pr-model-effort"'), 'medium ranked #2');
-    assert.ok(out.includes('>unknown</span>'), 'absent effort shows as unknown');
+    assert.match(out, /<span class="gov-pr-model-rank">#1<\/span><b>claude-opus-5.5<\/b> <b[^>]*>\(high\)<\/b>/, 'high ranked #1 with bold effort');
+    assert.match(out, /<span class="gov-pr-model-rank">#2<\/span><b>claude-opus-5.5<\/b> <b[^>]*>\(medium\)<\/b>/, 'medium ranked #2');
+    assert.match(out, /<b[^>]*>\(unknown\)<\/b>/, 'absent effort shows as unknown');
     assert.ok(out.includes('<div class="gov-pr-model-metric" data-label="Merged">20</div><div class="gov-pr-model-metric" data-label="1st pass">95%</div>'), 'high row shows its own merged and first-pass');
     assert.ok(out.includes('<div class="gov-pr-model-metric" data-label="Merged">9</div><div class="gov-pr-model-metric" data-label="1st pass">67%</div>'), 'medium row shows its own merged and first-pass');
     assert.ok(out.includes('data-label="Runs">8</div>') && out.includes('data-label="Runs">\u2014</div>'), 'run count per row, dash when none');

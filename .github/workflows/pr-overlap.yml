@@ -7,7 +7,7 @@ on:
     # not (#21222).
     types: [opened, synchronize, reopened, closed]
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   # Cheap bounded backstop for the state change no webhook covers: a sibling
   # becoming DIRTY/unmergeable. Re-reads only PRs already carrying the label.
   schedule:

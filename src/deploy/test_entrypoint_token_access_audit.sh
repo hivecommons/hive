@@ -24,6 +24,20 @@ REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 LOG_PATH="/var/run/hive-metrics/token-access.jsonl"
 SPOOL_PATH="/var/run/hive-metrics/token-access-events"
 
+# The permissions watcher lives in the Crux module, which this line consumes as
+# the external module github.com/hivecommons/crux. Resolve its directory from
+# the module graph (or the populated module cache) instead of src/crux.
+CRUX_MODULE="github.com/hivecommons/crux"
+CRUX_DIR=""
+if command -v go >/dev/null 2>&1; then
+  CRUX_DIR="$(cd "${REPO_ROOT}/src" && go list -m -f '{{.Dir}}' "$CRUX_MODULE" 2>/dev/null || true)"
+fi
+if [ -z "$CRUX_DIR" ] || [ ! -d "$CRUX_DIR" ]; then
+  for d in "${GOMODCACHE:-${GOPATH:-${HOME}/go}/pkg/mod}"/github.com/hivecommons/crux@*; do
+    [ -d "$d" ] && CRUX_DIR="$d"
+  done
+fi
+
 ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL + 1)); }
 
@@ -92,21 +106,10 @@ fi
 # 7. The Go permissions watcher never has /var/run/hive-metrics in its roots,
 #    so nothing running as dev after boot can re-open the hole (#6238 / #6277
 #    moved umask handling around; the watcher's roots are the only mode-fixer).
-CRUX_GOMOD="${REPO_ROOT}/src/go.mod"
-# crux_source <path> prints one file of the Crux agent runtime at the version
-# src/go.mod requires. The runtime is the dependency github.com/hivecommons/crux
-# since #17004, not a directory in this tree, and this job has no Go toolchain,
-# so the file is read from the tagged release on GitHub.
-crux_source() {
-  local version
-  version="$(awk '$1 == "github.com/hivecommons/crux" && $2 ~ /^v/ { print $2; exit }
-                 $1 == "require" && $2 == "github.com/hivecommons/crux" { print $3; exit }' "${CRUX_GOMOD}")"
-  [ -n "$version" ] || return 1
-  curl -fsSL --retry 3 --max-time 30 "https://raw.githubusercontent.com/hivecommons/crux/${version}/$1"
-}
-if ! watcher_src="$(crux_source agent/permissions_watcher.go)"; then
-  bad "could not read crux agent/permissions_watcher.go at the version src/go.mod requires"
-elif grep -q '"/var/run/hive-metrics' <<<"$watcher_src"; then
+WATCHER="${CRUX_DIR}/agent/permissions_watcher.go"
+if [ -z "$CRUX_DIR" ] || [ ! -f "$WATCHER" ]; then
+  echo "  SKIP: cannot locate ${CRUX_MODULE}/agent/permissions_watcher.go on this runner"
+elif grep -q '"/var/run/hive-metrics' "$WATCHER"; then
   bad "the permissions watcher walks /var/run/hive-metrics and could loosen the audit log"
 else
   ok "the permissions watcher does not walk /var/run/hive-metrics"

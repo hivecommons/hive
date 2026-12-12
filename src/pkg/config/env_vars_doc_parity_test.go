@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -31,6 +32,32 @@ var envVarsDocScanRoots = []string{
 	"../../../Justfile",
 	"../../../install.sh",
 	"../../../uninstall.sh",
+}
+
+// cruxModuleScanRoot returns the directory of the external Crux module in the
+// module cache, or "" when it cannot be resolved. Crux runs in the shipped
+// image and reads HIVE_* variables, so it is part of the implementation this
+// guard must see; it is no longer a subtree of src/ on this line.
+func cruxModuleScanRoot() string {
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
+	if err != nil {
+		return ""
+	}
+	dir := strings.TrimSpace(string(out))
+	if st, statErr := os.Stat(dir); statErr != nil || !st.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// envVarScanRoots is envVarsDocScanRoots plus the external Crux module when it
+// can be located.
+func envVarScanRoots() []string {
+	roots := append([]string(nil), envVarsDocScanRoots...)
+	if dir := cruxModuleScanRoot(); dir != "" {
+		roots = append(roots, dir)
+	}
+	return roots
 }
 
 // TestEnvVarsDocDocumentsOnlyRealVariables is the #5407 guard.
@@ -189,7 +216,7 @@ func envVarNameCorpus(t *testing.T) map[string]bool {
 
 	tokenPattern := regexp.MustCompile(`[A-Z][A-Z0-9_]{2,}`)
 	corpus := map[string]bool{}
-	for _, root := range envVarsDocScanRoots {
+	for _, root := range envVarScanRoots() {
 		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				// A missing optional root (e.g. a trimmed checkout) must not
@@ -234,8 +261,9 @@ func envVarNameCorpus(t *testing.T) map[string]bool {
 const maxEnvCorpusFileBytes = 4 << 20 // 4 MiB
 
 // envVarLookupScanRoot is the tree TestEnvVarsDocDocumentsEveryLiteralLookup
-// walks for lookups, relative to this package: the whole src/ tree, which
-// covers both Go modules of the workspace (the root module and src/crux).
+// walks for lookups, relative to this package: the whole src/ tree (the root
+// module). The external Crux module is scanned separately, from the module
+// cache; see cruxModuleScanRoot.
 const envVarLookupScanRoot = "../.."
 
 // envVarLookupCallPattern matches a lookup whose argument is a HIVE_* string
@@ -355,44 +383,56 @@ func literalEnvVarLookups(t *testing.T) map[string]string {
 	t.Helper()
 
 	found := map[string]string{}
-	err := filepath.Walk(envVarLookupScanRoot, func(path string, info os.FileInfo, err error) error {
+	scanRoot := func(root, labelPrefix string) {
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				// A missing optional root (e.g. a trimmed checkout) must not
+				// silently shrink the scan into a vacuous pass.
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if info.IsDir() {
+				switch info.Name() {
+				case ".git", "node_modules", "vendor", "testdata":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return nil
+			}
+			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+			rel = labelPrefix + rel
+			note := func(name string) {
+				if _, ok := found[name]; !ok {
+					found[name] = rel
+				}
+			}
+			src := string(data)
+			for _, m := range envVarLookupCallPattern.FindAllStringSubmatch(src, -1) {
+				note(m[1])
+			}
+			for _, m := range envVarLookupConstPattern.FindAllStringSubmatch(src, -1) {
+				if strings.Contains(m[1], envVarLookupConstMarker) {
+					note(m[2])
+				}
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			t.Fatalf("scanning %s for env var lookups: %v", root, err)
 		}
-		if info.IsDir() {
-			switch info.Name() {
-			case ".git", "node_modules", "vendor", "testdata":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return nil
-		}
-		rel := filepath.ToSlash(strings.TrimPrefix(path, envVarLookupScanRoot+string(filepath.Separator)))
-		rel = "src/" + rel
-		note := func(name string) {
-			if _, ok := found[name]; !ok {
-				found[name] = rel
-			}
-		}
-		src := string(data)
-		for _, m := range envVarLookupCallPattern.FindAllStringSubmatch(src, -1) {
-			note(m[1])
-		}
-		for _, m := range envVarLookupConstPattern.FindAllStringSubmatch(src, -1) {
-			if strings.Contains(m[1], envVarLookupConstMarker) {
-				note(m[2])
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("scanning %s for env var lookups: %v", envVarLookupScanRoot, err)
+	}
+
+	scanRoot(envVarLookupScanRoot, "src/")
+	if dir := cruxModuleScanRoot(); dir != "" {
+		scanRoot(dir, "github.com/hivecommons/crux/")
 	}
 	return found
 }

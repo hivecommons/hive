@@ -12,11 +12,12 @@ project:
   url: https://github.com/hivecommons/hive
   link: https://hivecommons.dev
 
-# The Go module lives under src/; the Crux agent runtime is its dependency
-# github.com/hivecommons/crux (#17004), which FOSSA sees through src/go.mod.
-# FOSSA auto-discovers every manifest; list the shipped components explicitly
-# so a future re-layout does not silently drop one. Shipped: the Go module,
-# the spoke's runtime Node proxy (src/proxy) and the dashboard.
+# The Go module lives under src/. Crux is consumed as the external module
+# github.com/hivecommons/crux, so it is a dependency of that module, not a
+# second in-repo manifest. FOSSA auto-discovers every manifest; list the
+# shipped components explicitly so a future re-layout does not silently drop
+# one. Shipped: the Go module, the spoke's runtime Node proxy (src/proxy) and
+# the dashboard.
 # Deliberately out of scope as repo tooling, not shipped code:
 # discord/package.json and .github/scripts/package.json.
 targets:

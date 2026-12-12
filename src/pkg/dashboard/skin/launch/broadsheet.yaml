@@ -1,0 +1,105 @@
+# Broadsheet - print and e-ink: paper white, ink black, serif headlines and
+# hairline rules, no motion. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/broadsheet
+  name: Broadsheet
+  version: "1.0.0"
+  description: Print and e-ink. Newsprint white, ink black, serif headlines and hairline rules, no motion.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [print, eink, focus, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: broadsheet
+    name: Broadsheet
+    description: Newsprint and ink with an editorial red accent.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Georgia, 'Iowan Old Style', 'Times New Roman', serif
+      --font-mono: '''Courier New'', ui-monospace, Menlo, monospace'
+      --surface-0: '#f4f1ea'
+      --surface-1: '#faf8f2'
+      --surface-2: '#fffdf7'
+      --surface-3: '#eae6da'
+      --surface-terminal: '#26221c'
+      --line-subtle: '#d9d4c5'
+      --line-strong: '#1a1a1a'
+      --text: '#191919'
+      --text-muted: '#5c584e'
+      --text-faint: '#8a857a'
+      --brand: '#8d1f1f'
+      --accent: '#1a1a1a'
+      --status-ok: '#3f6d33'
+      --status-warn: '#8d6a1f'
+      --status-attention: '#8d4a1f'
+      --status-error: '#8d1f1f'
+      --status-info: '#2f4f6d'
+      --acmm-level-2: '#2f4f6d'
+      --acmm-level-5: '#5c3f6d'
+    fonts:
+      ui: Georgia, 'Iowan Old Style', 'Times New Roman', serif
+      mono: '''Courier New'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Column rules: hairline ink rules between the sections. */
+      .section-body {
+        border-top: 1px solid var(--line-strong);
+      }
+      /* Masthead headlines. */
+      .overview-header {
+        font-family: var(--font-ui);
+        font-weight: 700;
+      }
+      .section-label {
+        font-variant: small-caps;
+        letter-spacing: 0.1em;
+        color: var(--brand);
+      }
+      .dash-card-subtitle {
+        font-family: var(--font-mono);
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        font-family: var(--font-mono);
+      }
+  feel:
+    density: roomy
+    corners: sharp
+    shadows: flat
+    motion: none
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, contributors-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          review-queue-section: half
+          repos-section: half
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+      tv:
+        order: [overview-section, runs-section, agents-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: sparkline
+      share: donut
+    gridlines: none
+    curve: linear

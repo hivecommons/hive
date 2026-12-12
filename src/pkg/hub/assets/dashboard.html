@@ -12,9 +12,52 @@
   <title>My Hives — Hive Hub</title>
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/components.css">
+  <!-- Hub skin engine (RFC #22969 S-32): compiled skin CSS for the hub
+       surface. The server-rendered href is the safe default; the boot script
+       below points it at the viewer's pick before first paint, and a skin
+       that cannot load (unknown id, a hub build without the engine) falls
+       back to that default rather than leaving the page unstyled. -->
+  <link id="hive-skin-css" rel="stylesheet" href="/api/skin.css?surface=hub">
+  <script>
+    /* Skin boot, in the head so the pick applies before first paint. Resolve
+       order mirrors the spoke's: ?skin=off safe mode keeps the safe default
+       for this tab; ?skin=<id> is a try-on for this tab; otherwise the
+       localStorage pick; otherwise the server-rendered default. */
+    (function () {
+      var link = document.getElementById('hive-skin-css');
+      if (!link) return;
+      var pick = '';
+      try {
+        var q = new URLSearchParams(window.location.search).get('skin');
+        if (q === 'off') return;
+        pick = q || localStorage.getItem('hive.skin.selected.hub') || '';
+      } catch (e) { return; }
+      if (!pick) return;
+      hubSkinWireFallback(link);
+      link.setAttribute('href', '/api/skin.css?surface=hub&skin=' + encodeURIComponent(pick));
+    })();
+    /* A skin that cannot load (unknown id, removed preset) must never leave
+       the dashboard unstyled: whoever rewrote the link drops it back to the
+       safe default look. Wired before any rewrite, guarded so it fires once. */
+    function hubSkinWireFallback(link) {
+      if (link.dataset.skinFallbackWired) return;
+      link.dataset.skinFallbackWired = '1';
+      link.addEventListener('error', function () {
+        link.setAttribute('href', '/api/skin.css?surface=hub');
+      });
+    }
+  </script>
   <style>
     :root {
+      /* The hub's own names, mapped onto the ADR-0018 tokens every skin
+         overrides (RFC #22969 S-32): /api/skin.css redefines --brand,
+         --surface-*, --text*, --line* on :root, and these aliases follow, so
+         a skin dresses the hub without the hub learning per-skin names. */
       --hub-dashboard-accent: var(--brand);
+      --hub-dashboard-surface: var(--surface-2);
+      --hub-dashboard-line: var(--line-subtle);
+      --hub-dashboard-text: var(--text);
+      --hub-dashboard-muted: var(--text-muted);
       --facet-rail-w: 34px;
       --facet-tray-w: 240px;
     }
@@ -109,6 +152,62 @@
     .subtitle { color: var(--muted); font-size: 1.02rem; line-height: 1.7; margin-bottom: var(--sp-9); }
     .benchmarks-pointer { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--muted); }
     .benchmarks-pointer a { color: var(--amber); font-weight: 700; }
+
+    /* ── Hub skin card (RFC #22969 S-45) ──
+       Colored through the --hub-dashboard-* aliases so a skin restyles its
+       own switcher along with the page. */
+    .hub-skin-card { position: relative; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
+    .hub-skin-name { color: var(--hub-dashboard-text); font-weight: 700; }
+    .hub-skin-dots { display: inline-flex; gap: 3px; align-items: center; }
+    .hub-skin-dot { width: 10px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); display: inline-block; }
+    .hub-skin-change { background: none; border: 1px solid var(--hub-dashboard-line); color: var(--hub-dashboard-accent); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); font-weight: 700; cursor: pointer; font-family: inherit; }
+    .hub-skin-change:hover, .hub-skin-change:focus-visible { border-color: var(--hub-dashboard-accent); }
+    .hub-skin-gallery { color: var(--hub-dashboard-muted); }
+    .hub-skin-gallery:hover, .hub-skin-gallery:focus-visible { color: var(--hub-dashboard-text); }
+    .hub-skin-picker { position: absolute; z-index: 60; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 45vh; overflow-y: auto; min-width: 230px; }
+    .hub-skin-option { display: flex; align-items: center; gap: var(--sp-3); background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); font-family: inherit; cursor: pointer; text-align: left; }
+    .hub-skin-option:hover, .hub-skin-option:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
+    .hub-skin-option[aria-pressed="true"] { background: color-mix(in srgb, var(--hub-dashboard-accent) 18%, transparent); font-weight: 700; }
+    .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
+    .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
+       Spotlight surfaces over the marketplace catalogue, both filled by
+       loadHubSkinSpotlight() from the public /api/skins/jam and
+       /api/skins/week and hidden whenever those answer nothing. Colored
+       through the --hub-dashboard-* aliases like the skin card, so a skin
+       restyles its own spotlight along with the page. */
+    .hub-skin-jam { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid color-mix(in srgb, var(--hub-dashboard-accent) 45%, var(--hub-dashboard-line)); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-accent) 10%, transparent); }
+    .hub-skin-jam-title { color: var(--hub-dashboard-text); font-weight: 800; letter-spacing: 0.02em; }
+    .hub-skin-jam-text { color: var(--hub-dashboard-muted); }
+    .hub-skin-jam-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
+    .hub-skin-jam-link:hover, .hub-skin-jam-link:focus-visible { color: var(--hub-dashboard-text); }
+    .hub-skin-week { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
+    .hub-skin-week-label { font-size: var(--fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hub-dashboard-accent); }
+    .hub-skin-week-name { color: var(--hub-dashboard-text); font-weight: 700; }
+    .hub-skin-week-meta { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .hub-skin-week-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
+    .hub-skin-week-link:hover, .hub-skin-week-link:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Hub getting-started gate (hub half of the spoke gate, #23061) ──
+       While the viewer's only hive is still being set up, the gate owns the
+       first screen: every other .content child hides. Colored through the
+       --hub-dashboard-* aliases so a skin restyles the gate with the page. */
+    body.hub-gate-open .content > *:not(#hub-onboarding-gate) { display: none; }
+    #hub-onboarding-gate { max-width: 640px; margin: 0 auto; }
+    .hub-gate-card { display: flex; flex-direction: column; gap: var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: color-mix(in srgb, var(--hub-dashboard-surface) 80%, transparent); padding: var(--sp-8); box-shadow: var(--shadow-card); }
+    .hub-gate-card h2 { font-size: var(--fs-2xl); margin: var(--sp-0); }
+    .hub-gate-progress-line { color: var(--hub-dashboard-muted); font-size: var(--fs-sm); }
+    #hub-gate-progress-bar { width: 100%; height: 8px; }
+    .hub-gate-note { color: var(--hub-dashboard-muted); font-size: var(--fs-sm); }
+    .hub-gate-step { border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .hub-gate-step.done { opacity: 0.75; }
+    .hub-gate-step-head { display: flex; align-items: center; gap: var(--sp-3); }
+    .hub-gate-step-head h3 { font-size: var(--fs-md); margin: var(--sp-0); flex: 1; }
+    .hub-gate-step-state { font-size: var(--fs-xs); font-weight: 700; color: var(--hub-dashboard-muted); }
+    .hub-gate-step.done .hub-gate-step-state { color: var(--status-ok); }
+    .hub-gate-step p { margin: var(--sp-0); color: var(--hub-dashboard-muted); font-size: var(--fs-sm); }
+    .hub-gate-open { align-self: flex-start; text-decoration: none; }
 
     /* ── Table ── */
     /* Status filter chips above the My Hives table. --chip-color is set inline
@@ -843,6 +942,7 @@
       <a href="/fleet" id="nav-fleet" style="display:none" title="Fleet health — agents the governor expects on but that can't work">Fleet</a>
       <a href="/api/docs" target="_blank">API</a>
       <a href="https://docs.hivecommons.dev/docs/hive/overview/introduction" target="_blank" rel="noopener">Docs</a>
+      <a href="/skins" title="Skin marketplace — browse and install skins for your dashboards">Skins</a>
       <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener" title="Real PR outcomes per model and agent across the fleet">Benchmarks</a>
       <span id="nav-user" class="nav-user"></span>
     </nav>
@@ -856,6 +956,26 @@
   </header>
 
   <div class="content">
+    <!-- Hub getting-started gate (RFC #22969; the hub half of the spoke gate
+         #23061 landed). While the viewer's ONLY hive is still being set up —
+         forge app not configured, no model provider signed in — My Hives
+         shows the setup path instead of the fleet table. The state is the
+         spoke's own onboarding status ({done, steps}), read through
+         GET /api/saas/hives/{id}/onboarding; the step actions live in the
+         hive's dashboard, so each step links there. Presentation only: every
+         hub API keeps answering while the gate is up, and an unreachable or
+         older spoke (status unknown) never gates the page. -->
+    <div id="hub-onboarding-gate" hidden>
+      <div class="hub-gate-card" data-hive-section="hub-onboarding-gate">
+        <p class="section-label">Getting started</p>
+        <h2 id="hub-gate-hive-name">Your hive</h2>
+        <p class="hub-gate-progress-line"><span id="hub-gate-progress-text"></span></p>
+        <progress id="hub-gate-progress-bar" max="2" value="0"></progress>
+        <p class="hub-gate-note" id="hub-gate-note">Finish these steps to open the dashboard. Agents keep working while this gate is up.</p>
+        <div id="hub-gate-steps"></div>
+        <a class="hv-btn btn-primary hub-gate-open" id="hub-gate-open" href="#" target="_blank" rel="noopener">Open your hive dashboard</a>
+      </div>
+    </div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-8)">
       <div>
         <p class="section-label">Dashboard</p>
@@ -868,6 +988,44 @@
         <div id="github-link-panel" class="github-link-panel" hidden></div>
         <p style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:0.85rem">👋 New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
         <p id="benchmarks-pointer" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
+        <!-- Hub skin card (RFC #22969 S-45): the look this dashboard wears,
+             swappable in one click. The built-ins come from the public
+             /api/skins; the Gallery link opens the marketplace storefront
+             (the hub's /skins redirects there too). The card stays hidden
+             when the skin engine does not answer, so a hub build without
+             skins keeps today's page exactly. -->
+        <div id="hub-skin-card" class="hub-skin-card" hidden>
+          <span class="hub-skin-dots" id="hub-skin-dots" aria-hidden="true"></span>
+          <span class="hub-skin-name" id="hub-skin-name">Skin</span>
+          <button type="button" class="hub-skin-change" id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker">Change</button>
+          <a class="hub-skin-gallery" href="/skins" target="_blank" rel="noopener" title="Browse the skin marketplace">Gallery ↗</a>
+          <div id="hub-skin-picker" class="hub-skin-picker" hidden>
+            <button type="button" class="hub-skin-option" data-hub-skin="">
+              <span class="hub-skin-dots" aria-hidden="true"></span>
+              <span>Default (safe mode)</span>
+            </button>
+            <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
+          </div>
+        </div>
+        <!-- Skin Jam banner (RFC #22969 S-50): the two-week launch jam,
+             admin-set on the hub (skin-jam.json in the catalogue root) and
+             shown only while its window is open. Presentation only. -->
+        <div id="hub-skin-jam" class="hub-skin-jam" hidden>
+          <span class="hub-skin-jam-title" id="hub-skin-jam-title">Skin Jam</span>
+          <span class="hub-skin-jam-text" id="hub-skin-jam-text"></span>
+          <a class="hub-skin-jam-link" id="hub-skin-jam-link" href="/skins" target="_blank" rel="noopener">Enter ↗</a>
+        </div>
+        <!-- Skin of the Week (RFC #22969 S-50): the catalogue's spotlight
+             pick — admin-pinned or top-rated — with a live preview link.
+             Presentation only; hidden when the catalogue is empty. -->
+        <div id="hub-skin-week" class="hub-skin-week" hidden>
+          <span class="hub-skin-dots" id="hub-skin-week-dots" aria-hidden="true"></span>
+          <span class="hub-skin-week-label">Skin of the Week</span>
+          <span class="hub-skin-week-name" id="hub-skin-week-name">Skin</span>
+          <span class="hub-skin-week-meta" id="hub-skin-week-meta"></span>
+          <a class="hub-skin-week-link" id="hub-skin-week-preview" href="/skins" target="_blank" rel="noopener">Preview ↗</a>
+          <a class="hub-skin-week-link" id="hub-skin-week-detail" href="/skins" target="_blank" rel="noopener">Gallery ↗</a>
+        </div>
         <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
         <!-- Image-pulls bar chart: per-release container-image PULLS of the
              public spoke image (ghcr.io/hivecommons/hive), bucketed by the
@@ -930,7 +1088,11 @@
     <!-- Usage renders ABOVE the attention strip on purpose: the strip's drift
          pills filter the hive list, so the strip and the list it narrows must
          sit directly adjacent with no unrelated card between them. -->
-    <div id="usage-panel" style="display:none;margin-bottom:var(--sp-8)"></div>
+    <!-- data-hive-section registers the hub's panels as skin sections (RFC
+         #22969 S-32): a skin's layout rules (order, collapse, spans) and its
+         CSS target hub panels by these names, the same way spoke sections
+         are registered. -->
+    <div id="usage-panel" data-hive-section="usage-panel" style="display:none;margin-bottom:var(--sp-8)"></div>
     <div id="hive-drift-summary" style="display:none"></div>
     <div id="fleet-summary-tiles" style="display:none"></div>
     <div id="fleet-alerts-panel" style="display:none"></div>
@@ -983,7 +1145,7 @@
       <div id="selfservice-list"></div>
     </div>
 
-    <div id="public-hives-section" style="display:none;margin-top:48px">
+    <div id="public-hives-section" data-hive-section="public-hives-section" style="display:none;margin-top:48px">
       <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin-bottom:var(--sp-6)">Public Hives</h2>
       <div id="public-hives-container"></div>
     </div>
@@ -1065,7 +1227,7 @@
     </div>
 
 
-    <div id="notifications-section" hidden>
+    <div id="notifications-section" data-hive-section="notifications-section" hidden>
       <h2>Hub Admin &mdash; Notifications</h2>
       <span id="notifications-save-status"></span>
       <div class="card">
@@ -1089,7 +1251,7 @@
       </div>
     </div>
 
-    <div id="cluster-health-section" class="hosted-fleet-only" style="display:none;margin-top:48px">
+    <div id="cluster-health-section" data-hive-section="cluster-health-section" class="hosted-fleet-only" style="display:none;margin-top:48px">
       <div onclick="toggleClusterHealth()" style="display:flex;align-items:center;gap:var(--sp-4);cursor:pointer;user-select:none;margin-bottom:var(--sp-6)">
         <span id="cluster-health-toggle" style="font-size:0.7rem;color:var(--muted);transition:transform 0.2s">&#9654;</span>
         <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin:var(--sp-0)">Cluster Health</h2>
@@ -1107,7 +1269,7 @@
          the env/clusters.json defaults, which remain only as initial values.
          Admin-gated twice: hidden until the admin check passes, and the
          endpoints are behind requireAdmin. -->
-    <div id="scale-controls-section" style="display:none;margin-top:48px">
+    <div id="scale-controls-section" data-hive-section="scale-controls-section" style="display:none;margin-top:48px">
       <div onclick="toggleScaleControls()" style="display:flex;align-items:center;gap:var(--sp-4);cursor:pointer;user-select:none;margin-bottom:var(--sp-6)">
         <span id="scale-controls-toggle" style="font-size:0.7rem;color:var(--muted);transition:transform 0.2s">&#9654;</span>
         <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin:var(--sp-0)">Scale Controls</h2>
@@ -1148,7 +1310,7 @@
       </div>
     </div>
 
-    <div id="reach-section" style="display:none;margin-top:48px">
+    <div id="reach-section" data-hive-section="reach-section" style="display:none;margin-top:48px">
       <div onclick="toggleReach()" style="display:flex;align-items:center;gap:var(--sp-4);cursor:pointer;user-select:none;margin-bottom:var(--sp-6)">
         <span id="reach-toggle" style="font-size:0.7rem;color:var(--muted);transition:transform 0.2s">&#9654;</span>
         <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin:var(--sp-0)">PR Reach</h2>
@@ -8485,6 +8647,10 @@
            back to server order every REFRESH cycle. With no sort key set this
            returns _allDashHives unchanged, i.e. the previous behaviour. */
         renderHives(sortedDashHives());
+        /* Getting-started gate: re-evaluate with every fleet render so a step
+           finishing on the spoke opens the hub page without a reload. Not
+           awaited; the gate is presentation only. */
+        hubGateEvaluate();
         /* Persist AFTER a successful render: a payload we could not render must
            never be cached, or the next page load would replay the same crash
            from localStorage before the network could correct it. */
@@ -12850,6 +13016,299 @@
       } catch (e) { /* non-fatal */ }
     }
 
+    /* ── Hub skin card (RFC #22969 S-45) ──
+       Shows the look this dashboard wears and swaps it in one click. The
+       pick lives in localStorage (the same key the head boot reads), so it
+       survives reloads without a hub account; ?skin= in the URL still wins
+       for the tab, and choosing from the card clears it so the click is not
+       silently overridden. */
+    var HUB_SKIN_STORAGE_KEY = 'hive.skin.selected.hub';
+
+    function hubSkinCurrentRef() {
+      try {
+        var q = new URLSearchParams(window.location.search).get('skin');
+        if (q) return q; /* try-on or safe mode for this tab */
+        return localStorage.getItem(HUB_SKIN_STORAGE_KEY) || '';
+      } catch (e) { return ''; }
+    }
+
+    /* Swatch dots are built through the DOM (dot.style.background), not a
+       style= string: the dashboard style ratchet counts style= attributes
+       even inside script strings, and this is the one place the skin card
+       needs a per-element colour. */
+    function hubSkinFillDots(container, swatches) {
+      if (!container) return;
+      container.innerHTML = '';
+      (swatches || []).slice(0, 4).forEach(function (c) {
+        var dot = document.createElement('span');
+        dot.className = 'hub-skin-dot';
+        dot.style.background = c;
+        container.appendChild(dot);
+      });
+    }
+
+    /* Apply a skin ref by swapping the head link. '' and 'off' both mean the
+       safe default. The fallback wired by the head boot still guards a ref
+       that no longer resolves. */
+    function hubSkinApply(ref) {
+      var link = document.getElementById('hive-skin-css');
+      if (!link) return;
+      hubSkinWireFallback(link);
+      var href = '/api/skin.css?surface=hub';
+      if (ref && ref !== 'off') href += '&skin=' + encodeURIComponent(ref);
+      link.setAttribute('href', href);
+    }
+
+    function hubSkinChoose(ref) {
+      try {
+        if (ref && ref !== 'off') localStorage.setItem(HUB_SKIN_STORAGE_KEY, ref);
+        else localStorage.removeItem(HUB_SKIN_STORAGE_KEY);
+      } catch (e) { /* private mode: the swap still applies for this tab */ }
+      /* A ?skin= try-on would override the stored pick on reload; the click
+         is the newer intent, so drop the parameter. */
+      if (new URLSearchParams(window.location.search).get('skin')) {
+        var u = new URL(window.location.href);
+        u.searchParams.delete('skin');
+        history.replaceState(null, '', u);
+      }
+      hubSkinApply(ref);
+      hubSkinRenderCard();
+      hubSkinTogglePicker(false);
+    }
+
+    function hubSkinRenderCard() {
+      var ref = hubSkinCurrentRef();
+      var effective = (ref && ref !== 'off') ? ref : '';
+      var skins = window._hubSkins || [];
+      var cur = null;
+      for (var i = 0; i < skins.length; i++) {
+        if (skins[i].id === effective) { cur = skins[i]; break; }
+      }
+      document.getElementById('hub-skin-name').textContent = cur ? cur.name : 'Default';
+      hubSkinFillDots(document.getElementById('hub-skin-dots'), cur ? cur.swatches : []);
+      var options = document.querySelectorAll('#hub-skin-picker .hub-skin-option');
+      for (var j = 0; j < options.length; j++) {
+        options[j].setAttribute('aria-pressed', (options[j].getAttribute('data-hub-skin') || '') === effective ? 'true' : 'false');
+      }
+    }
+
+    function hubSkinTogglePicker(open) {
+      var picker = document.getElementById('hub-skin-picker');
+      var btn = document.getElementById('hub-skin-change');
+      if (!picker || !btn) return;
+      var show = typeof open === 'boolean' ? open : picker.hidden;
+      picker.hidden = !show;
+      btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+    }
+
+    async function loadHubSkinCard() {
+      var card = document.getElementById('hub-skin-card');
+      if (!card) return;
+      var skins;
+      try {
+        var resp = await fetch('/api/skins?surface=hub');
+        if (!resp.ok) return; /* hub build without the skin engine: keep the card hidden */
+        var data = await resp.json();
+        skins = data.skins || [];
+      } catch (e) { return; }
+      if (!skins.length) return;
+      window._hubSkins = skins;
+      /* Fill the picker: the safe default first (already in the markup),
+         then one button per built-in skin. */
+      var picker = document.getElementById('hub-skin-picker');
+      var more = picker.querySelector('.hub-skin-more');
+      skins.forEach(function (sk) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hub-skin-option';
+        btn.setAttribute('data-hub-skin', sk.id);
+        btn.innerHTML = '<span class="hub-skin-dots" aria-hidden="true"></span><span>' + esc(sk.name) + '</span>';
+        hubSkinFillDots(btn.querySelector('.hub-skin-dots'), sk.swatches);
+        btn.addEventListener('click', function () { hubSkinChoose(sk.id); });
+        picker.insertBefore(btn, more);
+      });
+      document.getElementById('hub-skin-change').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        hubSkinTogglePicker();
+      });
+      /* Clicking anywhere else closes the picker, like the other popovers. */
+      document.addEventListener('click', function (ev) {
+        var pickerEl = document.getElementById('hub-skin-picker');
+        if (pickerEl && !pickerEl.hidden && !pickerEl.contains(ev.target)) hubSkinTogglePicker(false);
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') hubSkinTogglePicker(false);
+      });
+      picker.querySelector('.hub-skin-option[data-hub-skin=""]').addEventListener('click', function () { hubSkinChoose(''); });
+      hubSkinRenderCard();
+      card.hidden = false;
+    }
+
+    /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
+       Both are public spotlight surfaces over the marketplace catalogue:
+       /api/skins/jam answers the admin-set banner while its window is
+       open, /api/skins/week the catalogue's pick (admin-pinned or
+       top-rated) with a live preview link into /skins/preview. Each half
+       fails hidden on its own, so a hub build without the marketplace
+       keeps today's page exactly. Presentation only, needs no user, and
+       is not awaited so it never delays the fleet loading. */
+    async function loadHubSkinSpotlight() {
+      try {
+        var resp = await fetch('/api/skins/jam');
+        if (resp.ok) {
+          var jam = await resp.json();
+          if (jam && jam.active) {
+            document.getElementById('hub-skin-jam-title').textContent = jam.title || 'Skin Jam';
+            document.getElementById('hub-skin-jam-text').textContent = jam.tagline ||
+              (jam.categories || []).join(' · ');
+            var jamLink = document.getElementById('hub-skin-jam-link');
+            if (jam.url) jamLink.setAttribute('href', jam.url);
+            document.getElementById('hub-skin-jam').hidden = false;
+          }
+        }
+      } catch (e) { /* hub build without the spotlight routes: stay hidden */ }
+      try {
+        var resp2 = await fetch('/api/skins/week');
+        if (!resp2.ok) return;
+        var data = await resp2.json();
+        var week = data && data.skin;
+        if (!week || !week.id) return;
+        document.getElementById('hub-skin-week-name').textContent = week.name || week.id;
+        var meta = [];
+        if (typeof week.rating === 'number' && week.rating > 0) meta.push('★ ' + week.rating.toFixed(1));
+        if (typeof week.installs === 'number' && week.installs > 0) meta.push(week.installs + (week.installs === 1 ? ' install' : ' installs'));
+        document.getElementById('hub-skin-week-meta').textContent = meta.join(' · ');
+        var preview = document.getElementById('hub-skin-week-preview');
+        if (week.preview) preview.setAttribute('href', week.preview);
+        var detail = document.getElementById('hub-skin-week-detail');
+        if (week.detail) detail.setAttribute('href', week.detail);
+        var dots = document.getElementById('hub-skin-week-dots');
+        if (dots) hubSkinFillDots(dots, week.swatches);
+        document.getElementById('hub-skin-week').hidden = false;
+      } catch (e) { /* hub build without the spotlight routes: stay hidden */ }
+    }
+
+    /* ── Hub getting-started gate (RFC #22969; hub half of the spoke gate
+       #23061 landed) ──
+       While the viewer's ONLY hive is still being set up (forge app not
+       configured, no model provider signed in), My Hives shows the setup
+       path instead of the fleet table. The state is the spoke's onboarding
+       status contract ({done, steps:[{id, done, reason}]}), proxied by
+       GET /api/saas/hives/{id}/onboarding; the actions live in the hive's
+       own dashboard, so the gate links there. Mirrors the spoke gate's
+       state machine: unknown (spoke unreachable, older spoke, fetch failed)
+       never gates the page — it fails open, exactly like the spoke's gate
+       never flashes the dashboard open mid-setup. Presentation only. */
+    var _hubGateState = 'unknown';
+    var _hubGateStatus = null;
+    var _hubGateHive = null;
+    var _hubGateCelebrated = false;
+
+    function hubGateStepTitle(id) {
+      if (id === 'github-app') return 'Install the Forge App (GitHub App)';
+      if (id === 'logins') return 'Sign in to a model provider';
+      return String(id || 'Setup step').replace(/[-_]/g, ' ');
+    }
+    function hubGateStepIcon(id) {
+      if (id === 'github-app') return '🔧';
+      if (id === 'logins') return '🔑';
+      return '•';
+    }
+    function hubGateStateOf(status) {
+      if (!status || typeof status.done !== 'boolean') return 'unknown';
+      return status.done ? 'open' : 'gated';
+    }
+    function hubGateHiveLabel(h) {
+      return h.projectName || ((h.org || h.id) + (h.primaryRepo ? '/' + h.primaryRepo : '')) || h.id;
+    }
+    function hubGateRender(status) {
+      var gate = document.getElementById('hub-onboarding-gate');
+      if (!gate || !status || !_hubGateHive) return;
+      document.getElementById('hub-gate-hive-name').textContent = hubGateHiveLabel(_hubGateHive);
+      var steps = Array.isArray(status.steps) ? status.steps : [];
+      var done = steps.filter(function (step) { return step && step.done === true; }).length;
+      var total = steps.length || 2;
+      document.getElementById('hub-gate-progress-text').textContent = done + ' of ' + total + ' setup steps done';
+      var bar = document.getElementById('hub-gate-progress-bar');
+      bar.max = total;
+      bar.value = done;
+      bar.setAttribute('aria-valuetext', done + ' of ' + total + ' setup steps done');
+      var open = document.getElementById('hub-gate-open');
+      open.setAttribute('href', _hubGateHive.dashboardUrl || '#');
+      document.getElementById('hub-gate-steps').innerHTML = steps.map(function (step) {
+        if (!step || !step.id) return '';
+        var isDone = step.done === true;
+        return '<div class="hub-gate-step' + (isDone ? ' done' : '') + '" data-step="' + esc(step.id) + '">' +
+          '<div class="hub-gate-step-head">' +
+            '<span aria-hidden="true">' + (isDone ? '✓' : hubGateStepIcon(step.id)) + '</span>' +
+            '<h3>' + esc(hubGateStepTitle(step.id)) + '</h3>' +
+            '<span class="hub-gate-step-state">' + (isDone ? 'Done' : 'Waiting') + '</span>' +
+          '</div>' +
+          '<p>' + esc(step.reason || '') + '</p>' +
+        '</div>';
+      }).join('');
+    }
+    function hubGateOpen() {
+      var gate = document.getElementById('hub-onboarding-gate');
+      if (gate) gate.hidden = false;
+      document.body.classList.add('hub-gate-open');
+    }
+    function hubGateClose(wasGated) {
+      var gate = document.getElementById('hub-onboarding-gate');
+      if (gate) gate.hidden = true;
+      document.body.classList.remove('hub-gate-open');
+      if (wasGated && !_hubGateCelebrated) {
+        _hubGateCelebrated = true;
+        hiveToast('Setup complete - your hive dashboard is ready.', 'success');
+      }
+    }
+    function hubGateApply(status) {
+      _hubGateStatus = status || _hubGateStatus;
+      var state = hubGateStateOf(_hubGateStatus);
+      if (state === 'unknown') return;
+      var previous = _hubGateState;
+      _hubGateState = state;
+      if (state === 'gated') {
+        hubGateRender(_hubGateStatus);
+        hubGateOpen();
+      } else {
+        hubGateClose(previous === 'gated');
+      }
+    }
+    async function hubGateLoad() {
+      if (!_hubGateHive || !_hubGateHive.id) return;
+      try {
+        var resp = await fetch('/api/saas/hives/' + encodeURIComponent(_hubGateHive.id) + '/onboarding');
+        /* Unknown (unreachable spoke, older spoke, proxy error) fails open:
+           the gate never hides the page on a missing answer. */
+        if (!resp.ok) return;
+        hubGateApply(await resp.json());
+      } catch (e) { /* fail open */ }
+    }
+    /* Called after every my-hives render: gate only when the viewer has
+       exactly one REAL hive (the new-owner case the gate is for). More
+       hives, none, or only placeholders → the page is the story, not the
+       setup path. */
+    function hubGateEvaluate() {
+      var hives = (_allDashHives || []).filter(function (h) {
+        return h && !isPlaceholderHive(h) && h.dashboardUrl;
+      });
+      if (hives.length !== 1) {
+        _hubGateHive = null;
+        hubGateClose(_hubGateState === 'gated');
+        return;
+      }
+      var hive = hives[0];
+      if (!_hubGateHive || _hubGateHive.id !== hive.id) {
+        _hubGateHive = { id: hive.id, dashboardUrl: hive.dashboardUrl, projectName: hive.projectName, org: hive.org, primaryRepo: hive.primaryRepo };
+        _hubGateState = 'unknown';
+        _hubGateStatus = null;
+      } else {
+        _hubGateHive.dashboardUrl = hive.dashboardUrl;
+      }
+      hubGateLoad();
+    }
+
     /* ---- Self-service (byo-) hive registration (#18060, #18145) ----
        Everything here is gated by GET /api/hub/selfservice/status. When the
        hub runs without HIVE_HUB_SELFSERVICE_REGISTRATION the two "Register
@@ -13207,6 +13666,11 @@
          only changes what fills the gap while it is in flight. Must come after
          loadDashViewPrefs() so the cached rows honour the active view. */
       paintCachedHives();
+      /* Skin card is presentation-only and needs no user; not awaited so it
+         never delays the fleet loading. Neither is the S-50 spotlight
+         (Skin Jam banner + Skin of the Week). */
+      loadHubSkinCard();
+      loadHubSkinSpotlight();
       /* Record the offset from here on. Attached before the awaits below so a
          scroll during a slow load is still captured. */
       window.addEventListener('scroll', persistHiveScroll, {passive: true});
@@ -13540,15 +14004,22 @@
       }
     }
 
+    /* #22976: no GitHub credential → stop polling for this page load; a failed
+       call → wait before asking again instead of retrying on every admin poll. */
+    var _hubGHRateLimitsUnavailable = false;
+    var _hubGHRateLimitsRetryAt = 0;
+    var HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS = 10 * 60 * 1000;
     async function loadHubGHRateLimits() {
       if (!_isAdmin) return;
+      if (_hubGHRateLimitsUnavailable || Date.now() < _hubGHRateLimitsRetryAt) return;
       var panel = document.getElementById('hub-gh-rate-limits-panel');
       var summary = document.getElementById('hub-gh-rate-limits-summary');
       if (!panel || !summary) return;
       try {
         var resp = await fetch('/api/gh-rate-limits');
-        if (!resp.ok) return;
+        if (!resp.ok) { _hubGHRateLimitsRetryAt = Date.now() + HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS; return; }
         var data = await resp.json();
+        if (data && data.available === false) { _hubGHRateLimitsUnavailable = true; panel.hidden = true; return; }
         var core = data.core || {};
         var search = data.search || {};
         var gql = data.graphql || {};
@@ -13558,7 +14029,7 @@
           ' · search ' + esc(String(search.remaining ?? '?')) + '/' + esc(String(search.limit ?? '?')) +
           ' · graphql ' + esc(String(gql.remaining ?? '?')) + '/' + esc(String(gql.limit ?? '?')) + top;
         panel.hidden = false;
-      } catch(e) {}
+      } catch(e) { _hubGHRateLimitsRetryAt = Date.now() + HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS; }
     }
 
 

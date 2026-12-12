@@ -152,6 +152,13 @@ type stackCandidate struct {
 	// still wins. Unlike DependsOn, prose places no SweepBlockedPRDependencies
 	// hold, so the hive does not enforce "the prerequisite lands first".
 	StackedOn map[int]bool
+	// Supersedes is the PRs this PR's body declares it supersedes
+	// (`Supersedes #N`, the line an adoption copy opens with): such a PR is
+	// never carried by them. The copy starts at the original's head, so once
+	// the original moves on (a base merge, a contributor push) its head
+	// contains the copy's, and containment alone would sideline the copy
+	// behind the very PR it replaces (hivecommons/hive#23328).
+	Supersedes map[int]bool
 }
 
 // stackCommitSet is one PR head's own commits (those not on its base).
@@ -184,6 +191,19 @@ type stackedPRTracker struct {
 	// last asked (an error retries after an hour).
 	nativeSupport   int
 	nativeCheckedAt time.Time
+	// retargetSkip remembers orphaned layers the re-target sweep decided to
+	// leave alone (stacked_prs_retarget.go), keyed repo#n@base; retargetAt
+	// is when this process re-targeted a layer, keyed repo#n.
+	retargetSkip map[string]bool
+	retargetAt   map[string]time.Time
+	// retargetKicked marks layers whose one CI re-trigger is spent, keyed
+	// repo#n; reopenPending is a layer the re-trigger closed and has not
+	// reopened yet, keyed repo#n; reopenRecovered marks the repos whose
+	// closed layers were checked for such a leftover since this process
+	// started (stacked_prs_retarget_reopen.go).
+	retargetKicked  map[string]bool
+	reopenPending   map[string]int
+	reopenRecovered map[string]bool
 }
 
 // SetStackedPRsPolicy installs governor.stacked_prs. Nil (the default)
@@ -450,6 +470,12 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 				// merge lane, and k without a fix.
 				continue
 			}
+			if k.Supersedes[s.Number] {
+				// k replaces s (an adoption copy of the original s): s is
+				// waiting on its author and will not land, so s carrying k
+				// would leave neither PR able to merge.
+				continue
+			}
 			if s.Native.Stack != 0 && s.Native.Stack == k.Native.Stack {
 				// Layers of one native stack: GitHub owns their relation.
 				continue
@@ -560,7 +586,7 @@ func stackFingerprint(cands []stackCandidate, pol config.StackedPRsPolicy) strin
 	parts := make([]string, 0, len(cands)+1)
 	parts = append(parts, fmt.Sprintf("%t%t%t", pol.Enabled, pol.HeadContainment, pol.BodyConvention))
 	for _, k := range cands {
-		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v:%v:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body), stackDependsOnList(k.DependsOn), stackDependsOnList(k.StackedOn)))
+		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v:%v:%v:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body), stackDependsOnList(k.DependsOn), stackDependsOnList(k.StackedOn), stackDependsOnList(k.Supersedes)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "|")
@@ -577,6 +603,11 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 	repo := owner + "/" + name
 	key := canonicalPRDetailRepo(repo)
 	pol := c.stackedPRsPolicy(repo)
+	// Active stacking: re-target a layer whose lower layer closed unmerged,
+	// and release it once CI is green at the new base (#22847). It runs
+	// every pass, outside the fingerprint cache, and costs no call when no
+	// open PR is an orphaned hive layer or carries the re-target label.
+	c.sweepStackRetargets(ctx, owner, name, prs, pol)
 	cands := make([]stackCandidate, 0, len(prs))
 	heads := make(map[int]string, len(prs))
 	for _, pr := range prs {
@@ -606,6 +637,12 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 				cand.StackedOn = map[int]bool{}
 			}
 			cand.StackedOn[n] = true
+		}
+		for _, n := range SupersedesDeclared(cand.Body) {
+			if cand.Supersedes == nil {
+				cand.Supersedes = map[int]bool{}
+			}
+			cand.Supersedes[n] = true
 		}
 		// Only a PR that declares a stack needs its trust worked out.
 		if pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0 {

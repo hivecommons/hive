@@ -182,9 +182,10 @@ func TestBootHeartbeatWith_PublishesIdentityBeforeTheLoopAndWiresEveryCallback(t
 	heartbeatCallback[spoke.FreshStatusCollector](t, f)
 	heartbeatCallback[spoke.UpgradeAnnounceCallback](t, f)
 	heartbeatCallback[spoke.PermissionsSignalCallback](t, f)
+	heartbeatCallback[spoke.SkinUpdatesCallback](t, f)
 	activity := heartbeatCallback[spoke.ActivitySource](t, f)
-	if len(f.callbacks) != 17 {
-		t.Fatalf("registered %d callbacks, want 17 (one of each)", len(f.callbacks))
+	if len(f.callbacks) != 18 {
+		t.Fatalf("registered %d callbacks, want 18 (one of each)", len(f.callbacks))
 	}
 	// hub.activity is self-hosted opt-in: this config is not hosted, so the
 	// digest stays off until the operator enables it, and the options are

@@ -10,7 +10,9 @@ import (
 
 // Exercise the workflow's actual package-selection pipeline with a synthetic
 // go list result: future subpackages must reach the coverage gate even when
-// they have no tests. Only the function-sharded package pkg/hub may be omitted.
+// they have no tests. Only the function-sharded packages may be omitted.
+// Crux is the external module github.com/hivecommons/crux on this line, so it
+// is not part of the in-repo package set.
 func TestCoveragePartitionIncludesSubpackages(t *testing.T) {
 	workflow := readRepoFile(t, ".github", "workflows", "v2-tests.yml")
 	start := strings.Index(workflow, "go list ./pkg/... ./cmd/... ./internal/... \\\n")

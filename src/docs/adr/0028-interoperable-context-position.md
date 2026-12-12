@@ -69,14 +69,14 @@ work is scheduled against it.
 
 ## What Hive already implements, for the record
 
-- **AGENTS.md** — parsed in [`src/crux/agentsmd`](../../crux/agentsmd/agentsmd.go)
+- **AGENTS.md** — parsed in [`src/crux/agentsmd`](https://github.com/hivecommons/crux/blob/main/agentsmd/agentsmd.go)
   with two extensions the bare convention lacks: YAML front-matter with a
   `skills:` list, and `## Skill: <name>` inline sections plus
   `skills/<name>.md` files, with nested closest-wins resolution, a byte-capped
   injection and operator-visible truncation status
-  ([`InjectionStatus`](../../crux/agentsmd/status.go)).
+  ([`InjectionStatus`](https://github.com/hivecommons/crux/blob/main/agentsmd/status.go)).
 - **Agent Skills / Agent Plugins analogue** — the skill registry
-  ([`src/crux/skillreg`](../../crux/skillreg/skillreg.go)) is a named,
+  ([`src/crux/skillreg`](https://github.com/hivecommons/crux/blob/main/skillreg/skillreg.go)) is a named,
   versioned, shareable skill registry with an explicit bring-your-own-agent
   contract (ADR-0012).
 - **MCP, both directions** — Hive consumes Context7 documentation through an

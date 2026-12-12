@@ -22,6 +22,9 @@ import (
 type AppIdentity struct {
 	// Owner is owner.login of the App (a user or organization login).
 	Owner string
+	// OwnerID is owner.id of the App: the numeric account ID the
+	// installation allowlist matches (hivecommons/hive#22836).
+	OwnerID int64
 	// OwnerType is "User" or "Organization" for Owner, selecting the personal
 	// or organization settings URL form.
 	OwnerType string
@@ -76,6 +79,7 @@ func (a *AppAuth) Identity(ctx context.Context) (AppIdentity, error) {
 	}
 	id := AppIdentity{
 		Owner:       owner,
+		OwnerID:     app.GetOwner().GetID(),
 		OwnerType:   strings.TrimSpace(app.GetOwner().GetType()),
 		Slug:        slug,
 		Permissions: installationPermissionMap(app.GetPermissions()),

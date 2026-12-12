@@ -52,6 +52,21 @@ func TestReposAgentsMdMaxBytesYAML(t *testing.T) {
 	}
 }
 
+func TestWaitForBaseChecks(t *testing.T) {
+	var cfg Config
+	if err := yaml.Unmarshal([]byte("project: {org: acme}\nrepos:\n  widgets:\n    dependencies: {wait_for_base_checks: [' build ', '', publish]}\n  other: {}\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.WaitForBaseChecks("acme/widgets"); len(got) != 2 || got[0] != "build" || got[1] != "publish" {
+		t.Errorf("widgets = %q, want [build publish]", got)
+	}
+	for _, repo := range []string{"other", "unlisted"} {
+		if got := cfg.WaitForBaseChecks(repo); got != nil {
+			t.Errorf("%s = %q, want nil", repo, got)
+		}
+	}
+}
+
 func TestParentAutoCloseFor(t *testing.T) {
 	var cfg Config
 	if err := yaml.Unmarshal([]byte("project: {org: acme}\nrepos:\n  off: {parent_autoclose: false}\n  epics: {parent_autoclose: epics_too}\n  trackers: {parent_autoclose: Trackers_Too}\n  on: {parent_autoclose: true}\n  junk: {parent_autoclose: maybe}\n  other: {}\n"), &cfg); err != nil {

@@ -114,6 +114,11 @@ const (
 	AuditRelayTaskFailed      = "relay_task_failed"
 	AuditRelayTaskRevoked     = "relay_task_revoked"
 	AuditRelayTaskAbandoned   = "relay_task_abandoned"
+	// AuditRelayFixTaskFinished records a fix-pr task the relay reported done
+	// (hivecommons/hive#23086). It is a finished attempt on an existing PR,
+	// not proof that CI passed or the PR merged, so it is kept apart from
+	// relay_task_completed.
+	AuditRelayFixTaskFinished = "relay_fix_task_finished"
 	// AuditRelayTaskAttested records audit rows a contributor CHOSE to share
 	// with a terminal frame (hivecommons/hive#13458). Opt-in only: a relay
 	// without `--share-audit` never sends any, and this row is never written.

@@ -28,8 +28,25 @@ type dashboardSettingsPayload struct {
 	IssueBands              dashboardIssueBandsPayload   `json:"issue_bands"`
 	StageTracker            dashboardStageTrackerPayload `json:"stage_tracker"`
 	Sessions                dashboardSessionsPayload     `json:"sessions"`
+	// SkinsPolicy is the owner-facing half of dashboard.skins (RFC #22969
+	// S-11): viewer choice, allowed sources, tier, channel and auto-update.
+	// The saved documents and selections are edited through /api/skins, so a
+	// policy save can never disturb a stored look.
+	SkinsPolicy dashboardSkinsPolicyPayload `json:"skins_policy"`
 	// EffectiveModels is dashboard.effective_models (#21606).
 	EffectiveModels dashboardEffectiveModelsPayload `json:"effective_models"`
+}
+
+// dashboardSkinsPolicyPayload is dashboard.skins' policy block as the Skins
+// tab reads and writes it. The values are the CONFIGURED ones, not the
+// ...OrDefault resolutions, so an unset field keeps following its default and
+// the tab shows the default beside the empty control.
+type dashboardSkinsPolicyPayload struct {
+	ViewerChoice   *bool    `json:"viewer_choice"`
+	AllowedSources []string `json:"allowed_sources"`
+	MinTier        string   `json:"min_tier"`
+	Channel        string   `json:"channel"`
+	AutoUpdate     string   `json:"auto_update"`
 }
 
 type dashboardIssueBandsPayload struct {
@@ -137,8 +154,45 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 		},
 		StageTracker:    dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
 		Sessions:        dashboardSessionsResponse(cfg),
+		SkinsPolicy:     dashboardSkinsPolicyResponse(cfg),
 		EffectiveModels: dashboardEffectiveModelsResponse(cfg),
 	}
+}
+
+// dashboardSkinsPolicyResponse copies the configured dashboard.skins policy
+// fields; nil pointers and empty strings mean "the documented default".
+func dashboardSkinsPolicyResponse(cfg *config.Config) dashboardSkinsPolicyPayload {
+	if cfg == nil {
+		return dashboardSkinsPolicyPayload{}
+	}
+	s := cfg.Dashboard.Skins
+	return dashboardSkinsPolicyPayload{
+		ViewerChoice:   s.ViewerChoice,
+		AllowedSources: append([]string{}, s.AllowedSources...),
+		MinTier:        s.MinTier,
+		Channel:        s.Channel,
+		AutoUpdate:     s.AutoUpdate,
+	}
+}
+
+// applyDashboardSkinsPolicySettings copies the fields present in body onto
+// next and validates the result the way config.Validate enforces at boot, so
+// the dialog cannot save a policy the next start would reject.
+func applyDashboardSkinsPolicySettings(next *config.DashboardConfig, body *dashboardSkinsPolicyPayload) error {
+	if body == nil {
+		return nil
+	}
+	if body.ViewerChoice != nil {
+		viewerChoice := *body.ViewerChoice
+		next.Skins.ViewerChoice = &viewerChoice
+	}
+	if body.AllowedSources != nil {
+		next.Skins.AllowedSources = trimNonEmpty(body.AllowedSources)
+	}
+	next.Skins.MinTier = strings.TrimSpace(body.MinTier)
+	next.Skins.Channel = strings.TrimSpace(body.Channel)
+	next.Skins.AutoUpdate = strings.TrimSpace(body.AutoUpdate)
+	return config.ValidateDashboardSkinsPolicy(next.Skins)
 }
 
 func (s *Server) handleDashboardSettingsGet(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +220,7 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		IssueBands              *dashboardIssueBandsPayload      `json:"issue_bands"`
 		StageTracker            *dashboardStageTrackerPayload    `json:"stage_tracker"`
 		Sessions                *dashboardSessionsPayload        `json:"sessions"`
+		SkinsPolicy             *dashboardSkinsPolicyPayload     `json:"skins_policy"`
 		EffectiveModels         *dashboardEffectiveModelsPayload `json:"effective_models"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -249,6 +304,10 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := applyDashboardSessionsSettings(&next, body.Sessions); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := applyDashboardSkinsPolicySettings(&next, body.SkinsPolicy); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

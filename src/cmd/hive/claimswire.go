@@ -239,8 +239,8 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// whether an open PR already fixes the issue (#14799). A renewal,
 		// a PR-backed start signal and the release tick's recheck of live
 		// claims do not — the holder's own PR is the open PR. A hive
-		// agent's own dispatch (Holder is the agent name) also refuses an
-		// issue that agent filed for outside help (hivecommons/hive#17299).
+		// agent's own dispatch and its PR-backed start both refuse an
+		// issue that agent filed for outside help.
 		prev, held := ledger.Lookup(req.Repo, req.Issue)
 		if held && req.Kind == claims.KindAgent && prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
 			// The person withdrew their claim with `/unclaim` after the
@@ -270,6 +270,8 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			reason, err = gh.IssueContributorDispatchBlockReason(ctx, req.Repo, req.Issue)
 		case fresh:
 			reason, err = gh.IssueDispatchBlockReason(ctx, req.Repo, req.Issue)
+		case req.PRStarted && req.Kind == claims.KindAgent:
+			reason, err = gh.IssueAgentClaimBlockReason(ctx, req.Repo, req.Issue, req.Holder)
 		default:
 			reason, err = gh.IssueClaimBlockReason(ctx, req.Repo, req.Issue)
 		}
@@ -422,6 +424,16 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				return
 			}
 			queue.run(c.Key(), func() {
+				if outcome == claims.OutcomeClaimed && c.Kind == claims.KindAgent {
+					// The claim is final now, so the release of a
+					// filed-for-help issue to its filer drops the marker
+					// here rather than at admission (hivecommons/hive#23286).
+					if gh := client(); gh != nil {
+						cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
+						gh.ReleaseFiledForHelpForClaim(cctx, c.Repo, c.Issue, c.Holder)
+						cancel()
+					}
+				}
 				if comment && outcome == claims.OutcomeClaimed {
 					if ledgerMode {
 						ledger("claim ledger", claims.LedgerEvent{Claim: c, At: c.ClaimedAt}, func(previous string) string {
@@ -743,7 +755,9 @@ func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClai
 	return func(_ context.Context, repo string, number int, agent string) (bool, string, error) {
 		l := ledger()
 		if l == nil {
-			return true, "", nil
+			// Claims disabled: admit, and tell the relay no ledger hook
+			// will follow (hivecommons/hive#23286).
+			return true, github.IssueClaimUnrecorded, nil
 		}
 		qualified := qualifyClaimRepo(org, repo)
 		res, started, err := l.ClaimOnStartOrList(qualified, number, agent, false)

@@ -18,8 +18,8 @@ import (
 
 // Outbound send-site inventory (hivecommons/hive#19103).
 //
-// Every non-test function under src/pkg, src/cmd and the Crux module (the
-// dependency github.com/hivecommons/crux, keyed "crux/...") that sends an
+// Every non-test function under src/pkg, src/cmd and the external Crux module
+// that sends an
 // HTTP request with a body (http.NewRequest / NewRequestWithContext with a
 // method other than GET, HEAD, DELETE or OPTIONS, http.Post, http.PostForm,
 // or a client's Post(url, "content/type", body)) must be listed in
@@ -116,8 +116,7 @@ var outboundSites = map[string]outboundSite{
 
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
-	"hub.patchHubGitHubIssueBody":        template("pkg/fleetreport", reasonFleetReport),
-	"hub.patchHubGitHubIssueComment":     template("pkg/fleetreport", reasonFleetReport),
+	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
@@ -167,7 +166,6 @@ var outboundSites = map[string]outboundSite{
 	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
 	"hub.(*HubServer).relayWebhookToSpoke":               machine(reasonSpokeToHub),
-	"hub.closeHubGitHubIssue":                            machine(reasonStateOnly),
 	"hub.commitBenchmarkFile":                            machine(reasonFixedMessage),
 	"hub.createOCIExport":                                machine(reasonPlatform),
 	"hub.createOCIFileSystem":                            machine(reasonPlatform),
@@ -229,7 +227,7 @@ var requiredCalls = []struct{ file, fn, call string }{
 	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHostFor", "sanitizeAgentWriteProse"},
 	{"crux/pushbroker/pushbroker.go", "pushbroker.(*Broker).Run", "sanitizeHeadCommitMessage"},
 	{"pkg/github/write_surface.go", "github.(*Client).relayBody", "Sanitize"},
-	{"pkg/github/pullrequest.go", "github.(*Client).CreatePR", "Sanitize"},
+	{"pkg/github/pullrequest.go", "github.(*Client).createPR", "Sanitize"},
 	{"pkg/github/pullrequest.go", "github.(*Client).MergePRVia", "Sanitize"},
 	{"pkg/notify/notify.go", "notify.(*Notifier).Send", "Sanitize"},
 }
@@ -316,36 +314,40 @@ func srcRootDir(t *testing.T) string {
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }
 
-// cruxModuleDir returns the directory of the Crux module that src/go.mod
-// resolves (go list -m), failing the test when it cannot be found.
-func cruxModuleDir(t *testing.T, srcRoot string) string {
+// cruxModuleRoot returns the directory of the external Crux module in the
+// module cache. Crux runs in the shipped image, so its outbound send sites are
+// still in scope here even though they are no longer a src/ subtree.
+func cruxModuleRoot(t *testing.T) string {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux")
-	cmd.Dir = srcRoot
-	out, err := cmd.Output()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
+	if err != nil {
+		t.Fatalf("locating the external github.com/hivecommons/crux module: %v", err)
+	}
 	dir := strings.TrimSpace(string(out))
-	if err != nil || dir == "" {
-		t.Fatalf("locate the crux module: %v (%q)", err, dir)
+	if st, statErr := os.Stat(dir); statErr != nil || !st.IsDir() {
+		t.Fatalf("external github.com/hivecommons/crux module directory %q is not readable", dir)
 	}
 	return dir
 }
 
 // scanFuncs parses every non-test Go file under src/pkg, src/cmd and the
-// Crux module and records, per function, whether it sends a body over HTTP
-// and whether it calls the shared filter. Crux is a dependency since #17004
-// but still ships in hive's binaries, so its sends stay in the inventory; its
-// files are keyed "crux/<path>" as when it lived at src/crux.
+// external Crux module and records, per function, whether it sends a body over
+// HTTP and whether it calls the shared filter. Crux files keep the "crux/"
+// prefix in their relative path, so requiredCalls stays readable.
 func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 	t.Helper()
 	funcs := map[string]*scannedFunc{}
 	fset := token.NewFileSet()
-	roots := []struct{ dir, prefix string }{
-		{filepath.Join(srcRoot, "pkg"), "pkg"},
-		{filepath.Join(srcRoot, "cmd"), "cmd"},
-		{cruxModuleDir(t, srcRoot), "crux"},
+	roots := []struct {
+		dir   string
+		label string
+	}{
+		{filepath.Join(srcRoot, "pkg"), ""},
+		{filepath.Join(srcRoot, "cmd"), ""},
+		{cruxModuleRoot(t), "crux"},
 	}
 	for _, r := range roots {
-		root, dir := r.dir, r.prefix
+		root := r.dir
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -369,7 +371,10 @@ func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 				return perr
 			}
 			rel, _ := filepath.Rel(root, path)
-			rel = dir + "/" + filepath.ToSlash(rel)
+			rel = filepath.ToSlash(rel)
+			if r.label != "" {
+				rel = r.label + "/" + rel
+			}
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || fd.Body == nil {
@@ -404,7 +409,7 @@ func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("walk %s: %v", dir, err)
+			t.Fatalf("walk %s: %v", root, err)
 		}
 	}
 	return funcs

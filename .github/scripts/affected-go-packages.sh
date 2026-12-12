@@ -22,7 +22,7 @@
 # Anything this script cannot reason about falls back to `all`: a change
 # outside src/ (workflows, CI scripts, bin/, config/, Justfile, Makefile,
 # dashboard/openapi.json — all read or executed by tests or shards), go.mod,
-# go.sum (a Crux bump, #17004, arrives this way), a reintroduced go.work,
+# go.sum or go.work,
 # src/scripts/, the shared test harness under src/internal/, any
 # non-Go file under src/ (embedded static assets, docs, policies, fixtures —
 # several are read across packages), any testdata/ file, a .go file whose
@@ -69,7 +69,9 @@ git rev-parse -q --verify "${head}^{commit}" >/dev/null || full "head revision $
 changed=$(git diff --no-renames --name-only "$base" "$head") || full "git diff $base $head failed"
 [ -n "$changed" ] || full "empty changed-file list"
 
-mod_path=$(go list -m 2>/dev/null) || full "go list -m failed"
+# Crux is consumed as the external module github.com/hivecommons/crux, so the
+# only in-repo module is the root module and ./... covers all of it.
+mod_path=$(GOWORK=off go list -m 2>/dev/null) || full "go list -m failed"
 
 # Directory -> import path for every package in the module.
 dir_map=$(go list -f '{{.Dir}}|{{.ImportPath}}' ./... 2>/dev/null) || full "go list ./... failed"

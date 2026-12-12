@@ -55,11 +55,11 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'NOTICE', '.github/workflows/**', '.github/scripts/**', '.github/release-lines.yml']
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip Go scans
     # for out-of-scope diffs.
@@ -275,6 +275,8 @@ jobs:
       # (test-native-queue-workflows.py enforces it).
       - name: Scan
         working-directory: src
+        # Crux is consumed as the external module github.com/hivecommons/crux;
+        # it is not part of this checkout, so ./... is the whole surface here.
         run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ./...'
 
       - name: Fail on HIGH-severity findings
@@ -318,6 +320,8 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
+          # Crux is the external module github.com/hivecommons/crux, so ./...
+          # is the entire in-repo Go surface for this line.
           args: ./...
           skip-cache: true
 

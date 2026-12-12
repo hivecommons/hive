@@ -10,7 +10,7 @@ on:
       - '.github/workflows/v6-topup.yml'
       - '.github/workflows/v6-topup-autoresolve-tests.yml'
   push:
-    branches: [v5]
+    branches: [v5, v7]
     paths:
       - '.github/scripts/v6-topup-autoresolve.sh'
       - '.github/scripts/test-v6-topup-autoresolve.sh'

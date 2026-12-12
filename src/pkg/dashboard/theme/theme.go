@@ -147,7 +147,7 @@ type Overrides struct {
 }
 
 var publicTokenAllowList = map[string]struct{}{
-	"--accent": {}, "--acmm-level-1": {}, "--acmm-level-2": {}, "--acmm-level-3": {}, "--acmm-level-4": {}, "--acmm-level-5": {}, "--acmm-level-6": {}, "--amber": {}, "--badge-count-min-w": {}, "--badge-min-h": {}, "--badge-pad-x": {}, "--badge-pad-y": {}, "--bg": {}, "--bg-soft": {}, "--blue": {}, "--border": {}, "--brand": {}, "--btn-pad-x": {}, "--btn-pad-y": {}, "--btn-sm-pad-x": {}, "--btn-sm-pad-y": {}, "--card-bg": {}, "--cc-amber": {}, "--component-border": {}, "--component-border-emphasis": {}, "--component-fill-hover": {}, "--component-status": {}, "--component-tint": {}, "--component-tint-soft": {}, "--component-tint-strong": {}, "--control-compact-min-h": {}, "--control-min-h": {}, "--cyan": {}, "--duration-fast": {}, "--duration-status-pulse": {}, "--ham-move-ease": {}, "--ham-move-enter-ms": {}, "--ham-move-exit-ms": {}, "--ham-move-flash-count": {}, "--ham-move-flash-gap-ms": {}, "--ham-move-flash-ms": {}, "--ham-move-ms": {}, "--ham-move-tint": {}, "--ham-move-tint-soft": {}, "--ham-gutter": {}, "--ham-tool-fade-ms": {}, "--ham-tool-rest-opacity": {}, "--ham-tool-size": {}, "--ham-repo-tint-0": {}, "--ham-repo-tint-1": {}, "--ham-repo-tint-2": {}, "--ham-repo-tint-3": {}, "--ham-repo-tint-4": {}, "--ham-repo-tint-5": {}, "--empty-state-pad-y": {}, "--fg": {}, "--focus-ring-width": {}, "--font-mono": {}, "--font-ui": {}, "--fs-2xl": {}, "--fs-2xs": {}, "--fs-3xl": {}, "--fs-base": {}, "--fs-lg": {}, "--fs-md": {}, "--fs-sm": {}, "--fs-xl": {}, "--fs-xs": {}, "--full-size": {}, "--fw-bold": {}, "--infra-copy-max": {}, "--infra-logo-chip-bg": {}, "--infra-logo-chip-border": {}, "--infra-logo-chip-fg": {}, "--infra-logo-chip-note-fg": {}, "--infra-logo-max-w": {}, "--infra-logo-card-max-w": {}, "--fw-medium": {}, "--fw-semibold": {}, "--green": {}, "--indigo": {}, "--lh-control": {}, "--lh-tight": {}, "--line": {}, "--line-strong": {}, "--line-subtle": {}, "--line-width": {}, "--metric-tile-min": {}, "--modal-scroll-fade": {}, "--modal-scroll-fade-h": {}, "--modal-scrollbar-w": {}, "--modal-sheet-close-glyph": {}, "--modal-sheet-close-size": {}, "--muted": {}, "--nav-chip-border": {}, "--nav-chip-font-size": {}, "--nav-chip-font-weight": {}, "--nav-chip-gap": {}, "--nav-chip-h": {}, "--nav-chip-icon": {}, "--nav-chip-max": {}, "--nav-chip-px": {}, "--nav-chip-radius": {}, "--oc-accent": {}, "--opacity-disabled": {}, "--orange": {}, "--overlay-scrim": {}, "--panel": {}, "--panel-strong": {}, "--preview-column-min": {}, "--purple": {}, "--r": {}, "--r-lg": {}, "--r-pill": {}, "--r-sm": {}, "--radius": {}, "--radius-lg": {}, "--radius-sm": {}, "--red": {}, "--safe-area-bottom": {}, "--safe-area-left": {}, "--safe-area-right": {}, "--safe-area-top": {}, "--shadow-card": {}, "--shadow-modal": {}, "--shadow-raised": {}, "--shadow-status-pulse-active": {}, "--shadow-status-pulse-rest": {}, "--sp-0": {}, "--sp-1": {}, "--sp-2": {}, "--sp-3": {}, "--sp-4": {}, "--sp-5": {}, "--sp-6": {}, "--sp-7": {}, "--sp-8": {}, "--sp-9": {}, "--status-attention": {}, "--status-dot-size": {}, "--status-error": {}, "--status-info": {}, "--status-neutral": {}, "--status-ok": {}, "--status-warn": {}, "--surface": {}, "--surface-0": {}, "--surface-1": {}, "--surface-2": {}, "--surface-3": {}, "--surface-terminal": {}, "--table-cell-pad-x": {}, "--table-cell-pad-y": {}, "--terminal-bg": {}, "--terminal-cyan": {}, "--text": {}, "--text-faint": {}, "--text-muted": {}, "--tracking-eyebrow": {}, "--vendor-anthropic": {}, "--vendor-google": {}, "--vendor-openai": {}, "--yellow": {}, "--z-sticky": {},
+	"--accent": {}, "--acmm-level-1": {}, "--acmm-level-2": {}, "--acmm-level-3": {}, "--acmm-level-4": {}, "--acmm-level-5": {}, "--acmm-level-6": {}, "--amber": {}, "--badge-count-min-w": {}, "--badge-min-h": {}, "--badge-pad-x": {}, "--badge-pad-y": {}, "--bg": {}, "--bg-soft": {}, "--blue": {}, "--border": {}, "--bottom-bar-h": {}, "--brand": {}, "--btn-pad-x": {}, "--btn-pad-y": {}, "--btn-sm-pad-x": {}, "--btn-sm-pad-y": {}, "--card-bg": {}, "--cc-amber": {}, "--chart-1": {}, "--chart-2": {}, "--chart-3": {}, "--chart-4": {}, "--chart-5": {}, "--chart-6": {}, "--chart-7": {}, "--chart-8": {}, "--chart-axis": {}, "--chart-fill-opacity": {}, "--chart-grid": {}, "--chart-stroke-w": {}, "--component-border": {}, "--component-border-emphasis": {}, "--component-fill-hover": {}, "--component-status": {}, "--component-tint": {}, "--component-tint-soft": {}, "--component-tint-strong": {}, "--control-compact-min-h": {}, "--control-min-h": {}, "--cyan": {}, "--duration-fast": {}, "--duration-status-pulse": {}, "--empty-state-pad-y": {}, "--fg": {}, "--focus-ring-width": {}, "--font-mono": {}, "--font-ui": {}, "--fs-2xl": {}, "--fs-2xs": {}, "--fs-3xl": {}, "--fs-base": {}, "--fs-lg": {}, "--fs-md": {}, "--fs-sm": {}, "--fs-xl": {}, "--fs-xs": {}, "--full-size": {}, "--fw-bold": {}, "--fw-medium": {}, "--fw-semibold": {}, "--green": {}, "--ham-gutter": {}, "--ham-move-ease": {}, "--ham-move-enter-ms": {}, "--ham-move-exit-ms": {}, "--ham-move-flash-count": {}, "--ham-move-flash-gap-ms": {}, "--ham-move-flash-ms": {}, "--ham-move-ms": {}, "--ham-move-tint": {}, "--ham-move-tint-soft": {}, "--ham-phone-act-fs": {}, "--ham-phone-action-gap": {}, "--ham-phone-action-h": {}, "--ham-phone-action-h-comfortable": {}, "--ham-phone-age-ink": {}, "--ham-phone-body-fs": {}, "--ham-phone-body-fs-comfortable": {}, "--ham-phone-chip-fs": {}, "--ham-phone-chip-pad-x": {}, "--ham-phone-chip-pad-y": {}, "--ham-phone-meta-ink": {}, "--ham-phone-pill-scale": {}, "--ham-phone-row-gap": {}, "--ham-phone-row-pad-y": {}, "--ham-phone-row-pad-y-comfortable": {}, "--ham-phone-soft-bg": {}, "--ham-phone-soft-ink": {}, "--ham-phone-soft-line": {}, "--ham-phone-state-action-gap": {}, "--ham-phone-tap-target": {}, "--ham-phone-text-floor": {}, "--ham-phone-title-clamp": {}, "--ham-phone-title-fs": {}, "--ham-phone-title-fs-comfortable": {}, "--ham-phone-title-lh": {}, "--ham-phone-warn-bg": {}, "--ham-phone-warn-ink": {}, "--ham-phone-warn-line": {}, "--ham-repo-tint-0": {}, "--ham-repo-tint-1": {}, "--ham-repo-tint-2": {}, "--ham-repo-tint-3": {}, "--ham-repo-tint-4": {}, "--ham-repo-tint-5": {}, "--ham-tool-fade-ms": {}, "--ham-tool-rest-opacity": {}, "--ham-tool-size": {}, "--indigo": {}, "--infra-copy-max": {}, "--infra-logo-card-max-w": {}, "--infra-logo-chip-bg": {}, "--infra-logo-chip-border": {}, "--infra-logo-chip-fg": {}, "--infra-logo-chip-note-fg": {}, "--infra-logo-max-w": {}, "--lh-control": {}, "--lh-tight": {}, "--line": {}, "--line-strong": {}, "--line-subtle": {}, "--line-width": {}, "--metric-tile-min": {}, "--modal-scroll-fade": {}, "--modal-scroll-fade-h": {}, "--modal-scrollbar-w": {}, "--modal-sheet-close-glyph": {}, "--modal-sheet-close-size": {}, "--muted": {}, "--nav-chip-border": {}, "--nav-chip-font-size": {}, "--nav-chip-font-weight": {}, "--nav-chip-gap": {}, "--nav-chip-h": {}, "--nav-chip-icon": {}, "--nav-chip-max": {}, "--nav-chip-px": {}, "--nav-chip-radius": {}, "--oc-accent": {}, "--opacity-disabled": {}, "--orange": {}, "--overlay-scrim": {}, "--panel": {}, "--panel-strong": {}, "--preview-column-min": {}, "--purple": {}, "--r": {}, "--r-lg": {}, "--r-pill": {}, "--r-sm": {}, "--radius": {}, "--radius-lg": {}, "--radius-sm": {}, "--red": {}, "--safe-area-bottom": {}, "--safe-area-left": {}, "--safe-area-right": {}, "--safe-area-top": {}, "--shadow-bar": {}, "--shadow-card": {}, "--shadow-modal": {}, "--shadow-raised": {}, "--shadow-status-pulse-active": {}, "--shadow-status-pulse-rest": {}, "--sp-0": {}, "--sp-1": {}, "--sp-2": {}, "--sp-3": {}, "--sp-4": {}, "--sp-5": {}, "--sp-6": {}, "--sp-7": {}, "--sp-8": {}, "--sp-9": {}, "--status-attention": {}, "--status-dot-size": {}, "--status-error": {}, "--status-info": {}, "--status-neutral": {}, "--status-ok": {}, "--status-warn": {}, "--surface": {}, "--surface-0": {}, "--surface-1": {}, "--surface-2": {}, "--surface-3": {}, "--surface-terminal": {}, "--table-cell-pad-x": {}, "--table-cell-pad-y": {}, "--terminal-bg": {}, "--terminal-cyan": {}, "--text": {}, "--text-faint": {}, "--text-muted": {}, "--tracking-eyebrow": {}, "--tv-focus-ring-w": {}, "--tv-root-font-size": {}, "--tv-safe-inset": {}, "--tv-type-scale": {}, "--vendor-anthropic": {}, "--vendor-google": {}, "--vendor-openai": {}, "--yellow": {}, "--z-sticky": {},
 }
 
 var legacyTokenAllowList = map[string]struct{}{
@@ -396,7 +396,10 @@ func validateTokenValue(context, label, token, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("%s %s %q is empty", context, label, token)
 	}
-	if strings.ContainsAny(value, "<>") || strings.Contains(strings.ToLower(value), "</style") {
+	if strings.ContainsAny(value, "<>{};") || strings.Contains(strings.ToLower(value), "</style") {
+		// A custom property value is written inside one declaration, so a
+		// brace or semicolon would end it and start new CSS. Tokens are
+		// values, never rules.
 		return fmt.Errorf("%s %s %q contains unsafe CSS characters", context, label, token)
 	}
 	return nil
@@ -494,6 +497,17 @@ func lightModeTokens(th Theme) map[string]string {
 	return deriveModeTokens(tokens, true)
 }
 
+// ModeTokens returns th's effective token map for one mode — the same values
+// theme.CSS writes under :root (dark) and body.light-mode — so surfaces that
+// render the look outside the dashboard document (the Übersicht widget's
+// /api/widget/skin, RFC #22969 S-51) resolve identical colours.
+func ModeTokens(th Theme, light bool) map[string]string {
+	if light {
+		return lightModeTokens(th)
+	}
+	return darkModeTokens(th)
+}
+
 func deriveModeTokens(tokens map[string]string, light bool) map[string]string {
 	out := cloneMap(tokens)
 	accent := firstColor(tokens["--accent"], tokens["--brand"], tokens["--status-info"])
@@ -559,9 +573,23 @@ func mixHex(base, accent string, accentRatio float64) string {
 	if accentRatio > 1 {
 		accentRatio = 1
 	}
-	baseRatio := 1 - accentRatio
-	return fmt.Sprintf("#%02x%02x%02x", int(float64(br)*baseRatio+float64(ar)*accentRatio+0.5), int(float64(bg)*baseRatio+float64(ag)*accentRatio+0.5), int(float64(bb)*baseRatio+float64(ab)*accentRatio+0.5))
+	// Integer fixed-point mixing. The float form
+	// base*baseRatio+accent*accentRatio is exactly the expression the Go
+	// spec lets a compiler contract into a fused multiply-add, and gc does
+	// so on arm64 but not on amd64 — the derived light-mode colours (and
+	// every ETag and skin sidecar over them) came out one channel value
+	// apart depending on the CPU that built the binary. Whole per-mille
+	// arithmetic cannot contract and is exact on every architecture.
+	accentPermille := int(accentRatio*mixPermille + 0.5)
+	mixChannel := func(base, accent int) int {
+		return (base*(mixPermille-accentPermille) + accent*accentPermille + mixPermille/2) / mixPermille
+	}
+	return fmt.Sprintf("#%02x%02x%02x", mixChannel(br, ar), mixChannel(bg, ag), mixChannel(bb, ab))
 }
+
+// mixPermille is the fixed-point scale mixHex mixes at: one part in a
+// thousand, well under the 1/255 channel granularity the result rounds to.
+const mixPermille = 1000
 
 func hexRGB(value string) (int, int, int, bool) {
 	rgb, ok := parseHexColor(value)

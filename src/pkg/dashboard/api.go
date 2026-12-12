@@ -39,18 +39,31 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerClaimsRoutes()
 	s.registerWorkflowRoutes()
 	s.registerTaskWorkflowRoutes()
+	// Skin marketplace surface (RFC #22969 S-38): hub proxy, verified
+	// install, publish, rollback and pin. Routes register unconditionally;
+	// handlers answer "not enabled" when deps.SkinLibrary is nil.
+	s.registerSkinMarketplaceRoutes()
 	// Approval desk (RFC #4000). Routes register unconditionally; the handlers
 	// report "not enabled" when deps.ApprovalInbox is nil, so a disabled desk is
 	// an honest 200 the panel can render rather than a 404 that looks broken.
 	s.registerApprovalRoutes()
 	s.registerSwarmRoutes()
 	s.registerLogReadRoutes()
+	// Skins look layer (RFC #22969). Routes register unconditionally; with
+	// no saved documents they resolve to the built-in theme.
+	s.registerSkinRoutes()
 
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/version/release-notes", s.handleVersionReleaseNotes)
 	s.mux.HandleFunc("GET /api/style", s.handleStyle)
 	s.mux.HandleFunc("GET /api/themes", s.handleThemesList)
 	s.mux.HandleFunc("GET /api/theme.css", s.handleThemeCSS)
+	s.mux.HandleFunc("GET /api/skins", s.handleSkinsList)
+	s.mux.HandleFunc("GET /api/skin.css", s.handleSkinCSS)
+	s.mux.HandleFunc("GET /api/skin/layout", s.handleSkinLayout)
+	s.mux.HandleFunc("POST /api/skins/import", s.handleSkinsImport)
+	s.mux.HandleFunc("GET /api/skins/{owner}/{slug}/{version}", s.handleSkinManifest)
+	s.mux.HandleFunc("DELETE /api/skins/{owner}/{slug}/{version}", s.handleSkinDelete)
 	s.mux.HandleFunc("GET /api/config", s.handleConfig)
 	s.mux.HandleFunc("GET /api/config/download", s.handleConfigDownload)
 	s.mux.HandleFunc("GET /api/config/export", s.handleConfigExport)
@@ -62,6 +75,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/config/authorized-users", s.handleAuthorizedUsersList)
 	s.mux.HandleFunc("GET /api/config/dashboard/theme", s.handleDashboardThemeGet)
 	s.mux.HandleFunc("PUT /api/config/dashboard/theme", s.handleDashboardThemePut)
+	s.mux.HandleFunc("GET /api/config/dashboard/skin", s.handleDashboardSkinGet)
+	s.mux.HandleFunc("PUT /api/config/dashboard/skin", s.handleDashboardSkinPut)
 	s.mux.HandleFunc("PUT /api/config/variables/{name}", s.handleVariableUpsert)
 	s.mux.HandleFunc("DELETE /api/config/variables/{name}", s.handleVariableDelete)
 	s.mux.HandleFunc("GET /api/audit", s.handleAuditLog)
@@ -706,6 +721,22 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// (#22797, api_config_skills.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerSkillsRoutes()
+	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
+	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
+	// Focused desktop widgets (RFC #22969 S-51 follow-up): one aggregate panel
+	// each, read-only and token-authenticated like the summary and the skin.
+	s.mux.HandleFunc("GET "+widgetActivityPath, s.handleWidgetActivity)
+	s.mux.HandleFunc("GET "+widgetCostPath, s.handleWidgetCost)
+	s.mux.HandleFunc("GET "+widgetGovernorPath, s.handleWidgetGovernor)
+	s.mux.HandleFunc("GET "+widgetContributorsPath, s.handleWidgetContributors)
+	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomers)
+	// The manifest is served with the display member resolved from
+	// dashboard.pwa_display; the exact path wins over the static "GET /"
+	// file server, and it is not an /api/ path, so the OpenAPI parity scan
+	// ignores it like the other page routes.
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
 }
 
 var (

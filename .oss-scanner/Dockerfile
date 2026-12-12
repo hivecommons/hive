@@ -50,9 +50,8 @@ WORKDIR /src/src
 
 # Every module the tree depends on, then compile every package and every test
 # binary once so nothing needs the network later. A failure here fails the
-# build and primary_contact gets the log. The Crux agent runtime is the
-# dependency github.com/hivecommons/crux (#17004); it is scanned in its own
-# repository, so only hive's first-party packages are built and tested here.
+# build and primary_contact gets the log. Crux is the external module
+# github.com/hivecommons/crux, so ./... is the whole in-repo Go surface.
 RUN for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done \
     && go build ./... \
     && go test -run '^$' ./... >/dev/null
@@ -75,11 +74,12 @@ RUN go build -o /usr/local/bin/hive        ./cmd/hive \
 # which ignores permission bits, so those report FAIL here and pass in CI.
 RUN go vet ./... || echo "WARNING: go vet reported problems"
 RUN timeout 1500 go test -short -p 4 -timeout 20m \
-      ./pkg/github/... ./pkg/sentinel/... ./pkg/ioscan/... ./pkg/appkey/... \
+      github.com/hivecommons/crux/proxy/... ./pkg/github/... ./pkg/sentinel/... ./pkg/ioscan/... \
+      github.com/hivecommons/crux/logscrub/... github.com/hivecommons/crux/pushbroker/... github.com/hivecommons/crux/sandbox/... ./pkg/appkey/... \
       ./pkg/keyderive/... ./pkg/delegation/... ./pkg/terminalassert/... \
       ./pkg/spoke/... ./pkg/mint/... ./pkg/apiproxy/... ./pkg/auth/... \
       ./pkg/config/... ./pkg/evidence/... ./pkg/knowledge/... ./pkg/scheduler/... \
-      ./pkg/review/... ./pkg/promptsrc/... ./pkg/claims/... \
+      ./pkg/review/... ./pkg/promptsrc/... ./pkg/claims/... github.com/hivecommons/crux/toolapprove/... \
     || echo "WARNING: baseline go test reported failures"
 
 # Everything is fetched. From here on the go command must not try to reach a

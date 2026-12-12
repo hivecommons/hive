@@ -109,5 +109,14 @@ func runBoot(b *boot, seq bootSequence) {
 			return
 		}
 	}
+	// Every boot phase has completed: config, stores, agents/roster, dashboard
+	// API, policies, watchers, heartbeat and lanes are wired. Open the
+	// readiness gate here — NOT at MarkReady, which fires mid-boot — so the
+	// readinessProbe (/api/readyz) only reports Ready once this pod can take
+	// over serving from the one a rolling update is about to retire. The
+	// listener-bound half of the gate is set by dashboard.Server.Start.
+	if b.dashSrv != nil {
+		b.dashSrv.MarkServing()
+	}
 	seq.loop(b)
 }

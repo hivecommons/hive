@@ -117,10 +117,10 @@ jobs:
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - name: Build
       run: go build ./cmd/hive/
-    - name: Build crux host
-      run: go build -o /dev/null ./cmd/crux
-    - name: Hive lane participant integration
-      run: go test -race -timeout 3m ./pkg/laneparticipant
+    - name: Build crux host and durable participant
+      run: |
+        go build -o /dev/null ./cmd/crux
+        go test -race -timeout 3m ./pkg/laneparticipant
     - name: CI install tool apt cache tests
       working-directory: .
       run: bash .github/scripts/test-ci-install-tool-apt-cache.sh

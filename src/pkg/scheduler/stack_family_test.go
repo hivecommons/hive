@@ -188,15 +188,15 @@ func TestFamilyLayerPRs_Guards(t *testing.T) {
 		"fork": fork, "person's PR": person, "closed": closed, "other repo": otherRepo,
 		"does not name the root": noRoot, "closes only the root": rootOnly,
 	} {
-		if got := familyLayerPRs([]github.PullRequest{pr}, "test-org/console", 100, nil); len(got) != 0 {
+		if got := familyLayerPRs([]github.PullRequest{pr}, "test-org/console", 100, nil, nil); len(got) != 0 {
 			t.Errorf("%s: counted as a family layer: %+v", name, got)
 		}
 	}
-	if got := familyLayerPRs([]github.PullRequest{good, good}, "test-org/console", 100, nil); len(got) != 1 {
+	if got := familyLayerPRs([]github.PullRequest{good, good}, "test-org/console", 100, nil, nil); len(got) != 1 {
 		t.Fatalf("the hive's own PR naming the root is one layer, got %+v", got)
 	}
 	// The sibling the ledger waits on counts even without `Part of #root`.
-	if got := familyLayerPRs([]github.PullRequest{noRoot}, "test-org/console", 100, map[int]bool{101: true}); len(got) != 1 {
+	if got := familyLayerPRs([]github.PullRequest{noRoot}, "test-org/console", 100, map[int]bool{101: true}, nil); len(got) != 1 {
 		t.Fatalf("the pending sibling's PR is a layer, got %+v", got)
 	}
 }

@@ -846,8 +846,18 @@ func generateStageGoldens() map[string][]stageGoldenCase {
 		},
 		{
 			Name:  "regression/12538-red-optional-check-never-merge-queue",
-			Note:  "hivecommons/hive#12538 (#12457): a red non-required check on the head is the repair stage, never 100.",
-			Input: stageGoldenInput{Observations: single(stageLaneSelf, contributorLaneReasonSoaking+"(remaining=10m)", stageGoldenDetail{RedChecks: []string{"docs-link-check"}, RedChecksHead: goldenHead}), AuthorKind: string(authorkind.Hive)},
+			Note:  "hivecommons/hive#12538 (#12457): a red non-required check on a contributor's head is the repair stage, never 100.",
+			Input: stageGoldenInput{Observations: single(stageLaneContributor, contributorLaneReasonSoaking+"(remaining=10m)", stageGoldenDetail{RedChecks: []string{"docs-link-check"}, RedChecksHead: goldenHead}), AuthorKind: string(authorkind.Clanker)},
+		},
+		{
+			Name:  "regression/23223-hive-pr-optional-red-check-is-review-pending",
+			Note:  "hivecommons/hive#23223 (Danathar/akmods#394): the hive's own PR red only on a check outside the required set waits on its review, not 070.",
+			Input: stageGoldenInput{Observations: single(stageLaneSelf, contributorLaneReasonNoVerdict, stageGoldenDetail{RedChecks: []string{"mutation"}, RedChecksHead: goldenHead}), AuthorKind: string(authorkind.Hive)},
+		},
+		{
+			Name:  "regression/23223-hive-pr-optional-red-check-soaks",
+			Note:  "hivecommons/hive#23223: the lane merges the hive's own PR past a red non-required check, so its soak is 095, not 070.",
+			Input: stageGoldenInput{Observations: single(stageLaneSelf, contributorLaneReasonSoaking+"(remaining=10m)", stageGoldenDetail{RedChecks: []string{"mutation"}, RedChecksHead: goldenHead}), AuthorKind: string(authorkind.Hive)},
 		},
 		{
 			Name:  "regression/13020-soaking-is-095-not-merge-queue",

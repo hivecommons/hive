@@ -1,6 +1,12 @@
 # Current Settings dialog parity gaps.
 # Every entry must have a Settings control before it is removed.
 # TODO #11854
+dashboard.onboarding.gate # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.onboarding.required_steps[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.onboarding.reclaim_deadline # provisioner-stamped (HIVE_PROVISIONED_AT + 24h); shown as a countdown, not a setting
+dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
+dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -298,6 +304,8 @@ forgejo.integration.require_contributor_identity # refuse a contributor with no 
 forgejo.integration.rest_audience # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19920)
 forgejo.login # hive's own Forgejo username for repo-limited tokens that cannot read GET /user; yaml-only for now, Settings control pending; see docs/integrations/forgejo.md (#19994)
 github.additional_bot_logins[] # TODO #11854
+github.allowed_installation_accounts[].id # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
+github.allowed_installation_accounts[].login # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
 github.attention.admitter.<key> # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
 github.attention.digest_recipients[] # opt-in attention digest recipients; yaml-only, see docs/notifications.md (#16271)
 github.attention.flap_window # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
@@ -348,6 +356,10 @@ governor.ci_pressure.queued_saturated # CI pressure saturated threshold, queued 
 governor.ci_pressure.oldest_queued_busy # CI pressure busy threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.oldest_queued_saturated # CI pressure saturated threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.scope # CI pressure scope, repo or org (#22649); yaml-only
+governor.ci_pressure.queued_jobs_busy # CI pressure org-wide queued-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.queued_jobs_saturated # CI pressure org-wide queued-jobs saturated threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_busy # CI pressure org-wide running-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_saturated # CI pressure org-wide running-jobs saturated threshold (#22936); yaml-only
 governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
 governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
@@ -404,6 +416,7 @@ governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
+governor.labels.stage.debounce # yaml-only (#22942)
 governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854
@@ -643,6 +656,7 @@ project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
 project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
+project.repo_policies[].draft_first # yaml-only (#22937)
 project.repo_policies[].self_authorization_hold # TODO #11854
 project.repo_policies[].sparse_checkout_ignore_paths # TODO #22190 (sparse checkout of ignore_paths; Settings control pending)
 project.repos[] # TODO #11854
@@ -810,6 +824,8 @@ triggers[].agent # TODO #11854
 triggers[].expr # TODO #11854
 triggers[].name # TODO #11854
 triggers[].priority # TODO #11854
+upstream_watch.repos.<key>.branch # TODO #11854
+upstream_watch.repos.<key>.exclude_paths[] # TODO #11854
 upstream_watch.repos.<key>.label # TODO #11854
 upstream_watch.repos.<key>.max_issues_per_run # TODO #11854
 upstream_watch.repos.<key>.pr_labels[] # TODO #11854
@@ -924,6 +940,8 @@ model_roles.<key>.reasoning_effort # TODO #11854
 planning.design_approved_status # TODO #11854
 planning.design_requested_status # TODO #11854
 project.merge_front_timeout # TODO #11854
+project.draft_first # yaml-only (#22937)
+project.draft_first_settle # yaml-only (#22937)
 project.red_main_cancelled_is_red # yaml-only (#22658)
 project.red_main_settled_lookback # yaml-only (#22658)
 project.red_main_threshold # TODO #11854
@@ -944,6 +962,8 @@ runs.spektacular.interview # TODO #11854
 task_mcp.launch_token_ttl # TODO #11854
 task_mcp.lease_rate_limit_per_minute # TODO #11854
 upstream_watch.repos.<key>.start_from # TODO #11854
+upstream_watch.repos.<key>.candidates # TODO #11854 (edited in the Features tab Upstream Watch panel)
+upstream_watch.repos.<key>.candidates_since # TODO #11854 (edited in the Features tab Upstream Watch panel)
 governor.hotspot_enabled # merge-hotspot advisor; yaml-only
 governor.hotspot_window_days # merge-hotspot advisor; yaml-only
 governor.hotspot_min_prs # merge-hotspot advisor; yaml-only
@@ -952,6 +972,7 @@ governor.hotspot_min_lines # merge-hotspot advisor; yaml-only
 governor.hotspot_refile_days # merge-hotspot advisor; yaml-only
 governor.hotspot_max_open # merge-hotspot advisor; yaml-only
 governor.hotspot_max_per_pass # merge-hotspot advisor; yaml-only
+data.skins_dir # marketplace-install store root; deployment knob, no Settings control planned (RFC #22969 S-38)
 data.workflows_dir # workflow-model store root; deployment knob, no Settings control planned (RFC #17620)
 project.workflow_bindings[].name # set through the per-repo workflow select on Settings → Repos via PUT /api/workflows/bindings, not a leaf-path control (RFC #17620)
 project.workflow_bindings[].repo # see project.workflow_bindings[].name
@@ -1024,6 +1045,8 @@ evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
 agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.extra_key_files[] # Runtime lockfiles configured in hive.yaml (#23110)
+agents.<key>.sandbox.venv_cache.extra_key_files[] # Agent-specific runtime lockfiles configured in hive.yaml (#23110)
 agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
@@ -1034,7 +1057,3 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
-governor.producer_hold.engaged # runtime state of Drain mode (#22459), written by POST /api/producers/hold; not an operator setting
-governor.producer_hold.until # see governor.producer_hold.engaged
-governor.producer_hold.reason # see governor.producer_hold.engaged
-governor.producer_hold.saved.<key> # see governor.producer_hold.engaged

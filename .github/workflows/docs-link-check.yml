@@ -36,9 +36,9 @@ name: Docs Link Check
 on:
   push:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - '*.md'
       - 'src/docs/**'
@@ -61,9 +61,9 @@ on:
       - '.github/workflows/docs-link-check.yml'
   pull_request:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - '*.md'
       - 'src/docs/**'
@@ -121,7 +121,30 @@ jobs:
       - name: Self-test the docs citation checker
         run: bash src/scripts/test-check-docs-citations.sh
 
+      # Citations point into the Crux module, which this line consumes as the
+      # external github.com/hivecommons/crux. Check out the commit src/go.mod
+      # pins so the checker can verify them without a Go toolchain or a warm
+      # module cache on this hosted runner.
+      - name: Fetch the pinned Crux source for citation checks
+        run: |
+          set -euo pipefail
+          # The pseudo-version suffix is the commit the module pins.
+          ref="$(awk '$1 == "github.com/hivecommons/crux" {print $2; exit}' src/go.mod)"
+          if [ -z "$ref" ]; then
+            echo "::error::src/go.mod does not require github.com/hivecommons/crux"
+            exit 1
+          fi
+          sha="${ref##*-}"
+          mkdir -p .crux-src
+          # codeload resolves a short commit SHA; plain git fetch does not.
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://codeload.github.com/hivecommons/crux/tar.gz/${sha}" -o /tmp/crux.tar.gz
+          tar -xzf /tmp/crux.tar.gz --strip-components=1 -C .crux-src
+          test -f .crux-src/agent/manager.go
+
       - name: Check src/docs file:line citations
+        env:
+          CRUX_SRC_DIR: ${{ github.workspace }}/.crux-src
         run: python3 src/scripts/check-docs-citations.py src/docs
 
       # The sidebar and Settings tables in the dashboard UI map are generated

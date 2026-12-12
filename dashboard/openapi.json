@@ -29705,6 +29705,13 @@
                           },
                           "description": "Only surface upstream PRs carrying one of these labels; empty means all."
                         },
+                        "exclude_paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Path globs (auto_merge.human_merge_paths syntax, e.g. macos/**) for upstream files the fork keeps but does not support. Matching files do not count toward applicability, so an upstream PR touching only them is skipped; empty means none."
+                        },
                         "max_issues_per_run": {
                           "type": "integer",
                           "description": "Cap on fork issues opened per run."
@@ -29712,6 +29719,14 @@
                         "label": {
                           "type": "string",
                           "description": "Label applied to the fork issues the watch opens."
+                        },
+                        "candidates": {
+                          "type": "boolean",
+                          "description": "Label the fork's merged hive fix PRs whose code-only diff still applies cleanly to the upstream default branch as upstream-candidate (hivecommons/hive#23142). Never writes to the upstream."
+                        },
+                        "candidates_since": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD merge date the candidates scan starts from; empty means start_from, else the fork point. Changing it restarts the scan from the new date."
                         }
                       }
                     }
@@ -29863,6 +29878,199 @@
                                 "recorded_at": {
                                   "type": "string",
                                   "format": "date-time"
+                                }
+                              }
+                            }
+                          },
+                          "candidates": {
+                            "type": "object",
+                            "description": "Upstream-candidates list view (hivecommons/hive#23142); absent when the setting is off and the pass has never run for the repo.",
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean",
+                                "description": "Mirrors upstream_watch.repos.<repo>.candidates."
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "since": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "cursor": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "Merge time up to which every hive fix PR has been checked."
+                              },
+                              "enabled_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "last_run_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "backfilling": {
+                                "type": "boolean",
+                                "description": "True while the cursor is still behind enabled_at."
+                              },
+                              "counts": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "description": "Checked PRs per status."
+                              },
+                              "open": {
+                                "type": "array",
+                                "description": "Labelled candidates, newest merge first.",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "pr": {
+                                      "type": "integer"
+                                    },
+                                    "pr_url": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "issue": {
+                                      "type": "integer",
+                                      "description": "Fork issue the PR closes, when it names one."
+                                    },
+                                    "issue_url": {
+                                      "type": "string"
+                                    },
+                                    "merged_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "candidate",
+                                        "upstream",
+                                        "sent",
+                                        "does_not_apply",
+                                        "no_code"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "description": "The check result in words."
+                                    },
+                                    "labeled": {
+                                      "type": "boolean",
+                                      "description": "True while the PR carries the label the pass added."
+                                    },
+                                    "backfill": {
+                                      "type": "boolean",
+                                      "description": "True for a PR merged before the setting was turned on."
+                                    },
+                                    "upstream_branch": {
+                                      "type": "string"
+                                    },
+                                    "upstream_sha": {
+                                      "type": "string",
+                                      "description": "Upstream commit last checked."
+                                    },
+                                    "upstream_pr": {
+                                      "type": "string",
+                                      "description": "owner/repo#N of the upstream PR from the fork that carries the change, when one was found."
+                                    },
+                                    "upstream_pr_url": {
+                                      "type": "string"
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "description": "Code-only files checked."
+                                    },
+                                    "checked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                }
+                              },
+                              "recent": {
+                                "type": "array",
+                                "description": "Latest checks of every outcome, newest first.",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "pr": {
+                                      "type": "integer"
+                                    },
+                                    "pr_url": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "issue": {
+                                      "type": "integer",
+                                      "description": "Fork issue the PR closes, when it names one."
+                                    },
+                                    "issue_url": {
+                                      "type": "string"
+                                    },
+                                    "merged_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "candidate",
+                                        "upstream",
+                                        "sent",
+                                        "does_not_apply",
+                                        "no_code"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "description": "The check result in words."
+                                    },
+                                    "labeled": {
+                                      "type": "boolean",
+                                      "description": "True while the PR carries the label the pass added."
+                                    },
+                                    "backfill": {
+                                      "type": "boolean",
+                                      "description": "True for a PR merged before the setting was turned on."
+                                    },
+                                    "upstream_branch": {
+                                      "type": "string"
+                                    },
+                                    "upstream_sha": {
+                                      "type": "string",
+                                      "description": "Upstream commit last checked."
+                                    },
+                                    "upstream_pr": {
+                                      "type": "string",
+                                      "description": "owner/repo#N of the upstream PR from the fork that carries the change, when one was found."
+                                    },
+                                    "upstream_pr_url": {
+                                      "type": "string"
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "description": "Code-only files checked."
+                                    },
+                                    "checked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
                                 }
                               }
                             }
@@ -30187,6 +30395,168 @@
           },
           "503": {
             "description": "Linear agent unavailable"
+          }
+        }
+      }
+    },
+    "/api/onboarding/status": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get getting-started setup checks",
+        "description": "Returns the required getting-started steps (Forge App installed and reachable, logins) in guide order and whether all are done. The same body is carried in the `onboarding` block of every status stream frame. Presentation only: it gates nothing. Requires a signed-in caller (X-Hive-User or X-Hive-Role); responses are not cached.",
+        "responses": {
+          "200": {
+            "description": "Onboarding status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "done": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Caller is not signed in"
+          }
+        }
+      }
+    },
+    "/api/experience/layers": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get experience layers for every ACMM level and viewer tier",
+        "description": "Returns the dashboard section catalog, the control-gating catalog and all 18 experience bundles (ACMM L1-L6 x beginner/intermediate/advanced). A bundle lists the sections a viewer sees, the sections to hide, the initial collapse defaults, the allowed controls and whether it is the L6 full console. Presentation metadata only: layers change visibility and defaults, never permissions. Public and cached for five minutes; the browser applies one bundle under the viewer's persisted tier.",
+        "responses": {
+          "200": {
+            "description": "Experience layer catalog and bundles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "apiVersion": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "tiers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "controls": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "minLevel": {
+                            "type": "integer"
+                          },
+                          "tier": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "layers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "level": {
+                            "type": "integer"
+                          },
+                          "tier": {
+                            "type": "string"
+                          },
+                          "visibleSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hiddenSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "collapsedSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "defaults": {
+                            "type": "object",
+                            "properties": {
+                              "density": {
+                                "type": "string"
+                              },
+                              "agentCards": {
+                                "type": "string"
+                              },
+                              "trackerDensity": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "allowedControls": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "fullConsole": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -33245,6 +33615,68 @@
                     },
                     "docs_url": {
                       "type": "string"
+                    },
+                    "installation_allowlist": {
+                      "type": "object",
+                      "description": "github.allowed_installation_accounts and the installations it refused, newest first (hivecommons/hive#22836).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "remove_off_list": {
+                          "type": "boolean",
+                          "description": "github.remove_off_list_installations. false means report-only: refused installations are never deleted."
+                        },
+                        "accounts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              },
+                              "login": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "rejected": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "installation_id": {
+                                "type": "integer"
+                              },
+                              "account_id": {
+                                "type": "integer"
+                              },
+                              "account_login": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "webhook",
+                                  "startup",
+                                  "token"
+                                ]
+                              },
+                              "removed": {
+                                "type": "boolean"
+                              },
+                              "detail": {
+                                "type": "string"
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -38110,6 +38542,170 @@
         }
       }
     },
+    "/api/diag/kick-outcomes": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Diagnostic read of per-kick outcomes",
+        "description": "Wraps GET /api/kick-outcomes (any authenticated role; detail for owner and read-write) as the caller, scrubbed and bounded to 128 KiB. No filter: every agent's latest kick as {kind, summary, at} under agents. With agent: that agent's last kicks under kicks, newest first, with trigger_kind, trigger_actor, started_at, ended_at, pr_url, pr_number, branch, sha, refusal_code and quote; a read-only session gets only the latest one-line summary. With role: the same per-agent lists for every configured agent in that agent role, under agents[]. outcome and since filter the selection by derived kind and outcome time. counts holds a count per outcome kind (zero included) and total the selected entries. quote is untrusted agent text, redacted and capped by the endpoint and scrubbed again here; no raw terminal text is returned. Read-only. Built for the admin MCP kick_outcomes_read tool (#23122).",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "description": "Agent name; omit for every agent's latest kick.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "description": "Agent role (for example reviewer or scanner); reads the per-agent lists for every configured agent in that role. Not combinable with agent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks whose derived outcome kind is this.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opened_pr",
+                "pushed_commit",
+                "commented",
+                "recorded_beads",
+                "stood_down",
+                "refused",
+                "still_running",
+                "ended_no_visible_action"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks at or after this RFC3339 time, or a duration back from now such as 24h or 7d.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kick outcome diagnostic result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "read": {
+                      "type": "string"
+                    },
+                    "untrusted_content": {
+                      "type": "string",
+                      "description": "Fixed marker: outcome summaries and quotes are untrusted content."
+                    },
+                    "detail": {
+                      "type": "boolean",
+                      "description": "True when this session may see kick detail. Omitted on a role read, where each agents[] entry carries its own detail flag."
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "description": "The applied outcome filter, when set."
+                    },
+                    "since": {
+                      "type": "string",
+                      "description": "The applied since filter, when set."
+                    },
+                    "agents": {
+                      "description": "No filter: an object of the latest kick per agent, keyed by agent name. Role read: an array of per-agent entries ({agent, role, detail, kicks or latest}) for every configured agent in the role."
+                    },
+                    "latest": {
+                      "type": "object",
+                      "description": "Read-only sessions: the agent's latest kick summary."
+                    },
+                    "kicks": {
+                      "type": "array",
+                      "description": "Owner and read-write sessions: the agent's last kicks.",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "agent_count": {
+                      "type": "integer",
+                      "description": "Role reads: agents listed."
+                    },
+                    "counts": {
+                      "type": "object",
+                      "description": "Count per outcome kind for the selection, zero included."
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Entries in the selection."
+                    },
+                    "bytes_total": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "trimmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "result_byte_cap": {
+                      "type": "integer"
+                    },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What scrubbing replaced, by kind, with counts.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "403": {
+            "description": "The wrapped endpoint refused the caller's role"
+          },
+          "503": {
+            "description": "Kick outcomes are not available on this hive"
+          }
+        }
+      }
+    },
     "/api/prompt-history": {
       "get": {
         "tags": [
@@ -41615,6 +42211,311 @@
         }
       }
     },
+    "/api/widget/skin": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the resolved widget skin palette",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht"]
+            },
+            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+          },
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin. Empty resolves the hive default look."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget skin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string"
+                    },
+                    "skin": {
+                      "type": "string",
+                      "description": "Resolved skin id@version, or local/overrides for the operator palette."
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "dark": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "light": {
+                      "$ref": "#/components/schemas/WidgetPalette"
+                    },
+                    "fonts": {
+                      "type": "object",
+                      "properties": {
+                        "ui": {
+                          "type": "string"
+                        },
+                        "mono": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "radius": {
+                      "type": "integer"
+                    },
+                    "density": {
+                      "type": "string"
+                    },
+                    "panels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "charts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown target or panel"
+          },
+          "401": {
+            "description": "Missing, invalid or revoked credentials"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      }
+    },
+    "/api/widget/activity": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the activity widget payload",
+        "description": "Recent runs, pull requests and issues the hive opened and the merges it landed, aggregate counts only, for the focused Ubersicht activity widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/cost": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the cost widget payload",
+        "description": "Token and spend totals with a bounded history series for the focused Ubersicht cost widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/governor": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the governor widget payload",
+        "description": "Governor state at a glance: gates, budgets, holds and paused lanes, for the focused Ubersicht governor widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/contributors": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the contributors widget payload",
+        "description": "Aggregate contributor activity (merges, pull requests, reviews) for the focused Ubersicht contributors widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/customers": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the customers widget payload",
+        "description": "Derived customer aggregates only - counts and distributions, never names, domains or per-customer rows - for the focused Ubersicht customers widget. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/export": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Export a ready Übersicht widget",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin reference to pin into the widget; default follow (track the hive's current look)."
+          },
+          {
+            "name": "panels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated panel subset (governor, agents, repos). Default: every panel."
+          },
+          {
+            "name": "per_panel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "When 1, return one widget file per panel instead of one combined widget."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget export",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "hiveUrl": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The freshly minted widget token plaintext, shown once like the mint endpoint."
+                    },
+                    "rotated": {
+                      "type": "boolean",
+                      "description": "True when a previous widget token existed and was replaced."
+                    },
+                    "skin": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "contents": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
     "/api/presence": {
       "get": {
         "tags": [
@@ -42029,7 +42930,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42063,7 +42970,13 @@
                           "enum": [
                             "opened_pr",
                             "pushed_commit",
+                            "filed_issue",
+                            "closed",
+                            "claimed",
                             "commented",
+                            "requested_review",
+                            "edited_pr",
+                            "labelled",
                             "recorded_beads",
                             "stood_down",
                             "refused",
@@ -42098,7 +43011,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42139,6 +43058,14 @@
                           },
                           "sha": {
                             "type": "string"
+                          },
+                          "repo": {
+                            "type": "string",
+                            "description": "The repository of the item a filed_issue, closed, claimed, requested_review, edited_pr or labelled kick wrote to."
+                          },
+                          "number": {
+                            "type": "integer",
+                            "description": "The issue or pull request number of that item."
                           },
                           "beads": {
                             "type": "object",
@@ -44109,6 +45036,241 @@
         }
       }
     },
+    "/api/skin.css": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin stylesheet",
+        "description": "Public. Returns compiled skin CSS with ETag and Cache-Control headers. With no ?skin= (or skin=local/overrides) it is the hive's current look, the same bytes and ETag as /api/theme.css. skin=off is safe mode. skin=hive/<id>[@version] or a bare theme id serves a built-in skin; skin=<owner>/<slug>[@version] serves an installed library skin (immutable caching when the version is pinned). A default that no longer resolves falls back to the safe built-in skin.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin ref: hive/<id>[@version], a bare theme id, local/overrides or off."
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "contributor"
+              ]
+            },
+            "description": "Optional surface. Only skins that apply to it are listed or served."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin CSS",
+            "content": {
+              "text/css": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Skin CSS not modified"
+          },
+          "404": {
+            "description": "Unknown skin, a skin from another owner, or a skin that does not apply to the requested surface"
+          }
+        }
+      }
+    },
+    "/api/skin/layout": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin layout snapshot",
+        "description": "Public. Compiles a skin's spec.layouts for a surface and form factor into the layout snapshot the dashboard applies (the shape dashboardApplySnapshotState consumes): section order, collapsed and hidden sections, grid spans, regions and widget chart preferences, plus the skin identity and the dashboard.skins.lock_layout policy. With no ?skin= it is the hive's default look; skin=off is safe mode; skin=local/overrides and the theme presets compile to the identity snapshot (template order, nothing moved), so a look-only skin never reorders anything.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin ref: hive/<id>[@version], a bare theme id, local/overrides or off."
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Surface to compile for: spoke, hub or contributor. Default spoke."
+          },
+          {
+            "name": "ff",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "base",
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "description": "Form factor whose layout block overlays the base block. Default base."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compiled layout snapshot"
+          },
+          "404": {
+            "description": "Unknown skin, or a skin that does not apply to the requested surface"
+          }
+        }
+      }
+    },
+    "/api/skins/import": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Import a skin into the local library",
+        "description": "Owner-only, audited (skin_import). The body is one skin document (JSON, at most 1 MiB): apiVersion skins.hivecommons.dev/v1, kind Skin, metadata.id owner/name under a non-reserved owner (hive/, local/ and me/ are reserved), a semver metadata.version and spec.theme. An invalid document is refused with coded, plain-language problems. A stored id and version is immutable: the same digest is an idempotent 200, a different digest is 409.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Skin already imported with the same contents (idempotent); {ok, skin, digest}"
+          },
+          "201": {
+            "description": "Skin imported; {ok, skin, digest}"
+          },
+          "400": {
+            "description": "Invalid skin document (coded problems) or reserved owner"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Same id and version already imported with different contents"
+          }
+        }
+      }
+    },
+    "/api/skins/{owner}/{slug}/{version}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Installed skin manifest",
+        "description": "Public. Metadata and digest of a library skin, never its spec. Presentation only, like the catalogue.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Skin id owner (the login prefix)."
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Skin id name."
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pinned semantic version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin manifest: id, version, name, description, author, license, tags, surfaces, remix_of, digest, source"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Delete a skin from the local library",
+        "description": "Owner-only, audited (skin_delete). Removes one pinned version from the library and the catalogue.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pinned semantic version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin deleted; {ok, deleted}"
+          },
+          "400": {
+            "description": "Malformed skin reference"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Skin not found in the library"
+          }
+        }
+      }
+    },
     "/api/config/dashboard": {
       "get": {
         "tags": [
@@ -44193,6 +45355,520 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/config/dashboard/skin": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Dashboard skin config",
+        "description": "Owner-only read of the default skin (dashboard.skin, else the skin the dashboard.theme selection maps onto), the dashboard.skins policy, the dashboard.onboarding gate policy, and the catalog of acceptable skin ids.",
+        "responses": {
+          "200": {
+            "description": "Skin configuration"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Update dashboard skin config",
+        "description": "Owner-only update of dashboard.skin (empty, local/overrides, a built-in hive/<id>[@1.0.0] or an installed <owner>/<slug>[@version]) with optional wholesale replacement of the dashboard.skins and dashboard.onboarding policy blocks. A built-in or operator-palette skin syncs the dashboard.theme alias; using the theme API hands the default back to the theme keys. Persists through hive.yaml and audit-logs the change as config_dashboard_skin.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skin": {
+                    "type": "string"
+                  },
+                  "skins": {
+                    "type": "object"
+                  },
+                  "onboarding": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated skin configuration"
+          },
+          "400": {
+            "description": "Unknown skin or invalid policy"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/skins": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin catalogue and effective look",
+        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0), the skins installed in the local library and the saved skin documents, with swatches, surfaces, digest and validity, for a one-click switcher. default names the hive's current look: dashboard.skin, else hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin, viewer_choice the dashboard.skins.viewer_choice policy and allowed_sources the allowed_sources policy. selection and effective are the resolved skin for the caller and ?device=, with server-rendered CSS and every per-device layout; an unselected, missing or invalid skin resolves to the built-in theme.",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "contributor"
+              ]
+            },
+            "description": "Optional surface. Only skins that apply to it are listed or served."
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "description": "Layout form factor for the resolved selection."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Skin id, hive/<theme id> for a built-in."
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "license": {
+                            "type": "string"
+                          },
+                          "dark": {
+                            "type": "boolean"
+                          },
+                          "swatches": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "surfaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "built-in",
+                              "installed",
+                              "saved"
+                            ]
+                          },
+                          "selected": {
+                            "type": "boolean",
+                            "description": "True for the skin the resolved selection names."
+                          },
+                          "problems": {
+                            "type": "array",
+                            "description": "Coded problems for a saved document that no longer validates."
+                          },
+                          "valid": {
+                            "type": "boolean",
+                            "description": "False for a saved document that no longer validates; built-ins are valid."
+                          }
+                        }
+                      }
+                    },
+                    "default": {
+                      "type": "string"
+                    },
+                    "safe": {
+                      "type": "string"
+                    },
+                    "api_version": {
+                      "type": "string"
+                    },
+                    "surface": {
+                      "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
+                    },
+                    "user": {
+                      "type": "string",
+                      "description": "The caller identity the selection was resolved for."
+                    },
+                    "viewer_choice": {
+                      "type": "boolean"
+                    },
+                    "selection": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "person",
+                            "device",
+                            "hive",
+                            "default"
+                          ]
+                        },
+                        "fallback": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "effective": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "fallback": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "css": {
+                          "type": "string"
+                        },
+                        "layouts": {
+                          "type": "object"
+                        },
+                        "charts": {
+                          "type": "object"
+                        }
+                      }
+                    },
+                    "schema_url": {
+                      "type": "string"
+                    },
+                    "authoring_url": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Save a skin",
+        "description": "Validates a skin document through the skin package, computes its digest, stores it in dashboard.skins.documents and optionally selects it for the caller. Refuses an invalid document with coded problems and a 400.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "document": {
+                    "type": "object"
+                  },
+                  "select": {
+                    "type": "boolean"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "device",
+                      "hive"
+                    ]
+                  },
+                  "device": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved skin and effective look"
+          },
+          "400": {
+            "description": "Coded validation problems"
+          },
+          "409": {
+            "description": "No writable config source"
+          }
+        }
+      }
+    },
+    "/api/skins/preview": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Validate and preview a skin",
+        "description": "Validates a pasted or file-loaded skin document without saving it and returns coded problems, the canonical JSON, the digest and, when valid, the generated CSS and per-device layouts. Used by Skin Studio and by the agent-assisted authoring flow.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "document": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Validation result, with generated CSS when the document is valid"
+          }
+        }
+      }
+    },
+    "/api/skins/selection": {
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Choose a skin",
+        "description": "Persists a one-click skin choice in dashboard.skins. scope person writes the caller's choice, device writes a per-device fallback, and hive writes the owner-only default. An empty skin_id clears the choice.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skin_id": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "device",
+                      "hive"
+                    ]
+                  },
+                  "device": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Effective look after the choice"
+          },
+          "400": {
+            "description": "Unknown skin or device"
+          },
+          "403": {
+            "description": "Owner access required for the hive default, or viewer choice is off"
+          }
+        }
+      }
+    },
+    "/api/skins/schema": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin JSON Schema",
+        "description": "The generated JSON Schema for a skin document, served for browsers and editors. The spoke still re-validates in Go; the schema is a convenience, not the gate.",
+        "responses": {
+          "200": {
+            "description": "JSON Schema of a skin document"
+          }
+        }
+      }
+    },
+    "/api/skins/authoring": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin authoring contract",
+        "description": "The bounded prompt contract a person hands their own AI agent, plus the schema and limits. No network service is contacted; the person pastes or loads the JSON their agent returns into Skin Studio.",
+        "responses": {
+          "200": {
+            "description": "Prompt contract, schema and limits"
+          }
+        }
+      }
+    },
+    "/api/skins/document": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Read a saved skin",
+        "description": "Returns the full saved skin document so Skin Studio can edit or duplicate it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved skin document"
+          },
+          "404": {
+            "description": "No saved skin has that id"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Delete a saved skin",
+        "description": "Owner-only removal of a saved skin. Every selection that named it is cleared in the same write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "No saved skin has that id"
+          }
+        }
+      }
+    },
+    "/api/skins/palette": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Extract a palette from an image",
+        "description": "Owner only. Extracts the dominant colours of an uploaded PNG, JPEG or GIF screenshot or mood board (multipart \"image\" field, byte- and pixel-bounded, stdlib decoders only) and maps them onto skin colour tokens by lightness and colourfulness; returns the palette, the mapped tokens and a validating starter skin document for Skin Studio (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Palette, mapped tokens and a starter document"
+          }
+        }
+      }
+    },
+    "/api/skins/dtcg": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Import W3C Design Tokens (DTCG)",
+        "description": "Owner only. Maps a W3C Design Tokens (DTCG) JSON file (Figma variables, Tokens Studio, Penpot) onto skin colour, type and spacing tokens; only allowlisted tokens are emitted, and the response reports which source tokens matched and which were skipped (#23058).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mapped tokens, font stacks, and matched/skipped source paths"
           }
         }
       }
@@ -48867,6 +50543,299 @@
           },
           "503": {
             "description": "No hub URL"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Skin marketplace catalogue (proxied from the hub)",
+        "description": "Returns the hub's skin catalogue with query parameters forwarded (RFC #22969 S-38). The spoke caches it with the hub's ETag for a minute and revalidates; ?refresh=1 forces revalidation. When the hub is unreachable the response is 502 with the last cached catalogue and stale=true.",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "any value forces revalidation with the hub"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalogue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "index": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hub unreachable; the last cached catalogue rides the body with stale=true"
+          },
+          "503": {
+            "description": "No hub URL configured"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/installed": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Installed marketplace skins",
+        "description": "Lists the skins this hive installed from the marketplace: versions with digest, signature, channel, tier and remix attribution, the applied (selected) version, and the auto-update pin.",
+        "responses": {
+          "200": {
+            "description": "Installed skins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/publish": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Publish a skin to the hub marketplace",
+        "description": "Validates the skin document, sets its digest, and posts it to the hub with the spoke's heartbeat credential, relaying the hub's answer. Owner role; audited as skin_publish.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Published (hub answer relayed)"
+          },
+          "422": {
+            "description": "The skin document does not validate, or the hub refused it"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/{version}/install": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Install a skin from the hub marketplace (verified)",
+        "description": "Fetches owner/slug@version's bundle from the hub and verifies it before anything is stored: the digest against the canonical bytes, the full document validation, and the hub's Ed25519 signature (the same key pair as heartbeat responses). Keeps the last 3 versions. Owner role; audited as skin_install.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "installed": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "remixOf": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or yanked skin"
+          },
+          "422": {
+            "description": "Verification failed; nothing was stored"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          },
+          "503": {
+            "description": "No hub URL or skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/rollback": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Roll a skin back to its previous installed version",
+        "description": "Re-applies the previous version and pins it, so auto-update cannot immediately undo the rollback. Owner role; audited as skin_rollback.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rolled back and pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rolledBackTo": {
+                      "type": "string"
+                    },
+                    "pinned": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown skin"
+          },
+          "409": {
+            "description": "No earlier version to roll back to"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/pin": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Pin or unpin a skin against auto-update",
+        "description": "Body {pinned: boolean}. Owner role; audited as skin_pin.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pinned"
+                ],
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pin state stored"
+          },
+          "404": {
+            "description": "Unknown skin"
           }
         }
       }
@@ -56919,6 +58888,42 @@
   },
   "components": {
     "schemas": {
+      "WidgetPalette": {
+        "type": "object",
+        "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",
+        "properties": {
+          "background": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "muted": {
+            "type": "string"
+          },
+          "border": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "string"
+          },
+          "warn": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "info": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          }
+        }
+      },
       "ReconcileRow": {
         "type": "object",
         "description": "One agent or model row of the ADR-0027 P4 reconciliation report. Null token and cost fields mean the report did not observe that side; they are never zero.",

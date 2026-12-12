@@ -152,7 +152,7 @@ title is `[selfreport] <class>: <short message>`.
 | `pr_request_head_invalid` | the pr-request watcher refused a PR request whose head can never open a PR: the literal `HEAD` of a detached checkout, an empty or malformed name, or a branch GitHub answered `422 head invalid` three times (`head is not a pushable branch, request rejected`). Terminal and logged once: the request is quarantined as `.rejected` and its `.result.json` names the reason. Fires on the first occurrence ([#18907](https://github.com/hivecommons/hive/issues/18907)). Log-fed | medium |
 | `bead_fact_ingest_failed` | the knowledge system failed to ingest a bead fact from an agent (`failed to ingest bead fact`, `pkg/knowledge`), repeated ≥5 times in 10 min. Log-fed: same repeat threshold and idle clear as `agent_pane_timeout` | medium |
 | `feedback_issue_refresh_failed` | the dashboard's feedback-issue watcher failed to refresh or update a feedback issue (`feedback: issue refresh failed`, `pkg/dashboard`), repeated ≥5 times in 10 min. Log-fed: same repeat threshold and idle clear as `agent_pane_timeout` | medium |
-| `github_app_repo_not_covered` | the GitHub App recheck (`state=repo-not-covered`) found the installation does not include every configured repo — an operator configuration condition (tick the repos in the App's repository access), not a hive defect. Log-fed: same ≥5-in-10-min repeat gate and 20-minute idle clear as `agent_pane_timeout` | low |
+| `github_app_repo_not_covered` | the GitHub App recheck (`state=repo-not-covered`) found the installation does not include every configured repo — an operator configuration condition (tick the repos in the App's repository access), not a hive defect. Log-fed: same ≥5-in-10-min repeat gate and 20-minute idle clear as `agent_pane_timeout`. **Local-only:** never filed upstream; the dashboard already raises the repo-not-covered banner with the exact missing repos and the installation settings link, so filing one issue per affected hive only duplicated the same owner action (#14013, #14387, #14619, #17803, #19915, #22636, #23318). A tracker an older release opened retires through the ordinary recovery path | low |
 | `github_app_alerts_permission_missing` | the sec-check scoped token mint was refused with Dependabot alerts read requested and retried without it. The App owner must grant Dependabot alerts read-only and re-accept it on the installation; the fallback token cannot read alerts. Log-fed: ≥5 warnings in 10 minutes, clears after 20 quiet minutes. See [GitHub App setup](github-app-setup.md#adding-a-permission-to-an-existing-app) | medium |
 | `github_app_statuses_permission_missing` | GitHub answered the queue action's `prow/lgtm` commit-status write with 403 (`could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission`, `pkg/github/client.go`), or the PR gate's backstop found `verify PR contents` missing on recent heads after the cutoff with the grant missing: the App installation has no Commit statuses write. The App is not granted it by default (#22015), so this is a configuration condition, not a defect: the hive logs which status paths run degraded once at boot (or, when the boot grant read could not tell, the first 403 once per run), skips the repository's later `prow/lgtm` writes for an hour (the `lgtm` label and a once-per-PR comment stand in), and logs the gate escalation once per repository per run. Only the 403 carries this wording — any other status failure (5xx, 422, transport) logs the neutral `could not set the prow/lgtm commit status` and is not this class. **Local-only:** never filed upstream (#22303) | medium |
 | `hub_heartbeat_rejected_unprovisioned` | the hub answered the heartbeat 403 `hosted/saas hive IDs can only be created via provisioning` — it does not know this hive ID (deprovisioned, renamed or registry drift), so retrying cannot succeed. The hive backs off 10 minutes between probes; fix by provisioning or re-IDing the hive. Log-fed, fires on first sighting, 3-hour idle clear | medium |
@@ -238,7 +238,7 @@ a burst across unrelated templates is not a repeated runtime defect
 log, already deduped per path per process.
 
 It also skips `copilot CLI substituted the configured model`
-(`logCopilotModelFallback`, [`crux/agent/manager_poll.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_poll.go)): each copilot
+(`logCopilotModelFallback`, `src/crux/agent/manager_poll.go`): each copilot
 agent warns once per (requested, running) model tuple (hivecommons/hive#13659)
 and shows the substitution on its dashboard `LastError`, so a hive whose
 copilot agents share one model id the account's Copilot CLI rejects emits one
@@ -247,7 +247,7 @@ change the agents' model — not a repeated runtime defect
 (hivecommons/hive#14020).
 
 It also skips `inference model not configured; request refused`
-(`logTranslateFailure`, [`crux/proxy/github_proxy_inference.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_inference.go)): the
+(`logTranslateFailure`, `src/crux/proxy/github_proxy_inference.go`): the
 inference translator refuses every request from an agent that has neither an
 agent model nor a gateway `default_model`, and names that remedy on the
 agent's dashboard `LastError`. That is an operator configuration condition —
@@ -267,7 +267,7 @@ not an `inference_upstream_error` (hivecommons/hive#21139). An empty or JSON
 403 still logs `inference upstream error`.
 
 It also skips `inference agent answered kick with prose only, sending action nudge`
-([`crux/agent/manager_kick.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go)): the prose-only watchdog sends at most one
+(`src/crux/agent/manager_kick.go`): the prose-only watchdog sends at most one
 action nudge per kick and counts it in the agent's `ActionNudges`, so the WARN
 records a recovery action, not its failure. Repeating this notice across kicks
 is not a repeated runtime defect (hivecommons/hive#16795). The WARN and its
@@ -295,7 +295,7 @@ few active repos is network weather, not a repeated runtime defect
 (hivecommons/hive#18243). A 401, 403, 404 or malformed response stays a WARN.
 
 It also skips the exact WARN `proxy request blocked` (`recordViolation`,
-[`crux/proxy/github_proxy_violations.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/github_proxy_violations.go)): the GitHub proxy refusing a
+`src/crux/proxy/github_proxy_violations.go`): the GitHub proxy refusing a
 request that the agent's mode, write-surface or issue-shape policy forbids is
 sandbox enforcement working as designed. The agent receives a denial body,
 the refusal is counted per agent and audited, and the WARN already fires only

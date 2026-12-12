@@ -436,6 +436,36 @@ When the reviewer App loads and `app_slug` is set, the review relay posts review
 
 A reviewer APPROVE is always posted as COMMENT, and merging stays with the author App. There is no `allow_approve` setting: the loader refuses the key. It also refuses a reviewer `app_id` equal to `github.app_id`, a missing reviewer `installation_id`, a reviewer on a PAT-only hive (no author App), and `identities` on a hive whose repos are all on a non-GitHub forge.
 
+### Restricting which accounts may install the App
+
+A private GitHub App can only be installed on the account that owns it, so a hive that works repos in more than one org needs a **public** App, and GitHub cannot restrict who installs a public App. A stranger's installation grants nothing in your orgs, but your hive would receive validly signed webhooks for it and your App key could mint tokens on it. List the accounts you accept with `github.allowed_installation_accounts` (#22836):
+
+```yaml
+github:
+  allowed_installation_accounts:
+    - id: 12345678        # numeric account ID; the only field matched
+      login: example-org  # readable label only: logins can be renamed
+    - id: 23456789
+      login: example-secondary-org
+```
+
+Find an account's ID with `gh api /orgs/<org> --jq .id` (or `/users/<login>`). Include the account that owns the App. When the list is non-empty, an installation on any other account:
+
+- is never used to mint a token: every mint looks up the installation's account with the App JWT first, and refuses when that lookup fails;
+- has its webhooks dropped at `/api/webhook/github` before any handler runs (the account comes from `installation.account`, `organization` or `repository.owner` of the signed payload; a delivery naming an installation but no account is dropped too);
+- is listed under **Settings → Forge App → GitHub webhooks → App installation allowlist**, with the account login and ID and whether it was removed. The hive records it when its `installation` webhook arrives and in a sweep of `GET /app/installations` at startup.
+
+By default the allowlist is report-only: refused installations stay installed, and the dashboard shows each one as *not removed* with the report-only reason. Uninstalling an App cannot be undone by the hive (only the installing account can reinstall it), so deleting off-list installations is a separate opt-in:
+
+```yaml
+github:
+  remove_off_list_installations: true  # default false
+```
+
+With it on, each refused installation is also deleted with `DELETE /app/installations/{id}`, both while its `installation` webhook is answered and in the startup sweep. Two installations are refused but never deleted, even then. The hive's own configured `installation_id` (and `docs_installation_id` and the reviewer App's installation) is protected, so a typo in the list cannot uninstall the App from your own org: fix the list or the ID instead. And a hive only deletes installations when the App's owner account is itself on the list, so a hive on a shared fleet App cannot uninstall other tenants; it still refuses their tokens and drops their webhooks. An empty list keeps today's behavior. Both settings are read at startup; restart the hive after changing them.
+
+If your organizations belong to a GitHub Enterprise Cloud enterprise, an enterprise-owned App can be installed across the enterprise's orgs while staying private. That is the stronger option when it is available, because GitHub itself then refuses outside installations; keep the allowlist as a second layer.
+
 ## Choosing a Setup URL
 
 The Setup URL is a **browser redirect target**, not a callback GitHub's servers
@@ -523,10 +553,12 @@ To rotate a private key, generate a new key in GitHub, mount it at the configure
 
 ## API quota: conditional requests and post-reset pacing
 
-An installation token has an hourly REST allowance (about 6,650 requests for a 16-repo installation) shared by everything that uses that installation — the hive's own sweeps and every agent's scoped token. Two behaviours in the shared HTTP transport keep the hive's share small ([#7430](https://github.com/hivecommons/hive/issues/7430)):
+An installation token has an hourly REST allowance (about 6,650 requests for a 16-repo installation) shared by everything that uses that installation — the hive's own sweeps and every agent's scoped token. These behaviours in the shared HTTP transport keep the hive's share small ([#7430](https://github.com/hivecommons/hive/issues/7430), [#22866](https://github.com/hivecommons/hive/issues/22866)):
 
 - **Conditional requests.** Every repeat `GET` of a resource the hive has already fetched carries `If-None-Match` with the remembered `ETag`; GitHub answers `304 Not Modified`, which is **not charged** against the quota, and the hive replays the remembered body. Unchanged issue and PR lists — the common case between two governor cycles — cost nothing. Cached bodies are keyed by the requesting identity as well as the URL, so an agent's scoped token never reads a body the App fetched. A replayed response carries `X-Hive-Cache: revalidated`. The cache is bounded — `github.etag_cache_max_mb` (default `128` MiB of gzip-compressed bodies, env `HIVE_GITHUB_ETAG_CACHE_MAX_MB`) and `github.etag_cache_max_entries` (default `8192`) — and evicts least-recently-used bodies past either bound. A body evicted before its next poll costs a charged fetch instead of a free `304`, so a hive whose hit rate slides while **Debug → GitHub API budget → ETag cache** sits at the cap should raise the cap; the change applies from Settings → Forge App without a restart.
 - **Post-reset pacing.** When GitHub answers a primary-limit `403` (`X-RateLimit-Remaining: 0`), the hive does not fire everything it had queued the instant the window resets — that is how a spoke re-exhausted its quota one second after every reset. For ten minutes after the reset, requests are spaced ~2 s apart (the same slow start already used after a secondary limit), so the new window is spent gradually.
+- **Critical reserve.** Once the hive's own core bucket is below `github.api_critical` (default `250`), only the governor's enumeration and reconcile pass may spend what is left until the reset. Every other request on that bucket fails at once and logs `github api budget below the critical reserve: only enumeration may spend until the reset` (once a minute per caller). The hive therefore keeps seeing new issue and PR state instead of going blind until the reset. Searches, GraphQL, `/rate_limit`, the reviewer App and agent traffic (held back separately by the proxy's reserve floor) are not refused here.
+- **Cold-start pacing.** After a restart every loop runs its first pass at once, against an empty conditional-request cache. When the first rate-limit reading after the restart shows less headroom above `github.api_reserve` than the window's linear share (limit × time to reset ÷ one hour), the first ten minutes are paced the same way as after a reset, and the hive logs `github cold-start pacing engaged`.
 
 If a hive is still exhausting its quota, look for consumers outside the hive process on the same installation: agents' `gh` calls and the API proxy count against it too.
 

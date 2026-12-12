@@ -615,6 +615,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).upsertFleetReportSeenLog` | `status` |  |
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
+| `github.(*Client).releaseFiledForHelp` | `status` |  |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
@@ -638,9 +639,9 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
-| `dashboard.(*Server).handleRepoItemReroute` | `attention` |  |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
 | `dashboard.(*Server).reroutePickupLapsed` | `attention` |  |
+| `dashboard.(*Server).rerouteRepoItem` | `attention` |  |
 | `dashboard.(*Server).settleRebaseMergeLedger` | `attention` |  |
 | `github.(*Client).PostIssueAttention` | `attention` | the one explicit announcement of a newly required action (`attention_pilot`) |
 | `github.(*Client).NudgeTrackingIssueClosingRefs` | `attention` |  |

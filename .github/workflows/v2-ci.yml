@@ -10,7 +10,7 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # bin/** is in scope because the gh wrapper is a SECURITY boundary (it is the
     # merge gate behind the proxy hard-deny) and previously matched no path
     # filter at all — a change to it triggered no CI whatsoever.
@@ -25,7 +25,7 @@ on:
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'bin/**', 'config/**', 'README.md', 'docs/**', '.github/scripts/**', '.github/workflows/**', '.github/integration-candidate.template.yml']
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip the
     # expensive build for out-of-scope diffs.
@@ -187,17 +187,14 @@ jobs:
       - name: Build
         run: go build ./cmd/hive/
 
-      # Hive's crux host binary (./cmd/crux, Hive's hive.yaml loader). The
-      # Crux runtime itself is the external module github.com/hivecommons/crux
-      # (#17004); its own build, tests and smoke run in that repository.
-      - name: Build crux host
-        run: go build -o /dev/null ./cmd/crux
-
-      # Real embedded JetStream only: no live broker, cluster or deployment.
-      # Keeps the Hive lane participant honest against the Crux lanes API.
-      # Normal v2-tests shards also collect coverage for this package.
-      - name: Hive lane participant integration
-        run: go test -race -timeout 3m ./pkg/laneparticipant
+      # The crux binary and the durable Crux lane now come from the external
+      # module github.com/hivecommons/crux (that module's own CI owns their
+      # tests). This line still builds the root-module host and exercises the
+      # Hive participant against the published module.
+      - name: Build crux host and durable participant
+        run: |
+          go build -o /dev/null ./cmd/crux
+          go test -race -timeout 3m ./pkg/laneparticipant
 
       - name: CI install tool apt cache tests
         working-directory: .

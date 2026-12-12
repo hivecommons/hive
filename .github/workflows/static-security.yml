@@ -43,9 +43,9 @@ name: Static security analysis
 
 on:
   pull_request:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   schedule:
     # Weekly, so the src/ CodeQL report and the full zizmor audit see a
     # newly-published zizmor audit or a drifted action even with no push.
@@ -152,6 +152,8 @@ jobs:
             disable-default-queries: true
       - name: Build src under the CodeQL tracer
         working-directory: src
+        # Crux is the external module github.com/hivecommons/crux, so ./... is
+        # the whole in-repo Go surface on this line.
         run: go build ./...
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

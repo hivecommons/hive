@@ -2,7 +2,7 @@ name: Dupl report
 
 on:
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
 
 permissions:
   contents: read
@@ -45,5 +45,7 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
+          # Crux is consumed as the external module github.com/hivecommons/crux;
+          # ./... is the whole in-repo Go surface on this line.
           args: --config=.golangci-dupl.yml --new-from-merge-base=${{ github.event.pull_request.base.sha }} ./...
           skip-cache: true

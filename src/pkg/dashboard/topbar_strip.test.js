@@ -126,3 +126,11 @@ test('marks the strip as scrolled from its start while chips are hidden to the l
   userScroll(200);
   assert.strictEqual(strip.dataset.overflowStart, 'true');
 });
+
+test('topbar.css hides the GitHub budget label before the right cluster can overflow its track (#23279)', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/topbar.css'), 'utf8');
+  const m = css.match(/@container oc-topbar \(max-width: (\d+)px\) \{\s*#oc-gh-budget \.nav-chip__label \{ display: none; \}/);
+  assert.ok(m, 'budget label container rule exists');
+  assert.ok(Number(m[1]) >= 1750, 'label hides on bars up to 1750px wide, not only under 1000px');
+  assert.match(css, /#oc-gh-budget \{ flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; \}/);
+});

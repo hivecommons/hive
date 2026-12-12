@@ -32,7 +32,7 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 // classifier, whatever the CheckRedirect policy does.
 //
 // This is the shape of the agent egress proxy's dial-time guard
-// (crux proxy/plain_forward_guard.go) and of inbox.LinkFetcher.dial.
+// (src/crux/proxy/plain_forward_guard.go) and of inbox.LinkFetcher.dial.
 type PinnedDialer struct {
 	// Resolve looks a name up. Nil means net.DefaultResolver.LookupHost.
 	// A lookup error or an empty answer refuses the dial (fail closed).

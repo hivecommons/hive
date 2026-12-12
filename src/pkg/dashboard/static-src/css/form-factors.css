@@ -1,0 +1,156 @@
+    /* Form factors (RFC #22969 S-18..S-21): keyed on <html data-ff="…">,
+       never a raw max-width query (the S-22 ratchet); the defaults live in
+       tokens.css. */
+
+    /* Phone (S-19): bottom bar (4 + More = the drawer), safe areas, dvh. */
+    html[data-ff="phone"] {
+      --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+    }
+    html[data-ff="phone"] body {
+      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="phone"] .oc-bottom-bar {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: stretch;
+      justify-content: space-around;
+      gap: var(--sp-0);
+      height: var(--bottom-bar-h);
+      padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
+      background: var(--bg-soft);
+      border-top: 1px solid var(--line);
+      box-shadow: var(--shadow-bar);
+    }
+    .oc-bottom-bar-item {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--sp-1);
+      min-height: var(--tap-target-touch);
+      padding: var(--sp-1) var(--sp-2);
+      background: none;
+      border: var(--sp-0);
+      border-radius: var(--r-sm);
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .oc-bottom-bar-item .oc-nav-emoji {
+      font-size: var(--tap-glyph);
+      line-height: 1;
+    }
+    .oc-bottom-bar-item.active,
+    .oc-bottom-bar-item:active {
+      color: var(--text);
+      background: var(--panel-strong);
+    }
+    html[data-ff="phone"] .hive-chat-fab {
+      bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+    }
+    /* The open chat sheet is full-screen on phone (chat.css) and the base
+       panel stacks one level under the bar, so the bar covered the send row
+       and swallowed its taps. Lift the sheet above the bar while it is open;
+       the bar stays visible again as soon as the sheet closes. */
+    html[data-ff="phone"] .hive-chat-panel.open {
+      z-index: calc(var(--navbar-sticky-z) + 3);
+    }
+
+    /* Tablet (S-20): touch-first even with a trackpad; halves in landscape. */
+    html[data-ff="tablet"] {
+      --tap-target: var(--tap-target-touch);
+    }
+    html[data-ff="tablet"] .oc-nav-item .oc-nav-actions,
+    html[data-ff="tablet"] .oc-sidebar-group-header .oc-group-actions {
+      display: flex;
+    }
+    html[data-ff="tablet"] .oc-sidebar-resize {
+      display: none;
+    }
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-5);
+      align-items: start;
+    }
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #overview-section,
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #activity-monitor-section {
+      grid-column: 1 / -1;
+    }
+
+    /* TV (S-21): 10-foot type, safe inset, focus ring (spatial-nav.js),
+       no nav rail, bottom ticker (tv-ticker.js). */
+    html[data-ff="tv"] {
+      font-size: var(--tv-root-font-size);
+    }
+    html[data-ff="tv"] :focus-visible {
+      outline: var(--tv-focus-ring-w) solid var(--brand);
+      outline-offset: 2px;
+    }
+    /* The sidebar's inline display:flex beats stylesheet rules. */
+    html[data-ff="tv"] .oc-sidebar {
+      transform: translateX(-100%);
+      visibility: hidden;
+    }
+    html[data-ff="tv"] .oc-sidebar-resize,
+    html[data-ff="tv"] .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="tv"] body {
+      padding: var(--tv-safe-inset);
+      padding-left: calc(var(--sp-7) + var(--tv-safe-inset));
+      padding-bottom: calc(var(--tv-safe-inset) + 3em);
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .hive-tv-ticker {
+      display: none;
+    }
+    html[data-ff="tv"] .hive-tv-ticker {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: center;
+      gap: var(--sp-6);
+      min-height: calc(var(--tv-safe-inset) * 2 + 2em);
+      padding: var(--sp-2) var(--tv-safe-inset) var(--sp-2) var(--tv-safe-inset);
+      background: color-mix(in srgb, var(--bg-soft) 92%, transparent);
+      border-top: 1px solid var(--line);
+      font-size: var(--fs-md);
+      color: var(--muted);
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .hive-tv-ticker-item {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-3);
+    }
+    .hive-tv-ticker-item .hive-tv-ticker-time {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html[data-ff="tv"] .hive-tv-ticker {
+        justify-content: flex-start;
+      }
+    }
+
+/* GitHub API budget card: one column on phones (was a raw 640px rule). */
+html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }

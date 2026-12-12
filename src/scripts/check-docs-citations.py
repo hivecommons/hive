@@ -31,6 +31,7 @@ second --fix run is a no-op. --fix exits non-zero while any drift remains.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -142,11 +143,52 @@ class Resolver:
     def __init__(self, repo_root: Path, src_root: Path) -> None:
         self.repo_root = repo_root
         self.src_root = src_root
+        self.crux_root = self._crux_module_root()
         self.files = [p for p in repo_root.rglob("*") if p.is_file() and ".git" not in p.parts]
+
+    def _crux_module_root(self) -> Path | None:
+        """Directory of the external Crux module, or None.
+
+        Crux is consumed as github.com/hivecommons/crux (not a src/ subtree on
+        this line), but docs still cite its source as src/crux/... or crux/...
+        so the citation must resolve against the pinned module, not be dropped.
+
+        Order: an explicit CRUX_SRC_DIR, then the .crux-src checkout the Docs
+        Link Check workflow makes at src/go.mod's pinned commit (this job has
+        no Go toolchain requirement), then the Go module cache.
+        """
+        for candidate in (
+            Path(os.environ["CRUX_SRC_DIR"]) if os.environ.get("CRUX_SRC_DIR") else None,
+            self.repo_root / ".crux-src",
+        ):
+            if candidate is not None and (candidate / "agent").is_dir():
+                return candidate
+        try:
+            proc = subprocess.run(
+                ["go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux"],
+                cwd=self.src_root, capture_output=True, text=True, timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        root = Path(proc.stdout.strip())
+        return root if root.is_dir() else None
 
     def resolve(self, cited: str, doc: Path) -> tuple[Path | None, str | None]:
         raw = Path(cited)
         for candidate in (self.repo_root / raw, self.src_root / raw, doc.parent / raw):
+            if candidate.is_file():
+                return candidate.resolve(), None
+
+        # Crux citations point into the external module now.
+        crux_rel: str | None = None
+        for prefix in ("src/crux/", "crux/"):
+            if cited.startswith(prefix):
+                crux_rel = cited[len(prefix):]
+                break
+        if crux_rel and self.crux_root is not None:
+            candidate = self.crux_root / crux_rel
             if candidate.is_file():
                 return candidate.resolve(), None
 

@@ -104,6 +104,10 @@ type ReadyQueueItem struct {
 	Key        string `json:"key,omitempty"`
 	SourceType string `json:"source_type,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
+	// UnparkDecision carries the standing accepted un-park decision from
+	// github.Issue.UnparkDecision (hivecommons/hive#23238) so standby
+	// dispatch passes it into the contributor prompt too.
+	UnparkDecision string `json:"unpark_decision,omitempty"`
 	// MatchesInterest is set true, per VIEWER, when at least one of the issue's
 	// labels exactly matches (case-insensitive) a label the viewing contributor
 	// declared interest in (issue #2637). It is a SOFT signal the Operations tab
@@ -551,15 +555,16 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 			}
 
 			out = append(out, ReadyQueueItem{
-				Repo:       repo.Full,
-				Number:     number,
-				Key:        itemKey,
-				SourceType: ref.SourceType,
-				ExternalID: ref.ExternalID,
-				Title:      title,
-				URL:        url,
-				Labels:     labels,
-				Lane:       lane,
+				Repo:           repo.Full,
+				Number:         number,
+				Key:            itemKey,
+				SourceType:     ref.SourceType,
+				ExternalID:     ref.ExternalID,
+				Title:          title,
+				URL:            url,
+				Labels:         labels,
+				Lane:           lane,
+				UnparkDecision: stringFromAny(issue["unpark_decision"]),
 			})
 		})
 	}

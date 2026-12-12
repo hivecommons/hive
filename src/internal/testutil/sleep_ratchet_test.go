@@ -22,9 +22,9 @@ import (
 // sleep is only acceptable for a deliberate "nothing happens during this
 // window" negative wait, and that still needs a comment saying so.
 // v5→v6 union adds existing test sleeps from the merged trees (#10738).
-// The Crux agent runtime's 62 left with src/crux (#17004); hivecommons/crux
-// keeps its own tests.
-const sleepBaseline = 141
+// 140 after Crux moved to the external module github.com/hivecommons/crux:
+// its agent tests held the other 63 and are no longer in this checkout.
+const sleepBaseline = 140
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.
@@ -32,8 +32,9 @@ const sleepCall = "time.Sleep("
 
 // sleepRatchetRoots are the trees the ratchet walks, relative to this
 // package's directory (src/internal/testutil): the root module's pkg and cmd
-// trees. src/test is the integration suite, which is not part of the PR gate
-// and is deliberately excluded.
+// trees. Crux is the external module github.com/hivecommons/crux on this
+// line, so its tests are not in this checkout. src/test is the integration
+// suite, which is not part of the PR gate and is deliberately excluded.
 var sleepRatchetRoots = []string{
 	filepath.Join("..", "..", "pkg"),
 	filepath.Join("..", "..", "cmd"),

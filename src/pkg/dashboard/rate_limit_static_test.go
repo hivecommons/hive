@@ -34,7 +34,9 @@ func TestDashboardRateLimitUIUsesRemainingSemantics(t *testing.T) {
 		// The caller table has six columns; the tile must span two grid cells and
 		// never let the grid item grow to the table's min-content width (#12203).
 		".gh-api-budget-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-6); grid-column: span 2; min-width: 0; }",
-		"@media (max-width: 640px) { .gh-api-budget-card { grid-column: span 1; } }",
+		// Phones collapse the tile to one column, keyed on the phone form
+		// factor rather than a raw 640px breakpoint (RFC #22969 S-22).
+		"html[data-ff=\"phone\"] .gh-api-budget-card { grid-column: span 1; }",
 		".gh-api-budget-table-wrap { overflow-x: auto;",
 		".gh-api-budget-table { width: 100%; min-width: 36rem; table-layout: fixed;",
 		"text-overflow: ellipsis; }",

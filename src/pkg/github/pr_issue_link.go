@@ -325,6 +325,13 @@ func (c *Client) EnsureIssueStagePRLink(ctx context.Context, repo string, issueN
 		res.Skipped = "already-closing"
 		return res, nil
 	}
+	if ref := strings.TrimSpace(claim.UpstreamRef); ref != "" {
+		// Covered by upstream ref (hivecommons/hive#23070): never edit the
+		// PR to close the issue; the stage comment is the link.
+		res.Skipped = "upstream-ref"
+		res.StageComment = issueStagePRLinkComment(prURL, claim.PRNumber, upstreamRefStageExplanation(ref))
+		return res, nil
+	}
 	defaultBranch := strings.TrimSpace(out.Repository.DefaultBranchRef.Name)
 	if defaultBranch == "" || !strings.EqualFold(res.Base, defaultBranch) {
 		res.Skipped = "non-default-base"

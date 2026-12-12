@@ -95,3 +95,38 @@ func TestStackedPRsRefusedByEveryMergeLane(t *testing.T) {
 		t.Errorf("plain client skip = %q, want none", got)
 	}
 }
+
+// hivecommons/hive#22847: a layer the hive re-targeted after the layer below
+// closed unmerged carries hgithub.StackRetargetedLabel until CI is green at
+// the new base; every merge lane refuses it meanwhile, even on a transport
+// that knows no stacks, and merges it as before once the label is gone.
+func TestStackRetargetedLayerRefusedByEveryMergeLane(t *testing.T) {
+	pr := func(login string, labels ...string) *gh.PullRequest {
+		return selfAuthoredListPR(func(p *gh.PullRequest) {
+			p.Number = gh.Ptr(11)
+			p.User = &gh.User{Login: gh.Ptr(login)}
+			p.AuthorAssociation = gh.Ptr("CONTRIBUTOR")
+			p.Labels = nil
+			for _, l := range labels {
+				p.Labels = append(p.Labels, &gh.Label{Name: gh.Ptr(l)})
+			}
+		})
+	}
+	c := newStackedPrefilterEngine(t)
+	const want = "stack-retargeted"
+	if got := c.prefilterSelfAuthoredPRIn("acme", "widget", pr(testHiveAppBotLogin, hgithub.StackRetargetedLabel)); got != want {
+		t.Errorf("self-authored: prefilter = %q, want %q", got, want)
+	}
+	if got := c.prefilterTrustedAuthorPR("acme", "widget", pr("alice", hgithub.StackRetargetedLabel), TrustedAuthorPolicy{Enabled: true, RequireRole: "merger"}); got != want {
+		t.Errorf("trusted author: prefilter = %q, want %q", got, want)
+	}
+	if got := c.prefilterContributorLanePRIn(context.Background(), "acme", "widget", pr("mallory", hgithub.StackRetargetedLabel), defaultContributorLanePolicy()); got != want {
+		t.Errorf("contributor: prefilter = %q, want %q", got, want)
+	}
+	if got := newPrefilterEngine(t).stackedSkipReason("acme", "widget", pr(testHiveAppBotLogin, hgithub.StackRetargetedLabel)); got != want {
+		t.Errorf("plain transport: skip = %q, want %q", got, want)
+	}
+	if got := c.stackedSkipReason("acme", "widget", pr(testHiveAppBotLogin)); got != "" {
+		t.Errorf("released layer: skip = %q, want none", got)
+	}
+}

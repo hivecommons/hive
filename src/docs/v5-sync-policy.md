@@ -57,7 +57,7 @@ skips/divergences in the PR body.
 
 The trigger above is implemented mechanically
 ([#7297](https://github.com/hivecommons/hive/issues/7297)):
-[`.github/workflows/v5-topup.yml`](../../.github/workflows/v5-topup.yml)
+`.github/workflows/v5-topup.yml` (retired with the v4 line)
 opens the v4 → v5 forward-merge PR automatically after every **successful
 "Tagged Release" run on `v4`**, with a daily scheduled run (`17 6 * * *` UTC)
 as a safety net for drift that arrives without a release tag (dependency

@@ -182,10 +182,11 @@ func TestSweep_RaisedHerePersistsAndOldEntriesStayParked(t *testing.T) {
 	if r := s.Sweep([]Observation{requiredGreenObs(7, "f", true)}, DefaultThreshold)[Key("org/repo", 7)]; r.Unparked || !r.Escalated {
 		t.Fatalf("an entry without raised_here must stay parked: %+v", r)
 	}
-	// A fully green head still lifts it, as before.
+	// Nor does a fully green head lift it: the ledger cannot say the hive
+	// raised it, so a person does (hivecommons/hive#23096).
 	green := Observation{Repo: "org/repo", Number: 7, HeadSHA: "g", Labeled: true}
-	if r := s.Sweep([]Observation{green}, DefaultThreshold)[Key("org/repo", 7)]; !r.Unparked {
-		t.Fatalf("a green head must still lift an old entry: %+v", r)
+	if r := s.Sweep([]Observation{green}, DefaultThreshold)[Key("org/repo", 7)]; r.Unparked || !r.Escalated {
+		t.Fatalf("a green head must not lift an entry without raised_here: %+v", r)
 	}
 }
 

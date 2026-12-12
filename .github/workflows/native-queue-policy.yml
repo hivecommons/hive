@@ -7,7 +7,7 @@ on:
   # accepted events are listed in native-queue-policy.cjs (PR_EVENTS), which
   # still accepts earlier pull_request_target runs on the same head.
   pull_request:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
   merge_group:
     types: [checks_requested]

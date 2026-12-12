@@ -1,0 +1,112 @@
+# Laserdisc Quest - an eighties animated-fantasy arcade: castle stone,
+# parchment, dragon red and gold leaf, storybook serif. Sections read as
+# rooms; on TV the playlist cycles the rooms. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/laserdisc-quest
+  name: Laserdisc Quest
+  version: "1.0.0"
+  description: Eighties animated-fantasy arcade. Castle stone and parchment, dragon red and gold leaf, storybook serif.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, fantasy, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: laserdisc-quest
+    name: Laserdisc Quest
+    description: Parchment, stone, dragon red and gold-leaf palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#efe6d0'
+      --surface-1: '#f6efdd'
+      --surface-2: '#fbf6e9'
+      --surface-3: '#e6d9b8'
+      --surface-terminal: '#241b10'
+      --line-subtle: '#d8c8a2'
+      --line-strong: '#b3a077'
+      --text: '#3a2c1c'
+      --text-muted: '#7a6850'
+      --text-faint: '#9c8a6e'
+      --brand: '#b3232b'
+      --accent: '#c9a227'
+      --status-ok: '#5a7d3a'
+      --status-warn: '#a3811c'
+      --status-attention: '#b45a14'
+      --status-error: '#b3232b'
+      --status-info: '#2f6690'
+      --acmm-level-2: '#2f6690'
+      --acmm-level-5: '#7a4c9c'
+    fonts:
+      ui: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Rooms: parchment cards with stone rims and a gold-leaf rule. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 2px solid var(--line-strong);
+        border-radius: 14px;
+        background-image: linear-gradient(to bottom, var(--surface-2), var(--surface-1));
+      }
+      .overview-header {
+        background-image: linear-gradient(to right, var(--accent), rgba(201, 162, 39, 0));
+        background-repeat: no-repeat;
+        background-size: 100% 2px;
+        background-position: 0 100%;
+      }
+      /* Chapter headings in small caps, like a storybook's room plates. */
+      .section-label {
+        font-variant: small-caps;
+        letter-spacing: 0.08em;
+        color: var(--brand);
+      }
+      .hv-btn {
+        border-radius: 10px;
+      }
+  feel:
+    density: roomy
+    corners: round
+    shadows: soft
+    motion: subtle
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, sessions-section, knowledge-section, contributors-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          review-queue-section: half
+          repos-section: half
+        widgets:
+          runs-section:
+            chart: line
+            range: 7d
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+      tv:
+        order: [overview-section, runs-section, agents-section, review-queue-section, repos-section, inbox-section]
+        regions:
+          ticker: [runs-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          review-queue-section: half
+  charts:
+    defaults:
+      series: line
+      share: donut
+    gridlines: none
+    curve: monotone

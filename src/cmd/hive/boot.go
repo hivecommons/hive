@@ -195,7 +195,7 @@ type boot struct {
 	// agentActivityCh receives activity-driven agent-status broadcast requests
 	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
 	agentActivityCh chan struct{}
-	dataJanitor     *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
+	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate

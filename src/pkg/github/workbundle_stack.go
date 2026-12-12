@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,6 +127,11 @@ type stackCarriedPR struct {
 	// containment carry, but it never overrides a declared one (the
 	// `carried` map this layer receives already holds those).
 	stackedOn []int
+	// supersedes is the PRs this PR's body declares it supersedes
+	// (`Supersedes #N`): an adoption copy is never carried by its original,
+	// whose head comes to contain the copy's once it moves on
+	// (hivecommons/hive#23328).
+	supersedes []int
 }
 
 // stackCarriedOpenPRs reads the open, non-draft PRs the extension may see
@@ -153,6 +159,7 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 			}
 		}
 		body.stackedOn = ParseStackedOn(pr.GetBody())
+		body.supersedes = SupersedesDeclared(pr.GetBody())
 		bodies = append(bodies, body)
 		byNumber[body.number] = body
 	}
@@ -227,6 +234,12 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 			// head-containment signal; this layer must agree with it, or
 			// #483 ends up carried in #516 through #487.
 			if landsAfter[s.number][p.number] {
+				continue
+			}
+			// p supersedes s (an adoption copy of the original s): the
+			// original is not going to land, so it never carries the copy
+			// that replaces it (hivecommons/hive#23328).
+			if slices.Contains(p.supersedes, s.number) {
 				continue
 			}
 			if !stackMayCarry(stackBody{Number: s.number, Author: s.author, Trusted: s.trusted},

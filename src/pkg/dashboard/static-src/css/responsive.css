@@ -55,6 +55,26 @@
       .ham-compact .ham-chips { display: inline-flex; flex: 0 0 auto; }
       .ham-compact .ham-chip { flex: 0 0 auto; min-height: var(--tap-target); font-size: var(--fs-sm); white-space: nowrap; }
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
+      /* Reclaim the Merged chip's width for the filter strip (#22814): at
+         390px the chip left .ham-compact-scroll about 101px, so "PRs"
+         clipped and "Issues" was off screen. The bee stays as the chip's
+         label and the count keeps its odometer; the word "Merged" is
+         visually hidden but stays in the button's accessible name. */
+      #activity-monitor-section .ham-merged-count { gap: var(--sp-1); padding-left: var(--sp-2); padding-right: var(--sp-2); }
+      #activity-monitor-section .ham-merged-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      /* Scroll affordance (#22814): the strip hides its scrollbar, so fade
+         the edge that has more chips beyond it. A scroll-driven animation
+         on the strip's own scroll position switches the fade: right edge at
+         the start, both edges mid-way, left edge at the end. A strip that
+         fits has an inactive timeline and so no fade. */
+      @keyframes ham-compact-edge {
+        from, 2% { -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); }
+        3%, 97% { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); }
+        98%, to { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); }
+      }
+      @supports (animation-timeline: scroll()) {
+        .ham-compact-scroll { animation-name: ham-compact-edge; animation-duration: auto; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(self inline); }
+      }
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
     }
     @media (max-width: 768px) {

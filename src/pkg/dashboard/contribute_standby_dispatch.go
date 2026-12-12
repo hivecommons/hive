@@ -172,6 +172,10 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 		if standby == nil || !standby.Enabled || !standby.AutoDispatch {
 			continue
 		}
+		if h.ciPressureStandbyAutoPaused(lane) {
+			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", filterCIPressure)
+			continue
+		}
 		if _, err := h.DispatchStandby(lane, ""); err != nil {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", err.Error())
 		}
@@ -327,8 +331,10 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		return nil, fmt.Errorf("standby token mint failed: %w", err)
 	}
 	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
-	prompt := buildTaskPromptForContributor(ref, item.Title, canPush, h.writingGuideSection())
-	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels}
+	hints := h.taskPromptRepoHints(item.Repo)
+	hints.UnparkDecision = item.UnparkDecision
+	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, canPush, h.writingGuideSection(), hints)
+	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
 	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
 		prompt = buildStandbyTaskPrompt(prompt, lane, policy)
 	} else {

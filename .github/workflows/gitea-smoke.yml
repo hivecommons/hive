@@ -25,12 +25,14 @@ on:
   push:
     branches:
       - v5
+      - v7
     paths:
       - 'src/pkg/forge/gitea*'
       - '.github/workflows/gitea-smoke.yml'
   pull_request:
     branches:
       - v5
+      - v7
     paths:
       - 'src/pkg/forge/gitea*'
       - '.github/workflows/gitea-smoke.yml'

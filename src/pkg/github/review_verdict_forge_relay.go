@@ -146,7 +146,11 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 		return deny(config.ReviewRequireLabelsSkipReason + " (" + strings.Join(c.reviewRequireLabels(), ", ") + ")")
 	}
 
-	c.recordReviewEvidence(ctx, req, c.recordReviewVerdict(ctx, req, ""), nil, now)
+	verdicts := c.recordReviewVerdict(ctx, req, "")
+	c.recordReviewEvidence(ctx, req, verdicts, nil, now)
+	if len(verdicts) > 0 {
+		c.notifyReviewAction(req, now)
+	}
 	c.logger.Info("review verdict relay: verdict request served",
 		slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("agent", req.Agent))
 	return RecordVerdictOutcome{Response: ReviewResponse{OK: true, Number: req.Number, State: ReviewEventRecordVerdict, At: stamp}}
