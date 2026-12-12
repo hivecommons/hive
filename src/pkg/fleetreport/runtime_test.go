@@ -67,6 +67,33 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	tr.Observe("caveman_plugin_missing", "scanner", "caveman plugin hook missing; reinstall caveman", "/data/home/scanner/caveman-mode-tracker.js")
+	ev := tr.Evidence()
+	if len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" || ev[0].Severity != "low" ||
+		!strings.Contains(ev[0].Diagnostics, "caveman-mode-tracker.js") {
+		t.Fatalf("missing hook evidence = %#v", ev)
+	}
+	result := Evaluate(Observation{Evidence: ev, Now: now(), HiveID: "hive-a", HiveSlug: "hive-a"}, State{}, true)
+	if len(result.Reports) != 1 || result.Reports[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("missing hook report = %#v", result.Reports)
+	}
+	advance(runtimeEventTTL + time.Hour)
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("unresolved hook disappeared after TTL: %#v", ev)
+	}
+	tr.Clear("caveman_plugin_missing", "scanner")
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("repaired hook remains reported: %#v", ev)
+	}
+	cleared := tr.TakeCleared()
+	if len(cleared) != 1 || cleared[0].Key != "scanner" {
+		t.Fatalf("missing hook recovery = %#v", cleared)
+	}
+}
+
 func TestRuntimeTrackerIgnoresUnknownClass(t *testing.T) {
 	tr := NewRuntimeTracker(nil)
 	tr.Observe("made_up", "k", "boom", "")
@@ -581,6 +608,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassLabelProvisioningFailed, message: "issue stage labels: provisioning failed"},
 		{class: ClassAgentCLIRestartLoop, message: "agent CLI crashed or stuck on consent screen, restarting before kick"},
 		{class: ClassAgentGitHubCapReached, message: "agent GitHub API hourly cap reached"},
+		{class: ClassCavemanPluginMissing, message: "caveman plugin hook missing"},
 		{class: ClassCopilotCLIHung, message: "copilot hung with no CLI prompt, running diagnostic"},
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
