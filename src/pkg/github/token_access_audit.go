@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hivecommons/hive/pkg/auditchain"
 )
@@ -90,10 +91,23 @@ const tokenAccessSpoolTmpSuffix = ".tmp"
 // the ingester removes it (a wrapper killed between write and rename).
 const tokenAccessSpoolStaleTmpAge = 10 * time.Minute
 
-// tokenAccessMaxEventBytes bounds one event. A real event is under 1 KiB; the
-// cap stops an agent turning the spool into a disk-filling channel or pushing
-// a multi-megabyte "line" into the log the dashboard splits in memory.
+// tokenAccessMaxEventBytes bounds one line of the durable log. Most events are
+// under 1 KiB, but a gh event's "cmd" carries every argument verbatim, so a
+// `gh pr create --body ...` with a long body is legitimately larger (#23387).
+// The cap stops an agent pushing a multi-megabyte "line" into the log the
+// dashboard splits in memory.
 const tokenAccessMaxEventBytes = 8 * 1024
+
+// tokenAccessMaxSpoolFileBytes bounds one spool file the ingester will read.
+// It is larger than tokenAccessMaxEventBytes so an event whose "cmd" is too
+// long is still recorded, with "cmd" cut down to fit, instead of being
+// dropped: a dropped event is lost security evidence (#23387). It still stops
+// an agent turning the spool into a disk-filling or memory-filling channel.
+const tokenAccessMaxSpoolFileBytes = 64 * 1024
+
+// tokenAccessCmdTruncatedMarker ends a "cmd" the ingester cut to fit
+// tokenAccessMaxEventBytes; "cmd_bytes" then holds the original length.
+const tokenAccessCmdTruncatedMarker = " ...[truncated]"
 
 // tokenAccessPollInterval is how often the ingester scans the spool. Short,
 // because an event sitting in the spool is still deletable by its author; the
@@ -205,7 +219,7 @@ func StartTokenAccessAuditWatcher(ctx context.Context, logger *slog.Logger) <-ch
 
 // IngestTokenAccessEventsOnce moves every complete event in spool into the
 // durable log, oldest first, and returns how many were appended. Events that
-// are not a single JSON object, or exceed tokenAccessMaxEventBytes, are
+// are not a single JSON object, or exceed tokenAccessMaxSpoolFileBytes, are
 // dropped with a warning rather than appended: the log must only ever hold
 // lines the dashboard can hand back as json.RawMessage.
 func IngestTokenAccessEventsOnce(logger *slog.Logger, spool, logPath string, now time.Time) int {
@@ -359,7 +373,7 @@ const tokenAccessClaimedUIDKey = "claimed_uid"
 // disagrees is preserved under "claimed_uid" so a forgery attempt is itself
 // on the record.
 func readTokenAccessEvent(logger *slog.Logger, path string) ([]byte, bool) {
-	raw, fi, err := readUntrustedFile(path, tokenAccessMaxEventBytes)
+	raw, fi, err := readUntrustedFile(path, tokenAccessMaxSpoolFileBytes)
 	if err != nil {
 		if logger != nil && !os.IsNotExist(err) {
 			logger.Warn("token-access audit: dropping unreadable or unsafe event",
@@ -393,7 +407,60 @@ func readTokenAccessEvent(logger *slog.Logger, path string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
+	if len(line) > tokenAccessMaxEventBytes {
+		line, err = truncateTokenAccessCmd(event)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("token-access audit: dropping oversized event",
+					slog.String("event", filepath.Base(path)), slog.String("error", err.Error()))
+			}
+			return nil, false
+		}
+	}
 	return line, true
+}
+
+// truncateTokenAccessCmd shortens the event's "cmd" string so the compact
+// line fits tokenAccessMaxEventBytes, ending it with
+// tokenAccessCmdTruncatedMarker and recording the original byte length under
+// "cmd_bytes". The kept prefix is the command and its leading arguments,
+// which is what identifies the call. An event with no string "cmd", or one
+// still too large without it, is an error: nothing legitimate is that big.
+func truncateTokenAccessCmd(event map[string]json.RawMessage) ([]byte, error) {
+	var cmd string
+	if raw, ok := event["cmd"]; !ok || json.Unmarshal(raw, &cmd) != nil {
+		return nil, fmt.Errorf("event exceeds %d bytes and has no string cmd to truncate", tokenAccessMaxEventBytes)
+	}
+	cmdBytes, _ := json.Marshal(len(cmd))
+	event["cmd_bytes"] = cmdBytes
+	keep := len(cmd)
+	for {
+		// Never split a UTF-8 sequence: json.Marshal would turn the stray
+		// bytes into U+FFFD.
+		for keep > 0 && keep < len(cmd) && !utf8.RuneStart(cmd[keep]) {
+			keep--
+		}
+		short, _ := json.Marshal(cmd[:keep] + tokenAccessCmdTruncatedMarker)
+		event["cmd"] = short
+		line, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		over := len(line) - tokenAccessMaxEventBytes
+		if over <= 0 {
+			return line, nil
+		}
+		if keep == 0 {
+			return nil, fmt.Errorf("event exceeds %d bytes even with cmd emptied", tokenAccessMaxEventBytes)
+		}
+		// JSON escaping makes a byte of cmd cost up to 6 bytes of line, so
+		// cutting `over` bytes may not be enough; loop until it fits. Each
+		// pass cuts at least one byte, so this terminates.
+		keep -= over
+		if keep < 0 {
+			keep = 0
+		}
+	}
 }
 
 func decodeTokenAccessObject(raw []byte) (map[string]json.RawMessage, error) {
