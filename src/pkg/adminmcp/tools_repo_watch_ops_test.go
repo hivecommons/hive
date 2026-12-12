@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -80,11 +81,14 @@ func TestProjectReposRemovalAndStalePreview(t *testing.T) {
 func TestUpstreamWatchPreviewConfirm(t *testing.T) {
 	p := repoWatchFixture()
 	h := NewHandler(p, WithWritesEnabled(true), WithPendingStore(NewMemoryPendingStore()), WithHiveID("hive-a"))
-	args := map[string]any{"enabled": true, "interval": "6h", "repos": map[string]any{"old": map[string]any{"upstream": "upstream/old", "sources": []any{"commits"}, "branch": "NetHack-5.0", "start_from": "2026-01-01"}}}
+	args := map[string]any{"enabled": true, "interval": "6h", "repos": map[string]any{"old": map[string]any{"upstream": "upstream/old", "sources": []any{"commits"}, "branch": "NetHack-5.0", "start_from": "2026-01-01", "exclude_paths": []any{" macos/** ", ".github/workflows/macos-*"}}}}
 	preview, id := capPreview(t, h, "upstream_watch", args)
 
 	if preview.Request.Path != "/api/config/upstream-watch" || bodyJSON(t, preview.Request.Body) != bodyJSON(t, args) {
 		t.Fatalf("request: %+v", preview.Request)
+	}
+	if effects := strings.Join(preview.Effects, "\n"); !strings.Contains(effects, "ExcludePaths:[macos/** .github/workflows/macos-*]") {
+		t.Fatalf("preview effects do not show the trimmed exclude_paths:\n%s", effects)
 	}
 	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); err != nil {
 		t.Fatal(err)
@@ -100,6 +104,8 @@ func TestUpstreamWatchRejectsInvalidAndStale(t *testing.T) {
 		{"repos": map[string]any{"old": map[string]any{"start_from": "not-a-date"}}},
 		{"repos": map[string]any{"old": map[string]any{"sources": []any{"unknown"}}}},
 		{"repos": map[string]any{"old": map[string]any{"sources": []any{"commits"}, "branch": "bad..branch"}}},
+		{"repos": map[string]any{"old": map[string]any{"exclude_paths": []any{"macos/["}}}},
+		{"repos": map[string]any{"old": map[string]any{"exclude_paths": "macos/**"}}},
 	} {
 		p := repoWatchFixture()
 		h := NewHandler(p, WithWritesEnabled(true), WithPendingStore(NewMemoryPendingStore()), WithHiveID("hive-a"))

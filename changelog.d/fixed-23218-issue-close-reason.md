@@ -1,1 +1,0 @@
-- Agents can close issues as not planned with `hive-open-issue close --state-reason not_planned`, so dismissed upstream changes are no longer counted as ported ([#23218](https://github.com/hivecommons/hive/issues/23218)).

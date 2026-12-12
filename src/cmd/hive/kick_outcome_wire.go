@@ -88,6 +88,8 @@ func kickOutcomeAgentAction(s *kickoutcome.Store, a github.AgentAction) {
 		s.Pushed(a.Agent, a.Branch, a.SHA, a.At)
 	case github.AgentActionComment:
 		s.Commented(a.Agent, a.At)
+	case github.AgentActionReview:
+		s.Reviewed(a.Agent, a.At)
 	default:
 		if kind, ok := kickOutcomeWriteKinds[a.Kind]; ok {
 			s.Wrote(a.Agent, kind, a.Repo, a.Number, a.At)

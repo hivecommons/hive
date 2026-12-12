@@ -905,6 +905,7 @@ Policy decides whether a kind may write to an item; the content layer under
 `writeback.dedupe` decides whether *this* write is worth making. It applies
 only to comment kinds whose body the caller handed the gate as the preview
 (`sentinel`, `needs_decision_comment`, `supersession_notice`,
+`person_takeover_notice`,
 `duplicate_fix_notice`, `reporter_trust_hold`, `contributor_adopt`,
 `claim_comment`, `gate_comment`, `welcome_comment`, `blocked_repair`);
 `Allowed()` without a preview — labels, closes, hold-gate upkeep, task-list

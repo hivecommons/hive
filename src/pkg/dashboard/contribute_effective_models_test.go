@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -619,10 +620,10 @@ var els={};
 var document={getElementById:function(id){if(!els[id])els[id]=new El();return els[id];}};
 ` + src.String() + `
 renderEffectiveVerdicts({min_merged_prs:5,columns:['merged_prs'],rows:[
-  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 · copilot',setup:'legacy / unknown',config_id:'legacy-aaaa',configuration:'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r1',merged_prs:6},
-  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 · claude',model_spellings:['claude-sonnet-5-5','claude-sonnet-5.5'],setup:'legacy / unknown',config_id:'legacy-bbbb',configuration:'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r2',merged_prs:6},
-  {model:'claude-opus-5.5',heading:'claude-opus-5.5 · omp',setup:'unknown',config_id:'rc1-cccc',configuration:'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r3',merged_prs:6},
-  {model:'claude-opus-5.5',heading:'claude-opus-5.5 (medium) · omp',setup:'unknown',config_id:'rc1-dddd',configuration:'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r4',merged_prs:6},
+  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 (default (unverified)) · copilot',effort:'default',effort_label:'default (unverified)',setup:'legacy / unknown',config_id:'legacy-aaaa',configuration:'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r1',merged_prs:6},
+  {model:'claude-sonnet-5.5',heading:'claude-sonnet-5.5 (unknown) · claude',effort:'unknown',effort_label:'unknown',model_spellings:['claude-sonnet-5-5','claude-sonnet-5.5'],setup:'legacy / unknown',config_id:'legacy-bbbb',configuration:'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown',verdict:'mixed',reason:'r2',merged_prs:6},
+  {model:'claude-opus-5.5',heading:'claude-opus-5.5 (unknown) · omp',effort:'unknown',effort_label:'unknown',setup:'unknown',config_id:'rc1-cccc',configuration:'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r3',merged_prs:6},
+  {model:'claude-opus-5.5',heading:'claude-opus-5.5 (medium · default) · omp',effort:'medium',effort_label:'medium · default',inferred_runs:1,setup:'unknown',config_id:'rc1-dddd',configuration:'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown',verdict:'mixed',reason:'r4',merged_prs:6},
   {model:'tiny',setup:'unknown',verdict:'not_enough_data',reason:'r5',merged_prs:1}
 ]});
 var html=els['effective-models-verdicts'].innerHTML;
@@ -655,10 +656,18 @@ console.log(JSON.stringify({configs:out,headings:headings,tip:html}));
 	if strings.Join(got.Configs, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("visible configurations = %q, want %q", got.Configs, want)
 	}
-	// #23154: the bold heading carries the CLI and effort, and the merged
-	// spellings sit in the hover text, so look-alike rows never read alike.
-	for _, heading := range []string{"claude-sonnet-5.5 · claude", "claude-opus-5.5 · omp", "claude-opus-5.5 (medium) · omp"} {
-		if !strings.Contains(strings.Join(got.Headings, "\n"), heading) {
+	// #23154/#23109: the bold heading carries the effort label and CLI, a
+	// row without a server heading still shows an explicit effort, and the
+	// merged spellings sit in the hover text, so look-alike rows never read
+	// alike.
+	for _, heading := range []string{
+		"claude-sonnet-5.5 (default (unverified)) · copilot",
+		"claude-sonnet-5.5 (unknown) · claude",
+		"claude-opus-5.5 (unknown) · omp",
+		"claude-opus-5.5 (medium · default) · omp",
+		"tiny (unknown)",
+	} {
+		if !slices.Contains(got.Headings, heading) {
 			t.Errorf("headings = %q, want %q", got.Headings, heading)
 		}
 	}
