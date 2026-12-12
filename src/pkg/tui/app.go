@@ -209,7 +209,11 @@ const (
 // `C` (#23382, the Contributors roster) is not in the strip: with `D inbox`
 // the strip is 117 columns, and even ` C x` would push it past comfortableWidth.
 // The help overlay lists `C`.
-const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet Q queue ? help q quit S sessions D inbox"
+//
+// `Q` (#23377, the review queue) is left out for the same reason: ` Q queue`
+// would make the strip 125 columns, past comfortableWidth, and would push
+// `q quit` past the 100-column clip. The help overlay lists `Q`.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
