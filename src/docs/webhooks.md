@@ -64,6 +64,26 @@ naming the owner's choice, and Settings → GitHub → Webhooks reads "polling
 API-budget cost of polling stays visible in the rate-limit views; unset the
 key and the banners come back.
 
+Most such hives never need the key. A hive detects that GitHub cannot reach
+it (#23269) when both hold:
+
+- it has **never** accepted a delivery: the first accepted delivery writes
+  `/data/github-webhook-delivered`, so the fact survives restarts, and a
+  delivery that reached the receiver but was rejected counts as reachable;
+- the payload URL (`dashboard.public_url`, else the hub dashboard URL) names a
+  host GitHub cannot reach: a private (10/8, 172.16/12, 192.168/16, fc00::/7),
+  loopback, link-local or CGNAT (100.64/10, Tailscale) address, or a
+  `*.ts.net`, `*.local`, `localhost`, `*.internal`, `*.home.arpa` or
+  single-label name. Only the literal host is read; no DNS lookup is made.
+
+Such a hive raises neither banner. `/api/status.webhooks` reports
+`mode_reason_code: not_reachable` and `mode_reason: polling (webhooks not
+reachable from GitHub: payload URL host … is …)`, the health checks pass with
+that reason, and Settings → GitHub → Webhooks stops offering one-click hook
+creation. A hive whose deliveries worked and then stopped keeps the
+`webhook-no-deliveries` banner whatever its payload host: that is the
+fixable outage.
+
 - The secret is **per-hive**. Generate it with `POST
   /api/config/github/webhooks/secret` (the **Generate secret** button). It is
   written only to this hive's own `/data/github-webhook-secret.key` and shown
@@ -306,7 +326,7 @@ These are the acceptance criteria of #13373 and the tests that hold them.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `github.webhooks.polling_only` | `false` | the owner declares this hive cannot receive webhooks at all, so polling is by design: neither webhook banner is raised and `/api/status` reports `mode_reason_code: owner_chose_polling` instead (#23188) |
+| `github.webhooks.polling_only` | `false` | the owner declares this hive cannot receive webhooks at all, so polling is by design: neither webhook banner is raised and `/api/status` reports `mode_reason_code: owner_chose_polling` instead (#23188). Most such hives need not set it: one that never had a delivery and whose payload URL GitHub cannot reach is detected (`not_reachable`, #23269); the key stays the override for cases the detection misses |
 | `governor.eval_interval_s` | `300` | legacy polling cadence; the base tick in polling mode |
 | `governor.eval_interval_webhook_s` | `900` | the base tick in webhook mode; `0` disables webhook mode (always poll) |
 | `governor.eval_interval_max_s` | `1800` | cap on either tick after the API-budget stretch |
@@ -413,7 +433,8 @@ The dashboard reads the same machine:
   work at all; `mode_reason_code` (`no_secret`, `signature_failed`,
   `deliveries_rejected`, `no_deliveries`, and for hub-relayed deliveries
   `relay_signature_invalid`, `relay_timestamp_stale`,
-  `relay_delivery_replayed`, `relay_delivery_missing`) whenever it is
+  `relay_delivery_replayed`, `relay_delivery_missing`; `owner_chose_polling`
+  and `not_reachable` when polling is by design) whenever it is
   polling for a reason; `verification` (`github-signed`,
   `relay (hub-signed)` or `none`) says how deliveries are authenticated; `rejected_1h` and `last_rejected_at` for deliveries the receiver
   turned away; `healthy_windows` while recovering
@@ -447,7 +468,10 @@ Operator checks:
    not a secret mismatch); `deliveries_rejected` means signed
    payloads did not decode; `no_deliveries` means the secret is set but
    nothing verified has arrived, so look at the App webhook URL or the hub
-   relay. `GET /api/health/deep` carries the same cause as a `webhooks`
+   relay; `not_reachable` means no delivery has ever arrived and the payload
+   URL names a host GitHub cannot reach, so polling is by design (see
+   [the banner section](#dashboard-banners-for-missing-or-dead-webhooks)).
+   `GET /api/health/deep` carries the same cause as a `webhooks`
    warning.
 2. `grep 'webhooks degraded' hive.log` — one line per outage with the
    reason; the matching `webhooks healthy; webhook cadence engaged` closes

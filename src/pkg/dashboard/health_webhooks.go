@@ -39,6 +39,10 @@ func webhookHealth(snap github.WebhookHealth) (status, detail string) {
 		// a hive GitHub cannot reach, so it passes — the choice itself is
 		// stated in the detail and stays visible in /api/status.
 		return "pass", webhookOwnerChosePollingReason
+	case github.WebhookReasonNotReachable:
+		// Never delivered and the payload host is out of GitHub's reach
+		// (#23269): polling is by design, the detected cause is the detail.
+		return "pass", snap.Reason
 	case github.WebhookReasonRelaySignatureFailed:
 		return "warn", "polling — hub-relayed deliveries fail the relay signature: this spoke's relay key does not match the hub's (" + rejected + ")"
 	case github.WebhookReasonRelayStale:

@@ -1290,7 +1290,9 @@ github:
   # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
   # the intended mode, so the dashboard raises neither webhook banner and
   # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
-  # keep the missing/dead-webhook warning banners (#23188).
+  # keep the missing/dead-webhook warning banners (#23188). A hive that never
+  # had a delivery and whose dashboard.public_url names a private, tailnet or
+  # local host is detected without this key (not_reachable, #23269).
   # webhooks:
   #   polling_only: true
 

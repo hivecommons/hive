@@ -140,9 +140,11 @@ does. Two alert families come from the GitHub integration:
   webhook secret/relay key, or has one but has accepted no delivery for 30
   minutes and fallen back to polling. Both messages carry the numbered setup
   steps, the per-hive-secret explanation, and the API-budget cost of polling.
-  A hive that cannot receive webhooks at all sets `github.webhooks.polling_only: true`
-  instead: neither banner is raised and the status reports
-  `mode_reason_code: owner_chose_polling`. See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
+  A hive that has never accepted a delivery and whose payload URL GitHub
+  cannot reach (private, tailnet or local host) raises neither banner and
+  reports `mode_reason_code: not_reachable`; any other hive that cannot
+  receive webhooks sets `github.webhooks.polling_only: true` instead, and the
+  status reports `mode_reason_code: owner_chose_polling`. See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
 - `github-app-missing-permission:all` — one banner listing every permission the
   installed App lacks versus the source App's declared set (the hub
   permissions manifest merged over the compiled requirement rules). The link

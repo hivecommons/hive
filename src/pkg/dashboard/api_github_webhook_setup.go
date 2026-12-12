@@ -213,7 +213,10 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 			resp.AppOrgHooks, resp.AppRepoHooks = ghpkg.WebhookHookPermissions(info)
 		}
 	}
-	resp.CreateAvailable = resp.SecretConfigured && !resp.PollingOnly && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
+	// A hook pointed at a payload host GitHub cannot reach (#23269) would
+	// never deliver, so one-click creation is not offered for it either.
+	notReachable := resp.Health.ReasonCode == ghpkg.WebhookReasonNotReachable
+	resp.CreateAvailable = resp.SecretConfigured && !resp.PollingOnly && !notReachable && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
 	jsonResponse(w, resp)
 }
 
