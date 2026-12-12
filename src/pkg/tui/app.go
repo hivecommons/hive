@@ -209,6 +209,9 @@ const (
 // `C` (#23382, the Contributors roster) is not in the strip: with `D inbox`
 // the strip is 117 columns, and even ` C x` would push it past comfortableWidth.
 // The help overlay lists `C`.
+//
+// `i` (#23376, the agent detail view) is left out for the same reason; the
+// help overlay lists it as an Agents pane binding.
 const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
