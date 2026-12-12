@@ -1,1 +1,0 @@
-- Extended the hub gateway allowlist to the widget skin endpoint and the five focused widget panel paths, so hosted hives' Übersicht widgets can authenticate with their owner-minted token instead of being bounced to the login page.

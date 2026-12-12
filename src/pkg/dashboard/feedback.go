@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,28 +25,32 @@ import (
 )
 
 const (
-	feedbackMaxRequestBytes     = 15 << 20
-	feedbackMaxTextBytes        = 64 << 10
-	feedbackMaxScreenshots      = 5
-	feedbackMaxScreenshotBytes  = 2 << 20
-	feedbackHubIngestPath       = "/api/feedback/ingest"
-	feedbackHubIssuesPath       = "/api/feedback/issues"
-	feedbackRefreshBackoffBase  = 15 * time.Second
-	feedbackRefreshBackoffMax   = 10 * time.Minute
-	feedbackForwardTimeout      = 20 * time.Second
-	feedbackMaxHubResponseBytes = 8 << 10
-	feedbackTargetHive          = "hive"
-	feedbackTargetDocs          = "docs"
-	feedbackTypeBug             = "bug"
-	feedbackTypeFeature         = "feature"
-	feedbackPrefillBaseHive     = "https://github.com/hivecommons/hive/issues/new"
-	feedbackPrefillBaseDocs     = "https://github.com/hivecommons/docs/issues/new"
-	feedbackSubmissionsFileMode = 0o600
-	feedbackSubmissionsDirMode  = 0o755
-	feedbackMaxMineRefs         = 50
+	feedbackMaxRequestBytes        = 15 << 20
+	feedbackMaxTextBytes           = 64 << 10
+	feedbackMaxScreenshots         = 5
+	feedbackMaxScreenshotBytes     = 2 << 20
+	feedbackHubIngestPath          = "/api/feedback/ingest"
+	feedbackHubIssuesPath          = "/api/feedback/issues"
+	feedbackRefreshBackoffBase     = 15 * time.Second
+	feedbackRefreshBackoffMax      = 10 * time.Minute
+	feedbackRefreshWarnMinFailures = 6
+	feedbackRefreshWarnAfter       = time.Hour
+	feedbackForwardTimeout         = 20 * time.Second
+	feedbackMaxHubResponseBytes    = 8 << 10
+	feedbackTargetHive             = "hive"
+	feedbackTargetDocs             = "docs"
+	feedbackTypeBug                = "bug"
+	feedbackTypeFeature            = "feature"
+	feedbackPrefillBaseHive        = "https://github.com/hivecommons/hive/issues/new"
+	feedbackPrefillBaseDocs        = "https://github.com/hivecommons/docs/issues/new"
+	feedbackSubmissionsFileMode    = 0o600
+	feedbackSubmissionsDirMode     = 0o755
+	feedbackMaxMineRefs            = 50
 )
 
 var feedbackSubmissionsPath = "/data/feedback-submissions.json"
+
+var feedbackRefreshNow = time.Now
 
 type feedbackConsoleError struct {
 	Timestamp string `json:"timestamp,omitempty"`
@@ -367,19 +372,23 @@ func (s *Server) handleFeedbackMine(w http.ResponseWriter, r *http.Request) {
 	}
 	var warning string
 	if len(items) > 0 {
-		if s.feedbackRefreshBackoff.blocked(time.Now()) {
+		if s.feedbackRefreshBackoff.blocked(feedbackRefreshNow()) {
 			warning = "Could not refresh issue activity right now."
 		} else if statuses, err := s.refreshFeedbackIssueStatuses(r.Context(), r, items); err != nil {
-			s.feedbackRefreshBackoff.fail(time.Now())
+			_, failures, elapsed := s.feedbackRefreshBackoff.recordFailure(feedbackRefreshNow())
 			warning = "Could not refresh issue activity right now."
 			if s.logger != nil {
-				// A 502/503/504 means the hub (or GitHub) is restarting or
-				// briefly unreachable: the backoff already retries, so log it
-				// below WARN to keep it out of the fleet self-report (#19008).
-				if errors.Is(err, errFeedbackUpstreamUnavailable) {
-					s.logger.Info("feedback: issue refresh deferred, upstream temporarily unavailable", "error", err)
+				// A 502/503/504 (or 424 carrying X-Hive-Status 502/503/504)
+				// starts below WARN so a hub restart or transient GitHub blip
+				// stays out of the fleet self-report (#19008). Once consecutive
+				// failures persist past feedbackRefreshWarnMinFailures and
+				// feedbackRefreshWarnAfter, escalate to WARN with the upstream
+				// reason instead of treating a permanent fault as transient (#23268).
+				sustained := failures >= feedbackRefreshWarnMinFailures && elapsed >= feedbackRefreshWarnAfter
+				if errors.Is(err, errFeedbackUpstreamUnavailable) && !sustained {
+					s.logger.Info("feedback: issue refresh deferred, upstream temporarily unavailable", "error", err, "failures", failures)
 				} else {
-					s.logger.Warn("feedback: issue refresh failed", "error", err)
+					s.logger.Warn("feedback: issue refresh failed", "error", err, "failures", failures, "failing_for", elapsed.Round(time.Second))
 				}
 			}
 		} else {
@@ -466,18 +475,40 @@ func (s *Server) fetchFeedbackStatusesFromHub(ctx context.Context, refs []feedba
 // checkFeedbackJSONResponse rejects non-2xx and non-JSON (e.g. HTML proxy or
 // login page) responses with the status and body head, so callers never
 // surface a bare json "invalid character '<'" error.
-// errFeedbackUpstreamUnavailable marks a 502/503/504 from the hub or GitHub:
-// the upstream is restarting or briefly unreachable, not broken.
+// errFeedbackUpstreamUnavailable marks a 502/503/504 (including a 424 gateway
+// passthrough carrying X-Hive-Status 502/503/504) from the hub or GitHub.
 var errFeedbackUpstreamUnavailable = errors.New("upstream temporarily unavailable")
+
+type feedbackUpstreamError struct {
+	msg string
+}
+
+func (e *feedbackUpstreamError) Error() string { return e.msg }
+
+func (e *feedbackUpstreamError) Is(target error) bool {
+	return target == errFeedbackUpstreamUnavailable
+}
+
+func isFeedbackTransientStatus(code int) bool {
+	switch code {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
 
 func checkFeedbackJSONResponse(what string, resp *http.Response, body []byte) error {
 	head := strings.TrimSpace(string(body))
 	if len(head) > 200 {
 		head = head[:200]
 	}
-	switch resp.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return fmt.Errorf("%s answered %d: %s: %w", what, resp.StatusCode, head, errFeedbackUpstreamUnavailable)
+	if isFeedbackTransientStatus(resp.StatusCode) {
+		return &feedbackUpstreamError{msg: fmt.Sprintf("%s answered %d: %s", what, resp.StatusCode, head)}
+	}
+	if resp.StatusCode == hostedGatewayPassthroughStatus {
+		if orig, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get(hostedGatewayOriginalStatusHeader))); err == nil && isFeedbackTransientStatus(orig) {
+			return &feedbackUpstreamError{msg: fmt.Sprintf("%s answered %d (upstream %d): %s", what, resp.StatusCode, orig, head)}
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("%s answered %d: %s", what, resp.StatusCode, head)
@@ -491,11 +522,13 @@ func checkFeedbackJSONResponse(what string, resp *http.Response, body []byte) er
 
 // feedbackBackoff suspends upstream issue refreshes after consecutive
 // failures: the delay doubles from feedbackRefreshBackoffBase up to
-// feedbackRefreshBackoffMax and resets on success.
+// feedbackRefreshBackoffMax, tracks how long the streak has persisted, and
+// resets on success.
 type feedbackBackoff struct {
-	mu       sync.Mutex
-	failures int
-	until    time.Time
+	mu          sync.Mutex
+	failures    int
+	firstFailAt time.Time
+	until       time.Time
 }
 
 func (b *feedbackBackoff) blocked(now time.Time) bool {
@@ -505,21 +538,34 @@ func (b *feedbackBackoff) blocked(now time.Time) bool {
 }
 
 func (b *feedbackBackoff) fail(now time.Time) time.Duration {
+	d, _, _ := b.recordFailure(now)
+	return d
+}
+
+func (b *feedbackBackoff) recordFailure(now time.Time) (time.Duration, int, time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.failures == 0 || b.firstFailAt.IsZero() {
+		b.firstFailAt = now
+	}
 	d := feedbackRefreshBackoffBase << min(b.failures, 16)
 	if d > feedbackRefreshBackoffMax {
 		d = feedbackRefreshBackoffMax
 	}
 	b.failures++
 	b.until = now.Add(d)
-	return d
+	elapsed := now.Sub(b.firstFailAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return d, b.failures, elapsed
 }
 
 func (b *feedbackBackoff) succeed() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.failures = 0
+	b.firstFailAt = time.Time{}
 	b.until = time.Time{}
 }
 
@@ -1084,14 +1130,14 @@ func feedbackPrefillURL(req feedbackReportRequest, bundleURL, bundleMarkdown str
 		footer += fmt.Sprintf("\nScreenshots: %d, in the diagnostic bundle.", n)
 	}
 	return feedbackbundle.PrefillURL(feedbackbundle.Prefill{
-		Base:            base,
-		Title:           req.Title,
-		OpenedBy:        feedbackPrefillOpenedByLine(req),
-		Description:     req.Description,
-		Footer:          footer,
-		BundleURL:       bundleURL,
-		BundleMarkdown:  bundleMarkdown,
-		Labels:          feedbackLabels(req),
+		Base:           base,
+		Title:          req.Title,
+		OpenedBy:       feedbackPrefillOpenedByLine(req),
+		Description:    req.Description,
+		Footer:         footer,
+		BundleURL:      bundleURL,
+		BundleMarkdown: bundleMarkdown,
+		Labels:         feedbackLabels(req),
 	})
 }
 
