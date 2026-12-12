@@ -183,11 +183,15 @@ const (
 // overlay is where a binding is spelled out in full.
 //
 // `S sessions` sits AFTER `q quit` rather than with the other overlays: at the
-// 100-column frame the strip is clipped right after `? help q qui`, and moving
+// 100-column frame the strip is clipped right after `? help q quit`, and moving
 // those two past the clip would hide how to get help and how to leave — the
 // two bindings the strip exists to make discoverable. The help overlay lists
 // `S` with the rest.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions"
+//
+// `enter zoom` was dropped when `F fleet` was added (#23374): it duplicated
+// `z zoom`, and keeping it pushed `? help` past the 100-column clip. The help
+// overlay still lists `z / enter`.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 

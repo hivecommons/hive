@@ -2174,6 +2174,9 @@ func footerAdvertises(key string) bool {
 		key = "tab"
 	case "ctrl+c":
 		key = "q"
+	case "enter":
+		// Help's "z / enter" zoom pair; the footer names only `z zoom` (#23374).
+		key = "z"
 	case "↓", "↑", "j", "k":
 		// Pane-local movement. The footer names the panes' actions, not their
 		// cursors, and help marks these as pane-scoped rather than global.
