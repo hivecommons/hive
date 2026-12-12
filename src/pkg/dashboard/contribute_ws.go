@@ -115,8 +115,13 @@ type ContributorConnection struct {
 	// sanitized at auth and refreshed on task_progress so a mid-session
 	// change reaches the hub. Display metadata, never routing authority.
 	reasoningEffortSource string
-	knowledgeLoaded       *bool
-	knowledgeError        string
+	// modelSource / resolvedModel are the provenance of model and, for a
+	// router_alias, the upstream model the CLI recorded (#23359). Sanitized at
+	// auth and refreshed on task_progress. Display metadata only.
+	modelSource     string
+	resolvedModel   string
+	knowledgeLoaded *bool
+	knowledgeError  string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -714,6 +719,13 @@ type WSMessage struct {
 	// infers provenance: an unrecognized value is unknown too. Display
 	// metadata only, exactly like ReasoningEffort.
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
+	// ModelSource is the provenance of Model (hivecommons/hive#23359):
+	// observed, configured, router_alias or unknown. ResolvedModel is the
+	// upstream model a router alias resolved to, kept only for router_alias.
+	// Optional and additive; absent or unrecognized is unknown and the hub
+	// never derives an upstream from the alias string.
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorReasoningEffort are the relay's report of a second,
 	// reviewing model (hivecommons/hive#7760): omp's --advisor. Additive and
 	// optional on auth_response and task_progress; a relay without an advisor
@@ -1228,6 +1240,10 @@ type ActivityEntry struct {
 	// explicit_override, observed, inferred_default or unknown. Omitted
 	// entries (older hubs' feeds) read as unknown.
 	EffortSource string `json:"effort_source,omitempty"`
+	// ModelSource / ResolvedModel: provenance of Model and a router alias's
+	// upstream model (hivecommons/hive#23359).
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// (hivecommons/hive#7760), when the connection reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -1273,6 +1289,10 @@ type advisorInfo struct {
 	// Prewalk rides along so every call site that passes c.advisor() also
 	// names omp prewalk's two models (hivecommons/hive#21253).
 	Prewalk prewalkInfo
+	// ModelSource / ResolvedModel ride along so every call site that passes
+	// c.advisor() also records the model's provenance (#23359).
+	ModelSource   string
+	ResolvedModel string
 }
 
 // prewalkInfo is omp prewalk's planner and executor, each with its effort
@@ -1529,7 +1549,7 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	// otherwise carry the previous task's phase.
 	pw := c.prewalk
 	pw.Phase = ""
-	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw}
+	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
 }
 
 type ContributeWSHub struct {
@@ -2249,6 +2269,10 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 		Task:          task,
 		Reason:        activityFailureReason(reason),
 	}
+	if adv.ModelSource != "" {
+		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
+		entry.ResolvedModel = sanitizeResolvedModel(entry.ModelSource, adv.ResolvedModel)
+	}
 	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
 	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
 	entry.AdvisorState, entry.PrewalkState, entry.PrewalkPhase = adv.State, adv.Prewalk.State, adv.Prewalk.Phase
@@ -2636,6 +2660,8 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		Model:         c.model,
 		Effort:        c.reasoningEffort,
 		EffortSource:  c.reasoningEffortSource,
+		ModelSource:   c.modelSource,
+		ResolvedModel: c.resolvedModel,
 		AdvisorModel:  c.advisorModel,
 		AdvisorEffort: c.advisorEffort,
 		Role:          c.role,
@@ -3816,6 +3842,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// relay that never sent the field therefore reads as unknown, which is
 	// what its effort value is.
 	profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+	// #23359: the model's provenance follows the same rule; resolved_model is
+	// kept only for a router_alias.
+	profile.ModelSource = sanitizeModelSource(msg.ModelSource)
+	profile.ResolvedModel = sanitizeResolvedModel(profile.ModelSource, msg.ResolvedModel)
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {
@@ -3916,6 +3946,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
 		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
+		modelSource:           profile.ModelSource,
+		resolvedModel:         profile.ResolvedModel,
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
@@ -4004,7 +4036,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -5409,6 +5441,13 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		if s.contributor.profile != nil {
 			s.contributor.profile.ReasoningEffortSource = reportedEffortSource
 		}
+		// #23359: a mid-session model change carries its provenance with it.
+		reportedModelSource := sanitizeModelSource(msg.ModelSource)
+		reportedResolvedModel := sanitizeResolvedModel(reportedModelSource, msg.ResolvedModel)
+		s.contributor.modelSource, s.contributor.resolvedModel = reportedModelSource, reportedResolvedModel
+		if s.contributor.profile != nil {
+			s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = reportedModelSource, reportedResolvedModel
+		}
 		// #21934: the phase of the held task. With no task the running model
 		// is only a selection, not evidence that a role did any work. The
 		// first executor report for a task is the handoff, booked once per
@@ -5952,6 +5991,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				Model:               s.contributor.model,
 				Effort:              s.contributor.reasoningEffort,
 				EffortSource:        s.contributor.reasoningEffortSource,
+				ModelSource:         s.contributor.modelSource,
+				ResolvedModel:       s.contributor.resolvedModel,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,

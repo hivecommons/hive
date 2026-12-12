@@ -1,0 +1,1 @@
+- The hub now stores and exposes the relay's optional `model_source` (observed, configured, router_alias or unknown) and `resolved_model` (kept only for a router alias) on the fleet, activity feed and run history, so a routed model alias is no longer read as the model that answered. (#23359)

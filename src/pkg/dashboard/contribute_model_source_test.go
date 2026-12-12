@@ -1,0 +1,137 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+// contribute_model_source_test.go - hivecommons/hive#23356 (hub child
+// #23359): the relay reports where its model came from (model_source:
+// observed, configured, router_alias, unknown) and, for a router alias, the
+// upstream model it recorded (resolved_model). The hub stores both and never
+// infers either.
+
+func TestNormalizeModelSource(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"observed", modelSourceObserved},
+		{"configured", modelSourceConfigured},
+		{"router_alias", modelSourceRouterAlias},
+		{"unknown", modelSourceUnknown},
+		{"", modelSourceUnknown},
+		{" Router_Alias ", modelSourceRouterAlias},
+		{"guessed", modelSourceUnknown},
+		{"<script>", modelSourceUnknown},
+	} {
+		if got := normalizeModelSource(tc.in); got != tc.want {
+			t.Errorf("normalizeModelSource(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if got := sanitizeModelSource(tc.in); got != tc.want {
+			t.Errorf("sanitizeModelSource(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSanitizeResolvedModelOnlyForRouterAlias(t *testing.T) {
+	for _, src := range []string{modelSourceObserved, modelSourceConfigured, modelSourceUnknown, ""} {
+		if got := sanitizeResolvedModel(src, "gpt-6.1-terra"); got != "" {
+			t.Errorf("source %q kept resolved_model %q", src, got)
+		}
+	}
+	if got := sanitizeResolvedModel(modelSourceRouterAlias, "gpt-6.1-terra"); got != "gpt-6.1-terra" {
+		t.Errorf("router_alias resolved_model = %q", got)
+	}
+	long := strings.Repeat("a", 5000)
+	if got := sanitizeResolvedModel(modelSourceRouterAlias, long); len(got) >= len(long) {
+		t.Errorf("resolved_model not bounded: %d bytes", len(got))
+	}
+}
+
+func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username, source, resolved string) (*websocket.Conn, map[string]string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/register", strings.NewReader(`{"github_username":"`+username+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	var reg map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &reg); err != nil {
+		t.Fatalf("register decode: %v", err)
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	readMsg(t, conn) // auth_challenge
+	conn.WriteJSON(WSMessage{
+		Type: "auth_response", RegistrationToken: reg["registration_token"],
+		CLIBackend: "omp", Model: "9router/hive-free",
+		ModelSource: source, ResolvedModel: resolved,
+	})
+	readMsg(t, conn) // auth_ok
+	return conn, reg
+}
+
+func TestAuthResponseStoresModelSource(t *testing.T) {
+	for _, tc := range []struct {
+		source, resolved       string
+		wantSource, wantResolv string
+	}{
+		{modelSourceRouterAlias, "gpt-6.1-terra", modelSourceRouterAlias, "gpt-6.1-terra"},
+		{modelSourceObserved, "gpt-6.1-terra", modelSourceObserved, ""},
+		{"", "gpt-6.1-terra", modelSourceUnknown, ""},
+		{"confident", "gpt-6.1-terra", modelSourceUnknown, ""},
+	} {
+		s, ts := setupWSTest(t)
+		conn, reg := authWithModelSource(t, s, ts, "modelsrc-"+strings.ToLower(tc.source)+"x", tc.source, tc.resolved)
+		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		holder.mu.Lock()
+		gotSrc, gotRes := holder.modelSource, holder.resolvedModel
+		profSrc, profRes := holder.profile.ModelSource, holder.profile.ResolvedModel
+		holder.mu.Unlock()
+		if gotSrc != tc.wantSource || gotRes != tc.wantResolv || profSrc != tc.wantSource || profRes != tc.wantResolv {
+			t.Errorf("sent %q/%q: conn %q/%q profile %q/%q, want %q/%q", tc.source, tc.resolved, gotSrc, gotRes, profSrc, profRes, tc.wantSource, tc.wantResolv)
+		}
+		conn.Close()
+		ts.Close()
+	}
+}
+
+func TestFleetExposesModelSource(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	conn, _ := authWithModelSource(t, s, ts, "fleetmodelsrc", modelSourceRouterAlias, "gpt-6.1-terra")
+	defer conn.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	fleet := w.Body.String()
+	for _, want := range []string{`"model_source":"router_alias"`, `"resolved_model":"gpt-6.1-terra"`} {
+		if !strings.Contains(fleet, want) {
+			t.Errorf("fleet snapshot lacks %s: %s", want, fleet)
+		}
+	}
+}
+
+func TestTaskRunRecordModelSourceRoundTrip(t *testing.T) {
+	in := TaskRunRecord{Model: "9router/hive-free", ModelSource: modelSourceRouterAlias, ResolvedModel: "gpt-6.1-terra"}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out TaskRunRecord
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.ModelSource != in.ModelSource || out.ResolvedModel != in.ResolvedModel {
+		t.Errorf("round trip = %q/%q", out.ModelSource, out.ResolvedModel)
+	}
+	legacy, _ := json.Marshal(TaskRunRecord{Model: "m"})
+	if strings.Contains(string(legacy), "model_source") || strings.Contains(string(legacy), "resolved_model") {
+		t.Errorf("legacy record gained fields: %s", legacy)
+	}
+}

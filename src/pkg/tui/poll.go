@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -110,6 +112,17 @@ type fetchErrMsg struct {
 // this type needing accessors.
 func (e fetchErrMsg) Error() string {
 	return fmt.Sprintf("%s poll failed: %v", e.source, e.err)
+}
+
+// fetchErrReason is the operator-facing, credential-free summary of a failed
+// read: the HTTP status for an API error, otherwise a generic category. The
+// response body and request URL are deliberately left out.
+func fetchErrReason(err error) string {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("HTTP %d %s", apiErr.StatusCode, http.StatusText(apiErr.StatusCode))
+	}
+	return "dashboard unreachable"
 }
 
 // scheduleReconcileTick arms the next reconciliation heartbeat.

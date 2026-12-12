@@ -61,3 +61,23 @@ func TestRunAge(t *testing.T) {
 		t.Fatalf("runAge empty = %q, want dash", got)
 	}
 }
+
+func TestRunsReadErrorShownAndCleared(t *testing.T) {
+	p, _ := NewRuns().Update(RunsErrMsg{Reason: "HTTP 404 Not Found"})
+	view := p.View(60, 6)
+	if !strings.Contains(view, "HTTP 404 Not Found") || strings.Contains(view, "waiting for data") {
+		t.Fatalf("failed initial read not shown:\n%s", view)
+	}
+
+	p, _ = p.Update(RunsMsg{Runs: []client.Run{{Key: "one"}}})
+	p, _ = p.Update(RunsErrMsg{Reason: "dashboard unreachable"})
+	view = p.View(80, 6)
+	if !strings.Contains(view, "one") || !strings.Contains(view, "stale") {
+		t.Fatalf("failed refresh must keep rows and mark them stale:\n%s", view)
+	}
+
+	p, _ = p.Update(RunsMsg{Runs: []client.Run{{Key: "one"}}})
+	if view = p.View(80, 6); strings.Contains(view, "stale") || strings.Contains(view, "failed") {
+		t.Fatalf("successful read did not clear the error:\n%s", view)
+	}
+}
