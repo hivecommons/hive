@@ -282,6 +282,8 @@ project:
 #       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
+#       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate
+#       candidates_since: 2026-01-01   # optional merge date to scan from; default start_from, else the fork point
 
 ioscan:
   enabled: true                           # default: true; scans untrusted text before agent kicks

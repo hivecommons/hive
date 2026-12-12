@@ -1,0 +1,1 @@
+- The "failed to persist contributor knowledge state" warning now includes the underlying error in its message so repeated reports can be classified.

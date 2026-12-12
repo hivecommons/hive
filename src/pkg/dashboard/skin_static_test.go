@@ -75,3 +75,27 @@ func TestSkinStaticSourcesRegenerated(t *testing.T) {
 		t.Fatal("the skin geometry guard leaked into tracker.css; keep it in skins.css")
 	}
 }
+
+// The 13th aside track must open only when a section is placed in the aside
+// region; on a wide viewport without one, sections span all twelve columns.
+func TestSkinAsideLaneGatedOnRegionAside(t *testing.T) {
+	raw, err := os.ReadFile("static-src/css/skin-layout.css")
+	if err != nil {
+		t.Fatalf("reading skin-layout.css: %v", err)
+	}
+	css := string(raw)
+	at := strings.Index(css, "@media (min-width: 120rem)")
+	if at < 0 {
+		t.Fatal("skin-layout.css lost its 120rem aside media query")
+	}
+	block := css[at:]
+	if end := strings.Index(block, "\n    }\n"); end >= 0 {
+		block = block[:end]
+	}
+	if strings.Contains(block, "grid-template-columns") && !strings.Contains(block, "#hive-dashboard-root:has(> .region-aside) {") {
+		t.Fatal("the 13th aside track must be gated on #hive-dashboard-root:has(> .region-aside)")
+	}
+	if strings.Contains(block, "\n      #hive-dashboard-root > * { grid-column: 1 / -2; }") {
+		t.Fatal("the 1 / -2 span must be gated on a placed aside section")
+	}
+}

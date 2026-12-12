@@ -1,0 +1,1 @@
+- Dashboard no longer reserves an empty 480px aside column on viewports 1920px wide and up; the aside lane opens only when a section is placed in it ([#23280](https://github.com/hivecommons/hive/issues/23280)).

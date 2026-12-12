@@ -60,6 +60,13 @@
     html[data-ff="phone"] .hive-chat-fab {
       bottom: calc(var(--bottom-bar-h) + var(--sp-5));
     }
+    /* The open chat sheet is full-screen on phone (chat.css) and the base
+       panel stacks one level under the bar, so the bar covered the send row
+       and swallowed its taps. Lift the sheet above the bar while it is open;
+       the bar stays visible again as soon as the sheet closes. */
+    html[data-ff="phone"] .hive-chat-panel.open {
+      z-index: calc(var(--navbar-sticky-z) + 3);
+    }
 
     /* Tablet (S-20): touch-first even with a trackpad; halves in landscape. */
     html[data-ff="tablet"] {

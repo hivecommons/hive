@@ -104,32 +104,97 @@ func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.
 			store,
 			upstreamWatchFiler{Filer: upstreamwatch.NewGitHubFiler(client, owner, repo)})
 		res, err := w.Run(ctx)
-		attrs := []any{
-			"repo", key, "upstream", upstream,
-			"filed", len(res.Filed), "skipped", len(res.Skipped),
-			"deduped", len(res.Deduped), "dismissed", len(res.Dismissed),
-			"capped", res.Capped, "remaining", res.Remaining,
-			"first_pass", res.FirstPass,
-		}
-		if res.FirstPass && !res.Start.IsZero() {
-			attrs = append(attrs, "start", res.Start)
-		}
-		var truncated *upstreamwatch.TruncatedError
-		if errors.As(err, &truncated) {
-			logger.Warn("upstream watch: upstream listing truncated; nothing filed, watermark unchanged",
-				append(attrs, "window", truncated.Window(), "advice", upstreamWatchTruncatedAdvice(key, res.FirstPass), "error", err)...)
-			continue
-		}
-		if err != nil {
-			logger.Warn("upstream watch pass failed", append(attrs, "error", err)...)
-			continue
-		}
-		if len(res.Filed) > 0 || res.Capped {
-			logger.Info("upstream watch pass", attrs...)
-		} else {
-			logger.Debug("upstream watch pass", attrs...)
+		logUpstreamWatchPass(logger, key, upstream, res, err)
+		if rc.Candidates && ctx.Err() == nil {
+			runUpstreamCandidates(ctx, cfg, ghClient, logger, store, src, key, owner, repo, upstream, rc)
 		}
 	}
+}
+
+// logUpstreamWatchPass logs one repo's watch pass.
+func logUpstreamWatchPass(logger *slog.Logger, key, upstream string, res upstreamwatch.Result, err error) {
+	attrs := []any{
+		"repo", key, "upstream", upstream,
+		"filed", len(res.Filed), "skipped", len(res.Skipped),
+		"deduped", len(res.Deduped), "dismissed", len(res.Dismissed),
+		"capped", res.Capped, "remaining", res.Remaining,
+		"first_pass", res.FirstPass,
+	}
+	if res.FirstPass && !res.Start.IsZero() {
+		attrs = append(attrs, "start", res.Start)
+	}
+	var truncated *upstreamwatch.TruncatedError
+	if errors.As(err, &truncated) {
+		logger.Warn("upstream watch: upstream listing truncated; nothing filed, watermark unchanged",
+			append(attrs, "window", truncated.Window(), "advice", upstreamWatchTruncatedAdvice(key, res.FirstPass), "error", err)...)
+		return
+	}
+	if err != nil {
+		logger.Warn("upstream watch pass failed", append(attrs, "error", err)...)
+		return
+	}
+	if len(res.Filed) > 0 || res.Capped {
+		logger.Info("upstream watch pass", attrs...)
+	} else {
+		logger.Debug("upstream watch pass", attrs...)
+	}
+}
+
+// runUpstreamCandidates is the opt-in candidates pass of one repo
+// (hivecommons/hive#23142): it labels the hive's merged fix PRs in the fork
+// whose code-only diff still applies cleanly to the upstream default branch.
+// It writes to fork PRs only; nothing is ever sent to the upstream.
+func runUpstreamCandidates(ctx context.Context, cfg *config.Config, ghClient *github.Client, logger *slog.Logger, store upstreamwatch.Store, src *upstreamwatch.GitHubSource, key, owner, repo, upstream string, rc config.UpstreamWatchRepo) {
+	since, _ := rc.CandidatesSinceTime()
+	startFrom, _ := rc.StartFromTime()
+	c := upstreamwatch.NewCandidates(upstreamwatch.CandidateOptions{
+		Repo:            key,
+		Fork:            owner + "/" + repo,
+		Upstream:        upstream,
+		Since:           since,
+		StartFrom:       startFrom,
+		MaxChecksPerRun: rc.MaxIssuesPerRun,
+		AppLogin:        ghClient.AppBotLogin(),
+		HiveID:          cfg.HiveID,
+		AuthorLabels:    cfg.Governor.Labels.Author.Names(),
+		IsHiveLogin:     ghClient.IsHiveAuthorLogin,
+	}, src, store, upstreamCandidateLabeler{CandidateLabeler: upstreamwatch.NewGitHubCandidateLabeler(ghClient.GoGitHub(), owner, repo)})
+	res, err := c.Run(ctx)
+	attrs := []any{
+		"repo", key, "upstream", upstream,
+		"labeled", len(res.Labeled), "checked", len(res.Checked),
+		"unlabeled", len(res.Unlabeled), "rechecked", res.Rechecked,
+		"capped", res.Capped, "remaining", res.Remaining,
+		"backfilling", res.Backfilling,
+	}
+	if !res.Start.IsZero() {
+		attrs = append(attrs, "start", res.Start)
+	}
+	var truncated *upstreamwatch.TruncatedError
+	if errors.As(err, &truncated) {
+		logger.Warn("upstream candidates: fork merged-PR search truncated; cursor unchanged",
+			append(attrs, "window", truncated.Window(), "advice", "set a later upstream_watch.repos."+key+".candidates_since (YYYY-MM-DD)", "error", err)...)
+		return
+	}
+	if err != nil {
+		logger.Warn("upstream candidates pass failed", append(attrs, "error", err)...)
+		return
+	}
+	if len(res.Labeled) > 0 || len(res.Unlabeled) > 0 || res.Capped {
+		logger.Info("upstream candidates pass", attrs...)
+	} else {
+		logger.Debug("upstream candidates pass", attrs...)
+	}
+}
+
+// upstreamCandidateLabeler routes candidate comments through the mention
+// sanitizer, like upstreamWatchFiler.
+type upstreamCandidateLabeler struct {
+	upstreamwatch.CandidateLabeler
+}
+
+func (l upstreamCandidateLabeler) Comment(ctx context.Context, number int, body string) error {
+	return l.CandidateLabeler.Comment(ctx, number, advisory.NeutralizeMentions(body)) // writeback:solicited the operator opted this fork into upstream_watch candidates; the hive's own merged fork PR
 }
 
 // upstreamWatchTruncatedAdvice is the remedy logged with a truncated listing.
