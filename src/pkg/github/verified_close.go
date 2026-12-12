@@ -396,8 +396,11 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 }
 
 // isUnparkAcceptedReply reports whether a comment body is the hive's reply
-// accepting a maintainer's approval or decision. The caller checks that the
-// hive wrote it. Help, hint, refusal and `/fixed` replies do not match.
+// accepting a maintainer's approval or decision: the sweep's "Un-parked by",
+// the label-driven "Approved by", and the "Direction recorded from" reply to
+// a decision on an issue whose park the hive lifted (#23115). The caller
+// checks that the hive wrote it. Help, hint, refusal and `/fixed` replies do
+// not match.
 func isUnparkAcceptedReply(body string) bool {
 	if !strings.HasPrefix(body, unparkReplyMarkerPrefix) {
 		return false
@@ -405,7 +408,8 @@ func isUnparkAcceptedReply(body string) bool {
 	_, reply, ok := strings.Cut(body, "\n")
 	reply = strings.TrimPrefix(reply, unparkAcceptedMarker+"\n")
 	return ok && (strings.HasPrefix(reply, unparkAcceptedReplyLead) ||
-		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead))
+		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead) ||
+		strings.HasPrefix(reply, unparkLiftedDecisionReplyLead))
 }
 
 // verifyCloseEvidenceHash fingerprints the decision and the PR states so
