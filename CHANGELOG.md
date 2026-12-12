@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.166.0)
+
+### Added
+
+- The contributor relay reports `model_source` (`observed`, `configured`, `router_alias` or `unknown`) beside the model on `auth_response` and `task_progress`, and `resolved_model` when a router alias such as `9router/hive-free` recorded the upstream model that served it, so stats and fleet cards can tell a routed alias from the model behind it. Routing is decided from the provider definition, never the alias name; older hubs ignore the fields. (#23358)
+
+### Changed
+
+- Hub and contributor images now ship omp 19.5.1 (was 19.4.0), matching v5 so the pinned OMP smoke version check passes.
+
+### Fixed
+
+- **An owner approval carried over the hive's base refresh now clears the self-merge review gate** ([#23353](https://github.com/hivecommons/hive/issues/23353)). When the hive merged the base into a PR whose owner had answered the swarm with `/hive decision approve`, the decision was carried to the new head but the gate still held it as `no-review-bundle` with an empty `human_approver`, and no review was queued for a base-merge-only change. The gate now counts the carried approval as the human approval for the refreshed head when it answered a `requires_human` or `changes_requested` verdict on the decided head, and a decision carried over several refreshes keeps naming the head the person decided on.
+- `hivectl tui` Agents pane now shows the same agent state as the web dashboard (working, idle, waiting on CI, needs login, out of quota, no cadence, blocked, down and more), with last and next kick times and a detail line for the selected agent. (#23366)
+
 ## 2026-12-12 (v6.165.2)
 
 ### Fixed

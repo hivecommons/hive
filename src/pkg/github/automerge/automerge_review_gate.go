@@ -428,7 +428,10 @@ func (c *Engine) recordedHumanApprovalForHead(ctx context.Context, owner, repo s
 // waiting forever for a review the delta planner never dispatches for a
 // base-merge-only change (hivecommons/hive#23353). An approval recorded
 // without a swarm verdict on the decided head never cleared it there, so it
-// does not clear the refreshed head either.
+// does not clear the refreshed head either. An approval the owner then
+// records on the refreshed head directly does not shadow the carried one
+// (hivecommons/hive#23370): the carried record is read under the same
+// conditions, and the direct approval alone still does not count.
 func (c *Engine) carriedHumanApprovalForHead(ctx context.Context, owner, repo string, number int, head string, verdict ReviewGateVerdictFunc) (string, bool) {
 	if c == nil || c.humanChangeRequests == nil || verdict == nil || strings.TrimSpace(head) == "" {
 		return "", false
@@ -436,6 +439,15 @@ func (c *Engine) carriedHumanApprovalForHead(ctx context.Context, owner, repo st
 	req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", head)
 	if !ok || !req.IsApproval() {
 		return "", false
+	}
+	if strings.TrimSpace(req.CarriedFromHead) == "" {
+		carried, ok := c.humanChangeRequests.(review.HumanChangeRequestCarriedStore)
+		if !ok {
+			return "", false
+		}
+		if req, ok = carried.CarriedFor(owner+"/"+repo, number, head); !ok || !req.IsApproval() {
+			return "", false
+		}
 	}
 	from := strings.TrimSpace(req.CarriedFromHead)
 	if from == "" || from == strings.TrimSpace(head) {
