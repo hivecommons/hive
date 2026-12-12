@@ -71923,10 +71923,36 @@ function burnAreaChart() {
     function sessionsExistingGroups(sessions) {
       return sessionsGroupSessions(sessions).map(function(g) { return g.group; }).filter(Boolean);
     }
+    // The wanted tab while it exists. Once it is gone (closed, deleted, or a
+    // stale id), prefer a live session so the view never silently lands on
+    // an ended one (whose Start again could then be mistaken for New session);
+    // with nothing live, select none and the pane says so. With nothing
+    // wanted at all, the first session is fine.
     function sessionsPickSelected(sessions, wanted) {
-      const list = sessions || [];
-      if (wanted && list.some(function(s) { return s && s.id === wanted; })) return wanted;
-      return list.length && list[0] ? list[0].id : '';
+      const list = (sessions || []).filter(Boolean);
+      if (wanted && list.some(function(s) { return s.id === wanted; })) return wanted;
+      const live = list.find(function(s) { return sessionsIsLive(s); });
+      if (live) return live.id;
+      if (wanted) return '';
+      return list.length ? list[0].id : '';
+    }
+    // What to say when the tab being viewed left the list without the user
+    // deleting it here ('' when nothing needs saying), so a switch of tab is
+    // never silent.
+    function sessionsSelectionGoneText(prev, sessions, next) {
+      if (!prev || !prev.id || prev.status === SESSIONS_STATUS_DELETING) return '';
+      const list = (sessions || []).filter(Boolean);
+      if (list.some(function(s) { return s.id === prev.id; })) return '';
+      const gone = 'Session ' + (prev.name || prev.id) + ' is no longer listed';
+      const to = list.find(function(s) { return s.id === next; });
+      return to ? gone + '; now showing ' + (to.name || to.id) + '.' : gone + '. Pick a tab or start a new session.';
+    }
+    // Start again copies these settings from the ended session; the confirm
+    // dialog names each of them (sharing especially) before anything starts.
+    function sessionsRestartText(s) {
+      const share = s.shared ? 'shared with the team (read-write users can watch and type)' : 'private to you and the hive owners';
+      return 'This creates a new ' + (s.vendor || 'CLI') + ' session copying this ended session\'s settings: name ' + (s.name || s.id)
+        + ', ' + (s.group ? 'group ' + s.group : 'no group') + ', ' + share + '. The ended session and its scrollback stay. To choose different settings, use + New session instead.';
     }
     // Flat tab order as rendered (group order, then session order), used for arrow keys.
     function sessionsTabOrder(sessions, collapsed, selected) {
@@ -72245,10 +72271,12 @@ function burnAreaChart() {
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
     async function loadSessions() {
+      let prevSelected = null;
       try {
         const resp = await fetch(SESSIONS_API, { headers: sessionsHeaders(false), credentials: 'same-origin', cache: 'no-store' });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
+        prevSelected = sessionsSelectedSession();
         _sessionsData = {
           enabled: data.enabled === true,
           sessions: Array.isArray(data.sessions) ? data.sessions : [],
@@ -72269,6 +72297,8 @@ function burnAreaChart() {
       if (!_sessionsRole) await sessionsLoadRole();
       sessionsSettleDeletes(_sessionsData.sessions);
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
+      const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);
+      if (goneText) showToast(goneText, 'info');
       renderSessions();
     }
     // Deep link: #section-sessions-section?session=<id> opens the section
@@ -72374,7 +72404,7 @@ function burnAreaChart() {
       const can = sessionsCanCreate(_sessionsRole, _sessionsData);
       return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions">' + sessionsTabsHtml() + '</div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsToggleNew"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (_sessionsNewOpen && can.ok ? 'true' : 'false') + '"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
         + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (_sessionsNewOpen && can.ok ? '' : ' hidden') + '>' + (_sessionsNewOpen && can.ok ? sessionsNewFormHtml() : '') + '</div>';
     }
     // The keyboard button and the "watching" badge of a running session.
@@ -72484,15 +72514,15 @@ function burnAreaChart() {
       if (mode === 'ended') {
         const failedResume = s.error ? ' ' + sessionsStatusText(s) : '';
         const idAttr = esc(s.id);
-        const restartBtn = function(cls) { return ' <button type="button" class="hv-btn ' + cls + ' btn-sm" data-action="sessionsRestart" data-arg0="' + idAttr + '">Start again</button>'; };
+        const restartBtn = function(cls) { return ' <button type="button" class="hv-btn ' + cls + ' btn-sm" data-action="sessionsRestart" data-arg0="' + idAttr + '" title="' + esc(sessionsRestartText(s)) + '">Start again…</button>'; };
         let actions = '';
         let lead = 'This session has ended (the hive restarted or the process exited). Scrollback below is the last output.';
         if (s.resumable) {
           actions = can ? ' <button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsResume" data-arg0="' + idAttr + '">Resume</button>' + restartBtn('btn-secondary') : '';
         } else {
           // The CLI left no conversation to continue, so Resume would only 409.
-          lead = 'This session has ended and cannot be resumed (the CLI left no conversation to continue). Start again opens a fresh ' + (s.vendor || 'CLI') + ' session with the same name and group; the scrollback below stays.';
-          actions = can ? restartBtn('btn-primary') : '';
+          lead = 'This session has ended and cannot be resumed (the CLI left no conversation to continue). Start again opens a fresh ' + (s.vendor || 'CLI') + ' session with the same name, group and sharing (you confirm first); the scrollback below stays.';
+          actions = can ? restartBtn('btn-secondary') : '';
         }
         note = deleteFailed + '<div class="sessions-note">' + esc(lead) + esc(failedResume) + actions + '</div>';
       } else {
@@ -72562,6 +72592,7 @@ function burnAreaChart() {
       const empty = document.getElementById('sessions-empty');
       empty.hidden = sessions.length > 0;
       empty.textContent = sessions.length ? '' : 'No sessions yet. Start one with “New session” to run a CLI agent here; everyone on this hive can watch or join it.';
+      if (sessions.length && !sessionsSelectedSession()) { empty.hidden = false; empty.textContent = 'No session selected. Pick a tab above, or start one with “New session”.'; }
       const liveIds = {};
       sessions.forEach(function(s) { liveIds[s.id] = true; sessionsEnsurePane(s); });
       Array.prototype.forEach.call(document.querySelectorAll('#sessions-panes .sessions-pane'), function(pane) {
@@ -72695,6 +72726,14 @@ function burnAreaChart() {
       sessionsStoreSet(SESSIONS_COLLAPSED_KEY, JSON.stringify(_sessionsCollapsed));
       renderSessions();
     }
+    // "+ New session" always opens the form (its Cancel closes it), so a
+    // second click never looks like the flow did nothing.
+    function sessionsOpenNew() {
+      _sessionsNewOpen = true;
+      renderSessions();
+      const name = document.getElementById('sessions-new-name');
+      if (name) name.focus();
+    }
     function sessionsToggleNew() {
       _sessionsNewOpen = !_sessionsNewOpen;
       renderSessions();
@@ -72767,11 +72806,13 @@ function burnAreaChart() {
       } catch (e) { showToast('Could not retry the session: ' + e.message, 'error'); loadSessions(); }
     }
     // Start again: an ended session with nothing to resume. A fresh session is
-    // created with the same name, group, vendor and sharing; the old record
-    // (and its scrollback) is kept so the user can still read it.
+    // created with the same name, group, vendor and sharing, after a confirm
+    // that names them; the old record (and its scrollback) is kept so the
+    // user can still read it.
     async function sessionsRestart(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!s) return;
+      if (!await hiveConfirm({ title: 'Start a new session from ' + (s.name || id) + '?', message: sessionsRestartText(s), confirmLabel: 'Start new session' })) return;
       const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, shared: !!s.shared };
       try { await sessionsSubmitCreate(body); }
       catch (e) { showToast('Could not start the session again: ' + e.message, 'error'); }

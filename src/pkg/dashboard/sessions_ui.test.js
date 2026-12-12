@@ -15,7 +15,7 @@ const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistin
   'sessionsNextTab', 'sessionsViewMode', 'sessionsCheckInput', 'sessionsCheckUpload', 'sessionsCanCreate', 'sessionsTerminalPath',
   'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
-  'sessionsStartupBadge', 'sessionsHasStartupPreparing'];
+  'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText'];
 const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
@@ -36,6 +36,31 @@ test('selected tab falls back to the first session, then to none', () => {
   assert.strictEqual(h.sessionsPickSelected(list, 'campaigns'), 'a');
   assert.strictEqual(h.sessionsPickSelected([], 'gone'), '');
   assert.strictEqual(h.sessionsPickSelected(null, ''), '');
+});
+
+test('a vanished tab falls back to a live session, never silently to an ended one', () => {
+  const mixed = [S('old', '', 'ended'), S('live', '', 'running')];
+  assert.strictEqual(h.sessionsPickSelected(mixed, 'gone'), 'live', 'a live session wins over an older ended one');
+  assert.strictEqual(h.sessionsPickSelected([S('old', '', 'ended'), S('prep', '', 'preparing')], 'gone'), 'prep');
+  assert.strictEqual(h.sessionsPickSelected([S('old', '', 'ended')], 'gone'), '', 'only ended sessions left: select none');
+  assert.strictEqual(h.sessionsPickSelected([S('old', '', 'ended')], 'old'), 'old', 'an ended session stays selected while it exists');
+  assert.strictEqual(h.sessionsPickSelected([S('old', '', 'ended')], ''), 'old', 'with nothing wanted the first session is fine');
+  // The switch is announced, unless the user deleted the tab here.
+  assert.strictEqual(h.sessionsSelectionGoneText({ id: 'x', name: 'mine' }, mixed, 'live'), 'Session mine is no longer listed; now showing live.');
+  assert.match(h.sessionsSelectionGoneText({ id: 'x', name: 'mine' }, [S('old', '', 'ended')], ''), /mine is no longer listed\. Pick a tab or start a new session/);
+  assert.strictEqual(h.sessionsSelectionGoneText({ id: 'x', status: 'deleting' }, mixed, 'live'), '');
+  assert.strictEqual(h.sessionsSelectionGoneText({ id: 'live' }, mixed, 'live'), '');
+  assert.strictEqual(h.sessionsSelectionGoneText(null, mixed, 'live'), '');
+  const render = html.slice(html.indexOf('function renderSessions('), html.indexOf('function sessionsSyncPreparingPoll('));
+  assert.match(render, /!sessionsSelectedSession\(\)\) \{ empty\.hidden = false; empty\.textContent = 'No session selected/, 'no selection shows a notice, not a blank pane');
+  assert.match(html, /const goneText = sessionsSelectionGoneText\(prevSelected[^]*showToast\(goneText/);
+});
+
+test('+ New session always opens the form and the created session is selected', () => {
+  const toolbar = html.slice(html.indexOf('function sessionsToolbarHtml('), html.indexOf('function sessionsKeyboardHtml('));
+  assert.match(toolbar, /sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded=/, 'the toolbar button opens, it does not toggle');
+  assert.match(html, /function sessionsOpenNew\(\) \{\s*_sessionsNewOpen = true;/);
+  assert.match(html, /async function sessionsSubmitCreate\(body\)[^]*_sessionsSelected = data\.session\.id;/);
 });
 
 test('arrow keys walk the visible tabs and wrap; collapsed groups keep only the selected tab', () => {
@@ -304,10 +329,16 @@ test('preparing and failed tabs and panes are rendered with a spinner, the messa
 test('an ended pane offers Resume only when resumable, and Start again either way', () => {
   const js = html.slice(html.indexOf('function sessionsPaneBodyHtml('), html.indexOf('function sessionsEnsurePane('));
   assert.match(js, /if \(s\.resumable\)[^]*data-action="sessionsResume"[^]*\} else \{[^]*cannot be resumed[^]*\}/, 'Resume sits only in the resumable branch');
-  assert.match(js, /data-action="sessionsRestart"[^]*>Start again</);
-  assert.match(js, /restartBtn\('btn-secondary'\)/, 'resumable panes get a secondary Start again');
-  assert.match(js, /restartBtn\('btn-primary'\)/, 'non-resumable panes get a primary Start again');
-  assert.match(html, /async function sessionsRestart\(id\)[^]*sessionsSubmitCreate\(body\)/);
+  assert.match(js, /data-action="sessionsRestart"[^]*>Start again…</);
+  assert.doesNotMatch(js, /restartBtn\('btn-primary'\)/, 'Start again is never styled like the primary + New session');
+  assert.match(js, /if \(s\.resumable\)[^]*restartBtn\('btn-secondary'\)[^]*\} else \{[^]*restartBtn\('btn-secondary'\)/);
+  // A confirm naming the copied settings comes before the create.
+  assert.match(html, /async function sessionsRestart\(id\)[^]*await hiveConfirm\(\{[^}]*sessionsRestartText\(s\)[^]*\)\) return;[^]*sessionsSubmitCreate\(body\)/);
+  const shared = h.sessionsRestartText({ id: 'a', name: 'Dashboard Consolidation', group: 'ui', vendor: 'claude', shared: true });
+  assert.match(shared, /new claude session/);
+  assert.match(shared, /name Dashboard Consolidation, group ui, shared with the team/);
+  assert.match(shared, /ended session and its scrollback stay/);
+  assert.match(h.sessionsRestartText({ id: 'a', vendor: 'codex' }), /name a, no group, private to you and the hive owners/);
 });
 
 test('startup badge: getting the CLI ready, started, and which screen needs a person', () => {
