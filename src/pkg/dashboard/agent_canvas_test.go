@@ -45,8 +45,11 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 	if got := stats["Agents running"]; got != "3/6" {
 		t.Errorf("Agents running = %q, want 3/6", got)
 	}
-	if got := stats["Stopped"]; got != "3" {
-		t.Errorf("Stopped = %q, want 3", got)
+	if got := stats["Stopped"]; got != "2" {
+		t.Errorf("Stopped = %q, want 2 (starting agents are not stopped)", got)
+	}
+	if got := stats["Starting"]; got != "1" {
+		t.Errorf("Starting = %q, want 1", got)
 	}
 	if got := stats["Needs login"]; got != "1" {
 		t.Errorf("Needs login = %q, want 1", got)
@@ -169,6 +172,7 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`data.restart_error`,
 		`{ role: 'user', text: q }`,
 		`{ role: 'assistant', text: String(data.answer) }`,
+		`a.href = /^(https?:|\/)/i.test(String(c.url || ''))`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)

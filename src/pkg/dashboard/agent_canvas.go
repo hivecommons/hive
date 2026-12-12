@@ -60,7 +60,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	if status == nil {
 		return nil
 	}
-	var running, needsLogin, paused int
+	var running, needsLogin, paused, starting int
 	type attention struct{ name, state, backend, model string }
 	var rows []attention
 	for _, a := range status.Agents {
@@ -72,6 +72,9 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 		}
 		if a.Paused {
 			paused++
+		}
+		if a.Starting {
+			starting++
 		}
 		attn := a.NeedsLogin || a.Paused ||
 			(!a.Starting && !strings.EqualFold(strings.TrimSpace(a.State), "running"))
@@ -92,7 +95,8 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	out := []canvasComponent{
 		{Type: "stat", Title: "Health", Label: "Agents running",
 			Value: fmt.Sprintf("%d/%d", running, len(status.Agents))},
-		{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", len(status.Agents)-running)},
+		{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", len(status.Agents)-running-starting)},
+		{Type: "stat", Label: "Starting", Value: fmt.Sprintf("%d", starting)},
 		{Type: "stat", Label: "Needs login", Value: fmt.Sprintf("%d", needsLogin)},
 		{Type: "stat", Label: "Paused", Value: fmt.Sprintf("%d", paused)},
 	}
@@ -305,7 +309,7 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
       bodyText = c.text || '';
     } else if (c.type === 'link') {
       var a = el('a', null, c.label || c.url || '');
-      a.href = c.url || '#';
+      a.href = /^(https?:|\/)/i.test(String(c.url || '')) ? String(c.url) : '#';
       card.appendChild(a);
       bodyText = c.url || '';
     } else {
