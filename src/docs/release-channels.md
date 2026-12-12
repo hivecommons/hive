@@ -50,7 +50,7 @@ Channels are **retags, not rebuilds**. Each release line's `docker.yml` workflow
 - `ghcr.io/hivecommons/hive-contributor` and `ghcr.io/kubestellar/hive-contributor`
 - `ghcr.io/hivecommons/hive-hub` and `ghcr.io/kubestellar/hive-hub`
 
-The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches (`v5`, `v6`, `v7`) publish channels - a feature-branch build can never move a production channel.
+The `kubestellar` packages are mirror tags of the same manifest digest as the native `hivecommons` packages during the org transfer, so operators can verify or pin the digest against either registry. Only builds of the release branches that own a channel (`v6`, and `v5` until #23194 merges) publish channels - a `v7` or feature-branch build can never move a production channel.
 
 Publishing is monotonic by workflow run number. Every successful multi-arch build receives its immutable short-SHA tag even if a newer merge has already reached the branch. If that exact short-SHA tag already exists, a re-run leaves it untouched. Moving tags (the branch's `-latest` tag and fast channels such as `candidate`/`edge`) advance only when that build is newer than the generation currently published; an older workflow that runs out of queue order publishes only any missing immutable tag. `stable` uses the same generation guard during digest promotion, so a delayed promotion cannot move it backwards over a newer stable. Registry inspection failures fail the publish or promotion job instead of producing a silent green skip.
 
@@ -141,7 +141,7 @@ Both reads, like every other hub-originated `api.github.com` call (branch tips, 
 
 The hive's tracked channel is stored hub-side in the per-hive metadata record (`tracked_channel` in `/data/saas/hives/<hive-id>/meta.json`, on the hub PVC). It is set when you switch to a channel and cleared when you switch to a plain branch. Two failure modes are specifically handled:
 
-- **Heartbeats do not erase it.** A channel image still reports its built-from branch (currently `v5` for stable/candidate or `v6` for edge); the pill overlays the persisted channel at read time instead of treating that branch as the tracking choice ([#3750](https://github.com/hivecommons/hive/pull/3750)).
+- **Heartbeats do not erase it.** A channel image still reports its built-from branch (currently `v6` for stable, candidate and edge); the pill overlays the persisted channel at read time instead of treating that branch as the tracking choice ([#3750](https://github.com/hivecommons/hive/pull/3750)).
 - **Hub restarts do not drop an in-flight switch.** The in-memory switch instruction is re-armed from the persisted record on the next heartbeat, as long as the spoke is not mid-upgrade and its reported image tag differs from the tracked channel ([#3771](https://github.com/hivecommons/hive/pull/3771)). This also self-heals a hive whose delivered upgrade drifted it off the channel tag.
 
 </details>
@@ -268,8 +268,8 @@ Channels are **retags, not rebuilds**. Each release line's `docker.yml`
 workflow adds fast-moving channels in the same `docker buildx imagetools create`
 call as its branch `-latest` and immutable short-SHA tags. Each tag points
 at an already-built multi-architecture digest (an exact image identifier).
-v5 builds publish `candidate`; stable promotion later retags the newest
-eligible build after its age and other gates pass. v6 builds publish `edge`.
+v6 builds publish `candidate` and `edge`; stable promotion later retags the
+newest eligible v6 candidate after its age and other gates pass.
 All three images have their line's channels in the `hivecommons` org:
 
 - `ghcr.io/hivecommons/hive`
