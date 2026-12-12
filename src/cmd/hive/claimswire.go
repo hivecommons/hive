@@ -424,6 +424,16 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				return
 			}
 			queue.run(c.Key(), func() {
+				if outcome == claims.OutcomeClaimed && c.Kind == claims.KindAgent {
+					// The claim is final now, so the release of a
+					// filed-for-help issue to its filer drops the marker
+					// here rather than at admission (hivecommons/hive#23286).
+					if gh := client(); gh != nil {
+						cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
+						gh.ReleaseFiledForHelpForClaim(cctx, c.Repo, c.Issue, c.Holder)
+						cancel()
+					}
+				}
 				if comment && outcome == claims.OutcomeClaimed {
 					if ledgerMode {
 						ledger("claim ledger", claims.LedgerEvent{Claim: c, At: c.ClaimedAt}, func(previous string) string {

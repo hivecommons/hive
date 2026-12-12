@@ -1626,6 +1626,11 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		return err
 	}
 	c.markInProgressStarted(ctx, repo, number, agent, nowFn())
+	if c.issueClaimCommit == nil {
+		// With a ledger the claim's OnClaimed hook releases the marker
+		// (cmd/hive githubClaimHooks); without one this claim is final here.
+		c.ReleaseFiledForHelpForClaim(ctx, repo, number, agent)
+	}
 	return nil
 }
 

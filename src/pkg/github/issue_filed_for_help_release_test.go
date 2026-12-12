@@ -155,29 +155,36 @@ func TestFiledForHelpRefusal_ReleasePendingNoOwnerAsk(t *testing.T) {
 	}
 }
 
-// TestFiledForHelpRelease_StripsMarkerAndNotes: with 24h, the filer's claim
-// at 25h drops the marker from the body and posts one note; at 23h nothing is
-// edited (hivecommons/hive#23286).
+// TestFiledForHelpRelease_StripsMarkerAndNotes: with 24h, the admission gate
+// never edits the issue (a caller may still refuse the claim after it); once
+// the filer's claim lands at 25h, the release drops the marker and posts one
+// note, and at 23h it edits nothing (hivecommons/hive#23286).
 func TestFiledForHelpRelease_StripsMarkerAndNotes(t *testing.T) {
-	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
-	f := &createClaimFake{issueBody: "someone take this\n\n" + FiledForHelpMarker("scanner"), issueCreated: filed}
+	now := time.Now()
+	f := &createClaimFake{issueBody: "someone take this\n\n" + FiledForHelpMarker("scanner"), issueCreated: now.Add(-23 * time.Hour)}
 	srv := f.server(t)
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 	c.SetFiledForHelpRelease(false, 24*time.Hour)
 
-	if _, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(23*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	c.ReleaseFiledForHelpForClaim(context.Background(), "o/r", 99, "scanner")
 	f.mu.Lock()
 	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {
 		t.Fatalf("at 23h: edits=%v comments=%v, want none", f.bodyEdits, f.comments)
 	}
+	f.issueCreated = now.Add(-25 * time.Hour)
 	f.mu.Unlock()
 
-	if reason, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(25*time.Hour)); err != nil || reason != "" {
+	if reason, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, now); err != nil || reason != "" {
 		t.Fatalf("at 25h: reason=%q err=%v, want admitted", reason, err)
 	}
+	f.mu.Lock()
+	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {
+		t.Fatalf("admission alone: edits=%v comments=%v, want none until the claim lands", f.bodyEdits, f.comments)
+	}
+	f.mu.Unlock()
+
+	c.ReleaseFiledForHelpForClaim(context.Background(), "o/r", 99, "scanner")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.bodyEdits) != 1 || strings.Contains(f.bodyEdits[0], "filed-for-help") || !strings.Contains(f.bodyEdits[0], "someone take this") {
@@ -188,18 +195,60 @@ func TestFiledForHelpRelease_StripsMarkerAndNotes(t *testing.T) {
 	}
 }
 
-// A marker naming another agent is not the release's doing: nothing is edited.
-func TestFiledForHelpRelease_OtherAgentMarkerUntouched(t *testing.T) {
-	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
-	f := &createClaimFake{issueBody: FiledForHelpMarker("reviewer"), issueCreated: filed}
+// A claim the ledger refuses after the gate admitted it (another replica, a
+// person) leaves the marker in place and posts nothing.
+func TestFiledForHelpRelease_RefusedClaimKeepsMarker(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: time.Now().Add(-48 * time.Hour)}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+	c.SetIssueClaimCommit(func(context.Context, string, int, string) (bool, string, error) { return false, "scanner-2", nil })
+
+	if err := c.claimIssueForAgent(context.Background(), "o/r", 99, "scanner", time.Now); err == nil {
+		t.Fatal("claim = nil error, want the ledger's refusal")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {
+		t.Fatalf("refused claim: edits=%v comments=%v, want none", f.bodyEdits, f.comments)
+	}
+}
+
+// Without a ledger the relay's own claim is final once written, so it
+// releases the marker itself.
+func TestFiledForHelpRelease_NoLedgerClaimReleases(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: time.Now().Add(-48 * time.Hour)}
 	srv := f.server(t)
 	defer srv.Close()
 	c := issueTestClient(t, srv.URL)
 	c.SetFiledForHelpRelease(false, 24*time.Hour)
 
-	if _, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(48*time.Hour)); err != nil {
+	if err := c.claimIssueForAgent(context.Background(), "o/r", 99, "scanner", time.Now); err != nil {
 		t.Fatal(err)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	notes := 0
+	for _, body := range f.comments {
+		if strings.Contains(body, "dropped the filed-for-help marker") {
+			notes++
+		}
+	}
+	if len(f.bodyEdits) != 1 || notes != 1 {
+		t.Fatalf("no-ledger claim: edits=%v comments=%v, want one marker strip and one release note", f.bodyEdits, f.comments)
+	}
+}
+
+// A marker naming another agent is not the release's doing: nothing is edited.
+func TestFiledForHelpRelease_OtherAgentMarkerUntouched(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("reviewer"), issueCreated: time.Now().Add(-48 * time.Hour)}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+
+	c.ReleaseFiledForHelpForClaim(context.Background(), "o/r", 99, "scanner")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.bodyEdits) != 0 || len(f.comments) != 0 {

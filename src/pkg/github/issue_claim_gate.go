@@ -417,11 +417,7 @@ func (c *Client) dispatchBlockReason(ctx context.Context, repo string, number in
 	// Last because it is the only step that costs a listing. The eval
 	// cycle's claim ledger learns of a hand-opened PR one scan late; this
 	// reads the forge now.
-	reason := c.openPRLinkBlockReason(ctx, repo, number, gate.labels)
-	if reason == "" {
-		c.releaseFiledForHelp(ctx, repo, number, agent, gate, off, after, now)
-	}
-	return reason, nil
+	return c.openPRLinkBlockReason(ctx, repo, number, gate.labels), nil
 }
 
 // filedForHelpReleaseNote is the one line posted when the release setting
@@ -431,6 +427,27 @@ func filedForHelpReleaseNote(after time.Duration) string {
 		return fmt.Sprintf("The hive released this issue to its filer after the configured wait (%s), so it dropped the filed-for-help marker.", after)
 	}
 	return "The hive released this issue to its filer, so it dropped the filed-for-help marker."
+}
+
+// ReleaseFiledForHelpForClaim drops the filed-for-help marker and posts the
+// release note once agent's claim of repo#number has actually landed (a new
+// ledger claim, or the relay's own claim when no ledger is wired), never from
+// the admission gate: a caller may still refuse the claim after the gate
+// admits it (a person's claim, the verification cooldown, a held bundle root),
+// and a refused claim must leave the marker and post nothing. It re-reads the
+// issue so the strip edits the body as it is now. A no-op when no release is
+// configured. Best effort: a failure is logged.
+func (c *Client) ReleaseFiledForHelpForClaim(ctx context.Context, repo string, number int, agent string) {
+	off, after := c.filedForHelpRelease()
+	if !off && after <= 0 {
+		return
+	}
+	gate, err := c.issueClaimGate(ctx, repo, number)
+	if err != nil {
+		c.logger.Warn("filed-for-help release: reading the issue failed", "repo", repo, "issue", number, "error", err)
+		return
+	}
+	c.releaseFiledForHelp(ctx, repo, number, agent, gate, off, after, time.Now())
 }
 
 // releaseFiledForHelp strips the filed-for-help marker and posts a one-line
