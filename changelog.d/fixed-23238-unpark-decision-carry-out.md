@@ -1,0 +1,1 @@
+- Accepted `/hive decision <letter>` replies now spell out the chosen option's text from the newest options comment (`Decision: B: <text>`), and the issue enumerator passes a standing accepted un-park decision into the next contributor task prompt and issue kick until a maintainer comments again (#23238).
