@@ -172,7 +172,18 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	cavemanHealthy := false
 	cavemanMissing := false
 	if backend == "claude" && !isInference {
-		cavemanMissing, cavemanHealthy = m.cavemanHooksMissing(agent)
+		var cavemanRepaired bool
+		cavemanMissing, cavemanHealthy, cavemanRepaired = probeAndRepairCaveman(
+			func() (bool, bool) { return m.cavemanHooksMissing(agent) },
+			func() { m.repairCavemanForAgent(agent, backend) },
+			agent.Config.CavemanMode != "",
+		)
+		if cavemanRepaired {
+			// A surviving pane still runs the CLI that loaded the broken
+			// plugin, and the condition raised by the first probe is only
+			// cleared after a fresh CLI starts: relaunch either way.
+			agent.forceRelaunch = true
+		}
 	} else {
 		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
