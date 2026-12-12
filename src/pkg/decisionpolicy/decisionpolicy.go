@@ -112,7 +112,9 @@ const DispatchSatisfiesRepoGates = "A hive dispatch of an accepted issue IS the 
 	"similar confirmation gates are already satisfied — do not offer, do not ask, do not park on them; " +
 	"implement as the issue scopes it. Park for a maintainer decision only on a real risk category " +
 	"(security, data loss, irreversible or public-facing actions, governance/licensing, spend, " +
-	"credentials or owner-only infrastructure) or a genuine A/B the issue body leaves open."
+	"credentials or owner-only infrastructure) or a genuine A/B the issue body leaves open. " +
+	"A rule already written in the repository's own instruction files, or a direction a maintainer approved on the issue, settles the question it covers. Apply it; it is not an open A/B. " +
+	"Offer an owner configuration step only when you can name the exact existing setting (its documented key). If the hive has no such setting, do not offer or recommend it. Say the hive lacks it, and recommend what can be done now."
 
 // MissingCompanionCheckoutRule tells an agent what to do when a repository's
 // tooling reports a registered sibling path missing under the workspace root
