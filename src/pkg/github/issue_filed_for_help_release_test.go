@@ -130,3 +130,27 @@ func TestIssueRequestWatcher_ReleaseOffWritesNoMarker(t *testing.T) {
 		t.Fatalf("expected OK result, got %+v", resp)
 	}
 }
+
+// TestFiledForHelpRefusal_ReleasePendingNoOwnerAsk: when
+// project.filed_for_help_release_after will hand the issue back, the refusal
+// names the release time and tells the agent not to ask a maintainer to
+// remove the marker (hivecommons/hive#23105, requested change 4). Without
+// the setting the refusal still points at a maintainer.
+func TestFiledForHelpRefusal_ReleasePendingNoOwnerAsk(t *testing.T) {
+	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	got := FiledForHelpRefusal("scanner", "scanner", false, 24*time.Hour, filed, filed.Add(23*time.Hour))
+	if !strings.HasPrefix(got, ClaimBlockReasonFiledForHelpPrefix+"scanner") {
+		t.Fatalf("refusal = %q, want the filed-for-help prefix", got)
+	}
+	if !strings.Contains(got, "2026-12-11T15:00:00Z") {
+		t.Errorf("refusal = %q, want the release time 2026-12-11T15:00:00Z", got)
+	}
+	if !strings.Contains(got, "do not ask a maintainer") || strings.Contains(got, "unless a maintainer removes") {
+		t.Errorf("refusal = %q, want it to tell the agent to wait, not to ask a maintainer", got)
+	}
+
+	def := FiledForHelpRefusal("scanner", "scanner", false, 0, filed, filed.Add(23*time.Hour))
+	if !strings.Contains(def, "unless a maintainer removes the filed-for-help marker") {
+		t.Errorf("default refusal = %q, want it to keep pointing at a maintainer", def)
+	}
+}
