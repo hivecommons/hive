@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.173.0)
+
+### Added
+
+- `hivectl tui` opens a read-only agent detail view with `i` on the Agents pane: the selected agent's live output (`GET /api/pane/{agent}`) and recent kick outcomes (`GET /api/kick-outcomes`), with denied or unavailable reads shown apart from empty ones, results from a previously selected agent discarded, and the roster selection kept on return. (#23376)
+
+### Fixed
+
+- The Inception (spek) card no longer flickers on every poll ([#23426](https://github.com/hivecommons/hive/issues/23426)). The tab strip, the New session form and each pane header are rewritten only when what they show changed, so hover, tooltips and scroll survive the 2–5 s refresh. An open ⋯ session menu stays open until you pick an item or close it, a half-filled New session form keeps its name, group, CLI and sharing after focus leaves it (also when the list of CLIs or groups changes), and focus on a header or tab control stays on that control when it is redrawn.
+- A browser terminal no longer loses wheel scrolling and its labelled scrollback status line when another viewer of the same session closes its tab, reloads, or loses the keyboard: the terminal options are now saved when the first viewer attaches and restored only when the last one leaves, and an unset `mouse` is no longer written back as off ([#23428](https://github.com/hivecommons/hive/issues/23428)).
+- Inception (spek) sessions started with **Publish specs from sessions** on now write their handed-over request themselves (`.hive/outbound/publish-<name>.json`, with the schema and limits named in the session guidance) and the dashboard's **Publish spec…** lists the requests a session has actually handed over instead of asking for a free-text name, saying plainly when there are none ([#23442](https://github.com/hivecommons/hive/issues/23442)).
+- A dashboard user session's `gh` now runs the person's own login (`gh auth login`) as the session guidance recommends, instead of refusing every call with an operator token-delivery error ([#23443](https://github.com/hivecommons/hive/issues/23443)).
+- Inception (spek) sessions now say how to copy out of the live terminal (Shift-drag, or Option-drag on macOS, then Ctrl+Shift+C or ⌘C) and offer **View as text**, which opens the session's scrollback as plain text to select or copy whole; Option-drag selection now works in browser terminals on macOS. (#23444)
+- A Send queued to a session (an Inception/spek guidance Send, an Inbox seed, a first Send or an attached file's path) that is dropped because the CLI never showed an idle prompt, or that fails to be typed, no longer vanishes as if it had been delivered: the queue panel lists it with the reason for 15 minutes, its sender gets an error toast, the session list's `queue` block carries it in a new additive `undelivered` field, and the drop is now audited as `session_input` with `outcome=dropped` ([#23430](https://github.com/hivecommons/hive/issues/23430)).
+- Inception (spek) user sessions no longer inherit the headless agent tmux setup: they keep tmux's default alternate-screen, so copy-mode scrollback and the read-only session log are no longer filled with repeated frames of the CLI's UI, and they no longer carry the agent live-clock status line; agent panes are unchanged ([#23435](https://github.com/hivecommons/hive/issues/23435)).
+
 ## 2026-12-12 (v6.172.1)
 
 ### Changed
