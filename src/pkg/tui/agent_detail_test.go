@@ -56,7 +56,7 @@ func modelWithTwoAgents() model {
 	return next.(model)
 }
 
-func applyAll(t *testing.T, m model, cmd tea.Cmd) model {
+func applyDetailCmds(t *testing.T, m model, cmd tea.Cmd) model {
 	t.Helper()
 	for _, msg := range drain(cmd) {
 		next, _ := m.Update(msg)
@@ -85,7 +85,7 @@ func TestInspectShowsSelectedAgentOutputAndHistory(t *testing.T) {
 	if m.agentDetail == nil || m.agentDetail.Agent() != "reviewer" {
 		t.Fatalf("i did not open the detail view for the selected agent: %+v", m.agentDetail)
 	}
-	m = applyAll(t, m, cmd)
+	m = applyDetailCmds(t, m, cmd)
 
 	view := m.View()
 	for _, want := range []string{"reviewer output", "reviewer kick"} {
@@ -135,7 +135,7 @@ func TestInspectDropsResultsForAnotherAgentOrView(t *testing.T) {
 		t.Fatalf("a late result for the previous agent was shown:\n%s", view)
 	}
 
-	m = applyAll(t, m, cmd)
+	m = applyDetailCmds(t, m, cmd)
 	view := m.View()
 	if !strings.Contains(view, "reviewer output") || strings.Contains(view, "scanner output") {
 		t.Fatalf("view mixes agents:\n%s", view)
@@ -161,7 +161,7 @@ func TestInspectKeepsItsAgentAcrossRosterRefresh(t *testing.T) {
 		{Name: "scanner", Enabled: true},
 	}})
 	m = next.(model)
-	m = applyAll(t, m, cmd)
+	m = applyDetailCmds(t, m, cmd)
 	if m.agentDetail == nil || m.agentDetail.Agent() != "scanner" {
 		t.Fatalf("view agent after refresh = %+v, want scanner", m.agentDetail)
 	}
@@ -183,7 +183,7 @@ func TestInspectShowsDeniedReads(t *testing.T) {
 
 	m := modelWithTwoAgents()
 	next, cmd := m.Update(inspectKey)
-	m = applyAll(t, next.(model), cmd)
+	m = applyDetailCmds(t, next.(model), cmd)
 	view := m.View()
 	if !strings.Contains(view, "Output denied") || !strings.Contains(view, "Kick history denied") {
 		t.Fatalf("denied reads are not shown as denied:\n%s", view)
