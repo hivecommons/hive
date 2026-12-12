@@ -774,9 +774,9 @@ func (c *Client) closeIssueForMergedPRClaimWithIssue(ctx context.Context, issueR
 		}
 		return res
 	}
-	if closeOnMergeReopenedAfter(events, opts.Identity) {
+	if reopen, ok := closeOnMergeReopenEvent(events, opts.Identity); ok {
 		res.Action, res.Reason = CloseOnMergeSkipped, "reopened_after_merge"
-		body := closeOnMergeReopenedComment(pr)
+		body := closeOnMergeReopenedComment(pr, reopen)
 		if _, err := c.PostIssueNote(WithRESTCaller(ctx, "hive:close_on_merge"), issueRepo, issueNumber, prstatus.KeyIssueReopened, body, func(ctx context.Context) error {
 			_, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, issueNumber, &gh.IssueComment{Body: gh.Ptr(body)})
 			return err
@@ -1087,10 +1087,25 @@ func closeOnMergeAwaitingComment(pr *gh.PullRequest) string {
 }
 
 // closeOnMergeReopenedComment records that the issue was reopened after pr
-// merged, so later sweeps skip pr without another timeline read.
-func closeOnMergeReopenedComment(pr *gh.PullRequest) string {
-	return fmt.Sprintf("%s\nReopened by a person after #%d merged. Hive will not close this issue for #%d again; close it by hand or with a new PR.",
-		closeOnMergeReopenedMarker(pr.GetNumber()), pr.GetNumber(), pr.GetNumber())
+// merged, so later sweeps skip pr without another timeline read. reopen is
+// the reopened event: a bot reopen (a CI-alert workflow reusing one issue,
+// hivecommons/hive#23267) names the bot instead of calling it a person.
+func closeOnMergeReopenedComment(pr *gh.PullRequest, reopen IssueEvent) string {
+	return fmt.Sprintf("%s\nReopened by %s after #%d merged. Hive will not close this issue for #%d again; close it by hand or with a new PR.",
+		closeOnMergeReopenedMarker(pr.GetNumber()), closeOnMergeReopenActor(reopen), pr.GetNumber(), pr.GetNumber())
+}
+
+// closeOnMergeReopenActor words who reopened the issue: "a person" for a
+// human account, the bot's login (or "a bot") for a bot or GitHub App.
+func closeOnMergeReopenActor(reopen IssueEvent) string {
+	login := strings.TrimSpace(reopen.Actor)
+	if !reopen.ActorIsBot && !strings.HasSuffix(strings.ToLower(login), "[bot]") {
+		return "a person"
+	}
+	if login == "" {
+		return "a bot"
+	}
+	return "`" + login + "`"
 }
 
 func closeOnMergeReopenedMarker(pr int) string {
@@ -1101,12 +1116,21 @@ func closeOnMergeReopenedMarker(pr int) string {
 // limited to after the PR merged) by any actor, bots such as the /reopen
 // workflow's github-actions[bot] included, except the hive itself.
 func closeOnMergeReopenedAfter(events []IssueEvent, identity HiveIdentity) bool {
+	_, ok := closeOnMergeReopenEvent(events, identity)
+	return ok
+}
+
+// closeOnMergeReopenEvent is closeOnMergeReopenedAfter returning the latest
+// such reopened event, so the marker comment can say who reopened.
+func closeOnMergeReopenEvent(events []IssueEvent, identity HiveIdentity) (IssueEvent, bool) {
+	var latest IssueEvent
+	found := false
 	for _, e := range events {
 		if e.Event == "reopened" && !identity.Matches(e.Actor) {
-			return true
+			latest, found = e, true
 		}
 	}
-	return false
+	return latest, found
 }
 
 func closeOnMergeShortSHA(sha string) string {

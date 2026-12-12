@@ -1,0 +1,1 @@
+- The supersession sweep no longer marks an open PR as superseded by a PR that merged before its claimed issue was last reopened, so a fix for a reused CI-alert issue is no longer parked for a person to approve; the close-on-merge reopen note now names a bot reopener instead of calling it a person ([#23267](https://github.com/hivecommons/hive/issues/23267)).
