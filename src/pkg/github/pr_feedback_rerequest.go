@@ -196,7 +196,7 @@ func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string
 var (
 	sentenceSplit  = regexp.MustCompile(`[^.!?;\n]+[.!?;\n]*`)
 	fixedWord      = regexp.MustCompile(`\b(fixed|resolved|addressed)\b`)
-	mentionPattern = regexp.MustCompile(`@([A-Za-z0-9_-]+)`)
+	reviewMention  = regexp.MustCompile(`@([A-Za-z0-9_-]+)`)
 	notFixedPhrase = regexp.MustCompile(`\b(not|never|no longer|still|unfixed|unresolved|unaddressed|remains?|cannot|can't|isn't|aren't|wasn't|doesn't|don't|didn't)\b|n't\b`)
 )
 
@@ -205,7 +205,7 @@ var (
 // ("not fixed", "still broken") and questions never confirm.
 func confirmsFixed(body, login string) bool {
 	for _, part := range sentenceSplit.FindAllString(body, -1) {
-		if strings.Contains(part, "?") || !mentionsLogin(part, login) {
+		if strings.Contains(part, "?") || !sentenceMentions(part, login) {
 			continue
 		}
 		lower := strings.ToLower(part)
@@ -216,9 +216,9 @@ func confirmsFixed(body, login string) bool {
 	return false
 }
 
-// mentionsLogin reports whether s @-mentions login as a whole handle.
-func mentionsLogin(s, login string) bool {
-	for _, m := range mentionPattern.FindAllStringSubmatch(s, -1) {
+// sentenceMentions reports whether s @-mentions login as a whole handle.
+func sentenceMentions(s, login string) bool {
+	for _, m := range reviewMention.FindAllStringSubmatch(s, -1) {
 		if strings.EqualFold(m[1], login) {
 			return true
 		}
