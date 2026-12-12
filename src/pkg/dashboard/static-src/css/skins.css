@@ -24,6 +24,79 @@
   display: none !important;
 }
 
+/* ?skin= try-on bar (RFC #22969 S-10, issue #23020): a slim strip at the very
+   top of the page — never a modal — that names the skin being tried on and
+   offers Copy skin link, Apply and Dismiss. It mounts with the first
+   interactive paint, after the engine has already painted the skin. */
+.skin-tryon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-5);
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface-1));
+  border-bottom: var(--line-width) solid color-mix(in srgb, var(--brand) 35%, var(--line));
+  font-size: var(--fs-xs);
+}
+
+.skin-tryon-label {
+  color: var(--text);
+  min-width: 0;
+}
+
+.skin-tryon-note {
+  color: var(--muted);
+}
+
+.skin-tryon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* Settings → Skins tab (RFC #22969 S-11, issue #23021). The tab renders the
+   /api/skins catalogue: Gallery cards (the .skin-card rules above), the
+   Layouts and Advanced tables, and the Policy controls. */
+.skin-tab-table {
+  width: 100%;
+  font-size: var(--fs-xs);
+  border-collapse: collapse;
+}
+
+.skin-tab-th {
+  text-align: left;
+  padding: var(--sp-2) var(--sp-4);
+}
+
+.skin-tab-select {
+  min-width: 220px;
+}
+
+.skin-policy-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-right: var(--sp-5);
+}
+
+.skin-import-row {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+.skin-import-row .skin-import-url {
+  flex: 1;
+}
+
+.skin-doc-ok {
+  color: var(--status-ok);
+}
+
+.skin-doc-bad {
+  color: var(--status-error);
+}
+
 .skin-menu {
   position: fixed;
   right: var(--sp-5);

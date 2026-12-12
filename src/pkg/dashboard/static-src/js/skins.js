@@ -10,12 +10,15 @@
   var CACHE_KEY = 'hive.skin.cache.v1';
   var DEVICE_KEY = 'hive.skin.device.v1';
   var STYLE_ID = 'hive-skin-css';
+  var TRYON_BAR_ID = 'skin-tryon-bar';
+  var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
 
   var state = {
     loaded: false,
     payload: null,
     device: '',
+    tryOn: '',
     originalOrder: null,
     collapsedBefore: null,
     resizeTimer: null,
@@ -96,6 +99,8 @@
     if (!el) return;
     var sections = sectionEls();
     sections.forEach(function (s) { s.classList.remove('hive-skin-hidden'); });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions({});
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs({});
     if (state.originalOrder) {
       state.originalOrder.forEach(function (id) {
         var section = document.getElementById(id);
@@ -119,7 +124,7 @@
     var byId = {};
     var sections = sectionEls();
     sections.forEach(function (s) { byId[s.id] = s; });
-    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only)) return;
+    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only && !layout.spans && !layout.regions && !layout.widgets)) return;
     var order = Array.isArray(layout.order) ? layout.order : [];
     var hide = Array.isArray(layout.hide) ? layout.hide : [];
     var collapse = Array.isArray(layout.collapse) ? layout.collapse : [];
@@ -147,6 +152,29 @@
       });
     }
     ordered.concat(rest).forEach(function (s) { el.appendChild(s); });
+    // RFC #22969 S-16/S-17: the compiled layout carries grid spans, regions
+    // and widget chart preferences beside the order. Apply the geometry and
+    // the chart picks through the dashboard's snapshot helpers, and mark the
+    // skin's arrangement as the layout menu's baseline so the viewer's own
+    // tweaks show as (modified) with a Reset to skin.
+    var arranged = ordered.concat(rest).map(function (s) { return s.id; });
+    var snap = {
+      layout: { main: arranged },
+      collapsed: {},
+      hidden: {},
+      spans: layout.spans && typeof layout.spans === 'object' ? layout.spans : {},
+      regions: layout.regions && typeof layout.regions === 'object' ? layout.regions : {},
+      widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
+    };
+    collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
+    if (typeof dashboardMarkAppliedLayout === 'function') {
+      var eff = (state.payload && state.payload.effective) || {};
+      dashboardMarkAppliedLayout('skin', eff.name || eff.id || 'skin', eff.id || '', snap);
+    }
   }
 
   function layoutForDevice(effective, device) {
@@ -159,6 +187,17 @@
     state.payload = payload || null;
     state.loaded = true;
     state.error = '';
+    if (state.tryOn) {
+      // A ?skin= try-on owns this tab's look: the engine applied it before
+      // first paint, and this payload describes the STORED look. Touching the
+      // styles or the pre-paint cache here would flash the stored look over
+      // the try-on — or strip the only stylesheet when nothing is stored —
+      // so the payload is only kept for the try-on bar's name/policy and for
+      // painting the stored look when the try-on ends.
+      updateTryOnBar();
+      renderMenu();
+      return;
+    }
     var effective = (payload && payload.effective) || {};
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
@@ -176,6 +215,8 @@
     cacheEffective(effective, state.device);
     try { localStorage.setItem(DEVICE_KEY, state.device); } catch (e) {}
     applySkinLayout(layoutForDevice(effective, state.device));
+    // The owner's layout-lock policy hides the layout grips (RFC #22969 S-17).
+    if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!payload.lock_layout);
     renderMenu();
     document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));
   }
@@ -210,6 +251,179 @@
     return data;
   }
 
+  // ── ?skin= try-on bar (RFC #22969 S-10, issue #23020) ─────────────────
+  //
+  // The engine already applied the tried skin before first paint (resolve
+  // order step 2), so this bar only has to say what is happening and offer
+  // the three moves: share the URL, keep the look, or go back. It is a slim
+  // bar, never a modal, and it never appears for ?skin=off — safe mode has
+  // its own affordance.
+
+  function tryOnParamFor(href) {
+    try { return new URL(href).searchParams.get('skin') || ''; } catch (e) { return ''; }
+  }
+
+  // A try-on ref is any ref the engine would apply, except safe mode.
+  function tryOnRefFor(href) {
+    var param = tryOnParamFor(href);
+    if (!param || param === TRYON_SAFE_MODE) return '';
+    var valid = window.hiveSkinValidRef ? window.hiveSkinValidRef(param) : true;
+    return valid ? param : '';
+  }
+
+  function stripSkinParam(href) {
+    try {
+      var u = new URL(href);
+      u.searchParams.delete('skin');
+      return u.pathname + u.search + u.hash;
+    } catch (e) { return href; }
+  }
+
+  function tryOnName(ref, payload) {
+    var bare = String(ref || '').split('@')[0];
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i].id === ref || skins[i].id === bare) return skins[i].name || skins[i].id;
+    }
+    return '';
+  }
+
+  function tryOnBarHTML(ref, name, viewerChoice) {
+    // Safe mode never raises this bar — not even if a future caller forgets
+    // the exclusion tryOnRefFor already applies.
+    if (!ref || ref === TRYON_SAFE_MODE) return '';
+    var label = name || ref;
+    return '<span class="skin-tryon-label">🎨 Trying on <strong>' + skinEsc(label) + '</strong>'
+      + '<span class="skin-tryon-note"> — preview for this tab only, nothing saved</span></span>'
+      + '<span class="skin-tryon-actions">'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTryOnCopy">Copy skin link</button>'
+      + (viewerChoice === false ? '' : '<button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTryOnApply">Apply</button>')
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTryOnDismiss">Dismiss</button>'
+      + '</span>';
+  }
+
+  function mountTryOnBar(ref) {
+    if (document.getElementById(TRYON_BAR_ID)) return;
+    var bar = document.createElement('div');
+    bar.id = TRYON_BAR_ID;
+    bar.className = 'skin-tryon-bar';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = tryOnBarHTML(ref, '', true);
+    var host = document.body || document.documentElement;
+    if (!host) return;
+    host.insertBefore(bar, host.firstChild);
+  }
+
+  // updateTryOnBar refreshes the bar in place once the catalogue answers: the
+  // skin's display name replaces the raw ref, and a hive with viewer_choice
+  // off drops the Apply button (the server would refuse the pick with
+  // SKIN-SELECT-003 anyway). In-place, so nothing flashes.
+  function updateTryOnBar() {
+    var bar = document.getElementById(TRYON_BAR_ID);
+    if (!bar || !state.tryOn) return;
+    var payload = state.payload || {};
+    bar.innerHTML = tryOnBarHTML(state.tryOn, tryOnName(state.tryOn, payload), payload.viewer_choice);
+  }
+
+  function removeTryOnBar() {
+    var bar = document.getElementById(TRYON_BAR_ID);
+    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+  }
+
+  // endTryOn returns the tab to the stored look: the URL loses the try-on
+  // parameter (so a reload keeps the decision), the bar goes away and the
+  // engine's stylesheet link steps aside for whoever owns the look next.
+  function endTryOn() {
+    state.tryOn = '';
+    try { history.replaceState(null, '', stripSkinParam(window.location.href)); } catch (e) {}
+    removeTryOnBar();
+    if (window.hiveSkinUnapply) window.hiveSkinUnapply();
+  }
+
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  function copyText(text) {
+    return new Promise(function (resolve) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { resolve(true); }, function () { resolve(legacyCopy(text)); });
+      } else {
+        resolve(legacyCopy(text));
+      }
+    });
+  }
+
+  // Copy skin link shares the whole current URL, try-on parameter included,
+  // so the recipient lands in the same preview.
+  function tryOnCopy() {
+    copyText(window.location.href).then(function (ok) {
+      toast(ok ? 'Skin link copied' : 'Could not copy the link — copy it from the address bar', ok ? 'success' : 'error');
+    });
+  }
+
+  // Apply persists the tried skin as this viewer's pick through the same
+  // selection API the switcher uses, then ends the try-on. The refreshed
+  // payload (fetched while the try-on still owned the look) is the new
+  // selection, so painting it changes nothing visually — no flash.
+  async function tryOnApply() {
+    var ref = state.tryOn;
+    if (!ref) return;
+    try {
+      await choose(ref, 'person');
+      endTryOn();
+      if (state.payload) applyPayload(state.payload);
+    } catch (e) {
+      toast(e.message || String(e), 'error');
+    }
+  }
+
+  // Dismiss drops the preview and paints the stored look from the payload
+  // fetched while the try-on was active (the default look when nothing is
+  // stored).
+  function tryOnDismiss() {
+    endTryOn();
+    if (state.payload) applyPayload(state.payload);
+  }
+
+  // ── Gallery hover preview (RFC #22969 S-11) ───────────────────────────
+  //
+  // A hovered gallery card paints its skin through the engine's stylesheet
+  // link; leaving the card restores whatever look was active before the
+  // hover — the stored pick, or the default when none was. The empty id is
+  // the "Hive default" card, whose preview is the default look itself.
+  var previewPrev;
+
+  function galleryPreview() {
+    if (previewPrev === undefined) previewPrev = window.hiveSkinCurrent ? window.hiveSkinCurrent() : '';
+    var id = this && this.dataset ? this.dataset.skinId : '';
+    if (!id) {
+      if (window.hiveSkinUnapply) window.hiveSkinUnapply();
+      return;
+    }
+    if (window.hiveSkinApply) window.hiveSkinApply(id);
+  }
+
+  function galleryPreviewClear() {
+    if (previewPrev === undefined) return;
+    var prev = previewPrev;
+    previewPrev = undefined;
+    if (!window.hiveSkinApply) return;
+    if (prev) window.hiveSkinApply(prev);
+    else if (window.hiveSkinUnapply) window.hiveSkinUnapply();
+  }
+
   // ── Topbar quick switcher ─────────────────────────────────────────────
   function swatchHTML(swatches) {
     if (!swatches || !swatches.length) return '';
@@ -238,7 +452,7 @@
       rows.push('<button type="button" class="skin-menu-row' + (s.id === selected ? ' is-selected' : '') + '" role="menuitem" data-ux-tier="beginner" data-action="hiveSkinChoose" data-skin-id="' + skinEsc(s.id) + '">' + swatchHTML(s.swatches) + '<span class="skin-menu-name">' + skinEsc(s.name || s.id) + '</span><span class="skin-menu-meta">' + skinEsc(s.version || '') + '</span></button>');
     });
     if (!skins.length) {
-      rows.push('<div class="skin-menu-empty">No skins saved yet. Make one in Settings, Appearance, Skin Studio.</div>');
+      rows.push('<div class="skin-menu-empty">No skins saved yet. Make one in Settings, Skins, Skin Studio.</div>');
     }
     rows.push('<div class="skin-menu-footer"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinOpenStudio">Skin Studio</button></div>');
     menu.innerHTML = rows.join('');
@@ -277,7 +491,7 @@
 
   function openStudio() {
     closeMenu();
-    if (typeof openConfigDialog === 'function') openConfigDialog('governor', null, 'Appearance');
+    if (typeof openConfigDialog === 'function') openConfigDialog('governor', null, 'Skins');
   }
 
   // ── Device changes ────────────────────────────────────────────────────
@@ -313,6 +527,10 @@
     if (window.__hiveSkinBoot && window.__hiveSkinBoot.layouts) {
       applySkinLayout(layoutForDevice({ layouts: window.__hiveSkinBoot.layouts }, state.device));
     }
+    // The try-on bar mounts before the first fetch so it is on the page with
+    // the first interactive paint — the engine already painted the skin.
+    state.tryOn = tryOnRefFor(window.location.href);
+    if (state.tryOn) mountTryOnBar(state.tryOn);
     var coachChoice = takeCoachSelection();
     if (coachChoice) {
       choose(coachChoice, 'person').catch(function () { refresh(); });
@@ -340,11 +558,21 @@
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinPaintSwatches = paintSwatches;
+  window.hiveSkinTryOnParamFor = tryOnParamFor;
+  window.hiveSkinTryOnRefFor = tryOnRefFor;
+  window.hiveSkinTryOnBarHTML = tryOnBarHTML;
+  window.hiveSkinStripTryOnParam = stripSkinParam;
 
   // Data-action handlers (dispatched through window[action] by core.js).
   window.toggleSkinMenu = toggleMenu;
   window.hiveSkinChoose = chooseFromMenu;
   window.hiveSkinOpenStudio = openStudio;
+  window.hiveSkinTryOnCopy = tryOnCopy;
+  window.hiveSkinTryOnApply = tryOnApply;
+  window.hiveSkinTryOnDismiss = tryOnDismiss;
+  window.hiveSkinGalleryPreview = galleryPreview;
+  window.hiveSkinGalleryPreviewClear = galleryPreviewClear;
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

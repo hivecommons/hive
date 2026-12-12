@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"fmt"
+	"strings"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -21,17 +22,29 @@ type stackedPRTransport interface {
 const (
 	stackCarriedSkipReason     = "carried"
 	nativeStackLayerSkipReason = "native-stack-layer"
+	// stackRetargetedSkipReason refuses a layer the hive re-targeted after
+	// the layer below it closed unmerged, until CI is green at the new base
+	// (hgithub.StackRetargetedLabel, hivecommons/hive#22847).
+	stackRetargetedSkipReason = "stack-retargeted"
 )
 
 // stackedSkipReason refuses a PR the merge lanes must not merge on its own:
 // one an open stack PR carries (the stack lands it), and a GitHub native
 // stack layer above the lowest open layer (GitHub merges a stack bottom-up;
 // the hive merges only the lowest open layer, after which GitHub re-targets
-// the next one). Merged layers do not count.
-// "" when neither applies.
+// the next one). Merged layers do not count. A layer the hive re-targeted
+// after the layer below closed unmerged is refused while it carries
+// hgithub.StackRetargetedLabel: the label comes off only once every check
+// has run again at the new base and passed, so an old-base green never
+// merges it. "" when none applies.
 func (c *Engine) stackedSkipReason(owner, repo string, pr *gh.PullRequest) string {
 	if c == nil || pr == nil {
 		return ""
+	}
+	for _, l := range pr.Labels {
+		if strings.EqualFold(l.GetName(), hgithub.StackRetargetedLabel) {
+			return stackRetargetedSkipReason
+		}
 	}
 	t, ok := c.transport.(stackedPRTransport)
 	if !ok || t == nil {

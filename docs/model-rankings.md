@@ -28,6 +28,20 @@ on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
 
+Rows are grouped read-time, so stored records and their IDs are unchanged
+(hivecommons/hive#23154). Executor, prewalk and advisor model ids that differ
+only in letter case or in a dash between version segments
+(`claude-sonnet-5-5` and `claude-sonnet-5.5`) are one configuration; a
+provider-routing prefix and a `:tag` such as `:128k` still name distinct
+configurations. A legacy record from a CLI that never reports prewalk or
+advisor reads as `roles not reported`, so it joins that CLI's current rows;
+legacy omp records keep their `legacy / unknown` gap. The bold heading names
+the canonical model, its effort and the CLI (for example
+**claude-sonnet-5.5 (medium) · claude**), and the hover text lists the raw
+spellings folded into the row (`seen as: claude-sonnet-5-5, claude-sonnet-5.5`).
+If two rows of one model would still read alike, the heading appends the
+role, prefix, tag or configuration ID that differs.
+
 The rule:
 
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
@@ -79,7 +93,7 @@ Each row reports how broad its evidence is:
 | --- | --- |
 | `distinct_contributors` | Distinct hub usernames whose runs produced the row. A row with no runs counts distinct PR authors instead. |
 | `distinct_repos` | Distinct repositories across the row's runs and PRs. |
-| `distinct_configurations` | Distinct run configurations (executor, effort, prewalk and advisor). A row with no runs counts the configurations its PR trailers record. |
+| `distinct_configurations` | Distinct run configurations (executor, effort, prewalk and advisor), after the read-time spelling and role-reporting grouping above. A row with no runs counts the configurations its PR trailers record. |
 | `top_contributor_share`, `top_configuration_share` | The largest single contributor's and configuration's share of the row's runs (or PRs, when it has no runs). |
 | `concentrated` | True when either share is above the concentration threshold. The dashboard shows this as a **single setup** badge. |
 

@@ -3092,10 +3092,10 @@ func (s *Server) isPublicPath(path string) bool {
 		// public, so its same-origin theme CSS and contributor-scoped picker data
 		// must be public too. The owner-only config API remains private.
 		return true
-	case path == "/api/skins" || path == "/api/skin.css":
-		// Built-in skin catalogue and compiled skin CSS (ADR-0102). Public for
-		// the same reason as /api/themes and /api/theme.css, which they wrap:
-		// they carry only presentation, never data or permissions.
+	case path == "/api/skins" || path == "/api/skin.css" || path == "/api/skin/layout":
+		// Built-in skin catalogue and compiled skin CSS and layout (ADR-0102).
+		// Public for the same reason as /api/themes and /api/theme.css, which
+		// they wrap: they carry only presentation, never data or permissions.
 		return true
 	case strings.HasPrefix(path, "/api/skins/"):
 		// Skin manifests (GET /api/skins/{owner}/{slug}/{version}, ADR-0102):
@@ -4733,7 +4733,7 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 	// failing, none arriving). A warning never changes the overall verdict:
 	// the hive still works on the polling cadence.
 	{
-		st, detail, snap := webhookHealthCheck()
+		st, detail, snap := s.webhookHealthCheck()
 		wh := map[string]any{"status": st, "detail": detail, "mode": string(snap.Mode), "rejected_1h": snap.Rejected1h, "verification": snap.Verification}
 		if snap.ReasonCode != "" {
 			wh["mode_reason_code"] = snap.ReasonCode
@@ -4826,7 +4826,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	status := s.status
 	snapshot := s.statusForDashboard(status, now)
 	s.statusMu.RUnlock()
-	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
+	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: s.webhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
 	if s.deps != nil && s.deps.EvalLoop != nil {
 		loop := s.deps.EvalLoop()
 		payload.EvalLoopStatus = &loop
@@ -6125,7 +6125,7 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// Webhook receiver cause (see health_webhooks.go): listed, but it does not
 	// count toward warns, so it never changes the summary verdict that drives
 	// the header pill and DeepHealth — the hive works on polling.
-	if st, detail, _ := webhookHealthCheck(); st != "" {
+	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
 	}
 

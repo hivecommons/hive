@@ -34,6 +34,7 @@ body.onboarding-gate-open #oc-health,
 body.onboarding-gate-open #oc-waiting-on-you,
 body.onboarding-gate-open #oc-meeting-indicator,
 body.onboarding-gate-open #oc-subscription-gauge,
+body.onboarding-gate-open #oc-gh-budget,
 body.onboarding-gate-open .usage-mini {
   display: none !important;
 }

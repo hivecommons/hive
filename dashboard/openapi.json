@@ -42191,7 +42191,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42225,7 +42231,13 @@
                           "enum": [
                             "opened_pr",
                             "pushed_commit",
+                            "filed_issue",
+                            "closed",
+                            "claimed",
                             "commented",
+                            "requested_review",
+                            "edited_pr",
+                            "labelled",
                             "recorded_beads",
                             "stood_down",
                             "refused",
@@ -42260,7 +42272,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42301,6 +42319,14 @@
                           },
                           "sha": {
                             "type": "string"
+                          },
+                          "repo": {
+                            "type": "string",
+                            "description": "The repository of the item a filed_issue, closed, claimed, requested_review, edited_pr or labelled kick wrote to."
+                          },
+                          "number": {
+                            "type": "integer",
+                            "description": "The issue or pull request number of that item."
                           },
                           "beads": {
                             "type": "object",
@@ -44318,6 +44344,60 @@
           },
           "404": {
             "description": "Unknown skin, a skin from another owner, or a skin that does not apply to the requested surface"
+          }
+        }
+      }
+    },
+    "/api/skin/layout": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin layout snapshot",
+        "description": "Public. Compiles a skin's spec.layouts for a surface and form factor into the layout snapshot the dashboard applies (the shape dashboardApplySnapshotState consumes): section order, collapsed and hidden sections, grid spans, regions and widget chart preferences, plus the skin identity and the dashboard.skins.lock_layout policy. With no ?skin= it is the hive's default look; skin=off is safe mode; skin=local/overrides and the theme presets compile to the identity snapshot (template order, nothing moved), so a look-only skin never reorders anything.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin ref: hive/<id>[@version], a bare theme id, local/overrides or off."
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Surface to compile for: spoke, hub or contributor. Default spoke."
+          },
+          {
+            "name": "ff",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "base",
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "description": "Form factor whose layout block overlays the base block. Default base."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compiled layout snapshot"
+          },
+          "404": {
+            "description": "Unknown skin, or a skin that does not apply to the requested surface"
           }
         }
       }

@@ -28,8 +28,9 @@ import (
 // They are allowed here, and only here, when the PR is one the hive's own
 // agent opened (the audit trail's agent_pr_created entries, the same
 // ownership source the sweep uses) and the caller is the agent that opened
-// it. Any other PR, any other agent, and any PR the hive cannot attribute is
-// refused.
+// it, or the agent the sweep handed that PR's review to while the hand-off is
+// current (RoutedPR, hivecommons/hive#22880). Any other PR, any other agent,
+// and any PR the hive cannot attribute is refused.
 //
 // An agent may also retract its own mistake: DELETE of an issue comment or a
 // review comment is allowed only when GitHub says the comment was written by
@@ -152,6 +153,12 @@ type ReviewThreadGuard struct {
 	// (and, for a PR older than its window, the hive's durable record of
 	// relay-opened PRs), and whether the hive's own agent opened it at all.
 	OwnPR func(repo string, number int) (agent string, ok bool)
+	// RoutedPR, when set, returns the agent the review-feedback sweep last
+	// handed repo#number's review to, while that hand-off is current
+	// (hivecommons/hive#22880). That one agent may reply and post PR review
+	// comments on that one PR as well as the agent that opened it; it may
+	// not delete comments there. nil allows only the opener.
+	RoutedPR func(repo string, number int) (agent string, ok bool)
 	// HiveLogins returns the GitHub logins that are the hive's own identity
 	// (the App bot). A reference repo's write Login is added by the proxy.
 	HiveLogins func() []string
@@ -201,6 +208,23 @@ func (p *GitHubProxy) guardedReviewThreadGuard(failed *bool) ReviewThreadGuard {
 			a, ok := callPolicySeam(p, reviewOwnershipGate, policyCallbackTimeout, func() answer {
 				owner, owned := own(repo, number)
 				return answer{owner, owned}
+			})
+			if !ok {
+				*failed = true
+				return "", false
+			}
+			return a.agent, a.ok
+		}
+	}
+	if routed := g.RoutedPR; routed != nil {
+		g.RoutedPR = func(repo string, number int) (string, bool) {
+			type answer struct {
+				agent string
+				ok    bool
+			}
+			a, ok := callPolicySeam(p, reviewOwnershipGate, policyCallbackTimeout, func() answer {
+				agent, current := routed(repo, number)
+				return answer{agent, current}
 			})
 			if !ok {
 				*failed = true
@@ -290,21 +314,35 @@ func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, 
 		}
 		number = n
 	}
-	return ownPRCallerRefusal(g, w.repo, number, agentName)
+	return reviewCallerRefusal(g, w.repo, number, agentName, true)
 }
 
 // ownPRCallerRefusal refuses unless repo#number is a PR the hive's own agent
-// opened and agentName is that agent. Replies, PR review comments and
-// deletes all share it.
+// opened and agentName is that agent. Deletes use it as is.
 func ownPRCallerRefusal(g ReviewThreadGuard, repo string, number int, agentName string) (string, bool) {
+	return reviewCallerRefusal(g, repo, number, agentName, false)
+}
+
+// reviewCallerRefusal is ownPRCallerRefusal; with allowRouted, which replies
+// and PR review comments set, the agent the review-feedback sweep handed the
+// PR's review to (RoutedPR) is allowed too, on a PR the hive opened only
+// (hivecommons/hive#22880). The sweep falls back from an unavailable opener
+// to the review fixer; without this every reply that fixer drafted was
+// refused and handed to a person.
+func reviewCallerRefusal(g ReviewThreadGuard, repo string, number int, agentName string, allowRouted bool) (string, bool) {
 	owner, owned := g.OwnPR(repo, number)
 	if !owned {
 		return reviewThreadRefusalText(fmt.Sprintf("%s#%d was not opened by the hive's own agent", repo, number)), true
 	}
-	if !strings.EqualFold(owner, agentName) {
-		return reviewThreadRefusalText(fmt.Sprintf("%s#%d was opened by agent %s, not by %s", repo, number, owner, agentName)), true
+	if strings.EqualFold(owner, agentName) {
+		return "", false
 	}
-	return "", false
+	if allowRouted && g.RoutedPR != nil {
+		if routed, current := g.RoutedPR(repo, number); current && routed != "" && strings.EqualFold(routed, agentName) {
+			return "", false
+		}
+	}
+	return reviewThreadRefusalText(fmt.Sprintf("%s#%d was opened by agent %s, not by %s", repo, number, owner, agentName)), true
 }
 
 // noteRefusedReviewReply is called for every blocked request, whichever gate

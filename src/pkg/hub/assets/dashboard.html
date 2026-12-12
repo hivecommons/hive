@@ -171,6 +171,24 @@
     .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
 
+    /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
+       Spotlight surfaces over the marketplace catalogue, both filled by
+       loadHubSkinSpotlight() from the public /api/skins/jam and
+       /api/skins/week and hidden whenever those answer nothing. Colored
+       through the --hub-dashboard-* aliases like the skin card, so a skin
+       restyles its own spotlight along with the page. */
+    .hub-skin-jam { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid color-mix(in srgb, var(--hub-dashboard-accent) 45%, var(--hub-dashboard-line)); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-accent) 10%, transparent); }
+    .hub-skin-jam-title { color: var(--hub-dashboard-text); font-weight: 800; letter-spacing: 0.02em; }
+    .hub-skin-jam-text { color: var(--hub-dashboard-muted); }
+    .hub-skin-jam-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
+    .hub-skin-jam-link:hover, .hub-skin-jam-link:focus-visible { color: var(--hub-dashboard-text); }
+    .hub-skin-week { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
+    .hub-skin-week-label { font-size: var(--fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hub-dashboard-accent); }
+    .hub-skin-week-name { color: var(--hub-dashboard-text); font-weight: 700; }
+    .hub-skin-week-meta { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .hub-skin-week-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
+    .hub-skin-week-link:hover, .hub-skin-week-link:focus-visible { color: var(--hub-dashboard-text); }
+
     /* ── Hub getting-started gate (hub half of the spoke gate, #23061) ──
        While the viewer's only hive is still being set up, the gate owns the
        first screen: every other .content child hides. Colored through the
@@ -988,6 +1006,25 @@
             </button>
             <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
           </div>
+        </div>
+        <!-- Skin Jam banner (RFC #22969 S-50): the two-week launch jam,
+             admin-set on the hub (skin-jam.json in the catalogue root) and
+             shown only while its window is open. Presentation only. -->
+        <div id="hub-skin-jam" class="hub-skin-jam" hidden>
+          <span class="hub-skin-jam-title" id="hub-skin-jam-title">Skin Jam</span>
+          <span class="hub-skin-jam-text" id="hub-skin-jam-text"></span>
+          <a class="hub-skin-jam-link" id="hub-skin-jam-link" href="/skins" target="_blank" rel="noopener">Enter ↗</a>
+        </div>
+        <!-- Skin of the Week (RFC #22969 S-50): the catalogue's spotlight
+             pick — admin-pinned or top-rated — with a live preview link.
+             Presentation only; hidden when the catalogue is empty. -->
+        <div id="hub-skin-week" class="hub-skin-week" hidden>
+          <span class="hub-skin-dots" id="hub-skin-week-dots" aria-hidden="true"></span>
+          <span class="hub-skin-week-label">Skin of the Week</span>
+          <span class="hub-skin-week-name" id="hub-skin-week-name">Skin</span>
+          <span class="hub-skin-week-meta" id="hub-skin-week-meta"></span>
+          <a class="hub-skin-week-link" id="hub-skin-week-preview" href="/skins" target="_blank" rel="noopener">Preview ↗</a>
+          <a class="hub-skin-week-link" id="hub-skin-week-detail" href="/skins" target="_blank" rel="noopener">Gallery ↗</a>
         </div>
         <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
         <!-- Image-pulls bar chart: per-release container-image PULLS of the
@@ -13107,6 +13144,50 @@
       card.hidden = false;
     }
 
+    /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
+       Both are public spotlight surfaces over the marketplace catalogue:
+       /api/skins/jam answers the admin-set banner while its window is
+       open, /api/skins/week the catalogue's pick (admin-pinned or
+       top-rated) with a live preview link into /skins/preview. Each half
+       fails hidden on its own, so a hub build without the marketplace
+       keeps today's page exactly. Presentation only, needs no user, and
+       is not awaited so it never delays the fleet loading. */
+    async function loadHubSkinSpotlight() {
+      try {
+        var resp = await fetch('/api/skins/jam');
+        if (resp.ok) {
+          var jam = await resp.json();
+          if (jam && jam.active) {
+            document.getElementById('hub-skin-jam-title').textContent = jam.title || 'Skin Jam';
+            document.getElementById('hub-skin-jam-text').textContent = jam.tagline ||
+              (jam.categories || []).join(' · ');
+            var jamLink = document.getElementById('hub-skin-jam-link');
+            if (jam.url) jamLink.setAttribute('href', jam.url);
+            document.getElementById('hub-skin-jam').hidden = false;
+          }
+        }
+      } catch (e) { /* hub build without the spotlight routes: stay hidden */ }
+      try {
+        var resp2 = await fetch('/api/skins/week');
+        if (!resp2.ok) return;
+        var data = await resp2.json();
+        var week = data && data.skin;
+        if (!week || !week.id) return;
+        document.getElementById('hub-skin-week-name').textContent = week.name || week.id;
+        var meta = [];
+        if (typeof week.rating === 'number' && week.rating > 0) meta.push('★ ' + week.rating.toFixed(1));
+        if (typeof week.installs === 'number' && week.installs > 0) meta.push(week.installs + (week.installs === 1 ? ' install' : ' installs'));
+        document.getElementById('hub-skin-week-meta').textContent = meta.join(' · ');
+        var preview = document.getElementById('hub-skin-week-preview');
+        if (week.preview) preview.setAttribute('href', week.preview);
+        var detail = document.getElementById('hub-skin-week-detail');
+        if (week.detail) detail.setAttribute('href', week.detail);
+        var dots = document.getElementById('hub-skin-week-dots');
+        if (dots) hubSkinFillDots(dots, week.swatches);
+        document.getElementById('hub-skin-week').hidden = false;
+      } catch (e) { /* hub build without the spotlight routes: stay hidden */ }
+    }
+
     /* ── Hub getting-started gate (RFC #22969; hub half of the spoke gate
        #23061 landed) ──
        While the viewer's ONLY hive is still being set up (forge app not
@@ -13586,8 +13667,10 @@
          loadDashViewPrefs() so the cached rows honour the active view. */
       paintCachedHives();
       /* Skin card is presentation-only and needs no user; not awaited so it
-         never delays the fleet loading. */
+         never delays the fleet loading. Neither is the S-50 spotlight
+         (Skin Jam banner + Skin of the Week). */
       loadHubSkinCard();
+      loadHubSkinSpotlight();
       /* Record the offset from here on. Attached before the awaits below so a
          scroll during a slow load is still captured. */
       window.addEventListener('scroll', persistHiveScroll, {passive: true});
