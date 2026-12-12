@@ -153,7 +153,7 @@ func effectiveModelsSplitRows(prs []ghpkg.PullRequest, runs []TaskRunRecord, win
 		row.Backends, row.Backend = joinedBackends(st.backends)
 		row.ModelSpellings = sortedModelSpellings(st.spellings)
 		row.Runtime = runConfigRuntime(st.rc)
-		row.Unattributed = row.Model == modelfamily.Unknown
+		row.Unattributed = unattributedStatsModel(row.Model)
 		row.failureAttribution = attribution
 		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(row)

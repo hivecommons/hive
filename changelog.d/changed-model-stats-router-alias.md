@@ -1,0 +1,1 @@
+- The model statistics now count a router alias under the upstream model the CLI recorded and keep an alias with no recorded upstream in its own unranked bucket, so an alias name is never ranked as a concrete model. (#23362)

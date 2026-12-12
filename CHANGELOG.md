@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-12 (v6.171.0)
+
+### Added
+
+- `hivectl tui` adds a read-only Contributors roster (`C`) backed by `GET /api/contributors`, keyed by contributor id with keyboard navigation and refresh, and a failed read is reported rather than shown as an empty roster ([#23382](https://github.com/hivecommons/hive/issues/23382)). The header now shows current system alerts and the running version, with "upgrade available" only when `GET /api/version` reports it; unavailable health reads show `unknown`, never an all-clear ([#23381](https://github.com/hivecommons/hive/issues/23381)).
+
+### Fixed
+
+- The dashboard's **Accept triage** row action retries a transient GitHub 5xx (500/502/503/504) on the label delete with bounded backoff and honours `Retry-After`, instead of failing the click after one attempt. When the retries are exhausted it re-reads the issue and reports what is actually true ("`needs-triage` is still present" or "already accepted, the retry was a no-op") with whether a retry is safe, rather than the raw "effect outcome uncertain, reconciliation required" ledger text; the audit entry records the outcome ([#22823](https://github.com/hivecommons/hive/issues/22823)).
+
 ## 2026-12-12 (v6.170.0)
 
 ### Added
