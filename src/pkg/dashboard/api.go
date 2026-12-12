@@ -725,6 +725,13 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
 	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
+	// Focused desktop widgets (RFC #22969 S-51 follow-up): one aggregate panel
+	// each, read-only and token-authenticated like the summary and the skin.
+	s.mux.HandleFunc("GET "+widgetActivityPath, s.handleWidgetActivity)
+	s.mux.HandleFunc("GET "+widgetCostPath, s.handleWidgetCost)
+	s.mux.HandleFunc("GET "+widgetGovernorPath, s.handleWidgetGovernor)
+	s.mux.HandleFunc("GET "+widgetContributorsPath, s.handleWidgetContributors)
+	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomers)
 	// The manifest is served with the display member resolved from
 	// dashboard.pwa_display; the exact path wins over the static "GET /"
 	// file server, and it is not an /api/ path, so the OpenAPI parity scan
