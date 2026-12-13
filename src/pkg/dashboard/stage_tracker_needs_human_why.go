@@ -115,6 +115,12 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		// (stage_tracker_hive_fix_stalled.go).
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceHiveFixStalled, Reason: reason}
 	}
+	if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" && !held {
+		// An actionable issue carrying a filed-for-help marker that refuses
+		// its filer when no release setting, contributor lane, or other
+		// eligible agent can claim it (stage_tracker_filed_for_help.go).
+		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceFiledForHelp, Reason: reason}
+	}
 	if held {
 		// A hold a person set is their own pause and waits on nobody; one
 		// the hive placed waits on a maintainer to lift it.

@@ -447,6 +447,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				}
 			}
 		}
+		if advisory == nil {
+			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
+		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
@@ -755,7 +758,7 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerOnHold(it) || it.Advisory != nil {
 		return false
 	}
-	if it.BlockedOwnerReason != "" {
+	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
 	if slices.ContainsFunc(it.Modifiers, func(m string) bool { return slices.Contains(stageTrackerNeedsHumanMods, m) }) {
