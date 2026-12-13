@@ -46,6 +46,20 @@ Accepted means a maintainer has recorded, on the RFC issue, that the direction i
 - Accepted workstreams that become release-line work are listed in [ROADMAP.md](../../ROADMAP.md), with links to the RFC issue or design document.
 - The RFC issue is closed when its implementation has landed: [#18642](https://github.com/hivecommons/hive/issues/18642) was closed as completed after its implementing pull request merged. A merged pull request to `v5` does not close issues on its own, so a maintainer or the hive closes the RFC and cites the pull request.
 
+## Spek RFCs that carry a plan
+
+A Spek session can publish only the RFC, with its structured plan in the RFC body (a hidden `<!-- spek:plan … -->` block; see the `plan` field in the [session publish API](api-reference/sessions.md)). Nothing is filed or worked from that plan until the RFC is released.
+
+- **Release.** The maintainer's decision comment is authoritative, and `approved-direction` mirrors it: `/hive approve` and `/hive decision <text>` apply the label, and that label is what the hive reads. An RFC that also carries `hold` (or another hold label) is not released.
+- **Only hive-filed RFCs.** The plan is a hidden comment, so the hive files it only from an RFC its own App filed through the publish route, whose body only maintainers can edit. A plan block on anyone else's issue is ignored.
+- **Children.** On the next enumeration cycle after release, the hive files each task as a child issue in dependency order, the way `hive-open-issue --parent <RFC> --blocked-by <…>` does: a native sub-issue of the RFC, native blocked-by links to the already filed children of the task's `depends_on`, and a parent marker. Each child carries the Spek child marker (`task=<id>`), so it is treated as already specified, and the relay-made link lets it inherit the RFC's acknowledgement.
+- **Execution shape.** The RFC is marked `<!-- hive:bundle separate -->`: every task is its own issue and pull request, and only tasks whose dependencies have closed are worked, so independent tasks run in parallel.
+- **Checklist.** The RFC's Children checklist is rewritten from task ids to the filed issue numbers (`- [ ] #N — title`), so each box is ticked as its child closes as completed.
+- **Idempotent.** A task whose child is already a sub-issue of the RFC (matched by the task id in its marker) is never filed, edited or linked again, so a rerun or a restart files only the missing tasks. A child filed before an interruption but never linked is found by its exact title and adopted only when its marker names the same task.
+- **No `epic` label.** The hive does not add `epic` to the RFC; the umbrella marker alone keeps it from being claimed, and parent auto-close closes it with its last child unless the repository turns `parent_autoclose` off.
+
+Spek publishing for Jira, Linear and GitHub repositories without a hive is unchanged: Spek files those children itself.
+
 ## Where to see them
 
 - [Open RFCs and proposals](https://github.com/hivecommons/hive/issues?q=is%3Aissue+is%3Aopen+label%3Aproposal)
