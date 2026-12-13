@@ -136,3 +136,26 @@ func hasClaimedByHumanLabel(issue map[string]any) bool {
 func (h *ContributeWSHub) inFlightSkipChanged(itemKey, hold string) bool {
 	return h.admissionSkipChanged(itemKey, contributorAdmissionDecision{reason: withheldReasonInFlight + "\x00" + hold})
 }
+
+// recordRefusedHumanClaim records in the ledger the person's claim that the
+// claim gate refused a contributor for (hivecommons/hive#23609). The forge
+// can carry a claim the enumerator does not, such as a maintainer's fresh
+// assignment; without a ledger claim the Ready-work queue kept listing the
+// issue as offerable and every later ready offered it again. Once recorded,
+// issueHolds reads it as a ledger hold, so both surfaces skip the issue until
+// the person's claim lapses or is released. An issue that already has a live
+// ledger claim is left as it is.
+func (h *ContributeWSHub) recordRefusedHumanClaim(repoFull string, number int, reason string) {
+	login, ok := claims.ParseHumanClaimReason(reason)
+	l := h.claimsLedger()
+	if !ok || l == nil {
+		return
+	}
+	if _, held := l.Lookup(repoFull, number); held {
+		return
+	}
+	if _, err := l.Claim(claims.Request{Repo: repoFull, Issue: number, Holder: login, Kind: claims.KindHuman}); err != nil {
+		h.logger.Warn("[claims] human claim not recorded after refusing a contributor",
+			"repo", repoFull, "number", number, "by", login, "error", err)
+	}
+}

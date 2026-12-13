@@ -1967,6 +1967,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// reclaim window; other contributors are judged on their own.
 			if _, human := claims.ParseHumanClaimReason(result.Reason); human && err == nil {
 				h.bookReclaimCooldown(identityOf(c), chosen.ref.Key())
+				// #23609: record the person's claim so the Ready-work
+				// queue and every later ready treat the issue as held.
+				h.recordRefusedHumanClaim(chosen.repoFull, chosen.number, result.Reason)
 			}
 			// hivecommons/hive#23609: a refusal (not an error) says this one
 			// issue is held; the rest of the ready work is not. Scan again

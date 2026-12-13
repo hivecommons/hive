@@ -104,6 +104,46 @@ func TestIssueHolds_RefusedAtCommitTriesNextCandidate(t *testing.T) {
 	}
 }
 
+// The person's claim the gate refused a contributor for is recorded in the
+// ledger, so the next ready and the Ready-work queue treat the issue as held
+// rather than offering it again (hivecommons/hive#23614 review).
+func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		intgIssue(1, "assigned on the forge", "someone", nil),
+		intgIssue(2, "free", "someone", nil),
+	)
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+		if req.Kind == claims.KindContributor && req.Repo == "myorg/repo1" && req.Issue == 1 {
+			return claims.HumanClaimAssignedReason("", "clubanderson"), nil
+		}
+		return "", nil
+	})
+	c := heldTestConn(hub)
+
+	if msg := hub.selectTask(c); msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 after #1 was refused at commit, got %+v", msg)
+	}
+	got, ok := l.Lookup("myorg/repo1", 1)
+	if !ok || got.Kind != claims.KindHuman || got.Holder != "clubanderson" {
+		t.Fatalf("ledger claim on #1 = %+v (live %v), want clubanderson's human claim", got, ok)
+	}
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	for _, item := range snap.queue {
+		if item.Number == 1 {
+			t.Fatalf("person-claimed #1 listed in the ready queue after the refusal: %+v", snap.queue)
+		}
+	}
+	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
+	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, "clubanderson") {
+		t.Fatalf("withheld row for #1 = %+v (found %v), want in_flight naming clubanderson", item, found)
+	}
+	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
+		t.Fatal("assigner would still offer #1 to another contributor")
+	}
+}
+
 // The public ?withheld=1 queue names the account holding an in-flight issue,
 // never the relay session label (hivecommons/hive#23614 review).
 func TestIssueHolds_RelayHoldOmitsSessionLabel(t *testing.T) {
