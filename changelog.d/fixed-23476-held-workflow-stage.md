@@ -1,1 +1,0 @@
-- Fork PRs waiting for workflow approval keep their stage while CI evidence reloads after a restart, avoiding extra label-triggered runs. Hosted hive owners can also set the optional stage-label debounce in Settings or via admin MCP ([#23476](https://github.com/hivecommons/hive/issues/23476)).
