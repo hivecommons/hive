@@ -3966,21 +3966,49 @@ func (s *HubServer) consumePendingGitHubAppConfig(hiveID string) *HeartbeatGitHu
 	return cfg
 }
 
-// publicRegistryHivesLocked returns copies of the registry rows the public
-// registry serves: public hives only, without a duplicate offline BYO row
-// of a public hosted hive, and without the admin-only fields. The hub MCP's
-// list_registry and contributor_trust_tiers read the same rows (#23473).
-// The caller holds s.mu.
-func (s *HubServer) publicRegistryHivesLocked() []RegistryEntry {
+// livePrivateSaaSHiveIDs returns the IDs of the hosted hives whose SaaS
+// record is private now. A registry row carries the SaaS visibility only as
+// of its last heartbeat; the public rule takes the stricter of the two, so a
+// hive made private is hidden at once on every surface (#23626). hives comes
+// from listSaaSHives, which reads the SaaS store: call it without s.mu.
+func livePrivateSaaSHiveIDs(hives []SaaSHive) map[string]bool {
+	private := make(map[string]bool)
+	for _, h := range hives {
+		if !h.IsPublic {
+			private[h.ID] = true
+		}
+	}
+	return private
+}
+
+// sweepStaleHives drops rows past staleRemoveAge and refreshes the stored
+// Online flag, so the public rule reads current rows.
+func (s *HubServer) sweepStaleHives() {
+	s.mu.Lock()
+	offlineEvents := s.markStaleHives()
+	s.mu.Unlock()
+	s.flushOfflineEvents(offlineEvents)
+}
+
+// publicRegistryHivesLocked is the one rule for which registry rows are
+// public. It returns copies of the rows GET /api/registry serves: public
+// hives only (the row's flag and the live SaaS record, livePrivate, must
+// both say public), without a duplicate offline BYO row of a public hosted
+// hive, and without the admin-only fields. The hub MCP's list_registry,
+// contributor_trust_tiers and list_hives read the same rows (#23473,
+// #23626). Online is the stored flag: run sweepStaleHives first. The caller
+// holds s.mu.
+func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []RegistryEntry {
+	public := func(h *RegistryEntry) bool { return h.IsPublic && !livePrivate[h.ID] }
 	hostedNames := make(map[string]bool)
-	for _, h := range s.registry.Hives {
-		if h.IsPublic && h.HiveType == "hosted" {
+	for i := range s.registry.Hives {
+		if h := &s.registry.Hives[i]; public(h) && h.HiveType == "hosted" {
 			hostedNames[h.Name] = true
 		}
 	}
 	var out []RegistryEntry
 	for _, h := range s.registry.Hives {
-		if !h.IsPublic {
+		if !public(&h) {
 			continue
 		}
 		if h.HiveType != "hosted" && !h.Online && hostedNames[h.Name] {
@@ -4000,12 +4028,10 @@ func (s *HubServer) publicRegistryHivesLocked() []RegistryEntry {
 }
 
 func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	offlineEvents := s.markStaleHives()
-	s.mu.Unlock()
-	s.flushOfflineEvents(offlineEvents)
+	livePrivate := livePrivateSaaSHiveIDs(listSaaSHives())
+	s.sweepStaleHives()
 	s.mu.RLock()
-	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked()}
+	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked(livePrivate)}
 	// #5691: repo-ownership overlaps, derived from the repo lists already in the
 	// response. Computed over the FILTERED set so the answer is consistent with
 	// the hives the caller can actually see — naming a conflict with a hive that
