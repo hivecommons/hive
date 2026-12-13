@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 520" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#111"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="980" height="520" fill="#ffffff"/>
+  <text x="20" y="30" font-size="18" font-weight="bold" fill="#111">Keyboard reorder of a sidebar group (focus on the group grip)</text>
+
+  <rect x="20" y="60" width="200" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="34" y="84" fill="#111">Grip focused</text>
+  <text x="34" y="104" font-size="13" fill="#333">(layout lock off)</text>
+
+  <polygon points="380,48 470,88 380,128 290,88" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="352" y="93" fill="#111">Key?</text>
+  <line x1="220" y1="88" x2="288" y2="88" stroke="#111" marker-end="url(#a)"/>
+
+  <rect x="560" y="40" width="390" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="574" y="64" fill="#111">Move one visible position, save,</text>
+  <text x="574" y="84" fill="#111">announce "Usage group, position 3 of 9"</text>
+  <line x1="470" y1="78" x2="558" y2="66" stroke="#111" marker-end="url(#a)"/>
+  <text x="484" y="62" font-size="13" fill="#111">Alt+↑/↓</text>
+
+  <rect x="290" y="180" width="180" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="304" y="204" fill="#111">Picked up</text>
+  <text x="304" y="224" font-size="13" fill="#333">remember start order</text>
+  <line x1="380" y1="128" x2="380" y2="178" stroke="#111" marker-end="url(#a)"/>
+  <text x="388" y="158" font-size="13" fill="#111">Space / Enter</text>
+
+  <polygon points="380,280 470,320 380,360 290,320" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="352" y="325" fill="#111">Key?</text>
+  <line x1="380" y1="236" x2="380" y2="278" stroke="#111" marker-end="url(#a)"/>
+
+  <rect x="560" y="200" width="390" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="574" y="224" fill="#111">Move one visible position (skip hidden</text>
+  <text x="574" y="244" fill="#111">groups), keep focus, announce position</text>
+  <line x1="470" y1="310" x2="560" y2="250" stroke="#111" marker-end="url(#a)"/>
+  <text x="488" y="270" font-size="13" fill="#111">↑ / ↓</text>
+  <path d="M 560 228 C 520 228 500 200 472 200" fill="none" stroke="#111" marker-end="url(#a)"/>
+  <text x="482" y="190" font-size="13" fill="#111">still picked up</text>
+
+  <rect x="560" y="300" width="390" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="574" y="324" fill="#111">Drop: save order to the layout,</text>
+  <text x="574" y="344" fill="#111">announce "Dropped Usage, position 3 of 9"</text>
+  <line x1="470" y1="322" x2="558" y2="326" stroke="#111" marker-end="url(#a)"/>
+  <text x="482" y="342" font-size="13" fill="#111">Space / Enter</text>
+
+  <rect x="560" y="400" width="390" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="574" y="424" fill="#111">Cancel: restore start order (nothing</text>
+  <text x="574" y="444" fill="#111">saved), announce "Move cancelled"</text>
+  <line x1="380" y1="360" x2="558" y2="428" stroke="#111" marker-end="url(#a)"/>
+  <text x="430" y="408" font-size="13" fill="#111">Escape</text>
+
+  <rect x="20" y="400" width="260" height="56" fill="#fff" stroke="#111" stroke-width="1.5"/>
+  <text x="34" y="424" fill="#111">Focus leaves the grip</text>
+  <text x="34" y="444" font-size="13" fill="#333">while picked up → treated as Drop</text>
+  <line x1="290" y1="340" x2="200" y2="398" stroke="#111" marker-end="url(#a)"/>
+  <text x="196" y="372" font-size="13" fill="#111">blur</text>
+
+  <text x="20" y="496" font-size="13" fill="#333">Click-only alternative: the ▲ / ▼ buttons perform the same single visible-position move and save. All paths no-op while the layout lock is on.</text>
+</svg>

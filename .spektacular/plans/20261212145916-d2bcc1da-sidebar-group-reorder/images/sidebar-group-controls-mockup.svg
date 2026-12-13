@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 560" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect x="0" y="0" width="980" height="560" fill="#ffffff"/>
+  <text x="20" y="30" font-size="18" font-weight="bold" fill="#111">Sidebar group heading controls (runtime-injected; static label markup unchanged)</text>
+
+  <!-- Expanded group, hovered/focused -->
+  <text x="20" y="66" font-size="15" font-weight="bold" fill="#111">A. Expanded group, hovered or focused</text>
+  <rect x="20" y="78" width="440" height="190" fill="#ffffff" stroke="#222" stroke-width="1.5"/>
+  <rect x="30" y="90" width="420" height="34" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <rect x="38" y="96" width="24" height="22" fill="#ffffff" stroke="#222"/>
+  <text x="44" y="112" fill="#111">⠿</text>
+  <rect x="70" y="96" width="220" height="22" fill="#ffffff" stroke="#222"/>
+  <text x="78" y="112" fill="#111">▾ USAGE</text>
+  <rect x="352" y="96" width="40" height="22" fill="#ffffff" stroke="#222"/>
+  <text x="364" y="112" fill="#111">▲</text>
+  <rect x="400" y="96" width="40" height="22" fill="#ffffff" stroke="#222"/>
+  <text x="412" y="112" fill="#111">▼</text>
+  <text x="56" y="150" fill="#111">🪙 Tokens</text>
+  <text x="56" y="178" fill="#111">💵 Cost</text>
+  <text x="40" y="214" font-size="13" fill="#333">Links keep their existing grip gutter, hide toggle and order.</text>
+  <text x="40" y="236" font-size="13" fill="#333">Moving the group moves heading + all links together.</text>
+
+  <!-- callouts for A -->
+  <line x1="50" y1="96" x2="50" y2="294" stroke="#222"/>
+  <text x="20" y="312" font-size="13" fill="#111">1. Group grip (button):</text>
+  <text x="20" y="330" font-size="13" fill="#111">drag; Space/Enter pick up;</text>
+  <text x="20" y="348" font-size="13" fill="#111">Alt+↑/↓ single step</text>
+  <line x1="180" y1="118" x2="230" y2="294" stroke="#222"/>
+  <text x="200" y="312" font-size="13" fill="#111">2. Heading toggle (button,</text>
+  <text x="200" y="330" font-size="13" fill="#111">aria-expanded): Enter/Space</text>
+  <text x="200" y="348" font-size="13" fill="#111">collapses / expands</text>
+  <line x1="396" y1="118" x2="420" y2="294" stroke="#222"/>
+  <text x="380" y="312" font-size="13" fill="#111">3. Move up / Move down</text>
+  <text x="380" y="330" font-size="13" fill="#111">(buttons, shown on hover or</text>
+  <text x="380" y="348" font-size="13" fill="#111">focus; disabled at the ends)</text>
+
+  <!-- Collapsed group with markers -->
+  <text x="520" y="66" font-size="15" font-weight="bold" fill="#111">B. Collapsed groups with markers</text>
+  <rect x="520" y="78" width="440" height="190" fill="#ffffff" stroke="#222" stroke-width="1.5"/>
+  <rect x="530" y="92" width="420" height="30" fill="#ffffff" stroke="#222"/>
+  <text x="542" y="112" fill="#111">▸ DASHBOARD</text>
+  <circle cx="900" cy="107" r="7" fill="#ffffff" stroke="#111" stroke-width="2"/>
+  <text x="914" y="112" font-size="13" fill="#111">!</text>
+  <rect x="530" y="134" width="420" height="30" fill="#ffffff" stroke="#111" stroke-width="3"/>
+  <text x="542" y="154" fill="#111">▸ USAGE</text>
+  <text x="820" y="154" font-size="13" fill="#111">current page</text>
+  <rect x="530" y="176" width="420" height="30" fill="#ffffff" stroke="#222"/>
+  <text x="542" y="196" fill="#111">▾ RESOURCES</text>
+  <text x="560" y="226" fill="#111">📦 Projects   👥 Contributors</text>
+  <text x="532" y="256" font-size="13" fill="#333">Collapsed = only the heading row shows (class, not hidden/style).</text>
+
+  <text x="520" y="312" font-size="13" fill="#111">4. Waiting marker: a link inside has a non-zero</text>
+  <text x="520" y="330" font-size="13" fill="#111">attention badge (e.g. "waiting on you", Inbox).</text>
+  <text x="520" y="358" font-size="13" fill="#111">5. Active marker: the current page's link is in</text>
+  <text x="520" y="376" font-size="13" fill="#111">this collapsed group; the group stays collapsed.</text>
+  <text x="520" y="404" font-size="13" fill="#111">Both markers are also spoken via the toggle's name.</text>
+
+  <!-- Drop indicator -->
+  <text x="20" y="410" font-size="15" font-weight="bold" fill="#111">C. Dragging a group: drop slots exist only between groups</text>
+  <rect x="20" y="422" width="440" height="30" fill="#ffffff" stroke="#222"/>
+  <text x="32" y="442" fill="#111">COLLABORATE (+ its links)</text>
+  <line x1="20" y1="466" x2="460" y2="466" stroke="#111" stroke-width="4"/>
+  <text x="470" y="471" font-size="13" fill="#111">drop indicator between groups</text>
+  <rect x="20" y="480" width="440" height="30" fill="#ffffff" stroke="#222"/>
+  <text x="32" y="500" fill="#111">AGENTS (+ its links)</text>
+  <text x="20" y="540" font-size="13" fill="#333">Hovering over a group's links snaps to that group's nearer edge; a link can never be a drop target for a group, and vice versa.</text>
+</svg>
