@@ -1,0 +1,1 @@
+- The `/ask` canvas "CI queue by repo" prompt now renders a generated CI view from the new `GET /api/canvas/ci`: total CI runs in the last 24 hours and a runs-per-repo table, pinnable like other cards.

@@ -1,13 +1,17 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 func canvasTestStatus() *StatusPayload {
@@ -98,6 +102,220 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 		if row[0] == "boxed-bad" && row[1] != "run failed" {
 			t.Errorf("boxed-bad state = %q, want %q", row[1], "run failed")
 		}
+	}
+}
+
+// TestBuildHealthCanvasNeedsAttentionCard pins the proactive card
+// (hivecommons/hive#23502): a degraded snapshot leads with a "Needs
+// attention" text card stating the counts, then a link to the page that
+// fixes it, before any stat. canvasTestStatus has 3 stopped (zeta,
+// alpha, boxed-bad), 1 needing login (alpha) and 1 paused (paused-one).
+// The sentence counts alpha once, under needs login, so it reports 2
+// stopped: three problem agents in all, not four.
+func TestBuildHealthCanvasNeedsAttentionCard(t *testing.T) {
+	comps := buildHealthCanvas(canvasTestStatus())
+	if len(comps) < 2 {
+		t.Fatalf("components = %+v, want at least the attention pair", comps)
+	}
+	first, second := comps[0], comps[1]
+	if first.Type != "text" || first.Title != "Needs attention" {
+		t.Fatalf("first component = %+v, want the Needs attention text card ordered first", first)
+	}
+	if want := "2 agents stopped, 1 needs login, 1 paused."; first.Text != want {
+		t.Errorf("Needs attention text = %q, want %q", first.Text, want)
+	}
+	if second.Type != "link" || second.URL != canvasFixAgentsURL || second.Label == "" {
+		t.Errorf("second component = %+v, want a link card to %s", second, canvasFixAgentsURL)
+	}
+	for i, c := range comps {
+		if c.Title == "Needs attention" && i != 0 {
+			t.Errorf("Needs attention card at index %d, want only at 0", i)
+		}
+	}
+}
+
+// TestBuildHealthCanvasHealthyHasNoAttentionCard: a healthy hive (every
+// agent running, held by schedule or starting; none needs login or is
+// paused) gets no proactive card and opens with the headline stats.
+func TestBuildHealthCanvasHealthyHasNoAttentionCard(t *testing.T) {
+	st := &StatusPayload{
+		Governor: FrontendGovernor{Mode: "idle"},
+		Agents: []FrontendAgent{
+			{Name: "scanner", State: "running"},
+			{Name: "sleeper", State: "stopped", OffByCadence: true},
+			{Name: "booter", State: "stopped", Starting: true},
+		},
+	}
+	comps := buildHealthCanvas(st)
+	for _, c := range comps {
+		if c.Type == "text" || c.Type == "link" {
+			t.Errorf("healthy snapshot emitted %+v, want no attention card", c)
+		}
+	}
+	if len(comps) == 0 || comps[0].Type != "stat" || comps[0].Label != "Agents running" {
+		t.Errorf("first component = %+v, want the Agents running stat", comps)
+	}
+}
+
+func TestCanvasNeedsAttentionWording(t *testing.T) {
+	for _, tc := range []struct {
+		stopped, login, paused int
+		want                   string
+	}{
+		{1, 0, 0, "1 agent stopped."},
+		{0, 2, 0, "2 need login."},
+		{0, 0, 3, "3 paused."},
+		{2, 1, 0, "2 agents stopped, 1 needs login."},
+	} {
+		got := canvasNeedsAttention(tc.stopped, tc.login, tc.paused)
+		if len(got) != 2 || got[0].Text != tc.want {
+			t.Errorf("canvasNeedsAttention(%d,%d,%d) = %+v, want text %q", tc.stopped, tc.login, tc.paused, got, tc.want)
+		}
+	}
+	if got := canvasNeedsAttention(0, 0, 0); got != nil {
+		t.Errorf("healthy = %+v, want nil", got)
+	}
+}
+
+// TestBuildCICanvasSortsAndCaps pins the CI projection
+// (hivecommons/hive#23503): total runs as a stat, a runs-per-repo table
+// sorted busiest first with ties by name, capped like the attention
+// table, and only closed-catalog types.
+func TestBuildCICanvasSortsAndCaps(t *testing.T) {
+	comps := buildCICanvas([]canvasCIRepoRuns{
+		{Repo: "o/b", Runs: 3, Completed: 3},
+		{Repo: "o/c", Runs: 10, Completed: 8, Truncated: true},
+		{Repo: "o/a", Runs: 3, Completed: 2},
+		{Repo: "o/quiet", Runs: 0},
+	}, 24, nil)
+	if len(comps) != 2 {
+		t.Fatalf("components = %+v, want stat + table", comps)
+	}
+	if comps[0].Type != "stat" || comps[0].Value != "16" || comps[0].Label != "CI runs, last 24h" {
+		t.Errorf("stat = %+v, want 16 runs in the last 24h", comps[0])
+	}
+	if comps[0].Hint == "" {
+		t.Error("a truncated repo must hint that the total is a lower bound")
+	}
+	var order []string
+	for _, row := range comps[1].Rows {
+		order = append(order, row[0]+"="+row[1])
+	}
+	if got, want := strings.Join(order, ","), "o/c=10+,o/a=3,o/b=3,o/quiet=0"; got != want {
+		t.Errorf("rows = %s, want %s", got, want)
+	}
+	for _, c := range comps {
+		switch c.Type {
+		case "stat", "table", "text", "link":
+		default:
+			t.Errorf("component type %q outside the closed catalog", c.Type)
+		}
+	}
+
+	var many []canvasCIRepoRuns
+	for i := range canvasCIRowCap + 10 {
+		many = append(many, canvasCIRepoRuns{Repo: fmt.Sprintf("o/r%03d", i), Runs: i})
+	}
+	capped := buildCICanvas(many, 24, nil)
+	if len(capped) != 2 || len(capped[1].Rows) != canvasCIRowCap {
+		t.Fatalf("capped = %d components, want stat + table of %d rows", len(capped), canvasCIRowCap)
+	}
+	if top := capped[1].Rows[0][0]; top != fmt.Sprintf("o/r%03d", canvasCIRowCap+9) {
+		t.Errorf("top row = %s, want the busiest repo kept by the cap", top)
+	}
+}
+
+func TestBuildCICanvasEmpty(t *testing.T) {
+	comps := buildCICanvas(nil, 24, nil)
+	if len(comps) != 1 || comps[0].Type != "stat" || comps[0].Value != "0" {
+		t.Errorf("empty = %+v, want a single zero stat and no table", comps)
+	}
+	withMissing := buildCICanvas(nil, 6, []string{"o/z", "o/y"})
+	last := withMissing[len(withMissing)-1]
+	if last.Type != "text" || last.Text != "Workflow runs could not be read for: o/y, o/z." {
+		t.Errorf("unavailable card = %+v, want the unread repos named", last)
+	}
+}
+
+func TestHandleCanvasCINoData(t *testing.T) {
+	s := newTestServer()
+	rec := httptest.NewRecorder()
+	s.handleCanvasCI(rec, httptest.NewRequest(http.MethodGet, "/api/canvas/ci", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("no managed repos = %d, want 503 (no data, not fabricated zeros)", rec.Code)
+	}
+
+	prevList := ciCostListRuns
+	t.Cleanup(func() {
+		ciCostListRuns = prevList
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	})
+	ciCostCacheMu.Lock()
+	ciCostCache = map[string]ciCostCacheEntry{}
+	ciCostCacheMu.Unlock()
+	ciCostListRuns = func(context.Context, *Server, string, string, time.Time) ([]ciCostRun, bool, error) {
+		return nil, false, errors.New("github down")
+	}
+	s = &Server{deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/canvas-down"}}}}}
+	rec = httptest.NewRecorder()
+	s.handleCanvasCI(rec, httptest.NewRequest(http.MethodGet, "/api/canvas/ci", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("runs unreadable = %d, want 502", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	s.handleCanvasCI(rec, httptest.NewRequest(http.MethodGet, "/api/canvas/ci?hours=x", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("hours=x = %d, want 400", rec.Code)
+	}
+}
+
+func TestHandleCanvasCIServesComponents(t *testing.T) {
+	prevList := ciCostListRuns
+	t.Cleanup(func() {
+		ciCostListRuns = prevList
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	})
+	ciCostCacheMu.Lock()
+	ciCostCache = map[string]ciCostCacheEntry{}
+	ciCostCacheMu.Unlock()
+	ciCostListRuns = func(_ context.Context, _ *Server, _, repo string, since time.Time) ([]ciCostRun, bool, error) {
+		start := since.Add(time.Minute)
+		runs := []ciCostRun{
+			{RunID: 1, Status: "completed", CreatedAt: start},
+			// Before the window: not counted, as buildCICost filters.
+			{RunID: 2, Status: "completed", CreatedAt: since.Add(-time.Minute)},
+		}
+		if repo == "busy" {
+			runs = append(runs, ciCostRun{RunID: 3, Status: "in_progress", CreatedAt: start})
+		}
+		return runs, false, nil
+	}
+	s := &Server{deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Org: "o", Repos: []string{"calm", "busy"}}}}}
+	rec := httptest.NewRecorder()
+	s.handleCanvasCI(rec, httptest.NewRequest(http.MethodGet, "/api/canvas/ci", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Hours      int               `json:"hours"`
+		Components []canvasComponent `json:"components"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.Hours != ciCostDefaultHours || len(payload.Components) != 2 {
+		t.Fatalf("payload = %+v, want default hours and stat + table", payload)
+	}
+	if v := payload.Components[0].Value; v != "3" {
+		t.Errorf("total runs = %q, want 3", v)
+	}
+	rows := payload.Components[1].Rows
+	if len(rows) != 2 || rows[0][0] != "o/busy" || rows[0][1] != "2" || rows[0][2] != "1" || rows[1][0] != "o/calm" {
+		t.Errorf("rows = %v, want o/busy (2 runs, 1 completed) then o/calm", rows)
 	}
 }
 
@@ -211,6 +429,8 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`href="/"`,
 		`/api/chat`,
 		`/api/canvas/health`,
+		`/api/canvas/ci`,
+		`data-canvas="ci"`,
 		`SpeechRecognition`,
 		`webkitSpeechRecognition`,
 		`X-Hive-Chat-Proposal`,

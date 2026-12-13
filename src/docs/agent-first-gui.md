@@ -24,6 +24,30 @@ deliberately leaves open for maintainers.
   governor mode) and a table of agents needing attention. This is
   the RFC's "dashboard becomes a generated view" for the health
   case, without an LLM in the loop.
+- **Proactive "Needs attention" card (#23502).** When the snapshot shows
+  a problem (agents stopped that are not held by schedule, agents
+  needing login, paused agents), the health view leads
+  with a `text` card titled "Needs attention" stating it in one sentence
+  with counts (for example "3 agents stopped, 1 needs login."; each
+  agent is counted once, so a stopped agent that needs login or is
+  paused is counted only under that reason, and "paused" covers any
+  pause, governor, operator or watchdog), followed
+  by a `link` card to the dashboard control panel
+  (`/#section-agents-section`) where those agents are started, logged
+  in or resumed. A healthy hive gets no card. The card is read-only:
+  no new action, no auto-apply, and only the closed catalog.
+- **Generated CI view (#23503).** Picking the "CI queue by repo"
+  suggested prompt fetches `GET /api/canvas/ci` instead of asking chat:
+  a `stat` card of total CI runs in the last 24 hours and a table of
+  runs per managed repo (busiest first, ties by name, capped at 50
+  rows like the attention table). Counts come from the same cached
+  workflow-runs listing `GET /api/ci-cost` serves, so a warm cache
+  costs no extra GitHub calls; repos whose runs cannot be read are
+  named in a `text` card instead of shown as zero. The endpoint
+  answers `503` when the hive manages no repos and `502` when no
+  repo's runs could be read. The view is a table, not a chart: chart
+  components wait on the A2UI catalog decision. Its cards pin like any
+  other.
 - **Pin to a saved view.** Any card can be pinned; pinned cards persist
   in the browser's local storage and can be removed again. Sharing a
   saved view beyond the browser is not in phase 1.
@@ -33,7 +57,7 @@ deliberately leaves open for maintainers.
 ## Component catalog (phase-1 A2UI slice)
 
 Cards are plain data with a `type` from a closed vocabulary served by
-the new health endpoint:
+the health and CI endpoints:
 
 | Type | Fields | Renders as |
 | --- | --- | --- |
@@ -54,7 +78,8 @@ markup or scripts into the page.
 
 ## Guardrails
 
-- **Reads are free.** Health components and chat answers are read-only.
+- **Reads are free.** Health and CI components and chat answers are
+  read-only.
 - **Writes confirm.** A config-shaped ask produces a proposal card
   showing the exact before → after change, the affected agent, the
   field, and the effect. Nothing applies on typing or speaking; the
@@ -63,11 +88,12 @@ markup or scripts into the page.
   declines the proposal server-side.
 - **No secrets in components.** The health projection carries only
   agent name, state, backend and model — the same fields the status
-  summary already serves. Proposal cards carry field names and values
+  summary already serves. The CI projection carries only repo names
+  and run counts. Proposal cards carry field names and values
   from the checked proposal, as the existing chat card does.
-- **Same authentication.** `/ask` and `/api/canvas/health` register on
-  the dashboard mux behind the same authentication as the rest of the
-  dashboard. RBAC therefore matches the API, as the RFC requires.
+- **Same authentication.** `/ask`, `/api/canvas/health` and
+  `/api/canvas/ci` register on the dashboard mux behind the same
+  authentication as the rest of the dashboard. RBAC therefore matches the API, as the RFC requires.
 
 ## Open questions left for maintainers
 
@@ -86,5 +112,5 @@ The RFC names three open questions; phase 1 does not settle them:
 
 Also future work, noted in the RFC: charts generated on the fly,
 settings resolution beyond the existing per-agent config proposals
-(e.g. governor/backends fields), and proactive anomaly cards. Each
-should land as its own phase with its own review.
+(e.g. governor/backends fields), and one-tap fix actions on proactive
+cards. Each should land as its own phase with its own review.

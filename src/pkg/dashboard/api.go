@@ -124,6 +124,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// fallback.
 	s.mux.HandleFunc("GET /ask", s.handleAgentCanvasPage)
 	s.mux.HandleFunc("GET /api/canvas/health", s.handleCanvasHealth)
+	// Generated CI-runs-by-repo view (#23503), from the /api/ci-cost data.
+	s.mux.HandleFunc("GET /api/canvas/ci", s.handleCanvasCI)
 	s.mux.HandleFunc("GET /api/history", s.handleHistory)
 	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
 	s.mux.HandleFunc("GET /api/timeline", s.handleTimeline)
