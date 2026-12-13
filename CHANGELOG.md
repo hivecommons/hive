@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.192.3)
+
+### Fixed
+
+- Your turn: a fixer-exhausted pull request parked at needs-decision with a review dispatch hold now gets the DECIDE verb instead of REVIEW.
+
 ## 2026-12-13 (v6.192.2)
 
 ### Fixed
