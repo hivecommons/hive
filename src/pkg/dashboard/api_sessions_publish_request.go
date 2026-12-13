@@ -215,11 +215,14 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, redactTokens(err.Error()), http.StatusBadRequest)
 		return
 	}
-	pub := sessionPublishBody{RFC: sessionPublishIssue(req.RFC)}
+	pub := sessionPublishBody{
+		RFC:  sessionPublishIssue(req.RFC),
+		Plan: req.Plan,
+	}
 	for _, c := range req.Children {
 		pub.Children = append(pub.Children, sessionPublishIssue(c))
 	}
-	rfc, children, err := validateSessionPublish(pub)
+	rfc, children, plan, err := validateSessionPublish(pub)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -254,7 +257,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	} else {
 		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children, plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
@@ -262,7 +265,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		if s.logger != nil {
 			s.logger.Warn("sessions: publish request failed", "id", rec.ID, "repo", repo, "error", err)
 		}
-		jsonStatusResponse(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "publishing failed: " + redactTokens(err.Error()), "publish": res})
+		writeSessionPublishError(w, res, err)
 		return
 	}
 	jsonStatusResponse(w, http.StatusCreated, map[string]any{"ok": true, "publish": res})

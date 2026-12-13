@@ -170,21 +170,30 @@
       { value: 'default', label: 'Default' },
     ];
     // Google Antigravity exposes an account-aware catalog through `agy models`.
-    // This is the first-paint / failed-probe fallback, captured from agy 1.1.18
-    // on 2026-08-31 in the CLI's own order. Keep in sync with agyStaticModels
+    // This is the first-paint / failed-probe fallback, captured from agy 1.5.30
+    // in the CLI's own order. Keep in sync with agyStaticModels
     // in cli_models_agy.go.
     const AGY_CLI_MODELS = [
-      { value: 'gemini-3.7-flash-high', label: 'Gemini 3.7 Flash (High)' },
-      { value: 'gemini-3.7-flash-medium', label: 'Gemini 3.7 Flash (Medium)' },
-      { value: 'gemini-3.7-flash-low', label: 'Gemini 3.7 Flash (Low)' },
-      { value: 'gemini-3.6-flash-high', label: 'Gemini 3.6 Flash (High)' },
-      { value: 'gemini-3.6-flash-medium', label: 'Gemini 3.6 Flash (Medium)' },
-      { value: 'gemini-3.6-flash-low', label: 'Gemini 3.6 Flash (Low)' },
-      { value: 'gemini-3.1-pro-high', label: 'Gemini 3.1 Pro (High)' },
-      { value: 'gemini-3.1-pro-low', label: 'Gemini 3.1 Pro (Low)' },
-      { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Thinking)' },
-      { value: 'claude-opus-4-6-thinking', label: 'Claude Opus 4.6 (Thinking)' },
-      { value: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium)' },
+      { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+      { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+      { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+      { value: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
+      { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
+      { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
+      { value: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
+      { value: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+      { value: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)' },
+      { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+      { value: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+      { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+      { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
+      { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
+      { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
+      { value: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+      { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+      { value: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
+      { value: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+      { value: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' },
     ];
     // Oh My Pi is a multi-provider CLI; selectors keep their provider prefix.
     // Keep in sync with ompStaticModels in pkg/dashboard/cli_models_omp.go.
