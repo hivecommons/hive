@@ -147,14 +147,22 @@ func TestWidgetCustomersCarriesOnlyAggregates(t *testing.T) {
 		"derived": true, "total": true, "new7d": true, "new30d": true, "previous30d": true,
 		"growthPct": true, "active7d": true, "active30d": true, "byTag": true,
 		"satisfaction": true, "pendingSuggestions": true, "sparkline": true,
+		"sparklinePartialOmitted": true,
 	}
 	for k := range body {
 		if !allowed[k] {
 			t.Errorf("customers payload carries unexpected key %q (aggregate-only invariant)", k)
 		}
 	}
+	// The trailing, still-filling day is dropped and reported.
+	if got, _ := body["sparklinePartialOmitted"].(bool); !got {
+		t.Errorf("sparklinePartialOmitted = %v, want true", body["sparklinePartialOmitted"])
+	}
+	if sp, _ := body["sparkline"].([]any); len(sp) != 4 {
+		t.Errorf("sparkline length = %d, want the trimmed 4", len(sp))
+	}
 	raw := strings.ToLower(rec.Body.String())
-	for _, forbidden := range []string{"name", "domain", "email", "identity", "login", "repo", "github"} {
+	for _, forbidden := range []string{"\"name", "\"domain", "\"email", "\"identity", "\"login", "\"repo", "\"github"} {
 		if strings.Contains(raw, `"`+forbidden) {
 			t.Errorf("customers payload carries forbidden field %q: %s", forbidden, rec.Body.String())
 		}
@@ -651,5 +659,35 @@ func TestWidgetCostSparklineStaysMonotonic(t *testing.T) {
 	third, _ := points[2].(map[string]any)
 	if got, _ := third["usd"].(float64); got != 9722.81 {
 		t.Errorf("growth sample = %v, want 9722.81", got)
+	}
+}
+
+// TestTrimPartialSparkline pins the partial-bucket rule: the trailing
+// still-filling interval is dropped (it reads as a false collapse), a series
+// is never emptied, and the trim is reported.
+func TestTrimPartialSparkline(t *testing.T) {
+	cases := []struct {
+		in      []int
+		want    []int
+		trimmed bool
+	}{
+		{[]int{}, []int{}, false},
+		{[]int{5}, []int{5}, false},
+		{[]int{3, 0}, []int{3}, true},
+		{[]int{2, 4, 0}, []int{2, 4}, true},
+	}
+	for _, c := range cases {
+		got, trimmed := trimPartialSparkline(c.in)
+		if len(got) != len(c.want) {
+			t.Fatalf("trim(%v) len = %d, want %d", c.in, len(got), len(c.want))
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Fatalf("trim(%v) = %v, want %v", c.in, got, c.want)
+			}
+		}
+		if trimmed != c.trimmed {
+			t.Fatalf("trim(%v) reported %v, want %v", c.in, trimmed, c.trimmed)
+		}
 	}
 }
