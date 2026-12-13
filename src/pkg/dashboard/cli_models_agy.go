@@ -22,21 +22,30 @@ const (
 )
 
 // agyStaticModels is the pre-discovery floor used on first dashboard paint and
-// whenever `agy models` cannot run. Snapshot from agy 1.1.18 on 2026-08-31,
+// whenever `agy models` cannot run. Snapshot from agy 1.5.30,
 // preserving the CLI's own order. Keep in sync with AGY_CLI_MODELS in
 // static/index.html.
 var agyStaticModels = []string{
-	"gemini-3.7-flash-high",
-	"gemini-3.7-flash-medium",
-	"gemini-3.7-flash-low",
-	"gemini-3.6-flash-high",
-	"gemini-3.6-flash-medium",
-	"gemini-3.6-flash-low",
-	"gemini-3.1-pro-high",
-	"gemini-3.1-pro-low",
-	"claude-sonnet-4-6",
-	"claude-opus-4-6-thinking",
-	"gpt-oss-120b-medium",
+	"gemini-4-neon-high",
+	"gemini-4-neon-xhigh",
+	"gemini-4-neon-medium",
+	"gemini-4-neon-low",
+	"gemini-4-carbon-medium",
+	"gemini-4-carbon-high",
+	"gemini-4-carbon-low",
+	"gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-xhigh",
+	"gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-low",
+	"gemini-pro-orchestrator-neon",
+	"gemini-pro-orchestrator",
+	"gemini-pro-orchestrator-argon",
+	"claude-opus-5-5-low",
+	"claude-opus-5-5-medium",
+	"claude-opus-5-5-high",
+	"claude-sonnet-5-5-low",
+	"claude-sonnet-5-5-medium",
+	"claude-sonnet-5-5-high",
 }
 
 // runAgyModelsProbe is a test seam. Production always uses

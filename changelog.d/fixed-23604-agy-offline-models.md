@@ -1,0 +1,1 @@
+- The dashboard's offline agy model catalogue (first paint and `agy models` fallback) is refreshed to agy 1.5.30: it now lists the Gemini 4 Neon, Carbon and Hydrogen, Orchestrator, Claude Opus 5.5 and Claude Sonnet 5.5 models instead of the agy 1.1.18 snapshot ([#23604](https://github.com/hivecommons/hive/issues/23604)).
