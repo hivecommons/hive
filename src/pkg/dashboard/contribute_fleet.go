@@ -276,6 +276,17 @@ type FleetWorkItem struct {
 	Mode string `json:"mode,omitempty"`
 	// URL links the row to its issue or PR when the task carried one.
 	URL string `json:"url,omitempty"`
+	// Who is FleetWhoContributor for a relay-connected contributor's row and
+	// FleetWhoHive for one of the hive's own agents (hivecommons/hive#23606).
+	Who string `json:"who,omitempty"`
+	// The fields below are set only on hive rows (see contribute_fleet_hive.go)
+	// and are the whole public projection of the agent: display name, role,
+	// what it is doing (FleetActivity*), when it started and its model.
+	AgentName string `json:"agent_name,omitempty"`
+	AgentRole string `json:"agent_role,omitempty"`
+	Activity  string `json:"activity,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	Model     string `json:"model,omitempty"`
 }
 
 // FleetSnapshot is the read-only payload the Management & Operations tab hydrates
@@ -439,6 +450,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				GitHubUsername: fc.GitHubUsername,
 				CLIBackend:     fc.CLIBackend,
 				Status:         "in-progress",
+				Who:            FleetWhoContributor,
 				Labels:         taskLabels,
 				PromptPreview:  promptPreview,
 				URL:            task.URL,
@@ -484,6 +496,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				GitHubUsername: fc.GitHubUsername,
 				CLIBackend:     fc.CLIBackend,
 				Status:         "in-progress",
+				Who:            FleetWhoContributor,
 				WorkKind:       in.Kind,
 				Mode:           in.Mode,
 				URL:            in.URL,
