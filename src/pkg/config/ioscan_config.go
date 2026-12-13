@@ -95,8 +95,11 @@ func (c IoscanConfig) SourceMemoryDaysOrDefault() int {
 // via CLIBudgetPerEvalOrDefault / CLIDailyQuotaOrDefault. With the HTTP
 // endpoint, EndpointCallsPerEval is the per-pass limit instead; read it via
 // EndpointCallsPerEvalOrDefault. Both per-pass limits count classifier calls
-// (one per untrusted string), not money: text past the limit passes on
-// unclassified with a budget_exhausted skip (hivecommons/hive#20763).
+// (one per untrusted string), not money: text past the limit is skipped
+// with a budget_exhausted audit row (hivecommons/hive#20763), then follows
+// the fail mode: withheld when closed, passed on unclassified when open
+// (hivecommons/hive#23735). A spent CLI daily quota does the same with a
+// daily_quota_exhausted row.
 type IoscanClassifierConfig struct {
 	Enabled          *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	FailMode         string `yaml:"fail_mode,omitempty" json:"fail_mode,omitempty"`
