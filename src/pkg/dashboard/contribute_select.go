@@ -1014,6 +1014,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// can say whether the queue is empty or every item was filtered out.
 	issuesSeen := 0
 	filtered := map[string]int{}
+	// liveGateFirst is the first live-gate refusal this pass met (a remembered
+	// one in the scan, or a fresh one in the gate loop below), kept so the
+	// no_matching_work answer can name it instead of leaving the relay and
+	// the operator with an opaque live_gate count (#23488).
+	liveGateFirst := ""
 	// #12805: the connection's acknowledged repository scope. Nil / mode "all"
 	// leaves selection exactly as before; "selected" skips every repo outside
 	// it here, before any lease or mint, so out-of-scope work stays available
@@ -1150,8 +1155,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// The live gate below refused this item moments ago (a hold, a
 			// lost triage label, a failed read): leave it out without
 			// another forge read until the refusal lapses.
-			if h.assignBlockedActive(itemKey, time.Now()) {
+			if gateReason, _, gateBlocked := h.assignBlockedRefusal(itemKey, time.Now()); gateBlocked {
 				filtered[filterLiveGate]++
+				if liveGateFirst == "" {
+					liveGateFirst = gateReason
+				}
 				return
 			}
 			if h.isTaskInCooldownKey(itemKey) {
@@ -1662,6 +1670,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		if msg.Message == "" && filtered[filterCIPressure] > 0 {
 			msg.Message = ciPressureRelayIdleMessage
 		}
+		if msg.Message == "" && filtered[filterLiveGate] > 0 {
+			msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
+		}
 		msg.Filtered = filtered
 		return msg
 	}
@@ -1751,18 +1762,26 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		filtered[filterLiveGate]++
 		if err != nil {
-			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL)
+			gateReason := "live issue read failed: " + truncateFailureReason(err.Error())
+			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL, gateReason)
+			if liveGateFirst == "" {
+				liveGateFirst = gateReason
+			}
 			h.logger.Warn("[contribute-ws] skip: live issue check failed; not assigning on an unknown verdict",
 				"repo", cand.repoFull, "number", cand.number, "error", err)
 			continue
 		}
-		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL)
+		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL, reason)
+		if liveGateFirst == "" {
+			liveGateFirst = reason
+		}
 		h.logger.Info("[contribute-ws] skip: issue refused by the live check before assignment",
 			"repo", cand.repoFull, "number", cand.number, "reason", reason)
 	}
 	if chosenIdx < 0 {
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Filtered = filtered
+		msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
 		return msg
 	}
 	chosen := ownFirst[chosenIdx]

@@ -1633,11 +1633,13 @@ type ContributeWSHub struct {
 	// hold-on-assign incident). Nil means "use the wired GitHub client";
 	// tests inject a fake. See contribute_assign_gate.go.
 	assignGate func(ctx context.Context, repo string, number int) (ghpkg.IssueAssignGate, error)
-	// assignBlocked maps an item key to the instant its live-gate refusal
-	// lapses, so a held issue the cached snapshot still lists costs one
-	// forge read per assignGateBlockedTTL, not one per selection. Guarded by
+	// assignBlocked maps an item key to its live-gate refusal and the instant
+	// it lapses, so a held issue the cached snapshot still lists costs one
+	// forge read per assignGateBlockedTTL, not one per selection — and so the
+	// ready queue can withhold it with the gate's own reason instead of
+	// advertising it as ready (hivecommons/hive#23488). Guarded by
 	// assignBlockedMu.
-	assignBlocked   map[string]time.Time
+	assignBlocked   map[string]assignBlockedEntry
 	assignBlockedMu sync.Mutex
 	// forgejoVerified maps a verified credential (repo, audience, login) to
 	// when its check lapses; guarded by forgejoVerifiedMu.
