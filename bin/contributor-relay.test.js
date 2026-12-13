@@ -383,6 +383,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // it in the per-test scratch dir so a test that forgets to name one cannot
   // write the developer's real ~/.config/hive or leak budget across tests.
   process.env.HIVE_EVAL_STATE_FILE = path.join(tmpDir, 'eval-state.json');
+  // #23658: the relay reads its container's cgroup memory files every tick.
+  // Point it at an empty per-test dir so the host's real counters never leak
+  // in; a test that wants a fake cgroup names its own dir via `env`.
+  process.env.HIVE_CGROUP_DIR = path.join(tmpDir, 'cgroup');
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -23063,5 +23067,116 @@ test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   } finally {
     teardown(relay);
     fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #23658: OOM kills and memory stalls in the contributor's own container.
+// ---------------------------------------------------------------------------
+
+const OOM_BUSY_PANE = [
+  '● Running the focused tests now.',
+  '❯',
+  '  ⏵⏵ auto mode on · esc to interrupt',
+].join('\n');
+
+function fakeCgroup({ oomKill = 0, fullAvg60 = 0 } = {}) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(scratchRoot, 'cgroup-'));
+  const set = ({ oomKill: k = oomKill, fullAvg60: f = fullAvg60 } = {}) => {
+    fs.writeFileSync(path.join(dir, 'memory.events'),
+      `low 0\nhigh 0\nmax 9791089\noom 14\noom_kill ${k}\noom_group_kill 0\n`);
+    fs.writeFileSync(path.join(dir, 'memory.pressure'),
+      `some avg10=90.00 avg60=${f} avg300=10.00 total=1\nfull avg10=80.00 avg60=${f} avg300=10.00 total=1\n`);
+  };
+  fs.writeFileSync(path.join(dir, 'memory.max'), '4294967296\n');
+  set();
+  return { dir, set };
+}
+
+function withWarnings(fn) {
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => warnings.push(a.join(' '));
+  try { fn(warnings); } finally { console.warn = origWarn; }
+}
+
+test('#23658 readCgroupOomKillCount parses memory.events', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    assert.strictEqual(relay.readCgroupOomKillCount(), 3);
+    assert.strictEqual(relay.readCgroupMemoryFullAvg60(), 0);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+  const missing = loadRelay({ backend: 'claude' });
+  try {
+    assert.strictEqual(missing.readCgroupOomKillCount(), null, 'no cgroup v2 files reads as unknown');
+  } finally { teardown(missing); }
+});
+
+test('#23658 an oom_kill rise during a task is logged, reported to the hub and told to the agent once', () => {
+  // Kills from before this task (the counter is cumulative for the container)
+  // must not be charged to it.
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom');
+    const before = relay.__tmuxSends().length;
+    const oomNudges = () => relay.__tmuxSends().slice(before).filter(c => c.includes('OOM-killed'));
+    const oomReports = () => relay.__sent.filter(m => m.type === 'task_progress' && /OOM-killed/.test(m.summary || ''));
+
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 0, 'kills before the task are not this task\'s');
+    assert.ok(!('oom_kills' in relay.containerMemoryFields()));
+
+    cg.set({ oomKill: 4 });
+    withWarnings(warnings => {
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /OOM-killed 1 process/.test(w) && /4 GiB/.test(w)),
+        `the relay logs the kill: ${JSON.stringify(warnings)}`);
+    });
+    assert.strictEqual(oomReports().length, 1, 'the hub hears about the kill');
+    assert.strictEqual(oomReports()[0].oom_kills, 1);
+    assert.strictEqual(oomReports()[0].memory_bound, true);
+    assert.strictEqual(oomReports()[0].task_id, 't-oom');
+    assert.strictEqual(oomNudges().length, 1, 'the agent is told once');
+    assert.ok(oomNudges()[0].includes('4 GiB') && /Do not rerun/.test(oomNudges()[0]));
+
+    cg.set({ oomKill: 6 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 2);
+    assert.strictEqual(oomReports()[1].oom_kills, 3);
+    assert.strictEqual(oomNudges().length, 1, 'later kills in the same task are not re-typed');
+    assert.ok(relay.getCurrentTask(), 'the task keeps running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 sustained full memory pressure on an unchanged pane is reported before the stall timeout', () => {
+  const cg = fakeCgroup({ fullAvg60: 75.5 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-pressure');
+    const reports = () => relay.__sent.filter(m => m.type === 'task_progress' && /stalled at its memory limit/.test(m.summary || ''));
+    withWarnings(warnings => {
+      for (let i = 1; i < relay.MEMORY_PRESSURE_CONFIRM_TICKS; i++) relay.__crashTick();
+      assert.strictEqual(reports().length, 0, 'one high reading is not yet sustained');
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /stalled on memory/.test(w)), 'the stall is logged');
+    });
+    assert.strictEqual(reports().length, 1);
+    assert.strictEqual(reports()[0].memory_bound, true);
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(reports().length, 1, 'reported once per episode');
+    assert.ok(relay.getCurrentTask(), 'well before PANE_STALL_TIMEOUT_MS the task is still running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
   }
 });
