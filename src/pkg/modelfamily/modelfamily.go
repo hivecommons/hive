@@ -279,10 +279,11 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // claude, "flash" → gemini; see cliAliasFamilies), so independence checks
 // and review-model exclusion see an aliased author as its real family.
 // Canonical is unchanged: per-model statistics keep the alias as its own id.
-// Unknown stays Unknown.
+// Unknown stays Unknown. An agy Orchestrator id is Unknown too (see
+// isOrchestrator): its planner and executor are not in the id.
 func Family(model string) string {
 	m := Canonical(model)
-	if m == Unknown {
+	if m == Unknown || isOrchestrator(m) {
 		return Unknown
 	}
 	if f, ok := cliAliasFamily(model); ok {
@@ -292,6 +293,16 @@ func Family(model string) string {
 		return m[:i]
 	}
 	return m
+}
+
+// isOrchestrator reports whether a canonical id is an agy Orchestrator id
+// ("gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", ...). One
+// Orchestrator run uses a planner and an executor chosen in agy's saved
+// settings, which can be Claude models, so the "gemini" prefix does not name
+// the run's family. Until the pair is recorded the family is Unknown, which
+// keeps review-independence checks from treating the run as gemini-only.
+func isOrchestrator(canonical string) bool {
+	return strings.HasPrefix(canonical, "gemini-") && strings.Contains(canonical, "-orchestrator")
 }
 
 // Bucket folds a model's family into the fixed set the accuracy card shows:

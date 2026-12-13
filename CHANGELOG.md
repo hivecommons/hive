@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.185.1)
+
+### Fixed
+
+- Fixed **Publish spec…** on Inception (spek) sessions created before `dashboard.sessions.publish` was enabled so the empty-list dialog shows the `.hive/outbound/publish-<name>.json` schema and limits instead of citing creation-time guidance the session never received, and offers **Send hand-off instructions** (`POST /api/sessions/{id}/publish-guidance`) on running sessions to queue the publishing instructions via the ordinary queued-Send path ([#23544](https://github.com/hivecommons/hive/issues/23544)).
+- Inception (spek) session publishing now accepts optional `blocked_by` child-index arrays in both the handed-over request schema and `POST /api/sessions/{id}/publish`, records native GitHub blocked-by dependencies between published children after they are filed, and updates session guidance and API docs so agents populate `blocked_by` from spektacular task dependencies ([#23556](https://github.com/hivecommons/hive/issues/23556)).
+- **A Spek-published RFC now closes when its planned children complete.** Parent auto-close never closed a parent labelled `proposal`, `kind/proposal`, `rfc` or `kind/design`, so an RFC carrying the `spek:publish` umbrella marker stayed open after every child the hive filed from its plan had closed. Such an RFC's children are its whole plan, so under the default `parent_autoclose` policy it now closes as completed with its last child, without needing the `epic` label; `hive/partially-addressed`, `epic`, `hold` and `parent_autoclose: false` still keep it open (#23569).
+
 ## 2026-12-13 (v6.185.0)
 
 ### Added
