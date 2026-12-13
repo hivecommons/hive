@@ -42635,9 +42635,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["ubersicht"]
+              "enum": ["ubersicht", "kde", "gnome"]
             },
-            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+            "description": "Widget target: ubersicht (macOS, the default when omitted), kde (KDE Plasma) or gnome (GNOME Shell). Every target gets the same palette, fonts and feel metrics, with the target echoed."
           },
           {
             "name": "skin",
@@ -42860,8 +42860,47 @@
           "Status"
         ],
         "summary": "Export a ready Übersicht widget",
-        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1. With target=kde or target=gnome it exports Linux desktop widgets instead: it validates the request first, then creates one named, individually revocable Linux widget key per selected widget (never touching the macOS/iPhone token) and returns each widget's package files, key name and a single install command; format=zip with one widget returns the installable archive itself.",
         "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht", "kde", "gnome"]
+            },
+            "description": "Widget target: ubersicht (macOS, the default), kde (KDE Plasma 6 plasmoids) or gnome (GNOME Shell 45+ extensions)."
+          },
+          {
+            "name": "widgets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Linux targets only: comma-separated widgets (hive-status, activity, activity-detail, contributors, cost, customers, governor) or all. Default: all."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Linux targets only: key name prefix; each key is named '<name> · <widget>'. Default: the desktop's name (KDE or GNOME)."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["zip"]
+            },
+            "description": "Linux targets only: zip returns the installable archive (.plasmoid for KDE, .zip for GNOME) of exactly one widget instead of JSON."
+          },
           {
             "name": "skin",
             "in": "query",
@@ -42932,14 +42971,186 @@
                     },
                     "createdAt": {
                       "type": "string"
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Linux targets: kde or gnome."
+                    },
+                    "widgets": {
+                      "type": "array",
+                      "description": "Linux targets: one entry per exported widget.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "widget": {
+                            "type": "string"
+                          },
+                          "keyId": {
+                            "type": "string"
+                          },
+                          "keyName": {
+                            "type": "string"
+                          },
+                          "token": {
+                            "type": "string",
+                            "description": "The new Linux widget key plaintext, shown once."
+                          },
+                          "packageName": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contents": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "installCommand": {
+                            "type": "string",
+                            "description": "One shell line that installs the widget with kpackagetool6 or gnome-extensions."
+                          }
+                        }
+                      }
+                    },
+                    "keysUsed": {
+                      "type": "integer"
+                    },
+                    "keysMax": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel, target, widget, format or name, or a Linux desktop whose widgets are not available"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          },
+          "404": {
+            "description": "Unknown pinned skin (Linux targets)"
+          },
+          "409": {
+            "description": "The hive already holds the maximum number of Linux widget keys; nothing was created"
+          }
+        }
+      }
+    },
+    "/api/widget/keys": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "List Linux widget keys",
+        "description": "Owner only. Every named Linux widget key with its target, widget, creation and last-use time. Key values are never returned. The macOS/iPhone widget token is managed separately under /api/widget/token.",
+        "responses": {
+          "200": {
+            "description": "Linux widget keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "max": {
+                      "type": "integer"
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "widget": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
                 }
               }
             }
           },
-          "400": {
-            "description": "Unknown panel"
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
+    "/api/widget/keys/{id}": {
+      "delete": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Revoke a Linux widget key",
+        "description": "Owner only. Revokes one Linux widget key; only the widgets using it stop. Every other Linux key and the macOS/iPhone widget token keep working. Idempotent.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Key id from GET /api/widget/keys."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "Caller is not a verified owner"

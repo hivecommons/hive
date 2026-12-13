@@ -178,6 +178,8 @@ running/paused/busy/next-kick state, governor mode, ACMM level, actionable
 issue/open PR counts, 7-day PR throughput, spoke version and upgrade
 availability, and the fleet breaker state) remains available for scripts. The same export flow also ships five focused widgets — activity, cost, governor, contributors and customers — described under [Focused Übersicht widgets](#focused-übersicht-widgets) at the end of this page.
 
+The same seven widgets are available for KDE Plasma and GNOME, each with its own named, revocable read-only key: see [Hive widgets on Linux desktops](linux-desktop-widgets.md).
+
 ## Form factors
 
 The dashboard detects the device it is rendered on and writes the class on

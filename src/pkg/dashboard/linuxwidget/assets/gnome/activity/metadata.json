@@ -1,0 +1,15 @@
+{
+  "uuid": "hive-activity@hivecommons.org",
+  "name": "Hive Activity",
+  "description": "Merges, opened PRs and created issues, with a sparkline and the latest runs. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "version": 1
+}
