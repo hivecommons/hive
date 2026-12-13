@@ -41,6 +41,11 @@ type ownerKeepComment struct {
 // everyone else, and pkg/bridge.rs on the base still naming bridgeAndStage.
 func ownerKeepServer(t *testing.T, comments []ownerKeepComment) *httptest.Server {
 	t.Helper()
+	// The process-wide 404 cache is keyed by host:port, and a closed server's
+	// port is reused by a later one: a 404 another test cached for
+	// /repos/o/r/pulls/5 on this port would be replayed here
+	// (hivecommons/hive#21152, #23711).
+	ResetREST404NegativeCacheForTest()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
