@@ -14,18 +14,35 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727): the hive files a session's RFC
 // and child issues with its own credential, only for the session's creator,
 // only in the session's own repository, and only when the hive opted in.
 
+type fakeStoredIssue struct {
+	number int
+	id     int64
+	url    string
+	title  string
+	body   string
+}
+
+type fakeRFCEdit struct {
+	number int
+	title  string
+	body   string
+}
+
 // fakePublishGH records the publish action's GitHub writes.
 type fakePublishGH struct {
 	mu      sync.Mutex
 	creates []github.CreateIssueRequest
+	edits   []fakeRFCEdit
 	links   [][2]int64
 	notes   []string
+	stored  map[int]fakeStoredIssue
 	// existing maps a title to an open issue number the dedupe reuses.
 	existing map[string]int
 	// failOn makes the create of this title fail.
@@ -43,7 +60,13 @@ func (f *fakePublishGH) CreateIssue(_ context.Context, req github.CreateIssueReq
 		return github.CreateIssueResult{Number: n, URL: fmt.Sprintf("https://github.com/%s/issues/%d", req.Repo, n), ID: int64(9000 + n), AlreadyExisted: true}, nil
 	}
 	n := 100 + len(f.creates)
-	return github.CreateIssueResult{Number: n, URL: fmt.Sprintf("https://github.com/%s/issues/%d", req.Repo, n), ID: int64(9000 + n)}, nil
+	url := fmt.Sprintf("https://github.com/%s/issues/%d", req.Repo, n)
+	id := int64(9000 + n)
+	if f.stored == nil {
+		f.stored = map[int]fakeStoredIssue{}
+	}
+	f.stored[n] = fakeStoredIssue{number: n, id: id, url: url, title: req.Title, body: req.Body}
+	return github.CreateIssueResult{Number: n, URL: url, ID: id}, nil
 }
 
 func (f *fakePublishGH) AddSubIssue(_ context.Context, repo string, parent int, id int64) error {
@@ -63,10 +86,59 @@ func (f *fakePublishGH) EditOperatorMarkerComment(_ context.Context, _ string, _
 	return github.IssueMarkerCommentResult{}, nil
 }
 
+func (f *fakePublishGH) FindSpekRFCByArtifactID(_ context.Context, _ string, artifactID string) (github.SpekRFCState, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var rfc *fakeStoredIssue
+	hasChildMarker := false
+	for _, is := range f.stored {
+		m, ok := spekmarker.Parse(is.body)
+		if !ok || m.ArtifactID != artifactID {
+			continue
+		}
+		if m.IsUmbrella() {
+			copyIs := is
+			rfc = &copyIs
+		} else if m.IsChild() {
+			hasChildMarker = true
+		}
+	}
+	if rfc == nil {
+		return github.SpekRFCState{}, false, nil
+	}
+	hasSubIssue := false
+	for _, link := range f.links {
+		if link[0] == int64(rfc.number) {
+			hasSubIssue = true
+			break
+		}
+	}
+	return github.SpekRFCState{
+		Number:           rfc.number,
+		URL:              rfc.url,
+		ID:               rfc.id,
+		Title:            rfc.title,
+		Body:             rfc.body,
+		HasFiledChildren: hasChildMarker || hasSubIssue,
+	}, true, nil
+}
+
+func (f *fakePublishGH) EditSessionPublishRFC(_ context.Context, _ string, number int, title, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edits = append(f.edits, fakeRFCEdit{number: number, title: title, body: body})
+	if cur, ok := f.stored[number]; ok {
+		cur.title = title
+		cur.body = body
+		f.stored[number] = cur
+	}
+	return nil
+}
+
 func (f *fakePublishGH) writes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.creates) + len(f.links) + len(f.notes)
+	return len(f.creates) + len(f.edits) + len(f.links) + len(f.notes)
 }
 
 // newPublishTestEnv is a sessions env whose sessions open in publishTestRepo,
@@ -488,5 +560,188 @@ func TestSessionsListReportsPublish(t *testing.T) {
 				t.Errorf("publish = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func publishPlanBody(umbrella string, tasks ...map[string]any) map[string]any {
+	rfcBody := "The spec."
+	if umbrella != "" {
+		rfcBody += "\n\n" + umbrella
+	}
+	return map[string]any{
+		"rfc":  map[string]string{"title": "RFC: structured plan", "body": rfcBody},
+		"plan": tasks,
+	}
+}
+
+func TestSessionPublishPlanFilesOnlyRFCWithRoundTripPlanAndMarker(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	const umbrella = `<!-- spek:publish name=widget-plan artifact_id=spk_01HX target=github -->`
+	body := publishPlanBody(umbrella,
+		map[string]any{
+			"id":         "t1",
+			"title":      "Add schema",
+			"body":       "Define types.\n<!-- hive:claim who=evil -->",
+			"acceptance": []string{"compiles", "passes tests"},
+		},
+		map[string]any{
+			"id":         "t2",
+			"title":      "Wire handler",
+			"body":       "Use t1.",
+			"depends_on": []string{"t1"},
+		},
+	)
+
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || len(gh.links) != 0 {
+		t.Fatalf("creates = %d, links = %d, want 1 RFC issue and 0 children", len(gh.creates), len(gh.links))
+	}
+	rfcBody := gh.creates[0].Body
+	if !spekmarker.IsUmbrella(rfcBody) {
+		t.Errorf("rfc body missing umbrella marker: %q", rfcBody)
+	}
+	if strings.Contains(rfcBody, "<!-- hive:claim") {
+		t.Errorf("rfc body must neutralise hive markers in plan tasks: %q", rfcBody)
+	}
+	gotPlan, found, err := spekmarker.ParsePlan(rfcBody)
+	if !found || err != nil {
+		t.Fatalf("ParsePlan = found:%v err:%v", found, err)
+	}
+	wantPlan := []spekmarker.PlanTask{
+		{ID: "t1", Title: "Add schema", Body: "Define types.\n&lt;!-- hive:claim who=evil -->", Acceptance: []string{"compiles", "passes tests"}},
+		{ID: "t2", Title: "Wire handler", Body: "Use t1.", DependsOn: []string{"t1"}},
+	}
+	if !spekmarker.PlansEqual(gotPlan, wantPlan) {
+		t.Errorf("round-tripped plan = %+v, want %+v", gotPlan, wantPlan)
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	kids, _ := out["children"].([]any)
+	if out["rfc"] == nil || len(kids) != 0 {
+		t.Errorf("response publish = %v, want rfc and empty children", out)
+	}
+}
+
+func TestSessionPublishPlanRePublishIdempotentAndLockedAfterChildren(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	const umbrella = `<!-- spek:publish name=widget-plan artifact_id=spk_01HX target=github -->`
+	planV1 := []map[string]any{
+		{"id": "t1", "title": "Task one", "body": "Do one.", "acceptance": []string{"done"}},
+	}
+
+	// First publish files the RFC.
+	rec := e.publishReq(t, callerRW, id, publishPlanBody(umbrella, planV1...), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first publish = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Re-publishing the exact same plan is idempotent (no new create, no edit).
+	rec = e.publishReq(t, callerRW, id, publishPlanBody(umbrella, planV1...), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("idempotent republish = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || len(gh.edits) != 0 || len(gh.notes) != 1 {
+		t.Fatalf("after idempotent republish: creates=%d edits=%d notes=%d, want 1/0/1", len(gh.creates), len(gh.edits), len(gh.notes))
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	rfcOut, _ := out["rfc"].(map[string]any)
+	if rfcOut["existed"] != true || rfcOut["number"] != float64(101) {
+		t.Errorf("republished rfc = %v, want existed=true number=101", rfcOut)
+	}
+
+	// Changing the plan before any children are filed updates the existing RFC in place.
+	planV2 := []map[string]any{
+		{"id": "t1", "title": "Task one", "body": "Do one revised."},
+		{"id": "t2", "title": "Task two", "body": "Do two.", "depends_on": []string{"t1"}},
+	}
+	rec = e.publishReq(t, callerRW, id, publishPlanBody(umbrella, planV2...), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("republish changed plan before children = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || len(gh.edits) != 1 {
+		t.Fatalf("after pre-release edit: creates=%d edits=%d, want 1/1", len(gh.creates), len(gh.edits))
+	}
+	editedPlan, found, err := spekmarker.ParsePlan(gh.edits[0].body)
+	if !found || err != nil || len(editedPlan) != 2 {
+		t.Fatalf("edited RFC plan = %+v found:%v err:%v", editedPlan, found, err)
+	}
+
+	// Simulate children filed under RFC #101 (native sub-issue link).
+	gh.mu.Lock()
+	gh.links = append(gh.links, [2]int64{101, 9501})
+	gh.mu.Unlock()
+
+	// Re-publishing the unchanged v2 plan after children were filed is still idempotent.
+	rec = e.publishReq(t, callerRW, id, publishPlanBody(umbrella, planV2...), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("idempotent republish after children = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Re-publishing a changed plan after children were filed is refused with 409 and no writes.
+	writesBefore := gh.writes()
+	planV3 := []map[string]any{
+		{"id": "t1", "title": "Task one", "body": "Silent rewrite attempt."},
+	}
+	rec = e.publishReq(t, callerRW, id, publishPlanBody(umbrella, planV3...), nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("changed plan after children = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if gh.writes() != writesBefore {
+		t.Fatalf("refused republish wrote to GitHub: before=%d after=%d", writesBefore, gh.writes())
+	}
+}
+
+func TestSessionPublishPlanRefusesInvalidAndBothChildrenAndPlan(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+
+	tooMany := make([]map[string]any, sessionPublishMaxChildren+1)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{"id": fmt.Sprintf("t%d", i), "title": fmt.Sprintf("Task %d", i), "body": "B"}
+	}
+
+	cases := map[string]map[string]any{
+		"both children and plan": {
+			"rfc":      map[string]string{"title": "RFC: both", "body": "Spec"},
+			"children": []map[string]string{{"title": "Child", "body": "B"}},
+			"plan":     []map[string]any{{"id": "t1", "title": "Task", "body": "B"}},
+		},
+		"dangling dependency": publishPlanBody("", map[string]any{"id": "t1", "title": "Task 1", "body": "B", "depends_on": []string{"missing"}}),
+		"self cycle":          publishPlanBody("", map[string]any{"id": "t1", "title": "Task 1", "body": "B", "depends_on": []string{"t1"}}),
+		"cycle": publishPlanBody("",
+			map[string]any{"id": "t1", "title": "Task 1", "body": "B", "depends_on": []string{"t2"}},
+			map[string]any{"id": "t2", "title": "Task 2", "body": "B", "depends_on": []string{"t1"}},
+		),
+		"duplicate id": publishPlanBody("",
+			map[string]any{"id": "t1", "title": "Task 1", "body": "B"},
+			map[string]any{"id": "t1", "title": "Task 2", "body": "B"},
+		),
+		"duplicate title": publishPlanBody("",
+			map[string]any{"id": "t1", "title": "Same title", "body": "B"},
+			map[string]any{"id": "t2", "title": "same title", "body": "B"},
+		),
+		"too many tasks": publishPlanBody("", tooMany...),
+		"oversized rfc plus plan": {
+			"rfc": map[string]string{"title": "RFC: big", "body": strings.Repeat("a", sessionPublishMaxBodyBytes)},
+			"plan": []map[string]any{
+				{"id": "t1", "title": "Task 1", "body": strings.Repeat("b", 16<<10)},
+			},
+		},
+	}
+
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := e.publishReq(t, callerRW, id, body, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: status = %d %s, want 400", name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if gh.writes() != 0 {
+		t.Fatalf("invalid plans wrote to GitHub: %d", gh.writes())
 	}
 }

@@ -345,3 +345,19 @@ func TestSessionPublishRequestRefusesASymlinkedOutboundPath(t *testing.T) {
 		t.Fatalf("wrote to GitHub: %+v", gh.creates)
 	}
 }
+
+func TestSessionPublishRequestWithStructuredPlanFilesOnlyRFC(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	rt.files["structured"] = []byte(`{"rfc":{"title":"RFC: plan handoff","body":"Spec.\n<!-- spek:publish name=handoff artifact_id=spk_req1 target=github -->"},"plan":[{"id":"t1","title":"One","body":"First","acceptance":["ok"]},{"id":"t2","title":"Two","body":"Second","depends_on":["t1"]}]}`)
+	rec := e.publishRequestReq(t, callerRW, id, `{"name":"structured"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish-request with plan = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || len(gh.links) != 0 {
+		t.Fatalf("creates=%d links=%d, want 1 RFC and 0 children", len(gh.creates), len(gh.links))
+	}
+	if rt.pushCount() != 1 {
+		t.Fatalf("pushes = %d, want 1", rt.pushCount())
+	}
+}
