@@ -230,16 +230,20 @@ func featureChildBody(task spekmarker.PlanTask, parentNumber int, blob, note str
 	b.WriteString("\n\nPart of #")
 	b.WriteString(strconv.Itoa(parentNumber))
 	b.WriteString(".\n\n<!-- hive:bundle separate -->")
-	if blob != "" {
+	if marker := featureTaskMarker(blob, task.ID); marker != "" {
 		b.WriteString("\n\n")
-		b.WriteString(featureTaskMarker(blob, task.ID))
+		b.WriteString(marker)
 	}
 	b.WriteString("\n\n---\n")
 	b.WriteString(note)
 	return b.String()
 }
 
-// featureTaskMarker rewrites a child marker's task= to id.
+// featureTaskMarker rewrites a child marker's task= to id. It returns ""
+// when the marker cannot carry id, never the placeholder task=spec: a child
+// must not claim another task's identity (hivecommons/hive#23701).
+// crux.ValidateUserSessionPublishPlan refuses such ids before anything is
+// filed, so "" only guards against a caller that skipped validation.
 func featureTaskMarker(childMarker, id string) string {
 	if m, ok := spekmarker.Parse(childMarker); ok {
 		m.Task = id
@@ -247,5 +251,5 @@ func featureTaskMarker(childMarker, id string) string {
 			return out
 		}
 	}
-	return childMarker
+	return ""
 }
