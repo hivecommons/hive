@@ -255,3 +255,37 @@ func TestTopbarHelpMenuMirrorsSidebarHelp(t *testing.T) {
 		}
 	}
 }
+
+// TestSidebarGroupsHaveUniqueStableIDs pins that every top-level sidebar
+// group carries its own id, so a saved group order can key on it (#23546).
+func TestSidebarGroupsHaveUniqueStableIDs(t *testing.T) {
+	want := map[string]string{
+		"Dashboard":       "dashboard-section-nav-group",
+		"Collaborate":     "collaborate-nav-group",
+		"Agents":          "oc-agent-nav-group",
+		"Resources":       "resources-nav-group",
+		"Intelligence":    "intelligence-nav-group",
+		"Pull requests":   "pull-requests-nav-group",
+		"Usage":           "usage-nav-group",
+		"Troubleshooting": "troubleshooting-nav-group",
+		"Help":            "help-nav-group",
+		"Community":       "community-nav-group",
+	}
+	groups := parseSidebarGroups(t, indexHTML(t))
+	seen := map[string]string{}
+	for _, g := range groups {
+		if g.id == "" {
+			t.Errorf("sidebar group %q has no id", g.label)
+			continue
+		}
+		if prev, dup := seen[g.id]; dup {
+			t.Errorf("sidebar group id %q is shared by %q and %q", g.id, prev, g.label)
+		}
+		seen[g.id] = g.label
+	}
+	for label, id := range want {
+		if got := sidebarGroupByLabel(t, groups, label).id; got != id {
+			t.Errorf("%s group id = %q, want %q", label, got, id)
+		}
+	}
+}
