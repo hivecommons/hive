@@ -484,18 +484,50 @@ func issueDiscussionSignal(labels []string, title string) string {
 
 // isRFCTitle reports whether title opens with "[RFC]" or "RFC:"
 // (case-insensitive) once any leading emoji, punctuation or whitespace is
-// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count.
+// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count. A leading filer
+// tag such as "[dashboard] " (the origin CreateIssue prefixes) is skipped
+// too, so an RFC published from the dashboard still reads as one
+// (hivecommons/hive#23558).
 func isRFCTitle(title string) bool {
-	rest := strings.TrimLeftFunc(title, func(r rune) bool {
-		return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	rest = strings.ToLower(rest)
+	trim := func(s string) string {
+		return strings.TrimLeftFunc(s, func(r rune) bool {
+			return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+	}
+	rest := strings.ToLower(trim(title))
+	if tagged, ok := stripFilerTag(rest); ok {
+		rest = trim(tagged)
+	}
 	for _, p := range rfcTitlePrefixes {
 		if strings.HasPrefix(rest, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// stripFilerTag returns s without one leading filer tag: a bracketed
+// identifier (letters, digits, '-', '_', '.', '/') followed by a space, as
+// in "[dashboard] RFC: ...". "[rfc] " is the RFC marker itself, never a
+// filer tag, so it is left in place.
+func stripFilerTag(s string) (string, bool) {
+	if !strings.HasPrefix(s, "[") {
+		return s, false
+	}
+	end := strings.IndexByte(s, ']')
+	if end <= 1 || !strings.HasPrefix(s[end+1:], " ") {
+		return s, false
+	}
+	tag := s[1:end]
+	if strings.EqualFold(tag, "rfc") {
+		return s, false
+	}
+	for _, r := range tag {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' && r != '/' {
+			return s, false
+		}
+	}
+	return s[end+1:], true
 }
 
 // issueAuthorKind is the stage input's author kind from the enumeration's
