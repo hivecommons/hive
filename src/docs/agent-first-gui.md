@@ -26,9 +26,12 @@ deliberately leaves open for maintainers.
   case, without an LLM in the loop.
 - **Proactive "Needs attention" card (#23502).** When the snapshot shows
   a problem (agents stopped that are not held by schedule, agents
-  needing login, agents paused by the governor), the health view leads
+  needing login, paused agents), the health view leads
   with a `text` card titled "Needs attention" stating it in one sentence
-  with counts (for example "3 agents stopped, 1 needs login."), followed
+  with counts (for example "3 agents stopped, 1 needs login."; each
+  agent is counted once, so a stopped agent that needs login or is
+  paused is counted only under that reason, and "paused" covers any
+  pause, governor, operator or watchdog), followed
   by a `link` card to the dashboard control panel
   (`/#section-agents-section`) where those agents are started, logged
   in or resumed. A healthy hive gets no card. The card is read-only:

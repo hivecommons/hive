@@ -1,1 +1,1 @@
-- The `/ask` canvas health view now leads with a "Needs attention" card and a link to the control panel when agents are stopped, need login, or are paused by the governor.
+- The `/ask` canvas health view now leads with a "Needs attention" card and a link to the control panel when agents are stopped, need login, or are paused.

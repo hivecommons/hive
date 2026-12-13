@@ -124,7 +124,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	if status == nil {
 		return nil
 	}
-	var running, needsLogin, paused, starting, held int
+	var running, needsLogin, paused, starting, held, stoppedOnly int
 	type attention struct{ name, state, backend, model string }
 	var rows []attention
 	for _, a := range status.Agents {
@@ -143,6 +143,12 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 		}
 		if heldByMode {
 			held++
+		}
+		// stoppedOnly is the stopped figure the Needs attention sentence
+		// uses: stopped agents that neither need login nor are paused, so
+		// the sentence counts each problem agent once.
+		if !isRunning && !isStarting && !heldByMode && !a.NeedsLogin && !(a.Paused && !a.OnDemand) {
+			stoppedOnly++
 		}
 		if !attn {
 			continue
@@ -165,7 +171,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
 
 	stopped := len(status.Agents) - running - starting - held
-	out := canvasNeedsAttention(stopped, needsLogin, paused)
+	out := canvasNeedsAttention(stoppedOnly, needsLogin, paused)
 	out = append(out,
 		canvasComponent{Type: "stat", Title: "Health", Label: "Agents running",
 			Value: fmt.Sprintf("%d/%d", running, len(status.Agents))},
@@ -203,8 +209,11 @@ const canvasFixAgentsURL = "/#section-agents-section"
 // canvasNeedsAttention is the proactive card pair (hivecommons/hive#23502)
 // that leads the health view when the snapshot shows a problem: a `text`
 // card stating it in one sentence with counts, then a `link` card to the
-// dashboard page that fixes it. stopped excludes agents held by schedule
-// (and starting ones), paused counts effective governor pauses. Nil when
+// dashboard page that fixes it. stopped excludes agents held by schedule,
+// starting ones, and those already counted as needing login or paused, so
+// each problem agent is counted once. paused counts effective pauses
+// (Paused && !OnDemand) whatever set them: governor, operator or
+// watchdog, so the sentence does not name who paused them. Nil when
 // the hive is healthy, so a healthy canvas opens with the headline stats.
 // Read-only: no action, no auto-apply, closed catalog only.
 func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
@@ -216,7 +225,7 @@ func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
 		parts = append(parts, fmt.Sprintf("%d %s login", needsLogin, canvasPlural(needsLogin, "needs", "need")))
 	}
 	if paused > 0 {
-		parts = append(parts, fmt.Sprintf("%d paused by the governor", paused))
+		parts = append(parts, fmt.Sprintf("%d paused", paused))
 	}
 	if len(parts) == 0 {
 		return nil

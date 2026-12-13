@@ -110,6 +110,8 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 // attention" text card stating the counts, then a link to the page that
 // fixes it, before any stat. canvasTestStatus has 3 stopped (zeta,
 // alpha, boxed-bad), 1 needing login (alpha) and 1 paused (paused-one).
+// The sentence counts alpha once, under needs login, so it reports 2
+// stopped: three problem agents in all, not four.
 func TestBuildHealthCanvasNeedsAttentionCard(t *testing.T) {
 	comps := buildHealthCanvas(canvasTestStatus())
 	if len(comps) < 2 {
@@ -119,7 +121,7 @@ func TestBuildHealthCanvasNeedsAttentionCard(t *testing.T) {
 	if first.Type != "text" || first.Title != "Needs attention" {
 		t.Fatalf("first component = %+v, want the Needs attention text card ordered first", first)
 	}
-	if want := "3 agents stopped, 1 needs login, 1 paused by the governor."; first.Text != want {
+	if want := "2 agents stopped, 1 needs login, 1 paused."; first.Text != want {
 		t.Errorf("Needs attention text = %q, want %q", first.Text, want)
 	}
 	if second.Type != "link" || second.URL != canvasFixAgentsURL || second.Label == "" {
@@ -162,7 +164,7 @@ func TestCanvasNeedsAttentionWording(t *testing.T) {
 	}{
 		{1, 0, 0, "1 agent stopped."},
 		{0, 2, 0, "2 need login."},
-		{0, 0, 3, "3 paused by the governor."},
+		{0, 0, 3, "3 paused."},
 		{2, 1, 0, "2 agents stopped, 1 needs login."},
 	} {
 		got := canvasNeedsAttention(tc.stopped, tc.login, tc.paused)
