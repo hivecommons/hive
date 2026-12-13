@@ -23191,12 +23191,36 @@ test('#23658 an oom_kill rise during a task is logged, reported to the hub and t
     assert.strictEqual(oomNudges().length, 1, 'the agent is told once');
     assert.ok(oomNudges()[0].includes('4 GiB') && /Do not rerun/.test(oomNudges()[0]));
 
-    cg.set({ oomKill: 6 });
+    cg.set({ oomKill: 5 });
     withWarnings(() => relay.__crashTick());
     assert.strictEqual(oomReports().length, 2);
-    assert.strictEqual(oomReports()[1].oom_kills, 3);
+    assert.strictEqual(oomReports()[1].oom_kills, 2);
     assert.strictEqual(oomNudges().length, 1, 'later kills in the same task are not re-typed');
     assert.ok(relay.getCurrentTask(), 'the task keeps running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 repeated OOM kills in one task end it as an environment memory_limit failure', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-fail');
+    const failed = () => relay.__sent.filter(m => m.type === 'task_failed');
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD - 1 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 0, 'below the threshold the task keeps running');
+    assert.ok(relay.getCurrentTask());
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 1);
+    assert.strictEqual(failed()[0].task_id, 't-oom-fail');
+    assert.strictEqual(failed()[0].failure_kind, 'environment');
+    assert.strictEqual(failed()[0].failure_reason, 'memory_limit');
+    assert.match(failed()[0].reason, /4 GiB/);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the task is ended');
   } finally {
     teardown(relay);
     fs.rmSync(cg.dir, { recursive: true, force: true });

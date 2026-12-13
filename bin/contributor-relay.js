@@ -11286,6 +11286,9 @@ const CGROUP_DIR = process.env.HIVE_CGROUP_DIR || '/sys/fs/cgroup';
 // many consecutive such ticks make it sustained.
 const MEMORY_PRESSURE_FULL_PCT = Number(process.env.HIVE_MEMORY_PRESSURE_FULL_PCT) || 40;
 const MEMORY_PRESSURE_CONFIRM_TICKS = 2;
+// OOM kills within one task at which the task is ended as an environment
+// failure with failure_reason 'memory_limit' rather than left to thrash.
+const OOM_KILL_FAIL_THRESHOLD = Number(process.env.HIVE_OOM_KILL_FAIL_THRESHOLD) || 3;
 
 // readCgroupKeyedValue reads one `key value` line from a cgroup v2 flat-keyed
 // file such as memory.events. null when the file or the key is missing (cgroup
@@ -11385,6 +11388,11 @@ function checkContainerMemory() {
           `(${taskOomKills} this task)`,
         ...progressModelFields(),
       });
+      if (taskOomKills >= OOM_KILL_FAIL_THRESHOLD) {
+        failCurrentTask(`the container's ${limit} memory limit OOM-killed the agent's commands ` +
+          `${taskOomKills} times in this task`, { kind: 'environment', failureReason: 'memory_limit' });
+        return;
+      }
     }
   }
   const fullAvg60 = readCgroupMemoryFullAvg60();
@@ -14756,6 +14764,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     readCgroupOomKillCount,
     readCgroupMemoryFullAvg60,
     containerMemoryFields,
+    OOM_KILL_FAIL_THRESHOLD,
     MEMORY_PRESSURE_CONFIRM_TICKS,
     paneChangedSince,
     resetPaneStallClock,

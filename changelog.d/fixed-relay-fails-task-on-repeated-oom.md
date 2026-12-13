@@ -1,0 +1,1 @@
+- The contributor relay now ends a task as an environment failure with the new `memory_limit` failure reason when the container's memory limit OOM-kills the agent's commands 3 times in one task (`HIVE_OOM_KILL_FAIL_THRESHOLD`), instead of leaving the session to thrash (#23658).
