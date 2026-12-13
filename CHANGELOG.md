@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.194.0)
+
+### Added
+
+- When the hive has listed work but offers none of it, the contributor relay now prints how many items each hive filter held back (for example "1 claimed by another worker, 1 in your reclaim cooldown") and writes the counts to its status file, and the hive's `task unavailable` log line includes the same counts.
+
+### Fixed
+
+- Input Defense: a text the classifier cache already answers no longer spends the per-pass `endpoint_calls_per_eval` budget, so repeated label names and PR lines no longer push new texts through unclassified as `budget_exhausted`.
+- Parent auto-close no longer closes a consolidated root (`hive:bundle consolidate`) as completed when its children were closed not planned after being folded into it, and the PR-request watcher no longer withholds the closing keyword of a consolidated root's own PR; the root closes through that PR or by a person.
+- Operations Fleet work: a hive row no longer repeats the agent name as its role when they match, and prints its activity once instead of in both the title and the meta line.
+- A review perspective that asks for changes on a PR the hive did not author, but whose in-scope findings are all low or info, now counts as approve with its findings kept as notes (not under `review.severity.block_at: P3`, where low and info findings block), so a non-blocking note no longer parks a dependency bot's PR on the owner; the reviewer prompt says so too (#23644).
+- Inception **Publish spec…** no longer reports "Could not publish" when only the response was lost: the dashboard reads that attempt's outcome from the new `GET /api/sessions/{id}/publish-attempts/{attempt}` without publishing again, then shows the filed issue, a partial publish, or the hive's refusal.
+
 ## 2026-12-13 (v6.193.0)
 
 ### Added
