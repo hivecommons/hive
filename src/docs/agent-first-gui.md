@@ -34,8 +34,21 @@ questions were decided.
   pause, governor, operator or watchdog), followed
   by a `link` card to the dashboard control panel
   (`/#section-agents-section`) where those agents are started, logged
-  in or resumed. A healthy hive gets no card. The card is read-only:
-  no new action, no auto-apply, and only the closed catalog.
+  in or resumed. A healthy hive gets no card. The card itself only
+  reads: no auto-apply, and only the closed catalog.
+- **One-tap ask on the "Needs attention" card (#23529).** The RFC asks
+  for one-tap fix actions on proactive cards. The "Needs attention"
+  `text` card carries an optional `ask` field: a prefilled ask string
+  and nothing else (no URL, body, agent, section or field), for example
+  "Propose a fix for the agents that need attention: 2 agents stopped,
+  1 needs login.". The page renders it as a fixed "Ask Hive to fix it"
+  button and, on tap, submits the string through the same `ask()` a
+  typed question uses, so it goes to `POST /api/chat` exactly as if the
+  owner had typed it. Nothing is applied directly: a config-shaped
+  answer comes back as the usual proposal card, which still needs Apply
+  (option A on #23416, confirm-before-apply). Only a card with a
+  problem carries the ask, and pinned copies drop the button because
+  their ask describes an older snapshot.
 - **Generated CI view (#23503).** Picking the "CI queue by repo"
   suggested prompt fetches `GET /api/canvas/ci` instead of asking chat:
   a `stat` card of total CI runs in the last 24 hours and a table of
@@ -65,7 +78,7 @@ the health and CI endpoints:
 | --- | --- | --- |
 | `stat` | label, value, hint | headline number card |
 | `table` | title, columns, rows | data table |
-| `text` | title, text | answer card |
+| `text` | title, text, ask | answer card; an optional `ask` adds a one-tap button that submits that ask to chat |
 | `link` | label, url | link card |
 | `chart` | title, unit, labels, values, hint | bar chart |
 
@@ -127,7 +140,7 @@ now decided:
    own chat and status. Hub-level multi-hive scope is out of scope for
    now.
 
-Also future work, noted in the RFC: one-tap fix actions on proactive
-cards, form and log viewer components, settings resolution beyond the
+Also future work, noted in the RFC: one-tap fix actions on other
+proactive cards (the "Needs attention" card has one since #23529), form and log viewer components, settings resolution beyond the
 per-agent proposals and the two hive-wide fields above, and hub-level
 scope. Each should land as its own phase with its own review.

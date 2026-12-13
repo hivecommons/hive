@@ -1,0 +1,1 @@
+- The "Needs attention" card on the `/ask` page has an "Ask Hive to fix it" button that submits a prefilled ask through Hive Chat, so any change comes back as a proposal card you confirm with Apply; nothing is applied directly ([#23529](https://github.com/hivecommons/hive/issues/23529)).

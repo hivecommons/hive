@@ -127,10 +127,53 @@ func TestBuildHealthCanvasNeedsAttentionCard(t *testing.T) {
 	if second.Type != "link" || second.URL != canvasFixAgentsURL || second.Label == "" {
 		t.Errorf("second component = %+v, want a link card to %s", second, canvasFixAgentsURL)
 	}
+	if want := canvasNeedsAttentionAskPrefix + first.Text; first.Ask != want {
+		t.Errorf("Needs attention ask = %q, want %q", first.Ask, want)
+	}
 	for i, c := range comps {
 		if c.Title == "Needs attention" && i != 0 {
 			t.Errorf("Needs attention card at index %d, want only at 0", i)
 		}
+		if i != 0 && c.Ask != "" {
+			t.Errorf("component %d = %+v carries an ask, want only the Needs attention card", i, c)
+		}
+	}
+}
+
+// TestCanvasNeedsAttentionAskCarriesNoWritePayload pins the one-tap
+// action (hivecommons/hive#23529): the serialized Needs attention card
+// carries the prefilled ask string and no URL, body, agent, section or
+// field to write, so tapping it can only ask chat, which returns a
+// proposal the owner confirms with Apply.
+func TestCanvasNeedsAttentionAskCarriesNoWritePayload(t *testing.T) {
+	comps := canvasNeedsAttention(2, 1, 0)
+	if len(comps) != 2 {
+		t.Fatalf("components = %+v, want the attention pair", comps)
+	}
+	raw, err := json.Marshal(comps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"type":  "text",
+		"title": "Needs attention",
+		"text":  "2 agents stopped, 1 needs login.",
+		"ask":   canvasNeedsAttentionAskPrefix + "2 agents stopped, 1 needs login.",
+	}
+	if len(got) != len(want) {
+		t.Errorf("card JSON = %s, want only keys type, title, text, ask", raw)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("card JSON %q = %v, want %v", k, got[k], v)
+		}
+	}
+	if comps[1].Ask != "" {
+		t.Errorf("link card = %+v, want no ask", comps[1])
 	}
 }
 
@@ -150,6 +193,9 @@ func TestBuildHealthCanvasHealthyHasNoAttentionCard(t *testing.T) {
 	for _, c := range comps {
 		if c.Type == "text" || c.Type == "link" {
 			t.Errorf("healthy snapshot emitted %+v, want no attention card", c)
+		}
+		if c.Ask != "" {
+			t.Errorf("healthy snapshot emitted an ask on %+v, want none", c)
 		}
 	}
 	if len(comps) == 0 || comps[0].Type != "stat" || comps[0].Label != "Agents running" {
@@ -173,7 +219,7 @@ func TestCanvasNeedsAttentionWording(t *testing.T) {
 		}
 	}
 	if got := canvasNeedsAttention(0, 0, 0); got != nil {
-		t.Errorf("healthy = %+v, want nil", got)
+		t.Errorf("healthy = %+v, want nil, so no one-tap ask either", got)
 	}
 }
 
@@ -503,6 +549,12 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`var v = Number(values[i]);`,
 		`if (!isFinite(v) || v < 0) v = 0;`,
 		`Math.min(labels.length, values.length, CHART_POINT_CAP)`,
+		// One-tap ask (hivecommons/hive#23529): the action submits its
+		// prefilled ask through the same ask() a typed question uses, so
+		// a write still comes back as a proposal card needing Apply.
+		`if (!skipPin && typeof c.ask === 'string' && c.ask.trim())`,
+		`el('button', 'ask-action', 'Ask Hive to fix it')`,
+		`ask(prefilled)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)

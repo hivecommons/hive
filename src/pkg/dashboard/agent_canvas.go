@@ -57,6 +57,13 @@ type canvasComponent struct {
 	Unit   string    `json:"unit,omitempty"`
 	Labels []string  `json:"labels,omitempty"`
 	Values []float64 `json:"values,omitempty"`
+	// Ask is an optional one-tap action (hivecommons/hive#23529): a
+	// prefilled ask string and nothing else. The page shows a fixed
+	// button that submits it through POST /api/chat exactly as if the
+	// owner had typed it, so a write still comes back as a proposal card
+	// confirmed with Apply. No endpoint, body or field to write: the
+	// action can only ask, never apply.
+	Ask string `json:"ask,omitempty"`
 }
 
 // canvasAttentionRowCap bounds the attention table so a hive with many
@@ -213,6 +220,11 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 // with its start, login and resume actions.
 const canvasFixAgentsURL = "/#section-agents-section"
 
+// canvasNeedsAttentionAskPrefix leads the one-tap ask on the Needs
+// attention card (hivecommons/hive#23529); the sentence with the counts
+// follows, so chat sees the same problem the card states.
+const canvasNeedsAttentionAskPrefix = "Propose a fix for the agents that need attention: "
+
 // canvasNeedsAttention is the proactive card pair (hivecommons/hive#23502)
 // that leads the health view when the snapshot shows a problem: a `text`
 // card stating it in one sentence with counts, then a `link` card to the
@@ -222,7 +234,10 @@ const canvasFixAgentsURL = "/#section-agents-section"
 // (Paused && !OnDemand) whatever set them: governor, operator or
 // watchdog, so the sentence does not name who paused them. Nil when
 // the hive is healthy, so a healthy canvas opens with the headline stats.
-// Read-only: no action, no auto-apply, closed catalog only.
+// The text card carries a one-tap Ask (hivecommons/hive#23529): a
+// prefilled ask the page submits through POST /api/chat, so any write
+// comes back as a proposal the owner confirms with Apply (option A on
+// hivecommons/hive#23416). No auto-apply, closed catalog only.
 func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
 	var parts []string
 	if stopped > 0 {
@@ -237,8 +252,10 @@ func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
 	if len(parts) == 0 {
 		return nil
 	}
+	sentence := strings.Join(parts, ", ") + "."
 	return []canvasComponent{
-		{Type: "text", Title: "Needs attention", Text: strings.Join(parts, ", ") + "."},
+		{Type: "text", Title: "Needs attention", Text: sentence,
+			Ask: canvasNeedsAttentionAskPrefix + sentence},
 		{Type: "link", Label: "Open the control panel to fix it", URL: canvasFixAgentsURL},
 	}
 }
@@ -492,6 +509,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .card svg text{fill:#e6edf3;font-size:11px}
 .card svg .bar-value{fill:#8b949e}
 .card svg rect{fill:#58a6ff}
+.card .ask-action{margin-top:8px}
 .card .pin{float:right;background:transparent;border:none;color:#58a6ff;padding:2px 4px}
 .diff-old{color:#f85149;text-decoration:line-through}
 .diff-new{color:#3fb950}
@@ -689,6 +707,24 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
       bodyText = (c.title || 'Chart') + ': ' + chart.points + ' points';
     } else {
       return null;
+    }
+    // One-tap action (hivecommons/hive#23529): the component carries only
+    // a prefilled ask string; the button label is fixed here and the ask
+    // goes through the same ask() a typed question does, so a write comes
+    // back as a proposal card that still needs Apply. Pinned copies skip
+    // it, since their ask describes an older snapshot.
+    if (!skipPin && typeof c.ask === 'string' && c.ask.trim()) {
+      var prefilled = c.ask.trim();
+      var act = el('button', 'ask-action', 'Ask Hive to fix it');
+      act.type = 'button';
+      act.title = prefilled;
+      act.addEventListener('click', function () {
+        act.disabled = true;
+        ask(prefilled)
+          .catch(function (e) { setStatus('Ask failed: ' + e.message); })
+          .then(function () { act.disabled = false; });
+      });
+      card.appendChild(act);
     }
     if (!skipPin) addPinButton(card, c.title || c.label || c.type, bodyText, c);
     return card;
