@@ -1,1 +1,0 @@
-- The dashboard now clears a review hold after a person approves it, even when the PR snapshot uses a short repository name ([#23475](https://github.com/hivecommons/hive/issues/23475)).

@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.175.2)
+
+### Fixed
+
+- A contributor relay whose agent CLI refuses every fix-pr because the contributor's configured model "does not exist or you lack access" no longer files a fleet self-report against the hive: the give-up is logged at INFO and the run is recorded as an environment failure, the same as an expired CLI login or exhausted spend limit ([#23459](https://github.com/hivecommons/hive/issues/23459)).
+- The dashboard now clears a review hold after a person approves it, even when the PR snapshot uses a short repository name ([#23475](https://github.com/hivecommons/hive/issues/23475)).
+
 ## 2026-12-12 (v6.175.1)
 
 ### Fixed
