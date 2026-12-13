@@ -84,6 +84,9 @@ type issueStageServer struct {
 	// pullRequests marks numbers GET /issues/N reports as pull requests,
 	// with their merged_at ("" = not merged), for the verified-close sweep.
 	pullRequests map[int]string
+	// bodyEdits counts PATCH /issues/N requests that set a body (the
+	// edited body lands in bodies).
+	bodyEdits int
 }
 
 func newIssueStageServer(t *testing.T) *issueStageServer {
@@ -267,10 +270,15 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 			var n int
 			_, _ = sscanIssue(rest, &n)
 			var body struct {
-				State       string `json:"state"`
-				StateReason string `json:"state_reason"`
+				State       string  `json:"state"`
+				StateReason string  `json:"state_reason"`
+				Body        *string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Body != nil {
+				s.bodies[n] = *body.Body
+				s.bodyEdits++
+			}
 			if body.State == "closed" && s.closeFails[n] {
 				w.WriteHeader(http.StatusBadGateway)
 				return

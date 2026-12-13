@@ -293,6 +293,9 @@ func resetParentReopenCacheForTest(t *testing.T) {
 		parentReopenMu.Lock()
 		parentReopenCache = map[string]parentReopenVerdict{}
 		parentReopenMu.Unlock()
+		checklistTickMu.Lock()
+		checklistTickSeen = map[string]int{}
+		checklistTickMu.Unlock()
 	}
 	clear()
 	t.Cleanup(clear)
