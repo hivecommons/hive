@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.185.0)
+
+### Added
+
+- Every sidebar group now has a stable id, the groundwork for saving a custom sidebar group order.
+
+### Fixed
+
+- Surface actionable `<!-- hive:filed-for-help <agent> -->` issues as `needs_human_why.source = filed-for-help` with `waiting_on_you` in the Activity monitor when `project.filed_for_help_release_after` is unset and no other eligible claimer (no contributor lane and no other issue-claiming agent) exists on the hive, instead of showing them as plain actionable "waiting for the scanner" ([#23540](https://github.com/hivecommons/hive/issues/23540)).
+- Scanner autoscale no longer counts issues whose `filed-for-help` marker refuses every scanner replica in its backlog until `project.filed_for_help_release_after` releases them; issues filed for help by other agents still count ([#23543](https://github.com/hivecommons/hive/issues/23543)).
+- **Publish spec... keeps spektacular's provenance and stages the RFC for discussion.** The dashboard's session publish escaped every HTML comment, including the `<!-- spek:publish ... -->` marker spektacular writes, so a published RFC lost its never-claim umbrella protection and its children lost the "already specified" direct-fix treatment; the `[dashboard] ` filer tag also hid the `RFC:` title from the stage engine. The hive now lets one well-formed spek marker per body through, re-rendered from the validated fields (every other comment, `hive:` markers included, stays escaped), and the RFC title check skips a leading filer tag so the RFC stages `018-open-for-discussion` ([#23558](https://github.com/hivecommons/hive/issues/23558)).
+
 ## 2026-12-13 (v6.184.1)
 
 ### Fixed
