@@ -2305,6 +2305,14 @@ func applyDuplicatePRGuard(
 		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()
+	// hivecommons/hive#23568: a released Spek RFC (approved-direction on a
+	// hive-filed RFC carrying a plan) gets its planned children filed in
+	// dependency order, each with its sub-issue and blocked-by links.
+	releaseCtx, releaseCancel := context.WithTimeout(ctx, issueStageSyncTimeout)
+	if sr := github.ReleaseSpekRFCs(releaseCtx, ghClient, ghSweepView, logger); sr.Filed+sr.Edited+sr.Errors > 0 {
+		logger.Info("spek RFCs released", "checked", sr.Checked, "filed", sr.Filed, "edited", sr.Edited, "errors", sr.Errors)
+	}
+	releaseCancel()
 	// Closing an issue is irreversible: refuse while the snapshot is stale and
 	// re-read an item whose copy is older than DecisionFreshnessBound.
 	runCloseOnMergeSweep(github.WithIrreversibleGuard(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now)), cfg, ghClient, ledger, logger)
