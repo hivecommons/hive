@@ -1,0 +1,1 @@
+- The open-PR claim guard failing to list open PRs because the connection to GitHub dropped is now classed as a transient GitHub fetch instead of filing an `open_pr_guard_listing_failed` defect ([#23523](https://github.com/hivecommons/hive/issues/23523)).
