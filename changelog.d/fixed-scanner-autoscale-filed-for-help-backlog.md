@@ -1,0 +1,1 @@
+- Scanner autoscale no longer counts issues whose filed-for-help scanner marker refuses every scanner replica in its backlog, until `project.filed_for_help_release_after` releases them; issues filed for help by other agents still count ([#23543](https://github.com/hivecommons/hive/issues/23543)).
