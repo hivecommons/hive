@@ -1400,7 +1400,9 @@
           return;
         }
         const outcome = await sessionsPublishResolve(id, attempt, s);
-        sessionsPublishShow(outcome, kind, e.message, s);
+        // With no HTTP status the POST may never have reached the hive's
+        // attempt record, so "unknown" proves nothing: say to check the repo.
+        sessionsPublishShow(outcome.state === 'unknown' && !(Number(e && e.status) > 0) ? { state: 'pending' } : outcome, kind, e.message, s);
       }
     }
     // A publish keeps running on the hive after its response is lost (a
@@ -1440,7 +1442,9 @@
         try {
           const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-attempts/' + encodeURIComponent(attempt), 'GET');
           const a = data && data.attempt ? data.attempt : {};
-          if (a.state && a.state !== 'running') return a;
+          // The attempt is recorded only once the POST passes its checks, so
+          // an "unknown" on the first poll may just mean it has not got there.
+          if (a.state && a.state !== 'running' && (i > 0 || a.state !== 'unknown')) return a;
         } catch (e) { /* the hive is still unreachable: keep asking */ }
         if (!told) {
           told = true;

@@ -226,7 +226,32 @@ test('an attempt the hive never started is a definitive refusal; one it never an
         : Promise.resolve({ ok: true, attempt: { state: 'unknown' } })
   });
   await refused.h.sessionsPublish('abc123');
-  assert.deepStrictEqual(refused.toasts.map((t) => [t.msg, t.type]), [['Could not publish: this hive has no GitHub client to publish with', 'error']]);
+  // The first "unknown" may predate the attempt record, so it is read again
+  // after one interval before the refusal is shown.
+  assert.strictEqual(refused.calls.filter((c) => c[1] === 'GET' && /publish-attempts/.test(c[0])).length, 2);
+  assert.deepStrictEqual(refused.toasts.map((t) => [t.msg, t.type]).slice(1), [['Could not publish: this hive has no GitHub client to publish with', 'error']]);
+
+  // A dropped connection can poll before the hive recorded the attempt; the
+  // attempt then appears and is followed to its outcome.
+  let racePolls = 0;
+  const race = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ ok: true, attempt: ++racePolls === 1 ? { state: 'unknown' } : { state: 'published', publish: { repo: 'org/repo', rfc: { number: 9, url: 'https://github.com/org/repo/issues/9' } } } })
+  });
+  await race.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(race.toasts.map((t) => t.type), ['info', 'success']);
+
+  // With no HTTP status, an attempt that stays unknown is not a refusal the
+  // hive gave: say to check the repo, never "Could not publish".
+  const dropped = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ ok: true, attempt: { state: 'unknown' } })
+  });
+  await dropped.h.sessionsPublish('abc123');
+  assert.match(dropped.toasts[dropped.toasts.length - 1].msg, /still not known.*Check org\/repo/);
+  assert.doesNotMatch(dropped.toasts.map((t) => t.msg).join('\n'), /Could not publish/);
 
   const silent = load(D(true), {
     api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
