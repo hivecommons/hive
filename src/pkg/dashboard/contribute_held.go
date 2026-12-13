@@ -1,0 +1,138 @@
+package dashboard
+
+import (
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/worksource"
+)
+
+// One definition of "held" for the Ready-work queue and the assigner
+// (hivecommons/hive#23609). The queue used to treat only the live relay tasks
+// as in flight while selectTask also honoured leases, ledger claims and bundle
+// holds, and neither read a person's claim before the commit-time admission
+// check refused it. The queue listed issues nobody would be handed, and a
+// relay whose top candidate a person held got no_matching_work although other
+// ready work existed.
+
+// Hold names, the first part of the reason issueHolds gives for a key. They
+// appear in the queue's withheld detail and in the in-flight skip log.
+const (
+	issueHoldRelayTask       = "relay task held by "
+	issueHoldLease           = "unexpired lease"
+	issueHoldClaim           = "claim"
+	issueHoldBundle          = "bundle: "
+	issueHoldRefusedAtCommit = "claim refused at commit: "
+)
+
+// issueHoldHumanLabel is the reason for an issue that wears the
+// hive/claimed-by-human label with no ledger claim of the requester behind it.
+var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHumanLabel + " label"
+
+// issueHolds returns every issue key held against exceptIdentity ("" for the
+// contributor-neutral queue), mapped to the name of the hold:
+//   - a live relay task on any connection, bundled children included;
+//   - an unexpired lease of another identity (#7773);
+//   - a live claims-ledger claim of another holder (#8380), a person's
+//     claim among them;
+//   - a person's claim on the forge the enumerator carries: the
+//     hive/claimed-by-human label;
+//   - the correlated children of any root held above (#22416).
+//
+// The first hold found for a key names it. Both admissionQueueSnapshot and
+// selectTaskPass read this, so the queue never offers what the assigner skips.
+func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo, now time.Time) map[string]string {
+	holds := map[string]string{}
+	if h == nil {
+		return holds
+	}
+	add := func(key, name string) {
+		if key == "" {
+			return
+		}
+		if _, ok := holds[key]; !ok {
+			holds[key] = name
+		}
+	}
+
+	h.mu.RLock()
+	for _, conn := range h.connections {
+		conn.mu.Lock()
+		if conn.currentTask != nil {
+			for _, key := range conn.currentTask.heldKeys() {
+				add(key, issueHoldRelayTask+identityOf(conn))
+			}
+		}
+		conn.mu.Unlock()
+	}
+	h.mu.RUnlock()
+
+	for key := range h.leasedIssueKeys(exceptIdentity, now) {
+		add(key, issueHoldLease)
+	}
+
+	ledger := h.claimsLedger()
+	for key := range h.claimedIssueKeys(exceptIdentity) {
+		add(key, ledgerHoldName(ledger, key))
+	}
+
+	for _, repo := range repos {
+		if len(repo.ActionableIssues) == 0 {
+			continue
+		}
+		forEachActionableIssue(h.logger, "[contribute-ws]", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			key := ref.Key()
+			if _, held := holds[key]; held || !hasClaimedByHumanLabel(issue) {
+				return
+			}
+			// The hive labels a contributor's own claim the same way; the
+			// requester is never held off by its own claim.
+			if c, ok := ledger.LookupKey(key); ok && exceptIdentity != "" && c.HolderID == exceptIdentity {
+				return
+			}
+			add(key, issueHoldHumanLabel)
+		})
+	}
+
+	if len(holds) > 0 {
+		active := make(map[string]bool, len(holds))
+		for key := range holds {
+			active[key] = true
+		}
+		for key, why := range bundleHeldIssueKeys(h.logger, repos, active) {
+			add(key, issueHoldBundle+why)
+		}
+	}
+	return holds
+}
+
+// ledgerHoldName names a ledger claim: a person's claim as the claim gate
+// words it, any other as its kind and holder.
+func ledgerHoldName(ledger *claims.Ledger, key string) string {
+	c, ok := ledger.LookupKey(key)
+	if !ok || strings.TrimSpace(c.Holder) == "" {
+		return issueHoldClaim
+	}
+	if c.Kind == claims.KindHuman {
+		return claims.HumanClaimReason("claimed in the ledger", c.Holder)
+	}
+	return string(c.Kind) + " " + issueHoldClaim + " by " + c.Holder
+}
+
+// hasClaimedByHumanLabel reports whether the issue wears hive/claimed-by-human.
+func hasClaimedByHumanLabel(issue map[string]any) bool {
+	for _, label := range stringSliceFromAny(issue["labels"]) {
+		if claims.IsClaimedByHumanLabel(strings.TrimSpace(label)) {
+			return true
+		}
+	}
+	return false
+}
+
+// inFlightSkipChanged reports whether selectTask should log an in-flight skip:
+// the first time an item is skipped for a hold, and again only when the hold
+// changes, the same dedupe the admission skips use (admissionSkipChanged).
+func (h *ContributeWSHub) inFlightSkipChanged(itemKey, hold string) bool {
+	return h.admissionSkipChanged(itemKey, contributorAdmissionDecision{reason: withheldReasonInFlight + "\x00" + hold})
+}

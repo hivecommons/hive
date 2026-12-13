@@ -1,0 +1,105 @@
+package dashboard
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+)
+
+// hivecommons/hive#23609: the Ready-work queue and the assigner share one
+// definition of "held".
+
+func heldTestConn(hub *ContributeWSHub) *ContributorConnection {
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-worker"] = c
+	hub.mu.Unlock()
+	return c
+}
+
+func humanLabeledIssue(number int, title string) map[string]any {
+	issue := intgIssue(number, title, "someone", []string{"clubanderson"})
+	issue["labels"] = []any{claims.ClaimedByHumanLabel}
+	return issue
+}
+
+// A human-claimed issue (the hive/claimed-by-human label, or a person's claim
+// in the ledger) is withheld from the queue with its hold, never offerable.
+func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 3, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusIssues(s,
+		humanLabeledIssue(1, "a person holds this"),
+		intgIssue(2, "free", "someone", nil),
+		intgIssue(3, "alice claimed this", "someone", nil),
+	)
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	for _, item := range snap.queue {
+		if item.Number == 1 || item.Number == 3 {
+			t.Fatalf("held issue #%d listed in the ready queue: %+v", item.Number, snap.queue)
+		}
+	}
+	if len(snap.queue) != 1 || snap.queue[0].Number != 2 {
+		t.Fatalf("queue = %+v, want only #2", snap.queue)
+	}
+	for number, want := range map[int]string{1: claims.ClaimedByHumanLabel, 3: "alice"} {
+		key := "myorg/repo1#" + itoa(number)
+		item, ok := findWithheld(snap.withheld, key)
+		if !ok || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
+			t.Fatalf("withheld row for %s = %+v (found %v), want in_flight naming %q", key, item, ok, want)
+		}
+	}
+}
+
+// A contributor whose top candidate is human-claimed is handed the next
+// admissible issue on the same ready.
+func TestIssueHolds_SelectTaskSkipsHumanLabeledTopCandidate(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		humanLabeledIssue(1, "a person holds this"),
+		intgIssue(2, "free", "someone", nil),
+	)
+	c := heldTestConn(hub)
+
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 (the issue nobody holds), got %+v", msg)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatal("human-claimed issue was claimed for the contributor")
+	}
+}
+
+// A claim the ledger refuses at commit (a person's claim the forge shows but
+// the enumerator did not) makes the same ready try the next candidate
+// instead of answering no_matching_work.
+func TestIssueHolds_RefusedAtCommitTriesNextCandidate(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		intgIssue(1, "assigned on the forge", "someone", nil),
+		intgIssue(2, "free", "someone", nil),
+	)
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+		if req.Kind == claims.KindContributor && req.Repo == "myorg/repo1" && req.Issue == 1 {
+			return claims.HumanClaimAssignedReason("", "clubanderson"), nil
+		}
+		return "", nil
+	})
+	c := heldTestConn(hub)
+
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 on the same ready after #1 was refused at commit, got %+v", msg)
+	}
+	if got, ok := l.Lookup("myorg/repo1", 2); !ok || got.HolderID != "c-worker" {
+		t.Fatalf("claim on #2 = %+v (live %v), want the contributor's", got, ok)
+	}
+}
