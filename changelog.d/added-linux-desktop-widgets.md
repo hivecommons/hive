@@ -1,0 +1,1 @@
+- Hive desktop widgets for Linux: all seven widgets as KDE Plasma 6 plasmoids and GNOME Shell 45+ extensions, exported from the new "Linux widgets" dashboard dialog with one paste-in install command each, and backed by named, individually revocable Linux widget keys that never disconnect the macOS or iPhone widgets.

@@ -2889,6 +2889,11 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			trusted = true
 			widgetTokenIdentity(r)
 		}
+		// Linux widget keys (#23679): the same read-only gate, checked against
+		// their own store, so they never disturb the token above.
+		if !trusted && linuxWidgetKeyAuthenticates(r) {
+			trusted = true
+		}
 
 		// Desktop companion token (#18596): admits ONLY the companion meeting
 		// routes, as the minting user at their live role (read-write or

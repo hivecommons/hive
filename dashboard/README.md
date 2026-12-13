@@ -13,6 +13,7 @@ The live v2 dashboard is implemented in Go under `src/pkg/dashboard/`, with the 
 - `server.js` and `index.html` — legacy Node dashboard assets from the pre-v2 dashboard path. They are useful historical/reference material, but v2 production does not start `dashboard/server.js`. The legacy server binds `127.0.0.1` by default because many historical control endpoints are unauthenticated; the Nous mutation endpoints require the owner/operator dashboard bearer token or proof-verified owner proxy headers. Set `HIVE_DASHBOARD_BIND=0.0.0.0` only behind an authenticated proxy.
 - `agent-activity.py`, `agent-metrics.sh`, `agent-summaries.sh`, `api-collector.sh`, `token-collector.sh`, `health-check.sh` — operational/metrics helper scripts from the legacy dashboard stack.
 - `ubersicht/` — macOS Übersicht widget assets.
+- `linux/` - KDE Plasma and GNOME Shell widget sources (the authoring copy of `src/pkg/dashboard/linuxwidget/assets/`); see `src/docs/linux-desktop-widgets.md`.
 - `test/` — Node tests for contributor/dashboard behavior that still lives with the legacy Node package.
 
 ## Running tests

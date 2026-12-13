@@ -169,3 +169,58 @@ func TestManifestWebmanifestDisplayFromConfig(t *testing.T) {
 		t.Fatalf("configured display = %v, want standalone", manifest["display"])
 	}
 }
+
+// TestWidgetSkinServesLinuxTargets covers the KDE and GNOME targets (#23679):
+// the same palette, fonts and feel metrics as macOS, with the target echoed;
+// an unknown target stays a client error and no target stays ubersicht.
+func TestWidgetSkinServesLinuxTargets(t *testing.T) {
+	s := govServer(t)
+	_, base := widgetSkinGet(s, "")
+	for _, target := range []string{"kde", "gnome"} {
+		rec, body := widgetSkinGet(s, "?target="+target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("target %s = %d: %s", target, rec.Code, rec.Body.String())
+		}
+		if body["target"] != target {
+			t.Errorf("target = %v, want %s", body["target"], target)
+		}
+		for _, mode := range []string{"dark", "light"} {
+			palette, _ := body[mode].(map[string]any)
+			if len(palette) != len(widgetPaletteKeys) {
+				t.Errorf("%s %s palette has %d slots, want %d", target, mode, len(palette), len(widgetPaletteKeys))
+			}
+			for slot := range widgetPaletteKeys {
+				if v, _ := palette[slot].(string); v == "" || strings.Contains(v, "var(") {
+					t.Errorf("%s %s slot %s = %v", target, mode, slot, palette[slot])
+				}
+			}
+		}
+		for _, key := range []string{"skin", "fonts", "radius", "density"} {
+			if body[key] == nil {
+				t.Errorf("%s response missing %s", target, key)
+			}
+		}
+		if body["skin"] != base["skin"] || body["radius"] != base["radius"] {
+			t.Errorf("%s resolves a different look (%v) from ubersicht (%v)", target, body["skin"], base["skin"])
+		}
+	}
+	for _, q := range []string{"", "?target=ubersicht"} {
+		_, body := widgetSkinGet(s, q)
+		if body["target"] != "ubersicht" {
+			t.Errorf("%q target = %v, want ubersicht", q, body["target"])
+		}
+	}
+	if rec, _ := widgetSkinGet(s, "?target=bogus"); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown target = %d, want 400", rec.Code)
+	}
+}
+
+// TestWidgetSkinAdmitsALinuxWidgetKey: a Linux key reads the palette for its
+// target through the full handler chain.
+func TestWidgetSkinAdmitsALinuxWidgetKey(t *testing.T) {
+	s := serverWithWidgetKeys(t)
+	key := createTestWidgetKeys(t, 1, "kde")[0].Token
+	if code := widgetGet(s.Handler(), widgetSkinPath+"?target=kde", key); code != http.StatusOK {
+		t.Fatalf("skin with a Linux key = %d, want 200", code)
+	}
+}

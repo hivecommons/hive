@@ -746,6 +746,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// file server, and it is not an /api/ path, so the OpenAPI parity scan
 	// ignores it like the other page routes.
 	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
+	// Linux widget keys (#23679): owner-only list and revoke of the named,
+	// per-widget keys the Linux widget export creates. Registered last so the
+	// api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/keys", s.handleWidgetKeysList)
+	s.mux.HandleFunc("DELETE /api/widget/keys/{id}", s.handleWidgetKeyRevoke)
 }
 
 var (

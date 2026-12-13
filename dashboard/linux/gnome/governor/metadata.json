@@ -1,0 +1,15 @@
+{
+  "uuid": "hive-governor@hivecommons.org",
+  "name": "Hive Governor",
+  "description": "Governor status, mode, BP split, queue, hold, next kick, budget and usage gauges. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "version": 1
+}
