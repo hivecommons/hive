@@ -212,10 +212,16 @@ func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, lo
 			return out, nil
 		}
 	}
-	edited, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
+	edited, pending, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
 	out.edited = edited
 	if err != nil {
 		return out, err
+	}
+	if pending {
+		// The RFC still needs its edit but the write-back gate holds it.
+		// Not settled, so a later sweep makes it once the gate allows, even
+		// though nothing on GitHub changed (hivecommons/hive#23708).
+		return out, nil
 	}
 	out.settled = true
 	return out, nil
@@ -491,27 +497,29 @@ func spekRFCChildBody(task spekmarker.PlanTask, umbrella spekmarker.Marker, rfcN
 // finishSpekRFCBody rewrites the RFC's Children checklist to the filed issue
 // numbers and stamps the separate bundle directive, against a fresh read of
 // the RFC so a concurrent edit is not overwritten. It reports whether it
-// edited the body.
-func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int, plan []spekmarker.PlanTask, filed map[string]int) (bool, error) {
+// edited the body, and pending when the body still needs the edit but the
+// write-back gate refused it, which is not the same as nothing to edit
+// (hivecommons/hive#23708).
+func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int, plan []spekmarker.PlanTask, filed map[string]int) (edited, pending bool, err error) {
 	owner, name := c.splitRepo(repo)
 	fresh, _, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		return false, fmt.Errorf("re-reading the RFC: %w", err)
+		return false, false, fmt.Errorf("re-reading the RFC: %w", err)
 	}
 	newBody := spekRFCReleasedBody(fresh.GetBody(), plan, filed)
 	if newBody == fresh.GetBody() {
-		return false, nil
+		return false, false, nil
 	}
 	item := c.WritebackItemForIssue(Issue{Number: number, Author: safeGetLogin(fresh.GetUser()), Labels: issueLabelNames(fresh.Labels), CreatedAt: fresh.GetCreatedAt().Time})
 	if d := c.WritebackAllowed(repo, item, writeback.KindParentIssueEdit, "list the filed children"); !d.Allowed {
-		return false, nil
+		return false, true, nil
 	}
 	_, resp, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(newBody)}) // writeback:gated
 	c.noteWritebackOutcome(repo, resp, err)
 	if err != nil {
-		return false, fmt.Errorf("rewriting the RFC body: %w", err)
+		return false, false, fmt.Errorf("rewriting the RFC body: %w", err)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // spekChildrenLineRe matches a task-list item that names a plan task by its
