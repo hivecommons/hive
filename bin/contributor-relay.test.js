@@ -23227,6 +23227,27 @@ test('#23658 repeated OOM kills in one task end it as an environment memory_limi
   }
 });
 
+test('#23658 a threshold OOM kill on the tick that sees a fresh verdict completes the task, not fails it', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  let pane = OOM_BUSY_PANE;
+  const relay = loadRelay({ backend: 'claude', paneText: () => pane, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-done');
+    pane = `HIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0,
+      'a finished task is not failed for kills that land with its verdict');
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].task_id, 't-oom-done');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
 test('#23658 sustained full memory pressure on an unchanged pane is reported before the stall timeout', () => {
   const cg = fakeCgroup({ fullAvg60: 75.5 });
   const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
