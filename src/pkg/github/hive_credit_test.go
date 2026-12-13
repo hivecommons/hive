@@ -21,7 +21,7 @@ func TestParseCreditMarker(t *testing.T) {
 		{"one", "text\n\n<!-- hive:credit=spektacular -->", []string{"spektacular"}},
 		{"ordered list", "<!-- hive:credit=spektacular,decomposer:scanner,consolidator:bundle -->", []string{"spektacular", "decomposer:scanner", "consolidator:bundle"}},
 		{"spaces tolerated", "<!--hive:credit=spektacular,decomposer   -->", []string{"spektacular", "decomposer"}},
-		{"malformed entries dropped", "<!-- hive:credit=Bad Role,,decomposer:scanner -->", []string{"decomposer:scanner"}},
+		{"malformed entries dropped", "<!-- hive:credit=Bad_Role,,decomposer:scanner -->", []string{"decomposer:scanner"}},
 		{"one per role, first wins", "<!-- hive:credit=decomposer:scanner,decomposer:fixer -->", []string{"decomposer:scanner"}},
 		{"several markers merge in order", "<!-- hive:credit=spektacular -->\n<!-- hive:credit=decomposer:scanner -->", []string{"spektacular", "decomposer:scanner"}},
 	} {

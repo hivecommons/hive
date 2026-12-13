@@ -22,7 +22,7 @@ import (
 
 // creditEntryPattern is one credit entry: a role slug with an optional
 // `:name` qualifier in the agent-name alphabet.
-const creditEntryPattern = `[a-z0-9][a-z0-9_.-]*(?::[A-Za-z0-9_.-]+)?`
+const creditEntryPattern = `[a-z0-9][a-z0-9_.-]*(?::[A-Za-z0-9_.-]+)?` // #nosec G101 -- a role-name regexp, not a credential
 
 var (
 	creditMarkerRe = regexp.MustCompile(`<!--\s*hive:credit=([^\s>]*)\s*-->`)
@@ -32,9 +32,9 @@ var (
 
 // Credit roles the hive stamps.
 const (
-	CreditSpektacular  = "spektacular"
-	CreditDecomposer   = "decomposer"
-	CreditConsolidator = "consolidator"
+	CreditSpektacular  = "spektacular"  // #nosec G101 -- a role name, not a credential
+	CreditDecomposer   = "decomposer"   // #nosec G101 -- a role name, not a credential
+	CreditConsolidator = "consolidator" // #nosec G101 -- a role name, not a credential
 )
 
 // CreditRole returns the role part of a credit entry ("decomposer" for

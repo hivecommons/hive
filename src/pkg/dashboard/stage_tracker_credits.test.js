@@ -14,7 +14,7 @@ const esc = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<
 
 function load() {
   const ctx = vm.createContext({ esc });
-  vm.runInContext(pick(/const STAGE_TRACKER_CREDIT_ROLES = \{[\s\S]*?\n    \};/, 'STAGE_TRACKER_CREDIT_ROLES'), ctx);
+  vm.runInContext(pick(/const TRACKER_CREDIT_ROLES = \{[\s\S]*?\n    \};/, 'TRACKER_CREDIT_ROLES'), ctx);
   vm.runInContext(pick(/function stageTrackerCreditHtml\([^\n]*\) \{[\s\S]*?\n    \}/, 'stageTrackerCreditHtml'), ctx);
   return ctx;
 }

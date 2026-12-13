@@ -27971,7 +27971,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // scanner · consolidator: bundle`). A role keeps its own glyph so "when
     // did the decomposer work, when did the consolidator" reads at a glance;
     // an unknown role still draws, with a neutral glyph.
-    const STAGE_TRACKER_CREDIT_ROLES = {
+    const TRACKER_CREDIT_ROLES = {
       spektacular: { glyph: '\u2726', tip: 'spektacular produced the plan and task this came from' },
       decomposer: { glyph: '\u2442', tip: 'the decomposer split this out of its parent' },
       consolidator: { glyph: '\u2295', tip: 'the consolidator folded this into one work package' },
@@ -27983,7 +27983,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const cut = entry.indexOf(':');
         const role = cut < 0 ? entry : entry.slice(0, cut);
         const who = cut < 0 ? '' : entry.slice(cut + 1);
-        const known = Object.prototype.hasOwnProperty.call(STAGE_TRACKER_CREDIT_ROLES, role) ? STAGE_TRACKER_CREDIT_ROLES[role] : null;
+        const known = Object.prototype.hasOwnProperty.call(TRACKER_CREDIT_ROLES, role) ? TRACKER_CREDIT_ROLES[role] : null;
         const glyph = known ? known.glyph : '\u2022';
         const tip = (known ? known.tip : 'credited role: ' + role) + (who ? ' (' + who + ')' : '');
         const slug = /^[a-z0-9_-]+$/.test(role) ? role : 'other';
