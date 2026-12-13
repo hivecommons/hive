@@ -365,6 +365,8 @@ type statusOptions struct {
 	hub                  *ContributeWSHub
 	mergeVerdicts        map[string]github.MergeVerdict
 	mergeLaneTakesAuthor func(repo, author string) bool
+	// trustedBotReviewAdvisory: see ownershipEnv.trustedBotReviewAdvisory.
+	trustedBotReviewAdvisory func(repo, author string) bool
 }
 
 // StatusOption adjusts BuildFrontendStatus.
@@ -388,6 +390,13 @@ func WithMergeLaneTakesAuthor(takes func(repo, author string) bool) StatusOption
 	return func(o *statusOptions) { o.mergeLaneTakesAuthor = takes }
 }
 
+// WithTrustedBotReviewAdvisory lets the your-turn decision ask whether the
+// merge sweeps treat the review verdict as advisory for a PR's author
+// (automerge.Engine.TrustedBotReviewAdvisory).
+func WithTrustedBotReviewAdvisory(advisory func(repo, author string) bool) StatusOption {
+	return func(o *statusOptions) { o.trustedBotReviewAdvisory = advisory }
+}
+
 // stageStore is the store BuildFrontendStatus stamps suppressed stages from:
 // the hub's server's (Server.stageStoreOrShared), not the hub's own injected
 // store, so the build and the publish (UpdateStatusIfFresh) stamp from one
@@ -404,6 +413,7 @@ func (o statusOptions) stageStore() *stagelabels.Store {
 // environment.
 func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
+	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
 }
 
