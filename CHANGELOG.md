@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.186.0)
+
+### Added
+
+- An agy Orchestrator model id now reads as an unknown model family instead of `gemini`, so review-independence checks no longer treat a run whose planner or executor may be Claude as Gemini-only.
+
 ## 2026-12-13 (v6.185.1)
 
 ### Fixed
