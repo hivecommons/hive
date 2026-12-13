@@ -1,0 +1,1 @@
+- Inception **Publish spec…** no longer reports "Could not publish" when only the response was lost: the dashboard reads that attempt's outcome from the new `GET /api/sessions/{id}/publish-attempts/{attempt}` without publishing again, then shows the filed issue, a partial publish, or the hive's refusal.

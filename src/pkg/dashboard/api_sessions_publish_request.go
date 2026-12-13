@@ -55,6 +55,12 @@ type sessionPublishRequestBody struct {
 	// person can change a session's output in the Publish spec… dialog
 	// (hivecommons/hive#23580). Empty keeps the file's kind.
 	Kind string `json:"kind"`
+	// Attempt (optional) is a client-generated id for this click
+	// (hivecommons/hive#23691). The hive records the attempt's outcome under
+	// it, so a client whose response was lost reads it from
+	// GET .../publish-attempts/{attempt} instead of publishing again; a
+	// reused id is refused.
+	Attempt string `json:"attempt"`
 }
 
 // sessionPublishTarget enforces the shared boundary for listing, publishing or
@@ -199,6 +205,11 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "name is required", http.StatusBadRequest)
 		return
 	}
+	attempt := strings.TrimSpace(body.Attempt)
+	if attempt != "" && !validSessionPublishAttemptID(attempt) {
+		jsonError(w, "invalid publish attempt id", http.StatusBadRequest)
+		return
+	}
 	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo, Branch: sessionBranch(rec.ID)}); err != nil {
 		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
 		jsonError(w, err.Error(), http.StatusForbidden)
@@ -256,6 +267,10 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer s.endSessionPublish(rec.ID)
+	if attempt != "" && !s.startSessionPublishAttempt(rec.ID, attempt) {
+		jsonError(w, "this publish attempt already ran; read its outcome from publish-attempts", http.StatusConflict)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionPublishPushTimeout)
 	defer cancel()
@@ -271,6 +286,9 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
+	if attempt != "" {
+		s.finishSessionPublishAttempt(rec.ID, attempt, res, err)
+	}
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("sessions: publish request failed", "id", rec.ID, "repo", repo, "error", err)
