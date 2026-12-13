@@ -83,6 +83,7 @@ func (s *Scheduler) resetClassifierBudget() {
 	}
 	s.classifierPassErr = nil
 	s.classifierPassTimeouts = 0
+	s.classifierBudgetWarned = false
 }
 
 // classifierPassStopTimeouts is how many timeouts in a row stop classifier
@@ -157,6 +158,25 @@ func (s *Scheduler) markClassifierQuotaWarned(day string) bool {
 		return false
 	}
 	s.classifierQuotaWarnedDay = day
+	return true
+}
+
+// classifierBudgetLimit is the per-pass classifier call limit.
+func (s *Scheduler) classifierBudgetLimit() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.classifierBudgetPerEval
+}
+
+// markClassifierBudgetWarned reports whether this pass's budget_exhausted
+// WARN has not been logged yet, and records it as logged.
+func (s *Scheduler) markClassifierBudgetWarned() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.classifierBudgetWarned {
+		return false
+	}
+	s.classifierBudgetWarned = true
 	return true
 }
 
@@ -391,6 +411,17 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 	// must not let the next variant through unscored.
 	if !answered && !s.consumeClassifierBudget() && !flagged {
 		s.recordClassifierSkip("budget_exhausted")
+		// One WARN per pass, like the daily quota: the text passes on
+		// unscored in either fail mode, so say so where operators look.
+		if s.logger != nil && s.markClassifierBudgetWarned() {
+			failMode := "open"
+			if s.classifierFailClosed() {
+				failMode = "closed"
+			}
+			s.logger.Warn("ioscan classifier per-pass call limit reached; untrusted text passes on unclassified for the rest of this pass",
+				"limit", s.classifierBudgetLimit(), "fail_mode", failMode,
+				"fix", "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)")
+		}
 		return sanitized, v
 	}
 	var err error

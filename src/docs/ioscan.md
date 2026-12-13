@@ -216,7 +216,9 @@ CLI backend (`classifier.cli_budget_per_eval`, see below). This limit is a
 count of calls, not money: it has nothing to do with spend or a budget in
 the model gateway. Text beyond the limit is passed on with a
 `budget_exhausted` skip in the audit log, in either fail mode; the reason
-string is kept as is so existing audit readers keep working. With a CLI
+string is kept as is so existing audit readers keep working. The first such
+skip in a pass also logs one WARN, `ioscan classifier per-pass call limit
+reached`, with the limit and the fail mode. With a CLI
 backend, text beyond the daily quota passes on the same way. Text from a
 flagged source (see **Source memory** below) is the exception: it is always
 classified. Review-bot threads are not sent to the classifier; the rules
