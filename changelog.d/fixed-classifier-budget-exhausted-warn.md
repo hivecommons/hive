@@ -1,0 +1,1 @@
+- Input Defense: when the per-pass classifier call limit is spent, the scheduler now logs one WARN per pass naming the limit and fail mode, so text passing on unscored as `budget_exhausted` (in either fail mode, including closed at L5 and L6) is visible outside the audit log.

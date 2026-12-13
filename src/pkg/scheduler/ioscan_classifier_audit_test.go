@@ -697,3 +697,57 @@ func TestClassifierConfiguredTimeout_SlowCallTimesOutFastCallScored(t *testing.T
 		t.Fatalf("fast call entry %q was not scored", entries[1].detail)
 	}
 }
+
+// A spent per-pass call limit passes text on unscored in either fail mode,
+// including closed at level 5, and logs one WARN per pass naming the limit
+// and fail mode so the skip is visible outside the audit log (#23722).
+func TestClassifierBudgetExhausted_WarnsOncePerPass(t *testing.T) {
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	lvl := 5
+	s.cfg.ACMMLevel = &lvl
+	if !s.classifierFailClosed() {
+		t.Fatal("level 5 with fail_mode closed must be fail-closed")
+	}
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	model := &fakeInjectionClassifier{score: ioscan.InjectionScore{Score: 0.1, Category: "benign"}}
+	s.SetClassifier(model, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(2)
+	audit := collectClassifierAudit(s)
+
+	for i := 0; i < 5; i++ {
+		text := fmt.Sprintf("budget pass one text %d", i)
+		if got, v := s.enforceIssueTextVerdict(text); got != text || v.Blocked {
+			t.Fatalf("text %d should pass on, got %q %+v", i, got, v)
+		}
+	}
+	if model.calls != 2 {
+		t.Fatalf("classifier calls = %d, want 2", model.calls)
+	}
+	var skipped int
+	for _, e := range classifierEntries(*audit) {
+		if strings.Contains(e.detail, "reason=budget_exhausted") {
+			skipped++
+		}
+	}
+	if skipped != 3 {
+		t.Fatalf("budget_exhausted skips = %d, want 3", skipped)
+	}
+	const warn = "per-pass call limit reached"
+	if n := strings.Count(logs.String(), warn); n != 1 {
+		t.Fatalf("budget WARN lines = %d, want 1:\n%s", n, logs.String())
+	}
+	for _, want := range []string{"limit=2", "fail_mode=closed"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("budget WARN missing %q:\n%s", want, logs.String())
+		}
+	}
+
+	s.resetClassifierBudget()
+	for i := 0; i < 4; i++ {
+		s.enforceIssueTextVerdict(fmt.Sprintf("budget pass two text %d", i))
+	}
+	if n := strings.Count(logs.String(), warn); n != 2 {
+		t.Fatalf("budget WARN lines after second pass = %d, want 2:\n%s", n, logs.String())
+	}
+}

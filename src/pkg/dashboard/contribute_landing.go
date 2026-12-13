@@ -1190,6 +1190,8 @@ select.admin-act{min-width:0;max-width:100%%}
    not going to be offered — dimmed to ~55%% opacity with an amber "on hold" pill.
    Never hidden, so the operator can always see and Resume it. */
 .cc-q-item.cc-q-held{opacity:.55}
+.cc-q-item.cc-q-notyours{opacity:.7}
+.cc-q-notyours-note{font-size:var(--fs-2xs);color:var(--status-attention);margin-top:var(--sp-1)}
 .cc-q-item.cc-q-held:hover{opacity:.8}
 .cc-q-excluded-note{margin:var(--sp-2) var(--sp-0) var(--sp-0);font-size:var(--fs-xs);color:var(--text-muted)}
 .cc-q-held-tag{margin-left:7px;font-size:var(--fs-2xs);font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--status-attention);background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);border:var(--line-width) solid color-mix(in srgb,var(--status-attention) var(--component-border),transparent);border-radius:var(--r-pill);padding:var(--sp-0) var(--sp-3);vertical-align:middle}
@@ -7010,7 +7012,8 @@ function ccApplyInterestsToQueue(){
   if(!keys.length)return; // nothing to promote; leave order exactly as-is
   // Stable partition: matches first, keeping each group's relative order.
   var matched=[],rest=[];
-  for(var j=0;j<ccQueue.length;j++){(ccQueue[j].matches_interest?matched:rest).push(ccQueue[j]);}
+  // A row not offered to this viewer (#23728) never floats above one they can be given.
+  for(var j=0;j<ccQueue.length;j++){(ccQueue[j].matches_interest&&!ccQueue[j].not_offered_reason&&!ccQueue[j].held?matched:rest).push(ccQueue[j]);}
   ccQueue=matched.concat(rest);
 }
 
@@ -7246,6 +7249,10 @@ function ccRenderQueue(flip){
   // filter toggle never re-animates existing rows. Mirrors ccKnownClankers.
   var nextQueueKeys={};
   for(var qk=0;qk<ccQueue.length;qk++){nextQueueKeys[ccQueueKey(ccQueue[qk])]=true;}
+  // NEXT UP is the first row this viewer could be handed: never a held row, and
+  // never one the server marked not offered to them (#23728).
+  var nextIdx=-1;
+  for(var ni=0;ni<ccQueue.length;ni++){if(!ccQueue[ni].held&&!ccQueue[ni].not_offered_reason){nextIdx=ni;break;}}
   el.innerHTML=ccQueue.map(function(q,i){
     if(!ccQueueMatches(q))return '';
     shown++;
@@ -7259,7 +7266,17 @@ function ccRenderQueue(flip){
     // full label set). "Fleet work" items render every label the same way, so the
     // queue is consistent with them. esc() guards each label.
     var labels=(q.labels&&q.labels.length)?('<div class="cc-q-labels">'+q.labels.map(function(l){return '<span class="pill pill-idle">'+esc(l)+'</span>';}).join('')+'</div>'):'';
-    var next=(i===0)?'<span class="cc-q-next">next up</span>':'';
+    var next=(i===nextIdx)?'<span class="cc-q-next">next up</span>':'';
+    // Not offered to you (#23728): a hold of this viewer's own (reclaim cooldown,
+    // cool-off, yank, failure streak, fork-push hold) the shared queue cannot show.
+    var notYours=!!q.not_offered_reason;
+    var notYoursCls=notYours?' cc-q-notyours':'';
+    var notYoursNote='';
+    if(notYours){
+      var nyText='Not offered to you: '+(q.not_offered_detail||q.not_offered_reason);
+      if(q.not_offered_until){var nyAt=new Date(q.not_offered_until);nyText+=' (until '+(isNaN(nyAt.getTime())?q.not_offered_until:nyAt.toLocaleString())+')';}
+      notYoursNote='<div class="cc-q-notyours-note" title="'+esc(q.not_offered_reason)+'">'+esc(nyText)+'</div>';
+    }
     // The grab bar is always in the DOM but only VISIBLE via CSS when the queue
     // root carries .cc-q-draggable (owner/read-write). draggable is disabled while a
     // filter is active so a partial-list drop can't misplace an item. aria-hidden:
@@ -7295,9 +7312,9 @@ function ccRenderQueue(flip){
     // on a fabricated key (kubestellar/hive#4245).
     var prBadge=q.number?ccPRBadgeHTML((q.repo||'')+'#'+q.number):'';
     var enterCls=isNewQ?' cc-q-enter':'';
-    return '<div class="cc-q-item'+mineCls+heldCls+enterCls+'"'+(canDrag?' draggable="true"':'')+' data-qkey="'+esc(ccQueueKey(q))+'">'+grip+'<span class="cc-q-idx">'+(i+1)+'</span>'+
+    return '<div class="cc-q-item'+mineCls+heldCls+notYoursCls+enterCls+'"'+(canDrag?' draggable="true"':'')+' data-qkey="'+esc(ccQueueKey(q))+'">'+grip+'<span class="cc-q-idx">'+(i+1)+'</span>'+
       '<div class="cc-q-body"><div class="cc-q-repo">'+ccIssueLinkHTML(q,ccQueueKey(q))+mineTag+heldTag+'</div>'+
-      '<div class="cc-q-title" title="'+esc(q.title||'')+'">'+esc(q.title||'(untitled)')+'</div>'+labels+prBadge+'</div>'+next+menu+'</div>';
+      '<div class="cc-q-title" title="'+esc(q.title||'')+'">'+esc(q.title||'(untitled)')+'</div>'+notYoursNote+labels+prBadge+'</div>'+next+menu+'</div>';
   }).join('');
   // Adopt the freshly-painted key set so the NEXT render only pops-in new arrivals.
   ccKnownQueueKeys=nextQueueKeys;

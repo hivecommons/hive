@@ -1315,6 +1315,9 @@ func (s *Server) handleContributeQueue(w http.ResponseWriter, r *http.Request) {
 	if username := s.resolveViewerUsername(r); username != "" {
 		if profile := findContributor(username); profile != nil {
 			personalizeQueueByInterests(queue, profile.LabelInterests)
+			// #23728: mark the rows the assigner would refuse this viewer
+			// and keep them off the top, after the interest float.
+			s.contributeHub.markQueueNotOffered(queue, profile, time.Now())
 			// Echo the viewer's own interests so the Operations tab can render the
 			// editor pre-filled without a second round-trip.
 			resp["interests"] = profile.LabelInterests

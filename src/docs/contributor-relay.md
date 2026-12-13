@@ -1538,6 +1538,8 @@ The **Operations** tab lets an operator reorder and park individual issues in th
 
 `GET /api/contribute/queue?controls=1` adds `controls`: the stored `order` (`contribute_queue_order` as saved, including keys that are not in the queue now), `hold`, and `hold_reasons` as a list of `{"key","reason"}`. It answers owner and read-write only, like the three endpoints above. Without the parameter the GET is unchanged and public.
 
+For a signed-in contributor, `GET /api/contribute/queue` and the event stream's `hello` frame also mark each row the assigner would refuse that contributor for a hold of their own: a failure streak, a hold after a failed push to their fork, a reclaim cooldown, a contributor cool-off or a yank self-exclusion. The row carries `not_offered_reason` (the code), `not_offered_detail` (plain words) and, when known, `not_offered_until` (RFC 3339). The Operations tab shows it as `Not offered to you: <detail> (until <time>)`, sorts such rows behind the rows the contributor can be given, and never marks one of them NEXT UP. An anonymous viewer gets the shared queue unchanged.
+
 The admin MCP has the same controls and uses these same endpoints, so their role gate, audit entries and persistence apply unchanged. The `contributor_queue` read tool returns the card's rows in the card's order. The `contributor_queue.order` (the whole list, `pin` with a `position`, or `unpin`), `contributor_queue.hold` and `contributor_queue.hold_clear` write operations show the change before and after in their preview. See [Contributor queue](admin-mcp.md#contributor-queue).
 
 ### Why an issue is not queued (Withheld)

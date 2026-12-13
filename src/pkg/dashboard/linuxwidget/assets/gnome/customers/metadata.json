@@ -1,0 +1,15 @@
+{
+  "uuid": "hive-customers@hivecommons.org",
+  "name": "Hive Customers",
+  "description": "Derived customer aggregates: total, growth, new and active counts and engagement. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "version": 1
+}

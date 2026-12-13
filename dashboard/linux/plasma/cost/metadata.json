@@ -1,0 +1,23 @@
+{
+  "KPlugin": {
+    "Id": "org.hivecommons.hive.cost",
+    "Name": "Hive Cost",
+    "Description": "Spend now, today and this week, the budget projection and the remaining-usage gauges. Read-only.",
+    "Icon": "view-statistics",
+    "Category": "System Information",
+    "Authors": [
+      {
+        "Name": "Hive contributors"
+      }
+    ],
+    "License": "Apache-2.0",
+    "Version": "1.0",
+    "Website": "https://github.com/hivecommons/hive",
+    "FormFactors": [
+      "desktop",
+      "panel"
+    ]
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
