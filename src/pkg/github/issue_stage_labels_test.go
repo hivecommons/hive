@@ -1984,3 +1984,28 @@ func TestSyncIssueStageLabels_HeldParentFallIsProgressNotRegression(t *testing.T
 		}
 	})
 }
+
+// TestIsRFCTitleSkipsFilerTag pins hivecommons/hive#23558: CreateIssue
+// prefixes the filer tag, so an RFC published from the dashboard is titled
+// "[dashboard] RFC: ..." and must still stage 018 by its title.
+func TestIsRFCTitleSkipsFilerTag(t *testing.T) {
+	cases := []struct {
+		title string
+		want  bool
+	}{
+		{"[dashboard] RFC: x", true},
+		{"[dashboard] [RFC] sidebar group reorder", true},
+		{"[Dashboard] 📝 RFC: sidebar group reorder", true},
+		{"[RFC] v6 agent runtime", true},
+		{"RFC: v6 agent runtime", true},
+		{"[dashboard] Reorder the sidebar groups", false},
+		{"[dashboard] Fix the RFC: parser", false},
+		{"[dashboard]RFC: no space after the tag", false},
+		{"[two words] RFC: not a filer tag", false},
+	}
+	for _, tc := range cases {
+		if got := isRFCTitle(tc.title); got != tc.want {
+			t.Errorf("isRFCTitle(%q) = %v; want %v", tc.title, got, tc.want)
+		}
+	}
+}

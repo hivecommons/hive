@@ -368,9 +368,10 @@ func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (session
 // neutraliseSessionPublishMarkers escapes every HTML comment opener in text
 // the session wrote. The hive reads hidden `<!-- hive:... -->` markers from
 // issues its own App authored, and these issues are App-authored, so text
-// from a session must not be able to plant one.
+// from a session must not be able to plant one. The one exception is a
+// single spek:publish marker, re-rendered by the hive (keepSessionSpekMarker).
 func neutraliseSessionPublishMarkers(text string) string {
-	return strings.ReplaceAll(text, "<!--", "&lt;!--")
+	return keepSessionSpekMarker(text)
 }
 
 // beginSessionPublish marks a publish of id in flight; false when one is
