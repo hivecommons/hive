@@ -236,6 +236,9 @@ type DispatchOptions struct {
 	// threads (hivecommons/hive#9360).
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// BlockAt carries review.severity.block_at into the prompt builder
+	// (PromptOptions.BlockAt).
+	BlockAt string
 	// VerifyOwnBlockingNotes carries review.own_threads.resolve_fixed_blocking
 	// into the prompt builder (PromptOptions.VerifyOwnBlockingNotes), so every
 	// review asked for while it is on re-checks the hive's open blocking
@@ -1229,6 +1232,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,
@@ -1319,6 +1323,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,

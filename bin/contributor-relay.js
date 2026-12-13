@@ -809,6 +809,60 @@ function describeHubCounts(hub, now = Date.now()) {
   return `${target} has ${items} actionable item${items === 1 ? '' : 's'}, but none was assigned to you: they may be claimed by a PR, cooling down, or not match your CLI, trust tier, repo or quota. If this lasts, ask the hive owner.`;
 }
 
+// What each filter the hive names in task_unavailable.filtered means, in plain
+// words (hivecommons/hive#23616; the names are the hub's filter* constants,
+// #19052). A filter this table does not know is printed by its name.
+const FILTERED_WORDS = {
+  in_flight: 'claimed by another worker',
+  claimed_by_pr: 'claimed by an open PR or another holder',
+  cooldown: 'cooling down after recent work',
+  failure_cooldown: 'cooling down after a failed attempt',
+  reclaim_cooldown: 'in your reclaim cooldown',
+  no_work_verdict: 'recently judged to need no work',
+  operator_hold: 'held by the hive owner',
+  live_gate: 'refused by the live assignment check',
+  stack_hold: 'waiting for a related PR to merge',
+  ci_pressure: 'paused while CI is busy',
+  disabled_repo: 'in a repository switched off on this hive',
+  excluded: 'trackers or owner-only issues',
+  role_mismatch: 'meant for a different role',
+  denied_by_filter: 'refused by the hive\'s contribute filters',
+  assigned_to_others: 'assigned to someone else',
+  unsupported_forge: 'on a forge this relay does not support',
+  missing_forgejo_credential: 'on Forgejo, with no Forgejo credential for you',
+  forgejo_capability_required: 'on Forgejo, which this relay does not declare',
+  forgejo_tier_ineligible: 'on Forgejo, closed to your trust tier',
+  forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
+};
+const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
+const FILTERED_MAX_KEYS = 32;
+
+// normalizeFilteredCounts keeps the well-formed entries of the hub's filtered
+// map (a name and a positive count), or returns null when none is left.
+function normalizeFilteredCounts(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let kept = 0;
+  for (const [key, count] of Object.entries(raw)) {
+    if (kept >= FILTERED_MAX_KEYS) break;
+    if (!FILTERED_KEY_RE.test(key) || !Number.isSafeInteger(count) || count <= 0) continue;
+    out[key] = count;
+    kept++;
+  }
+  return kept ? out : null;
+}
+
+// describeFilteredCounts says how many listed items the hive did not offer and
+// why, largest count first, or null when the hive named no filter.
+function describeFilteredCounts(raw) {
+  const filtered = normalizeFilteredCounts(raw);
+  if (!filtered) return null;
+  const entries = Object.entries(filtered).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  const parts = entries.map(([key, count]) => `${count} ${FILTERED_WORDS[key] || key}`);
+  return `${total} listed item${total === 1 ? ' was' : 's were'} not offered to you: ${parts.join(', ')}.`;
+}
+
 // announceHubCounts prints the count line once per no-match episode, when the
 // status fetch lands.
 function announceHubCounts(hub) {
@@ -2354,6 +2408,7 @@ function writeRelayStatus() {
           acknowledged_scope_version: hub.scopeAckVersion,
           observed_at: hub.statusObservedAt,
           queue_state: hubQueueState(hub),
+          filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
         };
       }),
@@ -14358,8 +14413,13 @@ function handleMessage(data, hub) {
         const delayMs = backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS;
         const said = noWorkLogLine(hub, msg.reason, delayMs);
         if (said) {
+          // hivecommons/hive#23616: the hive counts the listed items each
+          // filter dropped; say so instead of only guessing at the causes.
+          hub.noWorkFiltered = normalizeFilteredCounts(msg.filtered);
           if (said.line) {
             console.log(said.line);
+            const why = describeFilteredCounts(hub.noWorkFiltered);
+            if (why) console.log(why);
             if (msg.message) console.log(sanitizeHubText(msg.message));
           }
           setQueueState(said.state);
@@ -14712,6 +14772,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     queueStatusRow,
     maybeAnnounceAllEmpty,
     describeHubCounts,
+    describeFilteredCounts,
     announceHubCounts,
     noWorkLogLine,
     relayQueueState,

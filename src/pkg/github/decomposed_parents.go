@@ -390,6 +390,15 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	if !ok || open > 0 {
 		return false
 	}
+	// A consolidated root (hive:bundle consolidate) is its own work package:
+	// its children were folded into it, so their closes say nothing about
+	// delivery. It closes only through its own PR or by a person.
+	if ParseBundleDirective(in.Body) == BundleDirectiveConsolidate {
+		if logger != nil {
+			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
+		}
+		return false
+	}
 	// A Spek parent's plan is its scope: every closed child says nothing
 	// about a planned task that was never filed (hivecommons/hive#23693).
 	if spekUmbrella {

@@ -391,13 +391,29 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
-	status := http.StatusBadGateway
-	msg := "publishing failed: " + redactTokens(err.Error())
-	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
-		status = http.StatusConflict
-		msg = redactTokens(err.Error())
-	}
+	status, msg := sessionPublishErrorStatus(err)
 	jsonStatusResponse(w, status, map[string]any{"ok": false, "error": msg, "publish": res})
+}
+
+// sessionPublishErrorStatus is the HTTP status and redacted message a failed
+// publish answers with.
+func sessionPublishErrorStatus(err error) (int, string) {
+	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
+		return http.StatusConflict, redactTokens(err.Error())
+	}
+	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error())
+}
+
+// sessionPublishOutcome classifies a finished publish: published, partial
+// (something was pushed or filed before err) or failed.
+func sessionPublishOutcome(res sessionPublishResult, err error) string {
+	if err == nil {
+		return sessionPublishOutcomePublished
+	}
+	if res.RFC != nil || res.Push != nil {
+		return sessionPublishOutcomePartial
+	}
+	return sessionPublishOutcomeFailed
 }
 
 // readSessionPublishJSON decodes the bounded body: 413 past the cap, 400 for
@@ -810,7 +826,6 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	for _, c := range res.Children {
 		nums = append(nums, strconv.Itoa(c.Number))
 	}
-	outcome := sessionPublishOutcomePublished
 	detail := []string{"session", sessionID, "repo", res.Repo}
 	if res.Kind != "" {
 		detail = append(detail, "kind", res.Kind)
@@ -823,11 +838,7 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
 	}
 	if err != nil {
-		outcome = sessionPublishOutcomeFailed
-		if res.RFC != nil || res.Push != nil {
-			outcome = sessionPublishOutcomePartial
-		}
 		detail = append(detail, "error", redactTokens(err.Error()))
 	}
-	s.auditSession(user, auditSessionPublish, auditDetail(append(detail, "outcome", outcome)...))
+	s.auditSession(user, auditSessionPublish, auditDetail(append(detail, "outcome", sessionPublishOutcome(res, err))...))
 }

@@ -1,0 +1,1 @@
+- Parent auto-close no longer closes a consolidated root (`hive:bundle consolidate`) as completed when its children were closed not planned after being folded into it, and the PR-request watcher no longer withholds the closing keyword of a consolidated root's own PR; the root closes through that PR or by a person.

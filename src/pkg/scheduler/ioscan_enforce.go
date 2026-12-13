@@ -380,9 +380,16 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 	// remembered score re-applies the same action to the current thresholds.
 	textHash := classifierTextHash(sanitized)
 	score, cached := s.classifierVerdicts.get(textHash, time.Now())
+	// A text the classifier's own cache answers makes no model call, so it
+	// must not spend the per-pass budget: otherwise repeats of already scored
+	// benign text starve the first new text into "budget_exhausted".
+	answered := cached
+	if c, ok := classifier.(interface{ Cached(string) bool }); ok && !answered {
+		answered = c.Cached(sanitized)
+	}
 	// A flagged source is always classified: an exhausted per-pass budget
 	// must not let the next variant through unscored.
-	if !cached && !s.consumeClassifierBudget() && !flagged {
+	if !answered && !s.consumeClassifierBudget() && !flagged {
 		s.recordClassifierSkip("budget_exhausted")
 		return sanitized, v
 	}

@@ -578,3 +578,34 @@ func TestParentAutoCloseExempt_SpekUmbrella(t *testing.T) {
 		}
 	}
 }
+
+// A consolidated root (hive:bundle consolidate) whose children were folded
+// into it and closed as not planned must stay open: nothing was delivered,
+// and its own PR closes it (hivecommons/hive#23727).
+func TestParentAutoClose_ConsolidatedRootStaysOpen(t *testing.T) {
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+
+	fake.mu.Lock()
+	fake.subIssues[7] = []subIssueRef{
+		{Number: 3, State: "closed", StateReason: "not_planned"},
+		{Number: 4, State: "closed", StateReason: "not_planned"},
+	}
+	fake.mu.Unlock()
+
+	root := parentInput(&IssueChildren{Total: 2, Completed: 2}, stagelabels.Actionable.Label())
+	root.Title = "Consolidated root"
+	root.Body = "Root body\n<!-- hive:bundle consolidate -->"
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{root})
+	syncSeeded(t, fake, c, result, store, stageNow())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if reason, ok := fake.closed[7]; ok {
+		t.Fatalf("consolidated root closed as %q; it must stay open until its own PR closes it", reason)
+	}
+}

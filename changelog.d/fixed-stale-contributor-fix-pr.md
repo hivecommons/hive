@@ -1,1 +1,0 @@
-- Contributor relays skip queued PR fixes whose head moved or whose CI failure cleared, and a hub recovering after a restart no longer reassigns a check failure from a superseded head.
