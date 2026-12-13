@@ -1,0 +1,1 @@
+- Fixer-exhausted captions, activity blockers, and decision questions now prefer summaries and findings from perspectives that voted `changes_requested` or `reject` instead of quoting an approving perspective's finding first ([#23537](https://github.com/hivecommons/hive/issues/23537)).
