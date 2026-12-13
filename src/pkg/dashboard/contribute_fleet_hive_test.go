@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -164,6 +165,80 @@ func TestFleetHiveWorkOnPublicFleetHasNoPrivateFields(t *testing.T) {
 	}
 	if hive != 2 {
 		t.Fatalf("want 2 hive rows on the public fleet, got %d: %s", hive, body)
+	}
+}
+
+// TestFleetHivePrivateRepoRowsNeedDashboardRole: a hive row names its repo,
+// number and URL, so on a hub with auth configured an anonymous caller only
+// sees rows for the hive's public repositories. A private repo reached
+// through a planner dispatch (ds.Pending) or an agent's current LastAction
+// stays hidden from it, and a dashboard role holder still sees every row.
+func TestFleetHivePrivateRepoRowsNeedDashboardRole(t *testing.T) {
+	setupContributeEnv(t)
+	t.Setenv("HIVE_PUBLIC_REPOS", "hivecommons/hive")
+	now := time.Now()
+	ds := fleetHiveDispatch(now)
+	ds.Pending = append(ds.Pending, review.PendingReview{
+		Repo: "hivecommons/secret-pending", Number: 77, Agent: "reviewer-1", ReviewModel: "gpt-5", Dispatched: now})
+	orig := fleetHiveDispatchState
+	fleetHiveDispatchState = func() (review.DispatchState, error) { return ds, nil }
+	t.Cleanup(func() { fleetHiveDispatchState = orig })
+
+	status := fleetHiveStatus(now)
+	status.Agents = append(status.Agents, FrontendAgent{Name: "private-fixer", Role: "scanner", Busy: "working",
+		LastAction: &FrontendAgentLastAction{Repo: "hivecommons/secret-action", Number: 88,
+			Action: "agent_pr_created", At: now.UTC().Format(time.RFC3339), Current: true}})
+
+	s := NewServer(0, nil)
+	s.authToken = "configured"
+	s.contributeHub = NewContributeWSHub(nil, s)
+	s.statusMu.Lock()
+	s.status = status
+	s.statusMu.Unlock()
+
+	serve := func(role string) (string, map[string]bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+		if role != "" {
+			req.Header.Set("X-Hive-Role", role)
+		}
+		rec := httptest.NewRecorder()
+		s.handleContributeFleet(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("role %q: status %d", role, rec.Code)
+		}
+		var resp struct {
+			Work []FleetWorkItem `json:"work"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		repos := map[string]bool{}
+		for _, w := range resp.Work {
+			if w.Who == FleetWhoHive {
+				repos[w.Repo] = true
+			}
+		}
+		return rec.Body.String(), repos
+	}
+
+	anonBody, anon := serve("")
+	if !anon["hivecommons/hive"] {
+		t.Errorf("anonymous caller lost the public repo's hive rows: %v", anon)
+	}
+	for _, private := range []string{"secret-pending", "secret-action"} {
+		if strings.Contains(anonBody, private) {
+			t.Errorf("anonymous fleet leaked private repo %q: %s", private, anonBody)
+		}
+	}
+
+	for _, role := range []string{config.RoleRead, config.RoleOwner} {
+		_, seen := serve(role)
+		for _, repo := range []string{"hivecommons/hive", "hivecommons/secret-pending", "hivecommons/secret-action"} {
+			if !seen[repo] {
+				t.Errorf("role %q: want a hive row for %s, got %v", role, repo, seen)
+			}
+		}
 	}
 }
 

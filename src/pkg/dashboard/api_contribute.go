@@ -1202,10 +1202,15 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		umbrellaCount, humanOnlyCount = s.contributeHub.ExcludedCounts()
 	}
 	// hivecommons/hive#23606: the hive's own agents holding an issue or PR,
-	// as sanitized rows beside the contributor rows. Public-safe by
-	// construction (fleetHiveWork copies named fields only), so the same
-	// rows go to every viewer.
-	if hive := s.hiveFleetWork(); len(hive) > 0 {
+	// as sanitized rows beside the contributor rows. fleetHiveWork copies
+	// named fields only, so no prompt, pane or token reaches a row, but a
+	// row still names its repo, number and URL. A caller without a dashboard
+	// role therefore only sees rows for the hive's public repositories.
+	var hiveAllow func(string) bool
+	if !s.fleetHiveViewerSeesAllRepos(r) {
+		hiveAllow = s.publicRepos().allows
+	}
+	if hive := s.hiveFleetWork(hiveAllow); len(hive) > 0 {
 		snap.Work = append(snap.Work, hive...)
 		sort.SliceStable(snap.Work, func(i, j int) bool {
 			if snap.Work[i].Repo != snap.Work[j].Repo {

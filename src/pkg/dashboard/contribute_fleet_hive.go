@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -20,7 +22,10 @@ import (
 // (agent display name and role), which item, what it is doing, since when
 // and on which backend/model. Nothing else. Prompts, kick logs, pane output,
 // summaries and tokens never reach a hive row, because the projection copies
-// named fields and never a whole agent record.
+// named fields and never a whole agent record. A row does name its repo,
+// number and URL, which can be a private repository, so the public endpoint
+// drops rows for repos outside publicRepos() unless the caller holds a
+// dashboard role (see fleetHiveViewerSeesAllRepos).
 //
 // Only agents holding a specific issue or PR appear. An idle agent, or one
 // running a repo-wide sweep (supervisor, strategist, telemetry, ...), is not
@@ -205,8 +210,23 @@ func parseFleetHiveTime(s string) time.Time {
 	return time.Time{}
 }
 
-// hiveFleetWork returns the hive rows for the current status snapshot.
-func (s *Server) hiveFleetWork() []FleetWorkItem {
+// fleetHiveViewerSeesAllRepos reports whether the caller may see hive rows
+// for every repository the hive works on: a dashboard role, or a hub with no
+// auth configured at all (the same open posture paneTailViewer reads). Anyone
+// else sees only rows for the hive's public repositories.
+func (s *Server) fleetHiveViewerSeesAllRepos(r *http.Request) bool {
+	switch r.Header.Get("X-Hive-Role") {
+	case config.RoleOwner, config.RoleReadWrite, config.RoleRead, config.RoleMerger:
+		return true
+	case "":
+		return s.authToken == "" && !s.directRouteAuthzEnabled()
+	}
+	return false
+}
+
+// hiveFleetWork returns the hive rows for the current status snapshot. A
+// non-nil allow keeps only the rows whose repo it accepts.
+func (s *Server) hiveFleetWork(allow func(string) bool) []FleetWorkItem {
 	if s == nil {
 		return nil
 	}
@@ -231,5 +251,15 @@ func (s *Server) hiveFleetWork() []FleetWorkItem {
 		}
 		return rec.Stage
 	}
-	return fleetHiveWork(status, ds, stageOf)
+	rows := fleetHiveWork(status, ds, stageOf)
+	if allow == nil {
+		return rows
+	}
+	kept := rows[:0]
+	for _, row := range rows {
+		if allow(row.Repo) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }
