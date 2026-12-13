@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.195.0)
+
+### Added
+
+- Hive desktop widgets for Linux: all seven widgets as KDE Plasma 6 plasmoids and GNOME Shell 45+ extensions, exported from the new "Linux widgets" dashboard dialog with one paste-in install command each, and backed by named, individually revocable Linux widget keys that never disconnect the macOS or iPhone widgets.
+- The Ready-work queue now tells a signed-in contributor which rows the hive would not hand to them and why (failure streak, fork push hold, reclaim cooldown, cool-off or yank), with the time the hold ends, and never shows such a row as next up. A repeated admission refusal is now counted in the `filtered` counts of `no_matching_work`, and an active-stacking hold is logged at INFO once per change ([#23728](https://github.com/hivecommons/hive/issues/23728)).
+
+### Fixed
+
+- Input Defense: when the per-pass classifier call limit is spent, the scheduler now logs one WARN per pass naming the limit and fail mode, so text passing on unscored as `budget_exhausted` (in either fail mode, including closed at L5 and L6) is visible outside the audit log.
+
 ## 2026-12-13 (v6.194.0)
 
 ### Added

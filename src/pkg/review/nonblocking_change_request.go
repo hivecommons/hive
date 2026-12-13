@@ -68,3 +68,15 @@ func NonBlockingChangeRequest(r PerspectiveReport, blockAt string) bool {
 	}
 	return inScope > 0
 }
+
+// NonBlockingNote reports whether finding f of report r is one of the notes
+// NonBlockingChangeRequest lets through: in scope, rated low or info, on a PR
+// the hive did not author, under a blockAt that is not P3. On a dependency
+// bot's PR such a note can only be fixed on the base branch, so the review
+// backlog files it as a follow-up item (hivecommons/hive#23644).
+func NonBlockingNote(r PerspectiveReport, f outputschema.Finding, blockAt string) bool {
+	if r.HiveAuthored || r.NotApplicable || blockAtP3(blockAt) || !blockingFinding(r.HiveAuthored, r.Perspective, f) {
+		return false
+	}
+	return f.Severity == outputschema.SeverityInfo || f.Severity == outputschema.SeverityLow
+}
