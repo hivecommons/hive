@@ -1,1 +1,0 @@
-- The "Needs attention" card on the `/ask` page has an "Ask Hive to fix it" button that submits a prefilled ask through Hive Chat; with config assist on, an owner gets back a proposal card to confirm with Apply, and with it off the ask gets the usual read-only answer. Nothing is applied directly ([#23529](https://github.com/hivecommons/hive/issues/23529)).
