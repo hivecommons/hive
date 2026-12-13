@@ -257,8 +257,20 @@ func TestFleetWorkHiveScopeAndFilters(t *testing.T) {
 			t.Errorf("operations page missing %q", want)
 		}
 	}
-	if strings.Contains(body, `>All contributors</button>`) {
-		t.Error(`scope chip still reads "All contributors" though it now includes hive rows`)
+	// Only the Fleet work card's chips include hive rows; the Rework queue card
+	// (#23612) keeps its own "All contributors" chip, so scope the check to
+	// the Fleet work card.
+	fleetCard := body
+	if i := strings.Index(fleetCard, `data-ops-card="work"`); i >= 0 {
+		fleetCard = fleetCard[i:]
+		if j := strings.Index(fleetCard, `id="work-list"`); j >= 0 {
+			fleetCard = fleetCard[:j]
+		}
+	} else {
+		t.Error(`operations page missing the Fleet work card (data-ops-card="work")`)
+	}
+	if strings.Contains(fleetCard, `>All contributors</button>`) {
+		t.Error(`Fleet work scope chip still reads "All contributors" though it now includes hive rows`)
 	}
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is required")
