@@ -22,10 +22,10 @@ import (
 //
 // The canvas speaks a closed component catalog — the phase-1 slice of
 // the RFC's A2UI sketch. A component is plain data with a type from a
-// fixed vocabulary (stat, table, text, link; config proposals render as a
-// separate diff card, not a catalog component); the page renders
-// every field with textContent, never as HTML, and ignores unknown
-// types. Narrowing the catalog now keeps the sandboxing question the
+// fixed vocabulary (stat, table, text, link, chart; config proposals
+// render as a separate diff card, not a catalog component); the page
+// renders every field with textContent, never as HTML, draws a chart
+// from its labels and numeric values only, and ignores unknown types. Narrowing the catalog now keeps the sandboxing question the
 // RFC leaves open small: nothing the agent side emits can inject
 // markup, scripts, or arbitrary UI into the page.
 //
@@ -50,6 +50,13 @@ type canvasComponent struct {
 	URL     string     `json:"url,omitempty"`
 	Columns []string   `json:"columns,omitempty"`
 	Rows    [][]string `json:"rows,omitempty"`
+	// Chart fields (hivecommons/hive#23515): data only. Unit is an
+	// optional suffix for the values; Labels and Values are parallel,
+	// one bar per point. No colours, scales or markup: the page owns
+	// how a chart looks.
+	Unit   string    `json:"unit,omitempty"`
+	Labels []string  `json:"labels,omitempty"`
+	Values []float64 `json:"values,omitempty"`
 }
 
 // canvasAttentionRowCap bounds the attention table so a hive with many
@@ -266,6 +273,12 @@ func (s *Server) handleCanvasHealth(w http.ResponseWriter, r *http.Request) {
 // attention table.
 const canvasCIRowCap = canvasAttentionRowCap
 
+// canvasChartPointCap bounds a chart's points server-side, so a hive
+// with many repos cannot push an unbounded chart at the canvas; it is
+// lower than the table cap because a bar chart stops being readable
+// long before a table does. The table still lists up to canvasCIRowCap.
+const canvasChartPointCap = 20
+
 // canvasCIRepoRuns is one managed repo's CI run count for the window,
 // read from the same cached workflow-runs listing /api/ci-cost serves.
 type canvasCIRepoRuns struct {
@@ -276,12 +289,14 @@ type canvasCIRepoRuns struct {
 }
 
 // buildCICanvas projects per-repo CI run counts onto the catalog
-// (hivecommons/hive#23503): a `stat` of total runs in the window and a
-// `table` of runs per repo, busiest first (ties by repo name), capped at
-// canvasCIRowCap rows. unavailable counts repos whose runs could not be
+// (hivecommons/hive#23503): a `stat` of total runs in the window, a bar
+// `chart` of runs per repo capped at canvasChartPointCap points
+// (hivecommons/hive#23515), and a `table` of runs per repo capped at
+// canvasCIRowCap rows, both busiest first (ties by repo name). The table
+// stays: it carries the completed count and the truncation mark the
+// chart does not. unavailable counts repos whose runs could not be
 // read; they are named in a `text` card rather than shown as zero. Pure
-// and deterministic, like buildHealthCanvas. A table rather than a chart:
-// chart types wait on the A2UI decision in hivecommons/hive#23416.
+// and deterministic, like buildHealthCanvas.
 func buildCICanvas(repos []canvasCIRepoRuns, hours int, unavailable []string) []canvasComponent {
 	rows := append([]canvasCIRepoRuns(nil), repos...)
 	sort.Slice(rows, func(i, j int) bool {
@@ -304,6 +319,23 @@ func buildCICanvas(repos []canvasCIRepoRuns, hours int, unavailable []string) []
 	}
 	out := []canvasComponent{stat}
 	if len(rows) > 0 {
+		points := rows
+		if len(points) > canvasChartPointCap {
+			points = points[:canvasChartPointCap]
+		}
+		chart := canvasComponent{
+			Type:  "chart",
+			Title: "CI runs per repo, " + window,
+			Unit:  "runs",
+		}
+		if len(rows) > len(points) {
+			chart.Hint = fmt.Sprintf("busiest %d of %d repos", len(points), len(rows))
+		}
+		for _, r := range points {
+			chart.Labels = append(chart.Labels, r.Repo)
+			chart.Values = append(chart.Values, float64(r.Runs))
+		}
+		out = append(out, chart)
 		if len(rows) > canvasCIRowCap {
 			rows = rows[:canvasCIRowCap]
 		}
@@ -455,6 +487,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .card .hint,.card .meta{color:#8b949e;font-size:.85rem}
 .card table{border-collapse:collapse;width:100%;font-size:.9rem}
 .card th,.card td{border-bottom:1px solid #21262d;padding:4px 6px;text-align:left}
+.card.chart{grid-column:1/-1}
+.card svg{display:block;width:100%;height:auto}
+.card svg text{fill:#e6edf3;font-size:11px}
+.card svg .bar-value{fill:#8b949e}
+.card svg rect{fill:#58a6ff}
 .card .pin{float:right;background:transparent;border:none;color:#58a6ff;padding:2px 4px}
 .diff-old{color:#f85149;text-decoration:line-through}
 .diff-new{color:#3fb950}
@@ -564,8 +601,53 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     });
   }
 
-  // Closed catalog renderer: stat | table | text | link. Unknown types
-  // are dropped, and every value is set via textContent.
+  // Bar chart from data only (hivecommons/hive#23515): labels become SVG
+  // text nodes via textContent, values are coerced to numbers and only
+  // size the bars. Nothing from the payload reaches markup, attributes
+  // other than numeric geometry, or styles.
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var CHART_POINT_CAP = 50;
+  function svgEl(tag, attrs) {
+    var n = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, String(attrs[k])); });
+    return n;
+  }
+  function renderChart(c) {
+    var labels = Array.isArray(c.labels) ? c.labels : [];
+    var values = Array.isArray(c.values) ? c.values : [];
+    var n = Math.min(labels.length, values.length, CHART_POINT_CAP);
+    var nums = [];
+    var max = 0;
+    for (var i = 0; i < n; i++) {
+      var v = Number(values[i]);
+      if (!isFinite(v) || v < 0) v = 0;
+      nums.push(v);
+      if (v > max) max = v;
+    }
+    var width = 400, rowH = 28, barW = 330;
+    var svg = svgEl('svg', { viewBox: '0 0 ' + width + ' ' + Math.max(rowH * n, rowH), role: 'img' });
+    svg.setAttribute('aria-label', String(c.title || 'Chart'));
+    var unit = c.unit ? ' ' + String(c.unit) : '';
+    for (var j = 0; j < n; j++) {
+      var y = j * rowH;
+      var label = svgEl('text', { x: 0, y: y + 11 });
+      label.textContent = String(labels[j]);
+      svg.appendChild(label);
+      var w = max > 0 ? Math.round(nums[j] / max * barW) : 0;
+      var bar = svgEl('rect', { x: 0, y: y + 14, width: w, height: 10 });
+      var tip = svgEl('title');
+      tip.textContent = String(labels[j]) + ': ' + nums[j] + unit;
+      bar.appendChild(tip);
+      svg.appendChild(bar);
+      var val = svgEl('text', { x: w + 4, y: y + 23, 'class': 'bar-value' });
+      val.textContent = nums[j] + unit;
+      svg.appendChild(val);
+    }
+    return { node: svg, points: n };
+  }
+
+  // Closed catalog renderer: stat | table | text | link | chart. Unknown
+  // types are dropped, and every value is set via textContent.
   function renderComponent(c, skipPin) {
     if (!c || typeof c !== 'object') return null;
     var card = el('article', 'card');
@@ -599,6 +681,12 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
       a.href = /^(https?:|\/)/i.test(String(c.url || '')) ? String(c.url) : '#';
       card.appendChild(a);
       bodyText = c.url || '';
+    } else if (c.type === 'chart') {
+      card.classList.add('chart');
+      var chart = renderChart(c);
+      card.appendChild(chart.node);
+      if (c.hint) card.appendChild(el('div', 'hint', c.hint));
+      bodyText = (c.title || 'Chart') + ': ' + chart.points + ' points';
     } else {
       return null;
     }

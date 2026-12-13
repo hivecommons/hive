@@ -178,9 +178,9 @@ func TestCanvasNeedsAttentionWording(t *testing.T) {
 }
 
 // TestBuildCICanvasSortsAndCaps pins the CI projection
-// (hivecommons/hive#23503): total runs as a stat, a runs-per-repo table
-// sorted busiest first with ties by name, capped like the attention
-// table, and only closed-catalog types.
+// (hivecommons/hive#23503): total runs as a stat, a runs-per-repo chart
+// and table sorted busiest first with ties by name, the table capped
+// like the attention table, and only closed-catalog types.
 func TestBuildCICanvasSortsAndCaps(t *testing.T) {
 	comps := buildCICanvas([]canvasCIRepoRuns{
 		{Repo: "o/b", Runs: 3, Completed: 3},
@@ -188,8 +188,8 @@ func TestBuildCICanvasSortsAndCaps(t *testing.T) {
 		{Repo: "o/a", Runs: 3, Completed: 2},
 		{Repo: "o/quiet", Runs: 0},
 	}, 24, nil)
-	if len(comps) != 2 {
-		t.Fatalf("components = %+v, want stat + table", comps)
+	if len(comps) != 3 {
+		t.Fatalf("components = %+v, want stat + chart + table", comps)
 	}
 	if comps[0].Type != "stat" || comps[0].Value != "16" || comps[0].Label != "CI runs, last 24h" {
 		t.Errorf("stat = %+v, want 16 runs in the last 24h", comps[0])
@@ -198,7 +198,7 @@ func TestBuildCICanvasSortsAndCaps(t *testing.T) {
 		t.Error("a truncated repo must hint that the total is a lower bound")
 	}
 	var order []string
-	for _, row := range comps[1].Rows {
+	for _, row := range comps[2].Rows {
 		order = append(order, row[0]+"="+row[1])
 	}
 	if got, want := strings.Join(order, ","), "o/c=10+,o/a=3,o/b=3,o/quiet=0"; got != want {
@@ -206,7 +206,7 @@ func TestBuildCICanvasSortsAndCaps(t *testing.T) {
 	}
 	for _, c := range comps {
 		switch c.Type {
-		case "stat", "table", "text", "link":
+		case "stat", "table", "text", "link", "chart":
 		default:
 			t.Errorf("component type %q outside the closed catalog", c.Type)
 		}
@@ -217,11 +217,59 @@ func TestBuildCICanvasSortsAndCaps(t *testing.T) {
 		many = append(many, canvasCIRepoRuns{Repo: fmt.Sprintf("o/r%03d", i), Runs: i})
 	}
 	capped := buildCICanvas(many, 24, nil)
-	if len(capped) != 2 || len(capped[1].Rows) != canvasCIRowCap {
-		t.Fatalf("capped = %d components, want stat + table of %d rows", len(capped), canvasCIRowCap)
+	if len(capped) != 3 || len(capped[2].Rows) != canvasCIRowCap {
+		t.Fatalf("capped = %d components, want stat + chart + table of %d rows", len(capped), canvasCIRowCap)
 	}
-	if top := capped[1].Rows[0][0]; top != fmt.Sprintf("o/r%03d", canvasCIRowCap+9) {
+	if top := capped[2].Rows[0][0]; top != fmt.Sprintf("o/r%03d", canvasCIRowCap+9) {
 		t.Errorf("top row = %s, want the busiest repo kept by the cap", top)
+	}
+	chart := capped[1]
+	if chart.Type != "chart" || len(chart.Labels) != canvasChartPointCap || len(chart.Values) != canvasChartPointCap {
+		t.Fatalf("capped chart = %+v, want %d points", chart, canvasChartPointCap)
+	}
+	if chart.Labels[0] != fmt.Sprintf("o/r%03d", canvasCIRowCap+9) || chart.Values[0] != float64(canvasCIRowCap+9) {
+		t.Errorf("capped chart first point = %s=%v, want the busiest repo kept by the cap", chart.Labels[0], chart.Values[0])
+	}
+	if want := fmt.Sprintf("busiest %d of %d repos", canvasChartPointCap, canvasCIRowCap+10); chart.Hint != want {
+		t.Errorf("capped chart hint = %q, want %q", chart.Hint, want)
+	}
+}
+
+// TestBuildCICanvasChart pins the chart component (hivecommons/hive#23515):
+// a bar chart of runs per repo next to the stat and table, data only
+// (title, unit, parallel labels and numeric values), in the table's
+// busiest-first order, with no cap hint when every repo fits.
+func TestBuildCICanvasChart(t *testing.T) {
+	comps := buildCICanvas([]canvasCIRepoRuns{
+		{Repo: "o/b", Runs: 3, Completed: 3},
+		{Repo: "o/c", Runs: 10, Completed: 8, Truncated: true},
+		{Repo: "o/a", Runs: 3, Completed: 2},
+	}, 6, nil)
+	if len(comps) != 3 || comps[0].Type != "stat" || comps[1].Type != "chart" || comps[2].Type != "table" {
+		t.Fatalf("components = %+v, want stat, chart, table", comps)
+	}
+	chart := comps[1]
+	if chart.Title != "CI runs per repo, last 6h" || chart.Unit != "runs" {
+		t.Errorf("chart = %+v, want titled runs per repo in runs", chart)
+	}
+	if got, want := strings.Join(chart.Labels, ","), "o/c,o/a,o/b"; got != want {
+		t.Errorf("chart labels = %s, want %s", got, want)
+	}
+	if got, want := fmt.Sprint(chart.Values), "[10 3 3]"; got != want {
+		t.Errorf("chart values = %s, want %s", got, want)
+	}
+	if chart.Hint != "" {
+		t.Errorf("chart hint = %q, want none when every repo fits", chart.Hint)
+	}
+	if len(chart.Rows) != 0 || len(chart.Columns) != 0 || chart.Text != "" || chart.URL != "" {
+		t.Errorf("chart = %+v, want data only: labels and values", chart)
+	}
+	raw, err := json.Marshal(chart)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if want := `"labels":["o/c","o/a","o/b"],"values":[10,3,3]`; !strings.Contains(string(raw), want) {
+		t.Errorf("chart JSON = %s, want %s", raw, want)
 	}
 }
 
@@ -307,13 +355,16 @@ func TestHandleCanvasCIServesComponents(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if payload.Hours != ciCostDefaultHours || len(payload.Components) != 2 {
-		t.Fatalf("payload = %+v, want default hours and stat + table", payload)
+	if payload.Hours != ciCostDefaultHours || len(payload.Components) != 3 {
+		t.Fatalf("payload = %+v, want default hours and stat + chart + table", payload)
 	}
 	if v := payload.Components[0].Value; v != "3" {
 		t.Errorf("total runs = %q, want 3", v)
 	}
-	rows := payload.Components[1].Rows
+	if chart := payload.Components[1]; chart.Type != "chart" || fmt.Sprint(chart.Labels, chart.Values) != "[o/busy o/calm] [2 1]" {
+		t.Errorf("chart = %+v, want o/busy=2, o/calm=1", chart)
+	}
+	rows := payload.Components[2].Rows
 	if len(rows) != 2 || rows[0][0] != "o/busy" || rows[0][1] != "2" || rows[0][2] != "1" || rows[1][0] != "o/calm" {
 		t.Errorf("rows = %v, want o/busy (2 runs, 1 completed) then o/calm", rows)
 	}
@@ -443,6 +494,15 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`Sent to Hive Chat (#' + data.seq + '); open the dashboard chat for the reply.`,
 		`component: comp`,
 		`renderComponent(c.component, true)`,
+		// Chart renders from data only (hivecommons/hive#23515): SVG
+		// nodes via createElementNS, labels via textContent, values
+		// coerced to numbers before they size anything.
+		`c.type === 'chart'`,
+		`document.createElementNS(SVG_NS, tag)`,
+		`label.textContent = String(labels[j])`,
+		`var v = Number(values[i]);`,
+		`if (!isFinite(v) || v < 0) v = 0;`,
+		`Math.min(labels.length, values.length, CHART_POINT_CAP)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
@@ -453,5 +513,10 @@ func TestAgentCanvasPageContract(t *testing.T) {
 	}
 	if strings.Contains(body, "innerHTML") {
 		t.Error("page must render agent/server text via textContent only, never innerHTML")
+	}
+	for _, banned := range []string{"outerHTML", "insertAdjacentHTML", "DOMParser", "createContextualFragment", "document.write"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("page must not build markup from strings (%s): the chart renders from data only", banned)
+		}
 	}
 }
