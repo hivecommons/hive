@@ -1433,6 +1433,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-triage-chip.lv-ready .cc-tl-dot{background:var(--cc-accent)}
 .cc-triage-chip.lv-implementing .cc-tl-dot{background:var(--cc-accent-fg)}
 .cc-triage-chip.lv-reviewing .cc-tl-dot{background:var(--cc-amber)}
+.cc-triage-chip.lv-rework .cc-tl-dot{background:var(--cc-red)}
 .cc-triage-chip.lv-closed .cc-tl-dot{background:var(--cc-green)}
 .cc-triage-groups{max-height:520px;overflow-y:auto}
 .cc-tg{border-bottom:1px solid var(--line-subtle)}
@@ -1442,7 +1443,18 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-tg.lv-ready .cc-tg-dot{background:var(--cc-accent)}
 .cc-tg.lv-implementing .cc-tg-dot{background:var(--cc-accent-fg)}
 .cc-tg.lv-reviewing .cc-tg-dot{background:var(--cc-amber)}
+.cc-tg.lv-rework .cc-tg-dot{background:var(--cc-red)}
 .cc-tg.lv-closed .cc-tg-dot{background:var(--cc-green)}
+/* Rework queue (#23601): same group/row shapes as the lifecycle card; a facts
+   line under the title, and the same reason pill on the right. */
+.cc-tg.lv-rw-waiting .cc-tg-dot{background:var(--cc-amber)}
+.cc-tg.lv-rw-reworking .cc-tg-dot{background:var(--cc-accent-fg)}
+.cc-tg.lv-rw-hive .cc-tg-dot{background:var(--cc-accent)}
+.cc-rw-meta{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-5);margin-top:var(--sp-2);font-size:var(--fs-xs);color:var(--text-muted)}
+.cc-rw-meta b{color:var(--text);font-weight:600}
+.cc-rw-none{color:var(--text-faint);font-style:italic}
+.cc-rw-due{color:var(--cc-red);font-weight:600}
+.cc-rw-act{align-self:center;flex-shrink:0}
 .cc-tg-count{margin-left:auto;color:var(--text-faint);font-weight:600;font-variant-numeric:tabular-nums}
 .cc-tg-item{display:flex;align-items:flex-start;gap:10px;padding:10px 20px;border-top:1px solid var(--line-subtle)}
 .cc-tg-body{flex:1;min-width:0}
@@ -2605,6 +2617,24 @@ It clears automatically when the period elapses. An operator can shorten or disa
 </div>
 <p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">The stack of admissible issues waiting to be picked off &mdash; top is next up. When a contributor agent grabs one you&rsquo;ll see it fly from here to that agent. Derived from this hive&rsquo;s actionable backlog; read-only.</p>
 </div>
+<!-- Rework queue (#23601): every open PR sent back for a fix (stage 071
+     needs-author / 072 returned-to-contributor) or being fixed by the hive
+     (070 fixing / 074 adopted-by-hive), grouped Waiting on author / Reworking /
+     Hive fixing, with who owes the fix, who is running it now, why it came
+     back, the wait, nudges and the hive's take-over time. Fed by
+     /api/contribute/rework, a projection of the stage tracker plus the fleet
+     snapshot. Its All/Mine chips are the same scope as Fleet work's: the
+     .ops-scope handler keeps every chip set on the chosen scope. Read-only
+     except the owner/read-write Adopt now the tracker already offers. -->
+<div class="ops-card mt-7" id="cc-rework-card" data-ops-card="rework">
+<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Rework queue card" aria-pressed="false">⠿</button><span class="feed-dot"></span><h3>Rework queue</h3><span class="ops-card-count" id="cc-rework-count"></span></div>
+<div class="ops-filters" role="group" aria-label="Rework queue scope">
+<button class="ops-scope active" data-scope="all" title="Every open PR waiting for a fix">All contributors</button>
+<button class="ops-scope" data-scope="mine" title="Only your own PRs that need fixing">Mine</button>
+</div>
+<div class="cc-triage-groups" id="cc-rework-groups"><div class="ops-empty">Loading rework queue&hellip;</div></div>
+<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
+</div>
 <!-- Opportunistic Work (#2592): a small, CALM discovery panel of admissible
      issues NOT already at the top of the queue, ranked by a light recency heat
      proxy. Read-only for everyone; the per-item "add to queue" pins it into the
@@ -2997,6 +3027,8 @@ function activateTab(t,push){
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
     // PR-link lookup never delays the page. A throw must not abort the panels above.
     try{ccTriagePoll();}catch(e){console.error('ccTriagePoll failed',e);}
+    // Rework queue (#23601): its own poll, independent of the panels above.
+    try{ccReworkPoll();}catch(e){console.error('ccReworkPoll failed',e);}
     // Who is looking (#6945) — needed by Fleet work's "Mine" scope, and resolved
     // nowhere else on this tab. Guarded on its own like every sibling above: an
     // identity lookup that throws must not leave the fleet panels on "Loading…".
@@ -3847,6 +3879,7 @@ function ccResolveViewer(){
     // (which may be sitting on an empty "Mine") and, if the standings happen to
     // have rendered first, their self-highlight.
     try{if(typeof renderWork==='function')renderWork(lastWork);}catch(e){console.error('work re-render after identity failed',e);}
+    try{ccRenderRework();}catch(e){console.error('rework re-render after identity failed',e);}
     if(typeof lbLastData!=='undefined'&&lbLastData){try{renderLeaderboard(lbLastData.contribs);}catch(e){}}
   }).catch(function(e){console.error('viewer identity lookup failed',e);});
 }
@@ -4879,10 +4912,12 @@ document.querySelectorAll('.ops-filter').forEach(function(f){f.addEventListener(
 // Active/Review/Done choice, which is why the two use different classes and two
 // handlers instead of one shared .ops-filter sweep.
 var currentScope='all';
+// The Rework queue card (#23601) carries the same All/Mine chips: one scope for
+// both cards, so every chip set follows the choice and both lists repaint.
 document.querySelectorAll('.ops-scope').forEach(function(f){f.addEventListener('click',function(){
-  document.querySelectorAll('.ops-scope').forEach(function(x){x.classList.remove('active');});
-  f.classList.add('active');
   currentScope=f.getAttribute('data-scope');
+  document.querySelectorAll('.ops-scope').forEach(function(x){x.classList.toggle('active',x.getAttribute('data-scope')===currentScope);});
+  try{ccRenderRework();}catch(e){console.error('rework re-render failed',e);}
   renderWork(lastWork);
 });});
 
@@ -7248,7 +7283,7 @@ function ccPRBadgeHTML(key){
 // render in lifecycle order even if the JSON key order ever changed. The first
 // rung keeps its 'triaging' key but reads Held back: it is every issue the queue
 // is not offering right now, whatever the reason, not only ones awaiting triage.
-var CC_TRIAGE_LEVELS=[['triaging','Held back'],['ready','Ready to implement'],['implementing','Implementing'],['reviewing','Reviewing'],['closed','Closed']];
+var CC_TRIAGE_LEVELS=[['triaging','Held back'],['ready','Ready to implement'],['implementing','Implementing'],['reviewing','Reviewing'],['rework','Rework'],['closed','Closed']];
 // ccTriagePoll fetches the live triage snapshot and renders the ladder + groups,
 // then refreshes ccPRLinks and re-renders the queue so PR badges appear on queue
 // rows too. Best-effort: any failure leaves the "Loading…"/prior state and is
@@ -7297,6 +7332,11 @@ function ccRenderTriage(snap){
           var tag=it.withheld_tag||'Reason not recorded';
           why='<span class="cc-tg-why" title="'+esc(it.withheld_detail||tag)+'">'+esc(tag)+'</span>';
         }
+        // Rework rows (#23601) name the Rework queue group their PR sits in.
+        if(lv[0]==='rework'&&it.rework_group){
+          var rwTag=ccReworkGroupLabel(it.rework_group);
+          why='<span class="cc-tg-why" title="Its pull request is in the Rework queue: '+esc(rwTag)+'">'+esc(rwTag)+'</span>';
+        }
         return '<div class="cc-tg-item"><div class="cc-tg-body"><div class="cc-tg-repo">'+link+'</div><div class="cc-tg-title" title="'+esc(it.title||'')+'">'+esc(it.title||'(untitled)')+'</div></div>'+why+badge+'</div>';
       }).join('');
       var body=issues.length?rows:'<div class="cc-tg-empty">None right now.</div>';
@@ -7306,6 +7346,161 @@ function ccRenderTriage(snap){
   // Now that ccPRLinks is populated, re-render the queue so its rows pick up the
   // PR badges too (the queue endpoint intentionally does not resolve PR links).
   try{if(typeof ccRenderQueue==='function')ccRenderQueue();}catch(e){}
+}
+// ── Rework queue (#23601) ────────────────────────────────────────────────────
+// Every open PR at a rework stage, from GET /api/contribute/rework (the stage
+// tracker projected server-side, plus who is running a fix from the fleet). The
+// groups and their order mirror reworkGroupOrder/reworkGroupLabel on the server.
+// Scope is Fleet work's currentScope: Mine keeps the viewer's own PRs only.
+var CC_REWORK_GROUPS=[['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
+var CC_REWORK_POLL_MS=30000;
+var ccReworkSnap=null;
+var ccReworkTimer=null;
+var ccReworkWired=false;
+function ccReworkGroupLabel(group){
+  for(var i=0;i<CC_REWORK_GROUPS.length;i++){if(CC_REWORK_GROUPS[i][0]===group)return CC_REWORK_GROUPS[i][1];}
+  return String(group||'');
+}
+// ccReworkPoll fetches the card, renders it and schedules the next poll. A
+// failure keeps the last render; the next poll retries.
+function ccReworkPoll(){
+  ccWireRework();
+  fetch('/api/contribute/rework',{headers:{'Accept':'application/json'}})
+    .then(function(r){return r.ok?r.json():null;})
+    .then(function(d){if(d){ccReworkSnap=d;ccRenderRework();}})
+    .catch(function(e){console.error('rework queue fetch failed',e);})
+    .then(function(){if(ccReworkTimer)clearTimeout(ccReworkTimer);ccReworkTimer=setTimeout(ccReworkPoll,CC_REWORK_POLL_MS);});
+}
+// reworkRowMatchesScope: Mine is the viewer's own PRs (the PR's author), compared
+// case-insensitively like workMatchesScope. An anonymous viewer matches nothing.
+function reworkRowMatchesScope(row,scope,me){
+  if(scope!=='mine')return true;
+  if(!me)return false;
+  var who=row&&row.author;
+  return !!who&&String(who).toLowerCase()===String(me).toLowerCase();
+}
+// ccReworkWhen renders a timestamp relative to now: "in 20m" ahead, "3h ago" behind.
+function ccReworkWhen(ts,now){
+  if(!ts)return '';
+  var d=new Date(ts);if(isNaN(d.getTime()))return '';
+  var s=Math.round((d.getTime()-(now==null?Date.now():now))/1000);
+  var ahead=s>0;if(s<0)s=-s;
+  var txt=s<60?s+'s':(s<3600?Math.floor(s/60)+'m':(s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'));
+  return ahead?'in '+txt:txt+' ago';
+}
+// ccReworkPartyText names who owes the fix.
+function ccReworkPartyText(p){
+  if(!p||!p.kind)return 'unknown';
+  if(p.kind==='hive')return 'the hive';
+  var who=p.login?'@'+p.login:'the author';
+  return p.kind==='clanker'?who+"'s clanker":who;
+}
+// ccReworkAgentHTML names who is running the fix now, or says nobody is.
+function ccReworkAgentHTML(a){
+  if(!a||!a.kind)return '<span class="cc-rw-none">nobody yet</span>';
+  if(a.kind==='hive')return '<b>hive agent'+(a.agent?' '+esc(a.agent):'')+'</b>';
+  var cfg=[a.hive,[a.backend,a.model].filter(Boolean).join(' / ')].filter(Boolean).map(esc).join(' &middot; ');
+  var who=a.login?'@'+esc(a.login):'a contributor agent';
+  return '<b>'+who+'</b>'+(cfg?' ('+cfg+')':'')+
+    (a.task_id?' <button type="button" class="hv-btn btn-ghost btn-sm" data-rw-fleet="1" title="Show it in Fleet work">Fleet work</button>':'');
+}
+// ccReworkRowHTML renders one PR row: PR and the issues it closes, title, the
+// facts line (owes the fix, reworking now, waiting, nudges, take-over, rework
+// state), the reason pill, and an owner's Adopt now where the hive offers it.
+function ccReworkRowHTML(row,now){
+  var pr=ccIssueLinkHTML({repo:row.repo,number:row.number,url:row.url},(row.repo||'')+'#'+(row.number||''));
+  var issues=(row.issues||[]).map(function(iss){
+    return ccIssueLinkHTML({repo:row.repo,number:iss.number,url:iss.url},'#'+iss.number);
+  });
+  var head=pr+(issues.length?' &middot; closes '+issues.join(', '):'');
+  var facts=[];
+  facts.push('Owes the fix: <b>'+esc(ccReworkPartyText(row.owed_by))+'</b>');
+  facts.push('Reworking now: '+ccReworkAgentHTML(row.reworker));
+  var since=ccReworkWhen(row.since,now);
+  if(since)facts.push('Waiting '+esc(since.replace(/ ago$/,''))+(row.nudges?(' &middot; '+row.nudges+(row.nudges===1?' nudge':' nudges')):''));
+  else if(row.nudges)facts.push(row.nudges+(row.nudges===1?' nudge':' nudges'));
+  if(row.takeover_at||row.takeover_due){
+    var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+    facts.push(row.takeover_due?'<span class="cc-rw-due">Hive takes over on its next pass</span>'+presence
+      :'Hive takes over '+esc(ccReworkWhen(row.takeover_at,now))+presence);
+  }else if(row.presence&&row.presence!=='unknown'){
+    facts.push('Author '+esc(row.presence));
+  }
+  if(row.rework_state)facts.push('Rework: '+esc(String(row.rework_state).replace(/_/g,' ')));
+  var whyText=row.why_text||'Returned for rework';
+  var checks=(row.checks_failing||[]).join(', ');
+  var whyTitle=whyText+(checks?': '+checks:'')+(row.caption?' \u2014 '+row.caption:'');
+  var why='<span class="cc-tg-why" title="'+esc(whyTitle)+'">'+esc(whyText+(checks?': '+checks:''))+'</span>';
+  var act='';
+  if(adminEnabled&&row.adopt_now){
+    act='<button type="button" class="hv-btn btn-secondary btn-sm cc-rw-act" data-rw-adopt="1" data-repo="'+esc(row.repo)+'" data-number="'+esc(row.number)+'" title="Have the hive take this PR over now">Adopt now</button>';
+  }
+  return '<div class="cc-tg-item"><div class="cc-tg-body"><div class="cc-tg-repo">'+head+'</div>'+
+    '<div class="cc-tg-title" title="'+esc(row.title||'')+'">'+esc(row.title||'(untitled)')+'</div>'+
+    '<div class="cc-rw-meta">'+facts.map(function(f){return '<span>'+f+'</span>';}).join('')+'</div></div>'+why+act+'</div>';
+}
+// ccRenderRework paints the card from the last snapshot under the current scope.
+function ccRenderRework(){
+  var wrap=document.getElementById('cc-rework-groups');
+  var cnt=document.getElementById('cc-rework-count');
+  if(!wrap||!ccReworkSnap)return;
+  var snap=ccReworkSnap;
+  var mine=currentScope==='mine';
+  if(mine&&!ccMeUsername){
+    if(cnt)cnt.textContent='';
+    wrap.innerHTML='<div class="me-signin">'+ccSignInCTA('Sign in with GitHub')+' to see your own PRs that need fixing. '
+      +'Switch back to <b>All contributors</b> for every PR in rework.</div>';
+    return;
+  }
+  if(snap.available===false){
+    if(cnt)cnt.textContent='';
+    wrap.innerHTML='<div class="ops-empty">The hive has not published its stage tracker yet; the rework queue appears once it has.</div>';
+    return;
+  }
+  var byGroup={};(snap.groups||[]).forEach(function(g){byGroup[g.group]=g;});
+  var now=Date.now(),total=0;
+  wrap.innerHTML=CC_REWORK_GROUPS.map(function(lv){
+    var g=byGroup[lv[0]]||{count:0,rows:[]};
+    var rows=(g.rows||[]).filter(function(r){return reworkRowMatchesScope(r,currentScope,ccMeUsername);});
+    var n=mine?rows.length:(g.count||0);
+    total+=n;
+    var body=rows.length?rows.map(function(r){return ccReworkRowHTML(r,now);}).join('')
+      :'<div class="cc-tg-empty">'+(mine?'None of yours right now.':'None right now.')+'</div>';
+    return '<div class="cc-tg lv-rw-'+lv[0]+'"><div class="cc-tg-head"><span class="cc-tg-dot"></span>'+esc(lv[1])+'<span class="cc-tg-count">'+n+'</span></div>'+body+'</div>';
+  }).join('');
+  if(cnt)cnt.textContent=total+(total===1?' PR':' PRs');
+}
+// ccWireRework attaches the card's delegated clicks once: "Fleet work" shows the
+// running repair under Fleet work's Reworking PRs filter; "Adopt now" asks the
+// hive to take the PR over through the same decision endpoint the Activity
+// monitor uses (owner/read-write; the button is rendered only for them).
+function ccWireRework(){
+  if(ccReworkWired)return;
+  var wrap=document.getElementById('cc-rework-groups');
+  if(!wrap)return;
+  ccReworkWired=true;
+  wrap.addEventListener('click',function(e){
+    var fleet=e.target.closest&&e.target.closest('[data-rw-fleet]');
+    if(fleet){
+      var chip=document.querySelector('.ops-filter[data-filter="rework"]');
+      if(chip)chip.click();
+      var card=document.querySelector('[data-ops-card="work"]');
+      if(card&&card.scrollIntoView)card.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
+    var adopt=e.target.closest&&e.target.closest('[data-rw-adopt]');
+    if(!adopt)return;
+    var repo=adopt.getAttribute('data-repo')||'',num=adopt.getAttribute('data-number')||'';
+    var parts=repo.split('/');
+    if(parts.length!==2||!num)return;
+    adminConfirm('Adopt now','Have the hive take '+repo+'#'+num+' over now instead of waiting for its author. The hive opens its own copy of the fix.','Adopt now',function(){
+      fetch('/api/repos/'+encodeURIComponent(parts[0])+'/'+encodeURIComponent(parts[1])+'/items/'+encodeURIComponent(num)+'/decision',
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:'adopt',force:true,type:'pr'})})
+        .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.json();})
+        .then(function(){toast('Adoption of '+repo+'#'+num+' requested',true);ccReworkPoll();})
+        .catch(function(err){toast('Adopt now failed: '+err.message,false);});
+    });
+  });
 }
 // ccQueueMenuHTML renders the per-row ⋯ menu markup (owner/read-write only). pos is
 // the row's ZERO-based position in the full queue; total is the queue length. The
@@ -7631,7 +7826,7 @@ function ccSetLive(state){ // 'live' | 'poll' | 'connecting'
 var OPS_LAYOUT_KEY='hive.ops.layout';
 var OPS_LAYOUT_VERSION=1;
 var OPS_LAYOUT_REGIONS=['left','main','wide'];
-var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments','wall','models','work','runs','decisions','queue','opp','triage'],wide:[]};
+var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments','wall','models','work','runs','decisions','queue','rework','opp','triage'],wide:[]};
 var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
 var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
 var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
