@@ -3,8 +3,8 @@
 Tracks the RFC for an agent-first front page: users ask by typing or
 speaking, and results land on a canvas of composable cards instead of
 requiring a hunt through the dashboard. This document records what
-phase 1 ships, the guardrails it keeps, and the RFC questions it
-deliberately leaves open for maintainers.
+phase 1 ships, the guardrails it keeps, and how the RFC's open
+questions were decided.
 
 ## What ships in phase 1
 
@@ -45,9 +45,11 @@ deliberately leaves open for maintainers.
   costs no extra GitHub calls; repos whose runs cannot be read are
   named in a `text` card instead of shown as zero. The endpoint
   answers `503` when the hive manages no repos and `502` when no
-  repo's runs could be read. The view is a table, not a chart: chart
-  components wait on the A2UI catalog decision. Its cards pin like any
-  other.
+  repo's runs could be read. The view also carries a `chart` card of
+  runs per readable repo, busiest first, one bar per repo up to 20
+  bars (the hint then reads "busiest 20 of 35 repos"). The table stays
+  for the completed count and the truncation mark the chart does not
+  show. Its cards pin like any other.
 - **Pin to a saved view.** Any card can be pinned; pinned cards persist
   in the browser's local storage and can be removed again. Sharing a
   saved view beyond the browser is not in phase 1.
@@ -65,6 +67,7 @@ the health and CI endpoints:
 | `table` | title, columns, rows | data table |
 | `text` | title, text | answer card |
 | `link` | label, url | link card |
+| `chart` | title, unit, labels, values, hint | bar chart |
 
 A config proposal from `POST /api/chat` renders as a separate diff
 card (before → after change with confirm actions), not a catalog
@@ -109,21 +112,22 @@ markup or scripts into the page.
   `/api/canvas/ci` register on the dashboard mux behind the same
   authentication as the rest of the dashboard. RBAC therefore matches the API, as the RFC requires.
 
-## Open questions left for maintainers
+## Decisions
 
-The RFC names three open questions; phase 1 does not settle them:
+The RFC names three open questions. The owner approved option A on
+[#23416](https://github.com/hivecommons/hive/issues/23416), so each is
+now decided:
 
-1. **A2UI version to adopt.** Phase 1 uses a local closed catalog
-   (`stat`, `table`, `text`, `link`) rather than an external
-   A2UI spec, whose version and sandboxing model need a maintainer
-   decision before generated components beyond this catalog are
-   rendered.
-2. **Confirmation policy.** Phase 1 confirms every write through the
-   existing proposal card. Which classes of action may auto-apply
-   (if any) is undecided.
-3. **Scope.** Phase 1 is per-hive: the canvas answers from this hive's
-   own chat and status. A hub-level multi-hive scope is future work.
+1. **A2UI version.** Option A: keep the in-house closed catalog
+   (`stat`, `table`, `text`, `link`, `chart`) and add new types to it,
+   rather than adopt an external A2UI spec.
+2. **Confirmation policy.** Option A: every write confirms through the
+   proposal card. Nothing auto-applies.
+3. **Scope.** Option A: per-hive. The canvas answers from this hive's
+   own chat and status. Hub-level multi-hive scope is out of scope for
+   now.
 
-Also future work, noted in the RFC: charts generated on the fly,
-settings resolution beyond the per-agent proposals and the two
-hive-wide fields above, and one-tap fix actions on proactive cards. Each should land as its own phase with its own review.
+Also future work, noted in the RFC: one-tap fix actions on proactive
+cards, form and log viewer components, settings resolution beyond the
+per-agent proposals and the two hive-wide fields above, and hub-level
+scope. Each should land as its own phase with its own review.
