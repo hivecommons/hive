@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.178.1)
+
+### Fixed
+
+- A per-agent token refresh that fails (for example a GitHub mint that times out) is now retried every 2 minutes, up to 5 times, instead of waiting the full 40 minute refresh interval, so a transient egress blip no longer leaves the agent on an expired token or gets filed as a sustained `forge_unreachable` selfreport.
+
 ## 2026-12-13 (v6.178.0)
 
 ### Added

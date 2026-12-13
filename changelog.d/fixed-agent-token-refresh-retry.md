@@ -1,1 +1,0 @@
-- A per-agent token refresh that fails (for example a GitHub mint that times out) is now retried every 2 minutes, up to 5 times, instead of waiting the full 40 minute refresh interval, so a transient egress blip no longer leaves the agent on an expired token or gets filed as a sustained `forge_unreachable` selfreport.
