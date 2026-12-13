@@ -18616,6 +18616,25 @@ test('#7841 the verdict watch ignores the previous task\'s verdict still on the 
   } finally { teardown(relay); }
 });
 
+test('#23646 a new verdict sharing the previous verdict\'s first wrapped line is this task\'s', () => {
+  const first = 'HIVE_VERDICT: blocked - only failing check is cancelled matrix job from';
+  const oldBlock = `${first}\nBuild run 1 (superseding run 2 passed) and no rerun permission`;
+  const newBlock = `${first}\nsuperseded Build run 1; all checks on abc passed and no rerun permission`;
+  const relay = loadRelay({ backend: 'copilot', paneText: `${oldBlock}\n\n> next task prompt\n${newBlock}\n${IDLE_PANE}` });
+  const log = console.log; console.log = () => {};
+  try {
+    dispatchTask(relay, 't-23646');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(first);
+    relay.setDeliveredVerdictBaselineBlock(oldBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 1,
+      'a verdict whose wrapped continuation differs from the baseline block is new, not stale');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#7841 the verdict watch does not judge a pane whose prompt has not been typed yet', () => {
   const relay = loadRelay({ backend: 'copilot', paneText: `HIVE_VERDICT: complete — shipped it\n${IDLE_PANE}` });
   try {

@@ -8870,6 +8870,11 @@ let taskPromptDelivered = false;
 // the verdict per-task: a verdict byte-identical to the one present at delivery
 // time is, by construction, not this task's statement.
 let deliveredVerdictBaseline = null;
+// The full wrapped block of that verdict (first line plus its terminal-wrapped
+// continuation lines). Two different verdicts can share an identical first
+// wrapped line, so the line alone cannot say whose verdict it is. null means
+// no block is known and the line alone decides, as before.
+let deliveredVerdictBaselineBlock = null;
 
 if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
   // Headless mode has no tmux pane to scrape for readiness. Each task spawns
@@ -9302,6 +9307,7 @@ function tmuxSendKeys(text) {
     // above the baseline and complete the next task on its first tick.
     const priorVerdict = detectHiveVerdict(deliveryBaselineLines, HIVE_VERDICT_TOKENS);
     deliveredVerdictBaseline = priorVerdict ? priorVerdict.line : null;
+    deliveredVerdictBaselineBlock = priorVerdict ? verdictBlockKey(deliveryBaselineLines, priorVerdict.line) : null;
     const MAX_SEND_RETRIES = 3;
     const RETRY_DELAY_MS = 10000;
     const beforeDeliveryFingerprint = paneFingerprint(capturePaneText());
@@ -10355,6 +10361,32 @@ function detectNoWorkVerdict(lines) {
   // environment is rewritten to `blocked` by detectHiveVerdicts (#14940).
   const verdict = detectHiveVerdicts(lines, HIVE_VERDICT_TOKENS).find(isNoWorkVerdict);
   return verdict ? withoutPaneIndex(verdict) : null;
+}
+
+// verdictBlockKey joins the newest occurrence of a verdict line with the
+// terminal-wrapped lines under it, stopping at a blank line, a new bullet or
+// prompt glyph, another verdict, or a small cap. A verdict whose first wrapped
+// line matches the previous task's still differs here once it wraps onward.
+function verdictBlockKey(lines, line) {
+  if (!Array.isArray(lines) || typeof line !== 'string') return null;
+  const at = lines.lastIndexOf(line);
+  if (at < 0) return null;
+  const block = [line.trim()];
+  for (let i = at + 1; i < lines.length && block.length < 8; i++) {
+    const t = typeof lines[i] === 'string' ? lines[i].trim() : '';
+    if (!t || /^[•●>❯›$]/.test(t) || isHiveVerdictLine(lines[i])) break;
+    block.push(t);
+  }
+  return block.join('\n');
+}
+
+// isStaleVerdict says whether `verdict` is the one already on the pane when the
+// current task's prompt was delivered (#5650): same first line AND, when the
+// baseline block is known, the same wrapped block (#23646).
+function isStaleVerdict(verdict, lines) {
+  if (!verdict || verdict.line !== deliveredVerdictBaseline) return false;
+  if (typeof deliveredVerdictBaselineBlock !== 'string') return true;
+  return verdictBlockKey(lines, verdict.line) === deliveredVerdictBaselineBlock;
 }
 
 // detectCompletionVerdict reports whether the agent SAID it finished (#5376).
@@ -12300,8 +12332,9 @@ function verdictWatchTick() {
   // would only spend this verdict's one fast-path run on a no-op. Leave the
   // line unconsumed and glance again once the grace period is over.
   if (Date.now() - taskAssignedAt < TASK_GRACE_PERIOD_MS) return;
-  const paneVerdict = detectCompletionVerdict(captureTmuxLines(PR_SCAN_LINES));
-  if (!paneVerdict || paneVerdict.line === deliveredVerdictBaseline) return;
+  const watchLines = captureTmuxLines(PR_SCAN_LINES);
+  const paneVerdict = detectCompletionVerdict(watchLines);
+  if (!paneVerdict || isStaleVerdict(paneVerdict, watchLines)) return;
   if (paneVerdict.line === verdictFastPathLine) return;
   // #7907: a line the tick has seen but refused to judge yet (its settle has
   // not elapsed) is glanced at again next interval, not now. The line is
@@ -12417,7 +12450,7 @@ function onTaskProgressLeaseExpired() {
     leasePaneState === PANE_STATE_UNKNOWN_API_ERROR ||
     leasePaneState === PANE_STATE_FATAL_API_ERROR;
   const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
-  const completionVerdict = paneVerdict && paneVerdict.line !== deliveredVerdictBaseline ? paneVerdict : null;
+  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
   const prFinding = resolveTaskPR(paneScanLines, {
     task: currentTask,
     repo: currentTask.repo,
@@ -12974,7 +13007,7 @@ function progressTick() {
   // Suppressing it does not strand the task: with no verdict the chrome-idle
   // grace below becomes the signal, precisely as it is for an agent that never
   // prints the sentinel at all.
-  const staleVerdict = !!paneVerdict && paneVerdict.line === deliveredVerdictBaseline;
+  const staleVerdict = !!paneVerdict && isStaleVerdict(paneVerdict, paneScanLines);
   if (staleVerdict) {
     console.warn(`Ignoring the HIVE_VERDICT line already on the pane when ${currentTask.task_id} was dispatched — it is the previous task's verdict, not this one's`);
   }
@@ -14751,7 +14784,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getPromptDeliveryFingerprint: () => promptDeliveryFingerprint,
     setPromptDeliveryFingerprint: (v) => { promptDeliveryFingerprint = v; },
     getDeliveredVerdictBaseline: () => deliveredVerdictBaseline,
-    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; },
+    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; deliveredVerdictBaselineBlock = null; },
+    setDeliveredVerdictBaselineBlock: (v) => { deliveredVerdictBaselineBlock = v; },
     setTasksCompletedCount: (v) => { tasksCompletedCount = v; },
     getTasksCompletedCount: () => tasksCompletedCount,
     setLastResetAtCount: (v) => { lastResetAtCount = v; },
