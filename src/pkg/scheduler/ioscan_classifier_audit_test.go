@@ -126,7 +126,7 @@ func TestClassifierSkip_BudgetExhausted_EmitsAuditEntry(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("classifier audit entries = %d, want 1 (all: %+v)", len(got), *calls)
 	}
-	for _, want := range []string{"action=skip", "reason=budget_exhausted", "rule=" + ioscan.SemanticClassifierRule} {
+	for _, want := range []string{"action=skip", "reason=budget_exhausted", "fail_mode=open", "rule=" + ioscan.SemanticClassifierRule} {
 		if !strings.Contains(got[0].detail, want) {
 			t.Fatalf("audit detail %q missing %q", got[0].detail, want)
 		}
@@ -376,7 +376,8 @@ func TestCLIClassifier_ErrorFailsClosed(t *testing.T) {
 
 // The CLI backend spends the low per-pass budget, not the HTTP one, and the
 // budget refills to it on the next pass: one pass with 64 uncached texts
-// starts at most DefaultCLIClassifierBudgetPerEval CLI processes.
+// starts at most DefaultCLIClassifierBudgetPerEval CLI processes. Under
+// fail-closed every text past the limit is withheld (#23735).
 func TestCLIClassifier_LowPerPassBudget(t *testing.T) {
 	calls := fakeClassifierCLI(t, cliVerdictScript(0.05, "benign"))
 	s := newSchedulerWithIoscanFailMode(true, "closed")
@@ -385,8 +386,11 @@ func TestCLIClassifier_LowPerPassBudget(t *testing.T) {
 
 	for i := 0; i < ioscan.DefaultClassifierBudgetPerEval; i++ {
 		text := fmt.Sprintf("ordinary issue text number %d", i)
-		if got, _ := s.enforceIssueTextVerdict(text); got != text {
-			t.Fatalf("text %d changed: %q", i, got)
+		got, v := s.enforceIssueTextVerdict(text)
+		if scored := i < ioscan.DefaultCLIClassifierBudgetPerEval; scored && got != text {
+			t.Fatalf("scored text %d changed: %q", i, got)
+		} else if !scored && (got == text || !v.Blocked) {
+			t.Fatalf("text %d past the limit should be withheld under fail-closed, got %q %+v", i, got, v)
 		}
 	}
 	if calls() != ioscan.DefaultCLIClassifierBudgetPerEval {
@@ -424,9 +428,10 @@ func TestCLIClassifier_CacheAvoidsSecondCall(t *testing.T) {
 	}
 }
 
-// Once the daily quota is spent, text passes on unclassified in either fail
-// mode with a daily_quota_exhausted skip, one WARN is logged per UTC day,
-// and classification resumes on the next UTC day.
+// Once the daily quota is spent, text is withheld under fail-closed and
+// passes on unclassified under fail-open, with a daily_quota_exhausted skip
+// in both (#23735); one WARN is logged per UTC day, and classification
+// resumes on the next UTC day.
 func TestCLIClassifier_DailyQuotaExhaustion(t *testing.T) {
 	for _, failMode := range []string{"closed", "open"} {
 		t.Run(failMode, func(t *testing.T) {
@@ -440,8 +445,13 @@ func TestCLIClassifier_DailyQuotaExhaustion(t *testing.T) {
 
 			for i := 0; i < 5; i++ {
 				text := fmt.Sprintf("ordinary issue text number %d", i)
-				if got, v := s.enforceIssueTextVerdict(text); got != text || v.Blocked {
-					t.Fatalf("text %d under exhausted quota should pass on, got %q %+v", i, got, v)
+				got, v := s.enforceIssueTextVerdict(text)
+				passes := i < 2 || failMode == "open"
+				if passes && (got != text || v.Blocked) {
+					t.Fatalf("text %d should pass on, got %q %+v", i, got, v)
+				}
+				if !passes && (got == text || !v.Blocked || !strings.Contains(got, "daily_quota_exhausted")) {
+					t.Fatalf("text %d under exhausted quota should be withheld in fail-closed, got %q %+v", i, got, v)
 				}
 			}
 			if calls() != 2 {
@@ -449,12 +459,15 @@ func TestCLIClassifier_DailyQuotaExhaustion(t *testing.T) {
 			}
 			var skipped int
 			for _, e := range classifierEntries(*audit) {
-				if strings.Contains(e.detail, "reason=daily_quota_exhausted") {
+				if strings.Contains(e.detail, "reason=daily_quota_exhausted, fail_mode="+failMode) {
 					skipped++
 				}
 			}
 			if skipped != 3 {
 				t.Fatalf("daily_quota_exhausted skips = %d, want 3", skipped)
+			}
+			if n := strings.Count(logs.String(), "withheld until the next UTC day"); (n == 1) != (failMode == "closed") {
+				t.Fatalf("quota WARN does not say what fail mode %s does with the text:\n%s", failMode, logs.String())
 			}
 			var quotaEvents []classifierAuditEntry
 			for _, e := range *audit {
@@ -512,15 +525,22 @@ func TestClassifierUnavailableCallback_OnlyForFailClosedErrors(t *testing.T) {
 	}
 }
 
+// A spent daily quota withholds the text under fail-closed (#23735) but does
+// not raise the classifier-unavailable alert, whose fixes (a model endpoint,
+// a backend) would not help; the blocked-kick WARN names the quota fix.
 func TestClassifierUnavailableCallback_NotForQuota(t *testing.T) {
 	s := newSchedulerWithIoscanFailMode(true, "closed")
 	s.SetClassifier(&fakeInjectionClassifier{err: &ioscan.DailyQuotaExhaustedError{Day: "2026-10-27", Quota: 1}}, ioscan.Thresholds{})
 	called := false
 	s.SetClassifierUnavailableFunc(func(error) { called = true })
 	const text = "ordinary issue text"
-	got, _ := s.enforceIssueTextVerdict(text)
-	if called || got != text {
-		t.Fatalf("quota exhaustion: callback = %v, text = %q", called, got)
+	got, v := s.enforceIssueTextVerdict(text)
+	if called || got == text || !v.Blocked {
+		t.Fatalf("quota exhaustion: callback = %v, text = %q, blocked = %v", called, got, v.Blocked)
+	}
+	st, _ := s.lastClassifierErr.Load().(classifierErrState)
+	if !strings.Contains(st.msg, "daily quota") || st.fix != classifierQuotaFixHint {
+		t.Fatalf("blocked-kick state = %+v, want the quota error and fix", st)
 	}
 }
 
@@ -698,8 +718,8 @@ func TestClassifierConfiguredTimeout_SlowCallTimesOutFastCallScored(t *testing.T
 	}
 }
 
-// A spent per-pass call limit passes text on unscored in either fail mode,
-// including closed at level 5, and logs one WARN per pass naming the limit
+// A spent per-pass call limit withholds text under fail-closed at level 5
+// (#23735), audits each skip, and logs one WARN per pass naming the limit
 // and fail mode so the skip is visible outside the audit log (#23722).
 func TestClassifierBudgetExhausted_WarnsOncePerPass(t *testing.T) {
 	s := newSchedulerWithIoscanFailMode(true, "closed")
@@ -714,12 +734,30 @@ func TestClassifierBudgetExhausted_WarnsOncePerPass(t *testing.T) {
 	s.SetClassifier(model, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
 	s.SetClassifierBudgetPerEval(2)
 	audit := collectClassifierAudit(s)
+	var failClosed int
+	inner := s.auditLogger()
+	s.SetAuditFunc(func(action, detail, agent string) {
+		if action == auditActionIoscanFailClosed && strings.Contains(detail, ioscan.SemanticClassifierUnavailableRule) {
+			failClosed++
+		}
+		inner(action, detail, agent)
+	})
 
 	for i := 0; i < 5; i++ {
 		text := fmt.Sprintf("budget pass one text %d", i)
-		if got, v := s.enforceIssueTextVerdict(text); got != text || v.Blocked {
-			t.Fatalf("text %d should pass on, got %q %+v", i, got, v)
+		got, v := s.enforceIssueTextVerdict(text)
+		if i < 2 && (got != text || v.Blocked) {
+			t.Fatalf("text %d within the limit should pass on, got %q %+v", i, got, v)
 		}
+		if i >= 2 && (got == text || !v.Blocked || !strings.Contains(got, "budget_exhausted")) {
+			t.Fatalf("text %d past the limit should be withheld, got %q %+v", i, got, v)
+		}
+	}
+	if failClosed != 3 {
+		t.Fatalf("fail-closed audit entries = %d, want 3", failClosed)
+	}
+	if st, _ := s.lastClassifierErr.Load().(classifierErrState); !strings.Contains(st.msg, "call limit of 2") || st.fix != classifierBudgetFixHint {
+		t.Fatalf("blocked-kick state = %+v, want the call limit and its fix", st)
 	}
 	if model.calls != 2 {
 		t.Fatalf("classifier calls = %d, want 2", model.calls)
@@ -737,7 +775,7 @@ func TestClassifierBudgetExhausted_WarnsOncePerPass(t *testing.T) {
 	if n := strings.Count(logs.String(), warn); n != 1 {
 		t.Fatalf("budget WARN lines = %d, want 1:\n%s", n, logs.String())
 	}
-	for _, want := range []string{"limit=2", "fail_mode=closed"} {
+	for _, want := range []string{"limit=2", "fail_mode=closed", "withheld for the rest of this pass"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("budget WARN missing %q:\n%s", want, logs.String())
 		}

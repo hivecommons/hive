@@ -43360,11 +43360,19 @@
                     },
                     "skippedCallLimit": {
                       "type": "integer",
-                      "description": "Passed on unscored because the per-pass call limit was used up."
+                      "description": "Left unscored because the per-pass call limit was used up."
+                    },
+                    "skippedCallLimitWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedCallLimit withheld under fail-closed; the rest passed on unscored."
                     },
                     "skippedDailyQuota": {
                       "type": "integer",
-                      "description": "Passed on unscored because the CLI daily quota was reached."
+                      "description": "Left unscored because the CLI daily quota was reached."
+                    },
+                    "skippedDailyQuotaWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedDailyQuota withheld under fail-closed; the rest passed on unscored."
                     },
                     "failed": {
                       "type": "integer"

@@ -911,10 +911,12 @@
       const causeText = causes.map(c => esc(c) + ' ' + esc(String(n(byCause[c])))).join(', ');
       const unscored = total - n(data.scored);
       const pct = Math.round(unscored * 100 / total);
+      // A skip is withheld under fail closed and passed on under fail open (#23735).
+      const skipDetail = (count, withheld) => esc(String(withheld)) + ' withheld (fail closed), ' + esc(String(count - withheld)) + ' passed on unscored';
       const rows = [
         ['Scored', n(data.scored), ''],
-        ['Skipped: per-pass call limit (budget_exhausted)', n(data.skippedCallLimit), 'passed on unscored'],
-        ['Skipped: daily quota', n(data.skippedDailyQuota), 'passed on unscored'],
+        ['Skipped: per-pass call limit (budget_exhausted)', n(data.skippedCallLimit), skipDetail(n(data.skippedCallLimit), n(data.skippedCallLimitWithheld))],
+        ['Skipped: daily quota', n(data.skippedDailyQuota), skipDetail(n(data.skippedDailyQuota), n(data.skippedDailyQuotaWithheld))],
         ['Failed', n(data.failed), (causeText ? causeText + '; ' : '') + esc(String(n(data.failedClosed))) + ' withheld (fail closed)'],
       ];
       if (n(data.other) > 0) rows.push(['Other', n(data.other), '']);
