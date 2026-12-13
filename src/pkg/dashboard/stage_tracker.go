@@ -484,13 +484,15 @@ type StageTrackerItem struct {
 	// separate from an actor/claimant icon or optional delegation action.
 	HumanAttention *StageTrackerHumanAttention `json:"human_attention,omitempty"`
 	// NeedsHumanWhy names the kind of wait and its one-line reason on every
-	// row a person must move (blocked-on-owner, decision-pending, level-gate,
-	// hive-hold, needs-approval, triage, author, needs-human); NeedsHuman is
-	// true whenever it is set. FiledForHelp is the agent named by the
-	// issue body's filed-for-help marker: that agent is never handed the
-	// issue back, but it is not by itself a wait on a person.
-	NeedsHumanWhy *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
-	FiledForHelp  string                     `json:"filed_for_help,omitempty"`
+	// row a person must move (filed-for-help when no other claimer exists,
+	// blocked-on-owner, decision-pending, level-gate, hive-hold,
+	// needs-approval, triage, author, needs-human); NeedsHuman is true whenever
+	// it is set. FiledForHelp is the agent named by the issue body's
+	// filed-for-help marker: that agent is never handed the issue back unless
+	// project.filed_for_help_release_after releases it.
+	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
+	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
+	filedForHelpStuckReason string
 	// OnHold is true when the item wears a hold pill: paused on purpose,
 	// waiting on nobody.
 	OnHold bool `json:"on_hold,omitempty"`
