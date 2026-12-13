@@ -159,6 +159,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if openPRGuardTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"open pr guard transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -1001,6 +1005,41 @@ func sentinelListingTransportDrop(r slog.Record) bool {
 				strings.Contains(d, `"https://api.github.com/repos/`) &&
 				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
 			return false
+		}
+		return true
+	})
+	return match
+}
+
+// openPRGuardTransportDrop reports whether r is the open-PR guard's "could not
+// list open PRs" warning caused by the connection to GitHub failing (network
+// unreachable, connection refused or reset, i/o timeout, DNS failure, context
+// deadline; reason open-pr-listing-timeout). The guard already fails open and
+// the next claim lists again, so the drop is a transient GitHub fetch, not a
+// hive defect (hivecommons/hive#23523). Other failures (an HTTP status body)
+// stay reportable under open_pr_guard_listing_failed.
+func openPRGuardTransportDrop(r slog.Record) bool {
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Message)), "open-pr guard: could not list open prs") {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "reason":
+			if a.Value.String() == "open-pr-listing-timeout" {
+				match = true
+			}
+		case "error":
+			e := strings.ToLower(a.Value.String())
+			for _, s := range selfReportUpstreamTransientSubstrings {
+				if strings.HasPrefix(s, "hub answered") {
+					continue
+				}
+				if strings.Contains(e, s) {
+					match = true
+					break
+				}
+			}
 		}
 		return true
 	})
