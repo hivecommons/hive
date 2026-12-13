@@ -33,6 +33,24 @@ type fakePublishGH struct {
 	existing map[string]int
 	// failOn makes the create of this title fail.
 	failOn string
+	// repoLabels are the labels the repository has; labelsErr fails the
+	// listing, and labelLists counts it.
+	repoLabels []string
+	labelsErr  error
+	labelLists int
+}
+
+func (f *fakePublishGH) RepoLabelNames(_ context.Context, repo string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labelLists++
+	if repo != publishTestRepo {
+		return nil, fmt.Errorf("labels of %s", repo)
+	}
+	if f.labelsErr != nil {
+		return nil, f.labelsErr
+	}
+	return append([]string(nil), f.repoLabels...), nil
 }
 
 func (f *fakePublishGH) CreateIssue(_ context.Context, req github.CreateIssueRequest) (github.CreateIssueResult, error) {

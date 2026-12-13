@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -63,6 +64,15 @@ import (
 // never from the request, and authorizeSessionPublish checks it. The push
 // runs before any issue is filed, so a failed push files nothing; a body may
 // carry only "push" to push without filing issues.
+//
+// "labels" (#23564) are spektacular's configured publish.github.labels, for
+// example a release-line label such as v6. Every newly filed issue, the RFC
+// and each child, gets the ones the repository already has; the hive never
+// creates a label here, and reports the others as labels_missing. A label the
+// hive owns (github.SessionPublishLabelReserved) or a never-claim label
+// (governor.claims.never_claim_labels, which would keep the children out of
+// agent work; the RFC's spek:publish marker already keeps it out, #23565) is
+// refused before any GitHub call.
 const (
 	// sessionPublishMaxChildren bounds the child issues of one publish.
 	sessionPublishMaxChildren = crux.UserSessionPublishMaxChildren
@@ -97,6 +107,7 @@ type sessionPublishClient interface {
 	AddSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
 	AddBlockedBy(ctx context.Context, repo string, issueNumber int, blockerID int64) error
 	EditOperatorMarkerComment(ctx context.Context, repo string, number int, marker string, render func(previous string) string) (github.IssueMarkerCommentResult, error)
+	RepoLabelNames(ctx context.Context, repo string) ([]string, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -124,12 +135,22 @@ type sessionPublishIssue struct {
 // sessionPublishBody is the body of POST /api/sessions/{id}/publish.
 // Repo is optional and only ever checked: when set it must be the session's
 // own workspace repository. Push asks the hive to push the session's own
-// branch too; the request cannot name the branch.
+// branch too; the request cannot name the branch. Labels go on every issue
+// filed.
 type sessionPublishBody struct {
 	Repo     string                `json:"repo"`
 	Push     bool                  `json:"push"`
 	RFC      sessionPublishIssue   `json:"rfc"`
 	Children []sessionPublishIssue `json:"children"`
+	Labels   []string              `json:"labels,omitempty"`
+}
+
+// sessionPublishPlan is a validated request: the RFC, its children and the
+// labels every issue is filed with.
+type sessionPublishPlan struct {
+	RFC      sessionPublishIssue
+	Children []sessionPublishIssue
+	Labels   []string
 }
 
 // sessionPublishedIssue is one issue the publish filed (or reused).
@@ -153,12 +174,17 @@ type sessionPublishedIssue struct {
 	id int64
 }
 
-// sessionPublishResult is what one publish filed.
+// sessionPublishResult is what one publish filed. Labels are the requested
+// labels the newly filed issues got (spelled as the repository spells them);
+// LabelsMissing are those the repository does not have, left off. A reused
+// issue keeps its own labels.
 type sessionPublishResult struct {
-	Repo     string                  `json:"repo"`
-	Push     *sessionPushedBranch    `json:"push,omitempty"`
-	RFC      *sessionPublishedIssue  `json:"rfc,omitempty"`
-	Children []sessionPublishedIssue `json:"children"`
+	Repo          string                  `json:"repo"`
+	Push          *sessionPushedBranch    `json:"push,omitempty"`
+	RFC           *sessionPublishedIssue  `json:"rfc,omitempty"`
+	Children      []sessionPublishedIssue `json:"children"`
+	Labels        []string                `json:"labels,omitempty"`
+	LabelsMissing []string                `json:"labels_missing,omitempty"`
 }
 
 // sessionPublishClientOrNil is the hive's GitHub writer, nil when the hive
@@ -176,6 +202,25 @@ func (s *Server) sessionPublishClientOrNil() sessionPublishClient {
 // sessionPublishEnabled reads dashboard.sessions.publish.
 func (s *Server) sessionPublishEnabled() bool {
 	return s.deps != nil && s.deps.Config != nil && s.deps.Config.SessionsPublishEnabled()
+}
+
+// sessionPublishLabelRefusal says why a publish may not put label on the
+// issues it files, or "" when it may: a label the hive owns, or a never-claim
+// label (governor.claims.never_claim_labels, `epic` by default).
+func (s *Server) sessionPublishLabelRefusal(label string) string {
+	autoMerge := ""
+	var neverClaim []string // nil: claims.DefaultNeverClaimLabels
+	if s.deps != nil && s.deps.Config != nil {
+		autoMerge = s.deps.Config.Governor.Labels.AutoMerge
+		neverClaim = s.deps.Config.Governor.Claims.EffectiveNeverClaimLabels()
+	}
+	if github.SessionPublishLabelReserved(label, autoMerge) {
+		return "is a label the hive sets itself, so a publish cannot set it"
+	}
+	if claims.NeverClaimLabel([]string{label}, neverClaim) != "" {
+		return "is a never-claim label (governor.claims.never_claim_labels), which would keep the published issues out of agent work"
+	}
+	return ""
 }
 
 // handleSessionPublish is POST /api/sessions/{id}/publish (see the top of
@@ -238,12 +283,11 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with only "push" pushes the branch and files no issue.
-	fileIssues := !body.Push || body.RFC.Title != "" || body.RFC.Body != "" || len(body.RFC.BlockedBy) > 0 || len(body.Children) > 0
-	var rfc sessionPublishIssue
-	var children []sessionPublishIssue
+	fileIssues := !body.Push || body.RFC.Title != "" || body.RFC.Body != "" || len(body.RFC.BlockedBy) > 0 || len(body.Children) > 0 || len(body.Labels) > 0
+	var plan sessionPublishPlan
 	if fileIssues {
 		var err error
-		if rfc, children, err = validateSessionPublish(body); err != nil {
+		if plan, err = validateSessionPublish(body, s.sessionPublishLabelRefusal); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -291,7 +335,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && fileIssues {
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
@@ -323,28 +367,30 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 	return true
 }
 
-// validateSessionPublish checks and normalises the request's issues: an RFC
-// with a title and a body, at most sessionPublishMaxChildren children, each
-// title one line within sessionPublishMaxTitleRunes, each body valid UTF-8
-// within sessionPublishMaxBodyBytes, and no two titles the same.
-func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []sessionPublishIssue, error) {
+// validateSessionPublish checks and normalises the request: an RFC with a
+// title and a body, at most sessionPublishMaxChildren children, each title one
+// line within sessionPublishMaxTitleRunes, each body valid UTF-8 within
+// sessionPublishMaxBodyBytes, no two titles the same, valid blocked_by, and
+// labels within crux's limits that refuseLabel (the reason a label may not be
+// set, "" when it may) accepts.
+func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) string) (sessionPublishPlan, error) {
 	if len(body.Children) > sessionPublishMaxChildren {
-		return sessionPublishIssue{}, nil, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
+		return sessionPublishPlan{}, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
 	}
 	rfc, err := normaliseSessionPublishIssue(body.RFC, "rfc")
 	if err != nil {
-		return sessionPublishIssue{}, nil, err
+		return sessionPublishPlan{}, err
 	}
 	seen := map[string]bool{strings.ToLower(rfc.Title): true}
 	children := make([]sessionPublishIssue, 0, len(body.Children))
 	for i, c := range body.Children {
 		child, err := normaliseSessionPublishIssue(c, "children["+strconv.Itoa(i)+"]")
 		if err != nil {
-			return sessionPublishIssue{}, nil, err
+			return sessionPublishPlan{}, err
 		}
 		key := strings.ToLower(child.Title)
 		if seen[key] {
-			return sessionPublishIssue{}, nil, fmt.Errorf("children[%d]: the title %q is used twice", i, child.Title)
+			return sessionPublishPlan{}, fmt.Errorf("children[%d]: the title %q is used twice", i, child.Title)
 		}
 		seen[key] = true
 		children = append(children, child)
@@ -355,12 +401,21 @@ func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []ses
 	}
 	deduped, err := crux.ValidateUserSessionPublishBlockedBy(rfc.BlockedBy, childBlockedBy)
 	if err != nil {
-		return sessionPublishIssue{}, nil, err
+		return sessionPublishPlan{}, err
 	}
 	for i := range children {
 		children[i].BlockedBy = deduped[i]
 	}
-	return rfc, children, nil
+	labels, err := crux.NormaliseUserSessionPublishLabels(body.Labels)
+	if err != nil {
+		return sessionPublishPlan{}, err
+	}
+	for _, label := range labels {
+		if reason := refuseLabel(label); reason != "" {
+			return sessionPublishPlan{}, fmt.Errorf("labels: %q %s", label, reason)
+		}
+	}
+	return sessionPublishPlan{RFC: rfc, Children: children, Labels: labels}, nil
 }
 
 func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (sessionPublishIssue, error) {
@@ -418,26 +473,33 @@ func (s *Server) endSessionPublish(id string) {
 	delete(s.sessionPublishing, id)
 }
 
-// publishSessionIssues files the RFC in repo and then each child, linking
-// each new child as a sub-issue of the RFC, and after every child exists,
-// linking any declared blocked-by dependencies between children. It stops at
-// the first create that fails and returns what was filed so far with the
-// error. Failed sub-issue or blocked-by links are reported on the child and do
-// not stop the publish.
-func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue) (sessionPublishResult, error) {
+// publishSessionIssues files the plan's RFC in repo and then each child, all
+// with the plan's labels the repository has, linking each new child as a
+// sub-issue of the RFC, and after every child exists, linking any declared
+// blocked-by dependencies between children. It stops at the first create that
+// fails (or, before filing anything, when the repository's labels cannot be
+// read) and returns what was filed so far with the error. Failed sub-issue or
+// blocked-by links are reported on the child and do not stop the publish.
+func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
+	labels, missing, err := sessionPublishRepoLabels(ctx, gh, repo, plan.Labels)
+	if err != nil {
+		return res, fmt.Errorf("reading the labels of %s: %w", repo, err)
+	}
+	res.Labels, res.LabelsMissing = labels, missing
 	entry := dashboardActorEntry("Filed for Inception (spek) session `"+sessionID+"`", actor, "", time.Now())
 	marker := dashboardActorNoteMarker(dashboardActorKindPublish)
 	note := renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, "", entry)
 
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry)
+	rfc, children := plan.RFC, plan.Children
+	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
 	res.RFC = &parent
 	for i, c := range children {
 		body := c.Body + "\n\nPart of #" + strconv.Itoa(parent.Number) + ".\n\n---\n" + note
-		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry)
+		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(children), err)
 		}
@@ -475,14 +537,42 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 	return res, nil
 }
 
-// publishSessionIssue files one issue (or reuses an open one with the same
-// title, which then gets the requested-by note as a comment).
-func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string) (sessionPublishedIssue, error) {
+// sessionPublishRepoLabels splits want into the labels repo already has,
+// spelled as the repository spells them, and those it lacks. A publish
+// applies only the first, like `spektacular publish`: CreateIssue would
+// otherwise create a missing label. No labels makes no GitHub call.
+func sessionPublishRepoLabels(ctx context.Context, gh sessionPublishClient, repo string, want []string) (have, missing []string, err error) {
+	if len(want) == 0 {
+		return nil, nil, nil
+	}
+	names, err := gh.RepoLabelNames(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	byKey := make(map[string]string, len(names))
+	for _, name := range names {
+		byKey[strings.ToLower(strings.TrimSpace(name))] = name
+	}
+	for _, label := range want {
+		if name, ok := byKey[strings.ToLower(label)]; ok {
+			have = append(have, name)
+		} else {
+			missing = append(missing, label)
+		}
+	}
+	return have, missing, nil
+}
+
+// publishSessionIssue files one issue with labels (or reuses an open one with
+// the same title, which keeps its labels and gets the requested-by note as a
+// comment).
+func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string) (sessionPublishedIssue, error) {
 	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
 	// children share a title stem and paths, and a fold would leave one
-	// unfiled while the publish reported success.
+	// unfiled while the publish reported success. Labels is a fresh copy
+	// per issue: CreateIssue appends the origin label to it.
 	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the session creator asked to publish these issues from the dashboard
-		Repo: repo, Title: title, Body: body, Origin: config.OriginSourceDashboard,
+		Repo: repo, Title: title, Body: body, Labels: append([]string(nil), labels...), Origin: config.OriginSourceDashboard,
 		SkipSharedPathFold: true,
 	})
 	if err != nil {
@@ -518,6 +608,9 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	}
 	outcome := sessionPublishOutcomePublished
 	detail := []string{"session", sessionID, "repo", res.Repo, "rfc", rfc, "children", strings.Join(nums, " ")}
+	if len(res.Labels) > 0 {
+		detail = append(detail, "labels", strings.Join(res.Labels, ","))
+	}
 	if res.Push != nil {
 		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
 	}
