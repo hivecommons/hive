@@ -8,12 +8,15 @@ import (
 )
 
 // ReadOnlyTool is one tool served by ServeReadOnlyToolsHTTP. Read returns
-// false when the arguments are invalid.
+// false when the arguments are invalid. Write marks a tool that forwards a
+// write to a service that confirms it itself (the hub MCP's write_preview and
+// write_confirm); tools/list then reports readOnlyHint false for it.
 type ReadOnlyTool struct {
 	Name        string
 	Description string
 	Schema      map[string]any
 	Read        func(map[string]any) (any, bool)
+	Write       bool
 }
 
 // ServeReadOnlyHTTP serves the admin MCP wire format with a single read-only
@@ -57,7 +60,7 @@ func ServeReadOnlyToolsHTTP(w http.ResponseWriter, r *http.Request, server strin
 	case "tools/list":
 		list := make([]map[string]any, 0, len(tools))
 		for _, t := range tools {
-			list = append(list, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema, "annotations": map[string]bool{"readOnlyHint": true}})
+			list = append(list, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema, "annotations": map[string]bool{"readOnlyHint": !t.Write}})
 		}
 		resp.Result = map[string]any{"tools": list}
 	case "tools/call":
