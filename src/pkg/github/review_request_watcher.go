@@ -764,7 +764,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		// Not on a same-head COMMENT downgrade: the score would count the
 		// refused perspectives' verdicts the body leaves out.
 		if c.confidenceScoreOn() && sameHeadNote == "" {
-			b = appendConfidenceLine(b, req.Report, c.perspectives)
+			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
 		}
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
@@ -1192,7 +1192,9 @@ func WriteReviewRequest(dir string, req ReviewRequest) (string, error) {
 // disagree. A request without a parseable verdict gets no line: the score is
 // a function of the verdict, and a guess would be worse than silence. The
 // line goes above the attribution trailer so it reads as part of the review.
-func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet) string {
+// blockAt is review.severity.block_at, the line the aggregation judges with,
+// so a low-only change request scores as one under P3 here too.
+func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet, blockAt string) string {
 	raw := strings.TrimSpace(rawReport)
 	if raw == "" {
 		return body
@@ -1201,7 +1203,7 @@ func appendConfidenceLine(body, rawReport string, set review.PerspectiveSet) str
 	if err != nil || len(reports) == 0 {
 		return body
 	}
-	conf := review.ScoreConfidence(review.ScopeEffectiveReports(reports), set.Len())
+	conf := review.ScoreConfidence(review.ScopeEffectiveReportsAt(reports, blockAt), set.Len())
 	line := conf.Render()
 	// A redundant PR is not bad code: name the reason instead of a 0/5.
 	if of := redundantOfFromBody(body); of != "" && conf.Score < review.ConfidenceSafeFloor {

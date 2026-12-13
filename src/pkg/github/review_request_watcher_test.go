@@ -446,11 +446,11 @@ func TestLeadWithDecisionQuestion(t *testing.T) {
 func TestAppendConfidenceLine_RedundantReplacesScore(t *testing.T) {
 	report := validVerdictJSON(t, "o/r", 5, "correctness", "reject")
 	set := review.PerspectiveSet{}
-	plain := appendConfidenceLine("body", report, set)
+	plain := appendConfidenceLine("body", report, set, "")
 	if !strings.Contains(plain, "Confidence: 0/5") {
 		t.Fatalf("baseline should keep the score: %q", plain)
 	}
-	got := appendConfidenceLine("body\n<!-- hive-redundant-of: #334 -->", report, set)
+	got := appendConfidenceLine("body\n<!-- hive-redundant-of: #334 -->", report, set, "")
 	if !strings.Contains(got, "no-op merge: duplicate of #334") || strings.Contains(got, "Confidence:") {
 		t.Fatalf("redundant headline = %q", got)
 	}
