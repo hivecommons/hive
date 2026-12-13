@@ -79810,6 +79810,7 @@ function burnAreaChart() {
       { tab: 'Labels', section: 'Labels', label: 'Abandoned contributor PRs', key: 'governor.labels.stage.abandon_after', text: 'abandon abandoned stale idle clock contributor pr needs-author adoption-stalled needs-decision close or take over auto-close close abandoned repos governor.labels.stage.abandon_after governor.labels.stage.abandon_close_repos' },
       { tab: 'Labels', section: 'Labels', label: 'Trusted contributor idle timer', key: 'governor.labels.stage.abandon_after_trusted', text: 'trusted contributor idle timer abandon abandoned stale role/trusted contributor tier longer threshold close governor.labels.stage.abandon_after_trusted' },
       { tab: 'Labels', section: 'Labels', label: 'Person PR takeover timer', key: 'governor.labels.stage.adoption.person_after', text: 'person pr takeover timer take over idle owner agent human author-is-person needs-author returned-to-contributor adopt now notice grace governor.labels.stage.adoption.person_after governor.labels.stage.adoption.person_grace governor.labels.stage.adoption.person_repos governor.labels.stage.adoption.person_human_repos' },
+      { tab: 'Labels', section: 'Labels', label: 'Stage label debounce', key: 'governor.labels.stage.debounce', text: 'stage label debounce delay stable flap pull request github workflows governor.labels.stage.debounce' },
       { tab: 'Labels', section: 'Labels', label: 'Stage dwell overrides', key: 'governor.labels.stage.dwell', text: 'stage dwell stalled threshold governor.labels.stage.dwell' },
       { tab: 'Labels', section: 'Labels', label: 'Adoption of a maintainer\'s PR', key: 'governor.labels.stage.adoption.maintainer_policy', text: 'adoption maintainer policy adopt ask never maintainer own pr clanker disconnected offline adopt action governor.labels.stage.adoption.maintainer_policy' },
       { tab: 'Labels', section: 'Labels', label: 'Contributor nudge', key: 'governor.labels.stage.contributor_nudge.enabled', text: 'contributor nudge returned-to-contributor red ci fix-pr relay interrupt renudge presence window governor.labels.stage.contributor_nudge.enabled governor.labels.stage.contributor_nudge.renudge_interval auto_merge.nudge_repeat_after governor.labels.stage.contributor_nudge.ci_failure_cooldown governor.labels.stage.presence_window' },
@@ -88703,6 +88704,7 @@ function burnAreaChart() {
       const stageDwell = (_configState.dirty.labels && _configState.dirty.labels.stage_dwell !== undefined)
         ? _configState.dirty.labels.stage_dwell
         : (_configState.data.stageLabelsDwell || '');
+      const stageLabelsDebounce = _configState.dirty.labels?.stage_labels_debounce ?? _configState.data.stageLabelsDebounce ?? '';
       const stageNudgeOn = (_configState.dirty.labels && _configState.dirty.labels.stage_nudge_enabled !== undefined)
         ? _configState.dirty.labels.stage_nudge_enabled
         : (_configState.data.stageNudgeEnabled !== false);
@@ -88823,6 +88825,11 @@ function burnAreaChart() {
           <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (Activity tracker strip, /api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
           <select id="cfg-stage-engine-mode" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_engine_mode" data-arg-types="s,s,v">${stageEngineModeOptions}</select>
           <div class="config-help"><code>enforce</code> is the default. <code>shadow</code> pauses every stage write (dry run). No restart needed.</div>
+        </div>
+        <div class="config-field">
+          <label for="cfg-stage-labels-debounce">Stage label debounce ${yamlHint('governor.labels.stage.debounce')}</label>
+          <input type="text" id="cfg-stage-labels-debounce" value="${esc(stageLabelsDebounce)}" placeholder="Off" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_labels_debounce" data-arg-types="s,s,w">
+          <div class="config-help">Wait for a PR's next stage to stay stable before changing its GitHub stage label, so brief flips don't repeatedly trigger label-based workflows. The stage itself still changes immediately. Enter a Go duration such as <code>15m</code> (maximum <code>1h</code>); blank or <code>0</code> turns the delay off.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-dwell">Dwell overrides ${yamlHint('governor.labels.stage.dwell.<key>')}</label>

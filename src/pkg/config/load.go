@@ -225,6 +225,11 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	if !overlay.Governor.WorkSource.IsZero() {
 		cfg.Governor.WorkSource = overlay.Governor.WorkSource
 	}
+	// An explicit empty debounce turns it off; an older overlay without
+	// the key must leave the seed value alone.
+	if decoded.stageLabelDebouncePresent || overlay.Governor.Labels.Stage.Debounce != "" {
+		cfg.Governor.Labels.Stage.Debounce = overlay.Governor.Labels.Stage.Debounce
+	}
 	// Operator-owned governor cadences (#5632): PUT /api/config/agent/{name}/
 	// cadences persists to the overlay, but this reload used to rebuild
 	// Governor.Modes from the seed alone — so a ConfigMap remount dropped both

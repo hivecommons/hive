@@ -587,6 +587,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		ManualMerge:      manualMergeReason(obs.Reason),
 		LaneReason:       obs.Reason,
 		ManualMergeRule:  manualMergeRuleReasonFor(obs.Reason, workflowManual),
+		WorkflowRunsHeld: strings.HasPrefix(obs.Reason, prstage.WorkflowRunsHeldPrefix),
 		// The 085 actions ask for the approval that releases the fence
 		// instead of saying none helps (hivecommons/hive#14664).
 		ApprovalReleasesFence: obs.Reason == contributorLaneReasonWorkflowPath && !workflowManual,
