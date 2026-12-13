@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
@@ -95,7 +96,7 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 		if err != nil {
 			return res, err
 		}
-		parent, err := s.publishSessionIssue(ctx, gh, repo, title, body+"\n\n---\n"+note, entry, labels)
+		parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(body+"\n\n---\n"+note), entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing the feature issue: %w", err)
 		}
@@ -107,7 +108,7 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, title, plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note, entry, labels)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note), entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the feature issue: %w", err)
 	}
@@ -271,7 +272,16 @@ func featureChildBody(task spekmarker.PlanTask, parentNumber int, blob, note str
 	}
 	b.WriteString("\n\n---\n")
 	b.WriteString(note)
-	return b.String()
+	return featureCredited(b.String())
+}
+
+// featureCredited credits Spektacular on a feature issue the hive generated
+// from a published spec, the same producer credit an approved RFC's
+// children carry (spekRFCChildBody, hivecommons/hive#23629, #23705). The
+// session's own text cannot carry a credit marker: every comment opener in
+// it was escaped before this point.
+func featureCredited(body string) string {
+	return github.WithCredit(body, github.CreditSpektacular)
 }
 
 // featureTaskMarker rewrites a child marker's task= to id. It returns ""
