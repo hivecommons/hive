@@ -108,7 +108,11 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note), entry, labels)
+	// The separate directive goes on the root: the scheduler reads a family's
+	// grouping from the root body (scheduler/workbundle.go), so every task
+	// gets its own PR (hivecommons/hive#23697).
+	parentBody := plan.RFC.Body + "\n\n" + planBlock + "\n\n" + github.BundleDirectiveMarker(github.BundleDirectiveSeparate) + "\n\n---\n" + note
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(parentBody), entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the feature issue: %w", err)
 	}
