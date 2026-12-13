@@ -1,6 +1,9 @@
 package spekmarker
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const childMarker = `<!-- spek:publish name=billing-retries artifact_id=spk_01HX target=github task=t3 rfc=https://github.com/acme/app/issues/41 -->`
 
@@ -97,5 +100,23 @@ func TestParseDropsUntrustedRFCURL(t *testing.T) {
 				t.Errorf("untrusted rfc echoed: %q", m.RFC)
 			}
 		})
+	}
+}
+
+func TestFindAndStringRoundTrip(t *testing.T) {
+	body := "intro <!-- spek:publishing --> " + `<!-- spek:publish  target=GitHub name="billing-retries" artifact_id=spk_01HX task=t3 rfc=https://github.com/acme/app/issues/41 -->` + " outro"
+	m, start, end, ok := Find(body)
+	if !ok {
+		t.Fatal("Find: marker not found")
+	}
+	if got := body[start:end]; !strings.HasPrefix(got, "<!-- spek:publish  target=") || !strings.HasSuffix(got, "-->") {
+		t.Errorf("Find span = %q, want the whole marker", got)
+	}
+	if m.String() != childMarker {
+		t.Errorf("String = %q, want %q", m.String(), childMarker)
+	}
+	again, ok := Parse(m.String())
+	if !ok || again != m {
+		t.Errorf("Parse(String) = %+v %v, want %+v", again, ok, m)
 	}
 }

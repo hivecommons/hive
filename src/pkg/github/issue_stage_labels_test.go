@@ -406,6 +406,11 @@ func TestIssueDiscussionSignal(t *testing.T) {
 		{"lower-case rfc title", nil, "[rfc] v6 agent runtime", rfcTitleDiscussionReason},
 		{"emoji-prefixed RFC title", []string{"Epic"}, "📝 [RFC] v6 agent runtime", rfcTitleDiscussionReason},
 		{"emoji and spaces before RFC:", nil, "  🧭  RFC: v6 agent runtime", rfcTitleDiscussionReason},
+		// hivecommons/hive#23558: the dashboard files an RFC with its filer
+		// tag in front of the title.
+		{"filer-tagged RFC: title", nil, "[dashboard] RFC: v6 agent runtime", rfcTitleDiscussionReason},
+		{"filer-tagged [RFC] title", nil, "[dashboard] [RFC] v6 agent runtime", rfcTitleDiscussionReason},
+		{"filer tag without rfc", nil, "[dashboard] v6 agent runtime", ""},
 		{"rfc word without marker", nil, "RFC process cleanup", ""},
 		{"rfc mid-title", nil, "Implement the [RFC] runtime", ""},
 		{"empty title", nil, "", ""},

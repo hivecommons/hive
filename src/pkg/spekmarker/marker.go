@@ -61,28 +61,55 @@ func (m Marker) IsChild() bool { return m.Task != "" }
 // missing `name=`, `artifact_id=` or a known `target=` is malformed and
 // counts as no marker, so a body cannot half-opt into the hand-off.
 func Parse(body string) (Marker, bool) {
-	rest := body
+	m, _, _, ok := Find(body)
+	return m, ok
+}
+
+// Find is Parse that also reports where the marker sits: body[start:end]
+// is the whole `<!-- spek:publish … -->` comment Parse would read.
+func Find(body string) (m Marker, start, end int, ok bool) {
+	off := 0
 	for {
-		start := strings.Index(rest, markerPrefix)
-		if start < 0 {
-			return Marker{}, false
+		i := strings.Index(body[off:], markerPrefix)
+		if i < 0 {
+			return Marker{}, 0, 0, false
 		}
-		rest = rest[start+len(markerPrefix):]
-		end := strings.Index(rest, markerSuffix)
-		if end < 0 {
-			return Marker{}, false
+		at := off + i
+		fieldsAt := at + len(markerPrefix)
+		j := strings.Index(body[fieldsAt:], markerSuffix)
+		if j < 0 {
+			return Marker{}, 0, 0, false
 		}
-		fields := rest[:end]
-		rest = rest[end+len(markerSuffix):]
+		fields := body[fieldsAt : fieldsAt+j]
+		off = fieldsAt + j + len(markerSuffix)
 		// `<!-- spek:publishing -->` and the like share the prefix but are
 		// not the marker: the keyword must end at whitespace.
 		if fields != "" && !isSpace(fields[0]) {
 			continue
 		}
 		if m, ok := parseFields(fields); ok {
-			return m, true
+			return m, at, off, true
 		}
 	}
+}
+
+// String renders the marker in its canonical form, the fields in the order
+// Spek writes them and the optional ones only when set:
+// `<!-- spek:publish name=… artifact_id=… target=… [task=…] [rfc=…] -->`.
+func (m Marker) String() string {
+	var b strings.Builder
+	b.WriteString(markerPrefix)
+	b.WriteString(" name=" + m.Name)
+	b.WriteString(" artifact_id=" + m.ArtifactID)
+	b.WriteString(" target=" + m.Target)
+	if m.Task != "" {
+		b.WriteString(" task=" + m.Task)
+	}
+	if m.RFC != "" {
+		b.WriteString(" rfc=" + m.RFC)
+	}
+	b.WriteString(" " + markerSuffix)
+	return b.String()
 }
 
 // Has reports whether body carries a well-formed publish marker.

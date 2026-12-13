@@ -484,18 +484,39 @@ func issueDiscussionSignal(labels []string, title string) string {
 
 // isRFCTitle reports whether title opens with "[RFC]" or "RFC:"
 // (case-insensitive) once any leading emoji, punctuation or whitespace is
-// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count.
+// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count. One leading
+// filer tag such as "[dashboard] " is skipped too, so an RFC the dashboard
+// files as "[dashboard] RFC: ..." still counts (hivecommons/hive#23558).
 func isRFCTitle(title string) bool {
-	rest := strings.TrimLeftFunc(title, func(r rune) bool {
-		return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	rest = strings.ToLower(rest)
+	skipLead := func(s string) string {
+		return strings.TrimLeftFunc(s, func(r rune) bool {
+			return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+	}
+	rest := strings.ToLower(skipLead(title))
+	if tag, after, ok := strings.Cut(rest, "]"); ok && strings.HasPrefix(tag, "[") && tag != "[rfc" && isFilerTagWord(tag[1:]) {
+		rest = skipLead(after)
+	}
 	for _, p := range rfcTitlePrefixes {
 		if strings.HasPrefix(rest, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// isFilerTagWord reports whether s is a filer tag's word, the "dashboard"
+// in "[dashboard] ": letters, digits, '-' or '_' only.
+func isFilerTagWord(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // issueAuthorKind is the stage input's author kind from the enumeration's

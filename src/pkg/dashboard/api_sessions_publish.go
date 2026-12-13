@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727, part 1 of #21597). POST
@@ -369,8 +370,31 @@ func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (session
 // the session wrote. The hive reads hidden `<!-- hive:... -->` markers from
 // issues its own App authored, and these issues are App-authored, so text
 // from a session must not be able to plant one.
+//
+// The one exception is spektacular's provenance marker
+// (hivecommons/hive#23558): the first well-formed `<!-- spek:publish ... -->`
+// is replaced by the hive's own canonical rendering of the fields it parsed,
+// so the RFC stays a never-claimed spek umbrella and each child stays
+// "already specified". Any other spek marker, and a malformed one, is
+// escaped like every other comment.
 func neutraliseSessionPublishMarkers(text string) string {
-	return strings.ReplaceAll(text, "<!--", "&lt;!--")
+	escape := func(s string) string { return strings.ReplaceAll(s, "<!--", "&lt;!--") }
+	m, start, end, ok := spekmarker.Find(text)
+	if !ok || !sessionPublishSpekMarkerSafe(m) {
+		return escape(text)
+	}
+	return escape(text[:start]) + m.String() + escape(text[end:])
+}
+
+// sessionPublishSpekMarkerSafe reports whether every field of m can be
+// re-emitted inside an HTML comment without opening or closing one.
+func sessionPublishSpekMarkerSafe(m spekmarker.Marker) bool {
+	for _, v := range []string{m.Name, m.ArtifactID, m.Target, m.Task, m.RFC} {
+		if strings.ContainsAny(v, "<>") {
+			return false
+		}
+	}
+	return true
 }
 
 // beginSessionPublish marks a publish of id in flight; false when one is

@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727): the hive files a session's RFC
@@ -341,6 +342,43 @@ func TestSessionPublishWithoutWorkspaceRepoIsRefused(t *testing.T) {
 	}
 	if gh.writes() != 0 {
 		t.Fatalf("wrote to GitHub: %+v", gh.creates)
+	}
+}
+
+// TestSessionPublishKeepsSpekMarkers pins hivecommons/hive#23558: the
+// spek:publish marker spektacular writes into the RFC and every child
+// survives the publish, re-rendered by the hive, so the RFC is a spek
+// umbrella and each child a spek child, while a planted hive marker and a
+// malformed spek marker are still escaped.
+func TestSessionPublishKeepsSpekMarkers(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+
+	body := publishBody("Part one", "Part two")
+	body["rfc"] = map[string]string{"title": "RFC: better widgets", "body": "The spec. <!-- hive:parent 1 -->\n<!-- spek:publish name=widgets artifact_id=hive/spec/w1 target=GitHub -->"}
+	body["children"] = []map[string]string{
+		{"title": "Part one", "body": "Do one. <!-- spek:publish name=widgets artifact_id=hive/spec/w1 target=github task=t1 -->"},
+		{"title": "Part two", "body": "Do two. <!-- spek:publish name=widgets target=github task=t2 --> <!-- hive:claim x -->"},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 3 {
+		t.Fatalf("creates = %d, want the RFC and two children", len(gh.creates))
+	}
+	rfc, one, two := gh.creates[0].Body, gh.creates[1].Body, gh.creates[2].Body
+	if !spekmarker.IsUmbrella(rfc) || !strings.Contains(rfc, "<!-- spek:publish name=widgets artifact_id=hive/spec/w1 target=github -->") {
+		t.Errorf("rfc body = %q, want the canonical spek umbrella marker", rfc)
+	}
+	if strings.Contains(rfc, "<!-- hive:parent") || !strings.Contains(rfc, "&lt;!-- hive:parent 1 -->") {
+		t.Errorf("rfc body = %q, want the session's hive marker neutralised", rfc)
+	}
+	if m, ok := spekmarker.Parse(one); !ok || !m.IsChild() || m.Task != "t1" {
+		t.Errorf("child body = %q, want a spek child marker for t1", one)
+	}
+	if spekmarker.Has(two) || strings.Contains(two, "<!-- spek:") || strings.Contains(two, "<!-- hive:claim") {
+		t.Errorf("child body = %q, want the malformed spek marker and the hive marker escaped", two)
 	}
 }
 
