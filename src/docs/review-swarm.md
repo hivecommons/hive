@@ -178,6 +178,12 @@ One exception to rules 2–3: on a **hive superseding PR** (the App's own PR dec
 
 Out-of-scope findings alone are normalized to an approving perspective for aggregation and confidence. They remain in the structured record, but they never lower the verdict or the 0–5 confidence score for the PR.
 
+A `changes_requested` perspective whose in-scope findings are all `low` or `info` is likewise normalized to `approve` on a PR the hive did not author (`review.NonBlockingChangeRequest`, hivecommons/hive#23644). The findings stay on the report as non-blocking notes. This applies to every perspective, security included: a security finding the reviewer rated `low` does not hold a contributor's or another bot's PR. It never applies to:
+
+- a **Hive-authored PR**: the hive's own fixer acts on the request, so the `changes_requested` stands;
+- a perspective with any in-scope finding rated `medium` or higher, or with a severity outside the five known ones (`required`, empty, a typo);
+- a hive whose `review.severity.block_at` is `P3`: there every finding blocks, `low` and `info` included, so the verdict stands, and the reviewer prompt tells reviewers to hand in `changes_requested` for such findings rather than approve them as notes. The confidence line on the posted review is scored under the same `block_at`. Under `P1`, `P2` or no `block_at`, `low` and `info` are below the line; the rule never reaches past them, so a `medium` finding below a `P1` line still keeps `changes_requested`.
+
 The default human threshold is `high`. Review-triggered fix cycles use the same cap value as the escalation re-engagement circuit breaker (`escalation.MaxReEngagements`) so bot loops remain bounded.
 
 ### Out-of-scope backlog filing

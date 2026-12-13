@@ -6450,12 +6450,14 @@ function workHiveRowHTML(w){
   var words={fixing:'fixing',reviewing:'reviewing',rework:'reworking PR',ci_repair:'CI repair'};
   var repoLabel=(w.repo||'')+(w.number?('#'+w.number):'');
   var act=(words.hasOwnProperty(w.activity)&&words[w.activity])||w.activity||'working';
-  var agent=esc(w.agent_name||'hive agent')+(w.agent_role?(' ('+esc(w.agent_role)+')'):'');
+  var name=w.agent_name||'hive agent';
+  var role=w.agent_role&&String(w.agent_role).trim().toLowerCase()!==String(name).trim().toLowerCase()?w.agent_role:'';
+  var agent=esc(name)+(role?(' ('+esc(role)+')'):'');
   var model=[w.cli_backend,w.model].filter(Boolean).map(esc).join(' / ');
   var since=w.started_at?rel(w.started_at):'';
   return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
     '<div class="work-title">'+agent+' '+esc(act)+'</div>'+
-    '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span><span class="feed-role">'+esc(act)+'</span>'+
+    '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span>'+
     (model?(' &middot; '+model):'')+(since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'')+'</div></div>';
 }
 function renderWork(list){
