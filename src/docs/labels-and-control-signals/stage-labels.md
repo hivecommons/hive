@@ -1006,10 +1006,13 @@ does not bump itself.
   `/hive decision approve` on that head releases it; the hive never
   re-authors a contributor's PR. Its decision comment and tracker row lead
   with Approve and offer no *Give direction*. At the cap the dispatcher
-  refuses further fixes, with one exception: a person's direction recorded
+  refuses further fixes, with two exceptions. A person's direction recorded
   on that head after the newest fix was kicked (for example
   `/hive decision <direction>`) earns exactly one more fix, spent by the
-  kick it allows (hivecommons/hive#23538).
+  kick it allows (hivecommons/hive#23538). And when the attempt that spent
+  the cap closed its findings and the review of the head it pushed blocks
+  only on new findings that each name a concrete fix, the hive's own PR
+  earns one more fix limited to those findings (hivecommons/hive#23643).
 - **Cleared at once on any activity.** The next cycle that sees a new head,
   a new comment, a new review submission (an Approve / Request changes with
   only a body counts: the comment counters miss it) or a changed

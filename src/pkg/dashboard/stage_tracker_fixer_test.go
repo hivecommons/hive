@@ -311,7 +311,7 @@ func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
 	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return store }
 	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
 
-	if got := stageTrackerFixerStatus(state, repo, number, head); !got.Exhausted() {
+	if got := stageTrackerFixerStatus(state, nil, repo, number, head); !got.Exhausted() {
 		t.Fatalf("no direction: status = %+v, want exhausted", got)
 	}
 	if _, excluded := cardFixerExcluded(state, nil, repo, pr); !excluded {
@@ -322,7 +322,7 @@ func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
 	if err := store.Record(direction); err != nil {
 		t.Fatal(err)
 	}
-	if got := stageTrackerFixerStatus(state, repo, number, head); got.Excluded() {
+	if got := stageTrackerFixerStatus(state, nil, repo, number, head); got.Excluded() {
 		t.Fatalf("direction after the last fix: status = %+v, want fixable", got)
 	}
 	if why, excluded := cardFixerExcluded(state, nil, repo, pr); excluded {
@@ -331,7 +331,7 @@ func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
 
 	spent := state
 	spent.FixAttempts = append(append([]review.FixAttempt(nil), state.FixAttempts...), review.FixAttempt{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements + 1, Dispatched: direction.RecordedAt.Add(time.Minute)})
-	if got := stageTrackerFixerStatus(spent, repo, number, head); !got.Exhausted() {
+	if got := stageTrackerFixerStatus(spent, nil, repo, number, head); !got.Exhausted() {
 		t.Fatalf("grant spent: status = %+v, want exhausted", got)
 	}
 }

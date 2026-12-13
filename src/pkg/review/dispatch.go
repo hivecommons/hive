@@ -1048,7 +1048,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					switch agg.Verdict {
 					case VerdictChangesRequested:
 						if fixPushAllowed(pr, opts) {
-							plan.dispatchFix(pr, agg, opts, now)
+							plan.dispatchFix(pr, agg, artifact, opts, now)
 						} else {
 							plan.withholdFix(pr, agg, opts, now)
 						}
@@ -1996,7 +1996,7 @@ func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts Dispat
 	}
 	agg, _ := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest)
 	if fixPushAllowed(pr, opts) {
-		p.dispatchFix(pr, agg, opts, now)
+		p.dispatchFix(pr, agg, artifact, opts, now)
 	} else {
 		p.withholdFix(pr, agg, opts, now)
 	}
@@ -2096,7 +2096,7 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 	p.recordFixExclusion(pr, excluded, 0)
 }
 
-func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) {
+func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artifact, opts DispatchOptions, now time.Time) {
 	// Read before an expired pending fix comes off the books below: a fix
 	// kicked for a direction spends that direction's grant.
 	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
@@ -2128,10 +2128,20 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		attempts = historical
 	}
 	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
+	maxAttempts := escalation.MaxReEngagements
 	if attempts >= escalation.MaxReEngagements && !granted {
-		p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
-		p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
-		return
+		// The attempt that spent the cap introduced what the review of its
+		// head now blocks on: one more attempt, limited to those findings
+		// (hivecommons/hive#23643). A fix already kicked on this head had
+		// its chance at it.
+		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
+		if pendingAttempts > 0 || !regressionGrant {
+			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
+			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
+			return
+		}
+		agg = regressionFixAggregate(agg, regressions)
+		maxAttempts += RegressionGrantAttempts
 	}
 	// One read of the PR's files at most, shared by both selections below.
 	touchesWorkflows := workflowFilesCheck(pr, opts)
@@ -2165,7 +2175,7 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		return
 	}
 	attempts++
-	msg := BuildFixPrompt(pr, agg, attempts, escalation.MaxReEngagements)
+	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
 	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
