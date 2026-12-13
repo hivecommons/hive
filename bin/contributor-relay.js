@@ -7161,6 +7161,67 @@ function activeFixWorkerFor(msg) {
   return null;
 }
 
+const RED_CHECK_STATE = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE|STALE)$/;
+
+function queuedFixSkipReason(pr, readPR) {
+  const ciOnly = !pr.review_asks?.length && (pr.failing_checks?.length ||
+    /^(?:(?:optional-|required-)?check-failing(?::|$)|(?:check|status)-(?:failure|error|timed_out|cancelled|action_required|startup_failure|stale)$)/.test(pr.reason || ''));
+  if (!pr.head_sha && !ciOnly) return '';
+  const meta = readPR('view', ciOnly ? 'state,headRefOid,statusCheckRollup' : 'state,headRefOid');
+  if (meta.state === 'MERGED' || meta.state === 'CLOSED') return 'fix_pr_closed';
+  if (!meta.headRefOid || meta.state !== 'OPEN') return 'fix_pr_state_unverified';
+  if (pr.head_sha && meta.headRefOid.toLowerCase() !== pr.head_sha.toLowerCase()) return 'fix_pr_head_moved';
+  if (!ciOnly) return '';
+
+  const checks = meta.statusCheckRollup;
+  if (!Array.isArray(checks)) return 'fix_pr_state_unverified';
+  if (checks.some(c => RED_CHECK_STATE.test(c.conclusion || c.state))) return '';
+  if (checks.length < 100) return 'fix_pr_no_failing_checks';
+
+  // `pr view` only requests 100 contexts; `pr checks` paginates. Its result
+  // is a separate read, so confirm a red result still belongs to this head.
+  const all = readPR('checks', 'bucket');
+  if (!all.some(c => c.bucket === 'fail' || c.bucket === 'cancel')) return 'fix_pr_no_failing_checks';
+  return readPR('view', 'headRefOid').headRefOid === meta.headRefOid ? '' : 'fix_pr_head_moved';
+}
+
+// A queued assignment (including its prompt) is one unit. Return it to its
+// issuing hub rather than run any of its PRs on obsolete instructions.
+function declineObsoleteFix(task, hub) {
+  if (refuseOutOfScopeAssignment(hub, task)) return true;
+  if (task.forge && task.forge !== 'github') return false;
+  const targets = Array.isArray(task.fix_prs) && task.fix_prs.length ? task.fix_prs : [task];
+  const deadline = Date.now() + 5000; // Bound the whole batch, not each gh call.
+  for (const pr of targets) {
+    const host = process.env.GH_HOST || 'github.com';
+    const repoID = canonicalRepositoryID(`github/${task.host || host}/${pr.repo}`);
+    if (hub.repoScope != null && !hub.repoScope.includes(repoID)) {
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'out_of_contributor_scope' });
+      return true;
+    }
+    let reason;
+    try {
+      if (!repoID || (task.host && task.host !== host) || !/^[1-9]\d*$/.test(String(pr.number))) throw new Error();
+      reason = queuedFixSkipReason(pr, (cmd, fields) => {
+        const timeout = deadline - Date.now();
+        if (timeout <= 0) throw new Error();
+        return JSON.parse(execFileSync('gh', ['pr', cmd, String(pr.number), '--repo', pr.repo, '--json', fields], {
+          encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'],
+          env: task.github_token ? { ...process.env, GH_TOKEN: task.github_token } : process.env,
+        }));
+      });
+    } catch (_) {
+      reason = 'fix_pr_state_unverified';
+    }
+    if (reason) {
+      console.log(`Skipping queued fix-pr ${sanitizeHubText(pr.repo)}#${pr.number}: ${reason}`);
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, repo: pr.repo, number: pr.number, reason });
+      return true;
+    }
+  }
+  return false;
+}
+
 // releaseHeldFixes dispatches held fixes whose PR no longer has an active
 // worker. With a primary running each goes through the interrupt path again;
 // otherwise it is deferred so it runs before the next `ready`.
@@ -7172,6 +7233,7 @@ function releaseHeldFixes(hub) {
     if (preemptingFix && fixPRsOverlap(preemptingFix, held.task)) continue;
     heldFixes.splice(heldFixes.indexOf(held), 1);
     if (currentTask) {
+      if (declineObsoleteFix(held.task, held.hub)) continue;
       handleFixPRInterrupt(held.task, held.hub);
     } else {
       deferredFixes.push(held);
@@ -7459,7 +7521,7 @@ function settlePreemptingFix(ok, reason) {
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
-      if (refuseOutOfScopeAssignment(next.hub, next.task)) continue;
+      if (declineObsoleteFix(next.task, next.hub)) continue;
       preemptInteractiveSession(next.task, next.hub);
       break;
     }
@@ -7485,14 +7547,16 @@ function settlePreemptingFix(ok, reason) {
 // of sending `ready`. Returns true when it took the slot.
 function startDeferredFix(hub, trigger) {
   if (currentTask) return false;
-  releaseHeldFixes(hub);
-  if (!deferredFixes.length) return false;
-  const next = deferredFixes.shift();
-  const target = next.hub || hub;
-  console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
-  // Re-enter the ordinary assignment path: the hub still owns the task.
-  handleMessage(JSON.stringify(next.task), target);
-  return true;
+  for (;;) {
+    releaseHeldFixes(hub);
+    const next = deferredFixes.shift();
+    if (!next) return false;
+    const target = next.hub || hub;
+    if (declineObsoleteFix(next.task, target)) continue;
+    console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
+    handleMessage(JSON.stringify(next.task), target);
+    return true;
+  }
 }
 
 // ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────

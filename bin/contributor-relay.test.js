@@ -245,6 +245,12 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
+      const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
+      const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
+      if (answer instanceof Error) throw answer;
+      return JSON.stringify(answer);
+    }
     if (bin === 'curl' && forgejoResponse) return JSON.stringify(forgejoResponse(opts.input));
     // #7790: the task-exit checkout sweep asks git for the tree's status and
     // stashes what it finds. Recorded into `commands` alongside the tmux
@@ -17745,8 +17751,10 @@ const OTHER_FIX_PR_TASK = (id, extra = {}) => FIX_PR_TASK(id, {
   prompt: 'Fix PR foo/bar#100 on its existing branch', ...extra,
 });
 
+const redFixPRMeta = (headRefOid = 'abc') => ({ state: 'OPEN', headRefOid, statusCheckRollup: [{ state: 'FAILURE' }] });
+
 test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
-  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const relay = loadRelay({ prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
   try {
     const [hubA, hubB] = relay.getHubs();
@@ -17882,7 +17890,7 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
 });
 
 test('#22146 a fresh task ID for a PR whose parallel fix is still running is held, not spawned or preempted', () => {
-  const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', prMeta: redFixPRMeta('new'), env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -17926,7 +17934,7 @@ test('#22146 a fresh task ID for a PR whose parallel fix is still running is hel
 });
 
 test('#22146 a same-PR fix held behind a parallel worker runs before ready once the primary is gone', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -17945,6 +17953,56 @@ test('#22146 a same-PR fix held behind a parallel worker runs before ready once 
     assert.strictEqual(relay.getCurrentTask() && relay.getCurrentTask().task_id, 'fix-1b', 'the follow-up runs once the worker exits');
     assert.ok(!sent.some(m => m.type === 'ready'), `no ready while the follow-up waits: ${JSON.stringify(sent.map(m => m.type))}`);
   } finally { console.log = log; teardown(relay); }
+});
+
+for (const [label, live, primaryStays, reason] of [
+  ['moved head, even if red', redFixPRMeta('rebased'), true, 'fix_pr_head_moved'],
+  ['same head, no red check', { ...redFixPRMeta(), statusCheckRollup: [{ conclusion: 'SUCCESS' }, { state: 'PENDING' }] }, false, 'fix_pr_no_failing_checks'],
+  ['unreadable PR', new Error('offline'), false, 'fix_pr_state_unverified'],
+]) {
+  test(`#23657 a held fix does not start after the previous worker exits: ${label}`, () => {
+    let meta = redFixPRMeta();
+    const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: () => meta,
+      env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+    try {
+      const hub = relay.getHubs()[0], sent = [];
+      hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+      relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('active')), hub);
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('held')), hub);
+      assert.deepStrictEqual(relay.fixPRState().held, ['held']);
+      meta = live;
+      if (!primaryStays) relay.setCurrentTask(null);
+      const spawned = relay.__execFileCalls.length;
+      relay.__completeDeferredExecFile(null, 'pushed\n');
+      assert.strictEqual(relay.__execFileCalls.length, spawned, 'no agent turn');
+      assert.deepStrictEqual(relay.fixPRState().held, []);
+      assert.deepStrictEqual(relay.fixPRState().deferred, []);
+      assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'held' && m.task_gen === 7 &&
+        m.repo === 'foo/bar' && m.number === 99 && m.reason === reason));
+      if (primaryStays) assert.strictEqual(relay.getCurrentTask().task_id, 'primary');
+      else assert.ok(sent.some(m => m.type === 'ready'), 'a skipped fix does not consume the ready slot');
+    } finally { teardown(relay); }
+  });
+}
+
+test('#23657 draining preemptions skips a cleared CI fix but still delivers a review ask', () => {
+  const relay = loadRelay({ env: { HIVE_MAX_PARALLEL_FIXES: '0' },
+    prMeta: url => ({ state: 'OPEN', headRefOid: url.endsWith('/100') ? 'def' : 'abc', statusCheckRollup: [] }) });
+  try {
+    const hub = relay.getHubs()[0], sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('active', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('cleared', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('review', { mode: 'preempt',
+      fix_prs: [{ repo: 'foo/bar', number: 100, head_sha: 'def', review_asks: ['address review'] }] })), hub);
+    assert.deepStrictEqual(relay.fixPRState().deferred, ['cleared', 'review']);
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} active`]);
+    assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'cleared' && m.reason === 'fix_pr_no_failing_checks'));
+    assert.strictEqual(relay.fixPRState().preempting, 'review');
+  } finally { teardown(relay); }
 });
 
 // hivecommons/hive#22175: a hub restart reset its dispatch counter and handed
@@ -18025,7 +18083,7 @@ test('#12436 spawn: a non-zero child exit reports task_failed for the fix only',
 });
 
 test('#12436 preempt: the interactive primary is told to park, fix and resume; the pane marker settles the fix', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const relay = loadRelay({ backend: 'copilot', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -18145,7 +18203,7 @@ test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_
 });
 
 test('#12436 headless primary: a preempt fix is deferred and runs before the next ready', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -21590,7 +21648,7 @@ test('#972 a fix-pr pushed by a non-active hub to an idle relay is taken, and th
 });
 
 test('#972 a fix-pr deferred behind a headless primary runs when the primary ends, even with the polling slot on another hive', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; const warn = console.warn;
   console.log = () => {}; console.warn = () => {};
   try {
