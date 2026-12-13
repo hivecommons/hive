@@ -1,1 +1,0 @@
-- Operations card drag handles now work when `/contribute/operations` is opened directly or via `?tab=operations`; the card-layout init no longer throws before its layout template is assigned ([#23648](https://github.com/hivecommons/hive/issues/23648)).

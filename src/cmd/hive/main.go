@@ -3356,6 +3356,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 			b.dashSrv.SupersessionStatusOption(),
 			dashboard.WithMergeVerdicts(mergeVerdicts),
 			dashboard.WithMergeLaneTakesAuthor(mergeLaneTakesAuthorFunc(b.cfg, b.ghClient)),
+			dashboard.WithTrustedBotReviewAdvisory(trustedBotReviewAdvisoryFunc(b.cfg, b.ghClient)),
 		)
 		if d := b.dashSrv.GetAdvisoryDigest(); d != nil {
 			payload.AdvisoryDigest = d

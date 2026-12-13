@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.191.0)
+
+### Added
+
+- The Activity Monitor shows role credit badges (spektacular, decomposer, consolidator) on hive-made issues, read from a growing `<!-- hive:credit=... -->` body marker the relay stamps on decomposition children and spektacular stamps on the tasks it files.
+- **Focused desktop widgets show the backlog split and remaining plan usage.** The activity-detail widget's summary now leads with `BP <issues>/<PRs>` (the whole tracker backlog split by kind, counted before the 40-row truncation) and the governor widget gains the same split plus a needs-human count, while the cost and governor widgets draw up to four mini remaining-usage horseshoes (provider + % left) from the same readings as the dashboard's Usage-left gauge. A cumulative cost sparkline is now kept non-decreasing server-side so a partial poll can no longer draw a phantom dip, and every focused widget teaches the owner how to connect or re-export a token when it is unconfigured or its poll fails ([#23622](https://github.com/hivecommons/hive/issues/23622), [#23277](https://github.com/hivecommons/hive/issues/23277)).
+
+### Changed
+
+- Hub and contributor images now ship omp 19.6.0 (was 19.5.1), matching v5 so the pinned OMP smoke version check passes.
+- Issues filed from a Spek publish (the RFC, the feature issue and every planned child) now lead their title with a readable `[spektacular]` tag instead of a Spek task UUID or `[dashboard]`; the plan and task ids stay in the body ([#23635](https://github.com/hivecommons/hive/issues/23635)).
+
+### Fixed
+
+- A contributor's environment failure (model not found, missing CLI, failed authentication) no longer cools down or quarantines the issue for everyone: the issue gets only the release cooldown and that contributor is held out of work with a message naming the reason (#23617).
+- The hive no longer adopts a contributor's fork PR in place when the person's-PR push guard would refuse the fixer's push (the PR was opened by someone other than the hive and has no `merge-method/merge`). Such a PR used to sit at `stage/074-adopted-by-hive` behind a promise to fix CI on the fork's branch while every fixer push was refused; it now stays with its author on the fork path and goes to a maintainer at `stage/085-needs-decision` ([#23636](https://github.com/hivecommons/hive/issues/23636)).
+- A hive PR whose fix budget ran out on an attempt that closed its findings, where the review of the pushed head blocks only on new findings that each name a concrete fix, now gets one more fix attempt limited to those findings instead of parking at `085 fixer-exhausted:6` or being re-authored. A review that repeats an earlier finding, says one is still present, or blocks without a concrete fix still parks, and so does the head that extra attempt pushes ([#23643](https://github.com/hivecommons/hive/issues/23643)).
+- Operations card drag handles now work when `/contribute/operations` is opened directly or via `?tab=operations`; the card-layout init no longer throws before its layout template is assigned ([#23648](https://github.com/hivecommons/hive/issues/23648)).
+- **The public `/contribute` landing no longer advertises hives whose contributor portal the hub cannot reach.** The hub's periodic URL audit now also probes the portal of every landing-listed hive that is not hub-fronted (hub-fronted hives keep using the audit's existing dashboard probe), and the landing hides any hive, hub-fronted or not, after two consecutive failed probes (about an hour), listing it again once a probe succeeds. `/api/registry` entries gain an additive `publicReachable` field with the hub-side verdict; it is omitted until the hub has probed the hive, and a hive with no probe result stays listed (#23490).
+
 ## 2026-12-13 (v6.190.0)
 
 ### Added

@@ -343,7 +343,7 @@ func TestDashboardCardPolishBatchStaticContracts(t *testing.T) {
 			t.Fatalf("dashboard polish contract missing %q", want)
 		}
 	}
-	govCSS := html[strings.Index(html, "/* Governor uses the shared dash-card shell"):strings.Index(html, ".gov-title")]
+	govCSS := indexSliceBetween(t, html, "\n    .governor {", ".gov-title")
 	if strings.Contains(govCSS, "box-shadow") || strings.Contains(govCSS, "padding: var(--sp-6)") || strings.Contains(html, "body.light-mode .governor,") {
 		t.Fatal("Governor outer container still draws card chrome instead of leaving it to .dash-card")
 	}

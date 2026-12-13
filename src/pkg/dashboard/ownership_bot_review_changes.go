@@ -81,6 +81,11 @@ func (e ownershipEnv) botPRReviewChangesOwnership(pr github.PullRequest) (Owners
 	if head == "" || !e.otherBotFixWithheld(pr) {
 		return Ownership{}, false
 	}
+	// The merge sweeps already read a trusted bot's review verdict as
+	// advisory (auto_merge.trusted_bot_skip_review), so it parks nothing.
+	if e.trustedBotReviewAdvisory != nil && e.trustedBotReviewAdvisory(pr.Repo, pr.Author) {
+		return Ownership{}, false
+	}
 	current, _ := pipeline.HeadVerdict(e.reviewVerdicts, github.ReviewQueueEntry{Repo: pr.Repo, Number: pr.Number, HeadSHA: head})
 	if current == nil || !review.SameHeadSHA(current.HeadSHA, head) || current.Verdict != review.VerdictChangesRequested {
 		return Ownership{}, false

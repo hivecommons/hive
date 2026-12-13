@@ -1,0 +1,1 @@
+- Relay: a new `HIVE_VERDICT` whose first terminal-wrapped line matches the previous task's verdict is no longer discarded as stale; the whole wrapped verdict block is compared (#23646).

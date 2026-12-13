@@ -6801,6 +6801,8 @@ function progressModelFields() {
   // to when its responses recorded one. Additive; an older hub ignores them.
   Object.assign(out, modelSourceFields());
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
+  // #23658: OOM kills and memory stalls seen during this task.
+  Object.assign(out, containerMemoryFields());
   return out;
 }
 
@@ -8934,6 +8936,11 @@ let taskPromptDelivered = false;
 // the verdict per-task: a verdict byte-identical to the one present at delivery
 // time is, by construction, not this task's statement.
 let deliveredVerdictBaseline = null;
+// The full wrapped block of that verdict (first line plus its terminal-wrapped
+// continuation lines). Two different verdicts can share an identical first
+// wrapped line, so the line alone cannot say whose verdict it is. null means
+// no block is known and the line alone decides, as before.
+let deliveredVerdictBaselineBlock = null;
 
 if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
   // Headless mode has no tmux pane to scrape for readiness. Each task spawns
@@ -9366,6 +9373,7 @@ function tmuxSendKeys(text) {
     // above the baseline and complete the next task on its first tick.
     const priorVerdict = detectHiveVerdict(deliveryBaselineLines, HIVE_VERDICT_TOKENS);
     deliveredVerdictBaseline = priorVerdict ? priorVerdict.line : null;
+    deliveredVerdictBaselineBlock = priorVerdict ? verdictBlockKey(deliveryBaselineLines, priorVerdict.line) : null;
     const MAX_SEND_RETRIES = 3;
     const RETRY_DELAY_MS = 10000;
     const beforeDeliveryFingerprint = paneFingerprint(capturePaneText());
@@ -10421,6 +10429,35 @@ function detectNoWorkVerdict(lines) {
   return verdict ? withoutPaneIndex(verdict) : null;
 }
 
+// verdictBlockKey joins the newest occurrence of a verdict line with the
+// terminal-wrapped lines under it, stopping at a blank line, a new bullet or
+// prompt glyph, an input-box border (agy's ──── divider, Claude's ╭─/│ box:
+// any box-drawing glyph), another verdict, or a small cap. The input box is
+// chrome that moves once the prompt is typed, so it must never join the key.
+// A verdict whose first wrapped line matches the previous task's still differs
+// here once it wraps onward.
+function verdictBlockKey(lines, line) {
+  if (!Array.isArray(lines) || typeof line !== 'string') return null;
+  const at = lines.lastIndexOf(line);
+  if (at < 0) return null;
+  const block = [line.trim()];
+  for (let i = at + 1; i < lines.length && block.length < 8; i++) {
+    const t = typeof lines[i] === 'string' ? lines[i].trim() : '';
+    if (!t || /^[•●>❯›$\u2500-\u257F]/.test(t) || isHiveVerdictLine(lines[i])) break;
+    block.push(t);
+  }
+  return block.join('\n');
+}
+
+// isStaleVerdict says whether `verdict` is the one already on the pane when the
+// current task's prompt was delivered (#5650): same first line AND, when the
+// baseline block is known, the same wrapped block (#23646).
+function isStaleVerdict(verdict, lines) {
+  if (!verdict || verdict.line !== deliveredVerdictBaseline) return false;
+  if (typeof deliveredVerdictBaselineBlock !== 'string') return true;
+  return verdictBlockKey(lines, verdict.line) === deliveredVerdictBaselineBlock;
+}
+
 // detectCompletionVerdict reports whether the agent SAID it finished (#5376).
 //
 // Every accepted verdict counts as "the agent declared this task over":
@@ -11296,6 +11333,140 @@ let autonomyNudgeSent = false;
 
 function resetAutonomyNudgeState() {
   autonomyNudgeSent = false;
+}
+
+// Container memory state (hivecommons/hive#23658), scoped to the CURRENT task.
+// The relay shares a cgroup with the agent CLI and everything it runs, and a
+// contributor container's memory.max is deliberately small with no swap
+// (Justfile contributor_memory_limit_gib, #22206). A command that does not fit
+// thrashes at the limit until the kernel OOM-kills it, which ends each freeze
+// in minutes, long before PANE_STALL_TIMEOUT_MS. Without this the relay saw
+// none of it: nothing in its log, nothing at the hub, and an agent that only
+// saw a failed command and ran it again. Each progress tick now reads the
+// cgroup's memory.events oom_kill counter and memory.pressure `full` line.
+const CGROUP_DIR = process.env.HIVE_CGROUP_DIR || '/sys/fs/cgroup';
+// memory.pressure `full avg60` (percent of wall time every task was stalled on
+// memory) at or above which a tick counts toward a sustained stall, and how
+// many consecutive such ticks make it sustained.
+const MEMORY_PRESSURE_FULL_PCT = Number(process.env.HIVE_MEMORY_PRESSURE_FULL_PCT) || 40;
+const MEMORY_PRESSURE_CONFIRM_TICKS = 2;
+
+// readCgroupKeyedValue reads one `key value` line from a cgroup v2 flat-keyed
+// file such as memory.events. null when the file or the key is missing (cgroup
+// v1, no cgroup namespace, or a kernel without the counter).
+function readCgroupKeyedValue(file, key) {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, file), 'utf8'); } catch (_) { return null; }
+  for (const line of text.split('\n')) {
+    const [k, v] = line.trim().split(/\s+/);
+    if (k === key && /^\d+$/.test(v || '')) return Number(v);
+  }
+  return null;
+}
+
+function readCgroupOomKillCount() {
+  return readCgroupKeyedValue('memory.events', 'oom_kill');
+}
+
+// readCgroupMemoryFullAvg60 returns the `full avg60=` share from
+// memory.pressure, or null when PSI is unavailable.
+function readCgroupMemoryFullAvg60() {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, 'memory.pressure'), 'utf8'); } catch (_) { return null; }
+  const m = /^full\b.*\bavg60=([\d.]+)/m.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+// cgroupMemoryLimitText describes memory.max for a human, e.g. "4 GiB".
+function cgroupMemoryLimitText() {
+  let raw;
+  try { raw = fs.readFileSync(path.join(CGROUP_DIR, 'memory.max'), 'utf8').trim(); } catch (_) { raw = ''; }
+  if (!/^\d+$/.test(raw)) return 'container';
+  const gib = Number(raw) / (1024 * 1024 * 1024);
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`;
+}
+
+function oomKillNudgeMessage() {
+  return `hive relay: the kernel OOM-killed a process in this container because it ` +
+    `exceeded the ${cgroupMemoryLimitText()} memory limit; the command did not fail on its own. ` +
+    `Do not rerun that command (or a larger one) locally: push your change and let CI run ` +
+    `the build and tests.`;
+}
+
+let oomKillBaseline = null;
+let taskOomKills = 0;
+let oomKillNudgeSent = false;
+let memoryPressureTicks = 0;
+let memoryPressureReported = false;
+
+function resetContainerMemoryState() {
+  oomKillBaseline = readCgroupOomKillCount();
+  taskOomKills = 0;
+  oomKillNudgeSent = false;
+  memoryPressureTicks = 0;
+  memoryPressureReported = false;
+}
+
+// containerMemoryFields rides on every task_progress report (via
+// progressModelFields) once this task has seen an OOM kill or a sustained
+// memory stall, so the hub can show the contributor as memory-bound. Omitted
+// otherwise; an older hub ignores the fields.
+function containerMemoryFields() {
+  const out = {};
+  if (taskOomKills > 0) out.oom_kills = taskOomKills;
+  if (taskOomKills > 0 || memoryPressureReported) out.memory_bound = true;
+  return out;
+}
+
+// checkContainerMemory is called once per progress tick for the current task.
+// A rise in oom_kill is logged, reported to the hub, and (once per task) told
+// to the agent in the pane; a sustained `full` pressure stall is logged and
+// reported once per episode.
+function checkContainerMemory() {
+  if (!currentTask) return;
+  const count = readCgroupOomKillCount();
+  if (count !== null) {
+    if (oomKillBaseline === null || count < oomKillBaseline) oomKillBaseline = count;
+    const delta = count - oomKillBaseline - taskOomKills;
+    if (delta > 0) {
+      taskOomKills += delta;
+      const limit = cgroupMemoryLimitText();
+      console.warn(`Task ${currentTask.task_id}: the kernel OOM-killed ${delta} process(es) ` +
+        `in this container at the ${limit} memory limit (${taskOomKills} this task, ` +
+        `memory.events oom_kill=${count})`);
+      if (!oomKillNudgeSent && CONTRIBUTOR_MODE !== MODE_HEADLESS && !tmuxSessionHasAttachedClient()) {
+        oomKillNudgeSent = true;
+        try {
+          tmuxSendNudge(oomKillNudgeMessage());
+        } catch (e) {
+          console.error('Failed to tell the agent about the OOM kill:', e.message);
+        }
+      }
+      send({
+        type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+        status: 'working',
+        summary: `Container memory limit (${limit}) OOM-killed the agent's command ` +
+          `(${taskOomKills} this task)`,
+        ...progressModelFields(),
+      });
+    }
+  }
+  const fullAvg60 = readCgroupMemoryFullAvg60();
+  if (fullAvg60 === null || fullAvg60 < MEMORY_PRESSURE_FULL_PCT) {
+    memoryPressureTicks = 0;
+    return;
+  }
+  memoryPressureTicks++;
+  if (memoryPressureTicks < MEMORY_PRESSURE_CONFIRM_TICKS || memoryPressureReported) return;
+  memoryPressureReported = true;
+  console.warn(`Task ${currentTask.task_id}: container is stalled on memory ` +
+    `(memory.pressure full avg60=${fullAvg60}%) at the ${cgroupMemoryLimitText()} limit`);
+  send({
+    type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+    status: 'working',
+    summary: `Container is stalled at its memory limit (memory.pressure full avg60=${fullAvg60}%)`,
+    ...progressModelFields(),
+  });
 }
 
 // Post-verdict review state (hivecommons/hive#7759), scoped to the CURRENT
@@ -12323,6 +12494,9 @@ function startProgressReporting() {
   // task's spent budget, and the notes that were on its pane, say nothing
   // about this one.
   resetPostVerdictReviewState();
+  // And the container memory baseline (#23658): only OOM kills after this
+  // point belong to this task.
+  resetContainerMemoryState();
 
   armTaskProgressLease();
 
@@ -12364,8 +12538,9 @@ function verdictWatchTick() {
   // would only spend this verdict's one fast-path run on a no-op. Leave the
   // line unconsumed and glance again once the grace period is over.
   if (Date.now() - taskAssignedAt < TASK_GRACE_PERIOD_MS) return;
-  const paneVerdict = detectCompletionVerdict(captureTmuxLines(PR_SCAN_LINES));
-  if (!paneVerdict || paneVerdict.line === deliveredVerdictBaseline) return;
+  const watchLines = captureTmuxLines(PR_SCAN_LINES);
+  const paneVerdict = detectCompletionVerdict(watchLines);
+  if (!paneVerdict || isStaleVerdict(paneVerdict, watchLines)) return;
   if (paneVerdict.line === verdictFastPathLine) return;
   // #7907: a line the tick has seen but refused to judge yet (its settle has
   // not elapsed) is glanced at again next interval, not now. The line is
@@ -12481,7 +12656,7 @@ function onTaskProgressLeaseExpired() {
     leasePaneState === PANE_STATE_UNKNOWN_API_ERROR ||
     leasePaneState === PANE_STATE_FATAL_API_ERROR;
   const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
-  const completionVerdict = paneVerdict && paneVerdict.line !== deliveredVerdictBaseline ? paneVerdict : null;
+  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
   const prFinding = resolveTaskPR(paneScanLines, {
     task: currentTask,
     repo: currentTask.repo,
@@ -12895,6 +13070,10 @@ function progressTick() {
   // on the task_progress reports below.
   refreshDetectedModel();
 
+  // #23658: read the container's memory state before anything below can
+  // return, so an OOM kill is reported on whatever tick sees it.
+  checkContainerMemory();
+
   try {
     // See probeCLIPresence(): this asks the PANE what it is running, rather than
     // grepping the whole process table for the backend's name — a scan the
@@ -13038,7 +13217,7 @@ function progressTick() {
   // Suppressing it does not strand the task: with no verdict the chrome-idle
   // grace below becomes the signal, precisely as it is for an agent that never
   // prints the sentinel at all.
-  const staleVerdict = !!paneVerdict && paneVerdict.line === deliveredVerdictBaseline;
+  const staleVerdict = !!paneVerdict && isStaleVerdict(paneVerdict, paneScanLines);
   if (staleVerdict) {
     console.warn(`Ignoring the HIVE_VERDICT line already on the pane when ${currentTask.task_id} was dispatched — it is the previous task's verdict, not this one's`);
   }
@@ -14638,6 +14817,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     TASK_WORKSPACE_DIR,
     paneStalled,
     paneStallConfirmed,
+    readCgroupOomKillCount,
+    readCgroupMemoryFullAvg60,
+    containerMemoryFields,
+    MEMORY_PRESSURE_CONFIRM_TICKS,
     paneChangedSince,
     resetPaneStallClock,
     PANE_STALL_CONFIRM_TICKS,
@@ -14815,7 +14998,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getPromptDeliveryFingerprint: () => promptDeliveryFingerprint,
     setPromptDeliveryFingerprint: (v) => { promptDeliveryFingerprint = v; },
     getDeliveredVerdictBaseline: () => deliveredVerdictBaseline,
-    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; },
+    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; deliveredVerdictBaselineBlock = null; },
+    setDeliveredVerdictBaselineBlock: (v) => { deliveredVerdictBaselineBlock = v; },
     setTasksCompletedCount: (v) => { tasksCompletedCount = v; },
     getTasksCompletedCount: () => tasksCompletedCount,
     setLastResetAtCount: (v) => { lastResetAtCount = v; },
@@ -14930,6 +15114,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // Every PR URL on the pane, ranked for verification (hivecommons/hive#7789).
     detectPRURLs,
     isHiveVerdictLine,
+    verdictBlockKey,
     // PR attribution (kubestellar/hive#6662). prAttributionEvidence is the pure
     // rule set and is where the interesting cases live; resolveTaskPR is the
     // wiring, exercised through a stubbed gh.

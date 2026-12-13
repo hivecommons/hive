@@ -749,7 +749,13 @@ assert.equal(empty([4]), 'Nothing is waiting on you.');
 assert.equal(empty([3, 5, 6]), 'Nothing is waiting on you.');
 assert.equal(empty([2, 5]), 'Nothing is waiting on you.');
 assert.equal(empty([]), 'Nothing is waiting on you.');
-`, "yourTurnCounts", "yourTurnInboxHeaderText", "yourTurnCounterText", "yourTurnInboxHTML", "yourTurnEmptyText")
+// Rows hidden by a filter never read as an empty hive (#23639).
+const hiddenHTML = yourTurnInboxHTML([], [6], 2);
+assert.match(hiddenHTML, /2 items waiting on you are hidden by the current filter/);
+assert.doesNotMatch(hiddenHTML, /No exceptions/);
+assert.match(yourTurnInboxHTML([], [6], 1), /1 item waiting on you is hidden/);
+assert.match(yourTurnInboxHTML([], [6], 0), /No exceptions/);
+`, "yourTurnCounts", "yourTurnInboxHeaderText", "yourTurnCounterText", "yourTurnInboxHTML", "yourTurnEmptyText", "yourTurnHiddenText")
 	runYourTurnNode(t, script)
 }
 

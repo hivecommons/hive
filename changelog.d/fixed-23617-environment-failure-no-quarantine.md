@@ -1,1 +1,0 @@
-- A contributor's environment failure (model not found, missing CLI, failed authentication) no longer cools down or quarantines the issue for everyone: the issue gets only the release cooldown and that contributor is held out of work with a message naming the reason (#23617).

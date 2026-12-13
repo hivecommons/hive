@@ -47,6 +47,8 @@ func recheckServerVar(t *testing.T, pr *string) *httptest.Server {
 		switch {
 		case r.URL.Path == "/repos/o/r/pulls/5":
 			_, _ = io.WriteString(w, *pr)
+		case r.URL.Path == "/repos/o/r/issues/5/comments":
+			_, _ = io.WriteString(w, `[]`)
 		case r.URL.Path == "/repos/o/r/contents/pkg/bridge.rs":
 			body := "fn bridgeAndStage() {}\n"
 			_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","name":"bridge.rs","path":"pkg/bridge.rs","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
