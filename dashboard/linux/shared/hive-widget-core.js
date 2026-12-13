@@ -4,8 +4,8 @@
 // JavaScript library, the GNOME Shell extensions import it as an ES module,
 // and the node tests load it into a plain vm context. The hive's export adds
 // the one-line dialect wrapper when it builds a package (".pragma library"
-// in front for KDE, "export default HiveWidgetCore;" after it for GNOME), so
-// this file must stay plain script:
+// in front for KDE, a default-export line for HiveWidgetCore after it for
+// GNOME), so this file must stay plain script:
 //
 //   - no import or export statements;
 //   - no browser, QML or GJS API;
