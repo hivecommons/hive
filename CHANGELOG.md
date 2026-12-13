@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.177.0)
+
+### Added
+
+- Agent-first `/ask` canvas page: ask Hive by typing or speaking and get answers as pinned cards, with a generated health view, while the classic dashboard stays as the fallback.
+
+### Fixed
+
+- A Customers or hub colony.db still locked by another process is now logged at Warn only on the first retry (repeats at Debug) instead of a Warn on every retry that the selfreport classifier reported as an unclassified repeated error (#23450).
+- The dashboard no longer keeps saying "the review asks a person" after an approval already answered the review on that head: when a required check has also not reported, the row names the missing check instead, and when the PR reports that check under a caller-prefixed name (for example `actionlint / actionlint`) it says so, noting that pull requests and the merge queue report different names so no single required-context set matches both and a repo admin must reconcile branch protection ([#23468](https://github.com/hivecommons/hive/issues/23468)).
+- Hub: contributor tier limits (`max_concurrent`, `max_per_hour`, `max_per_day`) are now counted per account instead of per relay session ([#23486](https://github.com/hivecommons/hive/issues/23486)), so distinct `HIVE_SESSION` relays under one account share the tier allowance as documented instead of each multiplying it; task leases, cooldowns and ownership stay per-session, so concurrent relays under one account still hold independent slots and simply queue when the account is at its tier limit.
+- 🐛 The ready-work queue no longer advertises issues the live assign gate has just refused: a remembered live-gate refusal now withholds the issue from ReadyQueue with the gate's own reason and expiry, and a `no_matching_work` answer whose candidates all died at the live check names the first refusal in its message, so a relay log line distinguishes "awaiting triage" from a failed forge read instead of collapsing both into an opaque `live_gate` count ([#23488](https://github.com/hivecommons/hive/issues/23488)).
+- The contributor-hub "task released on disconnect" line now logs at Info instead of Warn, so a contributor relay that repeatedly drops and does not return within the reconnect grace window no longer files a fleet-wide `unclassified_error_repeated` self-report against the hive; the release is still booked in the activity feed, audit log and run log ([#23496](https://github.com/hivecommons/hive/issues/23496)).
+- Stack-carried recognition no longer warns and retries on every sweep when a PR head shares no common ancestor with the default branch (GitHub's compare 404): that verdict is permanent for the head, so it is now read once as an empty containment set and cached — no repeated `could not read the stack head's commits` warnings ([#23498](https://github.com/hivecommons/hive/issues/23498)).
+- The hosted-spoke sign-in trampoline (`/auth/return`) no longer loops a signed-in visitor between the hub and the hive when the hub's identity proof is missing or wrong. A proof failure on this public path stripped the visitor's identity and bounced them to the hub login, which found their session valid and sent them straight back until the hub's bounce limit stopped the loop with a misleading "clear your cookies" page; `/auth/return` now answers the same named 403 page a rejected proof gets on gated paths (other public paths log the cause and continue anonymously as before), and the hub's public-path auth-check now warns when it cannot resolve a hive's dashboard token instead of omitting the proof silently ([#9785](https://github.com/hivecommons/hive/issues/9785), [#9852](https://github.com/hivecommons/hive/issues/9852)).
+
 ## 2026-12-13 (v6.176.2)
 
 ### Fixed
