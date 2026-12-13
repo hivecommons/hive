@@ -86,6 +86,20 @@ markup or scripts into the page.
   owner must press Apply, which goes through the same checked config
   endpoint and proposal token the dashboard chat card uses. Dismiss
   declines the proposal server-side.
+- **Hive-wide settings by intent.** Besides one agent field, a proposal
+  may set one of two hive-wide fields
+  ([#23516](https://github.com/hivecommons/hive/issues/23516)):
+  `governor.explain_mode` (`off`, `brief`, `full`, or empty to clear the
+  hive default), applied through `PUT /api/config/governor/general-advanced`,
+  and `backends.deny` (the whole deny list), applied through
+  `PUT /api/config/backends` with the allow list unchanged. The card shows
+  the exact before and after values from the stored proposal and the
+  blast radius: the agents without their own `explain_mode`, or the
+  agents whose current backend the new deny list refuses. Apply, Undo,
+  TTL, rate limits, per-user caps, owner check and audit are the same as
+  for an agent proposal. Every other `governor.*` or `backends.*` field
+  is refused; `backends.allow` is left out on purpose, because one
+  proposal could redirect placements for every agent.
 - **No secrets in components.** The health projection carries only
   agent name, state, backend and model — the same fields the status
   summary already serves. The CI projection carries only repo names
@@ -111,6 +125,5 @@ The RFC names three open questions; phase 1 does not settle them:
    own chat and status. A hub-level multi-hive scope is future work.
 
 Also future work, noted in the RFC: charts generated on the fly,
-settings resolution beyond the existing per-agent config proposals
-(e.g. governor/backends fields), and one-tap fix actions on proactive
-cards. Each should land as its own phase with its own review.
+settings resolution beyond the per-agent proposals and the two
+hive-wide fields above, and one-tap fix actions on proactive cards. Each should land as its own phase with its own review.
