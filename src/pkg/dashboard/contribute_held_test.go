@@ -103,3 +103,22 @@ func TestIssueHolds_RefusedAtCommitTriesNextCandidate(t *testing.T) {
 		t.Fatalf("claim on #2 = %+v (live %v), want the contributor's", got, ok)
 	}
 }
+
+// The public ?withheld=1 queue names the account holding an in-flight issue,
+// never the relay session label (hivecommons/hive#23614 review).
+func TestIssueHolds_RelayHoldOmitsSessionLabel(t *testing.T) {
+	hub, s, _ := claimsHub(t)
+	c := heldTestConn(hub)
+	c.session = "secret-session"
+	c.currentTask = &WSTaskAssign{TaskID: "ct-held", Repo: "myorg/repo1", Number: 1}
+	setStatusIssues(s, intgIssue(1, "in flight", "someone", nil))
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	item, ok := findWithheld(snap.withheld, "myorg/repo1#1")
+	if !ok || item.Reason != withheldReasonInFlight {
+		t.Fatalf("withheld row = %+v (found %v), want in_flight", item, ok)
+	}
+	if strings.Contains(item.Detail, "secret-session") || !strings.Contains(item.Detail, accountOf(c)) {
+		t.Fatalf("detail = %q, want the account without the session label", item.Detail)
+	}
+}

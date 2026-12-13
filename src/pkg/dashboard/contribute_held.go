@@ -61,7 +61,7 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 		conn.mu.Lock()
 		if conn.currentTask != nil {
 			for _, key := range conn.currentTask.heldKeys() {
-				add(key, issueHoldRelayTask+identityOf(conn))
+				add(key, issueHoldRelayTask+accountOf(conn))
 			}
 		}
 		conn.mu.Unlock()
