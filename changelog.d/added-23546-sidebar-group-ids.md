@@ -1,1 +1,0 @@
-- Every sidebar group now has a stable id, the groundwork for saving a custom sidebar group order.
