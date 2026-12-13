@@ -1,6 +1,9 @@
 package review
 
-import "github.com/hivecommons/hive/pkg/outputschema"
+import (
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/outputschema"
+)
 
 // nonBlockingFindingsGuidance tells the reviewer what a change request made
 // only of low or info findings becomes (NonBlockingChangeRequest).
@@ -18,8 +21,18 @@ const nonBlockingFindingsGuidance = "On a PR the hive did not author, low and in
 // the verdict stands there. A finding with any other severity (medium and
 // up, "required", empty or unknown) keeps the verdict, as does a request
 // with no in-scope finding at all (EmptyChangeRequest is that case).
-func NonBlockingChangeRequest(r PerspectiveReport) bool {
+//
+// blockAt is review.severity.block_at. Under P3 every finding blocks (low
+// and info included), so nothing is downgraded; P1, P2 and the default (no
+// line) leave low and info below the line. The rule never reaches past low
+// and info, so a medium finding below a P1 line keeps the verdict. This
+// covers every perspective, security included: a low-rated security finding
+// on such a PR is a note, too.
+func NonBlockingChangeRequest(r PerspectiveReport, blockAt string) bool {
 	if r.Verdict != VerdictChangesRequested || r.HiveAuthored || r.NotApplicable {
+		return false
+	}
+	if b, ok := config.NormalizeReviewSeverityBlockAt(blockAt); ok && b == "P3" {
 		return false
 	}
 	inScope := 0

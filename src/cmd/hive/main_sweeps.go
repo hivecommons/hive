@@ -3596,6 +3596,9 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		// place, so the fix cycle cap hands such a PR to a person once the
 		// dispatcher stops fixing it.
 		FixAttemptsFor: reviewFixAttemptsFor(cfg, state, prs),
+		// Under block_at P3 a low or info finding blocks, so a change
+		// request made only of them is not downgraded to approve.
+		BlockAt: cfg.Review.Severity.BlockAt,
 	}
 	var artifact review.Artifact
 	var err error

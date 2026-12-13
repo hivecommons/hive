@@ -18,12 +18,17 @@ func TestNonBlockingChangeRequestAggregatesAsApprove(t *testing.T) {
 		name         string
 		findings     []outputschema.Finding
 		hiveAuthored bool
+		blockAt      string
 		want         Verdict
 	}{
 		{name: "all low or info is approve", findings: []outputschema.Finding{low, info}, want: VerdictApprove},
 		{name: "one blocking finding keeps changes_requested", findings: []outputschema.Finding{low, medium}, want: VerdictChangesRequested},
 		{name: "unknown severity keeps changes_requested", findings: []outputschema.Finding{low, {Title: "x", Severity: "required", Summary: "s", ReviewScope: "in-scope"}}, want: VerdictChangesRequested},
 		{name: "hive-authored low finding still goes to the fixer", findings: []outputschema.Finding{low}, hiveAuthored: true, want: VerdictChangesRequested},
+		{name: "block_at P3 makes low blocking", findings: []outputschema.Finding{low, info}, blockAt: "P3", want: VerdictChangesRequested},
+		{name: "block_at p3 is matched without regard to case", findings: []outputschema.Finding{low}, blockAt: "p3", want: VerdictChangesRequested},
+		{name: "block_at P2 leaves low below the line", findings: []outputschema.Finding{low, info}, blockAt: "P2", want: VerdictApprove},
+		{name: "block_at P1 does not downgrade medium", findings: []outputschema.Finding{low, medium}, blockAt: "P1", want: VerdictChangesRequested},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -33,7 +38,7 @@ func TestNonBlockingChangeRequestAggregatesAsApprove(t *testing.T) {
 			for i := range reports {
 				reports[i].HiveAuthored = tt.hiveAuthored
 			}
-			got := AggregateReports(reports, AggregateOptions{})
+			got := AggregateReports(reports, AggregateOptions{BlockAt: tt.blockAt})
 			if got.Perspectives[PerspectiveDocsCurrency] != tt.want || got.Verdict != tt.want {
 				t.Fatalf("aggregate verdict = %s (docs-currency %s), want %s: %+v", got.Verdict, got.Perspectives[PerspectiveDocsCurrency], tt.want, got)
 			}

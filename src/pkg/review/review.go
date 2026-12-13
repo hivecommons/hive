@@ -287,6 +287,10 @@ type AggregateOptions struct {
 	// (MissingHeadsFromState). They count as settled: the decision proceeds
 	// without them and says so.
 	MissingHeads map[string][]string
+	// BlockAt is review.severity.block_at (P1–P3, or empty). Under P3 a low
+	// or info finding blocks, so a change request made only of them keeps
+	// its verdict (NonBlockingChangeRequest).
+	BlockAt string
 }
 
 type Aggregate struct {
@@ -582,7 +586,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 	if maxFix <= 0 {
 		maxFix = DefaultFixCycleCap
 	}
-	effectiveReports := ScopeEffectiveReports(reports)
+	effectiveReports := ScopeEffectiveReportsAt(reports, opts.BlockAt)
 	agg := Aggregate{
 		Threshold:      threshold,
 		FixAttempts:    opts.FixAttempts,
@@ -1515,7 +1519,15 @@ func incompleteCoverageReason(agg Aggregate, opts AggregateOptions) string {
 // the original report for backlog filing, but do not block the PR. So is a
 // change request whose in-scope findings are all low or info on a PR the
 // hive did not author (NonBlockingChangeRequest); its findings stay as notes.
+// It judges with no review.severity.block_at; ScopeEffectiveReportsAt takes
+// the configured line.
 func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
+	return ScopeEffectiveReportsAt(reports, "")
+}
+
+// ScopeEffectiveReportsAt is ScopeEffectiveReports under the blocking line
+// blockAt (review.severity.block_at).
+func ScopeEffectiveReportsAt(reports []PerspectiveReport, blockAt string) []PerspectiveReport {
 	out := make([]PerspectiveReport, len(reports))
 	for i, r := range reports {
 		out[i] = r
@@ -1532,7 +1544,7 @@ func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
 			}
 		}
 		out[i].Findings = append([]outputschema.Finding(nil), inScope...)
-		if (outOfScope > 0 && len(inScope) == 0) || NonBlockingChangeRequest(r) {
+		if (outOfScope > 0 && len(inScope) == 0) || NonBlockingChangeRequest(r, blockAt) {
 			out[i].Verdict = VerdictApprove
 		}
 	}
