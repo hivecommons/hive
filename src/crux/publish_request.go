@@ -27,10 +27,14 @@ type UserSessionPublishPlanTask struct {
 
 // UserSessionPublishRequest is the whole content of an outbound publish
 // request file. It deliberately has no repo, branch or requester field.
+// Labels are spektacular's configured publish.github.labels (for example a
+// release-line label such as v6), put on the RFC and on every child; the hive
+// applies only those the repository already has, like `spektacular publish`.
 type UserSessionPublishRequest struct {
 	RFC      UserSessionPublishIssue      `json:"rfc"`
 	Children []UserSessionPublishIssue    `json:"children,omitempty"`
 	Plan     []UserSessionPublishPlanTask `json:"plan,omitempty"`
+	Labels   []string                     `json:"labels,omitempty"`
 }
 
 // Limits of a UserSessionPublishRequest, shared by the session-side check in
@@ -49,7 +53,47 @@ const (
 	// UserSessionPublishMaxBodyBytes bounds one issue body before the hive
 	// adds its requested-by note (GitHub allows 65536 characters).
 	UserSessionPublishMaxBodyBytes = 48 << 10
+	// UserSessionPublishMaxLabels bounds the labels of one request.
+	UserSessionPublishMaxLabels = 10
+	// UserSessionPublishMaxLabelRunes bounds one label name (GitHub's limit
+	// is 50 characters).
+	UserSessionPublishMaxLabelRunes = 50
 )
+
+// NormaliseUserSessionPublishLabels validates a request's labels and returns
+// them trimmed, in order, without case-insensitive repeats: at most
+// UserSessionPublishMaxLabels entries, each a non-empty single line of valid
+// UTF-8 within UserSessionPublishMaxLabelRunes. No labels returns nil.
+func NormaliseUserSessionPublishLabels(labels []string) ([]string, error) {
+	if len(labels) > UserSessionPublishMaxLabels {
+		return nil, fmt.Errorf("labels has too many entries (max %d)", UserSessionPublishMaxLabels)
+	}
+	if len(labels) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(labels))
+	seen := make(map[string]bool, len(labels))
+	for i, raw := range labels {
+		label := strings.TrimSpace(raw)
+		switch {
+		case !utf8.ValidString(label):
+			return nil, fmt.Errorf("labels[%d] must be valid UTF-8", i)
+		case label == "":
+			return nil, fmt.Errorf("labels[%d] is empty", i)
+		case utf8.RuneCountInString(label) > UserSessionPublishMaxLabelRunes:
+			return nil, fmt.Errorf("labels[%d] is longer than %d characters", i, UserSessionPublishMaxLabelRunes)
+		case strings.IndexFunc(label, unicode.IsControl) >= 0:
+			return nil, fmt.Errorf("labels[%d] must be one line", i)
+		}
+		key := strings.ToLower(label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, label)
+	}
+	return out, nil
+}
 
 // ValidateUserSessionPublishBlockedBy validates blocked_by on the RFC and
 // children: the RFC cannot declare blocked_by, each child's blocked_by has at

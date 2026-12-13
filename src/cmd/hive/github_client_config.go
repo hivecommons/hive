@@ -103,8 +103,7 @@ func (b *boot) githubHoldLabels() []string {
 // cfg: the hive's own pause label, the sentinel alert label and the
 // reporter-trust hold labels.
 func githubHoldLabelsFor(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // openPRLinkGuardTimeout bounds the live open-PR listing behind the

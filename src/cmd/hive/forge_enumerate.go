@@ -87,8 +87,7 @@ func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error)
 // configured with (boot.githubHoldLabels): the hive's own pause label, the
 // sentinel alert label and the reporter-trust parking labels.
 func holdLabelsForConfig(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // forgeEnumerationRepos is the configured repos the forge enumeration walks: a

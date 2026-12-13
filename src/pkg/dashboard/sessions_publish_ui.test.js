@@ -99,7 +99,7 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.strictEqual(declined.confirms[0].danger, false);
   assert.match(declined.confirms[0].message, /has not handed over a spec yet/);
   assert.match(declined.confirms[0].message, /\.hive\/outbound\/publish-<name>\.json/);
-  assert.match(declined.confirms[0].message, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\]\}/);
+  assert.match(declined.confirms[0].message, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\],"labels":\["\.\.\."\]\}/);
   assert.match(declined.confirms[0].message, /at most 20 children/);
   assert.doesNotMatch(declined.confirms[0].message, /hand-off guidance describes/);
   assert.deepStrictEqual(declined.toasts, []);
@@ -131,7 +131,7 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.deepStrictEqual(ended.calls, [['/abc123/publish-requests', 'GET', undefined]]);
   assert.strictEqual(ended.alerts.length, 1);
   assert.match(ended.alerts[0].msg, /Resume the session/);
-  assert.match(ended.alerts[0].msg, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\]\}/);
+  assert.match(ended.alerts[0].msg, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\],"labels":\["\.\.\."\]\}/);
   assert.doesNotMatch(ended.alerts[0].msg, /hand-off guidance describes/);
 });
 
@@ -165,6 +165,7 @@ test('the name check matches the hive and the result text covers reused and bran
   for (const bad of ['', '  ', '-x', '../x', 'a/b', 'a b', 'x'.repeat(101)]) assert.strictEqual(typeof h.sessionsCheckPublishName(bad), 'string', bad);
   assert.strictEqual(h.sessionsPublishResultText({ repo: 'org/repo', rfc: { number: 7, existed: true }, children: [{}] }), 'Published to org/repo: RFC #7 (already open) and 1 child issue.');
   assert.strictEqual(h.sessionsPublishResultText(undefined), 'Published to the session\'s repository.');
+  assert.strictEqual(h.sessionsPublishResultText({ repo: 'org/repo', rfc: { number: 7 }, children: [], labels: ['v6'], labels_missing: ['release/next'] }), 'Published to org/repo: RFC #7; labelled v6; not in the repository, so left off: release/next.');
 });
 
 test('the list flag reaches the section and the user comes from /api/role', () => {

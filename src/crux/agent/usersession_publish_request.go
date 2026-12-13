@@ -24,7 +24,8 @@ import (
 // and read AS THE SESSION'S UID through the su-exec helper, never as the
 // hive's uid in a directory the session controls, and a symlink at .hive,
 // .hive/outbound or the file is refused. The file is data only: it carries
-// issue titles and bodies and nothing else. Strict decoding refuses any other
+// issue titles, bodies, child dependencies and the labels to file them with
+// (spektacular's publish.github.labels), nothing else. Strict decoding refuses any other
 // field, so a request can never choose the repository, the branch or the
 // requester; the hive takes those from the session record when it acts on the
 // request. No token, and nothing from sessionEnvForbidden, is involved.
@@ -163,6 +164,9 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	}
 	for i := range req.Children {
 		req.Children[i].BlockedBy = deduped[i]
+	}
+	if req.Labels, err = crux.NormaliseUserSessionPublishLabels(req.Labels); err != nil {
+		return nil, err
 	}
 	if len(req.Plan) > 0 {
 		if err := crux.ValidateUserSessionPublishPlan(req.Plan); err != nil {
