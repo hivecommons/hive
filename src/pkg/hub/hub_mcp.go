@@ -401,14 +401,15 @@ type hubMCPRegistryHive struct {
 // (publicRegistryHivesLocked), hosted and self-hosted alike, ordered by ID.
 // The caller's own private hives are not added: listing is not access.
 func (s *HubServer) hubMCPRegistry(now time.Time) []hubMCPRegistryHive {
+	livePrivate := livePrivateSaaSHiveIDs(listSaaSHives())
+	s.sweepStaleHives()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	public := s.publicRegistryHivesLocked()
+	public := s.publicRegistryHivesLocked(livePrivate)
 	out := make([]hubMCPRegistryHive, 0, len(public))
 	for _, h := range public {
-		row := hubMCPRegistryHive{ID: h.ID, Name: h.Name, Type: h.HiveType, Org: h.Org, Repos: append([]string{}, h.Repos...), Version: h.Version}
+		row := hubMCPRegistryHive{ID: h.ID, Name: h.Name, Type: h.HiveType, Org: h.Org, Repos: append([]string{}, h.Repos...), Version: h.Version, Online: h.Online}
 		if age, known := heartbeatAge(h.LastHeartbeat, now); known {
-			row.Online = age <= maxHeartbeatAge
 			seconds := int64(age / time.Second)
 			row.HeartbeatAgeSeconds = &seconds
 		}
@@ -429,9 +430,11 @@ type hubMCPTrustTier struct {
 // public leaderboard lists it: the same rows and tiers GET /api/registry
 // already publishes. A tier on one hive grants nothing on another.
 func (s *HubServer) hubMCPTrustTiers(login string) []hubMCPTrustTier {
+	livePrivate := livePrivateSaaSHiveIDs(listSaaSHives())
+	s.sweepStaleHives()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	public := s.publicRegistryHivesLocked()
+	public := s.publicRegistryHivesLocked(livePrivate)
 	out := []hubMCPTrustTier{}
 	for _, h := range public {
 		for _, lb := range h.Leaderboard {
@@ -484,9 +487,8 @@ func (s *HubServer) hubMCPHives(actor string, user *SaaSUser, now time.Time) []h
 		return user.Hives[id] == roleOwner && !accessGrantExpired(user.HiveExpiry[id], now)
 	}
 	visible := make(map[string]hubMCPHive)
-	privateHosted := make(map[string]bool)
-	for _, h := range listSaaSHives() {
-		privateHosted[h.ID] = !h.IsPublic
+	saasHives := listSaaSHives()
+	for _, h := range saasHives {
 		if admin || grantedOwner(h.ID) || canonicalEqual(h.Owner, actor) {
 			name := h.ProjectName
 			if name == "" {
@@ -506,25 +508,19 @@ func (s *HubServer) hubMCPHives(actor string, user *SaaSUser, now time.Time) []h
 		}
 	}
 
-	// Match the public registry's stale-row and duplicate rules without
-	// mutating it. Private rows require an existing owner authorization;
-	// a legacy spoke's self-reported Owner is not proof of ownership.
+	// Public rows are exactly the public registry's (publicRegistryHivesLocked);
+	// other rows need an existing owner authorization: a legacy spoke's
+	// self-reported Owner is not proof of ownership.
+	livePrivate := livePrivateSaaSHiveIDs(saasHives)
+	s.sweepStaleHives()
 	s.mu.RLock()
-	publicHostedNames := make(map[string]bool)
-	for _, h := range s.registry.Hives {
-		if h.HiveType == "hosted" && h.IsPublic && !privateHosted[h.ID] {
-			if age, ok := heartbeatAge(h.LastHeartbeat, now); !ok || age <= staleRemoveAge {
-				publicHostedNames[h.Name] = true
-			}
-		}
+	publicIDs := make(map[string]bool)
+	for _, h := range s.publicRegistryHivesLocked(livePrivate) {
+		publicIDs[h.ID] = true
 	}
 	for _, h := range s.registry.Hives {
-		age, known := heartbeatAge(h.LastHeartbeat, now)
-		online := known && age <= maxHeartbeatAge
-		public := h.IsPublic && !privateHosted[h.ID] && (!known || age <= staleRemoveAge) &&
-			(h.HiveType == "hosted" || online || !publicHostedNames[h.Name])
 		row, authorized := visible[h.ID]
-		if !public && !authorized && !admin && !grantedOwner(h.ID) {
+		if !publicIDs[h.ID] && !authorized && !admin && !grantedOwner(h.ID) {
 			continue
 		}
 		if !authorized {
@@ -532,8 +528,8 @@ func (s *HubServer) hubMCPHives(actor string, user *SaaSUser, now time.Time) []h
 		} else if row.Type != "hosted" && h.Name != "" {
 			row.Name = h.Name
 		}
-		row.Online = online
-		if known {
+		row.Online = h.Online
+		if age, known := heartbeatAge(h.LastHeartbeat, now); known {
 			seconds := int64(age / time.Second)
 			row.HeartbeatAgeSeconds = &seconds
 		}
