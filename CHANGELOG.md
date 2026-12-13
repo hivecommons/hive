@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.176.0)
+
+### Added
+
+- `hivectl tui`: `c` on the Agents pane opens agent controls for the selected agent — restart, reset restarts, reasoning effort, backend switch and pin/unpin — with the web dashboard's options and owner-only endpoints. Every write is behind a y/n question naming the agent and the change, stays bound to that agent across roster refreshes, shows the server's error when refused, and refreshes the row after success ([#23375](https://github.com/hivecommons/hive/issues/23375)).
+
 ## 2026-12-13 (v6.175.2)
 
 ### Fixed
