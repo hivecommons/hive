@@ -1,0 +1,1 @@
+- The contributor relay now watches its own container's cgroup memory: when the kernel OOM-kills a process at the container memory limit, or memory pressure stays at a full stall, the relay logs it, reports it to the hub with the task's progress, and tells the agent once in the pane not to rerun the command locally (#23658).
