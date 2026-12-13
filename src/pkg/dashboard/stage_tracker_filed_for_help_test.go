@@ -35,14 +35,15 @@ func filedForHelpTestBuild(cfg *config.Config, status *StatusPayload, issue gith
 }
 
 func scannerOnlyHiveConfig(releaseAfter string) *config.Config {
+	acmmLevel := 5
 	return &config.Config{
+		ACMMLevel: &acmmLevel,
 		Project: config.ProjectConfig{
 			Org:                      "Danathar",
 			Repos:                    []string{"sensi"},
 			FiledForHelpReleaseAfter: releaseAfter,
 		},
 		Governor: config.GovernorConfig{
-			ACMM: config.ACMMConfig{Level: 5},
 			Modes: map[string]config.ModeConfig{
 				"idle": {
 					Cadences: map[string]config.Cadence{
@@ -199,7 +200,7 @@ func TestStageTrackerFiledForHelpClaimableVariantsStayActionable(t *testing.T) {
 			status: func() *StatusPayload { return &StatusPayload{ContributorPool: &ContributorPoolStatus{}} },
 			issue: func() github.Issue {
 				iss := baseIssue
-				iss.LinkedPRs = []github.LinkedPR{{Number: 790, State: "open"}}
+				iss.LinkedPRs = []github.IssueLinkedPR{{Number: 790, State: "open"}}
 				return iss
 			},
 		},
