@@ -1207,7 +1207,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				return
 			}
 			if hold, held := activeIssues[itemKey]; held {
-				filtered[filterInFlight]++
+				// A claim the ledger refused at commit on an earlier pass of
+				// this ready stays an admission refusal in the filter counts,
+				// as it was before the rescan (#23609).
+				if strings.HasPrefix(hold, issueHoldRefusedAtCommit) {
+					filtered[filterAdmission]++
+				} else {
+					filtered[filterInFlight]++
+				}
 				if h.inFlightSkipChanged(itemKey, hold) {
 					h.logger.Info("[contribute-ws] skip: issue is held",
 						"username", decisionUsername(c), "repo", repo.Full, "number", number, "hold", hold)
