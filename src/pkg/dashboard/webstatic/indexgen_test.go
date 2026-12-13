@@ -3,6 +3,7 @@ package webstatic
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -131,5 +132,72 @@ func TestConcatIndexErrors(t *testing.T) {
 	}
 	if _, err := ConcatIndex(fstest.MapFS{"manifest.txt": {Data: []byte("head.html\n")}}); err == nil {
 		t.Error("manifest naming a missing file accepted")
+	}
+}
+
+func TestStripCSSComments(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"no comments", "a{b:c}", "a{b:c}"},
+		{"whole line", "a{\n  /* note */\n  b:c;\n}\n", "a{\n  b:c;\n}\n"},
+		{"multi-line block", "  /* one\n     two */\nx{}\n", "x{}\n"},
+		{"crlf whole line", "/* n */\r\nx{}\r\n", "x{}\r\n"},
+		{"trailing", "  --x: 1;  /* why */\n", "  --x: 1;\n"},
+		{"trailing at eof", "x{} /* end */", "x{}"},
+		{"leading", "  /* why */ x{}\n", "  x{}\n"},
+		{"between blanks", "x{a:1 /* c */ b:2}", "x{a:1 b:2}"},
+		{"blank after only", "x{a:1;/* c */ b:2}", "x{a:1; b:2}"},
+		{"sandwiched kept", ".a/**/.b{}", ".a/**/.b{}"},
+		{"double-quoted string", `a{content:"/* x */"}`, `a{content:"/* x */"}`},
+		{"single-quoted string", `a{content:'/* x */'}`, `a{content:'/* x */'}`},
+		{"escaped quote in string", `a{content:"\"/* x */"}`, `a{content:"\"/* x */"}`},
+		{"unquoted url", "a{b:url(data:x/*y*/z)}", "a{b:url(data:x/*y*/z)}"},
+		{"quoted url", `a{b:url( "/*" )}`, `a{b:url( "/*" )}`},
+		{"url inside ident is not a url", "a{b:xurl(1) /* c */\n}", "a{b:xurl(1)\n}"},
+		{"unterminated kept", "a{}\n/* open", "a{}\n/* open"},
+		{"comment containing slash-star", "/* the author/* label */\nx{}\n", "x{}\n"},
+	} {
+		if got := string(StripCSSComments([]byte(tc.in))); got != tc.want {
+			t.Errorf("%s: StripCSSComments(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestConcatIndexStripsOnlyCSSComments pins that comment stripping applies to
+// *.css sources and leaves every other source byte-exact (#23619).
+func TestConcatIndexStripsOnlyCSSComments(t *testing.T) {
+	fsys := fstest.MapFS{
+		IndexManifestName: {Data: []byte("head.html\ncss/a.css\njs/b.js\n")},
+		"head.html":       {Data: []byte("<style>/* html */\n")},
+		"css/a.css":       {Data: []byte("  /* gone */\n  a{b:c} /* gone */\n")},
+		"js/b.js":         {Data: []byte("</style><script>/* kept */</script>\n")},
+	}
+	got, err := ConcatIndex(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "<style>/* html */\n  a{b:c}\n</style><script>/* kept */</script>\n"; string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// TestIndexHTMLStyleBlocksCarryNoCSSComments guards the served shell budget
+// (TestDashboardScriptRealIndexShellBudget): the ~670 authoring comments in
+// static-src/css/** (~130 KB) must not ship inside the <style> blocks of the
+// generated static/index.html (#23619).
+func TestIndexHTMLStyleBlocksCarryNoCSSComments(t *testing.T) {
+	raw, err := os.ReadFile("../static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	styleRE := regexp.MustCompile(`(?s)<style[^>]*>(.*?)</style>`)
+	blocks := styleRE.FindAllSubmatch(raw, -1)
+	if len(blocks) == 0 {
+		t.Fatal("no <style> blocks found in static/index.html")
+	}
+	for i, m := range blocks {
+		if j := bytes.Index(m[1], []byte("/*")); j >= 0 {
+			end := min(len(m[1]), j+80)
+			t.Errorf("<style> block %d still carries a CSS comment: %q; regenerate with `make dashboard-gen`", i, m[1][j:end])
+		}
 	}
 }
