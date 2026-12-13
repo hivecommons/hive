@@ -1,0 +1,1 @@
+- The Activity Monitor shows role credit badges (spektacular, decomposer, consolidator) on hive-made issues, read from a growing `<!-- hive:credit=... -->` body marker the relay stamps on decomposition children and spektacular stamps on the tasks it files.
