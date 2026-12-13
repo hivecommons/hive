@@ -8,8 +8,8 @@ write takes a two-step confirmation.
 
 It is available on the `v6` line only.
 
-To list hives across a hub rather than operate on one hive, use the
-[read-only Hub MCP](hub-mcp.md).
+To list hives across a hub, or to make a small set of writes on a hosted hive
+from one hub session, use the [Hub MCP](hub-mcp.md).
 
 **On this page:** [Quick start](#quick-start) ·
 [Authentication](#authentication) · [Connect your client](#connect-your-client) ·

@@ -1057,6 +1057,7 @@ type HubServer struct {
 	hostedPodIncidents  map[string]hostedPodIncident
 	hostedPodNotified   map[string]time.Time
 	activity            activityStore       // per-hive activity digests, memory only (#15951); leaf lock
+	hubMCPConfirms      hubMCPConfirmStore  // hub MCP write confirmations this hub issued, memory only (#23472); leaf lock
 	publicActivity      publicActivityCache // short-TTL anonymous activity body (#16111)
 	saveCh              chan struct{}
 	// provisionState* are the in-memory half of the provisioning recovery
@@ -3965,19 +3966,19 @@ func (s *HubServer) consumePendingGitHubAppConfig(hiveID string) *HeartbeatGitHu
 	return cfg
 }
 
-func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	offlineEvents := s.markStaleHives()
-	s.mu.Unlock()
-	s.flushOfflineEvents(offlineEvents)
-	s.mu.RLock()
+// publicRegistryHivesLocked returns copies of the registry rows the public
+// registry serves: public hives only, without a duplicate offline BYO row
+// of a public hosted hive, and without the admin-only fields. The hub MCP's
+// list_registry and contributor_trust_tiers read the same rows (#23473).
+// The caller holds s.mu.
+func (s *HubServer) publicRegistryHivesLocked() []RegistryEntry {
 	hostedNames := make(map[string]bool)
 	for _, h := range s.registry.Hives {
 		if h.IsPublic && h.HiveType == "hosted" {
 			hostedNames[h.Name] = true
 		}
 	}
-	filtered := Registry{UpdatedAt: s.registry.UpdatedAt}
+	var out []RegistryEntry
 	for _, h := range s.registry.Hives {
 		if !h.IsPublic {
 			continue
@@ -3993,8 +3994,18 @@ func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
-		filtered.Hives = append(filtered.Hives, h)
+		out = append(out, h)
 	}
+	return out
+}
+
+func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	offlineEvents := s.markStaleHives()
+	s.mu.Unlock()
+	s.flushOfflineEvents(offlineEvents)
+	s.mu.RLock()
+	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked()}
 	// #5691: repo-ownership overlaps, derived from the repo lists already in the
 	// response. Computed over the FILTERED set so the answer is consistent with
 	// the hives the caller can actually see — naming a conflict with a hive that

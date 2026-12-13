@@ -1,7 +1,8 @@
 # Hub MCP
 
-On v6, `POST /api/hub/mcp` on the **hub** lists hives and reports their
-heartbeat health; it does not operate on a spoke. It uses the same stateless JSON-RPC 2.0 format as the
+On v6, `POST /api/hub/mcp` on the **hub** lists hives, reports their
+heartbeat health, reads the public registry, and forwards a small set of
+writes to one hosted hive at a time. It uses the same stateless JSON-RPC 2.0 format as the
 [admin MCP](admin-mcp.md#http-endpoint): one request per POST, a 64 KiB
 request limit, and tool results in a text content block containing `data`.
 
@@ -10,8 +11,10 @@ must include a same-origin `Origin` or `Referer`. Missing or invalid
 sessions return 401. Spoke credentials and GitHub bearer tokens are not
 accepted on this endpoint.
 
-Use `tools/list` to discover the two read-only tools, `list_hives` and
-`fleet_health`, or call one directly:
+Use `tools/list` to discover the read-only tools (`list_hives`,
+`fleet_health`, `list_registry` and `contributor_trust_tiers`) and the two
+write tools (`write_preview` and `write_confirm`, see [Writes](#writes)), or
+call one directly:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hives","arguments":{}}}
@@ -59,7 +62,98 @@ do not report a model ladder over the heartbeat yet, so the per-agent
 credential fields are never returned. Rows are ordered and paged like
 `list_hives`.
 
+## list_registry
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_registry","arguments":{}}}
+```
+
+`list_registry` returns the hives the public registry (`GET /api/registry`)
+already shows to anyone, hosted and self-hosted alike. Each row has `id`,
+`name`, `hive_type`, `org`, `repos`, `version`, `online` and
+`heartbeat_age_seconds`. Unlike `list_hives`, it never adds the caller's own
+private hives. Being listed grants no access to a hive. Rows are ordered and
+paged like `list_hives`.
+
+## contributor_trust_tiers
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"contributor_trust_tiers","arguments":{"login":"octocat"}}}
+```
+
+`contributor_trust_tiers` takes a `login` and returns one row per public hive
+whose public leaderboard lists that contributor: `hive_id`, `hive_name` and
+`trust_tier`. The login matches without regard to case. These are the same
+tiers the public registry already publishes. Each hive sets its own tier; a
+tier on one hive grants nothing on another, and this tool changes nothing.
+Rows are ordered and paged like `list_hives`.
+
+## Writes
+
+The hub can forward a write to **one hosted hive per call**, through that
+hive's own [admin MCP preview and confirm](admin-mcp.md#writes). The
+operations are:
+
+| Operation       | Does                                 | Arguments          |
+| --------------- | ------------------------------------ | ------------------ |
+| `agent.backend` | Set an agent's backend               | `agent`, `backend` |
+| `agent.model`   | Set an agent's model                 | `agent`, `model`   |
+| `agent.nudge`   | Kick an agent with a verbatim prompt | `agent`, `prompt`  |
+| `agent.pause`   | Pause an agent's lane                | `agent`            |
+| `agent.resume`  | Resume an agent's lane               | `agent`            |
+
+The arguments are the admin MCP's own; see
+[Registered operations](admin-mcp.md#registered-operations).
+
+1. **`write_preview`** with `hive`, `operation` and `args`. Nothing changes.
+   The answer is the hive's own preview with its `confirmation_id`, and
+   `hive` set to the hive you named.
+2. **`write_confirm`** with the same `hive` and the `confirmation_id`. The
+   hub sends a confirm only for a `confirmation_id` it returned to you from a
+   `write_preview` on that hive that has not expired or already run. It keeps
+   these in memory, so after a hub restart you preview again.
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write_preview","arguments":{"hive":"hosted-example","operation":"agent.pause","args":{"agent":"scanner"}}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"write_confirm","arguments":{"hive":"hosted-example","confirmation_id":"<id from the preview>"}}}
+```
+
+Who may write:
+
+- **Your role on that hive, checked at both steps.** You need owner or
+  read-write on the hive: its owner, or an unexpired grant. A hub session alone
+  is not enough, a read grant is not enough, and hub admin is not a role on a
+  hive. A grant removed after the preview refuses the confirm.
+- **The hive decides too.** The hub sends the call to the hive's own
+  `/api/admin/mcp` at `https://<hive>.<spoke domain>`, the same request your
+  browser makes to that hive. The hive resolves your role again, refuses a
+  confirmation previewed by someone else, checks its
+  `admin_mcp.writes_enabled` switch again at confirm, and records the write in
+  its own audit log as you.
+- **No per-hive credential.** The hub forwards only your own hub session to
+  the hive. It never reads, sends or stores a hive's dashboard token or any
+  other per-hive credential, and it copies no response header back. Results
+  pass through the same credential masking as admin MCP reads.
+
+A refused write still answers with a result, carrying `hive`, `error` and
+`message`:
+
+| `error`                          | Meaning                                                                                       |
+| -------------------------------- | --------------------------------------------------------------------------------------------- |
+| `no_write_role`                  | You hold no owner or read-write role on that hive, or the hub has no hosted hive by that ID.  |
+| `self_hosted_writes_unsupported` | The hive is self-hosted. Hub writes reach hosted hives only; use that hive's own admin MCP.   |
+| `unknown_confirmation`           | The hub issued no unexpired `confirmation_id` with that value to you for that hive.           |
+| `hive_refused`                   | The hive refused the call, for example because its writes are off; `message` says why.       |
+| `hive_unreachable`               | The hub could not reach the hive.                                                             |
+| `invalid_hive_response`          | The hive's answer could not be read.                                                          |
+
+An operation outside the table above, or a `hive` that is not a single
+lowercase DNS label, is an invalid-arguments error.
+
 ## Audit
 
 The hub logs each POST's actor, tool or protocol operation, and outcome
-without logging arguments or credentials.
+without logging arguments or credentials. For `write_preview` and
+`write_confirm` the record also names the `target` hive and the `operation`
+(at confirm, the operation recorded at preview, whatever the outcome), and the outcome is `ok` or the `error` code above. The hive keeps its own
+audit record of a confirmed write.
