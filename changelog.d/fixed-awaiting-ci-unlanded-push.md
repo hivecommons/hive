@@ -1,0 +1,1 @@
+- An awaiting-ci note on an in-place adopted PR whose head has not moved no longer claims a fix was pushed or that the sweep will merge when green; it says no push has landed yet.
