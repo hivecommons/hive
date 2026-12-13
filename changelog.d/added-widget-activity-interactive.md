@@ -1,1 +1,0 @@
-- The Activity detail widget lists every item the hive sends (scrollable, drag-resizable and persisted), rows are clickable — needs-human rows open the hive's activity monitor where the approve, adopt and let-hive-decide actions live, other rows open their GitHub item — and the footer only claims "+N more" for the server's own cap.

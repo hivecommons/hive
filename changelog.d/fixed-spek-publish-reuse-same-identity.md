@@ -1,1 +1,0 @@
-- A Spek publish now reuses an open issue with the same title only when it is the same spec (and the same task for a child); an issue from another spec is never noted, linked or used as a blocker, and the publish stops with 409 so the task can be renamed (#23692).

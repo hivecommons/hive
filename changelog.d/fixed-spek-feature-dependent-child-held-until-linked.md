@@ -1,1 +1,0 @@
-- A multi-task feature publish files each dependent child with `hold` and links its blocked-by edges right away, taking the hold off only once every edge exists, so a dependent task is never offered before its blockers, even when a later child fails to file (#23694).

@@ -1,1 +1,0 @@
-- A released Spek RFC whose checklist edit the write-back policy refused is no longer treated as finished; a later sweep makes the edit once the policy allows it, without the issue having to change (#23708).

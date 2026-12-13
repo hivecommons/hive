@@ -11,6 +11,35 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.196.0)
+
+### Added
+
+- The Activity detail widget lists every item the hive sends (scrollable, drag-resizable and persisted), rows are clickable — needs-human rows open the hive's activity monitor where the approve, adopt and let-hive-decide actions live, other rows open their GitHub item — and the footer only claims "+N more" for the server's own cap.
+
+### Fixed
+
+- Parent auto-close no longer closes a parent as completed when none of its children was closed as completed, for example when every child was closed not planned or as a duplicate.
+- Activity Monitor PR rows now show the role credit badges from the PR body's `hive:credit` marker, in order, as issue rows already did (#23707).
+- A low or info review note on a dependency bot's PR (Renovate, Dependabot) that can only be fixed on the base branch is now filed as a follow-up item the hive can work, instead of staying on a branch the bot rewrites on each run (#23644).
+- A multi-task feature published from an Inception session now lists its filed children on the feature issue as a `- [ ] #N — Title` Children checklist, so each entry is ticked when its child completes (#23696).
+- Feature issues published from an Inception session (the single issue, a multi-task parent and each child) now carry the `hive:credit=spektacular` producer credit, so the Activity Monitor shows the Spektacular role (#23705).
+- Re-publishing a multi-task feature now finds its feature issue by the spec's `artifact_id`: an unchanged retry completes the same family, and a changed plan after children were filed is refused with 409 naming the feature issue instead of mixing the old and new tasks (#23703).
+- A multi-task feature published from an Inception session now carries `<!-- hive:bundle separate -->` on the feature issue itself, where the scheduler reads it, so its tasks are worked as one PR each (#23697).
+- A one-task feature publish whose task has the same title as the feature is now filed as that one issue instead of being refused as a repeated title (#23700).
+- A parent's child checklist that is added or edited after a child already closed as completed is now ticked on the next stage sweep instead of waiting for another child to close or a restart (#23704).
+- A multi-task feature publish files each dependent child with `hold` and links its blocked-by edges right away, taking the hold off only once every edge exists, so a dependent task is never offered before its blockers, even when a later child fails to file (#23694).
+- The Inception hand-off example in the session guidance and the **Publish spec…** dialog is now valid JSON that the hive accepts as written: one `kind`, the spec's `spek:publish` umbrella marker, and a `depends_on` that names a task of the plan (#23702).
+- A Spek RFC or feature parent with a plan is no longer auto-closed while a planned task still has no filed child, even when every child filed so far is closed (#23693).
+- A Spek publish that carries a plan is now refused, before pushing or filing anything, when `rfc.body` lacks the spec's GitHub `spek:publish` umbrella marker, instead of filing an RFC whose plan can never be released (#23698).
+- A Spek publish now reuses an open issue with the same title only when it is the same spec (and the same task for a child); an issue from another spec is never noted, linked or used as a blocker, and the publish stops with 409 so the task can be renamed (#23692).
+- Changing **Publish as** in the Publish spec… dialog now files the title the chosen kind needs: an RFC gets an `RFC: ` prefix so it is held for discussion, and a feature drops `RFC:` even behind an existing `[spektacular]` tag (#23706).
+- The Spek RFC release sweep now checks each filed child's blocked-by links on every pass and adds any that are missing, so a child whose link was never written (an interrupted pass or a failed write) is no longer offered as unblocked (#23695).
+- A released Spek RFC whose checklist edit the write-back policy refused is no longer treated as finished; a later sweep makes the edit once the policy allows it, without the issue having to change (#23708).
+- The tasks a released Spek RFC files now get the labels the RFC was published with (those the repository still has), instead of none, without copying the RFC's own approval or hold labels (#23699).
+- A delivered Spek RFC labelled `proposal` now closes with its last child even when the enumeration lists it only as a work-detail row, which carries no body (#23709).
+- A Spek publish now refuses, before pushing or filing anything, a plan task `id` that its `spek:publish` marker cannot carry exactly (for example `docs--linux` or non-ASCII), and a feature child is never filed with the placeholder `task=spec` instead of its own id (#23701).
+
 ## 2026-12-13 (v6.195.0)
 
 ### Added
