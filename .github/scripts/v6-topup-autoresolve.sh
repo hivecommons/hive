@@ -19,11 +19,15 @@
 #     `git rev-parse HEAD:src/scripts`, so whenever both lines touched
 #     src/scripts the two pins differ. Re-pin it to the merged src/scripts
 #     tree (the merge of two already-reviewed trees; the top-up PR shows it).
-#   - UU src/pkg/dashboard/static/index.html: a generated artifact. Regenerate
-#     it with v6's canonical generator, provided no static-src file is itself
-#     conflicted. Only the inputs come from the merged tree.
 #
 # Deliberately NOT a known pattern:
+#   - UU src/pkg/dashboard/static/index.html. It is generated from static-src/,
+#     and since #23619 the generator strips CSS comments, so concatenating the
+#     parts here no longer reproduces it. Running the Go generator instead
+#     would execute src/pkg code from the v6 tree, which CODEOWNERS does not
+#     cover, in a job whose checkout holds the workflows-write push credential
+#     (v6-topup.yml). A conflict there goes to a human, who resolves static-src/
+#     and runs `make dashboard-gen`.
 #   - UU src/pkg/config/config.go. v6 split the monolith into topical files
 #     (#9386, #9956), and an earlier version of this script kept v6's side of
 #     any config.go conflict. A conflict there means v5 changed config.go since
@@ -37,19 +41,21 @@ set -euo pipefail
 
 PIN_FILE=.github/scripts/integration-governance.cjs
 INDEX_FILE=src/pkg/dashboard/static/index.html
-STATIC_SRC=src/pkg/dashboard/static-src
 PIN_RE="^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';\$"
 
 unmerged="$(git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU) ' || true)"
 [ -n "$unmerged" ] || { echo "v6-topup-autoresolve: no conflicts to resolve"; exit 1; }
 
-known='^DU discord/|^(DU|UD) \.github/workflows/discord-syntax\.yml$|^UU CHANGELOG\.md$|^UU \.github/scripts/integration-governance\.cjs$|^UU src/pkg/dashboard/static/index\.html$'
+known='^DU discord/|^(DU|UD) \.github/workflows/discord-syntax\.yml$|^UU CHANGELOG\.md$|^UU \.github/scripts/integration-governance\.cjs$'
 if unknown="$(printf '%s\n' "$unmerged" | grep -vE "$known")"; then
   echo "v6-topup-autoresolve: conflicts outside the known patterns:"
   printf '%s\n' "$unknown"
   if printf '%s\n' "$unknown" | grep -q ' src/pkg/config/config\.go$'; then
     echo "v6-topup-autoresolve: v5 changed src/pkg/config/config.go, which v6 split into topical files;"
     echo "  port v5's change by hand: git diff \$(git merge-base HEAD MERGE_HEAD) MERGE_HEAD -- src/pkg/config/config.go"
+  fi
+  if printf '%s\n' "$unknown" | grep -q ' src/pkg/dashboard/static/index\.html$'; then
+    echo "v6-topup-autoresolve: $INDEX_FILE is generated; resolve static-src/, then run make dashboard-gen and stage it"
   fi
   exit 1
 fi
@@ -71,7 +77,6 @@ pin_hunks_only() {
   ' "$1"
 }
 
-regen_index=0
 repin=0
 resolved=0
 while IFS= read -r entry; do
@@ -99,9 +104,6 @@ while IFS= read -r entry; do
       fi
       repin=1
       ;;
-    "UU $INDEX_FILE")
-      regen_index=1
-      ;;
     *)
       echo "v6-topup-autoresolve: unhandled entry: $entry"
       exit 1
@@ -109,22 +111,6 @@ while IFS= read -r entry; do
   esac
   resolved=$((resolved + 1))
 done <<<"$unmerged"
-
-if [ "$regen_index" = 1 ]; then
-  # Concatenating the parts ourselves would ship the CSS comments again.
-  # Run trusted HEAD code, not a Makefile or Go package from the pending merge.
-  if ! git diff --quiet HEAD -- src/pkg/dashboard/webstatic/indexgen.go src/pkg/dashboard/webstatic/gen; then
-    echo "v6-topup-autoresolve: generator changed during the merge; regenerate index.html manually"
-    exit 1
-  fi
-  (
-    generator="$(mktemp -d)"
-    git worktree add --quiet --detach "$generator" HEAD
-    trap 'git worktree remove "$generator"' EXIT
-    go -C "$generator/src" run ./pkg/dashboard/webstatic/gen -src "$PWD/$STATIC_SRC" -out "$PWD/$INDEX_FILE"
-  )
-  git add -- "$INDEX_FILE"
-fi
 
 if [ "$repin" = 1 ]; then
   # Stage a placeholder so the index has no unmerged entries, then read the

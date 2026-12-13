@@ -175,14 +175,13 @@ func stripCSSComments(src []byte) []byte {
 				// Trailing comment: drop the blanks before it, keep the line break.
 				out = out[:m]
 				i = k
-			case atBOL || m < len(out) || k > j:
-				// Leading comment, or one separated from content by blanks on
-				// at least one side: dropping it cannot fuse tokens.
-				if atBOL || m < len(out) {
-					i = k
-				} else {
-					i = j
-				}
+			case atBOL || m < len(out):
+				// Leading comment, or blanks already precede it: drop it and the
+				// blanks after it; the blanks before still separate tokens.
+				i = k
+			case k > j:
+				// Blanks follow it: drop just the comment.
+				i = j
 			default:
 				out = append(out, "/**/"...)
 				i = j
