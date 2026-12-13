@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.190.0)
+
+### Added
+
+- **Publish spec…** and the spek hand-over now take a `kind` (`rfc` or `feature`): an RFC is decided before work, while a feature issue is released at publish time, and a multi-task plan is filed as ordered children with native blocked-by links. The New session form and the publish dialog let the person choose the output, configured `publish.github.labels` are applied where the repository has them, and the sessions API reference documents both ([#23574](https://github.com/hivecommons/hive/issues/23574), [#23578](https://github.com/hivecommons/hive/issues/23578), [#23580](https://github.com/hivecommons/hive/issues/23580), [#23581](https://github.com/hivecommons/hive/issues/23581), [#23560](https://github.com/hivecommons/hive/issues/23560)).
+- **Fleet work on the Operations tab now shows what the hive's own agents are working on.** A hive agent appears while it holds an issue or PR (fixing, reviewing, rework or CI repair) with its role, the item, start time and backend/model; idle and sweeping agents are not shown. Every row is labelled Hive or Contributor, a Hive scope chip joins Mine, All contributors is now Everyone, and the Active, Reworking PRs and Review requests filters include hive work. Hive rows carry only public-safe fields, never prompts, logs or pane output (#23606).
+
+### Fixed
+
+- The Activity Monitor, `/api/stage-tracker` and the activity-detail Übersicht widget now report one number for the work queue: the payload gains a `rows` field — the monitor's header count, which draws a PR on its issue's row, folds review notes under their PR and never lists a bot Dependency Dashboard or the Hive Advisory Report — and the widget's queue, list and needs-human count are over those rows instead of every raw item, so it no longer reads 72 while the monitor reads 57. An issue row in the widget carries the lane, age and needs-human ask of the PR drawn on it, and the widget now says "+N more" whenever it draws fewer rows than the queue holds, not only past the server's 40-item bound ([#23622](https://github.com/hivecommons/hive/issues/23622)).
+- Hub MCP `list_hives` now shows the same public hives as `list_registry` and `GET /api/registry`: private hives and stale rows are excluded by one shared rule, and the online state comes from the stored registry flag ([#23626](https://github.com/hivecommons/hive/issues/23626)).
+- The Ready-work queue and the contributor assigner now share one definition of a held issue (live relay tasks, unexpired leases, claims-ledger holds, the `hive/claimed-by-human` label and bundle holds): a held issue is listed under withheld with its hold instead of as ready work, selection skips it before choosing, a claim refused at commit makes the same `ready` try the next candidate instead of answering `no_matching_work` and records the person's claim in the ledger so later readies and the queue treat the issue as held, and each in-flight skip logs its hold once per change ([#23609](https://github.com/hivecommons/hive/issues/23609)).
+
 ## 2026-12-13 (v6.189.0)
 
 ### Added

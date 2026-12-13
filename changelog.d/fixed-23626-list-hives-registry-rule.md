@@ -1,1 +1,0 @@
-- Hub MCP `list_hives` now shows the same public hives as `list_registry` and `GET /api/registry`: private hives and stale rows are excluded by one shared rule, and the online state comes from the stored registry flag ([#23626](https://github.com/hivecommons/hive/issues/23626)).
