@@ -1,0 +1,1 @@
+- The contributor-hub guard that drops a pane-scraped PR predating the assignment now logs at Info instead of Warn, so completions citing older researched PRs no longer trigger a fleet-wide `unclassified_error_repeated` self-report; the rejection is still recorded on the task run and timeline ([#23597](https://github.com/hivecommons/hive/issues/23597)).
