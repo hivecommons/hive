@@ -280,7 +280,7 @@ func TestStageTrackerRowActionsWiring(t *testing.T) {
 			t.Errorf("row actions must use the in-app dialogs, found %q", banned)
 		}
 	}
-	cssStart := strings.Index(html, "/* Row actions: a left gutter holds the select checkbox")
+	cssStart := strings.Index(html, "#activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }")
 	cssEnd := strings.Index(html, "@media (prefers-reduced-motion: reduce) { .ham-seg.active")
 	if cssStart < 0 || cssEnd < cssStart {
 		t.Fatal("row actions CSS block not found")
