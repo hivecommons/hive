@@ -191,6 +191,14 @@ jobs:
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "ref_name=$REF_NAME" >> "$GITHUB_OUTPUT"
+          # Channel ownership (#7721 Phase 2): v7 owns edge, v6 owns candidate.
+          case "$REF_NAME" in
+            v7) CHANNELS=edge ;;
+            v6) CHANNELS=candidate ;;
+            *)  CHANNELS='' ;;
+          esac
+          echo "release_branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "channels=$CHANNELS" >> "$GITHUB_OUTPUT"
           echo "Push to GHCR: $push (branch=$REF_NAME sha=$TARGET_SHA event=$EVENT release_version=${RELEASE_VERSION:-<git describe>})"
 
       # #6419: well-formed 40-hex is NOT "reachable from this branch". Without
@@ -378,8 +386,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-relays /tmp/relay-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
-
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
       # Bake the digest behind the immutable <sha7> tag (a tagged manifest is
       # never pruned as untagged), and only once an anonymous client can pull
       # it: a cluster that pulls the public hive image without a pull secret
@@ -828,7 +835,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge,candidate
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -880,8 +887,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge,candidate"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1099,7 +1106,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge,candidate
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1151,8 +1158,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge,candidate"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1386,7 +1393,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge,candidate
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1438,8 +1445,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge,candidate"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1675,7 +1682,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge,candidate
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1727,8 +1734,8 @@ jobs:
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
-          RELEASE_BRANCH: "v6"
-          CHANNELS: "edge,candidate"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
         run: |
           set -euo pipefail
           shopt -s nullglob
