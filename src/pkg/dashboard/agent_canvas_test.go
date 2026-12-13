@@ -127,10 +127,53 @@ func TestBuildHealthCanvasNeedsAttentionCard(t *testing.T) {
 	if second.Type != "link" || second.URL != canvasFixAgentsURL || second.Label == "" {
 		t.Errorf("second component = %+v, want a link card to %s", second, canvasFixAgentsURL)
 	}
+	if want := canvasNeedsAttentionAskPrefix + first.Text; first.Ask != want {
+		t.Errorf("Needs attention ask = %q, want %q", first.Ask, want)
+	}
 	for i, c := range comps {
 		if c.Title == "Needs attention" && i != 0 {
 			t.Errorf("Needs attention card at index %d, want only at 0", i)
 		}
+		if i != 0 && c.Ask != "" {
+			t.Errorf("component %d = %+v carries an ask, want only the Needs attention card", i, c)
+		}
+	}
+}
+
+// TestCanvasNeedsAttentionAskCarriesNoWritePayload pins the one-tap
+// action (hivecommons/hive#23529): the serialized Needs attention card
+// carries the prefilled ask string and no URL, body, agent, section or
+// field to write, so tapping it can only ask chat, which returns a
+// proposal the owner confirms with Apply.
+func TestCanvasNeedsAttentionAskCarriesNoWritePayload(t *testing.T) {
+	comps := canvasNeedsAttention(2, 1, 0)
+	if len(comps) != 2 {
+		t.Fatalf("components = %+v, want the attention pair", comps)
+	}
+	raw, err := json.Marshal(comps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"type":  "text",
+		"title": "Needs attention",
+		"text":  "2 agents stopped, 1 needs login.",
+		"ask":   canvasNeedsAttentionAskPrefix + "2 agents stopped, 1 needs login.",
+	}
+	if len(got) != len(want) {
+		t.Errorf("card JSON = %s, want only keys type, title, text, ask", raw)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("card JSON %q = %v, want %v", k, got[k], v)
+		}
+	}
+	if comps[1].Ask != "" {
+		t.Errorf("link card = %+v, want no ask", comps[1])
 	}
 }
 
@@ -150,6 +193,9 @@ func TestBuildHealthCanvasHealthyHasNoAttentionCard(t *testing.T) {
 	for _, c := range comps {
 		if c.Type == "text" || c.Type == "link" {
 			t.Errorf("healthy snapshot emitted %+v, want no attention card", c)
+		}
+		if c.Ask != "" {
+			t.Errorf("healthy snapshot emitted an ask on %+v, want none", c)
 		}
 	}
 	if len(comps) == 0 || comps[0].Type != "stat" || comps[0].Label != "Agents running" {
@@ -173,7 +219,7 @@ func TestCanvasNeedsAttentionWording(t *testing.T) {
 		}
 	}
 	if got := canvasNeedsAttention(0, 0, 0); got != nil {
-		t.Errorf("healthy = %+v, want nil", got)
+		t.Errorf("healthy = %+v, want nil, so no one-tap ask either", got)
 	}
 }
 
@@ -503,6 +549,12 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`var v = Number(values[i]);`,
 		`if (!isFinite(v) || v < 0) v = 0;`,
 		`Math.min(labels.length, values.length, CHART_POINT_CAP)`,
+		// One-tap ask (hivecommons/hive#23529): the action submits its
+		// prefilled ask through the same ask() a typed question uses, so
+		// a write still comes back as a proposal card needing Apply.
+		`if (!skipPin && typeof c.ask === 'string' && c.ask.trim())`,
+		`el('button', 'ask-action', 'Ask Hive to fix it')`,
+		`ask(prefilled)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
@@ -517,6 +569,56 @@ func TestAgentCanvasPageContract(t *testing.T) {
 	for _, banned := range []string{"outerHTML", "insertAdjacentHTML", "DOMParser", "createContextualFragment", "document.write"} {
 		if strings.Contains(body, banned) {
 			t.Errorf("page must not build markup from strings (%s): the chart renders from data only", banned)
+		}
+	}
+}
+
+// TestCanvasNeedsAttentionAskReachesConfigProposal posts the exact
+// prefilled ask from the Needs attention card through POST /api/chat
+// (hivecommons/hive#23529). With config assist on, a verified owner's ask
+// must reach the config-proposal path and come back as a proposal card,
+// not the deterministic agent roster. With config assist off it falls
+// back to an ordinary answer, runs no config turn, and carries the hint.
+func TestCanvasNeedsAttentionAskReachesConfigProposal(t *testing.T) {
+	for _, counts := range [][3]int{{2, 1, 0}, {0, 1, 0}, {1, 0, 3}, {0, 0, 1}} {
+		comps := canvasNeedsAttention(counts[0], counts[1], counts[2])
+		if len(comps) == 0 || comps[0].Ask == "" {
+			t.Fatalf("counts %v: no ask on %+v", counts, comps)
+		}
+		ask := comps[0].Ask
+		if !chatConfigShapedRE.MatchString(ask) {
+			t.Fatalf("ask %q is not config-shaped", ask)
+		}
+
+		s, deps, g := chatConfigServer(t, `{"agent":"scanner","section":"cadences","set":{"idle":1800},"why":"Run the stopped agent again."}`)
+		resp := chatConfigAsk(t, s, ask, true)
+		if p, _ := resp["config_proposal"].(map[string]any); p == nil || p["id"] == "" {
+			t.Fatalf("ask %q: resp = %v, want a config_proposal", ask, resp)
+		}
+		ran := false
+		for _, c := range g.calls {
+			if c.profile == chatConfigProfile {
+				ran = true
+			}
+		}
+		if !ran {
+			t.Fatalf("ask %q: config turn did not run", ask)
+		}
+
+		off := false
+		deps.Config.Chat.ConfigAssist.Enabled = &off
+		g.calls = nil
+		resp = chatConfigAsk(t, s, ask, true)
+		if resp["config_proposal"] != nil {
+			t.Fatalf("ask %q with config assist off: resp = %v, want no proposal", ask, resp)
+		}
+		if resp["config_assist_hint"] == nil {
+			t.Errorf("ask %q with config assist off: resp = %v, want the config assist hint", ask, resp)
+		}
+		for _, c := range g.calls {
+			if c.profile == chatConfigProfile {
+				t.Fatalf("ask %q: config turn ran with config assist off", ask)
+			}
 		}
 	}
 }
