@@ -1057,6 +1057,7 @@ type HubServer struct {
 	hostedPodIncidents  map[string]hostedPodIncident
 	hostedPodNotified   map[string]time.Time
 	activity            activityStore       // per-hive activity digests, memory only (#15951); leaf lock
+	hubMCPConfirms      hubMCPConfirmStore  // hub MCP write confirmations this hub issued, memory only (#23472); leaf lock
 	publicActivity      publicActivityCache // short-TTL anonymous activity body (#16111)
 	saveCh              chan struct{}
 	// provisionState* are the in-memory half of the provisioning recovery

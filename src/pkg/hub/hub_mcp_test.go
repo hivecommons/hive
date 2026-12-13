@@ -379,11 +379,31 @@ func TestHubMCPWritesForwardAsCallerToHostedHive(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = hits.Load()
-	if data, _, _ = confirm("carol", "alice-hive", carolID); data["error"] != "no_write_role" || hits.Load() != before {
+	if data, _, event = confirm("carol", "alice-hive", carolID); data["error"] != "no_write_role" || hits.Load() != before {
 		t.Fatalf("revoked caller must be refused at confirm: %#v", data)
 	}
+	wantAudit(event, "no_write_role", "alice-hive", "agent.pause")
 	if data, _, _ = preview("dave", "alice-hive", "agent.pause"); data["error"] != "no_write_role" {
 		t.Fatalf("a read grant must not write: %#v", data)
+	}
+
+	// Only a confirmation the hub issued to this caller for this hive is
+	// sent. One pending on the hive for alice but previewed outside the hub
+	// (here an operation off the hub allowlist) is refused before the hive
+	// is reached, as is the hub's own id named against another hive.
+	if err := pending.Put(context.Background(), adminmcp.PendingConfirmation{ID: "off-hub-id", Operation: "hive.restart", Hive: "dashboard", Actor: "alice", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveSaaSHive(&SaaSHive{ID: "alice-other", Owner: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	before = hits.Load()
+	for _, c := range []struct{ hive, id string }{{"alice-hive", "off-hub-id"}, {"alice-hive", "never-issued"}, {"alice-other", id}} {
+		data, _, event = confirm("alice", c.hive, c.id)
+		if data["error"] != "unknown_confirmation" || hits.Load() != before {
+			t.Fatalf("confirm %s on %s must be refused at the hub: %#v", c.id, c.hive, data)
+		}
+		wantAudit(event, "unknown_confirmation", c.hive, "")
 	}
 
 	data, body, event = confirm("alice", "alice-hive", id)
@@ -392,6 +412,7 @@ func TestHubMCPWritesForwardAsCallerToHostedHive(t *testing.T) {
 	}
 	noCredential(body)
 	wantAudit(event, "ok", "alice-hive", "agent.pause")
+	aliceRan := id
 
 	// The target turning writes off after the preview refuses the confirm.
 	data, _, _ = preview("alice", "alice-hive", "agent.resume")
@@ -401,7 +422,20 @@ func TestHubMCPWritesForwardAsCallerToHostedHive(t *testing.T) {
 	if msg, _ := data["message"].(string); data["error"] != "hive_refused" || !strings.Contains(msg, "disabled") || len(writer.paths()) != 1 {
 		t.Fatalf("writes disabled on the target must refuse the confirm: %#v", data)
 	}
-	wantAudit(event, "hive_refused", "alice-hive", "")
+	wantAudit(event, "hive_refused", "alice-hive", "agent.resume")
+
+	// A confirmation that ran is forgotten: naming it again is refused at
+	// the hub.
+	before = hits.Load()
+	if data, _, _ = confirm("alice", "alice-hive", aliceRan); data["error"] != "unknown_confirmation" || hits.Load() != before {
+		t.Fatalf("a used confirmation must not be sent again: %#v", data)
+	}
+
+	// An expired confirmation is refused at the hub.
+	s.hubMCPConfirms.issue("alice", "alice-hive", "agent.pause", map[string]any{"confirmation_id": "stale-id"}, time.Now().Add(-time.Hour))
+	if _, ok := s.hubMCPConfirms.lookup("alice", "alice-hive", "stale-id", time.Now()); ok {
+		t.Fatal("an expired confirmation must not be honoured")
+	}
 
 	before = hits.Load()
 	data, _, event = preview("alice", "byo-hive", "agent.pause")

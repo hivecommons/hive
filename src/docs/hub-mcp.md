@@ -108,7 +108,10 @@ The arguments are the admin MCP's own; see
 1. **`write_preview`** with `hive`, `operation` and `args`. Nothing changes.
    The answer is the hive's own preview with its `confirmation_id`, and
    `hive` set to the hive you named.
-2. **`write_confirm`** with the same `hive` and the `confirmation_id`.
+2. **`write_confirm`** with the same `hive` and the `confirmation_id`. The
+   hub sends a confirm only for a `confirmation_id` it returned to you from a
+   `write_preview` on that hive that has not expired or already run. It keeps
+   these in memory, so after a hub restart you preview again.
 
 ```json
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write_preview","arguments":{"hive":"hosted-example","operation":"agent.pause","args":{"agent":"scanner"}}}}
@@ -139,6 +142,7 @@ A refused write still answers with a result, carrying `hive`, `error` and
 | -------------------------------- | --------------------------------------------------------------------------------------------- |
 | `no_write_role`                  | You hold no owner or read-write role on that hive, or the hub has no hosted hive by that ID.  |
 | `self_hosted_writes_unsupported` | The hive is self-hosted. Hub writes reach hosted hives only; use that hive's own admin MCP.   |
+| `unknown_confirmation`           | The hub issued no unexpired `confirmation_id` with that value to you for that hive.           |
 | `hive_refused`                   | The hive refused the call, for example because its writes are off; `message` says why.       |
 | `hive_unreachable`               | The hub could not reach the hive.                                                             |
 | `invalid_hive_response`          | The hive's answer could not be read.                                                          |
@@ -150,6 +154,6 @@ lowercase DNS label, is an invalid-arguments error.
 
 The hub logs each POST's actor, tool or protocol operation, and outcome
 without logging arguments or credentials. For `write_preview` and
-`write_confirm` the record also names the `target` hive and the `operation`,
-and the outcome is `ok` or the `error` code above. The hive keeps its own
+`write_confirm` the record also names the `target` hive and the `operation`
+(at confirm, the operation recorded at preview, whatever the outcome), and the outcome is `ok` or the `error` code above. The hive keeps its own
 audit record of a confirmed write.

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/adminmcp"
@@ -111,6 +112,9 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 			operation = op
 			data, code := s.hubMCPWrite(r.Context(), actor, user, session, hive, adminmcp.ToolWritePreview, map[string]any{"operation": op, "args": opArgs})
 			target, writeOutcome = hive, code
+			if code == "ok" {
+				s.hubMCPConfirms.issue(actor, hive, op, data, time.Now())
+			}
 			return data, true
 		},
 	}, {
@@ -127,11 +131,9 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 			if !ok1 || !ok2 || id == "" || len(args) != 2 || !hubMCPHiveIDPattern.MatchString(hive) {
 				return nil, false
 			}
-			data, code := s.hubMCPWrite(r.Context(), actor, user, session, hive, adminmcp.ToolWriteConfirm, map[string]any{"confirmation_id": id})
-			target, writeOutcome = hive, code
-			if op, _ := data["operation"].(string); slices.Contains(hubMCPWriteOps, op) {
-				operation = op
-			}
+			var data map[string]any
+			data, writeOutcome, operation = s.hubMCPConfirm(r.Context(), actor, user, session, hive, id)
+			target = hive
 			return data, true
 		},
 	}})
@@ -180,23 +182,10 @@ const (
 // header back.
 func (s *HubServer) hubMCPWrite(ctx context.Context, actor string, user *SaaSUser, session, hiveID, tool string, arguments map[string]any) (map[string]any, string) {
 	refuse := func(code, message string) (map[string]any, string) {
-		return map[string]any{"hive": hiveID, "error": code, "message": message}, code
+		return hubMCPRefusal(hiveID, code, message)
 	}
-	if loadSaaSHive(hiveID) == nil {
-		if s.hubMCPSelfHosted(hiveID) {
-			return refuse("self_hosted_writes_unsupported", "hub MCP writes reach hosted hives only; use this hive's own admin MCP")
-		}
-		return refuse("no_write_role", "you hold no owner or read-write role on this hive")
-	}
-	role := user.Hives[hiveID]
-	if accessGrantExpired(user.HiveExpiry[hiveID], time.Now()) {
-		role = ""
-	}
-	if s.userOwnsHive(actor, hiveID) {
-		role = roleOwner
-	}
-	if role != roleOwner && role != "read-write" {
-		return refuse("no_write_role", "you hold no owner or read-write role on this hive")
+	if data, code, refused := s.hubMCPWriteRole(actor, user, hiveID); refused {
+		return data, code
 	}
 
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": arguments}})
@@ -258,6 +247,123 @@ func (s *HubServer) hubMCPWrite(ctx context.Context, actor string, user *SaaSUse
 		return data, "hive_refused"
 	}
 	return data, "ok"
+}
+
+func hubMCPRefusal(hiveID, code, message string) (map[string]any, string) {
+	return map[string]any{"hive": hiveID, "error": code, "message": message}, code
+}
+
+// hubMCPWriteRole is the hub's own check before any write reaches a hive:
+// the hive must be hosted, and the caller must hold owner or read-write on
+// it (the canonical owner, or an unexpired grant).
+func (s *HubServer) hubMCPWriteRole(actor string, user *SaaSUser, hiveID string) (map[string]any, string, bool) {
+	refuse := func(code, message string) (map[string]any, string, bool) {
+		data, code := hubMCPRefusal(hiveID, code, message)
+		return data, code, true
+	}
+	if loadSaaSHive(hiveID) == nil {
+		if s.hubMCPSelfHosted(hiveID) {
+			return refuse("self_hosted_writes_unsupported", "hub MCP writes reach hosted hives only; use this hive's own admin MCP")
+		}
+		return refuse("no_write_role", "you hold no owner or read-write role on this hive")
+	}
+	role := user.Hives[hiveID]
+	if accessGrantExpired(user.HiveExpiry[hiveID], time.Now()) {
+		role = ""
+	}
+	if s.userOwnsHive(actor, hiveID) {
+		role = roleOwner
+	}
+	if role != roleOwner && role != "read-write" {
+		return refuse("no_write_role", "you hold no owner or read-write role on this hive")
+	}
+	return nil, "", false
+}
+
+// hubMCPConfirm forwards one write_confirm and returns the result, the audit
+// outcome and the audit operation. Only a confirmation this hub issued, from
+// a successful write_preview of an allowlisted operation by the same caller
+// on the same hive and not yet expired, is sent to the hive: the hive's own
+// admin MCP would otherwise run any write pending for the caller, including
+// one previewed outside the hub's allowlist. The operation recorded at
+// preview is audited whatever the outcome.
+func (s *HubServer) hubMCPConfirm(ctx context.Context, actor string, user *SaaSUser, session, hiveID, id string) (map[string]any, string, string) {
+	op, issued := s.hubMCPConfirms.lookup(actor, hiveID, id, time.Now())
+	if data, code, refused := s.hubMCPWriteRole(actor, user, hiveID); refused {
+		return data, code, op
+	}
+	if !issued {
+		data, code := hubMCPRefusal(hiveID, "unknown_confirmation", "this hub issued no unexpired confirmation with that id to you for this hive; preview the write again")
+		return data, code, ""
+	}
+	data, code := s.hubMCPWrite(ctx, actor, user, session, hiveID, adminmcp.ToolWriteConfirm, map[string]any{"confirmation_id": id})
+	if code == "ok" {
+		s.hubMCPConfirms.remove(id)
+	}
+	return data, code, op
+}
+
+// hubMCPConfirmStore remembers each confirmation a hive returned to a hub
+// MCP write_preview, with the caller, the hive and the allowlisted operation
+// it was issued for. Memory only: after a restart a pending write is
+// previewed again. The zero value is ready to use.
+type hubMCPConfirmStore struct {
+	mu      sync.Mutex
+	pending map[string]hubMCPConfirmEntry
+}
+
+type hubMCPConfirmEntry struct {
+	actor, hive, operation string
+	expires                time.Time
+}
+
+// hubMCPConfirmMaxTTL caps how long the hub honours a confirmation whatever
+// expiry the hive reports.
+const hubMCPConfirmMaxTTL = 24 * time.Hour
+
+// issue records the confirmation_id of a successful preview. The expiry is
+// the hive's expires_at, or the admin MCP default when it is missing or out
+// of range.
+func (c *hubMCPConfirmStore) issue(actor, hive, op string, data map[string]any, now time.Time) {
+	id, _ := data["confirmation_id"].(string)
+	if id == "" || !slices.Contains(hubMCPWriteOps, op) {
+		return
+	}
+	expires := now.Add(adminmcp.DefaultConfirmationTTL)
+	if raw, ok := data["expires_at"].(string); ok {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil && t.After(now) && t.Before(now.Add(hubMCPConfirmMaxTTL)) {
+			expires = t
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending == nil {
+		c.pending = map[string]hubMCPConfirmEntry{}
+	}
+	for k, e := range c.pending {
+		if !now.Before(e.expires) {
+			delete(c.pending, k)
+		}
+	}
+	c.pending[id] = hubMCPConfirmEntry{actor: actor, hive: hive, operation: op, expires: expires}
+}
+
+// lookup returns the operation of id if this hub issued it to actor for
+// hive and it has not expired.
+func (c *hubMCPConfirmStore) lookup(actor, hive, id string, now time.Time) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.pending[id]
+	if !ok || e.actor != actor || e.hive != hive || !now.Before(e.expires) {
+		return "", false
+	}
+	return e.operation, true
+}
+
+func (c *hubMCPConfirmStore) remove(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.pending, id)
 }
 
 // hubMCPSelfHosted reports whether hiveID names a self-hosted hive the hub
