@@ -220,7 +220,7 @@ func (s *Server) linkSessionChildBlockers(ctx context.Context, gh sessionPublish
 		child.Held = true
 		return child
 	}
-	if err := gh.RemoveLabel(ctx, repo, child.Number, sessionPublishHoldLabel); err != nil {
+	if err := gh.RemoveLabel(ctx, repo, child.Number, sessionPublishHoldLabel); err != nil { // writeback:solicited the session creator published this feature from the dashboard; release its hold once every blocked-by link exists
 		child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("taking off %s: %s", sessionPublishHoldLabel, redactTokens(err.Error())))
 		child.Held = true
 	}

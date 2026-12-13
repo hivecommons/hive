@@ -609,7 +609,7 @@ func SpekChildrenChecklist(body string, plan []spekmarker.PlanTask, filed map[st
 		// A plan title is session text: escape a comment opener so it cannot
 		// become a hidden marker in a hive-authored body.
 		title := strings.ReplaceAll(strings.TrimSpace(t.Title), "<!--", "&lt;!--")
-		missing = append(missing, "- [ ] #"+strconv.Itoa(n)+" — "+title)
+		missing = append(missing, "- [ ] #"+strconv.Itoa(n)+" - "+title)
 	}
 	if len(missing) == 0 {
 		return strings.Join(lines, "\n")

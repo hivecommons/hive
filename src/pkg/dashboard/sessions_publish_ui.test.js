@@ -106,7 +106,8 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.strictEqual(declined.confirms[0].danger, false);
   assert.match(declined.confirms[0].message, /has not handed over a spec yet/);
   assert.match(declined.confirms[0].message, /\.hive\/outbound\/publish-<name>\.json/);
-  assert.match(declined.confirms[0].message, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
+  assert.match(declined.confirms[0].message, /\{"kind":"rfc","rfc":\{"title":"RFC: Widget export","body":"The spec\.\\n\\n<!-- spek:publish name=widget-export artifact_id=hive\/spec\/widget-export target=github -->"\}/);
+  assert.match(declined.confirms[0].message, /"kind" is one string: "rfc" \(the default\)/);
   assert.match(declined.confirms[0].message, /at most 20 tasks/);
   assert.doesNotMatch(declined.confirms[0].message, /hand-off guidance describes/);
   assert.deepStrictEqual(declined.toasts, []);
@@ -138,7 +139,8 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.deepStrictEqual(ended.calls, [['/abc123/publish-requests', 'GET', undefined]]);
   assert.strictEqual(ended.alerts.length, 1);
   assert.match(ended.alerts[0].msg, /Resume the session/);
-  assert.match(ended.alerts[0].msg, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
+  assert.match(ended.alerts[0].msg, /\{"kind":"rfc","rfc":\{"title":"RFC: Widget export","body":"The spec\.\\n\\n<!-- spek:publish name=widget-export artifact_id=hive\/spec\/widget-export target=github -->"\}/);
+  assert.match(ended.alerts[0].msg, /"kind" is one string: "rfc" \(the default\)/);
   assert.doesNotMatch(ended.alerts[0].msg, /hand-off guidance describes/);
 });
 

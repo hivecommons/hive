@@ -9,7 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
-// A multi-task feature's parent lists each filed child as `- [ ] #N — Title`
+// A multi-task feature's parent lists each filed child as `- [ ] #N - Title`
 // so the checklist ticker can tick it, whether or not the spec had a
 // Children section, keeping the plan block and the spec's own boxes, and
 // never listing a child twice (hivecommons/hive#23696).
@@ -21,7 +21,7 @@ func TestSessionPublishFeatureListsChildrenOnTheParent(t *testing.T) {
 	}
 	for name, spec := range map[string]string{
 		"no Children section":   "The spec.\n\n## Acceptance Criteria\n\n- [ ] the widget renders\n\n" + marker,
-		"task-id Children list": "The spec.\n\n## Children\n\n- [ ] `t1` — Setup\n- [ ] `t2` — Wire\n\n## Acceptance Criteria\n\n- [ ] the widget renders\n\n" + marker,
+		"task-id Children list": "The spec.\n\n## Children\n\n- [ ] `t1` - Setup\n- [ ] `t2` - Wire\n\n## Acceptance Criteria\n\n- [ ] the widget renders\n\n" + marker,
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, gh := newPublishTestEnv(t, publishOn())
@@ -35,7 +35,7 @@ func TestSessionPublishFeatureListsChildrenOnTheParent(t *testing.T) {
 				t.Fatalf("edits = %+v, want one edit of the parent #101", gh.edits)
 			}
 			body := gh.edits[0].body
-			for _, line := range []string{"- [ ] #102 — Setup", "- [ ] #103 — Wire"} {
+			for _, line := range []string{"- [ ] #102 - Setup", "- [ ] #103 - Wire"} {
 				if n := strings.Count(body, line); n != 1 {
 					t.Errorf("parent lists %q %d times, want once:\n%s", line, n, body)
 				}
