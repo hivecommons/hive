@@ -6262,7 +6262,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// minutes are kept so a queue of relays that are all out of
 			// quota cannot pass one issue around every scan; the quota hold
 			// always lasts five minutes longer than that.
-			quotaExhausted := isProviderQuotaExhaustion(msg.Reason)
+			quotaExhausted := isProviderQuotaExhaustion(msg.Reason) || isContributorEnvironmentFailure(msg.Reason)
 			if quotaExhausted {
 				h.holdContributorForQuota(s.contributor, failedTask, msg.Reason)
 				if failedTask != nil {
