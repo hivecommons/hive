@@ -1425,14 +1425,12 @@ func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PR
 		return review.FixDispatchStatus{}, false
 	}
 	status, ok := c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
-	if ok && status.Exhausted() {
+	if ok {
 		// A person's direction recorded after the fixer gave up earns the
 		// head one more fix, which the dispatcher kicks on its next cycle
 		// (review.DirectionGrantOpen, hivecommons/hive#23538): until it
 		// does, the PR stays fixing instead of re-parking at 085.
-		if req, found := review.DecisionAnswerFor(c.humanChangeRequests, obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA); found && review.DirectionGrantOpen(req, obs.HeadSHA, status.LastDispatched) {
-			status.Reason = ""
-		}
+		status = status.WithDirectionGrant(c.humanChangeRequests, obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
 	}
 	return status, ok
 }

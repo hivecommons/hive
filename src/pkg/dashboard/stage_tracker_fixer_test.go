@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/outputschema"
@@ -292,5 +293,45 @@ func TestFixerExhaustedDecisionQuestionAndReviewBlockerQuoteBlockingPerspective(
 	cappedAct := stageTrackerReviewActivity(pr, bundle, &capped, review.DispatchState{}, nil, now)
 	if cappedAct.Blocker != "mutation job fails on survivors" {
 		t.Fatalf("capped review activity blocker = %q, want %q", cappedAct.Blocker, "mutation job fails on survivors")
+	}
+}
+
+// hivecommons/hive#23538: right after Give direction on a fixer-exhausted PR
+// the tracker row and the overview card still said the hive would not
+// re-kick it, while the dispatcher was about to kick the fix the direction
+// earns. Both read the grant now, and read exhausted again once it is spent.
+func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
+	const repo, number, head = "acme/widget", 90, "ccc"
+	lastFix := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	state := review.DispatchState{FixAttempts: []review.FixAttempt{{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements, Dispatched: lastFix}}}
+	pr := github.PullRequest{Number: number, HeadSHA: head}
+
+	store := review.NewHumanChangeRequests("")
+	prev := repoItemDecisionChangeRequests
+	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return store }
+	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
+
+	if got := stageTrackerFixerStatus(state, repo, number, head); !got.Exhausted() {
+		t.Fatalf("no direction: status = %+v, want exhausted", got)
+	}
+	if _, excluded := cardFixerExcluded(state, nil, repo, pr); !excluded {
+		t.Fatal("no direction: card not excluded")
+	}
+
+	direction := review.HumanChangeRequest{Repo: repo, Number: number, HeadSHA: head, Source: review.HumanChangeRequestSourceDecision, Actor: "octo", Body: "drop the retry loop", RecordedAt: lastFix.Add(time.Hour)}
+	if err := store.Record(direction); err != nil {
+		t.Fatal(err)
+	}
+	if got := stageTrackerFixerStatus(state, repo, number, head); got.Excluded() {
+		t.Fatalf("direction after the last fix: status = %+v, want fixable", got)
+	}
+	if why, excluded := cardFixerExcluded(state, nil, repo, pr); excluded {
+		t.Fatalf("direction after the last fix: card excluded (%q)", why)
+	}
+
+	spent := state
+	spent.FixAttempts = append(append([]review.FixAttempt(nil), state.FixAttempts...), review.FixAttempt{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements + 1, Dispatched: direction.RecordedAt.Add(time.Minute)})
+	if got := stageTrackerFixerStatus(spent, repo, number, head); !got.Exhausted() {
+		t.Fatalf("grant spent: status = %+v, want exhausted", got)
 	}
 }

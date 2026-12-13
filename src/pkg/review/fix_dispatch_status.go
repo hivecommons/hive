@@ -44,6 +44,20 @@ func DirectionGrantOpen(req HumanChangeRequest, head string, lastDispatched time
 	return req.RecordedAt.After(lastDispatched)
 }
 
+// WithDirectionGrant clears an exhausted status's reason while a person's
+// direction standing on head holds the grant DirectionGrantOpen describes,
+// so the stage engine, the tracker and the overview cards all read the head
+// as fixable until the granted fix is kicked (hivecommons/hive#23538).
+func (s FixDispatchStatus) WithDirectionGrant(store HumanChangeRequestStore, repo string, number int, head string) FixDispatchStatus {
+	if !s.Exhausted() {
+		return s
+	}
+	if req, ok := DecisionAnswerFor(store, repo, number, head); ok && DirectionGrantOpen(req, head, s.LastDispatched) {
+		s.Reason = ""
+	}
+	return s
+}
+
 // Exhausted reports whether the fixer has hit the re-engagement cap.
 func (s FixDispatchStatus) Exhausted() bool {
 	return !s.Active && s.Reason == FixDispatchExcludedAttemptsExhausted
