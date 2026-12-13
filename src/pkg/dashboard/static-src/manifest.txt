@@ -102,6 +102,7 @@ js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
 js/sidebar.js
+js/nav-groups.js
 js/history-sparklines.js
 js/cost-trend.js
 js/stats.js

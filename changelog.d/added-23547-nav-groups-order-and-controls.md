@@ -1,0 +1,1 @@
+- Added the `nav-groups` dashboard module with saved group order normalization, empty-group hiding that preserves saved positions, heading grip and Move up/down controls, layout-lock enforcement, and display-mode non-persistence.

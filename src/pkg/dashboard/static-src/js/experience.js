@@ -150,6 +150,7 @@
         if (typeof _afterPaint === 'function') _afterPaint(function () { ocNavigate(first, true); });
         else ocNavigate(first, true);
       }
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
     function hiveExperienceApplyCollapsed(layer, level, tier, hiveID) {
       if (!layer || !Array.isArray(layer.collapsedSections)) return;
