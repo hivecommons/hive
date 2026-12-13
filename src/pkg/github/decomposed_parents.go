@@ -290,10 +290,35 @@ func (c *Client) listSubIssues(ctx context.Context, owner, repoName string, pare
 // children and how many are open; ok is false when nothing could be read.
 // A child in another repo (hivecommons/hive#18680) carries that repo.
 func (c *Client) decomposedChildren(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open int, ok bool, err error) {
+	children, open, _, ok, err = c.decomposedChildStates(ctx, owner, repoName, parent)
+	return children, open, ok, err
+}
+
+// childDelivered reports whether a child's state and state_reason say its
+// work was delivered: closed, and not closed as not planned or duplicate.
+// A closed child with no state_reason (older issues, older GHES) counts as
+// delivered, as every closed child did before hivecommons/hive#23727.
+func childDelivered(state, stateReason string) bool {
+	if !strings.EqualFold(state, "closed") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(stateReason)) {
+	case "not_planned", "duplicate":
+		return false
+	}
+	return true
+}
+
+// decomposedChildStates is decomposedChildren plus how many children were
+// delivered (childDelivered). A child closed not planned or duplicate is
+// closed but not delivered: a maintainer folding children into their
+// parent closes them that way, and nothing has been built yet
+// (hivecommons/hive#23727).
+func (c *Client) decomposedChildStates(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open, delivered int, ok bool, err error) {
 	parentFull := strings.ToLower(owner + "/" + repoName)
 	refs, err := c.listSubIssues(ctx, owner, repoName, parent)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("listing sub-issues of %s/%s#%d: %w", owner, repoName, parent, err)
+		return nil, 0, 0, false, fmt.Errorf("listing sub-issues of %s/%s#%d: %w", owner, repoName, parent, err)
 	}
 	if len(refs) > 0 {
 		for _, r := range refs {
@@ -308,20 +333,29 @@ func (c *Client) decomposedChildren(ctx context.Context, owner, repoName string,
 			if !strings.EqualFold(r.State, "closed") {
 				open++
 			}
+			if childDelivered(r.State, r.StateReason) {
+				delivered++
+			}
 		}
 		sortChildRefs(children)
-		return children, open, len(children) > 0, nil
+		return children, open, delivered, len(children) > 0, nil
 	}
-	return c.splitLedgerChildren(ctx, owner, repoName, parent)
+	return c.splitLedgerChildStates(ctx, owner, repoName, parent)
 }
 
 // splitLedgerChildren is the ledger half of decomposedChildren: each child
 // the split-parents ledger records under parent, read from its own repo.
 func (c *Client) splitLedgerChildren(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open int, ok bool, err error) {
+	children, open, _, ok, err = c.splitLedgerChildStates(ctx, owner, repoName, parent)
+	return children, open, ok, err
+}
+
+// splitLedgerChildStates is splitLedgerChildren plus the delivered count.
+func (c *Client) splitLedgerChildStates(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open, delivered int, ok bool, err error) {
 	parentFull := strings.ToLower(owner + "/" + repoName)
 	ledger, lerr := LoadSplitParents("")
 	if lerr != nil {
-		return nil, 0, false, nil
+		return nil, 0, 0, false, nil
 	}
 	for _, ref := range splitChildrenOf(ledger, parentFull, parent) {
 		childOwner, childName := owner, repoName
@@ -330,14 +364,42 @@ func (c *Client) splitLedgerChildren(ctx context.Context, owner, repoName string
 		}
 		child, _, gerr := c.client.Issues.Get(ctx, childOwner, childName, ref.Number)
 		if gerr != nil {
-			return nil, 0, false, fmt.Errorf("reading child %s/%s#%d: %w", childOwner, childName, ref.Number, gerr)
+			return nil, 0, 0, false, fmt.Errorf("reading child %s/%s#%d: %w", childOwner, childName, ref.Number, gerr)
 		}
 		children = append(children, ref)
 		if !strings.EqualFold(child.GetState(), "closed") {
 			open++
 		}
+		if childDelivered(child.GetState(), child.GetStateReason()) {
+			delivered++
+		}
 	}
-	return children, open, len(children) > 0, nil
+	return children, open, delivered, len(children) > 0, nil
+}
+
+// consolidatedRoot reports whether the parent carries the maintainer's
+// `hive:bundle consolidate` directive in its body or any comment
+// (ParseBundleDirective over both, the last directive winning). A child of
+// such a root closed not planned was folded into it, so the root is the
+// work package and is not closed from its children (hivecommons/hive#23727).
+// body is the enumerated body; when empty the issue is read live.
+func (c *Client) consolidatedRoot(ctx context.Context, owner, name string, number int, body string) (bool, error) {
+	if body == "" {
+		issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
+		if err != nil {
+			return false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, number, err)
+		}
+		body = issue.GetBody()
+	}
+	comments, err := c.listIssueComments(ctx, owner, name, number)
+	if err != nil {
+		return false, err
+	}
+	texts := []string{body}
+	for _, cm := range comments {
+		texts = append(texts, cm.GetBody())
+	}
+	return ParseBundleDirective(strings.Join(texts, "\n")) == BundleDirectiveConsolidate, nil
 }
 
 // parentAutoCloseMarker tags the close comment so a reader (or a later
@@ -379,7 +441,7 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		}
 		return false
 	}
-	children, open, ok, err := c.decomposedChildren(ctx, owner, name, in.Number)
+	children, open, delivered, ok, err := c.decomposedChildStates(ctx, owner, name, in.Number)
 	if err != nil {
 		if logger != nil {
 			logger.Warn("issue stage labels: decomposed parent children unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
@@ -388,6 +450,28 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	}
 	if !ok || open > 0 {
 		return false
+	}
+	// Every child closed not planned or duplicate means nothing was
+	// delivered: the children were folded away, not built
+	// (hivecommons/hive#23727).
+	if delivered == 0 {
+		if logger != nil {
+			logger.Debug("issue stage labels: decomposed parent not auto-closed, no child closed as completed", "repo", in.Repo, "issue", in.Number, "children", children)
+		}
+		return false
+	}
+	// A consolidated root with a child closed not planned or duplicate had
+	// that child folded into it: the root now carries the child's work, so
+	// it closes through its own PR or a person. A consolidated root whose
+	// children all completed (the decompose-time default stamp, delivered as
+	// one bundle) still closes here.
+	if delivered < len(children) {
+		if consolidated, cerr := c.consolidatedRoot(ctx, owner, name, in.Number, in.Body); cerr != nil || consolidated {
+			if logger != nil {
+				logger.Info("issue stage labels: decomposed parent not auto-closed, consolidated root with children folded into it", "repo", in.Repo, "issue", in.Number, "children", children, "error", cerr)
+			}
+			return false
+		}
 	}
 	// Only now, with every child confirmed closed, spend a timeline read:
 	// a parent a person reopened after a hive auto-close stays open.

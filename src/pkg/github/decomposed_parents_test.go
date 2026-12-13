@@ -578,3 +578,74 @@ func TestParentAutoCloseExempt_SpekUmbrella(t *testing.T) {
 		}
 	}
 }
+
+// runFoldedParentSweep sweeps parent #7 whose native sub-issues #3 and #4
+// closed with the given state_reasons, with body and comments on the
+// parent, and reports whether it was closed.
+func runFoldedParentSweep(t *testing.T, reasons [2]string, body string, comments ...string) (closed bool, res IssueStageResult) {
+	t.Helper()
+	resetParentReopenCacheForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	store.Observe(stagelabels.Key("acme/widgets", 7), stagelabels.Actionable, "actionable")
+	fake.mu.Lock()
+	fake.bodies[7] = body
+	fake.commentBodies[7] = append(fake.commentBodies[7], comments...)
+	for i, n := range []int{3, 4} {
+		fake.subIssues[7] = append(fake.subIssues[7], subIssueRef{Number: n, State: "closed", StateReason: reasons[i]})
+	}
+	fake.mu.Unlock()
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{parentInput(&IssueChildren{Total: 2, Completed: 2}, stagelabels.Actionable.Label())})
+	res = syncSeeded(t, fake, c, result, store, stageNow())
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	_, closed = fake.closed[7]
+	return closed, res
+}
+
+// hivecommons/hive#23727: a consolidated root whose children were all
+// closed not planned (folded into it) was closed as completed with "All
+// children delivered" before any work existed. It must stay open.
+func TestParentAutoClose_ConsolidatedRootFoldedChildrenStaysOpen(t *testing.T) {
+	body := "Linux desktop widgets\n" + BundleDirectiveMarker(BundleDirectiveConsolidate)
+	closed, res := runFoldedParentSweep(t, [2]string{"not_planned", "not_planned"}, body,
+		"Folded into the consolidated root.")
+	if closed || res.ParentsClosed != 0 {
+		t.Fatalf("consolidated root with folded children must stay open: closed=%v res=%+v", closed, res)
+	}
+}
+
+// Children closed not planned or duplicate are not delivered work, with or
+// without a directive on the parent.
+func TestParentAutoClose_NoCompletedChildStaysOpen(t *testing.T) {
+	for _, reasons := range [][2]string{{"not_planned", "not_planned"}, {"duplicate", "not_planned"}} {
+		closed, res := runFoldedParentSweep(t, reasons, "plain parent")
+		if closed || res.ParentsClosed != 0 {
+			t.Fatalf("reasons=%v: a parent with no completed child must stay open: closed=%v res=%+v", reasons, closed, res)
+		}
+	}
+}
+
+// A child folded into a consolidated root keeps it open even when a sibling
+// completed, and the directive is honored in a comment as well as the body.
+func TestParentAutoClose_ConsolidatedRootDirectiveInCommentStaysOpen(t *testing.T) {
+	closed, res := runFoldedParentSweep(t, [2]string{IssueStateReasonCompleted, "not_planned"}, "root",
+		"Consolidating this family.\n"+BundleDirectiveMarker(BundleDirectiveConsolidate))
+	if closed || res.ParentsClosed != 0 {
+		t.Fatalf("consolidated root with a folded child must stay open: closed=%v res=%+v", closed, res)
+	}
+}
+
+// An ordinary umbrella whose children all completed still closes, and so
+// does a consolidated root (the decompose-time default stamp) whose
+// children were all delivered.
+func TestParentAutoClose_AllCompletedChildrenStillClose(t *testing.T) {
+	for _, body := range []string{"plain umbrella", "root\n" + BundleDirectiveMarker(BundleDirectiveConsolidate)} {
+		closed, res := runFoldedParentSweep(t, [2]string{IssueStateReasonCompleted, IssueStateReasonCompleted}, body)
+		if !closed || res.ParentsClosed != 1 {
+			t.Fatalf("body=%q: parent whose children all completed must close: closed=%v res=%+v", body, closed, res)
+		}
+	}
+}

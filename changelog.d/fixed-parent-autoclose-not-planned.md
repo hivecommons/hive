@@ -1,0 +1,1 @@
+- Parent auto-close no longer closes an issue as completed when none of its children closed as completed, or when it is a consolidated root (`hive:bundle consolidate`) that children were folded into as not planned; a PR for a consolidated root now keeps its closing keyword.

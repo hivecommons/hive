@@ -232,6 +232,9 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 				state = "closed"
 			}
 			resp := map[string]any{"number": n, "labels": labels, "state": state, "body": s.bodies[n], "user": map[string]any{"login": "hive[bot]", "type": "Bot"}}
+			if reason := s.closed[n]; reason != "" {
+				resp["state_reason"] = reason
+			}
 			if mergedAt, ok := s.pullRequests[n]; ok {
 				link := map[string]any{"url": "https://api.example/pulls"}
 				if mergedAt != "" {

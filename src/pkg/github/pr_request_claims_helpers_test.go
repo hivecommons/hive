@@ -286,6 +286,18 @@ func TestIncompleteIssueReason_Classification(t *testing.T) {
 			"issue title marks it as a tracker or epic",
 		},
 		{
+			// #23727: a consolidated root is the work package its children
+			// were folded into, so its PR keeps the closing keyword.
+			"consolidated root with a tracker-shaped task list",
+			&gh.Issue{Title: strp("widgets"), Body: strp("- [ ] #1 a\n- [ ] #2 b\n- [ ] #3 c\n<!-- hive:bundle consolidate -->")},
+			"",
+		},
+		{
+			"same task list without the consolidate directive is a tracker",
+			&gh.Issue{Title: strp("widgets"), Body: strp("- [x] #1 a\n- [x] #2 b\n- [x] #3 c")},
+			"issue is a tracker",
+		},
+		{
 			"unchecked task item delegating to another issue",
 			&gh.Issue{Title: strp("work"), Body: strp("- [x] #100 done\n* [ ] #101 remaining")},
 			"issue has unchecked task items that delegate work to other issues",
