@@ -86,6 +86,8 @@ the health and CI endpoints:
 | `text` | title, text, ask | answer card; an optional `ask` adds a one-tap button that submits that ask to chat |
 | `link` | label, url | link card |
 | `chart` | title, unit, labels, values, hint | bar chart |
+| `log` | title, lines, hint | scrollable monospace log block (capped server-side at 200 lines) |
+| `form` | title, fields, submit_label, ask_template, hint | ask-builder form; submitting composes an ask string and sends it to `POST /api/chat` (never posts to a config endpoint) |
 
 A config proposal from `POST /api/chat` renders as a separate diff
 card (before → after change with confirm actions), not a catalog
@@ -137,7 +139,7 @@ The RFC names three open questions. The owner approved option A on
 now decided:
 
 1. **A2UI version.** Option A: keep the in-house closed catalog
-   (`stat`, `table`, `text`, `link`, `chart`) and add new types to it,
+   (`stat`, `table`, `text`, `link`, `chart`, `log`, `form`) and add new types to it,
    rather than adopt an external A2UI spec.
 2. **Confirmation policy.** Option A: every write confirms through the
    proposal card. Nothing auto-applies.
@@ -146,6 +148,6 @@ now decided:
    now.
 
 Also future work, noted in the RFC: one-tap fix actions on other
-proactive cards (the "Needs attention" card has one since #23529), form and log viewer components, settings resolution beyond the
+proactive cards (the "Needs attention" card has one since #23529), settings resolution beyond the
 per-agent proposals and the two hive-wide fields above, and hub-level
 scope. Each should land as its own phase with its own review.

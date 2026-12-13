@@ -22,12 +22,15 @@ import (
 //
 // The canvas speaks a closed component catalog — the phase-1 slice of
 // the RFC's A2UI sketch. A component is plain data with a type from a
-// fixed vocabulary (stat, table, text, link, chart; config proposals
-// render as a separate diff card, not a catalog component); the page
-// renders every field with textContent, never as HTML, draws a chart
-// from its labels and numeric values only, and ignores unknown types. Narrowing the catalog now keeps the sandboxing question the
-// RFC leaves open small: nothing the agent side emits can inject
-// markup, scripts, or arbitrary UI into the page.
+// fixed vocabulary (stat, table, text, link, chart, log, form; config
+// proposals render as a separate diff card, not a catalog component); the
+// page renders every field with textContent, never as HTML, draws a
+// chart from its labels and numeric values only, renders log lines in
+// a scrollable monospace block, submits forms only by composing an ask
+// for POST /api/chat, and ignores unknown types. Narrowing the catalog
+// now keeps the sandboxing question the RFC leaves open small: nothing
+// the agent side emits can inject markup, scripts, or arbitrary UI into
+// the page.
 //
 // Answers come from the existing Hive Chat endpoint (POST /api/chat):
 // grounded read answers and config proposals. A config proposal
@@ -64,6 +67,81 @@ type canvasComponent struct {
 	// confirmed with Apply. No endpoint, body or field to write: the
 	// action can only ask, never apply.
 	Ask string `json:"ask,omitempty"`
+	// Log fields (hivecommons/hive#23530): bounded lines of plain text,
+	// rendered with textContent in a scrollable monospace block.
+	Lines []string `json:"lines,omitempty"`
+	// Form fields (hivecommons/hive#23530): closed-catalog inputs that
+	// only compose an ask string for POST /api/chat. Never an endpoint
+	// or write target: any write still returns a proposal card.
+	Fields      []canvasFormField `json:"fields,omitempty"`
+	SubmitLabel string            `json:"submit_label,omitempty"`
+	AskTemplate string            `json:"ask_template,omitempty"`
+}
+
+// canvasFormField is one input in a closed-catalog `form` component.
+type canvasFormField struct {
+	Name        string   `json:"name"`
+	Label       string   `json:"label,omitempty"`
+	Type        string   `json:"type,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Value       string   `json:"value,omitempty"`
+	Options     []string `json:"options,omitempty"`
+}
+
+// canvasLogLineCap and canvasFormFieldCap bound log and form payloads
+// server-side, like canvasChartPointCap for charts.
+const (
+	canvasLogLineCap   = 200
+	canvasFormFieldCap = 12
+)
+
+// newCanvasLog builds a `log` component capped at canvasLogLineCap
+// trailing lines.
+func newCanvasLog(title string, lines []string) canvasComponent {
+	total := len(lines)
+	capped := lines
+	var hint string
+	if total > canvasLogLineCap {
+		capped = lines[total-canvasLogLineCap:]
+		hint = fmt.Sprintf("showing last %d of %d lines", canvasLogLineCap, total)
+	}
+	out := make([]string, len(capped))
+	copy(out, capped)
+	return canvasComponent{
+		Type:  "log",
+		Title: title,
+		Lines: out,
+		Hint:  hint,
+	}
+}
+
+// newCanvasForm builds a `form` component capped at canvasFormFieldCap
+// fields. Submitting the form only composes an ask for POST /api/chat.
+func newCanvasForm(title, submitLabel, askTemplate string, fields []canvasFormField) canvasComponent {
+	total := len(fields)
+	capped := fields
+	var hint string
+	if total > canvasFormFieldCap {
+		capped = fields[:canvasFormFieldCap]
+		hint = fmt.Sprintf("showing first %d of %d fields", canvasFormFieldCap, total)
+	}
+	out := make([]canvasFormField, len(capped))
+	for i, f := range capped {
+		if len(f.Options) > 0 {
+			opts := make([]string, len(f.Options))
+			copy(opts, f.Options)
+			f.Options = opts
+		}
+		out[i] = f
+	}
+	return canvasComponent{
+		Type:        "form",
+		Title:       title,
+		SubmitLabel: submitLabel,
+		AskTemplate: askTemplate,
+		Fields:      out,
+		Hint:        hint,
+	}
 }
 
 // canvasAttentionRowCap bounds the attention table so a hive with many
@@ -508,7 +586,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .card .hint,.card .meta{color:#8b949e;font-size:.85rem}
 .card table{border-collapse:collapse;width:100%;font-size:.9rem}
 .card th,.card td{border-bottom:1px solid #21262d;padding:4px 6px;text-align:left}
-.card.chart{grid-column:1/-1}
+.card.chart,.card.log{grid-column:1/-1}
+.card pre.log-lines{margin:0;padding:10px;border-radius:6px;border:1px solid #21262d;background:#010409;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82rem;line-height:1.45;max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.card .canvas-form{display:flex;flex-direction:column;gap:8px}
+.card .canvas-form label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:#8b949e}
+.card .canvas-form input,.card .canvas-form select{padding:8px;border-radius:6px;border:1px solid #30363d;background:#010409;color:#e6edf3;font-size:.9rem}
 .card svg{display:block;width:100%;height:auto}
 .card svg text{fill:#e6edf3;font-size:11px}
 .card svg .bar-value{fill:#8b949e}
@@ -668,8 +750,76 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     return { node: svg, points: n };
   }
 
-  // Closed catalog renderer: stat | table | text | link | chart. Unknown
-  // types are dropped, and every value is set via textContent.
+  // Closed catalog renderer: stat | table | text | link | chart | log | form.
+  // Unknown types are dropped, and every value is set via textContent.
+  var LOG_LINE_CAP = 200;
+  var FORM_FIELD_CAP = 12;
+  function renderLog(c) {
+    var lines = Array.isArray(c.lines) ? c.lines : [];
+    if (lines.length > LOG_LINE_CAP) lines = lines.slice(lines.length - LOG_LINE_CAP);
+    var pre = el('pre', 'log-lines', lines.map(function (l) { return String(l); }).join('\n'));
+    return { node: pre, count: lines.length };
+  }
+  function composeFormAsk(c, values) {
+    if (typeof c.ask_template === 'string' && c.ask_template.trim()) {
+      var out = c.ask_template;
+      values.forEach(function (v) {
+        out = out.split('{' + v.name + '}').join(v.value);
+      });
+      return out.trim();
+    }
+    var parts = [];
+    values.forEach(function (v) {
+      if (v.value) parts.push((v.label || v.name) + ': ' + v.value);
+    });
+    if (!parts.length) return '';
+    return ((c.title ? c.title + ': ' : '') + parts.join(', ')).trim();
+  }
+  function renderForm(c) {
+    var fields = Array.isArray(c.fields) ? c.fields.slice(0, FORM_FIELD_CAP) : [];
+    var f = el('form', 'canvas-form');
+    var controls = [];
+    fields.forEach(function (field) {
+      if (!field || typeof field !== 'object') return;
+      var name = String(field.name || '');
+      var labelText = String(field.label || name);
+      var lbl = el('label', null, labelText);
+      var ctrl;
+      if (field.type === 'select' && Array.isArray(field.options)) {
+        ctrl = document.createElement('select');
+        field.options.forEach(function (opt) {
+          var o = el('option', null, opt);
+          o.value = String(opt);
+          ctrl.appendChild(o);
+        });
+        if (field.value != null) ctrl.value = String(field.value);
+      } else {
+        ctrl = document.createElement('input');
+        ctrl.type = field.type === 'number' ? 'number' : 'text';
+        if (field.placeholder) ctrl.placeholder = String(field.placeholder);
+        if (field.value != null) ctrl.value = String(field.value);
+      }
+      lbl.appendChild(ctrl);
+      f.appendChild(lbl);
+      controls.push({ name: name, label: labelText, node: ctrl });
+    });
+    var submit = el('button', null, c.submit_label || 'Ask');
+    submit.type = 'submit';
+    f.appendChild(submit);
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var vals = controls.map(function (item) {
+        return { name: item.name, label: item.label, value: String(item.node.value || '').trim() };
+      });
+      var composed = composeFormAsk(c, vals);
+      if (!composed) return;
+      submit.disabled = true;
+      ask(composed)
+        .catch(function (e) { setStatus('Ask failed: ' + e.message); })
+        .then(function () { submit.disabled = false; });
+    });
+    return { node: f, count: controls.length };
+  }
   function renderComponent(c, skipPin) {
     if (!c || typeof c !== 'object') return null;
     var card = el('article', 'card');
@@ -709,6 +859,17 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
       card.appendChild(chart.node);
       if (c.hint) card.appendChild(el('div', 'hint', c.hint));
       bodyText = (c.title || 'Chart') + ': ' + chart.points + ' points';
+    } else if (c.type === 'log') {
+      card.classList.add('log');
+      var logView = renderLog(c);
+      card.appendChild(logView.node);
+      if (c.hint) card.appendChild(el('div', 'hint', c.hint));
+      bodyText = (c.title || 'Log') + ': ' + logView.count + ' lines';
+    } else if (c.type === 'form') {
+      var formView = renderForm(c);
+      card.appendChild(formView.node);
+      if (c.hint) card.appendChild(el('div', 'hint', c.hint));
+      bodyText = (c.title || 'Form') + ': ' + formView.count + ' fields';
     } else {
       return null;
     }
