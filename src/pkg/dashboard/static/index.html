@@ -33218,6 +33218,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // (hivecommons/hive#18889): the verb stays, disabled, with the reason.
       const flight = typeof stageTrackerMidFlightOf === 'function' && STAGE_TRACKER_MIDFLIGHT_VERBS.indexOf(id) >= 0 && stageTrackerMidFlightOf(item) ? stageTrackerMidFlightWhy(item) : '';
       if (flight) return { enabled: false, why: flight };
+      // The server marks an option it will not run (decision_needed.options,
+      // enabled: false): the verb stays, disabled, with the server's reason
+      // (hivecommons/hive#23670). The server's refusal outranks the row's
+      // own lead actions, which only judge the viewer's write access.
+      const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : (item && item.decision_needed ? { item } : null);
+      const dn = dec && dec.item && dec.item.decision_needed;
+      const off = dn && Array.isArray(dn.options) ? dn.options.find(o => o && o.action === id && o.enabled === false) : null;
+      if (off) return { enabled: false, why: String(off.reason_if_disabled || 'Not available on this row') };
       const lead = (leads || []).find(a => a && a.id === id);
       if (lead) return { enabled: lead.enabled !== false, why: lead.enabled === false ? String(lead.why || '') : '' };
       return typeof stageTrackerActionAllowed === 'function' ? stageTrackerActionAllowed(id, ctx) : { enabled: true, why: '' };
