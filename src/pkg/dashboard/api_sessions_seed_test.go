@@ -41,6 +41,7 @@ func TestSessionCreateSeedDefaultsToItemsRepo(t *testing.T) {
 	if got := e.waitSettled(t, id); got.WorkspaceRepo != "acme/other" {
 		t.Fatalf("seeded record = %+v, want acme/other", got)
 	}
+	e.waitSeedSessionQuiet(t, id)
 
 	// An explicit pick beats the seed default.
 	rec = e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "explicit", "vendor": "claude", "repo": "acme/widgets", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
@@ -51,6 +52,9 @@ func TestSessionCreateSeedDefaultsToItemsRepo(t *testing.T) {
 	if sess["workspace_repo"] != "acme/widgets" {
 		t.Fatalf("explicit session workspace_repo = %v, want acme/widgets", sess["workspace_repo"])
 	}
+	// Let this session's background start and seed delivery finish before
+	// the next step mutates the seed items and before TempDir cleanup (#23509).
+	e.waitSeedSessionQuiet(t, sess["id"].(string))
 
 	// An unmanaged item repository is not a default: the configured
 	// workspace repo is used instead.
@@ -63,6 +67,17 @@ func TestSessionCreateSeedDefaultsToItemsRepo(t *testing.T) {
 	if sess["workspace_repo"] != "acme/widgets" {
 		t.Fatalf("unmanaged-seed session workspace_repo = %v, want default acme/widgets", sess["workspace_repo"])
 	}
+	e.waitSeedSessionQuiet(t, sess["id"].(string))
+}
+
+// waitSeedSessionQuiet waits until the seeded session id has left preparing,
+// its start worker has returned and its seed delivery has finished writing,
+// so nothing of it still writes into the test's TempDir.
+func (e *sessionTestEnv) waitSeedSessionQuiet(t *testing.T, id string) {
+	t.Helper()
+	e.waitSettled(t, id)
+	e.waitStartWorkerDone(t, id)
+	e.waitSeedDeliveryQuiet(t, id)
 }
 
 // seedTestSource is an inbox.Source with fixed items and contents.
@@ -430,14 +445,16 @@ func TestSessionCreateWithSeedWaitsForRunning(t *testing.T) {
 }
 
 // waitSeedDeliveryQuiet waits until the seed delivery for id has finished all
-// of its persistent writes: the inbox_to_session audit (written after the items
-// are routed) is present and the session's queue worker has exited.
+// of its persistent writes: id's own inbox_to_session audit (written after the
+// items are routed) is present and the session's queue worker has exited. The
+// audit is matched by session so a test with several seeded sessions does not
+// accept an earlier session's audit for a later one (#23509).
 func (e *sessionTestEnv) waitSeedDeliveryQuiet(t *testing.T, id string) {
 	t.Helper()
 	waitSessionsFor(t, "the seed delivery to finish", func() bool {
 		audited := false
 		for _, a := range e.auditActions() {
-			if a.Action == auditInboxToSession && strings.Contains(a.Detail, "outcome="+sessionSeedOutcomeQueued) {
+			if a.Action == auditInboxToSession && strings.Contains(a.Detail, "session="+id+",") && strings.Contains(a.Detail, "outcome="+sessionSeedOutcomeQueued) {
 				audited = true
 				break
 			}
