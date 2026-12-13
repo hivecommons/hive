@@ -5979,7 +5979,7 @@ function ompAdvisorSidecarModel(sidecar) {
 // model and effort are then unknown, never guessed from the backend or the
 // catalog.
 const AGY_FOOTER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash|Pro|Flash\sLite|Flash-Lite))?)(?:\s+·\s+([a-z]+))?\s*$/;
+const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(?:[a-z][a-z-]*\s+·\s+)?(Orchestrator\s+·\s+)?(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash\sLite|Flash-Lite|Flash|Pro|[A-Z][a-z]+))?)(?:\s+·\s+([a-z]+))?\s*$/;
 const AGY_RULE_RE = /^\s*─{8,}\s*$/;
 
 // parseAgyFooter returns { model, effort } from agy's footer in pane text,
@@ -5993,10 +5993,17 @@ function parseAgyFooter(text) {
   if (!AGY_RULE_RE.test(lines[lines.length - 2])) return null;
   const m = AGY_FOOTER_RE.exec(lines[lines.length - 1]);
   if (!m) return null;
-  const effort = m[2] || '';
+  const effort = m[3] || '';
   if (effort && !AGY_FOOTER_EFFORTS.includes(effort)) return null;
-  const model = m[1].toLowerCase().replace(/\s+/g, '-');
-  return { model, effort };
+  const planner = m[2].toLowerCase().replace(/\s+/g, '-');
+  if (m[1]) {
+    // Orchestrator footer: `[mode · ]Orchestrator · <planner> · <effort>`. It
+    // names the planner only; the executor is not shown, so it is unknown.
+    const variant = /^gemini-4-([a-z]+)$/.exec(planner);
+    const model = variant ? `gemini-pro-orchestrator-${variant[1]}` : 'gemini-pro-orchestrator';
+    return { model, effort, orchestrator: true, planner: m[2].replace(/\s+/g, ' '), executor: 'unknown' };
+  }
+  return { model: planner, effort };
 }
 
 // The relay reads the footer for the model and, separately, for the observed

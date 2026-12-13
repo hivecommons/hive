@@ -1,0 +1,1 @@
+- The contributor relay now parses current agy 1.5.30 footers: the execution-mode prefix (`auto · `), Gemini 4 model names (Neon, Carbon, Hydrogen), and the `Orchestrator · <planner> · <effort>` segment (planner from the footer, executor `unknown`), so the model is no longer reported as unset ([#23585](https://github.com/hivecommons/hive/issues/23585)).

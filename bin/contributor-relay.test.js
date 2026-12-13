@@ -1281,6 +1281,16 @@ test('#23090 agy footer parses into the catalog model stem and a separate effort
   } finally { teardown(relay); }
 });
 
+test('#23585 agy 1.5.30 footers: mode prefix, Gemini 4 names and the Orchestrator planner', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Gemini 4 Neon · high')), { model: 'gemini-4-neon', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Gemini 4 Carbon · low')), { model: 'gemini-4-carbon', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Orchestrator · Gemini 4 Neon · high')),
+      { model: 'gemini-pro-orchestrator-neon', effort: 'high', orchestrator: true, planner: 'Gemini 4 Neon', executor: 'unknown' });
+  } finally { teardown(relay); }
+});
+
 test('#23090 agy footer: stale, absent or unknown chrome yields no selection', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
