@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -115,13 +117,19 @@ func TestRunAuthAuditProbesNonHubFrontedLandingHives(t *testing.T) {
 	t.Setenv("HIVE_NTFY_SERVER", "")
 	t.Setenv("HIVE_NTFY_TOPIC", "")
 	s := &HubServer{logger: slog.Default(), urlHealth: newURLHealthState()}
-	listed := RegistryEntry{ID: "listed", ClusterID: "vllm-d", DashboardURL: dead.URL, IsPublic: true, Online: true, Owner: "alice", RegisteredAt: "2026-01-01T00:00:00Z"}
-	private := RegistryEntry{ID: "private", ClusterID: "vllm-d", DashboardURL: dead.URL, IsPublic: false, Online: true, Owner: "bob"}
-	offline := RegistryEntry{ID: "offline", ClusterID: "vllm-d", DashboardURL: dead.URL, IsPublic: true, Online: false, Owner: "carol"}
+	listed := RegistryEntry{ID: "listed", ClusterID: "vllm-d", DashboardURL: "http://spoke.example.test", IsPublic: true, Online: true, Owner: "alice", RegisteredAt: "2026-01-01T00:00:00Z"}
+	private := RegistryEntry{ID: "private", ClusterID: "vllm-d", DashboardURL: "http://spoke.example.test", IsPublic: false, Online: true, Owner: "bob"}
+	offline := RegistryEntry{ID: "offline", ClusterID: "vllm-d", DashboardURL: "http://spoke.example.test", IsPublic: true, Online: false, Owner: "carol"}
 	s.registry.Hives = []RegistryEntry{listed, private, offline}
 
-	s.runAuthAudit(context.Background(), newAuditClient())
-	s.runAuthAudit(context.Background(), newAuditClient())
+	// The landing only advertises non-loopback hosts, so the entries use a
+	// public-looking name and the client dials the httptest server instead.
+	client := newAuditClient()
+	client.Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(dead.URL, "http://"))
+	}}
+	s.runAuthAudit(context.Background(), client)
+	s.runAuthAudit(context.Background(), client)
 
 	if got := atomic.LoadInt32(&hits); got != 2 {
 		t.Errorf("probes = %d, want 2 (only the landing-eligible hive, once per pass)", got)
