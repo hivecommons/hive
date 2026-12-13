@@ -101,6 +101,8 @@
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"..."}]}';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, the file at most 1 MiB, and no other fields';
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -1310,6 +1312,39 @@
       const requests = data && Array.isArray(data.requests) ? data.requests : [];
       return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
     }
+    // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
+    // (#23544): never points the person at creation-time guidance the session
+    // may not have received, includes the exact schema and limits, and offers
+    // Send hand-off instructions when the session is running.
+    function sessionsPublishEmptyDialog(session) {
+      const running = !!session && session.status === SESSIONS_STATUS_RUNNING;
+      const specHint = '.hive/outbound/publish-<name>.json in its worktree with:\n'
+        + SESSIONS_PUBLISH_HANDOVER_SCHEMA + '\n'
+        + '(' + SESSIONS_PUBLISH_HANDOVER_LIMITS + ')';
+      if (!running) {
+        return {
+          canSend: false,
+          title: 'No spec handed over yet',
+          message: 'This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found.\n\n'
+            + 'This session has ended, so hand-off instructions cannot be sent to it until you resume it. '
+            + 'Resume the session and open Publish spec… again to send the hand-off instructions, or ask it to write ' + specHint + ' and tell you the <name>.'
+        };
+      }
+      return {
+        canSend: true,
+        title: 'No spec handed over yet',
+        message: 'This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found.\n\n'
+          + 'Sessions started before publishing was enabled do not have these instructions yet. '
+          + 'Click Send hand-off instructions to queue them to the session now, or ask the session to write ' + specHint + ' and tell you the <name>, then open Publish spec… again.',
+        confirmLabel: 'Send hand-off instructions',
+        cancelLabel: 'Close'
+      };
+    }
+    function sessionsPublishGuidanceQueuedText(name, queued) {
+      const pos = Number(queued && queued.position) || 1;
+      const where = pos <= 1 ? 'delivered when the prompt is idle' : 'queued at position ' + pos;
+      return 'Hand-off instructions sent to ' + name + ' (' + where + '). Open Publish spec… again once it writes the file.';
+    }
     async function sessionsPublish(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
@@ -1319,7 +1354,21 @@
       } catch (e) { showToast('Could not list this session\'s handed-over specs: ' + e.message, 'error'); return; }
       const requests = sessionsPublishRequestNames(listed);
       if (!requests.length) {
-        showToast('This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found. Ask the session to write that file (with the rfc and children schema its hand-off guidance describes), then open Publish spec… again.', 'error');
+        const empty = sessionsPublishEmptyDialog(s);
+        if (!empty.canSend) {
+          await hiveAlert(empty.message, empty.title);
+          return;
+        }
+        const send = await hiveConfirm({ title: empty.title, message: empty.message, confirmLabel: empty.confirmLabel, cancelLabel: empty.cancelLabel, danger: false, scrollBody: true });
+        if (!send) return;
+        try {
+          const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-guidance', 'POST', {});
+          if (data && data.queue && typeof sessionsRefreshQueueUI === 'function') {
+            s.queue = data.queue;
+            sessionsRefreshQueueUI(s);
+          }
+          showToast(sessionsPublishGuidanceQueuedText(s.name || s.id, data && data.queued), 'success');
+        } catch (e) { showToast('Could not send hand-off instructions: ' + e.message, 'error'); }
         return;
       }
       const name = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), validate: sessionsCheckPublishName });
