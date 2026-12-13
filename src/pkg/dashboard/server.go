@@ -560,6 +560,11 @@ type Server struct {
 	// (api_sessions_publish.go), so a double click cannot file twice.
 	// Guarded by sessionsMu.
 	sessionPublishing map[string]bool
+	// sessionPublishAttempts holds the outcome of each publish-request
+	// attempt by "<session id>/<attempt id>", so a dashboard whose response
+	// was lost can read what that attempt did without publishing again
+	// (api_sessions_publish_attempt.go, #23691). Guarded by sessionsMu.
+	sessionPublishAttempts map[string]*sessionPublishAttempt
 	// sessionPublishGH overrides the GitHub writer of the publish action
 	// (tests); nil means deps.GHClient.
 	sessionPublishGH sessionPublishClient

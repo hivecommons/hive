@@ -39,7 +39,12 @@ function load(data, opts) {
     + '\nreturn { sessionsCanPublish, sessionsCheckPublishName, sessionsPublishResultText, sessionsHeaderHtml, sessionsPublish, sessionsPublishRequestNames, sessionsPublishEmptyDialog, sessionsPublishGuidanceQueuedText,'
     + ' setData: (d) => { _sessionsData = d; }, setRole: (r, u) => { _sessionsRole = r; _sessionsUser = u; } };';
   const win = { open: (url, target, features) => opened.push([url, target, features]) };
-  const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'hiveConfirm', 'hiveAlert', 'sessionsRefreshQueueUI', 'sessionsApi', body);
+  const sleeps = [];
+  // A fixed attempt id (ATTEMPT) and an instant timer, so a resolve loop
+  // runs without waiting and its waits are counted.
+  const fakeCrypto = { getRandomValues: (a) => { a.fill(0xab); return a; } };
+  const fakeTimeout = (cb, ms) => { sleeps.push(ms); cb(); };
+  const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'hiveConfirm', 'hiveAlert', 'sessionsRefreshQueueUI', 'sessionsApi', 'crypto', 'setTimeout', body);
   const h = fn(win, esc,
     (msg, type, extra) => toasts.push({ msg, type, extra }),
     (cfg) => {
@@ -51,11 +56,16 @@ function load(data, opts) {
     (cfg) => { confirms.push(cfg); return Promise.resolve(!!o.confirm); },
     (msg, title) => { alerts.push({ msg, title }); return Promise.resolve(); },
     (s) => { queueRefreshes.push(s); },
-    (p, method, b) => { calls.push([p, method, b]); return o.api ? o.api(p, method, b) : Promise.resolve({ ok: true, requests: ['my-spec'], publish: {} }); });
+    (p, method, b) => { calls.push([p, method, b]); return o.api ? o.api(p, method, b) : Promise.resolve({ ok: true, requests: ['my-spec'], publish: {} }); },
+    fakeCrypto, fakeTimeout);
   h.setData(data);
   h.setRole(o.role === undefined ? 'read-write' : o.role, o.user === undefined ? 'alice' : o.user);
-  return { h, toasts, calls, prompts, confirms, alerts, queueRefreshes, opened };
+  return { h, toasts, calls, prompts, confirms, alerts, queueRefreshes, opened, sleeps };
 }
+
+const ATTEMPT = 'ab'.repeat(16);
+// httpError is what sessionsApi throws for a non-2xx answer.
+const httpError = (status, data) => Object.assign(new Error(data.error), { status, data });
 
 const S = (extra) => Object.assign({ id: 'abc123', name: 'spec', group: '', vendor: 'claude', creator: 'alice', status: 'running', workspace_repo: 'org/repo' }, extra || {});
 const D = (publish, sessions) => ({ enabled: true, sessions: sessions || [S()], vendors: [], limits: {}, workspace: {}, publish });
@@ -74,7 +84,7 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
   assert.match(env.prompts[0].label, /publish-other-spec\.json/);
   assert.strictEqual(env.prompts[0].select.value, 'rfc', 'a session saved before the choice defaults to RFC');
   assert.deepStrictEqual(env.prompts[0].select.options.map((k) => k.value), ['rfc', 'feature']);
-  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'rfc' }]]);
+  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'rfc', attempt: ATTEMPT }]]);
   assert.strictEqual(env.toasts.length, 1);
   assert.strictEqual(env.toasts[0].type, 'success');
   assert.strictEqual(env.toasts[0].msg, 'Published to org/repo: RFC #42 and 2 child issues; pushed hive-session/abc123.');
@@ -84,9 +94,10 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
 });
 
 test('enabled: a refusal or failure toasts the server error; a cancelled prompt posts nothing', async () => {
-  const env = load(D(true), { api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: ['my-spec'] }) : Promise.reject(new Error('no publish request "my-spec" in this session')) });
+  const env = load(D(true), { api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: ['my-spec'] }) : Promise.reject(httpError(400, { ok: false, error: 'no publish request "my-spec" in this session' })) });
   await env.h.sessionsPublish('abc123');
   assert.deepStrictEqual(env.toasts.map((t) => [t.msg, t.type]), [['Could not publish: no publish request "my-spec" in this session', 'error']]);
+  assert.strictEqual(env.calls.length, 2, 'a refusal from the hive is final: no attempt lookup');
   assert.strictEqual(env.prompts[0].defaultValue, 'my-spec', 'a single handed-over request is prefilled');
 
   const cancelled = load(D(true), { prompt: null });
@@ -147,14 +158,110 @@ test('a feature session defaults the dialog to feature and posts the chosen kind
   const env = load(D(true, [S({ output: 'feature' })]), { api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec'] } : { ok: true, publish: filed }) });
   await env.h.sessionsPublish('abc123');
   assert.strictEqual(env.prompts[0].select.value, 'feature');
-  assert.deepStrictEqual(env.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature' }]);
+  assert.deepStrictEqual(env.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature', attempt: ATTEMPT }]);
   assert.strictEqual(env.toasts[0].msg, 'Published to org/repo: feature issue #51 and 2 child issues.');
   assert.strictEqual(env.toasts[0].extra.actionLabel, 'Open feature issue');
 
   const changed = load(D(true, [S({ output: 'rfc' })]), { select: 'feature', api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec'] } : { ok: true, publish: filed }) });
   await changed.h.sessionsPublish('abc123');
   assert.strictEqual(changed.prompts[0].select.value, 'rfc', 'the dialog opens on the session choice');
-  assert.deepStrictEqual(changed.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature' }], 'the choice can change at publish time');
+  assert.deepStrictEqual(changed.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature', attempt: ATTEMPT }], 'the choice can change at publish time');
+});
+
+// #23691: the gateway answered "hive unavailable" while the hive kept filing
+// a nine-task feature. The dashboard must resolve that attempt to the parent
+// issue it filed, never post a second publish, and never call it a failure.
+test('a lost response resolves to the attempt\'s feature issue without a second publish', async () => {
+  const filed = { repo: 'org/repo', kind: 'feature', push: { branch: 'hive-session/abc123', commit: 'c0ffee' }, rfc: { number: 23679, url: 'https://github.com/org/repo/issues/23679' }, children: Array.from({ length: 9 }, (_, i) => ({ number: 23680 + i, linked: true })) };
+  let polls = 0;
+  const env = load(D(true, [S({ output: 'feature' })]), {
+    api: (p, method) => {
+      if (p === '/abc123/publish-requests') return Promise.resolve({ ok: true, requests: ['my-spec'] });
+      if (method === 'POST') return Promise.reject(httpError(503, { ok: false, error: 'hive unavailable' }));
+      polls++;
+      if (polls === 1) return Promise.reject(httpError(503, { ok: false, error: 'hive unavailable' }));
+      if (polls === 2) return Promise.resolve({ ok: true, attempt: { state: 'running' } });
+      return Promise.resolve({ ok: true, attempt: { state: 'published', publish: filed } });
+    }
+  });
+  await env.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(env.calls.filter((c) => c[1] === 'POST').length, 1, 'no second publish POST');
+  assert.deepStrictEqual(env.calls.slice(2).map((c) => [c[0], c[1]]), Array(3).fill(['/abc123/publish-attempts/' + ATTEMPT, 'GET']));
+  assert.strictEqual(env.sleeps.length, 2);
+  assert.deepStrictEqual(env.toasts.map((t) => t.type), ['info', 'success']);
+  assert.match(env.toasts[0].msg, /outcome is not known yet/);
+  assert.doesNotMatch(env.toasts.map((t) => t.msg).join('\n'), /Could not publish/);
+  assert.strictEqual(env.toasts[1].msg, 'Published to org/repo: feature issue #23679 and 9 child issues; pushed hive-session/abc123.');
+  assert.strictEqual(env.toasts[1].extra.actionLabel, 'Open feature issue');
+  env.toasts[1].extra.onAction();
+  assert.deepStrictEqual(env.opened, [['https://github.com/org/repo/issues/23679', '_blank', 'noopener']]);
+});
+
+test('a partial publish shows what was filed and why it stopped, never success', async () => {
+  const partial = { repo: 'org/repo', kind: 'feature', rfc: { number: 70, url: 'https://github.com/org/repo/issues/70' }, children: [{ number: 71 }] };
+  // Resolved after a lost response.
+  const lost = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ ok: true, attempt: { state: 'partial', publish: partial, error: 'publishing failed: creating child 2: 502' } })
+  });
+  await lost.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(lost.toasts.map((t) => [t.msg, t.type]), [['Published only part of the spec. Published to org/repo: feature issue #70 and 1 child issue. Then it stopped: publishing failed: creating child 2: 502', 'error']]);
+  assert.strictEqual(lost.toasts[0].extra.actionLabel, 'Open feature issue');
+  // Answered directly by the hive's 502 with what it filed.
+  const direct = load(D(true), {
+    api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : Promise.reject(httpError(502, { ok: false, error: 'publishing failed: creating child 2: 502', publish: partial }))
+  });
+  await direct.h.sessionsPublish('abc123');
+  assert.strictEqual(direct.calls.length, 2, 'the hive\'s own failure answer needs no lookup');
+  assert.deepStrictEqual(direct.toasts.map((t) => t.type), ['error']);
+  assert.match(direct.toasts[0].msg, /^Published only part of the spec\. .*feature issue #70 and 1 child issue\. Then it stopped: publishing failed/);
+});
+
+test('an attempt the hive never started is a definitive refusal; one it never answers stays pending', async () => {
+  const refused = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(httpError(503, { ok: false, error: 'this hive has no GitHub client to publish with' }))
+        : Promise.resolve({ ok: true, attempt: { state: 'unknown' } })
+  });
+  await refused.h.sessionsPublish('abc123');
+  // The first "unknown" may predate the attempt record, so it is read again
+  // after one interval before the refusal is shown.
+  assert.strictEqual(refused.calls.filter((c) => c[1] === 'GET' && /publish-attempts/.test(c[0])).length, 2);
+  assert.deepStrictEqual(refused.toasts.map((t) => [t.msg, t.type]).slice(1), [['Could not publish: this hive has no GitHub client to publish with', 'error']]);
+
+  // A dropped connection can poll before the hive recorded the attempt; the
+  // attempt then appears and is followed to its outcome.
+  let racePolls = 0;
+  const race = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ ok: true, attempt: ++racePolls === 1 ? { state: 'unknown' } : { state: 'published', publish: { repo: 'org/repo', rfc: { number: 9, url: 'https://github.com/org/repo/issues/9' } } } })
+  });
+  await race.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(race.toasts.map((t) => t.type), ['info', 'success']);
+
+  // With no HTTP status, an attempt that stays unknown is not a refusal the
+  // hive gave: say to check the repo, never "Could not publish".
+  const dropped = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ ok: true, attempt: { state: 'unknown' } })
+  });
+  await dropped.h.sessionsPublish('abc123');
+  assert.match(dropped.toasts[dropped.toasts.length - 1].msg, /still not known.*Check org\/repo/);
+  assert.doesNotMatch(dropped.toasts.map((t) => t.msg).join('\n'), /Could not publish/);
+
+  const silent = load(D(true), {
+    api: (p, method) => p === '/abc123/publish-requests' ? Promise.resolve({ ok: true, requests: ['my-spec'] })
+      : Promise.reject(httpError(504, { ok: false, error: 'hive unavailable' }))
+  });
+  await silent.h.sessionsPublish('abc123');
+  assert.strictEqual(silent.calls.filter((c) => c[1] === 'POST').length, 1);
+  assert.deepStrictEqual(silent.toasts.map((t) => t.type), ['info', 'error']);
+  assert.match(silent.toasts[1].msg, /still not known.*Check org\/repo for the filed issues before publishing again/);
+  assert.doesNotMatch(silent.toasts[1].msg, /Could not publish/);
 });
 
 test('disabled: no Publish action in the menu and no request', async () => {

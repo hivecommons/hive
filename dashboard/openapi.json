@@ -55791,6 +55791,79 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish-attempts/{attempt}": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Read the outcome of one publish-request attempt (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. A publish keeps running after its client disconnects, so a client whose POST /api/sessions/{id}/publish-request response was lost reads that attempt's outcome here (by the attempt id it sent) instead of publishing again (#23691). state is running, published, partial or failed, or unknown when the hive never started the attempt (refused before it began, never received, or expired an hour after it finished). Files and pushes nothing.",
+        "responses": {
+          "200": {
+            "description": "The attempt's state; publish and error once it finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "attempt": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "publish": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid attempt id"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/publish-guidance": {
       "post": {
         "tags": [
@@ -55969,7 +56042,7 @@
             "description": "Unknown session, a private session of someone else, or sessions disabled"
           },
           "409": {
-            "description": "The session has no workspace repository, the repository is paused, a publish is already running, or the outbound path is a symlink"
+            "description": "The session has no workspace repository, the repository is paused, a publish is already running, this attempt id was already used, or the outbound path is a symlink"
           },
           "415": {
             "description": "The body is not declared application/json"
@@ -55992,6 +56065,12 @@
                 "type": "object",
                 "properties": {
                   "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "attempt": {
                     "type": "string"
                   }
                 }
