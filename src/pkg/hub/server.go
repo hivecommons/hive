@@ -255,6 +255,12 @@ type RegistryEntry struct {
 	// private-network hives may be unreachable from the public hub while alive
 	// from their own cluster. Nil means an old spoke did not report it.
 	PublicURLSelfCheck *PublicURLSelfCheck `json:"publicUrlSelfCheck,omitempty"`
+	// PublicReachable is the hub-side verdict on the hive's public URL from
+	// the hub's own probe (urlHealthState.publicReachability), the public
+	// vantage that PublicURLSelfCheck lacks (#23490). Derived at read time on
+	// /api/registry copies only, never persisted. Nil means the hub has not
+	// probed it yet.
+	PublicReachable *bool `json:"publicReachable,omitempty"`
 	// RouteExists is the spoke's in-cluster confirmation that an Ingress or
 	// OpenShift Route exists for DashboardURL's host. Nil means an old spoke
 	// did not report it; unknown means it could not verify (for example RBAC).
@@ -1508,7 +1514,8 @@ type HubServer struct {
 	// urlHealth remembers how many consecutive times each hive's PUBLIC
 	// dashboard URL failed to serve, so a transient blip can be told apart from
 	// a link that has been dead for hours. Populated by the auth-audit loop,
-	// which already probes those URLs. Carries its own leaf mutex and is never
+	// which already probes those URLs, plus the /contribute portal URL of
+	// landing-listed hives that are not hub-fronted (#23490). Carries its own leaf mutex and is never
 	// touched while s.mu is held — see url_reachability.go.
 	urlHealth *urlHealthState
 
@@ -4030,8 +4037,15 @@ func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []Reg
 func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 	livePrivate := livePrivateSaaSHiveIDs(listSaaSHives())
 	s.sweepStaleHives()
+	// urlHealth is a leaf lock: read it before s.mu.
+	reach := s.urlHealth.publicReachability()
 	s.mu.RLock()
 	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked(livePrivate)}
+	for i := range filtered.Hives {
+		if ok, probed := reach[filtered.Hives[i].ID]; probed {
+			filtered.Hives[i].PublicReachable = &ok
+		}
+	}
 	// #5691: repo-ownership overlaps, derived from the repo lists already in the
 	// response. Computed over the FILTERED set so the answer is consistent with
 	// the hives the caller can actually see — naming a conflict with a hive that
@@ -5329,13 +5343,28 @@ func isCanonicalHubRequest(r *http.Request) bool {
 	return host == hubCanonicalHost()
 }
 
+// contributeLandingEligible is the heartbeat gate for the /contribute landing.
+// It proves the spoke pod is alive, not that its portal is publicly reachable;
+// contributeLandingHives adds the hub-side probe verdict on top.
+func contributeLandingEligible(h RegistryEntry) bool {
+	return h.Online && h.IsPublic && h.Owner != ""
+}
+
 func (s *HubServer) contributeLandingHives() []contributeLandingHive {
+	// urlHealth is a leaf lock: read it before s.mu.
+	reach := s.urlHealth.publicReachability()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	hives := make([]contributeLandingHive, 0, len(s.registry.Hives))
 	for _, h := range s.registry.Hives {
-		if !h.Online || !h.IsPublic || h.Owner == "" {
+		if !contributeLandingEligible(h) {
+			continue
+		}
+		// #23490: a hive whose portal the hub's probe could not reach is not
+		// advertised to public contributors. No probe result yet keeps it
+		// listed.
+		if ok, probed := reach[h.ID]; probed && !ok {
 			continue
 		}
 		contributeURL := registryEntryContributeURL(h)
