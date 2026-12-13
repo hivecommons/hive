@@ -325,6 +325,12 @@ func (s *Server) registerContributeRoutes() {
 	// (only public issue metadata + public PR numbers; no tokens, no PII). Fetched
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
+	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on author /
+	// Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// the fleet snapshot. Public like /triage, but a caller without a
+	// dashboard role sees only the hive's public repositories.
+	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)
 	// Operator eval queue (hivecommons/hive#22339). Owner/read-write only,
 	// enforced IN-HANDLER via requireContributorWrite (the prefix is public).
 	s.mux.HandleFunc("GET /api/contribute/eval/tasks", s.handleContributeEvalTasks)
