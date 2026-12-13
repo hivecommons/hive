@@ -400,6 +400,30 @@ func TestSessionPublishRequestRefusesASymlinkedOutboundPath(t *testing.T) {
 	}
 }
 
+// cleanupSessionQueues drains any queued items and waits for every queue
+// worker on e to exit when the test finishes.
+func cleanupSessionQueues(t *testing.T, e *sessionTestEnv) {
+	t.Helper()
+	t.Cleanup(func() {
+		e.rt.setCapture(claudeIdlePane)
+		e.s.sessionQueuesMu.Lock()
+		for _, q := range e.s.sessionQueues {
+			q.items = nil
+		}
+		e.s.sessionQueuesMu.Unlock()
+		waitSessionsFor(t, "queue workers to stop", func() bool {
+			e.s.sessionQueuesMu.Lock()
+			defer e.s.sessionQueuesMu.Unlock()
+			for _, q := range e.s.sessionQueues {
+				if q.running {
+					return false
+				}
+			}
+			return true
+		})
+	})
+}
+
 // Sessions created while publishing was off received sessionGuidancePublishOff
 // at creation. Once publishing is enabled, POST /publish-guidance queues
 // sessionGuidancePublishOn through the same queued-Send path so it is
@@ -409,7 +433,9 @@ func TestSessionPublishGuidanceQueuesAndAudits(t *testing.T) {
 	withGuidanceWorkspace(t, e)
 	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
 	id := e.create(t, callerRW, "old-session")
-	waitSessionsFor(t, "creation guidance", func() bool { return len(e.rt.typedTexts()) == 1 })
+	waitSessionsFor(t, "creation guidance", func() bool {
+		return len(e.rt.typedTexts()) == 1 && e.s.sessionQueueSnapshot(id, callerRW.user).Length == 0
+	})
 	if got := e.rt.typedTexts()[0]; !strings.Contains(got, "gh auth login") {
 		t.Fatalf("initial guidance = %q, want publish-off guidance", got)
 	}
@@ -439,46 +465,73 @@ func TestSessionPublishGuidanceQueuesAndAudits(t *testing.T) {
 	})
 }
 
+// waitSessionQueueDrained waits until id's queue is empty and its worker stopped.
+func waitSessionQueueDrained(t *testing.T, e *sessionTestEnv, id string) {
+	t.Helper()
+	waitSessionsFor(t, "queue "+id+" to drain", func() bool {
+		e.s.sessionQueuesMu.Lock()
+		defer e.s.sessionQueuesMu.Unlock()
+		q := e.s.sessionQueueFor(id, false)
+		return q != nil && !q.running && len(q.items) == 0
+	})
+}
+
 func TestSessionPublishGuidanceIsCancellableBeforeDelivery(t *testing.T) {
 	e, _ := newPublishTestEnv(t, publishOn())
-	e.s.sessionQueueTiming = sessionQueuePacing{poll: 50 * time.Millisecond, deliverAfter: 5 * time.Second}
-	e.rt.setCapture("esc to interrupt")
-	t.Cleanup(func() {
-		waitSessionsFor(t, "queue worker to stop", func() bool {
-			e.s.sessionQueuesMu.Lock()
-			defer e.s.sessionQueuesMu.Unlock()
-			for _, q := range e.s.sessionQueues {
-				if q.running {
-					return false
-				}
-			}
-			return true
-		})
-	})
+	e.s.sessionQueueTiming = sessionQueuePacing{poll: 5 * time.Millisecond, postDeliver: 5 * time.Millisecond, deliverAfter: time.Hour}
+	e.rt.setCapture(claudeIdlePane)
+	cleanupSessionQueues(t, e)
+
 	id := e.create(t, callerRW, "busy-session")
+	waitSessionQueueDrained(t, e, id)
+	if got := e.rt.typedTexts(); len(got) != 1 {
+		t.Fatalf("creation guidance typed = %q, want 1 item", got)
+	}
+
+	// Hold a head item on a busy pane so the queued publish-guidance sits
+	// behind it (not yet Delivering) and can be cancelled before delivery.
+	e.rt.setCapture(claudeBusyPane)
+	headRec := e.do(t, callerRW, http.MethodPost, "/api/sessions/"+id+"/input", map[string]any{"text": "head"})
+	if headRec.Code != http.StatusAccepted {
+		t.Fatalf("queue head = %d %s, want 202", headRec.Code, headRec.Body.String())
+	}
+	waitSessionsFor(t, "head item to start delivering", func() bool {
+		snap := e.s.sessionQueueSnapshot(id, callerRW.user)
+		return snap.Length == 1 && snap.Items[0].Delivering
+	})
+
 	rec := e.publishGuidanceReq(t, callerRW, id, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("publish-guidance = %d %s, want 202", rec.Code, rec.Body.String())
 	}
 	queued, _ := decodeSessionJSON(t, rec)["queued"].(map[string]any)
 	qid, _ := queued["id"].(string)
-	if qid == "" {
-		t.Fatalf("missing queued id in %s", rec.Body.String())
+	if qid == "" || queued["position"] != float64(2) {
+		t.Fatalf("queued = %v, want id and position 2 in %s", queued, rec.Body.String())
 	}
 	del := e.do(t, callerRW, http.MethodDelete, "/api/sessions/"+id+"/input/"+qid, nil)
 	if del.Code != http.StatusOK {
 		t.Fatalf("cancel queued guidance = %d %s, want 200", del.Code, del.Body.String())
 	}
-	if snap := e.s.sessionQueueSnapshot(id, callerRW.user); snap.Length != 0 {
-		t.Errorf("queue after cancel = %+v, want empty", snap)
+	snap := e.s.sessionQueueSnapshot(id, callerRW.user)
+	if snap.Length != 1 {
+		t.Errorf("queue after cancel = %+v, want only the head item", snap)
+	} else if snap.Items[0].ID == qid {
+		t.Errorf("cancelled guidance %s still in queue: %+v", qid, snap)
 	}
-	if got := e.rt.typedTexts(); len(got) != 0 {
-		t.Errorf("typed = %q, want nothing after cancel", got)
+
+	e.rt.setCapture(claudeIdlePane)
+	waitSessionQueueDrained(t, e, id)
+	if got := e.rt.typedTexts(); len(got) != 2 || got[1] != "head" {
+		t.Errorf("typed = %q, want [creation-guidance, \"head\"] after cancel", got)
 	}
 }
 
 func TestSessionPublishGuidanceBoundaryAndStateRefusals(t *testing.T) {
 	e, _ := newPublishTestEnv(t, nil)
+	e.s.sessionQueueTiming = sessionQueuePacing{poll: 5 * time.Millisecond, postDeliver: 5 * time.Millisecond, deliverAfter: time.Hour}
+	e.rt.setCapture(claudeIdlePane)
+	cleanupSessionQueues(t, e)
 	shared := e.createShared(t, callerRW, "jam")
 	private := e.create(t, callerRW, "mine")
 
@@ -524,10 +577,16 @@ func TestSessionPublishGuidanceBoundaryAndStateRefusals(t *testing.T) {
 		t.Errorf("no workspace repo = %d %s, want 409", got.Code, got.Body.String())
 	}
 
-	// Queue full is refused with 429.
+	// Queue full is refused with 429. Hold the creation-guidance head on a
+	// busy pane so the queue stays at full capacity until the check runs.
 	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
+	e.rt.setCapture(claudeBusyPane)
 	full := e.create(t, callerRW, "full")
-	for i := 0; i < sessionQueueMaxItems; i++ {
+	waitSessionsFor(t, "creation guidance head to start delivering", func() bool {
+		snap := e.s.sessionQueueSnapshot(full, callerRW.user)
+		return snap.Length == 1 && snap.Items[0].Delivering
+	})
+	for i := 1; i < sessionQueueMaxItems; i++ {
 		if _, _, ok := e.s.enqueueSessionInput(full, sessionQueueItem{User: callerRW.user, Text: "x"}); !ok {
 			t.Fatalf("pre-fill queue failed at %d", i)
 		}
