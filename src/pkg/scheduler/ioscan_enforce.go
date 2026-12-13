@@ -504,14 +504,14 @@ const (
 // mode never passes unscored text, so it withholds the text like a classifier
 // error, under the skip reason; open mode passes it on. The caller has
 // already audited the skip, in both modes. It does not raise the
-// classifier-unavailable alert: the classifier works, and that alert's fixes
-// (a model endpoint, a backend) would not help. The blocked-kick WARN names
-// msg and fix instead.
+// classifier-unavailable alert, nor add the agent to that alert's blocked
+// list: the classifier works, and that alert's fixes (a model endpoint, a
+// backend) would not help. The blocked-kick WARN names msg and fix instead.
 func (s *Scheduler) classifierSkipped(sanitized string, v ioscan.Verdict, reason, msg, fix string) (string, ioscan.Verdict) {
 	if !s.classifierFailClosed() {
 		return sanitized, v
 	}
-	s.lastClassifierErr.Store(classifierErrState{msg: msg, fix: fix})
+	s.lastClassifierErr.Store(classifierErrState{msg: msg, fix: fix, limit: true})
 	cv := ioscan.UnavailableVerdict(msg)
 	s.recordIoscanFailClosed(cv)
 	return ioscan.UnavailableRedactionMarker(reason), cv
@@ -587,7 +587,13 @@ func classifierErrorFixHint(err error, fallback string) string {
 // classifierErrState is the latest fail-closed classifier error and the
 // fail-closed fix hint for it; the zero value means the classifier last
 // answered.
-type classifierErrState struct{ msg, fix string }
+type classifierErrState struct {
+	msg, fix string
+	// limit marks a spent call limit or daily quota, not an outage: its
+	// blocked kicks stay off the classifier-blocked alert's agent list
+	// (#23735).
+	limit bool
+}
 
 // isNoEndpointErr reports whether err is the resolver's "unconfigured"
 // signal, which both fail modes special-case so the WARN is logged once per
@@ -624,7 +630,9 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 		key, outageMsg, injectionMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg
 	}
 	if st, _ := s.lastClassifierErr.Load().(classifierErrState); st.msg != "" {
-		s.classifierBlockedKick(agentName)
+		if !st.limit {
+			s.classifierBlockedKick(agentName)
+		}
 		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", st.msg, "fix", st.fix)
 		return
 	}

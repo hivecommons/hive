@@ -542,6 +542,21 @@ func TestClassifierUnavailableCallback_NotForQuota(t *testing.T) {
 	if !strings.Contains(st.msg, "daily quota") || st.fix != classifierQuotaFixHint {
 		t.Fatalf("blocked-kick state = %+v, want the quota error and fix", st)
 	}
+
+	// The kick it withholds still logs the outage WARN naming the fix, but
+	// stays off the classifier-blocked alert's agent list: a later real
+	// outage must not name it as a victim.
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	var blocked []string
+	s.SetClassifierBlockedKickFunc(func(agent string) { blocked = append(blocked, agent) })
+	s.warnBlockedKick("scanner", false)
+	if len(blocked) != 0 {
+		t.Fatalf("quota-blocked kick reported to the outage alert: %v", blocked)
+	}
+	if !strings.Contains(logs.String(), blockedKickMsg) || !strings.Contains(logs.String(), "cli_daily_quota") {
+		t.Fatalf("blocked-kick WARN missing or without the quota fix:\n%s", logs.String())
+	}
 }
 
 func TestClassifierUnavailableCallback_Recovery(t *testing.T) {
