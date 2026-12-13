@@ -1,0 +1,1 @@
+- Parent auto-close no longer closes a parent as completed when none of its children was closed as completed, for example when every child was closed not planned or as a duplicate.
