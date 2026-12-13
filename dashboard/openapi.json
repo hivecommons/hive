@@ -43315,7 +43315,7 @@
           "Audit"
         ],
         "summary": "Input classifier outcome counts",
-        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were passed on unscored because the per-pass call limit or the CLI daily quota was used up, and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
+        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were left unscored because the per-pass call limit or the CLI daily quota was used up (withheld under fail_mode closed, passed on under open), and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
         "parameters": [
           {
             "name": "hours",
@@ -43360,11 +43360,19 @@
                     },
                     "skippedCallLimit": {
                       "type": "integer",
-                      "description": "Passed on unscored because the per-pass call limit was used up."
+                      "description": "Left unscored because the per-pass call limit was used up."
+                    },
+                    "skippedCallLimitWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedCallLimit withheld under fail-closed; the rest passed on unscored."
                     },
                     "skippedDailyQuota": {
                       "type": "integer",
-                      "description": "Passed on unscored because the CLI daily quota was reached."
+                      "description": "Left unscored because the CLI daily quota was reached."
+                    },
+                    "skippedDailyQuotaWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedDailyQuota withheld under fail-closed; the rest passed on unscored."
                     },
                     "failed": {
                       "type": "integer"

@@ -463,8 +463,9 @@ under `requires:` in its file in `src/pkg/config/packs/`. L5 and L6 need the
 input classifier (a model endpoint or a tool-less `ioscan.classifier.backend`,
 because the classifier fails closed there when it cannot answer) and a
 Trajectory Review reviewer endpoint and model. Text past the classifier's
-per-pass call limit or daily quota still passes on unscored at L5–L6; see
-[ioscan.md](ioscan.md), **What still passes**.
+per-pass call limit or daily quota is withheld at L5–L6 too, while the
+classifier fails closed, so a busy hive needs a limit that fits its traffic;
+see [ioscan.md](ioscan.md), **What still passes**.
 
 What happens when the level changes (`handlePackSetLevel` → `ApplyPack`):
 
