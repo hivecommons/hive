@@ -53,11 +53,13 @@ const (
 	userSessionPublishMaxFileBytes  = 1 << 20
 )
 
-// UserSessionPublishIssue and UserSessionPublishRequest live in crux so the
-// hive (pkg/dashboard) can name them without importing crux/agent.
+// UserSessionPublishIssue, UserSessionPublishPlanTask and
+// UserSessionPublishRequest live in crux so the hive (pkg/dashboard) can name
+// them without importing crux/agent.
 type (
-	UserSessionPublishIssue   = crux.UserSessionPublishIssue
-	UserSessionPublishRequest = crux.UserSessionPublishRequest
+	UserSessionPublishIssue    = crux.UserSessionPublishIssue
+	UserSessionPublishPlanTask = crux.UserSessionPublishPlanTask
+	UserSessionPublishRequest  = crux.UserSessionPublishRequest
 )
 
 // userSessionOutboundWriteScript (run as the session uid): $1 the session
@@ -137,6 +139,9 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("invalid publish request: trailing data")
 	}
+	if len(req.Children) > 0 && len(req.Plan) > 0 {
+		return nil, fmt.Errorf("publish request cannot carry both children and plan")
+	}
 	if len(req.Children) > userSessionPublishMaxChildren {
 		return nil, fmt.Errorf("publish request has too many child issues (max %d)", userSessionPublishMaxChildren)
 	}
@@ -158,6 +163,11 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	}
 	for i := range req.Children {
 		req.Children[i].BlockedBy = deduped[i]
+	}
+	if len(req.Plan) > 0 {
+		if err := crux.ValidateUserSessionPublishPlan(req.Plan); err != nil {
+			return nil, err
+		}
 	}
 	return &req, nil
 }

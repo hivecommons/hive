@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727, part 1 of #21597). POST
@@ -72,6 +73,9 @@ const (
 	// sessionPublishMaxBodyBytes bounds one issue body before the hive adds
 	// the requested-by note (GitHub allows 65536 characters).
 	sessionPublishMaxBodyBytes = crux.UserSessionPublishMaxBodyBytes
+	// sessionPublishMaxRFCWithPlanBytes bounds the combined RFC body and
+	// embedded plan block before the hive adds the requested-by note.
+	sessionPublishMaxRFCWithPlanBytes = 60 << 10
 	// sessionPublishMaxRequestBytes bounds the whole request body.
 	sessionPublishMaxRequestBytes = 1 << 20
 	// sessionPublishTimeout bounds every GitHub write of one publish. The
@@ -90,6 +94,10 @@ const (
 	sessionPublishOutcomeRefused   = "refused"
 )
 
+// errSessionPublishPlanLocked signals that an RFC for the same artifact_id
+// already has filed children and the re-published plan changed (RFC decision 4).
+var errSessionPublishPlanLocked = errors.New("refused: never silently rewrite filed children")
+
 // sessionPublishClient is the GitHub writer of the publish action, satisfied
 // by *github.Client (the hive's own credential). Tests substitute a fake.
 type sessionPublishClient interface {
@@ -97,6 +105,8 @@ type sessionPublishClient interface {
 	AddSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
 	AddBlockedBy(ctx context.Context, repo string, issueNumber int, blockerID int64) error
 	EditOperatorMarkerComment(ctx context.Context, repo string, number int, marker string, render func(previous string) string) (github.IssueMarkerCommentResult, error)
+	FindSpekRFCByArtifactID(ctx context.Context, repo, artifactID string) (github.SpekRFCState, bool, error)
+	EditSessionPublishRFC(ctx context.Context, repo string, number int, title, body string) error
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -126,10 +136,11 @@ type sessionPublishIssue struct {
 // own workspace repository. Push asks the hive to push the session's own
 // branch too; the request cannot name the branch.
 type sessionPublishBody struct {
-	Repo     string                `json:"repo"`
-	Push     bool                  `json:"push"`
-	RFC      sessionPublishIssue   `json:"rfc"`
-	Children []sessionPublishIssue `json:"children"`
+	Repo     string                            `json:"repo"`
+	Push     bool                              `json:"push"`
+	RFC      sessionPublishIssue               `json:"rfc"`
+	Children []sessionPublishIssue             `json:"children"`
+	Plan     []crux.UserSessionPublishPlanTask `json:"plan"`
 }
 
 // sessionPublishedIssue is one issue the publish filed (or reused).
@@ -238,12 +249,13 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with only "push" pushes the branch and files no issue.
-	fileIssues := !body.Push || body.RFC.Title != "" || body.RFC.Body != "" || len(body.RFC.BlockedBy) > 0 || len(body.Children) > 0
+	fileIssues := !body.Push || body.RFC.Title != "" || body.RFC.Body != "" || len(body.RFC.BlockedBy) > 0 || len(body.Children) > 0 || len(body.Plan) > 0
 	var rfc sessionPublishIssue
 	var children []sessionPublishIssue
+	var plan []spekmarker.PlanTask
 	if fileIssues {
 		var err error
-		if rfc, children, err = validateSessionPublish(body); err != nil {
+		if rfc, children, plan, err = validateSessionPublish(body); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -291,7 +303,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && fileIssues {
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children, plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
@@ -299,10 +311,20 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		if s.logger != nil {
 			s.logger.Warn("sessions: publish failed", "id", rec.ID, "repo", repo, "error", err)
 		}
-		jsonStatusResponse(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "publishing failed: " + redactTokens(err.Error()), "publish": res})
+		writeSessionPublishError(w, res, err)
 		return
 	}
 	jsonStatusResponse(w, http.StatusCreated, map[string]any{"ok": true, "publish": res})
+}
+
+func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
+	status := http.StatusBadGateway
+	msg := "publishing failed: " + redactTokens(err.Error())
+	if errors.Is(err, errSessionPublishPlanLocked) {
+		status = http.StatusConflict
+		msg = redactTokens(err.Error())
+	}
+	jsonStatusResponse(w, status, map[string]any{"ok": false, "error": msg, "publish": res})
 }
 
 // readSessionPublishJSON decodes the bounded body: 413 past the cap, 400 for
@@ -324,27 +346,41 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 }
 
 // validateSessionPublish checks and normalises the request's issues: an RFC
-// with a title and a body, at most sessionPublishMaxChildren children, each
-// title one line within sessionPublishMaxTitleRunes, each body valid UTF-8
-// within sessionPublishMaxBodyBytes, and no two titles the same.
-func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []sessionPublishIssue, error) {
+// with a title and a body, either at most sessionPublishMaxChildren children
+// OR a structured plan (never both), each title one line within
+// sessionPublishMaxTitleRunes, each body valid UTF-8 within
+// sessionPublishMaxBodyBytes, and no two titles the same.
+func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []sessionPublishIssue, []spekmarker.PlanTask, error) {
+	if len(body.Children) > 0 && len(body.Plan) > 0 {
+		return sessionPublishIssue{}, nil, nil, errors.New("publish request cannot carry both children and plan")
+	}
 	if len(body.Children) > sessionPublishMaxChildren {
-		return sessionPublishIssue{}, nil, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
+		return sessionPublishIssue{}, nil, nil, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
 	}
 	rfc, err := normaliseSessionPublishIssue(body.RFC, "rfc")
 	if err != nil {
-		return sessionPublishIssue{}, nil, err
+		return sessionPublishIssue{}, nil, nil, err
 	}
 	seen := map[string]bool{strings.ToLower(rfc.Title): true}
+	if len(body.Plan) > 0 {
+		if len(rfc.BlockedBy) > 0 {
+			return sessionPublishIssue{}, nil, nil, errors.New("rfc cannot have blocked_by")
+		}
+		plan, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, seen)
+		if err != nil {
+			return sessionPublishIssue{}, nil, nil, err
+		}
+		return rfc, nil, plan, nil
+	}
 	children := make([]sessionPublishIssue, 0, len(body.Children))
 	for i, c := range body.Children {
 		child, err := normaliseSessionPublishIssue(c, "children["+strconv.Itoa(i)+"]")
 		if err != nil {
-			return sessionPublishIssue{}, nil, err
+			return sessionPublishIssue{}, nil, nil, err
 		}
 		key := strings.ToLower(child.Title)
 		if seen[key] {
-			return sessionPublishIssue{}, nil, fmt.Errorf("children[%d]: the title %q is used twice", i, child.Title)
+			return sessionPublishIssue{}, nil, nil, fmt.Errorf("children[%d]: the title %q is used twice", i, child.Title)
 		}
 		seen[key] = true
 		children = append(children, child)
@@ -355,19 +391,74 @@ func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []ses
 	}
 	deduped, err := crux.ValidateUserSessionPublishBlockedBy(rfc.BlockedBy, childBlockedBy)
 	if err != nil {
-		return sessionPublishIssue{}, nil, err
+		return sessionPublishIssue{}, nil, nil, err
 	}
 	for i := range children {
 		children[i].BlockedBy = deduped[i]
 	}
-	return rfc, children, nil
+	return rfc, children, nil, nil
+}
+
+func normaliseSessionPublishPlan(rfcBody string, raw []crux.UserSessionPublishPlanTask, seen map[string]bool) ([]spekmarker.PlanTask, error) {
+	if err := crux.ValidateUserSessionPublishPlan(raw); err != nil {
+		return nil, err
+	}
+	plan := make([]spekmarker.PlanTask, 0, len(raw))
+	for i, t := range raw {
+		title := collapseSessionPublishTitle(t.Title)
+		if title == "" {
+			return nil, fmt.Errorf("plan[%d].title is required", i)
+		}
+		if utf8.RuneCountInString(title) > sessionPublishMaxTitleRunes {
+			return nil, fmt.Errorf("plan[%d].title is longer than %d characters", i, sessionPublishMaxTitleRunes)
+		}
+		key := strings.ToLower(title)
+		if seen[key] {
+			return nil, fmt.Errorf("plan[%d]: the title %q is used twice", i, title)
+		}
+		seen[key] = true
+
+		var deps []string
+		if len(t.DependsOn) > 0 {
+			deps = append([]string(nil), t.DependsOn...)
+		}
+		var acc []string
+		if len(t.Acceptance) > 0 {
+			acc = make([]string, 0, len(t.Acceptance))
+			for _, a := range t.Acceptance {
+				trimmed := escapeSessionCommentOpeners(strings.TrimSpace(a))
+				if trimmed != "" {
+					acc = append(acc, trimmed)
+				}
+			}
+		}
+		plan = append(plan, spekmarker.PlanTask{
+			ID:         t.ID,
+			Title:      title,
+			Body:       escapeSessionCommentOpeners(strings.TrimSpace(t.Body)),
+			DependsOn:  deps,
+			Acceptance: acc,
+		})
+	}
+	block, err := spekmarker.FormatPlan(plan)
+	if err != nil {
+		return nil, err
+	}
+	if len(rfcBody)+2+len(block) > sessionPublishMaxRFCWithPlanBytes {
+		return nil, fmt.Errorf("rfc.body plus plan is larger than %d bytes", sessionPublishMaxRFCWithPlanBytes)
+	}
+	return plan, nil
+}
+
+func collapseSessionPublishTitle(title string) string {
+	return strings.Join(strings.FieldsFunc(title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (sessionPublishIssue, error) {
 	if !utf8.ValidString(in.Title) || !utf8.ValidString(in.Body) {
 		return sessionPublishIssue{}, fmt.Errorf("%s: title and body must be valid UTF-8", field)
 	}
-	title := strings.Join(strings.FieldsFunc(in.Title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	title := collapseSessionPublishTitle(in.Title)
 	switch {
 	case title == "":
 		return sessionPublishIssue{}, fmt.Errorf("%s.title is required", field)
@@ -418,17 +509,22 @@ func (s *Server) endSessionPublish(id string) {
 	delete(s.sessionPublishing, id)
 }
 
-// publishSessionIssues files the RFC in repo and then each child, linking
-// each new child as a sub-issue of the RFC, and after every child exists,
-// linking any declared blocked-by dependencies between children. It stops at
-// the first create that fails and returns what was filed so far with the
-// error. Failed sub-issue or blocked-by links are reported on the child and do
-// not stop the publish.
-func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue) (sessionPublishResult, error) {
+// publishSessionIssues files the RFC in repo and then each child (legacy
+// children mode), linking each new child as a sub-issue of the RFC and, after
+// every child exists, linking any declared blocked-by dependencies between
+// children. When plan is non-empty it files only the RFC carrying the
+// structured plan. It stops at the first create that fails and returns what
+// was filed so far with the error. Failed sub-issue or blocked-by links are
+// reported on the child and do not stop the publish.
+func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue, plan []spekmarker.PlanTask) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	entry := dashboardActorEntry("Filed for Inception (spek) session `"+sessionID+"`", actor, "", time.Now())
 	marker := dashboardActorNoteMarker(dashboardActorKindPublish)
 	note := renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, "", entry)
+
+	if len(plan) > 0 {
+		return s.publishSessionRFCWithPlan(ctx, gh, repo, rfc, plan, entry, marker, note)
+	}
 
 	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry)
 	if err != nil {
@@ -475,6 +571,47 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 	return res, nil
 }
 
+// publishSessionRFCWithPlan files only the RFC carrying the structured plan,
+// keeping re-publishing an unchanged plan for the same artifact_id idempotent
+// and refusing a changed plan once the RFC has filed children.
+func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublishClient, repo string, rfc sessionPublishIssue, plan []spekmarker.PlanTask, entry, marker, note string) (sessionPublishResult, error) {
+	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
+	planBlock, err := spekmarker.FormatPlan(plan)
+	if err != nil {
+		return res, fmt.Errorf("formatting the plan: %w", err)
+	}
+	fullBody := rfc.Body + "\n\n" + planBlock + "\n\n---\n" + note
+	if m, ok := spekmarker.Parse(rfc.Body); ok && m.IsUmbrella() {
+		existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
+		if err != nil {
+			return res, fmt.Errorf("checking existing RFC for artifact %s: %w", m.ArtifactID, err)
+		}
+		if found {
+			existingPlan, hasPlan, parseErr := spekmarker.ParsePlan(existing.Body)
+			if parseErr == nil && hasPlan && spekmarker.PlansEqual(existingPlan, plan) {
+				s.postSessionPublishNote(ctx, gh, repo, existing.Number, marker, entry)
+				res.RFC = &sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true, id: existing.ID}
+				return res, nil
+			}
+			if existing.HasFiledChildren {
+				return res, fmt.Errorf("%w: RFC #%d already has filed children and the plan has changed", errSessionPublishPlanLocked, existing.Number)
+			}
+			if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, rfc.Title, fullBody); err != nil {
+				return res, fmt.Errorf("updating RFC #%d: %w", existing.Number, err)
+			}
+			s.postSessionPublishNote(ctx, gh, repo, existing.Number, marker, entry)
+			res.RFC = &sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true, id: existing.ID}
+			return res, nil
+		}
+	}
+	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, fullBody, entry)
+	if err != nil {
+		return res, fmt.Errorf("filing the RFC issue: %w", err)
+	}
+	res.RFC = &parent
+	return res, nil
+}
+
 // publishSessionIssue files one issue (or reuses an open one with the same
 // title, which then gets the requested-by note as a comment).
 func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string) (sessionPublishedIssue, error) {
@@ -493,14 +630,17 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 	}
 	out := sessionPublishedIssue{Number: created.Number, URL: created.URL, Existed: created.AlreadyExisted, id: created.ID}
 	if created.AlreadyExisted {
-		marker := dashboardActorNoteMarker(dashboardActorKindPublish)
-		if _, err := gh.EditOperatorMarkerComment(ctx, repo, created.Number, marker, func(previous string) string {
-			return renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, previous, entry)
-		}); err != nil && s.logger != nil {
-			s.logger.Warn("sessions: publish note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", created.Number, "error", err)
-		}
+		s.postSessionPublishNote(ctx, gh, repo, created.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
 	}
 	return out, nil
+}
+
+func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishClient, repo string, number int, marker, entry string) {
+	if _, err := gh.EditOperatorMarkerComment(ctx, repo, number, marker, func(previous string) string {
+		return renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, previous, entry)
+	}); err != nil && s.logger != nil {
+		s.logger.Warn("sessions: publish note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", number, "error", err)
+	}
 }
 
 // auditSessionPublishResult writes the session_publish entry of a publish
