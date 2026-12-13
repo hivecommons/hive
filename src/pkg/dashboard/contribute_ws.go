@@ -3682,7 +3682,16 @@ func (h *ContributeWSHub) bookAbandonmentAfterGrace(c *ContributorConnection, ta
 				"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 			return
 		}
-		h.logger.Warn("[contribute-ws] task released on disconnect",
+		// Info, not Warn (#23496): a release that survives the grace window
+		// is the relay failing to come back, not a hub fault — #4260 already
+		// established a dropped socket is not a failure of the work — and
+		// the booking is recorded in the activity feed, the audit log and
+		// the run log below. At Warn the slog feed filed it fleet-wide as
+		// unclassified_error_repeated whenever one contributor flapped
+		// (10 releases in 10m on the school hive), even though #19357 had
+		// already kept resumed flaps out of the warning. The
+		// withdrawn-release lines above are Info for the same reason.
+		h.logger.Info("[contribute-ws] task released on disconnect",
 			"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 		h.addActivity(c.profile.GitHubUsername, "released: connection lost",
 			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task))
