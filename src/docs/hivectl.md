@@ -761,6 +761,7 @@ only the configured enabled bit, with `—` in STATE.
 | `p` | Pause or resume the selected agent (opens a y/n confirm) | Agents pane |
 | `m` | Open the model picker for the selected agent | Agents pane |
 | `K` | Kick the selected agent now | Agents pane |
+| `i` | Open the read-only detail view of the selected agent: live output and recent kicks | Agents pane |
 | `c` | Open the agent controls — restart, reset restarts, reasoning effort, backend switch, pin/unpin | Agents pane |
 | `r` | Focus the Runs pane | global |
 | `A` | Open the ACMM level overlay | global |
@@ -771,6 +772,7 @@ only the configured enabled bit, with `—` in STATE.
 | `S` | List the hive's Inception sessions and attach to one | global |
 | `F` | Open the fleet controls overlay — circuit breaker, Drain mode, governor boost | global |
 | `D` | Open the approvals desk — list pending approvals and approve or deny them | global |
+| `Q` | Open the read-only review queue | global |
 | `?` | Toggle the help overlay (lists this table; dismisses on any key) | global |
 | `q` / `ctrl+c` | Quit | global |
 
@@ -780,11 +782,11 @@ radius bound to a bare key, so each sits on the shifted member of a pair whose
 lowercase twin (`k` navigate, `a` attach, `h`, `f` and `d` unbound) is pressed
 constantly during normal use — a missed shift never fires the bigger action by
 accident. Actions apply to the selection in the **focused** pane only; pressing
-`p`/`m`/`K` while a pane other than Agents is focused, or `a`/`x` while they do
+`p`/`m`/`K`/`i`/`c` while a pane other than Agents is focused, or `a`/`x` while they do
 not apply to the focused pane, is a no-op, never a guess at "the current
-agent". `A`, `H`, `S`, `F` and `D` are the exceptions and are global: an ACMM
-level, the Inception sessions, the fleet controls and the approval inbox are
-properties of the whole hive, and the hives list is not a property of this hive
+agent". `A`, `C`, `H`, `S`, `F`, `D` and `Q` are the exceptions and are global: an ACMM
+level, the contributors, the Inception sessions, the fleet controls, the approval inbox
+and the review queue are properties of the whole hive, and the hives list is not a property of this hive
 at all.
 
 **Every overlay below is modal**: while one is open it consumes *every* key,
@@ -904,6 +906,23 @@ After a write the overlay re-reads the agent, and a successful write also
 refreshes the Agents pane and puts the receipt in the footer. `r` re-reads the
 agent and `esc` closes the overlay.
 
+#### Agent detail
+
+`i` on a selected agent opens a read-only view of it: the agent's live terminal
+output (`GET /api/pane/{agent}`) and its recent kick outcomes
+(`GET /api/kick-outcomes?agent=`). A read that is denied or unavailable says so
+instead of showing an empty view.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the Agents pane selection and show the agent now under it |
+| `r` | Re-read the output and kicks |
+| `esc` / `i` | Close the view, back on the same row |
+
+Every read is tied to the agent it was issued for, so output from one agent is
+never shown under another's name after the selection moves. To act on the
+agent, close the view and use `p`, `m`, `K` or `c`.
+
 #### Kick
 
 `K` queues an immediate run for the selected agent and reports the outcome in
@@ -998,6 +1017,23 @@ The list and both resolutions are owner-only. A non-owner sees `unavailable:
 owner access required` and is offered no decision. A hive without the approval
 desk configured says so. To attach a rationale to a decision, use the web
 dashboard.
+
+#### Review queue
+
+`Q` opens the **review queue** from anywhere. It lists `GET /api/review/queue`
+in the server's order, each item with its reference, the action it needs and
+why. It is read-only: resolving an item stays in the web dashboard and the
+approvals desk. An empty queue and one that could not be read are shown
+differently.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the cursor |
+| `r` | Re-read the queue |
+| `esc` | Close the overlay |
+
+The cursor follows the item across re-reads, because the queue is re-ranked
+between reads. When the item has left the queue the cursor goes back to the top.
 
 #### Attach: local tmux, or the dashboard's terminal proxy
 
