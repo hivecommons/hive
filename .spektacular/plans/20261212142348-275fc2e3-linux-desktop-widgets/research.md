@@ -12,16 +12,16 @@ All paths are relative to the hive repo root on branch `v6`. Research ran agains
 
 - **Migrate the legacy single token into a named-key store.** Rejected by the user's scope decision: the macOS and iPhone flows and the legacy key must stay untouched (spec Constraints). The legacy store `widget_token.go:81` (`/data/widget-token.json`) and `mintWidgetToken` `:132-145` stay as they are.
 - **Extend `ubersichtwidget.Render` into one multi-target renderer.** Rejected because the package is Übersicht-specific: four regex config lines (`ubersichtwidget/widget.go:45-50`) and tests pinned to the JSX header (`drift_test.go:32-116`). Sibling packages per target keep the macOS path byte-identical.
-- **Insert new routes near `api.go:139-143`.** Rejected: it shifts lines cited by `src/docs/api-reference.md:628-630` and `src/docs/api-reference/dashboard-misc.md:102-104`, which `src/scripts/check-api-reference-citations.sh` checks. Append after `api.go:735`, following the "Registered last so the api-reference citations stay put" pattern at `api.go:724-725`.
-- **A browser-triggered zip download in the dashboard.** Blocked by `TestNoForcedBrowserDownloadsRatchet` (`src/pkg/dashboard/no_native_dialogs_test.go:30-42`, which forbids `.download=`, `<a download>` and `createObjectURL(`), and by the policy text at `static-src/js/tooltips-dialogs.js:701-703`. See the open decision below.
+- **Insert new routes near `api.go:147-151`.** Rejected: it shifts lines cited by `src/docs/api-reference.md:632-634` and `src/docs/api-reference/dashboard-misc.md:103-105`, which `src/scripts/check-api-reference-citations.sh` checks. Append after `api.go:743`, following the "Registered last so the api-reference citations stay put" pattern at `api.go:732-733`.
+- **A browser-triggered zip download in the dashboard.** Blocked by `TestNoForcedBrowserDownloadsRatchet` (`src/pkg/dashboard/no_native_dialogs_test.go:30-42`, which forbids `.download=`, `<a download>` and `createObjectURL(`), and by the policy text at `static-src/js/tooltips-dialogs.js:709-711`. See the open decision below.
 - **Add `/api/status` to the token's allowed paths so the Linux hive-status matches macOS.** Rejected: it widens the legacy token's scope too (it is the same `widgetReadPaths` set), which breaks the "do not affect other platforms" constraint, and `/api/status` is not aggregate-only. See the open decision below.
 - **Add the key-management route to the hub allowlist.** Rejected: owner-only management needs a browser session. Only tokenless read paths belong in `publicExactPaths` (`src/pkg/hub/saas_auth.go:954-997`, rationale at `:1097-1104`).
 
 ## Chosen approach — evidence
 
-- **Auth hook.** `server.go:2855-2861` has `if !trusted && widgetTokenAuthenticates(r) { trusted = true; widgetTokenIdentity(r) }`, and the companion hook follows at `:2866`. Plan: a sibling call to a new `linuxWidgetKeyAuthenticates(r)` with the same gates as `widgetTokenAuthenticates` (`widget_token.go:201-209`: path in `widgetReadPaths`, GET/HEAD only), plus a read-role identity.
+- **Auth hook.** `server.go:2880-2886` has `if !trusted && widgetTokenAuthenticates(r) { trusted = true; widgetTokenIdentity(r) }`, and the companion hook follows at `:2866`. Plan: a sibling call to a new `linuxWidgetKeyAuthenticates(r)` with the same gates as `widgetTokenAuthenticates` (`widget_token.go:201-209`: path in `widgetReadPaths`, GET/HEAD only), plus a read-role identity.
 - **Multi-record store precedent.** `companion_token.go:43-158`: a map of hash records in one JSON file, written via tmp file and rename at mode 0600, with one mutex. `companionTokenOwner` scans with `secureCompare` and throttles `LastUsedAt`.
-- **Helpers.** `randomHex` and `sha256Hex` (`contribute_profiles.go:280-289`), `secureCompare` (`server.go:55`), `requireOwnerRole` (`api_agent_control.go:745-752`), `auditFromRequest` (`audit.go:791`), `jsonResponse` and `jsonError` (`api.go:836`, `:862`), `decodeBody` (`api.go:999`), `widgetHiveURL` (`widget_token.go:351-361`).
+- **Helpers.** `randomHex` and `sha256Hex` (`contribute_profiles.go:280-289`), `secureCompare` (`server.go:55`), `requireOwnerRole` (`api_agent_control.go:745-752`), `auditFromRequest` (`audit.go:791`), `jsonResponse` and `jsonError` (`api.go:844`, `:862`), `decodeBody` (`api.go:1007`), `widgetHiveURL` (`widget_token.go:351-361`).
 - **Target check.** This is the only target gate: `api_widget_skin.go:66-74`. Export has no `target` parameter yet (`api_widget_export.go:35-103`). Note the existing quirk: export mints before it validates `panels` (`:63-77`). The Linux branch must validate first.
 - **Zip template.** `api_review_evidence.go:240-306` (`writeReviewEvidenceZip`): in-memory `zip.NewWriter`, `Content-Type: application/zip`, `Content-Disposition: attachment`, selected by `format=zip`.
 - **Embed and drift pattern.** `ubersichtwidget/widget.go:16` (`//go:embed`), and `drift_test.go:14-26` (relative path `../../../dashboard/ubersicht/...`, skips when absent).
@@ -36,11 +36,11 @@ All paths are relative to the hive repo root on branch `v6`. Research ran agains
 - `src/pkg/dashboard/widget_token.go:81-209` — single-record store, mint/revoke/validate/touch, auth gate
 - `src/pkg/dashboard/widget_token.go:277-379` — owner token handlers, `widgetHiveURL`, `widgetTokenIdentity` (`X-Hive-User: widget-token`, role read)
 - `src/pkg/dashboard/companion_token.go:33-248` — multi-record precedent; HTML form page with a `Sec-Fetch-Site` CSRF guard; no cap or list
-- `src/pkg/dashboard/server.go:2564-2866` — authenticate order: session, shared token, widget token, companion token
+- `src/pkg/dashboard/server.go:2568-2891` — authenticate order: session, shared token, widget token, companion token
 - `src/pkg/dashboard/api_widget_skin.go:16-260` — target gate, palette slots (10), fonts, radius, density, `widgetPanelsForQuery`
 - `src/pkg/dashboard/api_widget_export.go:9-104` — owner-only; legacy mint/rotate; JSON files; Übersicht only
-- `src/pkg/dashboard/api_widget_panels.go:51-615` — panel handlers, no role check, no-store
-- `src/pkg/dashboard/api.go:139-143,724-740` — route blocks; append after `:735`
+- `src/pkg/dashboard/api_widget_panels.go:51-754` — panel handlers, no role check, no-store
+- `src/pkg/dashboard/api.go:147-151,732-748` — route blocks; append after `:743`
 - `src/pkg/dashboard/ubersichtwidget/widget.go:16-105`, `drift_test.go` — embed, Render, drift
 - `src/pkg/dashboard/ubersicht_widget_node_test.go`, `ubersicht_widget.test.js` — Go-driven node palette test
 - `src/pkg/dashboard/widget_token_test.go`, `api_widget_skin_test.go`, `api_widget_export_test.go:114` (`RotatesTheToken` pins legacy rotation; must keep passing), `api_widget_panels_test.go`
@@ -52,9 +52,9 @@ All paths are relative to the hive repo root on branch `v6`. Research ran agains
   - Per-file config lines, `REFRESH_MS`: hive-status 5000, activity 15000, activity-detail 30000, contributors 30000, cost 30000, customers 60000, governor 10000. `SKIN_REFRESH_S` is 600 in all.
   - The macOS-only `stat -f %m` skin cache.
   - The 6 focused widgets share an identical palette block; hive-status has a variant with `purple`/`cyan`/`dimmed`.
-- `dashboard/ubersicht/hive-status.widget.jsx:57` — **data comes from `curl ${HIVE_URL}/api/status` with no token** (`/api/status` is not in `widgetReadPaths`)
+- `dashboard/ubersicht/hive-status.widget.jsx:60` — **data comes from `curl ${HIVE_URL}/api/status` with no token** (`/api/status` is not in `widgetReadPaths`)
 - `dashboard/openapi.json:42017-42447` — widget routes
-- `src/docs/dashboard.md:155-179,1783-1810` — Übersicht docs, partly stale
+- `src/docs/dashboard.md:155-179,1784-1811` — Übersicht docs, partly stale
 - `src/docs/ios-widget.md` — model for Linux docs
 - `src/docs/documentation-map.md:92` — docs index (advisory `docs-index-reminder.yml`)
 - `.github/workflows/v2-tests.yml:38-48,259-266,574-585,685,1731-1785` — dashboard Go test jobs (node 22); path filters exclude `dashboard/**`
@@ -85,11 +85,11 @@ All paths are relative to the hive repo root on branch `v6`. Research ran agains
 
 ### Spec amended after discovery (discovery)
 - **Decision**: User chose 1a (Linux hive-status built only from /api/widget/summary + /api/widget/governor; omits per-agent detail/metrics/repo chips) and 2a (install by pasting one self-contained shell command per widget; real zip via `format=zip` on the API; no browser download). Stored spec amended accordingly (new requirement "Hive status from widget data", "One-step install", new constraint on no browser downloads, AC updated).
-- **Rationale**: macOS hive-status reads /api/status with no token (hive-status.widget.jsx:57); TestNoForcedBrowserDownloadsRatchet forbids UI downloads.
+- **Rationale**: macOS hive-status reads /api/status with no token (hive-status.widget.jsx:60); TestNoForcedBrowserDownloadsRatchet forbids UI downloads.
 - **Rejected**: new /api/widget/status endpoint (1b), anonymous /api/status (1c), ratchet exception (2b).
 
 ### Chosen direction (architecture)
-- **Decision**: separate Linux key store (`widget_keys.go`, `/data/widget-keys.json`, prefix `hwk_`, cap 20) with a sibling auth hook after server.go:2858; `target=kde|gnome` branch in the existing skin/export handlers dispatching to a new `api_widget_linux_export.go`; authoring tree `dashboard/linux/{shared,plasma,gnome}` embedded by a new `linuxwidget` package with a byte-compare drift test; config injected as a generated per-package config file (not regex); one shared pure-JS core wrapped per dialect at render time; install = pasteable base64 shell one-liner, zip via `format=zip`.
+- **Decision**: separate Linux key store (`widget_keys.go`, `/data/widget-keys.json`, prefix `hwk_`, cap 20) with a sibling auth hook after server.go:2883; `target=kde|gnome` branch in the existing skin/export handlers dispatching to a new `api_widget_linux_export.go`; authoring tree `dashboard/linux/{shared,plasma,gnome}` embedded by a new `linuxwidget` package with a byte-compare drift test; config injected as a generated per-package config file (not regex); one shared pure-JS core wrapped per dialect at render time; install = pasteable base64 shell one-liner, zip via `format=zip`.
 - **Rationale**: keeps every macOS/iPhone path untouched (user constraint), reuses proven patterns (companion_token store, ubersichtwidget drift, review-evidence zip, Go-driven node test), satisfies the no-download policy.
 - **Rejected**: per-target regex-patched packages (14× pinned header contracts); single key store (breaks scope decision); browser download (enforced policy).
 

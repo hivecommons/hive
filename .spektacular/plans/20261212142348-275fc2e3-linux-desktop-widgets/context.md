@@ -11,14 +11,16 @@ closed_date: "2026-12-12"
 All paths below are on the `v6` branch.
 
 - **Legacy widget token.** One hash-only record lives at `/data/widget-token.json`, managed in `src/pkg/dashboard/widget_token.go:81-209`. It is admitted only on the 8 read-only `widgetReadPaths` (`:65-74`), for GET/HEAD, via the `X-Hive-Widget-Token` header (`:201-209`). It is minted and rotated by the iPhone dialog (`static-src/js/feedback.js:335-393`) and by the macOS export (`api_widget_export.go:56-62`). This plan does not change it.
-- **Authentication order** (`server.go:2564-2866`): session, then shared token (`:2830`), then legacy widget token (`:2855-2861`), then companion token (`:2866`).
+- **Authentication order** (`server.go:2568-2891`): session, then shared token (`:2855`), then legacy widget token (`:2880-2886`), then companion token (`:2891`).
 - **Skin endpoint.** Accepts only `target=ubersicht` (`api_widget_skin.go:66-74`).
 - **Export endpoint.** Owner-only, it renders only the Übersicht hive-status (`api_widget_export.go:35-103`, `ubersichtwidget/widget.go:16-105`). It mints before it validates panels (`:63-77`).
 - **macOS widgets** (`dashboard/ubersicht/`):
   - The 6 focused widgets poll `/api/widget/<panel>` with the token.
-  - hive-status polls `/api/status` with **no** token (`hive-status.widget.jsx:57`).
+  - hive-status polls `/api/status` with **no** token (`hive-status.widget.jsx:60`).
   - All use the macOS-only `stat -f` skin cache.
-- **Dashboard UI** never triggers browser downloads (`no_native_dialogs_test.go:30-42`). Exports are copy-based (`tooltips-dialogs.js:634-718`). `static/index.html` is generated from `static-src` (`webstatic/indexgen.go:11-20`).
+  - Since #23633 every widget captures the HTTP status of its poll and shows a "Connect this widget" card when unconfigured, or a "token may be expired" card with the status (for example `governor.widget.jsx:84-108`). The cost and governor panels carry `usage` (`api_widget_panels.go:175-177,270-272`, `api_widget_usage.go`), drawn as horseshoes (`cost.widget.jsx:112-135`). Governor and activity detail carry `backlogIssues`/`backlogPRs` (`api_widget_panels.go:258-262,555-558`).
+  - Since #23630 activity detail's counts match the Activity Monitor's rows, computed server-side.
+- **Dashboard UI** never triggers browser downloads (`no_native_dialogs_test.go:30-42`). Exports are copy-based (`tooltips-dialogs.js:642-726`). `static/index.html` is generated from `static-src` (`webstatic/indexgen.go:11-20`).
 - **CI.** Dashboard Go test jobs have Node 22 (`v2-tests.yml:685,1785`). `v2-ci.yml:979,1022` runs `node --test src/pkg/dashboard/*.test.js`. Any change outside `src/` forces the full Go suite (`.github/scripts/affected-go-packages.sh:84-89`).
 - **Hub.** It already waves through every widget read path (`hub/saas_auth.go:975-982`).
 
@@ -36,7 +38,7 @@ Every task follows the same CI and housekeeping rules:
 File changes:
 - `src/pkg/dashboard/widget_keys.go` (new). The Linux key store, modelled on `src/pkg/dashboard/companion_token.go:43-158`.
   - `var widgetKeysPath = "/data/widget-keys.json"` (a package var so tests can redirect it) and `widgetKeysMu`.
-  - Records `{ID, Name, Target, Widget, Hash, CreatedAt, CreatedBy, LastUsedAt}` in `{"keys": map[id]record}`. Prefix `hwk_`, 32 random bytes via `randomHex` (`contribute_profiles.go:280-289`), `sha256Hex`. `maxWidgetKeys = 20`.
+  - Records `{ID, Name, Target, Widget, Hash, CreatedAt, CreatedBy, LastUsedAt}` in `{"keys": map[id]record}`. Prefix `hwk_`, 32 random bytes via `randomHex` (`contribute_profiles.go:284-293`), `sha256Hex`. `maxWidgetKeys = 20`.
   - `createWidgetKeys(specs []keySpec, createdBy, now) ([]created, error)` is all-or-nothing under one lock. It returns `errWidgetKeyCap` without writing when `len(existing)+len(specs) > 20`.
   - Also: `listWidgetKeys()`, `revokeWidgetKey(id) (bool, error)`, and `validWidgetKey(token) (*record, bool)`. Validation checks the prefix, hashes once, scans with `secureCompare` (`server.go:55`), throttles `LastUsedAt` (10 min, re-checks under the lock so a revoked key is never brought back, as `widget_token.go:183-195` does), and fails closed on any read or parse error.
   - Write via tmp file then rename, at mode 0600 (`companion_token.go:76-89`).
@@ -44,12 +46,12 @@ File changes:
   - Same gates as `widget_token.go:201-209`: `widgetReadPaths[r.URL.Path]`, GET/HEAD only, and the key read from `widgetTokenHeader` only.
   - Requires the `hwk_` prefix, so it never touches the legacy store.
   - Sets `X-Hive-User: widget-key:<name>` and `X-Hive-Role: config.RoleRead`, mirroring `widgetTokenIdentity` (`widget_token.go:376-379`).
-- `src/pkg/dashboard/server.go:2858`. Add one sibling line right after the legacy widget-token block (`:2855-2861`): `if !trusted && linuxWidgetKeyAuthenticates(r) { trusted = true }`. Nothing else in `authenticate` changes.
+- `src/pkg/dashboard/server.go:2883`. Add one sibling line right after the legacy widget-token block (`:2855-2861`): `if !trusted && linuxWidgetKeyAuthenticates(r) { trusted = true }`. Nothing else in `authenticate` changes.
 - `src/pkg/dashboard/api_widget_keys.go` (new). `handleWidgetKeysList` (`GET /api/widget/keys` → `{ok, max, keys:[{id,name,target,widget,createdAt,createdBy,lastUsedAt}]}`) and `handleWidgetKeyRevoke` (`DELETE /api/widget/keys/{id}` → `{ok, revoked}`, audit `widget_key_revoke`).
   - Both call `requireOwnerRole` (`api_agent_control.go:745-752`) and set `Cache-Control: no-store`.
-- `src/pkg/dashboard/api.go:741`. Append the two routes at the end of `RegisterAPI`, after the manifest route (`:740`), so the api-reference citations of `:139`, `:726` and `:727` stay put.
+- `src/pkg/dashboard/api.go:749`. Append the two routes at the end of `RegisterAPI`, after the manifest route (`:748`), so the api-reference citations of `:147`, `:734` and `:735` stay put.
 - `dashboard/openapi.json` (after the `/api/widget/export` entry, about `:42447`). Add `/api/widget/keys` GET and `/api/widget/keys/{id}` DELETE, required by `openapi_route_parity_test.go:352`.
-- `src/docs/api-reference.md:630`, `src/docs/api-reference/dashboard-misc.md:104`. Append rows for the two routes, citing their new `api.go` lines. If the citation guard reports drift, fix it only with `check-docs-citations.py --fix`.
+- `src/docs/api-reference.md:634`, `src/docs/api-reference/dashboard-misc.md:105`. Append rows for the two routes, citing their new `api.go` lines. If the citation guard reports drift, fix it only with `check-docs-citations.py --fix`.
 - `src/pkg/dashboard/widget_keys_test.go` (new). Use a temp dir for both `widgetKeysPath` and `widgetTokenPath` (`widget_token_test.go:19-24`). Cover:
   - coexistence with a legacy token minted via `mintWidgetToken`;
   - isolation both ways (legacy mint/revoke vs Linux create/revoke);
@@ -72,7 +74,7 @@ File changes:
 - `src/pkg/dashboard/api_widget_skin.go:66-74`. Replace `target != widgetTargetUbersicht` with set membership. Keep the empty → `ubersicht` default, and keep the error text format.
 - `src/pkg/dashboard/api_widget_skin_test.go`. Add table cases: `kde` and `gnome` return 200 with `target` echoed and all 10 slots in dark and light; `bogus` returns 400; no target returns `ubersicht`, unchanged. Admission through the legacy token is unchanged (`:105`).
 - `dashboard/openapi.json:42222-42230`. Change the `target` enum to `["ubersicht","kde","gnome"]` and update the description.
-- `src/docs/api-reference.md:629`, `src/docs/api-reference/dashboard-misc.md:103`. Update the row text to "`target` names the widget (`ubersicht`, `kde`, `gnome`)". The citation line does not move.
+- `src/docs/api-reference.md:633`, `src/docs/api-reference/dashboard-misc.md:104`. Update the row text to "`target` names the widget (`ubersicht`, `kde`, `gnome`)". The citation line does not move.
 - `changelog.d/added-widget-skin-linux-targets.md`.
 
 Complexity: Low · Token estimate: ~15k · Agent strategy: single agent, sequential.
@@ -80,16 +82,18 @@ Complexity: Low · Token estimate: ~15k · Agent strategy: single agent, sequent
 ### Task: Linux widget package renderer and shared logic core
 
 File changes:
-- `dashboard/linux/shared/hive-widget-core.js` (new). Plain script with no `import`/`export`, no DOM and no desktop APIs (state this in the header comment). It defines `var HiveWidgetCore = { palette, parse: {hiveStatus, activity, activityDetail, contributors, cost, customers, governor}, fmt: {usd, ageWord, time, sparkPoints, sparkPointsMinMax} }`.
-  - Palette logic is ported from the focused widgets' `hiveWidgetPalette` (for example `dashboard/ubersicht/cost.widget.jsx:33-61`), but takes `preferDark` as an argument instead of `matchMedia`.
-  - `parse.hiveStatus({summary, governor})` uses only `/api/widget/summary` fields (`widget_token.go:216-255`: agents name/state, yourTurn) and `/api/widget/governor` fields (`api_widget_panels.go:216-300`).
+- `dashboard/linux/shared/hive-widget-core.js` (new). Plain script with no `import`/`export`, no DOM and no desktop APIs (state this in the header comment). It defines `var HiveWidgetCore = { palette, parse: {hiveStatus, activity, activityDetail, contributors, cost, customers, governor}, fmt: {usd, ageWord, time, sparkPoints, sparkPointsMinMax, usageArc}, view: {offline, refused} }`.
+  - `fmt.usageArc` ports `usageMiniArc`/`usageMiniStatus` from `cost.widget.jsx:112-123` so both desktops draw the same 270° gauge from `{provider, pctLeft}`.
+  - `view.offline(code)` and `view.refused(code)` give the error view-model: an unreachable hive (no status) shows "no data"; 401/403 shows the HTTP status and "re-export this widget from the dashboard (Linux widgets)". The wording never tells the owner to edit a file.
+  - Palette logic is ported from the focused widgets' `hiveWidgetPalette` (for example `dashboard/ubersicht/cost.widget.jsx:52-80`), but takes `preferDark` as an argument instead of `matchMedia`.
+  - `parse.hiveStatus({summary, governor})` uses only `/api/widget/summary` fields (`widget_token.go:216-255`: agents name/state, yourTurn) and `/api/widget/governor` fields (`api_widget_panels.go:234-337`).
   - The other parsers mirror the macOS widgets' render logic:
-    - activity `dashboard/ubersicht/activity.widget.jsx:64-157`
-    - activity-detail `activity-detail.widget.jsx:73-188`
-    - contributors `contributors.widget.jsx:59-141`
-    - cost `cost.widget.jsx:63-156` (min–max sparkline)
-    - customers `customers.widget.jsx:63-168` (online ⇔ `derived===true`)
-    - governor `governor.widget.jsx:61-148` (status derivation at `:99-102`)
+    - activity `dashboard/ubersicht/activity.widget.jsx:97-197`
+    - activity-detail `activity-detail.widget.jsx:108-240` (BP issues/PRs split, single-backlog fallback)
+    - contributors `contributors.widget.jsx:92-181`
+    - cost `cost.widget.jsx:113-243` (min–max sparkline; `usage` horseshoes, up to 4, coloured by % left at 10/25)
+    - customers `customers.widget.jsx:96-208` (online ⇔ fetch ok and `derived===true`)
+    - governor `governor.widget.jsx:111-247` (status derivation at `:179-182`; `usage` horseshoes and BP split as above)
 - `dashboard/linux/plasma/.gitkeep`, `dashboard/linux/gnome/.gitkeep` (new). Placeholders until the widget tasks land.
 - `src/pkg/dashboard/linuxwidget/` (new package):
   - `assets/` is a byte-identical copy of `dashboard/linux/`, embedded with `//go:embed all:assets`.
@@ -112,10 +116,12 @@ File changes:
     - the archive round-trips to an identical file set;
     - the install command's base64 decodes to the same archive and contains no `$(`/backtick from inputs;
     - `Available` is false for a target with no packages.
-- `src/pkg/dashboard/linux_widget_core_node_test.go` (new). Follows `ubersicht_widget_node_test.go`: LookPath node, else `t.Skip`. It builds skin specs from `skin.Builtins()` the way that test does. It records panel payloads by calling each handler (`api_widget_panels.go:83,174,248,325,401,525`, plus summary) against a test server with a seeded status snapshot and the empty-snapshot case. It writes both to a temp JSON file and runs `node --test linux_widget_core.test.js` with `HIVE_LINUX_WIDGET_FIXTURES=<path>`.
+- `src/pkg/dashboard/linux_widget_core_node_test.go` (new). Follows `ubersicht_widget_node_test.go`: LookPath node, else `t.Skip`. It builds skin specs from `skin.Builtins()` the way that test does. It records panel payloads by calling each handler (`api_widget_panels.go:86,180,275,362,438,611`, plus summary) against a test server with a seeded status snapshot and the empty-snapshot case. It writes both to a temp JSON file and runs `node --test linux_widget_core.test.js` with `HIVE_LINUX_WIDGET_FIXTURES=<path>`.
 - `src/pkg/dashboard/linux_widget_core.test.js` (new, top level so `v2-ci.yml:979,1022` also runs it). It loads `linuxwidget/assets/shared/hive-widget-core.js` via `vm` (as `ubersicht_widget.test.js:12-35` does). It asserts:
   - a complete palette for every skin in dark and light, with no `var(`;
   - plain palette and offline view-models for null, `available:false` and customers without `derived`;
+  - the refused-key view for 401 and 403, and "no data" for an unreachable hive;
+  - usage gauges from a seeded `usage` row (and none for an empty row), and the BP split with its single-backlog fallback;
   - expected view-model fields for each widget from the recorded payloads.
 
   The fixture pass is skipped when the env var is unset.
@@ -145,7 +151,7 @@ File changes:
   The test uses a fake `assets` tree via a package-level hook if real packages are absent.
 - `src/pkg/dashboard/api_widget_export_test.go`: **unchanged**. `RotatesTheToken` (`:114`) and the others must stay green.
 - `dashboard/openapi.json:42447`. Add the `target`, `widgets`, `name` and `format` parameters and a `oneOf` 200 response (macOS JSON | Linux JSON | `application/zip`), plus 409.
-- `src/docs/api-reference.md:630`, `src/docs/api-reference/dashboard-misc.md:104`. Extend the export row text with the Linux targets. The citation line is unchanged.
+- `src/docs/api-reference.md:634`, `src/docs/api-reference/dashboard-misc.md:105`. Extend the export row text with the Linux targets. The citation line is unchanged.
 - `changelog.d/added-linux-widget-export.md`.
 
 Complexity: Medium · Token estimate: ~50k · Agent strategy: single agent, sequential.
@@ -161,7 +167,9 @@ File changes:
     - hive-status fetches `/api/widget/summary` and `/api/widget/governor`;
     - a skin fetch every 600 s with `?target=kde` (and `&skin=` when pinned);
     - dark/light from `Kirigami.Theme.backgroundColor` lightness;
-    - `compactRepresentation` (dot plus headline) and `fullRepresentation` (the card), laid out like the macOS render functions.
+    - `compactRepresentation` (dot plus headline) and `fullRepresentation` (the card), laid out like the macOS render functions;
+    - cost and governor draw the `usage` gauges with a QML `Shape`/`PathArc` from `Core.fmt.usageArc`; activity detail and governor show the BP split;
+    - the request keeps `xhr.status` so the card can show `Core.view.refused(status)` on 401/403.
 - `src/pkg/dashboard/linuxwidget/assets/plasma/**`: the byte-identical embedded copy. Remove the `.gitkeep` files.
 - `src/pkg/dashboard/linuxwidget/source_scan_test.go` (new). For every `.qml`/`.js` under `assets/plasma` and `assets/gnome`:
   - every `/api/...` string literal is in the set mirrored from `widgetReadPaths` (`widget_token.go:65-74`), duplicated as a list with a comment;
@@ -179,7 +187,7 @@ File changes:
 - `src/pkg/dashboard/static-src/html/topbar.html:105`. After the iPhone item, add `<button type="button" id="oc-gh-menu-linux-widgets" class="avatar-menu-item" data-action="openLinuxWidgetsDialog" title="Install Hive widgets on KDE Plasma or GNOME">⬇ Linux widgets</button>`. Lines `:104-105` are unchanged.
 - `src/pkg/dashboard/static-src/js/linux-widgets.js` (new):
   - `openLinuxWidgetsDialog()` builds the in-app modal from the mock-up (`images/linux-widget-export-dialog.svg`): desktop radio, 7 checkboxes, follow/pin radio using `window.hiveSkinCurrent()` as `gh-auth.js:293-300` does, and a name input.
-  - "Create keys + commands" fetches `/api/widget/export?target=…`. It renders each `installCommand` with a Copy action via `hiveExportCopy`, or through `hiveExportViewer` (`tooltips-dialogs.js:634-700`).
+  - "Create keys + commands" fetches `/api/widget/export?target=…`. It renders each `installCommand` with a Copy action via `hiveExportCopy`, or through `hiveExportViewer` (`tooltips-dialogs.js:642-708`).
   - A key list from `GET /api/widget/keys`, with revoke via `hiveConfirm` and then `DELETE /api/widget/keys/{id}`.
   - `showToast` for errors, including the 409 cap message.
   - Must not use `.download=`, `<a download>`, `createObjectURL(`, `confirm(`, `alert(` or `prompt(` (`no_native_dialogs_test.go:13-42`).
@@ -199,8 +207,8 @@ File changes:
   - install from the dashboard on KDE (paste the command), and by API (`format=zip` + `kpackagetool6 -i`);
   - remove (`kpackagetool6 -t Plasma/Applet -r org.hivecommons.hive.<widget>`);
   - Linux widget keys (named, up to 20, list, revoke, separate from the macOS/iPhone key);
-  - skin follow vs pin; troubleshooting ("no data", revoked key, hosted hive).
-- `src/docs/documentation-map.md:92`. Add `- [Hive widgets on Linux desktops](linux-desktop-widgets.md) - KDE Plasma and GNOME desktop widgets with named, revocable read-only keys.` after the iOS line.
+  - skin follow vs pin; troubleshooting ("no data", a refused key with its HTTP status and re-export, hosted hive).
+- `src/docs/documentation-map.md:93`. Add `- [Hive widgets on Linux desktops](linux-desktop-widgets.md) - KDE Plasma and GNOME desktop widgets with named, revocable read-only keys.` after the iOS line.
 - `src/docs/dashboard.md:179`. Add a one-line pointer to the Linux guide after the Übersicht section. The existing Übersicht text is unchanged.
 - `dashboard/README.md:15`. Add a line describing `linux/`.
 - No changelog (docs are exempt).
@@ -217,6 +225,7 @@ File changes:
     - a `GLib.timeout_add` loop at `Cfg.REFRESH_MS` doing a `Soup.Session` GET with the `X-Hive-Widget-Token` header;
     - skin every 600 s with `?target=gnome`;
     - dark/light from `org.gnome.desktop.interface color-scheme`;
+    - cost and governor draw the `usage` gauges in an `St.DrawingArea` with Cairo arcs from `HiveWidgetCore.fmt.usageArc`; the BP split and the refused-key view come from the core as on KDE;
     - `disable()` removes the source, the session and the indicator.
   - `stylesheet.css`: base classes only. Colours come from the core palette and are applied inline.
 - `src/pkg/dashboard/linuxwidget/assets/gnome/**`: the byte-identical embedded copy. Remove `.gitkeep`.

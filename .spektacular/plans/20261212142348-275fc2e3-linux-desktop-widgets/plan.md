@@ -8,7 +8,7 @@ closed_date: "2026-12-12"
 
 <!-- Metadata -->
 <!-- Created: 2026-12-12T14:59:53Z -->
-<!-- Commit: a41ad3678 (origin/v6) -->
+<!-- Commit: 17cb5402e (origin/v6; refreshed 2026-12-13 for #23633 and #23630, first planned at a41ad3678) -->
 <!-- Branch: v6 (planned from session branch hive-session/f17c2958728e) -->
 <!-- Repository: hivecommons/hive -->
 
@@ -22,7 +22,7 @@ The Spektacular knowledge store has no always-applied conventions. The binding c
 
 - **CI is the verdict; never run the suite locally** (`ci-is-the-verdict`, `agent-pane-test-suite-hazard`). `pkg/dashboard` tests manage real processes and can kill an agent's own session, so every task is verified by pushing and reading the PR's CI checks. The only local check is Go formatting of changed files.
 - **Changelog fragment rules** (`changelog-fragment-exemptions`). Each PR that changes user-visible `src/` code adds one `changelog.d/<added|changed>-<slug>.md` fragment at the repo root with a single `- ` bullet. `dashboard/` and `src/docs/` changes are exempt but may carry one.
-- **Docs citation guard** (`docs-citation-guard`). New routes are appended after `api.go:735` so existing `api.go:<line>` citations don't drift. New api-reference rows cite the new lines, and drift is fixed only with the citation guard's own fix mode, and only when CI reports it.
+- **Docs citation guard** (`docs-citation-guard`). New routes are appended after `api.go:743` so existing `api.go:<line>` citations don't drift. New api-reference rows cite the new lines, and drift is fixed only with the citation guard's own fix mode, and only when CI reports it.
 - **No forced browser downloads and no native dialogs in the served UI** (enforced by `no_native_dialogs_test.go:13-42`). The Linux export uses copyable install commands and `hiveExportViewer`, and the revoke confirmation uses `hiveConfirm`, not `confirm()`.
 - **Generated `static/index.html`** (`webstatic/indexgen.go`, `TestIndexHTMLIsGenerated`). UI edits go in `static-src/` and are followed by regenerating the page, committing both.
 - **OpenAPI route parity** (`openapi_route_parity_test.go:352`). Every new route and method is added to `dashboard/openapi.json`, and the skin `target` enum is extended.
@@ -35,9 +35,9 @@ All work lands in the single registered repo, `hive`, on branch `v6`. The soluti
 - A new `src/pkg/dashboard/widget_keys.go` holds named, hash-only records in `/data/widget-keys.json`. It follows the multi-record pattern of `companion_token.go:43-158`: one mutex, a tmp-file-then-rename write at mode 0600, `secureCompare` over the records, and a throttled `lastUsedAt`.
 - Each record carries an id, a name, a target (`kde`/`gnome`), the widget, the hash, a created time, a creator, and a last-used time. The store is capped at 20 records.
 - Keys use their own `hwk_` prefix, so a presented key is checked against exactly one store. They travel in the same `X-Hive-Widget-Token` header (spec constraint).
-- `authenticate` gains one sibling line right after the legacy check at `server.go:2858`. It admits a Linux key only on the existing `widgetReadPaths`, for GET/HEAD only, as a read-role identity. That is the same gate as `widgetTokenAuthenticates` (`widget_token.go:201-209`).
+- `authenticate` gains one sibling line right after the legacy check at `server.go:2883`. It admits a Linux key only on the existing `widgetReadPaths`, for GET/HEAD only, as a read-role identity. That is the same gate as `widgetTokenAuthenticates` (`widget_token.go:201-209`).
 - `widget_token.go`, `/data/widget-token.json`, the `/api/widget/token` handlers and `feedback.js` are not edited. `api_widget_export_test.go:114` (`RotatesTheToken`) keeps passing unchanged as the proof.
-- Owners list keys with `GET /api/widget/keys` and revoke one with `DELETE /api/widget/keys/{id}`. Both are owner-only and appended after `api.go:735`, so the api-reference citations stay put. Neither goes on the hub allowlist: they need a browser session, like `/api/widget/token`.
+- Owners list keys with `GET /api/widget/keys` and revoke one with `DELETE /api/widget/keys/{id}`. Both are owner-only and appended after `api.go:743`, so the api-reference citations stay put. Neither goes on the hub allowlist: they need a browser session, like `/api/widget/token`.
 
 **2. Skin and export gain Linux targets.**
 - `handleWidgetSkin` accepts `target=kde|gnome` and returns the same payload with `target` echoed.
@@ -58,7 +58,9 @@ All work lands in the single registered repo, `hive`, on branch `v6`. The soluti
 - A new `src/pkg/dashboard/linuxwidget/` package embeds a byte-identical copy (`//go:embed all:assets`), with a drift test that walks both trees. This is the same contract `ubersichtwidget/drift_test.go:14-26` keeps.
 - **Configuration is never regex-patched into source.** The renderer generates one small config file per package (`contents/code/config.js` for KDE, `config.js` for GNOME), holding the hive URL, the key, the skin mode and the refresh interval as JSON-escaped literals. The QML and GJS sources stay constant, so the drift test is a plain byte compare.
 - The shared core is written once as plain script defining a single `HiveWidgetCore` object. The renderer adds the dialect wrapper when it writes the package: `.pragma library` for QML, a trailing `export default HiveWidgetCore;` for GJS ESM. Node's `vm` loads the raw file in tests, as `ubersicht_widget.test.js:12-35` does today.
-- **Linux hive-status** reads only `/api/widget/summary` (agent states) and `/api/widget/governor` (mode, queue, next kick, budget). That was the user's decision 1a: the macOS widget's `/api/status` data (`hive-status.widget.jsx:57`) is not available to a key.
+- **Readouts track the macOS widgets as of #23633 and #23630.** The cost and governor panels now carry a `usage` row of up to 4 provider "% left" readings, which macOS draws as small horseshoe gauges. The governor and activity-detail panels carry `backlogIssues`/`backlogPRs`; the widgets show "BP issues/PRs" and fall back to the single backlog number when an older hive omits them. Activity detail counts rows the way the Activity Monitor does, so the Linux widget reads the server's counts and never recounts items. The Linux widgets show all of these.
+- **Error state.** Like the macOS widgets since #23633, a Linux widget tells an unreachable hive apart from a refused key, and shows the HTTP status. On a refused key (401/403) it says to re-export the widget from the dashboard's Linux widgets dialog, which creates a new key. It never tells the owner to edit a file. Linux packages are always exported already configured, so there is no "connect this widget" card.
+- **Linux hive-status** reads only `/api/widget/summary` (agent states) and `/api/widget/governor` (mode, queue, next kick, budget). That was the user's decision 1a: the macOS widget's `/api/status` data (`hive-status.widget.jsx:60`) is not available to a key.
 - Refresh intervals copy each macOS widget's `REFRESH_MS`, and the skin is re-fetched every 600 s (`SKIN_REFRESH_S`). Both are held in memory, so the macOS-only `stat -f` `/tmp` cache isn't needed.
 
 **GNOME presentation.**
@@ -355,7 +357,8 @@ Creates the authoring home for Linux widgets and its embedded copy in the binary
 **Acceptance criteria**:
 - [ ] CI fails if the embedded Linux widget sources ever differ from the authoring copy.
 - [ ] Every built-in skin gives a complete light and dark palette through the core, and missing data gives the plain palette and an offline view.
-- [ ] Real panel responses for all seven widgets parse into the expected readouts; hive status uses only agent states and governor data.
+- [ ] Real panel responses for all seven widgets parse into the expected readouts, including the cost and governor usage gauges and the BP issue/PR split (with the single-number fallback); hive status uses only agent states and governor data.
+- [ ] The core tells an unreachable hive apart from a refused key, and the refused-key view says to re-export from the dashboard.
 - [ ] Rendered configuration safely contains any hive address, key or skin value, including quotes and shell metacharacters.
 - [ ] Each install command decodes to an archive with exactly the package's files.
 
@@ -394,7 +397,8 @@ Writes the seven Plasma 6 widgets: hive status, activity, activity detail, contr
 **Acceptance criteria**:
 - [ ] All seven KDE packages render with valid metadata for Plasma 6.
 - [ ] The sources call only the read-only widget endpoints and never the full status endpoint, and send the key only in the widget header.
-- [ ] Each widget refreshes at its macOS counterpart's cadence and shows "no data" with the plain palette when the hive is unreachable or refuses the key.
+- [ ] Each widget refreshes at its macOS counterpart's cadence and shows "no data" with the plain palette when the hive is unreachable or refuses the key; a refused key also shows the HTTP status and says to re-export from the dashboard.
+- [ ] The cost and governor widgets draw the usage gauges, and the activity-detail and governor widgets show the BP issue/PR split, as their macOS counterparts do.
 
 #### - [ ] Task: Linux widgets dialog in the dashboard
 **Id:** 2dc8da15-5501-45e1-b4e2-6c8b4ff4f185
@@ -446,6 +450,7 @@ Writes the seven GNOME Shell 45+ extensions. Each is a top-bar indicator showing
 - [ ] All seven GNOME packages render with valid metadata for Shell 45 and later.
 - [ ] The sources call only the read-only widget endpoints and send the key only in the widget header.
 - [ ] Exporting for GNOME now succeeds and returns working install commands.
+- [ ] The GNOME widgets show the same usage gauges, BP split and refused-key message as the KDE widgets.
 
 #### - [ ] Task: Linux desktop widgets guide (GNOME)
 **Id:** 65500ad9-f992-4e74-88d6-0486f101e94f
