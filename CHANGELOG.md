@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.178.3)
+
+### Fixed
+
+- Dark-leaning dashboard skins (Cyberpunk, Phosphor, Star Wars, Nord and others) in Light mode now darken their bright label colours (brand headings, status and agent category colours) until they are readable on the light surfaces; the accent colour is unchanged ([#23461](https://github.com/hivecommons/hive/issues/23461)).
+
 ## 2026-12-13 (v6.178.2)
 
 ### Fixed
