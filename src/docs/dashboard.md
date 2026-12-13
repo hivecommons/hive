@@ -1795,8 +1795,8 @@ polls on a bounded, named interval and carries no hive-specific strings.
 | Widget | File | Reads | Shows |
 | --- | --- | --- | --- |
 | Activity | `activity.widget.jsx` | `GET /api/widget/activity` | Recent runs, PRs and issues opened, merges, and a compact per-bucket merge sparkline over the last 24 hours. |
-| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, and a cumulative-spend sparkline. |
-| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the budget, hold counts, queue and paused lanes. |
+| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, a cumulative-spend sparkline, and up to four mini remaining-usage horseshoes (provider + % left). |
+| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the BP issues/PRs split with the needs-human count, the budget, hold counts, queue, paused lanes, and the same mini usage horseshoes. |
 | Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
 | Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
 

@@ -19,6 +19,7 @@ const STORAGE_KEY = "hive-customers-widget-pos";
 const REFRESH_MS = 60000; // bounded poll; customer aggregates change slowly
 const SKIN_REFRESH_S = 600;
 const SKIN_CACHE = "/tmp/hive-widget-skin-customers.json";
+const DATA_CACHE = "/tmp/hive-widget-data-customers.json";
 const SPARK_W = 100;
 const SPARK_H = 24;
 
@@ -28,7 +29,9 @@ const skinFetch = WIDGET_TOKEN
   ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
-export const command = `${skinFetch}echo '{"data":'$(curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null || echo 'null')',"skin":'$(cat "${SKIN_CACHE}" 2>/dev/null || echo '{}')'}'`;
+// The poll captures the HTTP status alongside the body so an expired token or
+// offline hive can be told apart from a healthy empty response.
+export const command = `${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {
@@ -59,6 +62,36 @@ function hiveWidgetPalette(spec, fallback) {
   };
 }
 // hive-widget-palette:end
+
+// ── Connect / error hint (pasted into every widget: Übersicht widgets cannot
+//    import each other) ──
+// An unconfigured widget teaches the owner how to connect it; a configured one
+// whose poll fails (expired token, offline) says how to re-export the token.
+const WIDGET_SETUP_STEPS = [
+  "Set HIVE_URL at the top of this file to your hive's dashboard URL.",
+  "In your hive dashboard open Settings → Widgets → Export token and copy it.",
+  "Paste it into WIDGET_TOKEN at the top of this file.",
+  "Save; Übersicht reloads automatically.",
+];
+const widgetConfigured = () => !!(HIVE_URL && WIDGET_TOKEN);
+function widgetSetupCard(C) {
+  return (
+    <div style={{ fontSize: 10 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Connect this widget</div>
+      {WIDGET_SETUP_STEPS.map((step, i) => (
+        <div key={i} style={{ fontSize: 9, color: C.muted, marginTop: 2, fontFamily: C.font }}>{i + 1}) {step}</div>
+      ))}
+    </div>
+  );
+}
+function widgetErrorCard(C, code) {
+  const status = code && code !== "200" ? ` (HTTP ${code})` : "";
+  return (
+    <div style={{ fontSize: 9, color: C.muted, fontFamily: C.font }}>
+      No data — the widget token may be expired. Re-export it: Settings → Widgets → Export token, then update WIDGET_TOKEN in this file.{status}
+    </div>
+  );
+}
 
 const sparkPoints = (values, w, h) => {
   if (!values || values.length === 0) return "";
@@ -104,7 +137,10 @@ export const render = ({ output }) => {
   try { parsed = JSON.parse(output); } catch { parsed = null; }
   const C = hiveWidgetPalette(parsed && parsed.skin, null);
   const d = parsed && parsed.data;
-  const online = d && d.derived === true;
+  const code = parsed && parsed.code;
+  const configured = widgetConfigured();
+  const fetchOk = configured && code === "200" && !!d;
+  const online = fetchOk && d.derived === true;
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: 260, boxSizing: "border-box",
@@ -131,7 +167,11 @@ export const render = ({ output }) => {
         <span style={{ marginLeft: "auto", fontSize: 8, color: online ? C.ok : C.error }}>{online ? "● live" : "○ offline"}</span>
       </div>
 
-      {!online ? (
+      {!configured ? (
+        widgetSetupCard(C)
+      ) : !fetchOk ? (
+        widgetErrorCard(C, code)
+      ) : !online ? (
         <div style={{ color: C.muted, fontSize: 11 }}>no data</div>
       ) : (
         <div>

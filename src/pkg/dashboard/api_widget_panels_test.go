@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/rotation"
 )
 
 // Focused desktop widgets (RFC #22969 S-51 follow-up): the five panel handlers.
@@ -70,11 +72,11 @@ func TestWidgetPanelsShape(t *testing.T) {
 
 	for path, keys := range map[string][]string{
 		widgetActivityPath:       {"available", "windowHours", "prsOpened", "issuesCreated", "merged", "closed", "sparkline", "recentRuns"},
-		widgetCostPath:           {"available", "totalUsd", "hourUsd", "dayUsd", "weekUsd", "monthUsd", "budgetPctUsed", "projectedPct", "windowHours", "sparkline"},
-		widgetGovernorPath:       {"available", "active", "mode", "budget", "hold", "suppressedLanes"},
+		widgetCostPath:           {"available", "totalUsd", "hourUsd", "dayUsd", "weekUsd", "monthUsd", "budgetPctUsed", "projectedPct", "windowHours", "sparkline", "usage"},
+		widgetGovernorPath:       {"available", "active", "mode", "budget", "hold", "suppressedLanes", "backlogIssues", "backlogPRs", "needsHuman", "usage"},
 		widgetContributorsPath:   {"available", "registered", "online", "active", "abandoned", "totalPrs", "top"},
 		widgetCustomersPath:      {"derived", "total", "new7d", "new30d", "growthPct", "active7d", "active30d", "byTag", "satisfaction", "sparkline"},
-		widgetActivityDetailPath: {"available", "lanes", "backlog", "needsHuman", "onHold", "moving", "total", "truncated", "items"},
+		widgetActivityDetailPath: {"available", "lanes", "backlog", "backlogIssues", "backlogPRs", "needsHuman", "onHold", "moving", "total", "truncated", "items"},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -412,5 +414,242 @@ func TestWidgetActivityDetailCountsMonitorRows(t *testing.T) {
 	}
 	if _, ok := second["pr"]; ok {
 		t.Errorf("a row with no PR drawn on it names one: %v", second)
+	}
+}
+
+func callWidgetPanel(t *testing.T, s *Server, path string, handler func(*Server, http.ResponseWriter, *http.Request)) map[string]any {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	handler(s, rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s = %d: %s", path, rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("%s decode: %v", path, err)
+	}
+	return body
+}
+
+// TestWidgetActivityDetailBacklogSplitByKind: the BP header splits the whole
+// backlog into issues and PRs by Kind, defaulting an absent kind to zero.
+func TestWidgetActivityDetailBacklogSplitByKind(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		NeedsHuman: 1,
+		Items: []StageTrackerItem{
+			{Kind: "issue", Number: 1},
+			{Kind: "issue", Number: 2},
+			{Kind: "pr", Number: 3},
+			{Kind: "", Number: 4}, // unknown kind counts as neither
+		},
+	})
+	body := callWidgetActivityDetail(t, s)
+	if got, _ := body["backlogIssues"].(float64); got != 2 {
+		t.Errorf("backlogIssues = %v, want 2", body["backlogIssues"])
+	}
+	if got, _ := body["backlogPRs"].(float64); got != 1 {
+		t.Errorf("backlogPRs = %v, want 1", body["backlogPRs"])
+	}
+}
+
+// TestWidgetActivityDetailBacklogSplitUnaffectedByTruncation: the split counts
+// the full item set, not the 40-row list the card draws.
+func TestWidgetActivityDetailBacklogSplitUnaffectedByTruncation(t *testing.T) {
+	s := govServer(t)
+	const issues, prs = 30, 15
+	items := make([]StageTrackerItem, 0, issues+prs)
+	for i := 0; i < issues; i++ {
+		items = append(items, StageTrackerItem{Kind: "issue", Number: i + 1})
+	}
+	for i := 0; i < prs; i++ {
+		items = append(items, StageTrackerItem{Kind: "pr", Number: issues + i + 1})
+	}
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{Items: items})
+
+	body := callWidgetActivityDetail(t, s)
+	if got, _ := body["backlogIssues"].(float64); got != issues {
+		t.Errorf("backlogIssues = %v, want %d", body["backlogIssues"], issues)
+	}
+	if got, _ := body["backlogPRs"].(float64); got != prs {
+		t.Errorf("backlogPRs = %v, want %d", body["backlogPRs"], prs)
+	}
+	if got, _ := body["items"].([]any); len(got) != widgetActivityDetailMaxItems {
+		t.Errorf("items = %d, want truncation to %d", len(got), widgetActivityDetailMaxItems)
+	}
+}
+
+// TestWidgetActivityDetailBacklogSplitAbsentKinds: an empty or kind-less set
+// still reports 0/0 so the widget's plain fallback renders.
+func TestWidgetActivityDetailBacklogSplitAbsentKinds(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{{Kind: "issue", Number: 1}},
+	})
+	body := callWidgetActivityDetail(t, s)
+	if got, _ := body["backlogIssues"].(float64); got != 1 {
+		t.Errorf("backlogIssues = %v, want 1", body["backlogIssues"])
+	}
+	if got, _ := body["backlogPRs"].(float64); got != 0 {
+		t.Errorf("backlogPRs = %v, want 0", body["backlogPRs"])
+	}
+}
+
+// TestWidgetCostUsageHorseshoes: the cost payload carries a bounded usage row,
+// each entry only provider + clamped pctLeft, and an absent headroom source
+// yields an empty array (so the widget hides the row).
+func TestWidgetCostUsageHorseshoes(t *testing.T) {
+	s := govServer(t)
+	s.deps.RotationMgr = fakeHeadroomReporter{response: rotation.HeadroomResponse{Providers: []rotation.Headroom{
+		{Provider: "anthropic", Limits: []rotation.LimitWindow{{Kind: "weekly", ID: "seven_day_all", PctRemaining: 140, DurationMins: 10080}}},
+		{Provider: "github", Limits: []rotation.LimitWindow{{Kind: "monthly", ID: "premium_interactions", PctRemaining: 8}}},
+		{Provider: "openai", Limits: []rotation.LimitWindow{
+			// A model-specific weekly limit must be ignored in favour of the
+			// five-hour window.
+			{Kind: "weekly", ID: "seven_day_gpt5", PctRemaining: 99, DurationMins: 10080},
+			{Kind: "session", ID: "five_hour", PctRemaining: 55, DurationMins: 300},
+		}},
+		{Provider: "google", Limits: []rotation.LimitWindow{{Kind: "daily", ID: "daily", PctRemaining: -5}}},
+		{Provider: "deepseek", Limits: []rotation.LimitWindow{{Kind: "balance", ID: "balance", PctRemaining: 90}}}, // not a plan limit
+		{Provider: "aws-kiro", Limits: []rotation.LimitWindow{{Kind: "weekly_all", ID: "weekly_all", PctRemaining: 70, DurationMins: 10080}}},
+	}}}
+
+	body := callWidgetPanel(t, s, widgetCostPath, (*Server).handleWidgetCost)
+	usage, ok := body["usage"].([]any)
+	if !ok {
+		t.Fatalf("usage missing or not an array: %v", body["usage"])
+	}
+	if len(usage) != widgetUsageMaxProviders {
+		t.Fatalf("usage = %d, want the bound %d: %v", len(usage), widgetUsageMaxProviders, usage)
+	}
+	allowed := map[string]bool{"provider": true, "pctLeft": true}
+	byProvider := map[string]float64{}
+	for _, raw := range usage {
+		entry, _ := raw.(map[string]any)
+		for k := range entry {
+			if !allowed[k] {
+				t.Errorf("usage entry carries unexpected key %q (provider+pctLeft only)", k)
+			}
+		}
+		name, _ := entry["provider"].(string)
+		pct, _ := entry["pctLeft"].(float64)
+		if pct < 0 || pct > 100 {
+			t.Errorf("%s pctLeft = %v, want clamped 0-100", name, pct)
+		}
+		byProvider[name] = pct
+	}
+	if got := byProvider["Claude"]; got != 100 {
+		t.Errorf("Claude pctLeft = %v, want clamped 100", got)
+	}
+	if got := byProvider["Copilot"]; got != 8 {
+		t.Errorf("Copilot pctLeft = %v, want 8 (premium interactions)", got)
+	}
+	if got, ok := byProvider["Codex"]; !ok || got != 55 {
+		t.Errorf("Codex pctLeft = %v (present=%v), want 55 (five-hour, scoped weekly ignored)", got, ok)
+	}
+	if got := byProvider["Gemini"]; got != 0 {
+		t.Errorf("Gemini pctLeft = %v, want clamped 0", got)
+	}
+}
+
+// TestWidgetCostUsageAbsentHeadroomIsEmpty: no rotation source → usage is an
+// empty array, never null, so the widget hides the horseshoe row.
+func TestWidgetCostUsageAbsentHeadroomIsEmpty(t *testing.T) {
+	s := govServer(t)
+	s.deps.RotationMgr = nil
+	s.deps.HeadroomPublisher = nil
+	body := callWidgetPanel(t, s, widgetCostPath, (*Server).handleWidgetCost)
+	usage, ok := body["usage"].([]any)
+	if !ok || len(usage) != 0 {
+		t.Errorf("usage = %v, want an empty array", body["usage"])
+	}
+}
+
+// TestWidgetGovernorCarriesBacklogSplitAndUsage: the governor payload reuses
+// the activity-detail kind split and the cost usage row.
+func TestWidgetGovernorCarriesBacklogSplitAndUsage(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		NeedsHuman: 2,
+		Items: []StageTrackerItem{
+			{Kind: "issue", Number: 1},
+			{Kind: "pr", Number: 2},
+			{Kind: "pr", Number: 3},
+		},
+	})
+	s.deps.RotationMgr = fakeHeadroomReporter{response: rotation.HeadroomResponse{Providers: []rotation.Headroom{
+		{Provider: "anthropic", Limits: []rotation.LimitWindow{{Kind: "weekly", ID: "weekly_all", PctRemaining: 42, DurationMins: 10080}}},
+	}}}
+
+	body := callWidgetPanel(t, s, widgetGovernorPath, (*Server).handleWidgetGovernor)
+	if got, _ := body["backlogIssues"].(float64); got != 1 {
+		t.Errorf("backlogIssues = %v, want 1", body["backlogIssues"])
+	}
+	if got, _ := body["backlogPRs"].(float64); got != 2 {
+		t.Errorf("backlogPRs = %v, want 2", body["backlogPRs"])
+	}
+	if got, _ := body["needsHuman"].(float64); got != 2 {
+		t.Errorf("needsHuman = %v, want 2", body["needsHuman"])
+	}
+	usage, _ := body["usage"].([]any)
+	if len(usage) != 1 {
+		t.Fatalf("usage = %v, want 1 entry", body["usage"])
+	}
+	entry, _ := usage[0].(map[string]any)
+	if entry["provider"] != "Claude" {
+		t.Errorf("usage provider = %v, want Claude", entry["provider"])
+	}
+	if pct, _ := entry["pctLeft"].(float64); pct != 42 {
+		t.Errorf("usage pctLeft = %v, want 42", entry["pctLeft"])
+	}
+	if strings.Contains(strings.ToLower(widgetEntryJSON(t, entry)), "token") {
+		t.Errorf("usage entry carries a token-like field: %v", entry)
+	}
+}
+
+func widgetEntryJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return string(b)
+}
+
+// TestWidgetCostSparklineStaysMonotonic: a cumulative series can never fall; a
+// partial/stale sample is replaced by its predecessor so the widget draws no
+// phantom cliff, while real growth is preserved.
+func TestWidgetCostSparklineStaysMonotonic(t *testing.T) {
+	s := govServer(t)
+	now := time.Now()
+	s.SeedCostHistory([]CostHistoryEntry{
+		{Timestamp: now.Add(-30 * time.Minute).UnixMilli(), USD: 9710.40},
+		{Timestamp: now.Add(-20 * time.Minute).UnixMilli(), USD: 7881.59}, // the glitch
+		{Timestamp: now.Add(-10 * time.Minute).UnixMilli(), USD: 9722.81},
+	})
+
+	body := callWidgetPanel(t, s, widgetCostPath, (*Server).handleWidgetCost)
+	points, _ := body["sparkline"].([]any)
+	if len(points) < 3 {
+		t.Fatalf("sparkline = %v, want at least 3 points", body["sparkline"])
+	}
+	prev := -1.0
+	for i, raw := range points {
+		p, _ := raw.(map[string]any)
+		usdVal, _ := p["usd"].(float64)
+		if prev >= 0 && usdVal < prev {
+			t.Errorf("sparkline point %d = %v fell below predecessor %v", i, usdVal, prev)
+		}
+		prev = usdVal
+	}
+	// The glitch sample is carried forward from its predecessor.
+	second, _ := points[1].(map[string]any)
+	if got, _ := second["usd"].(float64); got != 9710.40 {
+		t.Errorf("glitch sample = %v, want predecessor 9710.40", got)
+	}
+	third, _ := points[2].(map[string]any)
+	if got, _ := third["usd"].(float64); got != 9722.81 {
+		t.Errorf("growth sample = %v, want 9722.81", got)
 	}
 }
