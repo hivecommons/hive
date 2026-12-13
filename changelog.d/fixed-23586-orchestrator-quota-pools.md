@@ -1,0 +1,1 @@
+- The contributor relay's quota guard now checks both the Gemini and Claude/GPT (`3p-*`) windows for an agy Orchestrator model, since its planner or executor may be a Claude model.

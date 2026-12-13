@@ -1456,11 +1456,16 @@ function warnQuotaGuardDeadPublisherReadingOnce(readingFile) {
 // agy publishes Claude/GPT (`3p-*`) and Gemini (`gemini-*`) windows in one
 // reading, and the two provider pools are independent. A window whose id names
 // the other family must not hold this contributor. Unknown models and windows
-// outside either family stay evaluated (conservative).
+// outside either family stay evaluated (conservative). An agy Orchestrator id
+// (`gemini-pro-orchestrator`, `-neon`, `-argon`) starts with `gemini` but runs a
+// planner and an executor from agy's saved settings, and either may be a Claude
+// model drawing from the `3p-*` pool. The id does not name them, so every
+// window applies to it (hivecommons/hive#23586).
 function quotaWindowAppliesToModel(window, backend = BACKEND, model = MODEL) {
   if (backend !== 'agy') return true;
   const m = (model || '').toLowerCase();
   const id = (window.id || '').toString().toLowerCase();
+  if (/^gemini-.*orchestrator/.test(m)) return true;
   if (/^gemini/.test(m)) return !id.startsWith('3p-');
   if (/claude|opus|sonnet|haiku|gpt/.test(m)) return !id.startsWith('gemini');
   return true;
