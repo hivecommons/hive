@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.180.0)
+
+### Added
+
+- Hive Chat config assist can now propose one hive-wide change, `governor.explain_mode` or `backends.deny`, as a confirm-before-apply card that shows the exact before and after values and the agents it affects; it applies only on the Apply click, through the governor or backends settings endpoint, with the same owner check, audit and Undo as agent proposals. `backends.allow` and every other hive-wide field are refused ([#23516](https://github.com/hivecommons/hive/issues/23516)).
+
 ## 2026-12-13 (v6.179.0)
 
 ### Added
