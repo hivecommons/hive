@@ -896,6 +896,18 @@ Per repo, `repos.<repo>.parent_autoclose` chooses the policy:
 | `trackers_too` | `epics_too`, and also close tracker/umbrella issues that have no sub-issue children once everything they reference is finished (below) |
 | `false` | never auto-close a parent in this repo |
 
+Under every value, a parent labelled `hive/partially-addressed`, `proposal`,
+`kind/proposal`, `rfc` or `kind/design` is never auto-closed by its children
+([#22998](https://github.com/hivecommons/hive/issues/22998)), because such an
+umbrella's children may cover only part of it. The exception is a
+Spek-published RFC, whose body carries the `<!-- spek:publish ... -->` marker
+with no `task=`: its children are the whole plan, so it closes as completed
+with its last child even when it wears an RFC or proposal label, and it needs
+no `epic` label to stay unclaimed meanwhile
+([#23569](https://github.com/hivecommons/hive/issues/23569)). A child closed
+as not planned counts as closed, as for any parent. `hive/partially-addressed`,
+`epic` and `hold` keep such an RFC open as they would any parent.
+
 ```yaml
 repos:
   torch-spyre/spyre-inference:
