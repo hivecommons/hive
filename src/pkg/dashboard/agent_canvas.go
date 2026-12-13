@@ -222,8 +222,12 @@ const canvasFixAgentsURL = "/#section-agents-section"
 
 // canvasNeedsAttentionAskPrefix leads the one-tap ask on the Needs
 // attention card (hivecommons/hive#23529); the sentence with the counts
-// follows, so chat sees the same problem the card states.
-const canvasNeedsAttentionAskPrefix = "Propose a fix for the agents that need attention: "
+// follows, so chat sees the same problem the card states. The wording
+// must match chatConfigShapedRE ("change ... agent") so a verified owner
+// with config assist on reaches chatConfigProposalReply, which runs
+// before the deterministic agent roster; with config assist off the ask
+// falls through to the usual read-only answer plus the config assist hint.
+const canvasNeedsAttentionAskPrefix = "Change the agent configuration to fix: "
 
 // canvasNeedsAttention is the proactive card pair (hivecommons/hive#23502)
 // that leads the health view when the snapshot shows a problem: a `text`

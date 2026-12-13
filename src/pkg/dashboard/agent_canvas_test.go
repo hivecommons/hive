@@ -572,3 +572,53 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		}
 	}
 }
+
+// TestCanvasNeedsAttentionAskReachesConfigProposal posts the exact
+// prefilled ask from the Needs attention card through POST /api/chat
+// (hivecommons/hive#23529). With config assist on, a verified owner's ask
+// must reach the config-proposal path and come back as a proposal card,
+// not the deterministic agent roster. With config assist off it falls
+// back to an ordinary answer, runs no config turn, and carries the hint.
+func TestCanvasNeedsAttentionAskReachesConfigProposal(t *testing.T) {
+	for _, counts := range [][3]int{{2, 1, 0}, {0, 1, 0}, {1, 0, 3}, {0, 0, 1}} {
+		comps := canvasNeedsAttention(counts[0], counts[1], counts[2])
+		if len(comps) == 0 || comps[0].Ask == "" {
+			t.Fatalf("counts %v: no ask on %+v", counts, comps)
+		}
+		ask := comps[0].Ask
+		if !chatConfigShapedRE.MatchString(ask) {
+			t.Fatalf("ask %q is not config-shaped", ask)
+		}
+
+		s, deps, g := chatConfigServer(t, `{"agent":"scanner","section":"cadences","set":{"idle":1800},"why":"Run the stopped agent again."}`)
+		resp := chatConfigAsk(t, s, ask, true)
+		if p, _ := resp["config_proposal"].(map[string]any); p == nil || p["id"] == "" {
+			t.Fatalf("ask %q: resp = %v, want a config_proposal", ask, resp)
+		}
+		ran := false
+		for _, c := range g.calls {
+			if c.profile == chatConfigProfile {
+				ran = true
+			}
+		}
+		if !ran {
+			t.Fatalf("ask %q: config turn did not run", ask)
+		}
+
+		off := false
+		deps.Config.Chat.ConfigAssist.Enabled = &off
+		g.calls = nil
+		resp = chatConfigAsk(t, s, ask, true)
+		if resp["config_proposal"] != nil {
+			t.Fatalf("ask %q with config assist off: resp = %v, want no proposal", ask, resp)
+		}
+		if resp["config_assist_hint"] == nil {
+			t.Errorf("ask %q with config assist off: resp = %v, want the config assist hint", ask, resp)
+		}
+		for _, c := range g.calls {
+			if c.profile == chatConfigProfile {
+				t.Fatalf("ask %q: config turn ran with config assist off", ask)
+			}
+		}
+	}
+}

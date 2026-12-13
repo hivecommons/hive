@@ -40,13 +40,18 @@ questions were decided.
   for one-tap fix actions on proactive cards. The "Needs attention"
   `text` card carries an optional `ask` field: a prefilled ask string
   and nothing else (no URL, body, agent, section or field), for example
-  "Propose a fix for the agents that need attention: 2 agents stopped,
-  1 needs login.". The page renders it as a fixed "Ask Hive to fix it"
+  "Change the agent configuration to fix: 2 agents stopped, 1 needs
+  login.". The page renders it as a fixed "Ask Hive to fix it"
   button and, on tap, submits the string through the same `ask()` a
   typed question uses, so it goes to `POST /api/chat` exactly as if the
-  owner had typed it. Nothing is applied directly: a config-shaped
-  answer comes back as the usual proposal card, which still needs Apply
-  (option A on #23416, confirm-before-apply). Only a card with a
+  owner had typed it. The prefix is worded to match the config-shaped
+  check, so for a verified owner with config assist on the ask goes to
+  the config-proposal path and the answer comes back as the usual
+  proposal card, which still needs Apply (option A on #23416,
+  confirm-before-apply). Nothing is applied directly. With config assist
+  off, or for a non-owner, the ask gets the ordinary read-only chat
+  answer (the agent roster for the stopped or paused agents), and an
+  owner also sees the hint to turn config assist on. Only a card with a
   problem carries the ask, and pinned copies drop the button because
   their ask describes an older snapshot.
 - **Generated CI view (#23503).** Picking the "CI queue by repo"
