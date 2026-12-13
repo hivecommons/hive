@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -179,6 +180,105 @@ func TestToolResultSpillMatchesOriginal(t *testing.T) {
 	} else if perm := dirInfo.Mode().Perm(); perm != toolResultSpillDirMode {
 		t.Errorf("spill dir mode = %#o, want %#o", perm, toolResultSpillDirMode)
 	}
+}
+
+// TestToolResultSpillRefusesEscapingSymlinks asserts a symlink planted in the
+// agent-controlled workspace — either .hive/tool-results itself or the
+// content-addressed spill file, whose name the agent can predict from its
+// own request body — cannot redirect the spill outside the workspace: the
+// outside target stays untouched (content and mode) and compaction still
+// returns a truncated body with no spill path (#23748).
+func TestToolResultSpillRefusesEscapingSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privilege on Windows")
+	}
+	original := strings.Repeat("log line the agent wants written outside\n", 500)
+	sum := sha256.Sum256([]byte(original))
+	spillName := hex.EncodeToString(sum[:]) + ".txt"
+	const sentinel = "outside the workspace\n"
+
+	setup := func(t *testing.T) (c *toolResultCompactor, ws, outside string) {
+		t.Helper()
+		root := t.TempDir()
+		ws = filepath.Join(root, "scanner")
+		if err := os.MkdirAll(ws, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside = t.TempDir()
+		p := &GitHubProxy{logger: discardLogger(), toolResultWorkspaceRoot: root}
+		route := &InferenceRoute{Model: "qwen", ToolResultMaxBytes: 2048}
+		return newTestCompactor(t, p, route, "scanner"), ws, outside
+	}
+	assertUntouched := func(t *testing.T, victim string) {
+		t.Helper()
+		got, err := os.ReadFile(victim)
+		if err != nil {
+			t.Fatalf("read outside victim: %v", err)
+		}
+		if string(got) != sentinel {
+			t.Errorf("outside file rewritten: got %q, want sentinel %q", got, sentinel)
+		}
+		info, err := os.Stat(victim)
+		if err != nil {
+			t.Fatalf("stat outside victim: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o644 {
+			t.Errorf("outside file mode = %#o, want untouched 0644", perm)
+		}
+	}
+	assertTruncatedOnly := func(t *testing.T, c *toolResultCompactor) {
+		t.Helper()
+		out := c.compact(original)
+		if !strings.Contains(out, "bytes elided") {
+			t.Fatal("no elision marker in compacted output")
+		}
+		if strings.Contains(out, "[Full tool result saved to") {
+			t.Fatalf("compacted content names a spill path outside the workspace: %q", out)
+		}
+		if got := serializedLen(out); got > 2048 {
+			t.Errorf("serialized content = %d, want <= 2048", got)
+		}
+	}
+
+	t.Run("spill dir is a symlink out of the workspace", func(t *testing.T) {
+		c, ws, outside := setup(t)
+		victim := filepath.Join(outside, "victim.txt")
+		if err := os.WriteFile(victim, []byte(sentinel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(ws, ".hive"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(ws, ".hive", "tool-results")); err != nil {
+			t.Fatal(err)
+		}
+
+		assertTruncatedOnly(t, c)
+
+		assertUntouched(t, victim)
+		if _, err := os.Stat(filepath.Join(outside, spillName)); !os.IsNotExist(err) {
+			t.Errorf("spill file created outside the workspace (stat err = %v)", err)
+		}
+	})
+
+	t.Run("spill file is a symlink out of the workspace", func(t *testing.T) {
+		c, ws, outside := setup(t)
+		victim := filepath.Join(outside, "victim.txt")
+		if err := os.WriteFile(victim, []byte(sentinel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(ws, toolResultSpillDirRel)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(victim, filepath.Join(dir, spillName)); err != nil {
+			t.Fatal(err)
+		}
+
+		assertTruncatedOnly(t, c)
+
+		assertUntouched(t, victim)
+	})
 }
 
 // TestToolResultSpillPathRefusesTraversal asserts workspace resolution refuses
