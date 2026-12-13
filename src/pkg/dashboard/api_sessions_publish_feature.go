@@ -1,0 +1,251 @@
+package dashboard
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/spekmarker"
+)
+
+// Feature-issue publish (hivecommons/hive#23578, #23581, part of #23574).
+// kind=feature files one feature issue that publishing releases at once, and
+// decomposes a multi-task plan into ordered children with native blocked-by
+// links. The helpers here are the shared child-link primitive, the feature
+// label set, and the feature/parent/child body rendering.
+
+// linkSessionChild links child as a native sub-issue of parent, reporting a
+// failure on the child instead of stopping the publish.
+func (s *Server) linkSessionChild(ctx context.Context, gh sessionPublishClient, repo string, parentNumber int, child sessionPublishedIssue) sessionPublishedIssue {
+	switch {
+	case child.Existed:
+		child.LinkError = "an open issue with this title already existed; it was not linked"
+	case child.id <= 0:
+		child.LinkError = "GitHub returned no issue id to link"
+	default:
+		if err := gh.AddSubIssue(ctx, repo, parentNumber, child.id); err != nil {
+			child.LinkError = redactTokens(err.Error())
+		} else {
+			child.Linked = true
+		}
+	}
+	return child
+}
+
+// linkSessionBlockedBy records the declared blocked_by edges between the
+// children as native GitHub dependencies, reporting a failed edge on the
+// child instead of stopping the publish.
+func (s *Server) linkSessionBlockedBy(ctx context.Context, gh sessionPublishClient, repo string, children []sessionPublishIssue, filed []sessionPublishedIssue) {
+	for i, c := range children {
+		for _, b := range c.BlockedBy {
+			if b < 0 || b >= len(filed) || b == i {
+				continue
+			}
+			blocker := filed[b]
+			if blocker.id <= 0 {
+				filed[i].BlockedByErrors = append(filed[i].BlockedByErrors, fmt.Sprintf("#%d: GitHub returned no issue id to link", blocker.Number))
+				continue
+			}
+			if err := gh.AddBlockedBy(ctx, repo, filed[i].Number, blocker.id); err != nil {
+				filed[i].BlockedByErrors = append(filed[i].BlockedByErrors, fmt.Sprintf("#%d: %s", blocker.Number, redactTokens(err.Error())))
+			} else {
+				filed[i].BlockedByLinked = append(filed[i].BlockedByLinked, blocker.Number)
+			}
+		}
+	}
+}
+
+// featurePublishLabels is the label set a feature issue and its children
+// carry: kind/feature, the admission label that sends trusted operator work
+// straight to stage/010-actionable, and the configured labels the repository
+// has. A feature publish never puts proposal, kind/design, hold or an epic
+// label on the work (hivecommons/hive#23578).
+func featurePublishLabels(configured []string) []string {
+	labels := []string{"kind/feature", "triage/accepted"}
+	seen := map[string]bool{"kind/feature": true, "triage/accepted": true}
+	for _, label := range configured {
+		key := strings.ToLower(strings.TrimSpace(label))
+		switch key {
+		case "", "epic", "hold", "proposal", "kind/design":
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		labels = append(labels, label)
+	}
+	return labels
+}
+
+// publishSessionFeature files one feature issue for a published spec. A plan
+// with more than one task is decomposed at publish time into ordered children
+// with native blocked-by links, and the parent stays a decomposed parent
+// (umbrella marker, never claimed). A one-task plan (or no plan) is worked as
+// the issue itself, so it carries a child marker and is claimable. Publishing
+// is the release, so no approval step stands between the issue and the hive.
+func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishClient, repo string, res sessionPublishResult, plan sessionPublishPlan, configured []string, entry, note string) (sessionPublishResult, error) {
+	res.Kind = plan.Kind
+	labels := featurePublishLabels(configured)
+	title := featureIssueTitle(plan.RFC.Title)
+
+	if len(plan.Tasks) <= 1 {
+		body, err := featureSingleIssueBody(plan.RFC.Body, plan.Tasks)
+		if err != nil {
+			return res, err
+		}
+		parent, err := s.publishSessionIssue(ctx, gh, repo, title, body+"\n\n---\n"+note, entry, labels, true)
+		if err != nil {
+			return res, fmt.Errorf("filing the feature issue: %w", err)
+		}
+		res.RFC = &parent
+		return res, nil
+	}
+
+	planBlock, err := spekmarker.FormatPlan(plan.Tasks)
+	if err != nil {
+		return res, fmt.Errorf("formatting the plan: %w", err)
+	}
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note, entry, labels, true)
+	if err != nil {
+		return res, fmt.Errorf("filing the feature issue: %w", err)
+	}
+	res.RFC = &parent
+
+	ordered := spekmarker.OrderPlanTasks(plan.Tasks)
+	byID := make(map[string]int, len(ordered))
+	for i, task := range ordered {
+		byID[task.ID] = i
+	}
+	blob := featureChildMarker(plan.RFC.Body)
+	children := make([]sessionPublishIssue, 0, len(ordered))
+	for i, task := range ordered {
+		body := featureChildBody(task, parent.Number, blob, note)
+		child, err := s.publishSessionIssue(ctx, gh, repo, task.Title, body, entry, labels, true)
+		if err != nil {
+			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(ordered), err)
+		}
+		child = s.linkSessionChild(ctx, gh, repo, parent.Number, child)
+		res.Children = append(res.Children, child)
+		var blockedBy []int
+		for _, dep := range task.DependsOn {
+			if idx, ok := byID[dep]; ok && idx != i {
+				blockedBy = append(blockedBy, idx)
+			}
+		}
+		children = append(children, sessionPublishIssue{Title: task.Title, BlockedBy: blockedBy})
+	}
+	s.linkSessionBlockedBy(ctx, gh, repo, children, res.Children)
+	return res, nil
+}
+
+// featureIssueTitle drops an RFC title prefix so a feature issue reads as
+// work, not as a design proposal (hivecommons/hive#23578).
+func featureIssueTitle(title string) string {
+	t := strings.TrimSpace(title)
+	for {
+		trimmed := strings.TrimSpace(t)
+		lower := strings.ToLower(trimmed)
+		switch {
+		case strings.HasPrefix(lower, "rfc:"):
+			t = strings.TrimSpace(trimmed[len("rfc:"):])
+		case strings.HasPrefix(lower, "[rfc]"):
+			t = strings.TrimSpace(trimmed[len("[rfc]"):])
+		case strings.HasPrefix(trimmed, "📝"):
+			t = strings.TrimSpace(strings.TrimPrefix(trimmed, "📝"))
+		default:
+			if t == "" {
+				return title
+			}
+			return t
+		}
+	}
+}
+
+// featureSingleIssueBody renders a one-task (or plan-less) feature issue: the
+// spec body, the plan block when there is one task, and a child spek:publish
+// marker so the issue is claimable work rather than an umbrella.
+func featureSingleIssueBody(body string, tasks []spekmarker.PlanTask) (string, error) {
+	out := body
+	if len(tasks) == 1 {
+		block, err := spekmarker.FormatPlan(tasks)
+		if err != nil {
+			return "", fmt.Errorf("formatting the plan: %w", err)
+		}
+		out += "\n\n" + block
+	}
+	marker := featureChildMarker(body)
+	if marker == "" {
+		return replaceSessionSpekUmbrella(out, ""), nil
+	}
+	return replaceSessionSpekUmbrella(out, marker), nil
+}
+
+// featureChildMarker builds a spek:publish child marker (task= set) from the
+// umbrella marker in body, so a feature issue is treated as already-specified
+// work instead of a never-claimable umbrella. It returns "" when body carries
+// no valid umbrella marker.
+func featureChildMarker(body string) string {
+	m, ok := spekmarker.Parse(body)
+	if !ok || !m.IsUmbrella() {
+		return ""
+	}
+	child := m
+	child.Task = "spec"
+	child.RFC = ""
+	if out, ok := spekmarker.Format(child); ok {
+		return out
+	}
+	return ""
+}
+
+// replaceSessionSpekUmbrella replaces the first umbrella spek:publish marker
+// in body with replacement (or removes it when replacement is empty).
+func replaceSessionSpekUmbrella(body, replacement string) string {
+	start, end, _, ok := findSessionSpekMarker(body)
+	if !ok {
+		return body
+	}
+	if m, parsed := spekmarker.Parse(body[start:end]); !parsed || !m.IsUmbrella() {
+		return body
+	}
+	return body[:start] + replacement + body[end:]
+}
+
+// featureChildBody renders one planned child of a feature issue: its task
+// body, its acceptance checklist, a Part of link, the child spek:publish
+// marker (task=<id>) and the bundle-separate marker, so every task is its own
+// issue and PR.
+func featureChildBody(task spekmarker.PlanTask, parentNumber int, blob, note string) string {
+	var b strings.Builder
+	b.WriteString(task.Body)
+	if len(task.Acceptance) > 0 {
+		b.WriteString("\n\n### Acceptance\n")
+		for _, a := range task.Acceptance {
+			b.WriteString("\n- [ ] ")
+			b.WriteString(a)
+		}
+	}
+	b.WriteString("\n\nPart of #")
+	b.WriteString(strconv.Itoa(parentNumber))
+	b.WriteString(".\n\n<!-- hive:bundle separate -->")
+	if blob != "" {
+		b.WriteString("\n\n")
+		b.WriteString(featureTaskMarker(blob, task.ID))
+	}
+	b.WriteString("\n\n---\n")
+	b.WriteString(note)
+	return b.String()
+}
+
+// featureTaskMarker rewrites a child marker's task= to id.
+func featureTaskMarker(childMarker, id string) string {
+	if m, ok := spekmarker.Parse(childMarker); ok {
+		m.Task = id
+		if out, ok := spekmarker.Format(m); ok {
+			return out
+		}
+	}
+	return childMarker
+}

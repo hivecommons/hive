@@ -161,6 +161,10 @@ func probeWideOpen(ctx context.Context, client *http.Client, base string) (statu
 	return resp.StatusCode, resp.StatusCode == http.StatusOK, true
 }
 
+// landingProbeTransport builds the transport for landing probes. It is a var so
+// tests can route the dial to a local server.
+var landingProbeTransport = func() http.RoundTripper { return pinnedFetchTransport(isPrivateURL) }
+
 // probeContributeLandingReachability records, in the shared urlHealth state, a
 // reachability probe of the public URL the /contribute landing links to for a
 // hive the wide-open audit does not cover (its dashboard is not hub-fronted,
@@ -177,7 +181,17 @@ func (s *HubServer) probeContributeLandingReachability(ctx context.Context, clie
 	if base == "" {
 		return false
 	}
-	status, _, reachable := probeWideOpen(ctx, client, base)
+	// The URL is self-reported by the spoke: refuse private targets and dial
+	// through the pinned transport so a rebinding name cannot reach one.
+	if isPrivateURL(ctx, base) {
+		return false
+	}
+	guarded := &http.Client{
+		Timeout:       client.Timeout,
+		CheckRedirect: client.CheckRedirect,
+		Transport:     landingProbeTransport(),
+	}
+	status, _, reachable := probeWideOpen(ctx, guarded, base)
 	s.urlHealth.observe(h.ID, urlProbeResult{Status: status, Healthy: reachable && urlHealthyStatus(status)})
 	return true
 }

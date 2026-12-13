@@ -125,9 +125,14 @@ func TestRunAuthAuditProbesNonHubFrontedLandingHives(t *testing.T) {
 	// The landing only advertises non-loopback hosts, so the entries use a
 	// public-looking name and the client dials the httptest server instead.
 	client := newAuditClient()
-	client.Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+	dialDead := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(dead.URL, "http://"))
 	}}
+	client.Transport = dialDead
+	origTransport, origResolver := landingProbeTransport, privateURLResolver
+	landingProbeTransport = func() http.RoundTripper { return dialDead }
+	privateURLResolver = func(context.Context, string) ([]string, error) { return []string{"93.184.216.34"}, nil }
+	t.Cleanup(func() { landingProbeTransport, privateURLResolver = origTransport, origResolver })
 	s.runAuthAudit(context.Background(), client)
 	s.runAuthAudit(context.Background(), client)
 
@@ -160,5 +165,20 @@ func TestPublicReachabilityNilState(t *testing.T) {
 	var u *urlHealthState
 	if got := u.publicReachability(); got != nil {
 		t.Errorf("nil state reachability = %v, want nil", got)
+	}
+}
+
+func TestLandingProbeSkipsPrivateDashboardURL(t *testing.T) {
+	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hive.hivecommons.dev")
+	s := &HubServer{logger: slog.Default(), urlHealth: newURLHealthState()}
+	for _, u := range []string{"http://10.0.0.1", "http://169.254.169.254"} {
+		h := landingReachabilityHive("spoke")
+		h.DashboardURL = u
+		if s.probeContributeLandingReachability(context.Background(), newAuditClient(), h) {
+			t.Errorf("probed private dashboard URL %s", u)
+		}
+	}
+	if _, probed := s.urlHealth.publicReachability()["spoke"]; probed {
+		t.Error("private URL produced a reachability result")
 	}
 }

@@ -82,3 +82,31 @@ func TestPlansEqualTreatsNilAndEmptySlicesIdentically(t *testing.T) {
 		t.Error("PlansEqual should detect depends_on difference")
 	}
 }
+
+func TestOrderPlanTasksDependencyOrder(t *testing.T) {
+	plan := []PlanTask{
+		{ID: "t4", Title: "Join", DependsOn: []string{"t2", "t3"}},
+		{ID: "t2", Title: "Left", DependsOn: []string{"t1"}},
+		{ID: "t1", Title: "Setup"},
+		{ID: "t3", Title: "Right", DependsOn: []string{"t1"}},
+	}
+	ordered := OrderPlanTasks(plan)
+	got := make([]string, len(ordered))
+	for i, task := range ordered {
+		got[i] = task.ID
+	}
+	want := []string{"t1", "t2", "t3", "t4"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
+	if plan[0].ID != "t4" {
+		t.Fatalf("OrderPlanTasks must not reorder the caller's slice: %v", plan)
+	}
+	// A cycle falls back to the original order rather than looping.
+	cyclic := []PlanTask{{ID: "a", DependsOn: []string{"b"}}, {ID: "b", DependsOn: []string{"a"}}}
+	if len(OrderPlanTasks(cyclic)) != 2 {
+		t.Fatalf("cycle order = %v", OrderPlanTasks(cyclic))
+	}
+}

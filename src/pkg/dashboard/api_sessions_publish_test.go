@@ -928,3 +928,163 @@ func TestSessionPublishPlanRefusesInvalidAndBothChildrenAndPlan(t *testing.T) {
 		t.Fatalf("invalid plans wrote to GitHub: %d", gh.writes())
 	}
 }
+
+func publishTestHasString(haystack []string, needle string) bool {
+	for _, s := range haystack {
+		if s == needle {
+			return true
+		}
+	}
+	return false
+}
+
+// A feature publish files one claimable issue with no RFC title prefix and no
+// dashboard filer tag, labelled kind/feature and triage/accepted
+// (hivecommons/hive#23578).
+func TestSessionPublishFeatureFilesOneClaimableIssue(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	body := map[string]any{
+		"kind": "feature",
+		"rfc": map[string]string{
+			"title": "📝 RFC: Add the widget",
+			"body":  "The spec.\n\n<!-- spek:publish name=widget artifact_id=spk_feature target=github -->",
+		},
+		"plan": []map[string]any{{"id": "t1", "title": "Add the widget", "body": "Do it.", "acceptance": []string{"works"}}},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("feature publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || len(gh.links) != 0 {
+		t.Fatalf("creates = %d links = %d, want one issue and no children", len(gh.creates), len(gh.links))
+	}
+	issue := gh.creates[0]
+	if issue.NoTitleFiler != true {
+		t.Error("feature issue must not carry the dashboard filer tag")
+	}
+	if strings.Contains(issue.Title, "RFC:") || strings.Contains(issue.Title, "[dashboard]") {
+		t.Errorf("feature title = %q, want a plain work title", issue.Title)
+	}
+	for _, want := range []string{"kind/feature", "triage/accepted"} {
+		if !publishTestHasString(issue.Labels, want) {
+			t.Errorf("feature labels = %v, missing %q", issue.Labels, want)
+		}
+	}
+	m, ok := spekmarker.Parse(issue.Body)
+	if !ok || !m.IsChild() {
+		t.Errorf("one-task feature issue must carry a child spek marker so it is claimable, body:\n%s", issue.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"kind":"feature"`) {
+		t.Errorf("publish result does not name the feature kind: %s", rec.Body.String())
+	}
+}
+
+// A feature plan with more than one task is decomposed at publish time into
+// ordered children with native blocked-by links (hivecommons/hive#23581).
+func TestSessionPublishFeatureFilesOrderedChildren(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	body := map[string]any{
+		"kind": "feature",
+		"rfc": map[string]string{
+			"title": "Add the widget",
+			"body":  "The spec.\n\n<!-- spek:publish name=widget artifact_id=spk_dag target=github -->",
+		},
+		"plan": []map[string]any{
+			{"id": "t4", "title": "Join", "body": "Combine.", "depends_on": []string{"t2", "t3"}},
+			{"id": "t2", "title": "Left", "body": "Left.", "depends_on": []string{"t1"}},
+			{"id": "t1", "title": "Setup", "body": "Setup."},
+			{"id": "t3", "title": "Right", "body": "Right.", "depends_on": []string{"t1"}},
+		},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("feature plan publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 5 {
+		t.Fatalf("creates = %d, want the feature issue and four children", len(gh.creates))
+	}
+	if len(gh.links) != 4 {
+		t.Fatalf("sub-issue links = %d, want 4", len(gh.links))
+	}
+	titles := []string{gh.creates[1].Title, gh.creates[2].Title, gh.creates[3].Title, gh.creates[4].Title}
+	want := []string{"Setup", "Left", "Right", "Join"}
+	for i := range want {
+		if titles[i] != want[i] {
+			t.Fatalf("child order = %v, want %v", titles, want)
+		}
+	}
+	edges := map[int64]map[int64]bool{}
+	for _, edge := range gh.blockedBy {
+		if edges[edge[0]] == nil {
+			edges[edge[0]] = map[int64]bool{}
+		}
+		edges[edge[0]][edge[1]] = true
+	}
+	// The parent is #101, then Setup #102, Left #103, Right #104, Join #105.
+	// Left and Right are blocked by Setup; Join is blocked by both.
+	for child, blockers := range map[int64][]int64{
+		103: {102},
+		104: {102},
+		105: {103, 104},
+	} {
+		for _, blocker := range blockers {
+			if !edges[child][9000+blocker] {
+				t.Errorf("child %d missing blocked_by #%d (edges %v)", child, blocker, gh.blockedBy)
+			}
+		}
+	}
+	if !strings.Contains(gh.creates[1].Body, "<!-- hive:bundle separate -->") {
+		t.Error("feature children must be separate bundles")
+	}
+	if m, ok := spekmarker.Parse(gh.creates[1].Body); !ok || m.Task != "t1" {
+		t.Errorf("child marker = %+v, want task=t1", m)
+	}
+}
+
+// An unknown kind and a reserved configured label are refused before any
+// GitHub write.
+func TestSessionPublishRefusesUnknownKindAndReservedLabels(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	for name, body := range map[string]map[string]any{
+		"unknown kind":          {"kind": "proposal", "rfc": map[string]string{"title": "Thing", "body": "Spec."}},
+		"epic label":            {"kind": "feature", "rfc": map[string]string{"title": "Thing", "body": "Spec."}, "labels": []string{"epic"}},
+		"stage label":           {"kind": "feature", "rfc": map[string]string{"title": "Thing", "body": "Spec."}, "labels": []string{"stage/010-actionable"}},
+		"feature with children": {"kind": "feature", "rfc": map[string]string{"title": "Thing", "body": "Spec."}, "children": []map[string]string{{"title": "Kid", "body": "Do it."}}},
+	} {
+		rec := e.publishReq(t, callerRW, id, body, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d %s, want 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	if gh.writes() != 0 {
+		t.Fatalf("refused publishes wrote to GitHub: %d", gh.writes())
+	}
+}
+
+// Configured labels are applied only when the repository already has them.
+func TestSessionPublishAppliesExistingConfiguredLabels(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	gh.repoLabels = []string{"v6", "kind/feature"}
+	id := e.create(t, callerRW, "spec")
+	body := map[string]any{
+		"kind":   "feature",
+		"rfc":    map[string]string{"title": "Add the widget", "body": "Spec."},
+		"labels": []string{"v6", "nope"},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if !publishTestHasString(gh.creates[0].Labels, "v6") {
+		t.Errorf("applied labels = %v, want v6", gh.creates[0].Labels)
+	}
+	if publishTestHasString(gh.creates[0].Labels, "nope") {
+		t.Errorf("a missing repo label must not be applied: %v", gh.creates[0].Labels)
+	}
+	if !strings.Contains(rec.Body.String(), `"labels_missing":["nope"]`) {
+		t.Errorf("result does not report the missing label: %s", rec.Body.String())
+	}
+}

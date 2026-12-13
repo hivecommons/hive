@@ -51,6 +51,10 @@ type sessionPublishRequestLister interface {
 // /api/sessions/{id}/publish-request: only the NAME of the handed-over file.
 type sessionPublishRequestBody struct {
 	Name string `json:"name"`
+	// Kind (optional) overrides the kind in the handed-over file, so the
+	// person can change a session's output in the Publish spec… dialog
+	// (hivecommons/hive#23580). Empty keeps the file's kind.
+	Kind string `json:"kind"`
 }
 
 // sessionPublishTarget enforces the shared boundary for listing, publishing or
@@ -215,7 +219,12 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, redactTokens(err.Error()), http.StatusBadRequest)
 		return
 	}
+	kind := req.Kind
+	if strings.TrimSpace(body.Kind) != "" {
+		kind = body.Kind
+	}
 	pub := sessionPublishBody{
+		Kind:   kind,
 		RFC:    sessionPublishIssue(req.RFC),
 		Plan:   req.Plan,
 		Labels: req.Labels,

@@ -101,8 +101,14 @@
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
-    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"..."}],"labels":["..."]}';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc"|"feature","rfc":{"title":"...","body":"..."},"plan":[{"id":"t1","title":"...","body":"...","depends_on":["t0"],"acceptance":["ok"]}],"labels":["v6"]}';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_KINDS = [
+      { value: 'rfc', label: 'RFC (needs approval before work)' },
+      { value: 'feature', label: 'Feature issue (worked once published)' }
+    ];
+    function sessionsPublishKind(kind) { return kind === 'feature' ? 'feature' : 'rfc'; }
+    function sessionsPublishKindLabel(kind) { return sessionsPublishKind(kind) === 'feature' ? 'Feature issue' : 'RFC'; }
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -375,8 +381,9 @@
       const children = Array.isArray(p.children) ? p.children.length : 0;
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const missing = Array.isArray(p.labels_missing) ? p.labels_missing : [];
+      const noun = sessionsPublishKind(p.kind) === 'feature' ? 'feature issue' : 'RFC';
       const filed = [];
-      if (p.rfc && p.rfc.number) filed.push('RFC #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
+      if (p.rfc && p.rfc.number) filed.push(noun + ' #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
       if (children) filed.push(children + ' child issue' + (children === 1 ? '' : 's'));
       let text = 'Published to ' + (p.repo || 'the session\'s repository') + (filed.length ? ': ' + filed.join(' and ') : '');
       if (labels.length) text += '; labelled ' + labels.join(', ');
@@ -717,6 +724,8 @@
         + '<datalist id="sessions-group-list">' + groups.map(function(g) { return '<option value="' + esc(g) + '"></option>'; }).join('') + '</datalist></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-vendor">CLI</label><select id="sessions-new-vendor" class="campaigns-input">'
         + vendors.map(function(v) { return '<option value="' + esc(v.id) + '">' + esc(v.label || v.id) + '</option>'; }).join('') + '</select></div>'
+        + '<div class="sessions-form-row"><label for="sessions-new-output">Output</label><select id="sessions-new-output" class="campaigns-input">'
+        + SESSIONS_PUBLISH_KINDS.map(function(k) { return '<option value="' + esc(k.value) + '">' + esc(k.label) + '</option>'; }).join('') + '</select></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-shared">Share</label><input id="sessions-new-shared" type="checkbox"> <span>Let the team watch and type (read-write users)</span></div>'
         + sessionsRepoFieldHtml(_sessionsData.workspace)
         + '<div class="sessions-form-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsCreate">Start session</button>'
@@ -778,7 +787,7 @@
           + closeItem + '</div></details>'
         : '';
       return '<div class="sessions-pane-head"><span class="sessions-pane-title">' + esc(s.name || s.id) + '</span>'
-        + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + '</span>'
+        + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + ' · ' + esc(sessionsPublishKindLabel(s.output)) + '</span>'
         + presence + sessionsStartupHtml(s)
         + '<span class="sessions-attached sessions-pane-attached" title="' + esc(SESSIONS_TYPING_NOTE) + '">' + attached + ' attached</span>' + sessionsKeyboardHtml(s) + menu + '</div>';
     }
@@ -1132,7 +1141,7 @@
     async function sessionsCreate() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const sharedBox = document.getElementById('sessions-new-shared');
-      const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), shared: !!(sharedBox && sharedBox.checked) };
+      const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), output: sessionsPublishKind(val('sessions-new-output')), shared: !!(sharedBox && sharedBox.checked) };
       const repo = val('sessions-new-repo');
       if (repo) body.repo = repo;
       if (!body.name) { showToast('Give the session a name.', 'error'); return; }
@@ -1188,7 +1197,7 @@
     async function sessionsRetry(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!s) return;
-      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, shared: !!s.shared };
+      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, output: sessionsPublishKind(s.output), shared: !!s.shared };
       try {
         await sessionsApi('/' + encodeURIComponent(id), 'DELETE');
         delete _sessionsFrames[id];
@@ -1204,7 +1213,7 @@
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!s) return;
       if (!await hiveConfirm({ title: 'Start a new session from ' + (s.name || id) + '?', message: sessionsRestartText(s), confirmLabel: 'Start new session' })) return;
-      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, shared: !!s.shared };
+      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, output: sessionsPublishKind(s.output), shared: !!s.shared };
       try { await sessionsSubmitCreate(body); }
       catch (e) { showToast('Could not start the session again: ' + e.message, 'error'); }
     }
@@ -1375,13 +1384,17 @@
         } catch (e) { showToast('Could not send hand-off instructions: ' + e.message, 'error'); }
         return;
       }
-      const name = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), validate: sessionsCheckPublishName });
-      if (!name) return;
+      const sessionKind = sessionsPublishKind(s.output);
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      if (!answer) return;
+      const name = typeof answer === 'string' ? answer : answer.value;
+      const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
       try {
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind });
         const pub = data.publish || {};
         const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
-        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: 'Open RFC', onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
+        const openLabel = sessionsPublishKind(pub.kind || kind) === 'feature' ? 'Open feature issue' : 'Open RFC';
+        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: openLabel, onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
       } catch (e) { showToast('Could not publish: ' + e.message, 'error'); }
     }
 

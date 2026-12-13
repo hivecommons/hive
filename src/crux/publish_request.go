@@ -27,14 +27,46 @@ type UserSessionPublishPlanTask struct {
 
 // UserSessionPublishRequest is the whole content of an outbound publish
 // request file. It deliberately has no repo, branch or requester field.
-// Labels are spektacular's configured publish.github.labels (for example a
-// release-line label such as v6), put on the RFC and on every child; the hive
-// applies only those the repository already has, like `spektacular publish`.
+// Kind is the output the person chose for the session: "rfc" (the default)
+// files an RFC that is worked only after a maintainer approves it, and
+// "feature" files one feature issue that is released at publish time. Labels
+// are spektacular's configured publish.github.labels (for example a
+// release-line label such as v6), put on the parent and on every child; the
+// hive applies only those the repository already has, like `spektacular
+// publish`.
 type UserSessionPublishRequest struct {
+	Kind     string                       `json:"kind,omitempty"`
 	RFC      UserSessionPublishIssue      `json:"rfc"`
 	Children []UserSessionPublishIssue    `json:"children,omitempty"`
 	Plan     []UserSessionPublishPlanTask `json:"plan,omitempty"`
 	Labels   []string                     `json:"labels,omitempty"`
+}
+
+// The publish kinds a session can hand over (hivecommons/hive#23578).
+const (
+	// UserSessionPublishKindRFC files an RFC whose work waits for a maintainer
+	// decision. It is the default, so a hand-over written before kinds existed
+	// keeps working.
+	UserSessionPublishKindRFC = "rfc"
+	// UserSessionPublishKindFeature files one feature issue that is released
+	// at publish time: publishing is the release, so no approval step stands
+	// between it and the hive.
+	UserSessionPublishKindFeature = "feature"
+)
+
+// NormaliseUserSessionPublishKind validates a request's kind. An absent kind
+// is RFC, so every existing caller keeps working; any value other than rfc or
+// feature is refused. Both the session-side parser and the hive's publish
+// route call it, so the two cannot drift.
+func NormaliseUserSessionPublishKind(kind string) (string, error) {
+	switch k := strings.ToLower(strings.TrimSpace(kind)); k {
+	case "":
+		return UserSessionPublishKindRFC, nil
+	case UserSessionPublishKindRFC, UserSessionPublishKindFeature:
+		return k, nil
+	default:
+		return "", fmt.Errorf("kind %q is not supported (use %q or %q)", kind, UserSessionPublishKindRFC, UserSessionPublishKindFeature)
+	}
 }
 
 // Limits of a UserSessionPublishRequest, shared by the session-side check in

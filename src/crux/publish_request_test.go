@@ -185,3 +185,17 @@ func TestValidateUserSessionPublishPlanRejectsInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestNormaliseUserSessionPublishKind(t *testing.T) {
+	for in, want := range map[string]string{"": UserSessionPublishKindRFC, "rfc": UserSessionPublishKindRFC, " RFC ": UserSessionPublishKindRFC, "feature": UserSessionPublishKindFeature, "FEATURE": UserSessionPublishKindFeature} {
+		got, err := NormaliseUserSessionPublishKind(in)
+		if err != nil || got != want {
+			t.Errorf("NormaliseUserSessionPublishKind(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"proposal", "epic", "design"} {
+		if _, err := NormaliseUserSessionPublishKind(bad); err == nil {
+			t.Errorf("NormaliseUserSessionPublishKind(%q) accepted", bad)
+		}
+	}
+}

@@ -541,9 +541,14 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	// #7869: one selection may drop a candidate whose repository the App cannot
 	// mint a token for and scan again; skippedUnmintable counts those drops so the
 	// re-scan is bounded and an empty re-scan can name the real cause.
-	skippedUnmintable := 0
+	pass := &selectPassState{}
 	for {
-		msg := h.selectTaskPass(c, &skippedUnmintable)
+		pass.retry = false
+		msg := h.selectTaskPass(c, pass)
+		if msg == nil && pass.retry {
+			continue
+		}
+		skippedUnmintable := pass.skippedUnmintable
 		if msg == nil && skippedUnmintable > 0 && skippedUnmintable <= maxUnmintableRepoRetries {
 			continue
 		}
@@ -644,10 +649,30 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	}
 }
 
-// selectTaskPass is one selection scan. It returns nil ONLY when it dropped a
-// candidate for a repo-scoped mint failure and the caller should scan again
-// (#7869); every other outcome is a message.
-func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmintable *int) *WSMessage {
+// maxRefusedAtCommitRetries bounds how many candidates one ready may try
+// after their claims were refused at commit (#23609).
+const maxRefusedAtCommitRetries = 3
+
+// selectPassState is what one selectTask call carries across its passes.
+type selectPassState struct {
+	// skippedUnmintable counts candidates dropped for a repo-scoped mint
+	// failure (#7869).
+	skippedUnmintable int
+	// refusedAtCommit maps an issue whose claim the ledger refused at commit
+	// on an earlier pass to the refusal, so the next pass skips it as held
+	// and offers the next candidate (#23609).
+	refusedAtCommit map[string]string
+	// retry is set by a pass that returns nil after a refusal at commit so
+	// the caller scans again.
+	retry bool
+}
+
+// selectTaskPass is one selection scan. It returns nil when it dropped a
+// candidate for a repo-scoped mint failure (#7869) or a claim refused at
+// commit (#23609) and the caller should scan again; every other outcome is a
+// message.
+func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectPassState) *WSMessage {
+	skippedUnmintable := &pass.skippedUnmintable
 	// selectMu makes offer→claim atomic: scan the candidates, pick one, commit
 	// it to the connection, so two contributors are never handed the same item.
 	// It guards IN-MEMORY state only. The GitHub round-trips that decorate a
@@ -732,51 +757,34 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		return h.taskUnavailable(taskUnavailableTierDisabled)
 	}
 
-	// activeIssues tracks issues already held by SOME live connection so we do
-	// not double-assign the same work item. identityHolds counts, per account,
-	// how many tasks that account currently holds across ALL of its live
-	// connections and sessions — the source of truth for the #2436 finding 3
-	// concurrency gate (one account opening several connections or sessions
-	// must not exceed MaxConcurrent, #23486).
-	activeIssues := make(map[string]bool)
+	// identityHolds counts, per account, how many tasks that account currently
+	// holds across ALL of its live connections and sessions, the source of
+	// truth for the #2436 finding 3 concurrency gate (one account opening
+	// several connections or sessions must not exceed MaxConcurrent, #23486).
 	identityHolds := make(map[string]int)
 	h.mu.RLock()
 	for _, conn := range h.connections {
 		conn.mu.Lock()
 		if conn.currentTask != nil {
-			// heldKeys includes a bundle claim's children (#22408).
-			for _, key := range conn.currentTask.heldKeys() {
-				activeIssues[key] = true
-			}
 			identityHolds[accountOf(conn)]++
 		}
 		conn.mu.Unlock()
 	}
 	h.mu.RUnlock()
 
-	// Also exclude every item some OTHER identity still holds an unexpired lease
-	// on (#7773). The live-connection scan above sees only relays that are
-	// connected right now; a relay whose socket dropped keeps its lease so it can
-	// resume (#4260), and between #2356's ten-minute release hedge lapsing and the
-	// thirty-minute lease expiring the item was offerable here while still
-	// resumable there — a second contributor was handed it, the first came back
-	// and resumed it, and both opened PRs. A lease that can still be resumed is a
-	// hold for exactly as long as it can be resumed. (#5681 applied this to
-	// RESTORED leases during a post-restart grace; it is now the rule for all.)
-	for key := range h.leasedIssueKeys(identityOf(c), time.Now()) {
-		activeIssues[key] = true
-	}
-	// #8380: an item some OTHER holder has a live worker claim on — a human
-	// session, a hub agent, another contributor, or an external author — is
-	// not offerable either. The claim is what lets a person say "mine" before
-	// any PR exists; the relay must honour it exactly like a lease.
-	for key := range h.claimedIssueKeys(identityOf(c)) {
-		activeIssues[key] = true
-	}
-	// #22416: a correlated child of a root held above is born held for that
-	// root's bundle, never offered as individual work.
-	for key := range bundleHeldIssueKeys(h.logger, status.Repos, activeIssues) {
-		activeIssues[key] = true
+	// activeIssues is every issue held against this contributor, named by its
+	// hold, through the one definition the Ready-work queue reads too
+	// (issueHolds, #23609): live relay tasks so we do not double-assign, other
+	// identities' unexpired leases (#7773), other holders' ledger claims
+	// (#8380), a person's claim the issue wears (hive/claimed-by-human) and
+	// the bundle holds of held roots (#22416). An issue whose claim was
+	// refused at commit on an earlier pass of this ready is held too, so the
+	// rescan offers the next candidate instead.
+	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	for key, reason := range pass.refusedAtCommit {
+		if _, held := activeIssues[key]; !held {
+			activeIssues[key] = issueHoldRefusedAtCommit + reason
+		}
 	}
 
 	// #2436 finding 3 / #2566: enforce tier_limits per identity. The config ships
@@ -1137,7 +1145,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			if repoFamilyStacking && relayStackableRef(ref, forge, "") {
 				body, _ := issue["body"].(string)
 				if root := ghpkg.ParseParentMarker(body); root > 0 && root != number {
-					inFlight := activeIssues[itemKey]
+					_, inFlight := activeIssues[itemKey]
 					if !inFlight {
 						_, inFlight = h.claimFromIssueMap(issue, time.Now())
 					}
@@ -1198,8 +1206,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterCooldown]++
 				return
 			}
-			if activeIssues[itemKey] {
-				filtered[filterInFlight]++
+			if hold, held := activeIssues[itemKey]; held {
+				// A claim the ledger refused at commit on an earlier pass of
+				// this ready stays an admission refusal in the filter counts,
+				// as it was before the rescan (#23609).
+				if strings.HasPrefix(hold, issueHoldRefusedAtCommit) {
+					filtered[filterAdmission]++
+				} else {
+					filtered[filterInFlight]++
+				}
+				if h.inFlightSkipChanged(itemKey, hold) {
+					h.logger.Info("[contribute-ws] skip: issue is held",
+						"username", decisionUsername(c), "repo", repo.Full, "number", number, "hold", hold)
+				}
 				return
 			}
 			labels := stringSliceFromAny(issue["labels"])
@@ -1948,6 +1967,25 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// reclaim window; other contributors are judged on their own.
 			if _, human := claims.ParseHumanClaimReason(result.Reason); human && err == nil {
 				h.bookReclaimCooldown(identityOf(c), chosen.ref.Key())
+				// #23609: record the person's claim so the Ready-work
+				// queue and every later ready treat the issue as held.
+				h.recordRefusedHumanClaim(chosen.repoFull, chosen.number, result.Reason)
+			}
+			// hivecommons/hive#23609: a refusal (not an error) says this one
+			// issue is held; the rest of the ready work is not. Scan again
+			// without it, so the same ready hands out the next candidate
+			// instead of no_matching_work.
+			if err == nil && len(pass.refusedAtCommit) < maxRefusedAtCommitRetries {
+				if pass.refusedAtCommit == nil {
+					pass.refusedAtCommit = map[string]string{}
+				}
+				reason := result.Reason
+				if reason == "" {
+					reason = string(result.Outcome)
+				}
+				pass.refusedAtCommit[chosen.ref.Key()] = reason
+				pass.retry = true
+				return nil
 			}
 			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 			msg.Filtered = map[string]int{filterAdmission: 1}

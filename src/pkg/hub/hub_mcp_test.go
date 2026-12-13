@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -501,5 +502,67 @@ func TestHubMCPRegistryAndTrustTiersArePublicOnly(t *testing.T) {
 	}
 	if _, _, event = call("list_registry", `{"hive":"bob-private"}`); event["outcome"] != "invalid_params" {
 		t.Fatalf("unknown argument must be invalid: %v", event)
+	}
+}
+
+// TestHubMCPPublicRowsAgreeAcrossSurfaces pins #23626: list_hives,
+// list_registry and GET /api/registry decide public rows with one rule, so
+// they never disagree about the same hive.
+func TestHubMCPPublicRowsAgreeAcrossSurfaces(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hub.example.com")
+	mkUser(t, "alice")
+	for _, h := range []*SaaSHive{
+		{ID: "hosted-public", Owner: "bob", IsPublic: true},
+		// Made private since its last heartbeat: the registry row still says public.
+		{ID: "hosted-flipped", Owner: "bob"},
+	} {
+		if err := saveSaaSHive(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newHandlerHub()
+	var audit bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&audit, nil))
+	beat := func(ago time.Duration) string { return time.Now().Add(-ago).Format(time.RFC3339) }
+	s.registry.Hives = []RegistryEntry{
+		{ID: "hosted-public", Name: "Shared", HiveType: "hosted", IsPublic: true, Online: true, LastHeartbeat: beat(time.Minute)},
+		{ID: "hosted-flipped", Name: "Flipped", HiveType: "hosted", IsPublic: true, Online: true, LastHeartbeat: beat(time.Minute)},
+		// Duplicate BYO rows of the public hosted hive: the stored Online flag
+		// is stale in both, so only the swept flag decides.
+		{ID: "byo-dup-offline", Name: "Shared", HiveType: SelfServiceHiveType, IsPublic: true, Online: true, LastHeartbeat: beat(10 * time.Minute)},
+		{ID: "byo-dup-online", Name: "Shared", HiveType: SelfServiceHiveType, IsPublic: true, LastHeartbeat: beat(time.Minute)},
+	}
+	want := []string{"byo-dup-online", "hosted-public"}
+
+	ids := func(rows []any) []string {
+		out := []string{}
+		for _, r := range rows {
+			out = append(out, r.(map[string]any)["id"].(string))
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, tool := range []string{"list_hives", "list_registry"} {
+		data, body, _ := hubMCPToolCall(t, s, &audit, "alice", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":{}}}`)
+		rows, _ := data["hives"].([]any)
+		if got := ids(rows); !slices.Equal(got, want) {
+			t.Fatalf("%s listed %v, want %v: %s", tool, got, want, body)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	s.handleRegistry(w, httptest.NewRequest(http.MethodGet, "/api/registry", nil))
+	var reg struct{ Hives []RegistryEntry }
+	if err := json.Unmarshal(w.Body.Bytes(), &reg); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, h := range reg.Hives {
+		got = append(got, h.ID)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("/api/registry listed %v, want %v", got, want)
 	}
 }

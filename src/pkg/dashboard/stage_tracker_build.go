@@ -709,6 +709,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanGates(resp.Items, now)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
+	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp
 }
 

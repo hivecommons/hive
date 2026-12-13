@@ -6086,6 +6086,10 @@
                     "author_kind_labels": {
                       "type": "boolean"
                     },
+                    "rows": {
+                      "type": "integer",
+                      "description": "The Hive activity monitor's count pill: the rows its default view draws. items lists every open issue and PR; rows leaves out the PRs drawn on a listed issue's row (nested_under), the review notes folded under their PR (review_note_of) and the standing meta issues (bot Dependency Dashboard, Hive Advisory Report) the monitor never lists, so a reader that shows the monitor's number uses rows, not the length of items."
+                    },
                     "stages": {
                       "type": "array",
                       "items": {
@@ -42835,7 +42839,7 @@
           "Status"
         ],
         "summary": "Get the activity-detail widget payload",
-        "description": "The hive's work lanes and the items on them, each with its lane progress and age, needs-human items flagged and counted, for the taller focused Ubersicht activity-detail widget. Reuses the memoised stage-tracker payload; titles are the hive's own work queue, never customer data. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "description": "The hive's work lanes and the Hive activity monitor's rows on them, each with its lane progress and age, needs-human rows flagged and counted, for the taller focused Ubersicht activity-detail widget. backlog and total are the monitor's row count (the stage-tracker payload's rows, not the length of its items): a PR drawn on its issue's row is listed once, on that issue's line, which takes the PR's lane, age and needs-human flag (pr names it). truncated is true when items holds fewer than total. Reuses the memoised stage-tracker payload; titles are the hive's own work queue, never customer data. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
         "responses": {
           "200": {
             "description": "Focused widget payload",
