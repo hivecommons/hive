@@ -10667,7 +10667,7 @@ html[data-ff="phone"] .gh-api-budget-card { grid-column: span 1; }
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
           <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ Widget</button>
           <button type="button" id="oc-gh-menu-iphone-widget" class="avatar-menu-item" data-action="openIPhoneWidgetModal" title="Put this hive on your iPhone Home Screen">📱 iPhone widget</button>
-          <button type="button" id="oc-gh-menu-linux-widgets" class="avatar-menu-item" data-action="openLinuxWidgetsDialog" title="Install Hive widgets on KDE Plasma or GNOME">⬇ Linux widgets</button>
+          <button data-ux-tier="intermediate" type="button" id="oc-gh-menu-linux-widgets" class="avatar-menu-item" data-action="openLinuxWidgetsDialog" title="Install Hive widgets on KDE Plasma or GNOME">⬇ Linux widgets</button>
           <button type="button" id="oc-gh-menu-download" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/download" data-arg1="hive.yaml" data-arg-types="s,s" hidden>View hive.yaml</button>
           <button type="button" id="oc-gh-menu-config-export" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/export" data-arg1="hive-config.json" data-arg-types="s,s" hidden>Export effective config (JSON)</button>
           <div class="avatar-menu-divider"></div>
@@ -104924,7 +104924,7 @@ function burnAreaChart() {
       overlay.innerHTML = `<div class="config-modal linux-widgets-modal" role="dialog" aria-modal="true" aria-labelledby="linux-widgets-title-h">
         <header class="feedback-header">
           <div><h2 id="linux-widgets-title-h" class="modal-h">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
-          <button class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
+          <button data-ux-tier="intermediate" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
         </header>
         <div class="feedback-body modal-scroll">
           <fieldset class="linux-widgets-group"><legend>Desktop</legend>${desktops}</fieldset>
@@ -104935,7 +104935,7 @@ function burnAreaChart() {
           </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
           <p class="iphone-widget-note">Keys are named "&lt;name&gt; · &lt;widget&gt;". Leave the name empty to use the desktop's name.</p>
-          <button type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
           <div id="linux-widgets-results" class="linux-widgets-results" aria-live="polite"></div>
           <h3 class="modal-h">Linux widget keys</h3>
           <p class="iphone-widget-note">The macOS and iPhone widgets keep their own key; it is not listed here and nothing here changes it. <a href="${LINUX_WIDGET_DOCS_URL}" target="_blank" rel="noopener noreferrer">Guide ↗</a></p>
@@ -105017,9 +105017,9 @@ function burnAreaChart() {
         : 'Then right-click the desktop or a panel, choose Add Widgets, and search for "Hive".';
       const rows = data.widgets.map((w, i) => `<li class="linux-widgets-result">
           <strong>${linuxWidgetsEsc(LINUX_WIDGET_LABELS[w.widget] || w.widget)}</strong> <span class="muted-xs">key "${linuxWidgetsEsc(w.keyName)}"</span><br>
-          <button type="button" class="hv-btn btn-primary btn-sm" data-action="linuxWidgetsCopyCommand" data-arg0="${i}">Copy install command</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowCommand" data-arg0="${i}">Show command</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowFiles" data-arg0="${i}">Files</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" data-action="linuxWidgetsCopyCommand" data-arg0="${i}">Copy install command</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowCommand" data-arg0="${i}">Show command</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowFiles" data-arg0="${i}">Files</button>
         </li>`).join('');
       box.innerHTML = `<p class="iphone-widget-note">Paste each command into a terminal on your ${linuxWidgetsEsc(desktop)} desktop. ${linuxWidgetsEsc(after)} Each key is shown only now; to replace a lost key, export the widget again.</p><ol class="linux-widgets-list">${rows}</ol>`;
     }
@@ -105086,7 +105086,7 @@ function burnAreaChart() {
           <td>${linuxWidgetsEsc(LINUX_WIDGET_DESKTOPS[k.target] || k.target)}</td>
           <td>${linuxWidgetsEsc(linuxWidgetsWhen(k.createdAt))}</td>
           <td>${linuxWidgetsEsc(linuxWidgetsWhen(k.lastUsedAt))}</td>
-          <td><button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsRevoke" data-arg0="${linuxWidgetsEsc(k.id)}" data-arg1="${linuxWidgetsEsc(k.name)}">Revoke</button></td>
+          <td><button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsRevoke" data-arg0="${linuxWidgetsEsc(k.id)}" data-arg1="${linuxWidgetsEsc(k.name)}">Revoke</button></td>
         </tr>`).join('');
       box.innerHTML = `<p class="iphone-widget-note">${keys.length} of ${Number(data.max) || 20} Linux widget keys in use.</p>
         <table class="linux-widgets-table"><thead><tr><th>Name</th><th>Desktop</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
