@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.187.0)
+
+### Added
+
+- PR attribution for an agy Orchestrator run now records the planner and executor saved in the agent's agy settings (`orchestrator_planner`, `orchestrator_executor` and their efforts), or `unknown` when they cannot be read.
+
+### Fixed
+
+- Sweep kick delivery (`reviewFeedbackSweep`, `factCheckSweep`, and `deliverReEngagement`) now logs `crux.ErrAgentBusy` (`agent turn in progress`) and shared-pool contention at `INFO` rather than `WARN`, and `reviewFeedbackSweep` defers further PRs for an already-busy agent within the same pass, preventing routine active-turn deferrals from filing `agent_pane_timeout` self-reports ([#23575](https://github.com/hivecommons/hive/issues/23575)).
+- The contributor relay's quota guard now checks both the Gemini and Claude/GPT (`3p-*`) windows for an agy Orchestrator model, since its planner or executor may be a Claude model.
+
 ## 2026-12-13 (v6.186.0)
 
 ### Added
