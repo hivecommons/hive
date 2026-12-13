@@ -1,0 +1,1 @@
+- A cancelled check run whose name still holds an unexpanded `${{ matrix.* }}` expression no longer reads as a failing check when expanded runs of that job exist on the same head, so it stops blocking the PR and looping `fix-pr` dispatches (#23645).
