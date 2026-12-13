@@ -752,6 +752,11 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		parentRepo := c.crossRepoParent(req)
 		body = withCrossRepoParentReference(body, parentRepo, req.Parent)
 		body = withParentMarker(body, parentRepo, req.Parent)
+		// Role credit (hivecommons/hive#23629): a --parent child was split
+		// out by the filing agent, so it is credited as the decomposer.
+		// A credit marker in the agent's own text is dropped first: the
+		// relay, not the filer, says who worked the item.
+		body = WithCredit(stripCreditMarker(body), decomposerCredit(req.Agent))
 	}
 	if kind == "issue" {
 		// An empty dedupe checklist is not an issue (hivecommons/hive#15381):

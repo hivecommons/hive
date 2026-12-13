@@ -418,6 +418,11 @@ type StageTrackerItem struct {
 	// Origin is the origin/<source> provenance label without its prefix:
 	// which hive component created the item ("" = none, e.g. human-filed).
 	Origin string `json:"origin,omitempty"`
+	// Credits are the issue body's role credit entries in the order the
+	// roles worked it (`spektacular`, `decomposer:scanner`,
+	// `consolidator:bundle`; github.ParseCreditMarker), drawn as one badge
+	// each (hivecommons/hive#23629). Empty when the body carries none.
+	Credits []string `json:"credits,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
 	// Stage is the stage number (0 = no stage known); StageSince is when

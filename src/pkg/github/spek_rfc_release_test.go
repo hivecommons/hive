@@ -261,6 +261,9 @@ func TestReleaseSpekRFCs_DiamondFilesChildrenInOrder(t *testing.T) {
 		if parentRepo, p := ParseParentMarkerRef(s.issues[n].Body); p != spekReleaseRFC || parentRepo != "" {
 			t.Fatalf("child #%d parent marker = %q#%d, want #%d", n, parentRepo, p, spekReleaseRFC)
 		}
+		if got := ParseCreditMarker(s.issues[n].Body); len(got) != 1 || got[0] != CreditSpektacular {
+			t.Fatalf("child #%d credit = %v, want [spektacular]", n, got)
+		}
 	}
 	if len(byTask) != 4 {
 		t.Fatalf("children by task = %v, want a, b, c, d once each", byTask)
