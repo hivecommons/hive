@@ -326,9 +326,10 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	}
 	snap.candidateTotal = snap.candidateRawTotal - snap.umbrellaTotal - snap.humanOnlyTotal
 
-	// Which issues are already being worked right now — exclude them from "ready"
-	// exactly as selectTask does (an in-flight issue is not waiting to be picked).
-	active := h.activeIssueKeys()
+	// Which issues are held right now: the same holds selectTask skips, read
+	// through the one shared definition (issueHolds, #23609), so a held issue
+	// is withheld here with its hold rather than advertised as ready work.
+	active := h.issueHolds("", status.Repos, time.Now())
 
 	var disabledRepos []string
 	var held map[string]struct{}
@@ -498,8 +499,10 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				withheld.add(withheldCooldownItem(cand, withheldReasonFailureCooldown, h.failureCooldownExpiryKey(itemKey)))
 				return
 			}
-			if active[itemKey] {
-				withheld.addReason(cand, withheldReasonInFlight)
+			if hold, isActive := active[itemKey]; isActive {
+				item := newWithheldItem(cand, withheldReasonInFlight)
+				item.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
+				withheld.add(item)
 				return
 			}
 			labels := stringSliceFromAny(issue["labels"])
