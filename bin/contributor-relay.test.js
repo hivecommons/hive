@@ -18635,6 +18635,32 @@ test('#23646 a new verdict sharing the previous verdict\'s first wrapped line is
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#23646 the baseline block stops at agy\'s input-box divider, so the old verdict stays stale after delivery', () => {
+  const stale = 'HIVE_VERDICT: complete - opened foo/bar#9 targeting v4';
+  const divider = '────────────────────────────────────────────';
+  const footer = '                                        Gemini 3.7 Flash · high';
+  // At delivery: agy's idle input box sits directly under the last output.
+  const atDelivery = [stale, divider, '>', '', '', divider, footer];
+  // Later ticks: the prompt is in the box and the footer changed — chrome only.
+  const later = [stale, divider, '> Work on foo/bar#10 ...', '', '', divider, `esc to cancel${footer.slice(13)}`];
+  const relay = loadRelay({ backend: 'agy', paneText: later.join('\n') });
+  try {
+    const baselineBlock = relay.verdictBlockKey(atDelivery, stale);
+    assert.strictEqual(baselineBlock, stale, 'the divider is chrome, not part of the verdict block');
+    assert.strictEqual(relay.verdictBlockKey(later, stale), baselineBlock, 'chrome moving under the verdict must not change its block');
+    dispatchTask(relay, 't-23646-agy');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(stale);
+    relay.setDeliveredVerdictBaselineBlock(baselineBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0,
+      'the previous task\'s verdict above agy\'s input box must not complete the new task');
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-23646-agy');
+  } finally { teardown(relay); }
+});
+
 test('#7841 the verdict watch does not judge a pane whose prompt has not been typed yet', () => {
   const relay = loadRelay({ backend: 'copilot', paneText: `HIVE_VERDICT: complete — shipped it\n${IDLE_PANE}` });
   try {

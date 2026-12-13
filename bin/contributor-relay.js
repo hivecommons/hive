@@ -10365,8 +10365,11 @@ function detectNoWorkVerdict(lines) {
 
 // verdictBlockKey joins the newest occurrence of a verdict line with the
 // terminal-wrapped lines under it, stopping at a blank line, a new bullet or
-// prompt glyph, another verdict, or a small cap. A verdict whose first wrapped
-// line matches the previous task's still differs here once it wraps onward.
+// prompt glyph, an input-box border (agy's ──── divider, Claude's ╭─/│ box:
+// any box-drawing glyph), another verdict, or a small cap. The input box is
+// chrome that moves once the prompt is typed, so it must never join the key.
+// A verdict whose first wrapped line matches the previous task's still differs
+// here once it wraps onward.
 function verdictBlockKey(lines, line) {
   if (!Array.isArray(lines) || typeof line !== 'string') return null;
   const at = lines.lastIndexOf(line);
@@ -10374,7 +10377,7 @@ function verdictBlockKey(lines, line) {
   const block = [line.trim()];
   for (let i = at + 1; i < lines.length && block.length < 8; i++) {
     const t = typeof lines[i] === 'string' ? lines[i].trim() : '';
-    if (!t || /^[•●>❯›$]/.test(t) || isHiveVerdictLine(lines[i])) break;
+    if (!t || /^[•●>❯›$\u2500-\u257F]/.test(t) || isHiveVerdictLine(lines[i])) break;
     block.push(t);
   }
   return block.join('\n');
@@ -14900,6 +14903,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // Every PR URL on the pane, ranked for verification (hivecommons/hive#7789).
     detectPRURLs,
     isHiveVerdictLine,
+    verdictBlockKey,
     // PR attribution (kubestellar/hive#6662). prAttributionEvidence is the pure
     // rule set and is where the interesting cases live; resolveTaskPR is the
     // wiring, exercised through a stubbed gh.
