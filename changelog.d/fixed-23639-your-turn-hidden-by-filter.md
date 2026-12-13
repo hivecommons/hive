@@ -1,1 +1,0 @@
-- The Overview "Your turn" panel no longer says "No exceptions" or "Nothing is waiting on you" while items waiting on you are hidden by a filter; it reports how many are hidden.

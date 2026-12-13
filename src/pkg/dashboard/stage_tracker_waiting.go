@@ -174,10 +174,16 @@ func stageTrackerWaitsOnAuthorOnly(it StageTrackerItem) bool {
 // hive-hold waits, where a person owes the next move though no stage names
 // it. A standing meta issue never waits on anyone
 // (stageTrackerWaitStandingMeta), nor does a wait that is only the
-// author's (stageTrackerWaitsOnAuthorOnly).
+// author's (stageTrackerWaitsOnAuthorOnly). A row the your-turn inbox
+// counts (Finisher person, from the same ownership decision) always waits
+// on the operator here too, so the two views cannot disagree: a bot PR
+// returned for changes at 050 has no needs-human flag yet is the inbox's
+// (hivecommons/hive#23669).
 func stageTrackerFallbackWait(it StageTrackerItem) bool {
-	return it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it) &&
-		it.Advisory == nil && it.Decided == nil && !stageTrackerWaitStandingMeta(it)
+	if it.Advisory != nil || it.Decided != nil || stageTrackerWaitStandingMeta(it) {
+		return false
+	}
+	return it.Finisher == finisherPerson || (it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it))
 }
 
 // stageTrackerWaitSince is when the wait on it began.
