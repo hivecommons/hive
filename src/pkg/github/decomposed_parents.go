@@ -14,6 +14,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/prstatus"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -366,7 +367,10 @@ func decomposedParentCloseComment(children []ChildRef, closers map[ChildRef]int)
 func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) bool {
 	owner, name := c.splitRepo(in.Repo)
 	// Label/config exemptions cost no API call, so they run first.
-	if reason := parentAutoCloseExempt(c.parentAutoClosePolicy(in.Repo), in.Labels); reason != "" {
+	// A work-detail row carries no body, so SpekUmbrella falls back to the
+	// body when one is present; with neither, the RFC label rule applies.
+	spekUmbrella := in.SpekUmbrella || spekmarker.IsUmbrella(in.Body)
+	if reason := parentAutoCloseExemptFor(c.parentAutoClosePolicy(in.Repo), in.Labels, spekUmbrella); reason != "" {
 		if logger != nil {
 			logger.Debug("issue stage labels: decomposed parent not auto-closed", "repo", in.Repo, "issue", in.Number, "reason", reason)
 		}
@@ -441,6 +445,18 @@ func (c *Client) parentAutoClosePolicy(repo string) string {
 // umbrella (proposal, kind/proposal, rfc, kind/design labels) is never
 // auto-closed by child completion, regardless of policy (hivecommons/hive#22998).
 func parentAutoCloseExempt(policy string, labels []string) string {
+	return parentAutoCloseExemptFor(policy, labels, false)
+}
+
+// parentAutoCloseExemptFor is parentAutoCloseExempt for a parent whose body
+// may carry the Spek publish marker with no `task=` (spekUmbrella). Such an
+// RFC carries its whole plan and the hive files every planned task as a
+// child, so its children are the RFC's full scope: the RFC/proposal label
+// exemption, which guards umbrellas whose children cover only part of the
+// work, does not apply (hivecommons/hive#23569). Every other rule still does:
+// parent_autoclose false, hive/partially-addressed, and epic or hold under
+// the default policy.
+func parentAutoCloseExemptFor(policy string, labels []string, spekUmbrella bool) string {
 	if policy == config.ParentAutoCloseOff {
 		return "repo parent_autoclose is false"
 	}
@@ -451,7 +467,7 @@ func parentAutoCloseExempt(policy string, labels []string) string {
 			return "labelled partially-addressed"
 		}
 		// RFC/proposal umbrella labels — never auto-close an umbrella parent.
-		if norm == "proposal" || norm == "kind/proposal" || norm == "rfc" || norm == "kind/design" {
+		if !spekUmbrella && (norm == "proposal" || norm == "kind/proposal" || norm == "rfc" || norm == "kind/design") {
 			return "labelled " + norm
 		}
 	}
