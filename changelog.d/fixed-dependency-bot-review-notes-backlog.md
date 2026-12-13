@@ -1,0 +1,1 @@
+- A low or info review note on a dependency bot's PR (Renovate, Dependabot) that can only be fixed on the base branch is now filed as a follow-up item the hive can work, instead of staying on a branch the bot rewrites on each run (#23644).

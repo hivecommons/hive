@@ -192,6 +192,8 @@ When the relay accepts a review verdict, cited out-of-scope findings (`review_sc
 
 The PR receives one summary comment listing the backlog issues filed from that review. Filing is enabled by default and bounded by `review.max_out_of_scope_backlog_issues` (default `3`) per PR; set `review.out_of_scope_backlog_disabled: true` to opt out.
 
+On a **dependency bot's PR** (`renovate[bot]`, `dependabot[bot]`, `mergeraptor[bot]`, or a `renovate/` head branch), a cited in-scope `low` or `info` finding (`review.NonBlockingNote`, the notes `review.NonBlockingChangeRequest` lets through) is filed the same way (hivecommons/hive#23644). The bot rewrites its branch on each run and the hive never fixes it there, so a "fix it on main" note left on the PR reaches nobody; as a follow-up item the hive can work it. Such a note counts toward the out-of-scope cap, is switched off with `review.out_of_scope_backlog_disabled`, and is never filed under `review.severity.block_at: P3` (there it blocks). A `low` note is filed whatever `review.backlog.min_severity` says, since a Follow-ups comment on the bot's PR has no one to act on it; an `info` note still follows `min_severity`.
+
 Out-of-scope findings follow `review.backlog` (destination, labels, per-PR daily cap) and the fingerprint dedup described under [Backlog routing](#backlog-routing).
 
 ### Pipeline stages
