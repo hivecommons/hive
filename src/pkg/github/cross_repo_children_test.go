@@ -251,7 +251,7 @@ func TestDecomposedChildren_CrossRepoSubIssues(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClientForTest(srv.URL, "o", []string{"r", "companion"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	children, open, ok, err := c.decomposedChildren(context.Background(), "o", "r", 7)
+	children, open, _, ok, err := c.decomposedChildren(context.Background(), "o", "r", 7)
 	if err != nil || !ok || open != 0 {
 		t.Fatalf("children=%v open=%d ok=%v err=%v", children, open, ok, err)
 	}
