@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.175.2)
+
+### Fixed
+
+- A contributor relay whose agent CLI refuses every fix-pr because the contributor's configured model "does not exist or you lack access" no longer files a fleet self-report against the hive: the give-up is logged at INFO and the run is recorded as an environment failure, the same as an expired CLI login or exhausted spend limit ([#23459](https://github.com/hivecommons/hive/issues/23459)).
+- The dashboard now clears a review hold after a person approves it, even when the PR snapshot uses a short repository name ([#23475](https://github.com/hivecommons/hive/issues/23475)).
+
+## 2026-12-12 (v6.175.1)
+
+### Fixed
+
+- Flow balance now counts your-turn work, so a queue waiting on people says "N of M open items need your decision" instead of blaming the drain lanes; drain work is counted from the actionable PR bucket (the same units as the blocked count), the drain advisory now reads "Drain lanes are the bottleneck ... Drain mode (producer hold) would not help." so it is not mistaken for Drain mode, and a posted flow-balance alert clears once the state no longer warrants it (#23478).
+
+## 2026-12-12 (v6.175.0)
+
+### Added
+
+- Inception (spek) sessions can now open in any repository the hive manages, not only the one configured workspace repo ([#23446](https://github.com/hivecommons/hive/issues/23446)): the New session form (and the Inbox "send to a session" dialog) offer a repository picker defaulting to the configured workspace repo, a session seeded from Inbox items defaults to the items' managed repository, and **Publish spec…** now authorizes against "the session's repository is still one the hive manages" instead of the single configured repo — so a spec written for a secondary repo files its RFC and child issues there. A free-form repository is still refused; only the configured workspace repo and `project.repos` entries qualify.
+
+### Fixed
+
+- The Inception session list no longer flips back to a stale state (a running tab showing as preparing, a deleted session returning, a blank terminal) when overlapping session list polls finish out of order. (#23432)
+- On a 1920px-wide screen, skins that place sections in the wide aside lane (Calm Hive, Broadsheet, Mission Control and others) now start that lane beside the first section instead of leaving a blank column beside Overview, and an aside section that is hidden no longer opens an empty lane ([#23457](https://github.com/hivecommons/hive/issues/23457)).
+
+## 2026-12-12 (v6.174.0)
+
+### Added
+
+- Admin MCP `sessions_list` and `session_log_read` tools: read the Inception (spek) sessions the caller may see, with their status, startup state and error, and the text a session's terminal shows (scrollback plus screen, scrubbed and bounded), so a stuck or failed session can be diagnosed without the dashboard. Read-only, with the dashboard's own session visibility rule.
+- `hivectl tui` shows the operator review queue under `Q`: each item's reference, what the operator must do and why, in the order `GET /api/review/queue` returns, with `j`/`k` navigation and `r` refresh, and an empty queue reads differently from an unavailable one. (#23377)
+
+## 2026-12-12 (v6.173.1)
+
+### Fixed
+
+- dashboard: tag the New session button so the untagged-control ratchet stays at baseline (#23465)
+- The sessions "View as text" button now carries a beginner experience tag, so it shows at every dashboard tier and the untagged-control ratchet on v6 passes again.
+
 ## 2026-12-12 (v6.173.0)
 
 ### Added

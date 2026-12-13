@@ -286,10 +286,10 @@ func TestEvaluateDrainBottleneckRecommendsNoPause(t *testing.T) {
 	if len(got.Changes) != 0 {
 		t.Errorf("drain-bottleneck advisory carried cadence changes: %+v", got.Changes)
 	}
-	if !strings.Contains(got.Summary, "Drain is the bottleneck: 30 PRs actionable, 4 blocked") {
+	if !strings.Contains(got.Summary, "Drain lanes are the bottleneck: 30 PRs actionable, 4 blocked - Drain mode (producer hold) would not help.") {
 		t.Errorf("summary = %q, want the drain bottleneck counts", got.Summary)
 	}
-	if strings.Contains(strings.ToLower(got.Summary), "pause producer") && !strings.Contains(got.Summary, "no producer pause") {
+	if strings.Contains(strings.ToLower(got.Summary), "pause producer") {
 		t.Errorf("summary recommends a pause: %q", got.Summary)
 	}
 }
@@ -355,7 +355,7 @@ func TestEvaluateHumanShareSpeedsResolvers(t *testing.T) {
 	in.Depth = 20 // busy band: only the bottleneck branch should fire
 	in.OpenItems = 20
 	in.NeedsHuman = 6
-	in.NeedsHumanPct = 30 // 6/20 = 30%, at the threshold
+	in.NeedsHumanPct = 30                      // 6/20 = 30%, at the threshold
 	in.Cadences["adjudicator"]["surge"] = "1h" // slower than the fast resolve cadence
 	got := Evaluate(in)
 	if got == nil {
@@ -483,5 +483,36 @@ func TestRoleEffectExactLookup(t *testing.T) {
 	roles := ClassifiedRoles()
 	if len(roles) != len(roleEffects) || !contains(roles, "guide") {
 		t.Errorf("ClassifiedRoles() = %v", roles)
+	}
+}
+
+// TestEvaluateResultReportsNothingToSay separates the noise-control silences
+// from a state that warrants no suggestion, so a caller can clear a stale
+// alert only in the latter case (hivecommons/hive#23478).
+func TestEvaluateResultReportsNothingToSay(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	drain := baseInput(now)
+	drain.Depth = 40
+	drain.ActionablePRs = 30
+	first := EvaluateResult(drain)
+	if first.Outcome != OutcomeSuggested || first.Suggestion == nil {
+		t.Fatalf("drain state outcome = %v, want a suggestion", first.Outcome)
+	}
+
+	calm := baseInput(now.Add(DefaultInterval + time.Minute))
+	calm.Depth = 20 // busy band, no bottleneck
+	calm.LastSuggestedAt, calm.LastFingerprint = first.Suggestion.At, first.Suggestion.Fingerprint
+	if got := EvaluateResult(calm); got.Outcome != OutcomeNothing || got.Suggestion != nil {
+		t.Errorf("calm state after the interval = %+v, want OutcomeNothing", got)
+	}
+
+	calm.Now = now.Add(time.Minute)
+	if got := EvaluateResult(calm); got.Outcome != OutcomeTooSoon {
+		t.Errorf("calm state inside the interval = %v, want OutcomeTooSoon", got.Outcome)
+	}
+
+	drain.LastFingerprint = first.Fingerprint
+	if got := EvaluateResult(drain); got.Outcome != OutcomeUnchanged {
+		t.Errorf("same state = %v, want OutcomeUnchanged", got.Outcome)
 	}
 }

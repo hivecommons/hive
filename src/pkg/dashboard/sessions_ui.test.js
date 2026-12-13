@@ -13,11 +13,12 @@ const end = html.indexOf('// ── Storage conveniences');
 assert.ok(start >= 0 && end > start, 'sessions helper block not found in index.html');
 const names = ['sessionsRoleCanWrite', 'sessionsGroupSessions', 'sessionsExistingGroups', 'sessionsPickSelected', 'sessionsTabOrder',
   'sessionsNextTab', 'sessionsViewMode', 'sessionsCheckInput', 'sessionsCheckUpload', 'sessionsCanCreate', 'sessionsTerminalPath',
-  'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
+  'sessionsFormatBytes', 'sessionsIsEnabled', 'sessionsWorkspaceLabel', 'sessionsWorkspaceRepos', 'sessionsRepoFieldHtml', 'sessionsSessionWorkspace', 'sessionsIsLive', 'sessionsHasPreparing',
   'sessionsStatusText', 'sessionsCanSend', 'sessionsKeyboardAction', 'sessionsPresenceText', 'sessionsQueueLabel', 'sessionsQueuedToast',
   'sessionsStartupBadge', 'sessionsHasStartupPreparing', 'sessionsSelectionGoneText', 'sessionsRestartText', 'sessionsPaneMode',
   'sessionsPatchRegion', 'sessionsKeepFocus', 'sessionsFormValues', 'sessionsRestoreFormValues', 'sessionsCloseMenuOnOutsideClick'];
-const h = new Function('window', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({});
+const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const h = new Function('window', 'esc', html.slice(start, end) + '\nreturn {' + names.join(',') + '};')({}, esc);
 
 const S = (id, group, status) => ({ id, name: id, group, status: status || 'running' });
 
@@ -332,12 +333,26 @@ test('#inception-section deep links and saved layouts alias to the Inception (sp
 
 test('workspace label names the shared checkout or says sessions start empty', () => {
   assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets', path: '/data/session-sandbox/workspace/acme/widgets' }), /acme\/widgets \(\/data\/session-sandbox\/workspace\/acme\/widgets\)/);
-  assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets' }), /Workspace: acme\/widgets, shared/);
+  assert.match(h.sessionsWorkspaceLabel({ repo: 'acme/widgets' }), /Workspace: acme\/widgets, one persistent clone per repository/);
   assert.match(h.sessionsWorkspaceLabel({}), /empty directory/);
   assert.match(h.sessionsWorkspaceLabel(undefined), /empty directory/);
   assert.deepStrictEqual(h.sessionsSessionWorkspace({ id: 'a', workspace_repo: 'acme/widgets', workspace: '/w' }), { repo: 'acme/widgets', path: '/w' });
   assert.deepStrictEqual(h.sessionsSessionWorkspace({ id: 'a' }), { repo: '', path: '' });
   assert.deepStrictEqual(h.sessionsSessionWorkspace(null), {});
+});
+
+test('repository picker lists the offered repos with the configured default selected, or the workspace note when there are none', () => {
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos({ repos: ['acme/widgets', '', 42, 'acme/other'] }), ['acme/widgets', 'acme/other']);
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos({}), []);
+  assert.deepStrictEqual(h.sessionsWorkspaceRepos(undefined), []);
+  const field = h.sessionsRepoFieldHtml({ repo: 'acme/widgets', repos: ['acme/widgets', 'acme/other'] });
+  assert.match(field, /<label for="sessions-new-repo">Repository<\/label><select id="sessions-new-repo" data-ux-tier="beginner"/);
+  assert.match(field, /<option value="acme\/widgets" selected>acme\/widgets<\/option>/);
+  assert.match(field, /<option value="acme\/other">acme\/other<\/option>/);
+  assert.match(h.sessionsRepoFieldHtml({ repo: 'acme/other', repos: ['acme/widgets', 'acme/other'] }), /<option value="acme\/other" selected>/);
+  const none = h.sessionsRepoFieldHtml({ repo: 'acme/widgets', path: '/data/ws' });
+  assert.doesNotMatch(none, /sessions-new-repo/);
+  assert.match(none, /Workspace: acme\/widgets/);
 });
 
 test('a preparing session is its own view mode, counts as live and carries the server message with the clone hint', () => {
@@ -532,4 +547,63 @@ test('a click outside an open ⋯ menu closes it, so its pane header resumes upd
     h.sessionsCloseMenuOnOutsideClick({ target: {} });
     assert.strictEqual(a.open, false, 'a click elsewhere closes it');
   } finally { delete global.document; }
+});
+
+function loadSessionsHarness() {
+  const a = html.indexOf('const _sessionsUndeliveredSeen = {};');
+  const b = html.indexOf('// Deep link: #section-sessions-section');
+  assert.ok(a >= 0 && b > a, 'loadSessions block not found in index.html');
+  const rendered = [];
+  const pending = [];
+  const stubs = {
+    SESSIONS_API: '/api/sessions',
+    fetch: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    sessionsHeaders: () => ({}), sessionsApplyVisibility() {}, sessionsLoadRole: async () => {},
+    sessionsSettleDeletes() {}, sessionsPickSelected: () => '', sessionsClaimFocus: () => '', sessionsStoreGet: () => '',
+    sessionsSelectedSession: () => null, sessionsSelectionGoneText: () => '', sessionsUndeliveredToasts: () => [],
+    showToast() {}, dashboardClearInterval() {}, SESSIONS_SELECTED_KEY: 'k', sessionsIsEnabled: () => true,
+  };
+  const body = 'let _sessionsData = { sessions: [] }, _sessionsLoaded = true, _sessionsSelected = "", _sessionsRole = "r";\n' +
+    html.slice(a, b) + '\nreturn { loadSessions, data: () => _sessionsData };';
+  const api = new Function('window', 'renderSessions', ...Object.keys(stubs), body)({}, () => rendered.push(api.data().sessions[0].status), ...Object.values(stubs));
+  const reply = (status) => ({ ok: true, json: async () => ({ enabled: true, sessions: [{ id: 'a', status }] }) });
+  return { api, rendered, pending, reply };
+}
+
+test('an older session list response that lands after a newer one is dropped', async () => {
+  const { api, rendered, pending, reply } = loadSessionsHarness();
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[1].resolve(reply('running'));
+  await second;
+  pending[0].resolve(reply('preparing'));
+  await first;
+  assert.strictEqual(api.data().sessions[0].status, 'running', 'the newer response wins');
+  assert.deepStrictEqual(rendered, ['running'], 'the stale response is not rendered');
+});
+
+test('a slow session list response is applied while a newer request is still in flight', async () => {
+  // Polls start a new request every 2s/5s; when every response outlasts the
+  // interval, each one must still land or the list never updates.
+  const { api, rendered, pending, reply } = loadSessionsHarness();
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[0].resolve(reply('preparing'));
+  await first;
+  assert.deepStrictEqual(rendered, ['preparing'], 'the older response lands while nothing newer has');
+  pending[1].resolve(reply('running'));
+  await second;
+  assert.deepStrictEqual(rendered, ['preparing', 'running'], 'the newer response then lands over it');
+});
+
+test('a stale session list error after a newer response is ignored', async () => {
+  const { api, rendered, pending, reply } = loadSessionsHarness();
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[1].resolve(reply('running'));
+  await second;
+  pending[0].reject(new Error('network'));
+  await first;
+  assert.strictEqual(api.data().sessions[0].status, 'running', 'the stale error leaves the newer data');
+  assert.deepStrictEqual(rendered, ['running']);
 });

@@ -118,6 +118,56 @@ func TestSessionsWorkspaceRepoPrecedence(t *testing.T) {
 
 func boolPtrSessions(v bool) *bool { return &v }
 
+// SessionsWorkspaceRepos is the default workspace repo plus the managed
+// project repos, deduplicated; Normalize accepts only those, case-folded
+// to the hive's canonical spelling (#23446).
+func TestSessionsWorkspaceReposAndNormalize(t *testing.T) {
+	t.Setenv(EnvSessionsWorkspaceRepo, "")
+	c := &Config{}
+	c.Project.Org = "acme"
+	c.Project.Repos = []string{"widgets", "gadgets", "acme/widgets"}
+	c.Project.PrimaryRepo = "widgets"
+	c.Dashboard.Sessions.WorkspaceRepo = "acme/other"
+
+	want := []string{"acme/other", "acme/widgets", "acme/gadgets"}
+	got := c.SessionsWorkspaceRepos()
+	if len(got) != len(want) {
+		t.Fatalf("SessionsWorkspaceRepos = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("SessionsWorkspaceRepos[%d] = %q, want %q (all %v)", i, got[i], want[i], got)
+		}
+	}
+	if canonical, ok := c.NormalizeSessionsWorkspaceRepo("ACME/Gadgets"); !ok || canonical != "acme/gadgets" {
+		t.Errorf("case-folded managed repo = %q, %v; want acme/gadgets, true", canonical, ok)
+	}
+	if canonical, ok := c.NormalizeSessionsWorkspaceRepo(" acme/other "); !ok || canonical != "acme/other" {
+		t.Errorf("configured default = %q, %v; want acme/other, true", canonical, ok)
+	}
+	for _, bad := range []string{"", "acme", "evil/widgets", "other/widgets", "https://github.com/acme/widgets", "acme/widgets/extra", "../widgets"} {
+		if _, ok := c.NormalizeSessionsWorkspaceRepo(bad); ok {
+			t.Errorf("unmanaged repo %q accepted", bad)
+		}
+		if c.IsSessionsWorkspaceRepo(bad) {
+			t.Errorf("IsSessionsWorkspaceRepo(%q) = true, want false", bad)
+		}
+	}
+	// A hive with only the default offers just that one.
+	only := &Config{}
+	only.Dashboard.Sessions.WorkspaceRepo = "acme/widgets"
+	if got := only.SessionsWorkspaceRepos(); len(got) != 1 || got[0] != "acme/widgets" {
+		t.Errorf("default-only repos = %v, want [acme/widgets]", got)
+	}
+	var nilCfg *Config
+	if got := nilCfg.SessionsWorkspaceRepos(); len(got) != 0 {
+		t.Errorf("nil config repos = %v, want none", got)
+	}
+	if _, ok := nilCfg.NormalizeSessionsWorkspaceRepo("acme/widgets"); ok {
+		t.Error("nil config accepted a repo")
+	}
+}
+
 // The startup auto-answer is on unless hive.yaml or HIVE_SESSIONS_AUTOSTART
 // turns it off; the env wins when it holds a recognised boolean.
 func TestSessionsAutostartDefaultOnAndEnvOverrides(t *testing.T) {
