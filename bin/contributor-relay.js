@@ -13015,8 +13015,10 @@ function progressTick() {
   refreshDetectedModel();
 
   // #23658: read the container's memory state before anything below can
-  // return, so an OOM kill is reported on whatever tick sees it.
+  // return, so an OOM kill is reported on whatever tick sees it. Repeated
+  // OOM kills end the task there, so stop this tick if it did.
   checkContainerMemory();
+  if (!currentTask) return;
 
   try {
     // See probeCLIPresence(): this asks the PANE what it is running, rather than
