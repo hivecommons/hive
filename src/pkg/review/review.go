@@ -1512,7 +1512,9 @@ func incompleteCoverageReason(agg Aggregate, opts AggregateOptions) string {
 // Hive-authored PR the AI-credit trailer asks the hive is forbidden to
 // answer (aiCreditExempt). If a report only contains non-blocking
 // findings, its effective verdict is approve: the findings still travel in
-// the original report for backlog filing, but do not block the PR.
+// the original report for backlog filing, but do not block the PR. So is a
+// change request whose in-scope findings are all low or info on a PR the
+// hive did not author (NonBlockingChangeRequest); its findings stay as notes.
 func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
 	out := make([]PerspectiveReport, len(reports))
 	for i, r := range reports {
@@ -1530,7 +1532,7 @@ func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
 			}
 		}
 		out[i].Findings = append([]outputschema.Finding(nil), inScope...)
-		if outOfScope > 0 && len(inScope) == 0 {
+		if (outOfScope > 0 && len(inScope) == 0) || NonBlockingChangeRequest(r) {
 			out[i].Verdict = VerdictApprove
 		}
 	}
