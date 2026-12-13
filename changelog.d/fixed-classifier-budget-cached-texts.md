@@ -1,1 +1,0 @@
-- Input Defense: a text the classifier cache already answers no longer spends the per-pass `endpoint_calls_per_eval` budget, so repeated label names and PR lines no longer push new texts through unclassified as `budget_exhausted`.

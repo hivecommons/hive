@@ -141,6 +141,20 @@ func TestValidateUserSessionPublishPlanAcceptsDAG(t *testing.T) {
 	}
 }
 
+// Task ids a spek:publish marker can carry exactly are accepted
+// (hivecommons/hive#23701).
+func TestValidateUserSessionPublishPlanAcceptsMarkerSafeIDs(t *testing.T) {
+	plan := []UserSessionPublishPlanTask{
+		{ID: "docs-linux", Title: "Docs", Body: "A"},
+		{ID: "0f8fad5b-d9cb-469f-a165-70867728950e", Title: "Uuid", Body: "B", DependsOn: []string{"docs-linux"}},
+		{ID: "step_2.a", Title: "Dotted", Body: "C"},
+		{ID: "x=y", Title: "Equals", Body: "D"},
+	}
+	if err := ValidateUserSessionPublishPlan(plan); err != nil {
+		t.Fatalf("ValidateUserSessionPublishPlan(marker-safe ids) = %v", err)
+	}
+}
+
 func TestValidateUserSessionPublishPlanRejectsInvalid(t *testing.T) {
 	tooMany := make([]UserSessionPublishPlanTask, UserSessionPublishMaxChildren+1)
 	for i := range tooMany {
@@ -150,6 +164,15 @@ func TestValidateUserSessionPublishPlanRejectsInvalid(t *testing.T) {
 		"too many tasks": tooMany,
 		"missing id":     {{Title: "Task 1", Body: "Body"}},
 		"whitespace id":  {{ID: "t 1", Title: "Task 1", Body: "Body"}},
+		"double hyphen id": {
+			{ID: "setup", Title: "Setup", Body: "A"},
+			{ID: "docs--linux", Title: "Docs", Body: "B", DependsOn: []string{"setup"}},
+		},
+		"non-ASCII id":     {{ID: "café", Title: "Task 1", Body: "Body"}},
+		"angle bracket id": {{ID: "a>b", Title: "Task 1", Body: "Body"}},
+		"bang id":          {{ID: "a!b", Title: "Task 1", Body: "Body"}},
+		"quote id":         {{ID: `a"b`, Title: "Task 1", Body: "Body"}},
+		"backtick id":      {{ID: "a`b", Title: "Task 1", Body: "Body"}},
 		"duplicate id": {
 			{ID: "t1", Title: "Task 1", Body: "A"},
 			{ID: "t1", Title: "Task 2", Body: "B"},

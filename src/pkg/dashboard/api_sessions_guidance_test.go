@@ -75,7 +75,7 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 		"no hive GitHub credential",
 		"spektacular publish <name> --dry-run",
 		"`.hive/outbound/publish-<name>.json`",
-		`{"kind":"rfc"|"feature","rfc":{"title":"...","body":"..."},"plan":[{"id":"t1","title":"...","body":"...","depends_on":["t0"],"acceptance":["ok"]}],"labels":["v6"]}`,
+		sessionPublishHandoverExample,
 		"blocked_by",
 		"`publish.github.labels`",
 		"plan` and `children` are mutually exclusive",

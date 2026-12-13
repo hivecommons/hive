@@ -28,6 +28,7 @@ type fakeStoredIssue struct {
 	url    string
 	title  string
 	body   string
+	labels []string
 }
 
 type fakeRFCEdit struct {
@@ -55,6 +56,10 @@ type fakePublishGH struct {
 	repoLabels []string
 	labelsErr  error
 	labelLists int
+	// removed records RemoveLabel calls as {number, label}; calls records
+	// creates, blocked-by link attempts and label removals in order.
+	removed [][2]string
+	calls   []string
 }
 
 func (f *fakePublishGH) RepoLabelNames(_ context.Context, repo string) ([]string, error) {
@@ -74,6 +79,7 @@ func (f *fakePublishGH) CreateIssue(_ context.Context, req github.CreateIssueReq
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates = append(f.creates, req)
+	f.calls = append(f.calls, "create "+req.Title)
 	if req.Title == f.failOn {
 		return github.CreateIssueResult{}, errors.New("boom")
 	}
@@ -86,7 +92,7 @@ func (f *fakePublishGH) CreateIssue(_ context.Context, req github.CreateIssueReq
 	if f.stored == nil {
 		f.stored = map[int]fakeStoredIssue{}
 	}
-	f.stored[n] = fakeStoredIssue{number: n, id: id, url: url, title: req.Title, body: req.Body}
+	f.stored[n] = fakeStoredIssue{number: n, id: id, url: url, title: req.Title, body: req.Body, labels: append([]string(nil), req.Labels...)}
 	return github.CreateIssueResult{Number: n, URL: url, ID: id}, nil
 }
 
@@ -106,11 +112,44 @@ func (f *fakePublishGH) AddBlockedBy(_ context.Context, repo string, issueNumber
 	if repo != publishTestRepo {
 		return fmt.Errorf("blocked_by in %s", repo)
 	}
+	// The call records whether the issue wore a hold label while its edge
+	// was being linked: what a dispatcher would have seen at that moment.
+	f.calls = append(f.calls, fmt.Sprintf("blocked %d by %d held=%v", issueNumber, blockerID, github.HasHoldLabel(f.stored[issueNumber].labels)))
 	if err := f.failBlockedBy[blockerID]; err != nil {
 		return err
 	}
 	f.blockedBy = append(f.blockedBy, [2]int64{int64(issueNumber), blockerID})
 	return nil
+}
+
+func (f *fakePublishGH) RemoveLabel(_ context.Context, _ string, number int, label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, [2]string{fmt.Sprint(number), label})
+	f.calls = append(f.calls, fmt.Sprintf("unlabel %d %s", number, label))
+	if is, ok := f.stored[number]; ok {
+		kept := is.labels[:0:0]
+		for _, l := range is.labels {
+			if !strings.EqualFold(l, label) {
+				kept = append(kept, l)
+			}
+		}
+		is.labels = kept
+		f.stored[number] = is
+	}
+	return nil
+}
+
+func (f *fakePublishGH) IssueBlockedByNumbers(_ context.Context, _ string, number int) ([]int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int
+	for _, edge := range f.blockedBy {
+		if edge[0] == int64(number) {
+			out = append(out, int(edge[1]-9000))
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePublishGH) EditOperatorMarkerComment(_ context.Context, _ string, _ int, _ string, render func(string) string) (github.IssueMarkerCommentResult, error) {
@@ -169,10 +208,20 @@ func (f *fakePublishGH) EditSessionPublishRFC(_ context.Context, _ string, numbe
 	return nil
 }
 
+func (f *fakePublishGH) ReadIssueSnapshot(_ context.Context, repo string, number int) (github.IssueSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, ok := f.stored[number]
+	if !ok {
+		return github.IssueSnapshot{}, fmt.Errorf("issue %s#%d not found", repo, number)
+	}
+	return github.IssueSnapshot{Repo: repo, Number: is.number, Title: is.title, URL: is.url, Body: is.body, State: "open", Labels: append([]string(nil), is.labels...)}, nil
+}
+
 func (f *fakePublishGH) writes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.creates) + len(f.edits) + len(f.links) + len(f.blockedBy) + len(f.notes)
+	return len(f.creates) + len(f.edits) + len(f.links) + len(f.blockedBy) + len(f.notes) + len(f.removed)
 }
 
 // newPublishTestEnv is a sessions env whose sessions open in publishTestRepo,

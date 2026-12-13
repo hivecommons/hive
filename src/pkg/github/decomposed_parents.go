@@ -289,11 +289,15 @@ func (c *Client) listSubIssues(ctx context.Context, owner, repoName string, pare
 // ledger-recorded child, read from its own repo. Returns the sorted
 // children and how many are open; ok is false when nothing could be read.
 // A child in another repo (hivecommons/hive#18680) carries that repo.
-func (c *Client) decomposedChildren(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open int, ok bool, err error) {
+// delivered counts the closed children not closed as not planned or
+// duplicate: those two say nothing about delivered work
+// (hivecommons/hive#23727). The ledger fallback does not read state reasons,
+// so it reports every child as delivered.
+func (c *Client) decomposedChildren(ctx context.Context, owner, repoName string, parent int) (children []ChildRef, open, delivered int, ok bool, err error) {
 	parentFull := strings.ToLower(owner + "/" + repoName)
 	refs, err := c.listSubIssues(ctx, owner, repoName, parent)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("listing sub-issues of %s/%s#%d: %w", owner, repoName, parent, err)
+		return nil, 0, 0, false, fmt.Errorf("listing sub-issues of %s/%s#%d: %w", owner, repoName, parent, err)
 	}
 	if len(refs) > 0 {
 		for _, r := range refs {
@@ -307,12 +311,15 @@ func (c *Client) decomposedChildren(ctx context.Context, owner, repoName string,
 			children = append(children, ref)
 			if !strings.EqualFold(r.State, "closed") {
 				open++
+			} else if r.StateReason != "not_planned" && r.StateReason != "duplicate" {
+				delivered++
 			}
 		}
 		sortChildRefs(children)
-		return children, open, len(children) > 0, nil
+		return children, open, delivered, len(children) > 0, nil
 	}
-	return c.splitLedgerChildren(ctx, owner, repoName, parent)
+	children, open, ok, err = c.splitLedgerChildren(ctx, owner, repoName, parent)
+	return children, open, len(children) - open, ok, err
 }
 
 // splitLedgerChildren is the ledger half of decomposedChildren: each child
@@ -370,8 +377,9 @@ func decomposedParentCloseComment(children []ChildRef, closers map[ChildRef]int)
 func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) bool {
 	owner, name := c.splitRepo(in.Repo)
 	// Label/config exemptions cost no API call, so they run first.
-	// A work-detail row carries no body, so SpekUmbrella falls back to the
-	// body when one is present; with neither, the RFC label rule applies.
+	// Actionable and work-detail rows both carry SpekUmbrella (a work-detail
+	// row has no body, hivecommons/hive#23709); the body is a fallback for an
+	// input built without it. With neither, the RFC label rule applies.
 	spekUmbrella := in.SpekUmbrella || spekmarker.IsUmbrella(in.Body)
 	if reason := parentAutoCloseExemptFor(c.parentAutoClosePolicy(in.Repo), in.Labels, spekUmbrella); reason != "" {
 		if logger != nil {
@@ -379,7 +387,7 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		}
 		return false
 	}
-	children, open, ok, err := c.decomposedChildren(ctx, owner, name, in.Number)
+	children, open, delivered, ok, err := c.decomposedChildren(ctx, owner, name, in.Number)
 	if err != nil {
 		if logger != nil {
 			logger.Warn("issue stage labels: decomposed parent children unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
@@ -387,6 +395,15 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		return false
 	}
 	if !ok || open > 0 {
+		return false
+	}
+	// Children closed not planned or duplicate delivered nothing; with no
+	// child closed as done there is nothing to report as delivered
+	// (hivecommons/hive#23727).
+	if delivered == 0 {
+		if logger != nil {
+			logger.Debug("issue stage labels: decomposed parent not auto-closed, no child closed as completed", "repo", in.Repo, "issue", in.Number)
+		}
 		return false
 	}
 	// A consolidated root (hive:bundle consolidate) is its own work package:
@@ -397,6 +414,23 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
 		}
 		return false
+	}
+	// A Spek parent's plan is its scope: every closed child says nothing
+	// about a planned task that was never filed (hivecommons/hive#23693).
+	if spekUmbrella {
+		missing, err := c.spekPlanTasksWithoutChild(ctx, owner, name, in.Number)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("issue stage labels: Spek parent plan unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
+			}
+			return false
+		}
+		if len(missing) > 0 {
+			if logger != nil {
+				logger.Info("issue stage labels: Spek parent not auto-closed, planned tasks have no filed child", "repo", in.Repo, "issue", in.Number, "tasks", missing)
+			}
+			return false
+		}
 	}
 	// Only now, with every child confirmed closed, spend a timeline read:
 	// a parent a person reopened after a hive auto-close stays open.
@@ -438,6 +472,43 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 		logger.Info("issue stage labels: decomposed parent closed, all children delivered", "repo", in.Repo, "issue", in.Number, "children", children, "closing_prs", closers)
 	}
 	return true
+}
+
+// spekPlanTasksWithoutChild re-reads a Spek umbrella parent and returns the
+// ids of its plan's tasks that no sub-issue of it carries the child marker
+// for (same artifact, task=<id>). A count of closed children cannot stand in
+// for this: an unrelated sub-issue can fill a missing task's slot
+// (hivecommons/hive#23693). A parent with no umbrella marker or no plan
+// returns none, so it keeps the ordinary rule; a malformed plan is an error,
+// so the parent is not closed on evidence that cannot be checked.
+func (c *Client) spekPlanTasksWithoutChild(ctx context.Context, owner, name string, number int) ([]string, error) {
+	parent, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s/%s#%d: %w", owner, name, number, err)
+	}
+	marker, ok := spekmarker.Parse(parent.GetBody())
+	if !ok || !marker.IsUmbrella() {
+		return nil, nil
+	}
+	plan, found, err := spekmarker.ParsePlan(parent.GetBody())
+	if !found {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the plan of %s/%s#%d is malformed: %w", owner, name, number, err)
+	}
+	subs, err := c.listSubIssues(ctx, owner, name, number)
+	if err != nil {
+		return nil, fmt.Errorf("listing sub-issues of %s/%s#%d: %w", owner, name, number, err)
+	}
+	filed := spekFiledChildren(subs, strings.ToLower(owner+"/"+name), marker.ArtifactID)
+	var missing []string
+	for _, task := range plan {
+		if _, ok := filed[task.ID]; !ok {
+			missing = append(missing, task.ID)
+		}
+	}
+	return missing, nil
 }
 
 // parentAutoClosePolicy is the repo's configured parent auto-close policy.

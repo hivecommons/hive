@@ -1,0 +1,1 @@
+- A parent's child checklist that is added or edited after a child already closed as completed is now ticked on the next stage sweep instead of waiting for another child to close or a restart (#23704).

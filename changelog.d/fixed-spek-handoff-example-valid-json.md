@@ -1,0 +1,1 @@
+- The Inception hand-off example in the session guidance and the **Publish spec…** dialog is now valid JSON that the hive accepts as written: one `kind`, the spec's `spek:publish` umbrella marker, and a `depends_on` that names a task of the plan (#23702).

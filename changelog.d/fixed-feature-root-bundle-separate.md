@@ -1,0 +1,1 @@
+- A multi-task feature published from an Inception session now carries `<!-- hive:bundle separate -->` on the feature issue itself, where the scheduler reads it, so its tasks are worked as one PR each (#23697).

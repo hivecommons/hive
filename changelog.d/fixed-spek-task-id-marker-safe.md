@@ -1,0 +1,1 @@
+- A Spek publish now refuses, before pushing or filing anything, a plan task `id` that its `spek:publish` marker cannot carry exactly (for example `docs--linux` or non-ASCII), and a feature child is never filed with the placeholder `task=spec` instead of its own id (#23701).

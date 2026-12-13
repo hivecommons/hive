@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -215,31 +216,41 @@ func (c *Client) completedChildren(ctx context.Context, owner, repoName string, 
 	return out, nil
 }
 
-// checklistTickSeen remembers, per parent key, the completed-children count
-// the sweep last settled, so a parent costs reads only when that count moves.
+// checklistTickState is what the sweep last settled for a parent: its
+// completed-children count and the parent's updated_at at the time. A parent
+// costs reads only when either moves, so a checklist a person adds or edits
+// after a child closed is still ticked (hivecommons/hive#23704). A zero
+// updated_at (a row that does not carry it) keys on the count alone.
+type checklistTickState struct {
+	completed int
+	updatedAt time.Time
+}
+
+// checklistTickSeen remembers, per parent key, the state the sweep last
+// settled.
 var (
 	checklistTickMu   sync.Mutex
-	checklistTickSeen = map[string]int{}
+	checklistTickSeen = map[string]checklistTickState{}
 )
 
 // tickParentChecklist ticks the boxes of a tracked parent's children that
 // closed as completed. Best effort: a failure is logged and retried when
-// the parent's completed count next changes or the process restarts.
-// Returns true when the body was edited.
+// the parent's completed count or updated_at next changes or the process
+// restarts. Returns true when the body was edited.
 func (c *Client) tickParentChecklist(ctx context.Context, in IssueStageInput, key string, logger *slog.Logger) bool {
 	if c == nil || c.client == nil || in.Children == nil || in.Children.Completed <= 0 {
 		return false
 	}
-	completedCount := in.Children.Completed
+	state := checklistTickState{completed: in.Children.Completed, updatedAt: in.UpdatedAt}
 	checklistTickMu.Lock()
 	settled, ok := checklistTickSeen[key]
 	checklistTickMu.Unlock()
-	if ok && settled == completedCount {
+	if ok && settled.completed == state.completed && settled.updatedAt.Equal(state.updatedAt) {
 		return false
 	}
 	settle := func() {
 		checklistTickMu.Lock()
-		checklistTickSeen[key] = completedCount
+		checklistTickSeen[key] = state
 		checklistTickMu.Unlock()
 	}
 	warn := func(msg string, err error) {

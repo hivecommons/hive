@@ -117,7 +117,8 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.strictEqual(declined.confirms[0].danger, false);
   assert.match(declined.confirms[0].message, /has not handed over a spec yet/);
   assert.match(declined.confirms[0].message, /\.hive\/outbound\/publish-<name>\.json/);
-  assert.match(declined.confirms[0].message, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
+  assert.match(declined.confirms[0].message, /\{"kind":"rfc","rfc":\{"title":"RFC: Widget export","body":"The spec\.\\n\\n<!-- spek:publish name=widget-export artifact_id=hive\/spec\/widget-export target=github -->"\}/);
+  assert.match(declined.confirms[0].message, /"kind" is one string: "rfc" \(the default\)/);
   assert.match(declined.confirms[0].message, /at most 20 tasks/);
   assert.doesNotMatch(declined.confirms[0].message, /hand-off guidance describes/);
   assert.deepStrictEqual(declined.toasts, []);
@@ -149,7 +150,8 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.deepStrictEqual(ended.calls, [['/abc123/publish-requests', 'GET', undefined]]);
   assert.strictEqual(ended.alerts.length, 1);
   assert.match(ended.alerts[0].msg, /Resume the session/);
-  assert.match(ended.alerts[0].msg, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
+  assert.match(ended.alerts[0].msg, /\{"kind":"rfc","rfc":\{"title":"RFC: Widget export","body":"The spec\.\\n\\n<!-- spek:publish name=widget-export artifact_id=hive\/spec\/widget-export target=github -->"\}/);
+  assert.match(ended.alerts[0].msg, /"kind" is one string: "rfc" \(the default\)/);
   assert.doesNotMatch(ended.alerts[0].msg, /hand-off guidance describes/);
 });
 
@@ -300,4 +302,22 @@ test('the name check matches the hive and the result text covers reused and bran
 test('the list flag reaches the section and the user comes from /api/role', () => {
   assert.match(html, /publish: data\.publish === true,/);
   assert.match(html, /_sessionsUser = data\.user \|\| '';/);
+});
+
+test('the empty dialog hand-off example is valid JSON with one kind, a GitHub umbrella marker and resolvable depends_on (#23702)', () => {
+  const { h } = load(D(true));
+  for (const status of ['running', 'exited']) {
+    const msg = h.sessionsPublishEmptyDialog(S({ status })).message;
+    const line = msg.split('in its worktree with:\n')[1].split('\n')[0];
+    const req = JSON.parse(line);
+    assert.ok(req.kind === 'rfc' || req.kind === 'feature', 'kind must be one string, got ' + JSON.stringify(req.kind));
+    assert.ok(Array.isArray(req.plan) && req.plan.length >= 2, 'the example shows a dependency between two tasks');
+    const ids = new Set(req.plan.map((t) => t.id));
+    for (const t of req.plan) {
+      for (const d of t.depends_on || []) assert.ok(ids.has(d) && d !== t.id, 'depends_on ' + d + ' of ' + t.id + ' must name another task of the plan');
+    }
+    assert.match(req.rfc.body, /<!-- spek:publish name=\S+ artifact_id=\S+ target=github -->/);
+    assert.match(msg, /"rfc"/);
+    assert.match(msg, /"feature"/);
+  }
 });

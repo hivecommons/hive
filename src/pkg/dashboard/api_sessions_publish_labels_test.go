@@ -53,7 +53,7 @@ func TestSessionPublishPlanAppliesLabelsToTheRFC(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
 	gh.repoLabels = []string{"V6"}
 	id := e.create(t, callerRW, "spec")
-	body := publishPlanBody("", map[string]any{"id": "t1", "title": "Add schema", "body": "Define types."})
+	body := publishPlanBody(`<!-- spek:publish name=labels artifact_id=spk_labels target=github -->`, map[string]any{"id": "t1", "title": "Add schema", "body": "Define types."})
 	body["labels"] = []string{"v6", "release/next"}
 	rec := e.publishReq(t, callerRW, id, body, nil)
 	if rec.Code != http.StatusCreated {

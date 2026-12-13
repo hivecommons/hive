@@ -1401,9 +1401,13 @@ type PullRequest struct {
 	// ScopeContract is the linked issue or lease task the review swarm should
 	// judge this PR against, derived from closing keywords before the body is
 	// discarded from the actionable snapshot.
-	ScopeContract string        `json:"scope_contract,omitempty"`
-	BodyDigest    string        `json:"body_digest,omitempty"`
-	Rework        PRReworkStats `json:"rework,omitempty"`
+	ScopeContract string `json:"scope_contract,omitempty"`
+	BodyDigest    string `json:"body_digest,omitempty"`
+	// Credits are the body's role credit entries in order (ParseCreditMarker),
+	// read from the list payload so the Activity Monitor can badge a PR row
+	// the way it badges an issue row (hivecommons/hive#23707).
+	Credits []string      `json:"credits,omitempty"`
+	Rework  PRReworkStats `json:"rework,omitempty"`
 	// Mergeable is a tri-state: MergeableYes, MergeableNo, or MergeableUnknown.
 	// It is intentionally NOT a bool: a bool zero-values to false, which is
 	// indistinguishable from "GitHub says this PR cannot be merged" and would
@@ -2954,6 +2958,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					// their kicks carry no "Review body digest:" line and their
 					// verdicts split across aggregates (hivecommons/hive#14594).
 					BodyDigest: review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+					Credits:    ParseCreditMarker(pr.GetBody()),
 				})
 			} else {
 				sidelined = append(sidelined, c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft"))
@@ -3087,6 +3092,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			HivePlan:                       planRef,
 			ScopeContract:                  scopeContract,
 			BodyDigest:                     review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+			Credits:                        ParseCreditMarker(pr.GetBody()),
 			// Mergeable is deliberately NOT set here. The PullRequests.List
 			// endpoint never populates "mergeable" — GitHub computes it
 			// per-PR and returns it only from the single-PR GET. Reading it
@@ -6183,6 +6189,8 @@ type RepoWorkPR struct {
 	CarriedIn int `json:"carried_in,omitempty"`
 	// NativeStack mirrors PullRequest.NativeStack.
 	NativeStack *NativeStackEntry `json:"native_stack,omitempty"`
+	// Credits mirrors PullRequest.Credits.
+	Credits []string `json:"credits,omitempty"`
 }
 
 // Work-detail buckets for sidelined PRs (RepoPRBreakdown field names).
@@ -6214,6 +6222,7 @@ func (c *Client) repoWorkPR(repo string, pr *gh.PullRequest, labels []string, hi
 		// no extra call.
 		ReferencedIssues: PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 		NativeStack:      c.nativeStackPtr(repo, pr.GetNumber()),
+		Credits:          ParseCreditMarker(pr.GetBody()),
 	}
 }
 
@@ -6290,6 +6299,11 @@ type RepoWorkIssue struct {
 	// checklist marker, "Decision required: no"), read here because the
 	// body itself is not carried (hivecommons/hive#15381).
 	Advisory *IssueAdvisory `json:"advisory,omitempty"`
+	// SpekUmbrella is true when the body carries the Spek publish umbrella
+	// marker (no `task=`), read here for the same reason, so the stage
+	// sweep applies the Spek RFC auto-close rule to a work-detail row as it
+	// does to an actionable one (hivecommons/hive#23709).
+	SpekUmbrella bool `json:"spek_umbrella,omitempty"`
 	// LatestPersonComment is the newest comment a person (not a bot, not
 	// this hive) left on the issue, set on reporter_triage rows only
 	// (issue_person_comment.go); nil when there is none or it was not read.
@@ -6328,6 +6342,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		TrackerProgress:          progress,
 		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
+		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
 	}
 }
 
@@ -6383,6 +6398,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		Bucket:          bucket,
 		Reason:          reason,
 		Advisory:        IssueAdvisoryFromBody(issue.GetBody()),
+		SpekUmbrella:    spekmarker.IsUmbrella(issue.GetBody()),
 	}
 }
 

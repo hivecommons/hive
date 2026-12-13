@@ -101,7 +101,12 @@
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
-    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc"|"feature","rfc":{"title":"...","body":"..."},"plan":[{"id":"t1","title":"...","body":"...","depends_on":["t0"],"acceptance":["ok"]}],"labels":["v6"]}';
+    // SESSIONS_PUBLISH_HANDOVER_SCHEMA is the same JSON as
+    // sessionPublishHandoverExample in api_sessions_guidance.go, and must stay
+    // valid as written (#23702). \u003c keeps a literal comment opener out of
+    // the page's script.
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
+    const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
     const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
@@ -1334,6 +1339,7 @@
       const running = !!session && session.status === SESSIONS_STATUS_RUNNING;
       const specHint = '.hive/outbound/publish-<name>.json in its worktree with:\n'
         + SESSIONS_PUBLISH_HANDOVER_SCHEMA + '\n'
+        + SESSIONS_PUBLISH_HANDOVER_KIND + '\n'
         + '(' + SESSIONS_PUBLISH_HANDOVER_LIMITS + ')';
       if (!running) {
         return {
