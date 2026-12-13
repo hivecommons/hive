@@ -875,3 +875,25 @@ func startupLaunchNames(enabled map[string]config.AgentConfig, onDemandSet map[s
 	})
 	return names
 }
+
+// isKickBackpressureErr reports expected transient capacity or active-turn
+// backpressure (crux.ErrAgentBusy or a busy shared CLI session pool) where
+// retrying on a later pass is normal and must stay below WARN so slogfeed
+// does not self-report routine deferrals as runtime defects.
+func isKickBackpressureErr(err error) bool {
+	return errors.Is(err, crux.ErrAgentBusy) || isSharedPoolBusyErr(err)
+}
+
+// logSweepKickUndeliverable logs a failed sweep kick at INFO when the cause is
+// expected active-turn or shared-pool backpressure, and WARN otherwise so only
+// genuine delivery failures feed slogfeed.
+func logSweepKickUndeliverable(ctx context.Context, logger *slog.Logger, msg, repo string, number int, agent string, err error) {
+	if logger == nil {
+		return
+	}
+	level := slog.LevelWarn
+	if isKickBackpressureErr(err) {
+		level = slog.LevelInfo
+	}
+	logger.Log(ctx, level, msg, "repo", repo, "pr", number, "agent", agent, "error", err)
+}
