@@ -216,13 +216,14 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	pub := sessionPublishBody{
-		RFC:  sessionPublishIssue(req.RFC),
-		Plan: req.Plan,
+		RFC:    sessionPublishIssue(req.RFC),
+		Plan:   req.Plan,
+		Labels: req.Labels,
 	}
 	for _, c := range req.Children {
 		pub.Children = append(pub.Children, sessionPublishIssue(c))
 	}
-	rfc, children, plan, err := validateSessionPublish(pub)
+	plan, err := validateSessionPublish(pub, s.sessionPublishLabelRefusal)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -257,7 +258,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	} else {
 		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children, plan)
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)

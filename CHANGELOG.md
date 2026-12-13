@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.188.0)
+
+### Added
+
+- **A parent's checklist box now ticks when the child it lists closes as completed.** For a decomposed parent or Spek RFC that lists its children as `- [ ] #N` (or `owner/repo#N`) task-list items, the issue stage sweep ticks each child's box once that child closes as completed. Children closed as not planned stay unticked, other checkboxes are never touched, a box a person unticks stays unticked, and the task-list sweep no longer closes a fully ticked issue that still has an open sub-issue (#23562).
+- Session publish hand-overs (`UserSessionPublishRequest` and `/api/sessions/{id}/publish*`) now accept an optional structured `plan` (tasks with `id`, `title`, `body`, `depends_on`, and `acceptance`), filing only the RFC with the plan embedded and keeping re-publishes idempotent while refusing plan changes once children have been filed ([#23567](https://github.com/hivecommons/hive/issues/23567)).
+
+### Fixed
+
+- The dashboard's offline agy model catalogue (first paint and `agy models` fallback) is refreshed to agy 1.5.30: it now lists the Gemini 4 Neon, Carbon and Hydrogen, Orchestrator, Claude Opus 5.5 and Claude Sonnet 5.5 models instead of the agy 1.1.18 snapshot ([#23604](https://github.com/hivecommons/hive/issues/23604)).
+- The contributor relay now parses current agy 1.5.30 footers: the execution-mode prefix (`auto · `), Gemini 4 model names (Neon, Carbon, Hydrogen), and the `Orchestrator · <planner> · <effort>` segment, so the model is no longer reported as unset. An Orchestrator footer reports the model id `gemini-pro-orchestrator-<variant>` (plain `gemini-pro-orchestrator` for a non-Gemini-4 planner, such as a Claude one); the planner it names and the executor (`unknown`, the footer does not show it) are written to the relay log ([#23585](https://github.com/hivecommons/hive/issues/23585)).
+
+### Security
+
+- `SelectReviewModel` now uses `modelfamily.SameFamily` when `review_models.exclude_author_family` is enabled, so unknown author or candidate families (such as `auto` or agy Orchestrator ids) fail closed to the configured `fallback` (`pinned`, `skip`, or `requires_human`) instead of selecting a pool entry that may share the author's family ([#23592](https://github.com/hivecommons/hive/issues/23592)).
+
 ## 2026-12-13 (v6.187.1)
 
 ### Fixed

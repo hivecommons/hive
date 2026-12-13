@@ -71929,8 +71929,8 @@ function burnAreaChart() {
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
-    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"..."}]}';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"..."}],"labels":["..."]}';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -72197,14 +72197,18 @@ function burnAreaChart() {
       if (n.length > SESSIONS_PUBLISH_NAME_MAX || !SESSIONS_PUBLISH_NAME_PATTERN.test(n)) return 'Use letters, digits, dot, dash or underscore (up to ' + SESSIONS_PUBLISH_NAME_MAX + ' characters), starting with a letter or digit.';
       return true;
     }
-    // One line for the toast from the 201 {publish: {repo, push, rfc, children}}.
+    // One line for the toast from the 201 {publish: {repo, push, rfc, children, labels, labels_missing}}.
     function sessionsPublishResultText(pub) {
       const p = pub || {};
       const children = Array.isArray(p.children) ? p.children.length : 0;
+      const labels = Array.isArray(p.labels) ? p.labels : [];
+      const missing = Array.isArray(p.labels_missing) ? p.labels_missing : [];
       const filed = [];
       if (p.rfc && p.rfc.number) filed.push('RFC #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
       if (children) filed.push(children + ' child issue' + (children === 1 ? '' : 's'));
       let text = 'Published to ' + (p.repo || 'the session\'s repository') + (filed.length ? ': ' + filed.join(' and ') : '');
+      if (labels.length) text += '; labelled ' + labels.join(', ');
+      if (missing.length) text += '; not in the repository, so left off: ' + missing.join(', ');
       if (p.push && p.push.branch) text += '; pushed ' + p.push.branch;
       return text + '.';
     }

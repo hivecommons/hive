@@ -97,6 +97,38 @@ func TestValidateUserSessionPublishBlockedBy(t *testing.T) {
 	}
 }
 
+func TestNormaliseUserSessionPublishLabels(t *testing.T) {
+	got, err := NormaliseUserSessionPublishLabels([]string{" v6 ", "kind/feature", "V6", "release line"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []string{"v6", "kind/feature", "release line"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v (trimmed, case-insensitive repeats dropped, order kept)", got, want)
+	}
+	if got, err := NormaliseUserSessionPublishLabels(nil); err != nil || got != nil {
+		t.Fatalf("no labels = %v, %v; want nil, nil", got, err)
+	}
+	tooMany := make([]string, UserSessionPublishMaxLabels+1)
+	for i := range tooMany {
+		tooMany[i] = "l" + strings.Repeat("x", i)
+	}
+	for name, labels := range map[string][]string{
+		"empty":     {"v6", "  "},
+		"newline":   {"v6\nlgtm"},
+		"tab":       {"v\t6"},
+		"too long":  {strings.Repeat("x", UserSessionPublishMaxLabelRunes+1)},
+		"bad utf-8": {"v\xff6"},
+		"too many":  tooMany,
+	} {
+		if got, err := NormaliseUserSessionPublishLabels(labels); err == nil {
+			t.Errorf("%s labels accepted as %v", name, got)
+		}
+	}
+	if _, err := NormaliseUserSessionPublishLabels([]string{strings.Repeat("é", UserSessionPublishMaxLabelRunes)}); err != nil {
+		t.Errorf("a %d-rune label refused: %v", UserSessionPublishMaxLabelRunes, err)
+	}
+}
+
 func TestValidateUserSessionPublishPlanAcceptsDAG(t *testing.T) {
 	plan := []UserSessionPublishPlanTask{
 		{ID: "t1", Title: "Setup", Body: "Initial setup.", Acceptance: []string{"builds cleanly"}},

@@ -1,0 +1,459 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/spekmarker"
+	"github.com/hivecommons/hive/pkg/writeback"
+)
+
+// Releasing a Spek RFC (hivecommons/hive#23568, part of #23565).
+//
+// A session publish with a structured plan files only the RFC; the plan
+// rides in its body as a `<!-- spek:plan … -->` block (#23567). The children
+// are filed here, by the hive, once the RFC is released:
+//
+//   - Released means a maintainer recorded the decision. The hive's mirror of
+//     that decision is `approved-direction` (HumanAckLabel), which `/hive
+//     approve` and `/hive decision` apply. A held RFC is not released.
+//   - Only an RFC the hive itself filed is released: the plan is a hidden
+//     comment, so on a body anyone else can edit, the approved text and the
+//     tasks filed could differ.
+//   - Each task becomes a child issue in dependency order, the same way the
+//     issue-request relay files a `hive-open-issue --parent --blocked-by`
+//     child: parent marker in the body, native sub-issue of the RFC recorded
+//     in the split-parents ledger, and native blocked-by links to the already
+//     filed children of its depends_on. Each child carries the Spek child
+//     marker (`task=<id>`), so the hive reads it as already specified.
+//   - The RFC is stamped `<!-- hive:bundle separate -->` (every task its own
+//     issue and PR; only independent tasks run in parallel), and its Children
+//     checklist is rewritten from task ids to the filed issue numbers, so the
+//     checklist ticker (parent_checklist_tick.go) can tick it.
+//   - Idempotent: a task whose child is already a sub-issue (matched by task
+//     id in the child marker) is never filed, edited or linked again. A child
+//     filed before a restart that never got linked is found by its exact
+//     title and adopted only when its marker names the same task.
+
+// spekRFCReleaseAgent names the release in the split-parents ledger.
+const spekRFCReleaseAgent = "spek-release"
+
+// spekRFCReleaseState remembers, per RFC, the updated_at at which a release
+// pass found nothing left to do, so an unchanged RFC costs no API call on
+// the next sweep. Any edit to the RFC (a label, the body) moves updated_at
+// and the RFC is looked at again.
+var spekRFCReleaseState = struct {
+	sync.Mutex
+	settled map[string]time.Time
+}{settled: map[string]time.Time{}}
+
+// SpekRFCReleaseResult counts one release sweep.
+type SpekRFCReleaseResult struct {
+	// Checked is the number of released candidates read from GitHub.
+	Checked int
+	// Filed is the number of child issues filed (or adopted) this sweep.
+	Filed int
+	// Edited is the number of RFC bodies rewritten (checklist, bundle).
+	Edited int
+	// Errors is the number of RFCs whose pass stopped on an error.
+	Errors int
+}
+
+// ReleaseSpekRFCs files the planned children of every released Spek RFC the
+// enumeration cycle saw. Best-effort: an RFC whose pass fails is retried on
+// the next sweep.
+func ReleaseSpekRFCs(ctx context.Context, c *Client, result *ActionableResult, logger *slog.Logger) SpekRFCReleaseResult {
+	var res SpekRFCReleaseResult
+	if c == nil || c.client == nil || result == nil {
+		return res
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	seen := map[string]bool{}
+	for _, in := range IssueStageInputs(result) {
+		if ctx.Err() != nil {
+			return res
+		}
+		if in.Held || !hasLabelFoldName(in.Labels, HumanAckLabel) || c.isHeld(in.Labels) {
+			continue
+		}
+		// A body the enumeration carried rules a plain issue out without a read.
+		if in.Body != "" && !spekmarker.IsUmbrella(in.Body) {
+			continue
+		}
+		owner, name := c.splitRepo(in.Repo)
+		repo := owner + "/" + name
+		key := strings.ToLower(repo) + "#" + strconv.Itoa(in.Number)
+		if seen[key] || spekRFCReleaseSettled(key, in.UpdatedAt) {
+			continue
+		}
+		seen[key] = true
+		res.Checked++
+		out, err := c.releaseSpekRFC(ctx, repo, in.Number, logger)
+		res.Filed += out.filed
+		if out.edited {
+			res.Edited++
+		}
+		if err != nil {
+			res.Errors++
+			logger.Warn("spek release: RFC not fully released; retrying next sweep", "repo", repo, "issue", in.Number, "filed", out.filed, "error", err)
+			continue
+		}
+		if out.filed > 0 || out.edited {
+			logger.Info("spek release: filed the RFC's planned children", "repo", repo, "issue", in.Number, "filed", out.filed, "rfc_edited", out.edited)
+		}
+		// Our own edit moved updated_at; the next sweep reads it once more,
+		// finds nothing to do and settles at the new value.
+		if out.settled && !in.UpdatedAt.IsZero() {
+			spekRFCReleaseState.Lock()
+			spekRFCReleaseState.settled[key] = in.UpdatedAt
+			spekRFCReleaseState.Unlock()
+		}
+	}
+	return res
+}
+
+func spekRFCReleaseSettled(key string, updatedAt time.Time) bool {
+	if updatedAt.IsZero() {
+		return false
+	}
+	spekRFCReleaseState.Lock()
+	defer spekRFCReleaseState.Unlock()
+	at, ok := spekRFCReleaseState.settled[key]
+	return ok && at.Equal(updatedAt)
+}
+
+func hasLabelFoldName(labels []string, want string) bool {
+	for _, l := range labels {
+		if strings.EqualFold(strings.TrimSpace(l), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// spekRFCReleaseOutcome is what one RFC's release pass did. settled is true
+// when the pass found or left the RFC with nothing more to do (released and
+// complete, or not a releasable RFC at all).
+type spekRFCReleaseOutcome struct {
+	filed   int
+	edited  bool
+	settled bool
+}
+
+// releaseSpekRFC runs one release pass over repo#number.
+func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, logger *slog.Logger) (spekRFCReleaseOutcome, error) {
+	var out spekRFCReleaseOutcome
+	owner, name := c.splitRepo(repo)
+	rfc, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return out, fmt.Errorf("reading the RFC: %w", err)
+	}
+	marker, plan, ok := c.releasableSpekRFC(rfc, logger)
+	if !ok {
+		out.settled = true
+		return out, nil
+	}
+	order, err := spekPlanOrder(plan)
+	if err != nil {
+		logger.Warn("spek release: the RFC's plan is invalid; nothing filed", "repo", repo, "issue", number, "error", err)
+		out.settled = true
+		return out, nil
+	}
+	subs, err := c.listSubIssues(ctx, owner, name, number)
+	if err != nil {
+		return out, fmt.Errorf("listing the RFC's sub-issues: %w", err)
+	}
+	filed := spekFiledChildren(subs, strings.ToLower(repo), marker.ArtifactID)
+	for _, task := range order {
+		if _, ok := filed[task.ID]; ok {
+			continue
+		}
+		blockers := make([]int, 0, len(task.DependsOn))
+		for _, dep := range task.DependsOn {
+			blockers = append(blockers, filed[dep])
+		}
+		if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
+			// The gate recorded the suppression; filing resumes when it allows.
+			return out, nil
+		}
+		n, err := c.fileSpekRFCChild(ctx, repo, rfc, marker, task, blockers, logger)
+		if err != nil {
+			return out, fmt.Errorf("filing task %q: %w", task.ID, err)
+		}
+		filed[task.ID] = n
+		out.filed++
+	}
+	edited, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
+	out.edited = edited
+	if err != nil {
+		return out, err
+	}
+	out.settled = true
+	return out, nil
+}
+
+// releasableSpekRFC returns the umbrella marker and plan of rfc when it is a
+// released, hive-filed GitHub Spek RFC carrying a plan.
+func (c *Client) releasableSpekRFC(rfc *gh.Issue, logger *slog.Logger) (spekmarker.Marker, []spekmarker.PlanTask, bool) {
+	if rfc == nil || rfc.IsPullRequest() || !strings.EqualFold(rfc.GetState(), "open") {
+		return spekmarker.Marker{}, nil, false
+	}
+	labels := issueLabelNames(rfc.Labels)
+	if !hasLabelFoldName(labels, HumanAckLabel) || c.isHeld(labels) {
+		return spekmarker.Marker{}, nil, false
+	}
+	marker, ok := spekmarker.Parse(rfc.GetBody())
+	if !ok || !marker.IsUmbrella() || marker.Target != spekmarker.TargetGitHub {
+		return spekmarker.Marker{}, nil, false
+	}
+	plan, found, err := spekmarker.ParsePlan(rfc.GetBody())
+	if !found {
+		return spekmarker.Marker{}, nil, false
+	}
+	if err != nil {
+		logger.Warn("spek release: the RFC's plan block is malformed; nothing filed", "issue", rfc.GetNumber(), "error", err)
+		return spekmarker.Marker{}, nil, false
+	}
+	if !c.IsHiveAuthorLogin(safeGetLogin(rfc.GetUser())) {
+		logger.Warn("spek release: the RFC was not filed by the hive; its plan is not filed", "issue", rfc.GetNumber(), "author", safeGetLogin(rfc.GetUser()))
+		return spekmarker.Marker{}, nil, false
+	}
+	return marker, plan, true
+}
+
+// spekPlanOrder validates plan with the publish hand-over's own rules (unique
+// ids, known dependencies, no cycle) and returns it in dependency order: a
+// task comes after every task it depends on, and otherwise keeps its plan
+// position.
+func spekPlanOrder(plan []spekmarker.PlanTask) ([]spekmarker.PlanTask, error) {
+	raw := make([]crux.UserSessionPublishPlanTask, len(plan))
+	for i, t := range plan {
+		raw[i] = crux.UserSessionPublishPlanTask{ID: t.ID, Title: t.Title, Body: t.Body, DependsOn: t.DependsOn, Acceptance: t.Acceptance}
+	}
+	if err := crux.ValidateUserSessionPublishPlan(raw); err != nil {
+		return nil, err
+	}
+	placed := make(map[string]bool, len(plan))
+	order := make([]spekmarker.PlanTask, 0, len(plan))
+	for len(order) < len(plan) {
+		progressed := false
+		for _, t := range plan {
+			if placed[t.ID] || !allPlaced(placed, t.DependsOn) {
+				continue
+			}
+			placed[t.ID] = true
+			order = append(order, t)
+			progressed = true
+		}
+		if !progressed {
+			return nil, errors.New("plan has a dependency cycle")
+		}
+	}
+	return order, nil
+}
+
+func allPlaced(placed map[string]bool, ids []string) bool {
+	for _, id := range ids {
+		if !placed[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// spekFiledChildren maps task id to issue number for every sub-issue of the
+// RFC in its own repo whose Spek child marker names the RFC's artifact.
+func spekFiledChildren(subs []subIssueRef, repo, artifactID string) map[string]int {
+	out := map[string]int{}
+	for _, s := range subs {
+		if s.Number <= 0 || (s.repo() != "" && s.repo() != repo) {
+			continue
+		}
+		m, ok := spekmarker.Parse(s.Body)
+		if !ok || !m.IsChild() || m.ArtifactID != artifactID {
+			continue
+		}
+		if _, dup := out[m.Task]; !dup {
+			out[m.Task] = s.Number
+		}
+	}
+	return out
+}
+
+// fileSpekRFCChild files one task as a child of rfc (or adopts the open
+// issue an earlier, interrupted pass filed for it), links it as a sub-issue
+// and links its blockers. It returns the child's number.
+func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, blockers []int, logger *slog.Logger) (int, error) {
+	body, err := spekRFCChildBody(task, marker, rfc.GetNumber(), rfc.GetHTMLURL())
+	if err != nil {
+		return 0, err
+	}
+	res, err := c.createIssue(ctx, CreateIssueRequest{
+		Repo:               repo,
+		Title:              task.Title,
+		Body:               body,
+		Origin:             config.OriginSourceDashboard,
+		SkipSharedPathFold: true,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if res.RejectedTwin || res.Consolidated || res.Number <= 0 {
+		return 0, fmt.Errorf("the create did not file a new issue (folded into or refused by #%d)", res.Number)
+	}
+	if res.AlreadyExisted {
+		if err := c.adoptableSpekChild(ctx, repo, res.Number, marker.ArtifactID, task.ID); err != nil {
+			return 0, err
+		}
+	}
+	if err := c.AddSubIssue(ctx, repo, rfc.GetNumber(), res.ID); err != nil {
+		// The child exists; the next pass finds it by title and links it.
+		return 0, fmt.Errorf("linking #%d as a sub-issue: %w", res.Number, err)
+	}
+	if err := RecordSplitParentRef("", repo, res.Number, "", rfc.GetNumber(), spekRFCReleaseAgent); err != nil {
+		logger.Warn("spek release: child linked but the split-parent ledger write failed", "repo", repo, "issue", res.Number, "error", err)
+	}
+	if len(blockers) > 0 {
+		_, errs := c.linkBlockedBy(ctx, repo, res.Number, blockers)
+		for _, e := range errs {
+			logger.Warn("spek release: blocked-by link failed, child still filed", "repo", repo, "issue", res.Number, "blocker", e)
+		}
+	}
+	return res.Number, nil
+}
+
+// adoptableSpekChild refuses to adopt an open issue that only shares the
+// task's title: it must carry the Spek child marker for the same task.
+func (c *Client) adoptableSpekChild(ctx context.Context, repo string, number int, artifactID, taskID string) error {
+	owner, name := c.splitRepo(repo)
+	existing, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return fmt.Errorf("reading #%d, an open issue with the task's title: %w", number, err)
+	}
+	m, ok := spekmarker.Parse(existing.GetBody())
+	if !ok || !m.IsChild() || m.ArtifactID != artifactID || m.Task != taskID {
+		return fmt.Errorf("open issue #%d has the task's title but is not this task's child", number)
+	}
+	return nil
+}
+
+var spekAcceptanceHeadingRe = regexp.MustCompile(`(?im)^#{1,6}[ \t]+acceptance criteria[ \t]*$`)
+
+// spekRFCChildBody is the child issue body: the task's body, its acceptance
+// criteria when the body does not already list them, a link to the RFC, the
+// Spek child marker and the hive parent marker.
+func spekRFCChildBody(task spekmarker.PlanTask, umbrella spekmarker.Marker, rfcNumber int, rfcURL string) (string, error) {
+	child := umbrella
+	child.Task = task.ID
+	child.RFC = rfcURL
+	childMarker, ok := spekmarker.Format(child)
+	if !ok {
+		child.RFC = ""
+		if childMarker, ok = spekmarker.Format(child); !ok {
+			return "", fmt.Errorf("task id %q cannot be written into a spek:publish marker", task.ID)
+		}
+	}
+	var b strings.Builder
+	if body := strings.TrimSpace(task.Body); body != "" {
+		b.WriteString(body)
+		b.WriteString("\n\n")
+	}
+	if len(task.Acceptance) > 0 && !spekAcceptanceHeadingRe.MatchString(task.Body) {
+		b.WriteString("## Acceptance criteria\n\n")
+		for _, a := range task.Acceptance {
+			fmt.Fprintf(&b, "- [ ] %s\n", a)
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Part of #%d.\n\n", rfcNumber)
+	b.WriteString(childMarker)
+	return withParentMarker(b.String(), "", rfcNumber), nil
+}
+
+// finishSpekRFCBody rewrites the RFC's Children checklist to the filed issue
+// numbers and stamps the separate bundle directive, against a fresh read of
+// the RFC so a concurrent edit is not overwritten. It reports whether it
+// edited the body.
+func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int, plan []spekmarker.PlanTask, filed map[string]int) (bool, error) {
+	owner, name := c.splitRepo(repo)
+	fresh, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return false, fmt.Errorf("re-reading the RFC: %w", err)
+	}
+	newBody := spekRFCReleasedBody(fresh.GetBody(), plan, filed)
+	if newBody == fresh.GetBody() {
+		return false, nil
+	}
+	item := c.WritebackItemForIssue(Issue{Number: number, Author: safeGetLogin(fresh.GetUser()), Labels: issueLabelNames(fresh.Labels), CreatedAt: fresh.GetCreatedAt().Time})
+	if d := c.WritebackAllowed(repo, item, writeback.KindParentIssueEdit, "list the filed children"); !d.Allowed {
+		return false, nil
+	}
+	_, resp, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(newBody)}) // writeback:gated
+	c.noteWritebackOutcome(repo, resp, err)
+	if err != nil {
+		return false, fmt.Errorf("rewriting the RFC body: %w", err)
+	}
+	return true, nil
+}
+
+// spekChildrenLineRe matches a task-list item that names a plan task by its
+// id in backticks, the way Spek writes the Children checklist before any
+// child is filed: "- [ ] `task-id` — Title". Group 1 is the box, group 2 the
+// id.
+var spekChildrenLineRe = regexp.MustCompile("^([ \\t]*[-*+] \\[[ xX]\\][ \\t]+)`([^`\\s]+)`")
+
+// spekRFCReleasedBody returns body with each checklist item naming a filed
+// task by id rewritten to its issue number, and the separate bundle
+// directive in force. Items inside fenced code are left alone.
+func spekRFCReleasedBody(body string, plan []spekmarker.PlanTask, filed map[string]int) string {
+	known := make(map[string]bool, len(plan))
+	for _, t := range plan {
+		known[t.ID] = true
+	}
+	lines := strings.Split(body, "\n")
+	inFence := false
+	var fenceChar byte
+	var fenceLen int
+	for i, line := range lines {
+		if m := fenceOpenRE.FindString(line); m != "" {
+			trimmed := strings.TrimLeft(m, " \t")
+			if !inFence {
+				inFence, fenceChar, fenceLen = true, trimmed[0], len(trimmed)
+			} else if trimmed[0] == fenceChar && len(trimmed) >= fenceLen {
+				inFence = false
+			}
+			continue
+		}
+		if inFence {
+			continue
+		}
+		m := spekChildrenLineRe.FindStringSubmatchIndex(line)
+		if m == nil {
+			continue
+		}
+		id := line[m[4]:m[5]]
+		n, ok := filed[id]
+		if !known[id] || !ok {
+			continue
+		}
+		// Drop the backticks around the id along with the id itself.
+		lines[i] = line[:m[4]-1] + "#" + strconv.Itoa(n) + line[m[5]+1:]
+	}
+	out := strings.Join(lines, "\n")
+	if ParseBundleDirective(out) != BundleDirectiveSeparate {
+		out = withBundleDirectiveMarker(out, BundleDirectiveSeparate)
+	}
+	return out
+}

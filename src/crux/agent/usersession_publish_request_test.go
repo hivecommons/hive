@@ -261,6 +261,26 @@ func TestPublishRequestBlockedBy(t *testing.T) {
 	}
 }
 
+func TestParsePublishRequestLabels(t *testing.T) {
+	req, err := ParseUserSessionPublishRequest([]byte(`{"rfc":{"title":"RFC: thing","body":"why"},"children":[],"labels":[" v6","V6","kind/feature"]}`))
+	if err != nil {
+		t.Fatalf("labels refused: %v", err)
+	}
+	if len(req.Labels) != 2 || req.Labels[0] != "v6" || req.Labels[1] != "kind/feature" {
+		t.Errorf("labels = %v, want [v6 kind/feature]", req.Labels)
+	}
+	for _, bad := range []string{
+		`{"rfc":{"title":"t","body":"b"},"labels":[""]}`,
+		`{"rfc":{"title":"t","body":"b"},"labels":["v6\nlgtm"]}`,
+		`{"rfc":{"title":"t","body":"b"},"labels":"v6"}`,
+		`{"rfc":{"title":"t","body":"b","labels":["v6"]}}`,
+	} {
+		if _, err := ParseUserSessionPublishRequest([]byte(bad)); err == nil {
+			t.Errorf("invalid labels accepted: %s", bad)
+		}
+	}
+}
+
 func TestStoreAndReadPublishRequestWithPlan(t *testing.T) {
 	r, _, p := startedRuntime(t)
 	p.handler = realShellHandler

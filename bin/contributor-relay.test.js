@@ -912,6 +912,7 @@ const SELECTION_CASES = [
   ['codex', '', 'low'],
   ['agy', 'gemini-3.6-flash-high', 'medium'],
   ['agy', 'gemini-3.6-flash-high', 'xhigh'],
+  ['agy', 'gemini-3.6-flash', 'medium'],
   ['agy', '', 'high'],
   ['muse', 'muse-1', 'ultra'],
   ['muse', '', 'bogus'],
@@ -1332,16 +1333,16 @@ test('#23090 agy reports the footer model and observed effort at auth and on pro
 });
 
 test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer', () => {
-  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
   try {
-    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash-high');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash');
     assert.strictEqual(relay.detectRunningModel(), '', 'detection does not run when AGENT_MODEL is set');
     const auth = agyAuth(relay);
-    assert.strictEqual(auth.model, 'gemini-3.6-flash-high');
+    assert.strictEqual(auth.model, 'gemini-3.6-flash');
     assert.strictEqual(auth.reasoning_effort, 'medium');
     assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
     assert.strictEqual(relay.progressModelFields().model_state, undefined, 'AGENT_MODEL is a known model');
-    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash-high --effort medium/,
+    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash --effort medium/,
       'the launch line is unchanged');
   } finally { teardown(relay); }
 });
@@ -1929,10 +1930,10 @@ test('agy pairs --effort with --model, and omits it when no model is set', () =>
   // agy warns "--model <m> requires --effort (available: low, medium, high)"
   // and then IGNORES the model, so the two flags must travel together. Mirrors
   // agyDefaultEffort ("low") in the hub-side launcher.
-  const withModel = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high' });
+  const withModel = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash' });
   try {
     const cmd = withModel.buildLaunchCommand();
-    assert.match(cmd, /--model gemini-3\.6-flash-high/, `expected model flag, got: ${cmd}`);
+    assert.match(cmd, /--model gemini-3\.6-flash/, `expected model flag, got: ${cmd}`);
     assert.match(cmd, /--effort low/, `agy dropped the required --effort: ${cmd}`);
   } finally { teardown(withModel); }
 
@@ -1958,6 +1959,39 @@ test('agy effort honors AGENT_REASONING_EFFORT but rejects values agy cannot tak
     assert.match(cmd, /--effort low/, `unknown effort must fall back to low, got: ${cmd}`);
     assert.ok(!/minimal/.test(cmd), `agy must not receive codex-only effort values: ${cmd}`);
   } finally { teardown(bogus); }
+});
+
+test('agy effort rule: Orchestrator ids get no --effort and report no effort (#23603)', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-pro-orchestrator-neon', reasoningEffort: 'high' });
+  try {
+    const cmd = relay.buildLaunchCommand();
+    assert.match(cmd, /--model gemini-pro-orchestrator-neon/);
+    assert.ok(!/--effort/.test(cmd), `agy refuses --effort for Orchestrator, got: ${cmd}`);
+    assert.strictEqual(relay.effectiveReasoningEffort(), '');
+    assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+  } finally { teardown(relay); }
+});
+
+test('agy effort rule: a suffixed id is its own effort, never overridden (#23603)', () => {
+  for (const [model, want] of [['gemini-3.8-flash-high', 'high'], ['gemini-3.8-flash-xhigh', 'xhigh'], ['gemini-3.8-flash-max', 'max'], ['gemini-3.8-flash-low', 'low']]) {
+    const relay = loadRelay({ backend: 'agy', model, reasoningEffort: 'medium' });
+    try {
+      const cmd = relay.buildLaunchCommand();
+      assert.ok(!/--effort/.test(cmd), `suffixed ${model} must not get --effort, got: ${cmd}`);
+      assert.strictEqual(relay.effectiveReasoningEffort(), want);
+      assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+    } finally { teardown(relay); }
+  }
+});
+
+test('agy effort rule: unsuffixed ids take xhigh and max as --effort (#23603)', () => {
+  for (const e of ['xhigh', 'max']) {
+    const relay = loadRelay({ backend: 'agy', model: 'gemini-pro', reasoningEffort: e });
+    try {
+      assert.match(relay.buildLaunchCommand(), new RegExp(`--model gemini-pro --effort ${e}`));
+      assert.strictEqual(relay.effectiveReasoningEffort(), e);
+    } finally { teardown(relay); }
+  }
 });
 
 test('muse headless argv uses `muse exec` with the prompt as a trailing positional', () => {
@@ -2079,7 +2113,7 @@ test('muse reports only the effort it actually applied', () => {
 });
 
 test('agy headless argv carries the same --model/--effort pairing', () => {
-  const relay = loadRelay({ backend: 'agy', mode: 'headless', model: 'gemini-3.6-flash-high' });
+  const relay = loadRelay({ backend: 'agy', mode: 'headless', model: 'gemini-3.6-flash' });
   try {
     const a = relay.buildHeadlessArgv('review this');
     const i = a.args.indexOf('--effort');

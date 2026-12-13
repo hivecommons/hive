@@ -1,0 +1,1 @@
+- **Publish spec…** now files the RFC and every child issue with spektacular's configured `publish.github.labels` (for example `v6`), handed over as `labels` in the publish request: only labels the repository already has are applied, the others are reported as left off, and labels the hive sets itself or never-claim labels such as `epic` are refused.
