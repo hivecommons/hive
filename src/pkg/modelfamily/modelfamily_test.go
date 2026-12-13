@@ -236,3 +236,32 @@ func TestResolveCLIAliasVendor(t *testing.T) {
 		}
 	}
 }
+
+func TestFamilyOrchestratorIsUnknown(t *testing.T) {
+	for _, in := range []string{
+		"gemini-pro-orchestrator",
+		"gemini-pro-orchestrator-neon",
+		"gemini-pro-orchestrator-argon",
+		"gemini-pro-orchestrator-neon-high",
+		"google/gemini-pro-orchestrator-neon",
+		"Gemini-Pro-Orchestrator",
+	} {
+		if got := Family(in); got != Unknown {
+			t.Errorf("Family(%q)=%q want %q", in, got, Unknown)
+		}
+		if got := Bucket(in); got != Unknown {
+			t.Errorf("Bucket(%q)=%q want %q", in, got, Unknown)
+		}
+		for _, other := range []string{"claude-opus-5.5", "gemini-4-neon-high"} {
+			if _, known := SameFamily(in, other); known {
+				t.Errorf("SameFamily(%q, %q) known=true want false", in, other)
+			}
+		}
+		if got := Canonical(in); got == Unknown {
+			t.Errorf("Canonical(%q)=%q want the Orchestrator id kept for stats", in, got)
+		}
+	}
+	if got := Family("gemini-4-neon-high"); got != BucketGemini {
+		t.Errorf("Family(gemini-4-neon-high)=%q want %q", got, BucketGemini)
+	}
+}
