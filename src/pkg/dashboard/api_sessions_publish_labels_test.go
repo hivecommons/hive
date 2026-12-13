@@ -101,6 +101,23 @@ func TestSessionPublishRefusesConfiguredNeverClaimLabel(t *testing.T) {
 	}
 }
 
+// A hold label the hive's own config adds (here the sentinel alert label) is
+// refused like the built-in ones: the published issues would be filed parked.
+func TestSessionPublishRefusesConfiguredHoldLabel(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	e.s.deps.Config.Sentinel.Label = "security-park"
+	gh.repoLabels = []string{"security-park"}
+	id := e.create(t, callerRW, "spec")
+	body := publishBody("one")
+	body["labels"] = []string{"Security-Park"}
+	if rec := e.publishReq(t, callerRW, id, body, nil); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Security-Park") {
+		t.Fatalf("publish with a configured hold label = %d %s, want 400 naming it", rec.Code, rec.Body.String())
+	}
+	if gh.writes() != 0 || gh.labelLists != 0 {
+		t.Fatalf("a refused label reached GitHub: %d writes, %d label lists", gh.writes(), gh.labelLists)
+	}
+}
+
 func TestSessionPublishRefusesMalformedLabels(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
 	id := e.create(t, callerRW, "spec")

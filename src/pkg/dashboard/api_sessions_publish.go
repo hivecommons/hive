@@ -209,12 +209,13 @@ func (s *Server) sessionPublishEnabled() bool {
 // label (governor.claims.never_claim_labels, `epic` by default).
 func (s *Server) sessionPublishLabelRefusal(label string) string {
 	autoMerge := ""
-	var neverClaim []string // nil: claims.DefaultNeverClaimLabels
+	var neverClaim, holds []string // nil neverClaim: claims.DefaultNeverClaimLabels
 	if s.deps != nil && s.deps.Config != nil {
 		autoMerge = s.deps.Config.Governor.Labels.AutoMerge
 		neverClaim = s.deps.Config.Governor.Claims.EffectiveNeverClaimLabels()
+		holds = s.deps.Config.ConfiguredHoldLabels()
 	}
-	if github.SessionPublishLabelReserved(label, autoMerge) {
+	if github.SessionPublishLabelReserved(label, autoMerge, holds) {
 		return "is a label the hive sets itself, so a publish cannot set it"
 	}
 	if claims.NeverClaimLabel([]string{label}, neverClaim) != "" {
