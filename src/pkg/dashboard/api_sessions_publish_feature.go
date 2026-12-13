@@ -111,10 +111,15 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	// The separate directive goes on the root: the scheduler reads a family's
 	// grouping from the root body (scheduler/workbundle.go), so every task
 	// gets its own PR (hivecommons/hive#23697).
-	parentBody := plan.RFC.Body + "\n\n" + planBlock + "\n\n" + github.BundleDirectiveMarker(github.BundleDirectiveSeparate) + "\n\n---\n" + note
-	parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(parentBody), entry, labels)
+	parentBody := featureCredited(plan.RFC.Body + "\n\n" + planBlock + "\n\n" + github.BundleDirectiveMarker(github.BundleDirectiveSeparate) + "\n\n---\n" + note)
+	parent, found, err := s.reuseSessionFeatureParent(ctx, gh, repo, title, plan, parentBody, entry)
 	if err != nil {
-		return res, fmt.Errorf("filing the feature issue: %w", err)
+		return res, err
+	}
+	if !found {
+		if parent, err = s.publishSessionIssue(ctx, gh, repo, title, parentBody, entry, labels); err != nil {
+			return res, fmt.Errorf("filing the feature issue: %w", err)
+		}
 	}
 	res.RFC = &parent
 
@@ -148,14 +153,51 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	return res, nil
 }
 
+// reuseSessionFeatureParent finds the open feature issue an earlier publish
+// filed for the plan's artifact, whatever its title is now, before anything
+// is filed (hivecommons/hive#23703). An unchanged plan reuses it, so a retry
+// completes the same family. A changed plan rewrites it in place while
+// nothing is filed beneath it, and is refused (409) once children exist: the
+// old tasks are never silently mixed with the new ones. An open RFC for the
+// same spec is not turned into a feature issue. found is false when there
+// is no such issue.
+func (s *Server) reuseSessionFeatureParent(ctx context.Context, gh sessionPublishClient, repo, title string, plan sessionPublishPlan, body, entry string) (sessionPublishedIssue, bool, error) {
+	m, ok := spekmarker.Parse(plan.RFC.Body)
+	if !ok || !m.IsUmbrella() {
+		return sessionPublishedIssue{}, false, nil
+	}
+	existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
+	if err != nil {
+		return sessionPublishedIssue{}, false, fmt.Errorf("checking for an existing feature issue for artifact %s: %w", m.ArtifactID, err)
+	}
+	if !found {
+		return sessionPublishedIssue{}, false, nil
+	}
+	if spekHasRFCPrefix(spekUntaggedTitle(existing.Title)) {
+		return sessionPublishedIssue{}, false, fmt.Errorf("%w: RFC #%d for this spec is still open; approve or close it before publishing the spec as a feature", errSessionPublishIdentityConflict, existing.Number)
+	}
+	existingPlan, hasPlan, parseErr := spekmarker.ParsePlan(existing.Body)
+	if parseErr != nil || !hasPlan || !spekmarker.PlansEqual(existingPlan, plan.Tasks) {
+		if existing.HasFiledChildren {
+			return sessionPublishedIssue{}, false, fmt.Errorf("%w: feature issue #%d already has filed children and the plan has changed; change the plan on #%d or publish the revision as a new spec", errSessionPublishPlanLocked, existing.Number, existing.Number)
+		}
+		if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, title, body); err != nil {
+			return sessionPublishedIssue{}, false, fmt.Errorf("updating feature issue #%d: %w", existing.Number, err)
+		}
+	}
+	s.postSessionPublishNote(ctx, gh, repo, existing.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
+	return sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true, id: existing.ID}, true, nil
+}
+
 // listSessionFeatureChildren writes the children a feature publish filed into
 // the new parent's Children checklist as `- [ ] #N — Title`, against the
 // parent body as GitHub stored it (hivecommons/hive#23696). children are the
-// filed results in the order of ordered. A reused parent is left alone, and a
-// failure is logged without failing the publish: every child is already
-// filed and linked.
+// filed results in the order of ordered. A reused parent is always this
+// spec's own (checkSessionPublishReuse, reuseSessionFeatureParent), so a
+// retry lists the children it filed too. A failure is logged without failing
+// the publish: every child is already filed and linked.
 func (s *Server) listSessionFeatureChildren(ctx context.Context, gh sessionPublishClient, repo, title string, parent sessionPublishedIssue, tasks, ordered []spekmarker.PlanTask, children []sessionPublishedIssue) {
-	if parent.Existed || parent.Number <= 0 {
+	if parent.Number <= 0 {
 		return
 	}
 	filed := map[string]int{}
