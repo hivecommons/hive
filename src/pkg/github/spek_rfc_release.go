@@ -176,6 +176,8 @@ func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, lo
 		return out, fmt.Errorf("listing the RFC's sub-issues: %w", err)
 	}
 	filed := spekFiledChildren(subs, strings.ToLower(repo), marker.ArtifactID)
+	var childLabels []string
+	labelsRead := false
 	for _, task := range order {
 		if _, ok := filed[task.ID]; ok {
 			continue
@@ -188,7 +190,13 @@ func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, lo
 			// The gate recorded the suppression; filing resumes when it allows.
 			return out, nil
 		}
-		n, err := c.fileSpekRFCChild(ctx, repo, rfc, marker, task, blockers, logger)
+		if !labelsRead {
+			if childLabels, err = c.spekRFCChildLabels(ctx, repo, rfc.GetBody(), logger); err != nil {
+				return out, err
+			}
+			labelsRead = true
+		}
+		n, err := c.fileSpekRFCChild(ctx, repo, rfc, marker, task, blockers, childLabels, logger)
 		if err != nil {
 			return out, fmt.Errorf("filing task %q: %w", task.ID, err)
 		}
@@ -292,10 +300,51 @@ func spekFiledChildren(subs []subIssueRef, repo, artifactID string) map[string]i
 	return out
 }
 
+// spekRFCChildLabels is the label set a released RFC's children are filed
+// with: the labels its publish asked for (the spek:labels block), spelled as
+// the repository spells them, less any the repository no longer has (so a
+// deleted label is never created again) and any the hive owns. The RFC's
+// live labels (approved-direction, holds, stage labels) are never copied
+// (hivecommons/hive#23699). An RFC published without the block gets none,
+// as before.
+func (c *Client) spekRFCChildLabels(ctx context.Context, repo, body string, logger *slog.Logger) ([]string, error) {
+	want, found, err := spekmarker.ParseLabels(body)
+	if err != nil {
+		logger.Warn("spek release: the RFC's labels block is malformed; its children are filed without labels", "repo", repo, "error", err)
+		return nil, nil
+	}
+	if !found || len(want) == 0 {
+		return nil, nil
+	}
+	have, err := c.RepoLabelNames(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("reading the repository's labels: %w", err)
+	}
+	spelled := make(map[string]string, len(have))
+	for _, l := range have {
+		spelled[strings.ToLower(strings.TrimSpace(l))] = l
+	}
+	c.holdLabelsMu.RLock()
+	holds := append([]string(nil), c.holdLabels...)
+	c.holdLabelsMu.RUnlock()
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range want {
+		key := strings.ToLower(strings.TrimSpace(l))
+		name, ok := spelled[key]
+		if !ok || seen[key] || SessionPublishLabelReserved(name, c.AutoMergeLabel(), holds) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	return out, nil
+}
+
 // fileSpekRFCChild files one task as a child of rfc (or adopts the open
-// issue an earlier, interrupted pass filed for it), links it as a sub-issue
-// and links its blockers. It returns the child's number.
-func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, blockers []int, logger *slog.Logger) (int, error) {
+// issue an earlier, interrupted pass filed for it), with labels, links it as
+// a sub-issue and links its blockers. It returns the child's number.
+func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, blockers []int, labels []string, logger *slog.Logger) (int, error) {
 	body, err := spekRFCChildBody(task, marker, rfc.GetNumber(), rfc.GetHTMLURL())
 	if err != nil {
 		return 0, err
@@ -304,6 +353,7 @@ func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issu
 		Repo:               repo,
 		Title:              spekmarker.IssueTitle(task.Title, task.ID),
 		Body:               body,
+		Labels:             append([]string(nil), labels...),
 		Origin:             config.OriginSourceDashboard,
 		SkipSharedPathFold: true,
 	})

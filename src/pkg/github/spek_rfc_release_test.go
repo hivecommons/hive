@@ -45,6 +45,8 @@ type spekReleaseServer struct {
 	created   []int
 	rfcEdits  int
 	requests  int
+	// repoLabels are the labels GET /repos/o/r/labels lists.
+	repoLabels []string
 }
 
 func newSpekReleaseServer(t *testing.T) *spekReleaseServer {
@@ -95,6 +97,12 @@ func (s *spekReleaseServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, prefix), "/")
 	switch {
+	case len(parts) == 1 && parts[0] == "labels" && r.Method == http.MethodGet:
+		out := []map[string]any{}
+		for _, l := range s.repoLabels {
+			out = append(out, map[string]any{"name": l})
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	case parts[0] == "labels":
 		_ = json.NewEncoder(w).Encode(map[string]any{"name": strings.Join(parts[1:], "/")})
 	case len(parts) == 1 && parts[0] == "issues" && r.Method == http.MethodGet:
@@ -111,12 +119,13 @@ func (s *spekReleaseServer) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(out)
 	case len(parts) == 1 && parts[0] == "issues" && r.Method == http.MethodPost:
 		var req struct {
-			Title string `json:"title"`
-			Body  string `json:"body"`
+			Title  string   `json:"title"`
+			Body   string   `json:"body"`
+			Labels []string `json:"labels"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		s.next++
-		is := &spekFakeIssue{Number: s.next, ID: int64(s.next) * 1000, Title: req.Title, Body: req.Body, State: "open", Author: spekReleaseBot}
+		is := &spekFakeIssue{Number: s.next, ID: int64(s.next) * 1000, Title: req.Title, Body: req.Body, State: "open", Labels: req.Labels, Author: spekReleaseBot}
 		s.issues[is.Number] = is
 		s.created = append(s.created, is.Number)
 		w.WriteHeader(http.StatusCreated)

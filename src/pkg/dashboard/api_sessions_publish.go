@@ -692,6 +692,15 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
+	// The release files the plan's tasks later; it gives them these labels,
+	// not the RFC's live ones (hivecommons/hive#23699).
+	labelsBlock, err := spekmarker.FormatLabels(labels)
+	if err != nil {
+		return res, fmt.Errorf("formatting the labels: %w", err)
+	}
+	if labelsBlock != "" {
+		planBlock += "\n\n" + labelsBlock
+	}
 	fullBody := rfc.Body + "\n\n" + planBlock + "\n\n---\n" + note
 	title := spekRFCIssueTitle(rfc.Title)
 	if m, ok := spekmarker.Parse(rfc.Body); ok && m.IsUmbrella() {
