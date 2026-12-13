@@ -260,3 +260,30 @@ func TestPublishRequestBlockedBy(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreAndReadPublishRequestWithPlan(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	payload := `{"rfc":{"title":"RFC: plan","body":"The spec."},"plan":[{"id":"t1","title":"First","body":"Do first.","acceptance":["ok"]},{"id":"t2","title":"Second","body":"Do second.","depends_on":["t1"]}]}`
+	if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(payload), true); err != nil {
+		t.Fatalf("StorePublishRequest(plan) = %v", err)
+	}
+	req, err := r.ReadPublishRequest(testSessionID, "", testPublishName)
+	if err != nil {
+		t.Fatalf("ReadPublishRequest(plan) = %v", err)
+	}
+	if len(req.Children) != 0 || len(req.Plan) != 2 || req.Plan[1].DependsOn[0] != "t1" || req.Plan[0].Acceptance[0] != "ok" {
+		t.Fatalf("read back = %+v", req)
+	}
+
+	for name, bad := range map[string]string{
+		"both children and plan": `{"rfc":{"title":"RFC","body":"B"},"children":[{"title":"c","body":"b"}],"plan":[{"id":"t1","title":"p","body":"b"}]}`,
+		"dangling dep":           `{"rfc":{"title":"RFC","body":"B"},"plan":[{"id":"t1","title":"p","body":"b","depends_on":["nope"]}]}`,
+		"cycle":                  `{"rfc":{"title":"RFC","body":"B"},"plan":[{"id":"t1","title":"p1","body":"b","depends_on":["t2"]},{"id":"t2","title":"p2","body":"b","depends_on":["t1"]}]}`,
+		"duplicate id":           `{"rfc":{"title":"RFC","body":"B"},"plan":[{"id":"t1","title":"p1","body":"b"},{"id":"t1","title":"p2","body":"b"}]}`,
+	} {
+		if _, err := ParseUserSessionPublishRequest([]byte(bad)); err == nil {
+			t.Errorf("%s: ParseUserSessionPublishRequest accepted invalid payload", name)
+		}
+	}
+}
