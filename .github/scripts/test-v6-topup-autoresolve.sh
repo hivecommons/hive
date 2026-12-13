@@ -5,6 +5,7 @@
 set -euo pipefail
 
 RESOLVER="$(cd "$(dirname "$0")" && pwd)/v6-topup-autoresolve.sh"
+WEBSTATIC="$(dirname "$RESOLVER")/../../src/pkg/dashboard/webstatic"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
@@ -25,10 +26,16 @@ new_repo() {
   { echo "'use strict';"; pin_line "$zeros"; echo "const OTHER = 1;"; } > .github/scripts/integration-governance.cjs
   echo base > src/scripts/a.sh
   echo 'package config // base' > src/pkg/config/config.go
-  printf 'a.html\n# comment\n\nb.html\n' > src/pkg/dashboard/static-src/manifest.txt
+  # Use the real generator in this fixture, without the rest of the Go workspace.
+  mkdir -p src/pkg/dashboard/webstatic/gen
+  cp "$WEBSTATIC/indexgen.go" src/pkg/dashboard/webstatic/
+  cp "$WEBSTATIC/gen/concat.go" src/pkg/dashboard/webstatic/gen/
+  printf 'module github.com/hivecommons/hive\n\ngo 1.22\n' > src/go.mod
+  printf 'a.html\n# comment\n\nb.html\na.css\n' > src/pkg/dashboard/static-src/manifest.txt
+  printf '/* source note */\na{}\n' > src/pkg/dashboard/static-src/a.css
   echo A > src/pkg/dashboard/static-src/a.html
   echo B > src/pkg/dashboard/static-src/b.html
-  printf 'A\nB\n' > src/pkg/dashboard/static/index.html
+  printf 'A\nB\na{}\n' > src/pkg/dashboard/static/index.html
   echo bot > discord/bot.go
   echo other > other.txt
   git add -A && git commit -qm base
@@ -64,7 +71,7 @@ case_all_known() {
   printf '# Changelog\n\n## Unreleased\n\n## 1.1.0 (v5)\n\n- v5 entry\n\n## 1.0.0\n\n- base\n' > CHANGELOG.md
   echo v5 > src/scripts/b.sh
   echo A5 > src/pkg/dashboard/static-src/a.html
-  printf 'A5\nB\n' > src/pkg/dashboard/static/index.html
+  printf 'A5\nB\na{}\n' > src/pkg/dashboard/static/index.html
   git add -A && git commit -qm v5 && finish_pin v5
   # v6 side
   git checkout -q v6
@@ -72,7 +79,7 @@ case_all_known() {
   echo v6 > src/scripts/c.sh
   echo 'package config // v6 slim' > src/pkg/config/config.go
   echo B6 > src/pkg/dashboard/static-src/b.html
-  printf 'A\nB6\n' > src/pkg/dashboard/static/index.html
+  printf 'A\nB6\na{}\n' > src/pkg/dashboard/static/index.html
   git add -A && git commit -qm v6 && finish_pin v6
   git merge --no-ff -q v5 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
   bash "$RESOLVER"
@@ -81,7 +88,7 @@ case_all_known() {
   grep -q 'v6 slim' src/pkg/config/config.go || { echo "config.go lost v6's one-sided edit"; return 1; }
   grep -q '6.1.0 (v6)' CHANGELOG.md && grep -q '1.1.0 (v5)' CHANGELOG.md || { echo "changelog lost a side"; return 1; }
   ! grep -qE '^(<<<<<<<|=======|>>>>>>>)' CHANGELOG.md .github/scripts/integration-governance.cjs || { echo "markers left"; return 1; }
-  [ "$(cat src/pkg/dashboard/static/index.html)" = "$(printf 'A5\nB6')" ] || { echo "index not regenerated"; return 1; }
+  [ "$(cat src/pkg/dashboard/static/index.html)" = "$(printf 'A5\nB6\na{}')" ] || { echo "index not regenerated"; return 1; }
   grep -qF "$(pin_line "$(git rev-parse HEAD:src/scripts)")" .github/scripts/integration-governance.cjs || { echo "pin not merged tree"; return 1; }
   grep -q 'const OTHER = 1;' .github/scripts/integration-governance.cjs || { echo "pin file lost lines"; return 1; }
 }

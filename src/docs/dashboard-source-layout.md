@@ -3,7 +3,8 @@
 `src/pkg/dashboard/static/index.html` — the single document the spoke
 dashboard serves — is a **generated artifact**. Its sources live in
 `src/pkg/dashboard/static-src/`, one file per dashboard area, and a tiny
-generator concatenates them, byte for byte, into the committed `index.html`.
+generator concatenates them, byte for byte (except that `/* ... */` comments
+are dropped from `.css` parts), into the committed `index.html`.
 
 The rule, in one line:
 
@@ -185,8 +186,13 @@ src/pkg/dashboard/
     └── gen/concat.go       ← `go run ./gen -src ../static-src -out ../static/index.html [-check]`
 ```
 
-The generator is a pure concatenation: no separators, no rewriting, no
-reformatting. The `glue/` files hold the `</style>`, `<body>`, `<script>` and
+The generator is a concatenation: no separators and no reformatting. Its one
+rewrite is stripping authoring comments from `.css` parts. These are notes
+for the sources, and shipping them cost about 130 KB of the served shell, which
+`TestDashboardScriptRealIndexShellBudget` caps at 1 MiB (#23619). Comment markers
+inside strings and `url(...)` are left alone, and an empty `/**/` is kept
+where removing a comment could join tokens. `.js` and `.html` parts are
+copied byte for byte. The `glue/` files hold the `</style>`, `<body>`, `<script>` and
 `</script>` tags, so every `.css` and `.js` part is pure CSS or JS that an
 editor can lint on its own. Each part ends exactly where the next begins — at a
 blank line or a section comment — so the document reads the same as before the

@@ -1,0 +1,1 @@
+- Dashboard: the generated `static/index.html` no longer ships the ~670 authoring comments from `static-src/css/**` (about 130 KB), restoring headroom under the 1 MiB served-shell budget ([#23619](https://github.com/hivecommons/hive/issues/23619)).

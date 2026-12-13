@@ -20,9 +20,8 @@
 #     src/scripts the two pins differ. Re-pin it to the merged src/scripts
 #     tree (the merge of two already-reviewed trees; the top-up PR shows it).
 #   - UU src/pkg/dashboard/static/index.html: a generated artifact. Regenerate
-#     it as the byte-exact concatenation of static-src/manifest.txt (what
-#     webstatic.ConcatIndex and TestIndexHTMLIsGenerated do), provided no
-#     static-src file is itself conflicted.
+#     it with v6's canonical generator, provided no static-src file is itself
+#     conflicted. Only the inputs come from the merged tree.
 #
 # Deliberately NOT a known pattern:
 #   - UU src/pkg/config/config.go. v6 split the monolith into topical files
@@ -112,17 +111,18 @@ while IFS= read -r entry; do
 done <<<"$unmerged"
 
 if [ "$regen_index" = 1 ]; then
-  : > "$INDEX_FILE"
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    case "$line" in ''|'#'*) continue ;; esac
-    # The same clean-relative-path rule as webstatic.ParseIndexManifest.
-    case "$line" in
-      /*|..*|./*|*/|*//*|*/./*|*/../*|*/.|*/..)
-        echo "v6-topup-autoresolve: unsafe manifest path $line"; exit 1 ;;
-    esac
-    cat "$STATIC_SRC/$line" >> "$INDEX_FILE"
-  done < "$STATIC_SRC/manifest.txt"
+  # Concatenating the parts ourselves would ship the CSS comments again.
+  # Run trusted HEAD code, not a Makefile or Go package from the pending merge.
+  if ! git diff --quiet HEAD -- src/pkg/dashboard/webstatic/indexgen.go src/pkg/dashboard/webstatic/gen; then
+    echo "v6-topup-autoresolve: generator changed during the merge; regenerate index.html manually"
+    exit 1
+  fi
+  (
+    generator="$(mktemp -d)"
+    git worktree add --quiet --detach "$generator" HEAD
+    trap 'git worktree remove "$generator"' EXIT
+    go -C "$generator/src" run ./pkg/dashboard/webstatic/gen -src "$PWD/$STATIC_SRC" -out "$PWD/$INDEX_FILE"
+  )
   git add -- "$INDEX_FILE"
 fi
 
