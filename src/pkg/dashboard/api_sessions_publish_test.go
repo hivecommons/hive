@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -22,10 +23,12 @@ import (
 
 // fakePublishGH records the publish action's GitHub writes.
 type fakePublishGH struct {
-	mu      sync.Mutex
-	creates []github.CreateIssueRequest
-	links   [][2]int64
-	notes   []string
+	mu            sync.Mutex
+	creates       []github.CreateIssueRequest
+	links         [][2]int64
+	blockedBy     [][2]int64
+	failBlockedBy map[int64]error
+	notes         []string
 	// existing maps a title to an open issue number the dedupe reuses.
 	existing map[string]int
 	// failOn makes the create of this title fail.
@@ -56,6 +59,19 @@ func (f *fakePublishGH) AddSubIssue(_ context.Context, repo string, parent int, 
 	return nil
 }
 
+func (f *fakePublishGH) AddBlockedBy(_ context.Context, repo string, issueNumber int, blockerID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if repo != publishTestRepo {
+		return fmt.Errorf("blocked_by in %s", repo)
+	}
+	if err := f.failBlockedBy[blockerID]; err != nil {
+		return err
+	}
+	f.blockedBy = append(f.blockedBy, [2]int64{int64(issueNumber), blockerID})
+	return nil
+}
+
 func (f *fakePublishGH) EditOperatorMarkerComment(_ context.Context, _ string, _ int, _ string, render func(string) string) (github.IssueMarkerCommentResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -66,7 +82,7 @@ func (f *fakePublishGH) EditOperatorMarkerComment(_ context.Context, _ string, _
 func (f *fakePublishGH) writes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.creates) + len(f.links) + len(f.notes)
+	return len(f.creates) + len(f.links) + len(f.blockedBy) + len(f.notes)
 }
 
 // newPublishTestEnv is a sessions env whose sessions open in publishTestRepo,
@@ -488,5 +504,154 @@ func TestSessionsListReportsPublish(t *testing.T) {
 				t.Errorf("publish = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSessionPublishBlockedByDependencies(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	body := map[string]any{
+		"rfc": map[string]any{"title": "RFC: better widgets", "body": "The spec."},
+		"children": []map[string]any{
+			{"title": "Step 1", "body": "Do one."},
+			{"title": "Step 2", "body": "Do two.", "blocked_by": []int{0}},
+			{"title": "Step 3", "body": "Do three.", "blocked_by": []int{0, 1, 0}},
+		},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	// RFC is #101 (9101); children are #102 (9102), #103 (9103), #104 (9104).
+	wantEdges := [][2]int64{{103, 9102}, {104, 9102}, {104, 9103}}
+	if len(gh.blockedBy) != len(wantEdges) {
+		t.Fatalf("blockedBy edges = %v, want %v", gh.blockedBy, wantEdges)
+	}
+	for i, want := range wantEdges {
+		if gh.blockedBy[i] != want {
+			t.Errorf("blockedBy[%d] = %v, want %v", i, gh.blockedBy[i], want)
+		}
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	kids, _ := out["children"].([]any)
+	if len(kids) != 3 {
+		t.Fatalf("children = %v", kids)
+	}
+	k0, _ := kids[0].(map[string]any)
+	if k0["blocked_by_linked"] != nil || k0["blocked_by_errors"] != nil {
+		t.Errorf("child 0 = %v, want no blocked_by fields", k0)
+	}
+	k1, _ := kids[1].(map[string]any)
+	if got, _ := k1["blocked_by_linked"].([]any); len(got) != 1 || got[0] != float64(102) {
+		t.Errorf("child 1 blocked_by_linked = %v, want [102]", k1["blocked_by_linked"])
+	}
+	k2, _ := kids[2].(map[string]any)
+	if got, _ := k2["blocked_by_linked"].([]any); len(got) != 2 || got[0] != float64(102) || got[1] != float64(103) {
+		t.Errorf("child 2 blocked_by_linked = %v, want [102 103]", k2["blocked_by_linked"])
+	}
+}
+
+func TestSessionPublishBlockedByFailureDoesNotFailPublish(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	gh.failBlockedBy = map[int64]error{9102: errors.New("boom ghp_secret1234567890")}
+	id := e.create(t, callerRW, "spec")
+	body := map[string]any{
+		"rfc": map[string]any{"title": "RFC: better widgets", "body": "The spec."},
+		"children": []map[string]any{
+			{"title": "Step 1", "body": "Do one."},
+			{"title": "Step 2", "body": "Do two.", "blocked_by": []int{0}},
+			{"title": "Step 3", "body": "Do three.", "blocked_by": []int{0, 1}},
+		},
+	}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish with failed blocked_by link = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.blockedBy) != 1 || gh.blockedBy[0] != [2]int64{104, 9103} {
+		t.Fatalf("blockedBy = %v, want only edge {104, 9103}", gh.blockedBy)
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	kids, _ := out["children"].([]any)
+	k1, _ := kids[1].(map[string]any)
+	errs1, _ := k1["blocked_by_errors"].([]any)
+	if len(errs1) != 1 || !strings.HasPrefix(fmt.Sprint(errs1[0]), "#102:") || strings.Contains(fmt.Sprint(errs1[0]), "secret1234567890") {
+		t.Errorf("child 1 blocked_by_errors = %v, want #102 error with token redacted", errs1)
+	}
+	if k1["blocked_by_linked"] != nil {
+		t.Errorf("child 1 blocked_by_linked = %v, want none", k1["blocked_by_linked"])
+	}
+	k2, _ := kids[2].(map[string]any)
+	if linked2, _ := k2["blocked_by_linked"].([]any); len(linked2) != 1 || linked2[0] != float64(103) {
+		t.Errorf("child 2 blocked_by_linked = %v, want [103]", k2["blocked_by_linked"])
+	}
+	if errs2, _ := k2["blocked_by_errors"].([]any); len(errs2) != 1 || !strings.HasPrefix(fmt.Sprint(errs2[0]), "#102:") {
+		t.Errorf("child 2 blocked_by_errors = %v, want [#102: ...]", errs2)
+	}
+}
+
+func TestSessionPublishBlockedByValidation(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	tooMany := make([]int, crux.UserSessionPublishMaxBlockedBy+1)
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			"rfc blocked_by",
+			map[string]any{
+				"rfc":      map[string]any{"title": "RFC", "body": "B", "blocked_by": []int{0}},
+				"children": []map[string]any{{"title": "c0", "body": "b0"}},
+			},
+		},
+		{
+			"negative index",
+			map[string]any{
+				"rfc":      map[string]any{"title": "RFC", "body": "B"},
+				"children": []map[string]any{{"title": "c0", "body": "b0", "blocked_by": []int{-1}}},
+			},
+		},
+		{
+			"out of range index",
+			map[string]any{
+				"rfc":      map[string]any{"title": "RFC", "body": "B"},
+				"children": []map[string]any{{"title": "c0", "body": "b0", "blocked_by": []int{1}}},
+			},
+		},
+		{
+			"self reference",
+			map[string]any{
+				"rfc":      map[string]any{"title": "RFC", "body": "B"},
+				"children": []map[string]any{{"title": "c0", "body": "b0", "blocked_by": []int{0}}},
+			},
+		},
+		{
+			"cycle",
+			map[string]any{
+				"rfc": map[string]any{"title": "RFC", "body": "B"},
+				"children": []map[string]any{
+					{"title": "c0", "body": "b0", "blocked_by": []int{1}},
+					{"title": "c1", "body": "b1", "blocked_by": []int{0}},
+				},
+			},
+		},
+		{
+			"over cap",
+			map[string]any{
+				"rfc": map[string]any{"title": "RFC", "body": "B"},
+				"children": []map[string]any{
+					{"title": "c0", "body": "b0"},
+					{"title": "c1", "body": "b1", "blocked_by": tooMany},
+				},
+			},
+		},
+	}
+	for _, tc := range cases {
+		if rec := e.publishReq(t, callerRW, id, tc.body, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: publish = %d %s, want 400", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	if gh.writes() != 0 {
+		t.Fatalf("invalid blocked_by wrote to GitHub: %+v", gh.creates)
 	}
 }
