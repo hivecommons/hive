@@ -1458,7 +1458,14 @@ func (s *HubServer) logSpokeProxyAuthUnresolved(hiveID, username string) {
 // gets no identity headers and no proof, so the spoke treats the request as
 // anonymous, exactly as before.
 func (s *HubServer) setPublicPathIdentity(w http.ResponseWriter, r *http.Request, hiveID string) {
-	username := s.getAuthUser(r)
+	// Identity comes from the hub session cookie only. nginx forwards the
+	// Authorization header of every auth_request subrequest, and a spoke's
+	// contributor registration token (sent as a Bearer on knowledgeExportPath)
+	// is not a GitHub token: validating it would send it to api.github.com/user
+	// and make every knowledge refresh a live GitHub round-trip (#23647).
+	probe := r.Clone(r.Context())
+	probe.Header.Del("Authorization")
+	username := s.getAuthUser(probe)
 	if username == "" {
 		return
 	}
