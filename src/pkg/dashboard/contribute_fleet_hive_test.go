@@ -251,6 +251,7 @@ func TestFleetWorkHiveScopeAndFilters(t *testing.T) {
 		`class="ops-scope active" data-scope="all"`,
 		`>Everyone</button>`,
 		`class="ops-scope" data-scope="hive"`,
+		`class="ops-scope" data-scope="contributor"`,
 		`class="ops-scope" data-scope="mine"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -296,6 +297,12 @@ function ids() { return rows.filter(workMatchesFilter).filter(workMatchesScope).
 assert.equal(ids(), 't1,h1,h2,h3', 'Everyone shows contributors and hive');
 currentScope = 'hive';
 assert.equal(ids(), 'h1,h2,h3', 'Hive shows only hive rows');
+currentScope = 'contributor';
+assert.equal(ids(), 't1', 'Contributor shows only contributor rows');
+assert.equal(workMatchesScope({task_id: 'old', status: 'in-progress'}), true, 'Contributor keeps a row from an older hub without who');
+currentFilter = 'review';
+assert.equal(ids(), '', 'Contributor + Review requests hides hive reviewer work');
+currentFilter = 'all';
 currentScope = 'mine';
 assert.equal(ids(), 't1', 'Mine is unchanged and never matches a hive row');
 currentScope = 'all';

@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Stage-072 contributor nudge → relay `fix-pr` task (hivecommons/hive#12436).
@@ -84,6 +85,7 @@ const (
 	fixPRStateOpen
 	// fixPRStateGone: merged, closed or deleted; the fix is dropped.
 	fixPRStateGone
+	fixPRStateHeadMoved
 )
 
 // WSFixPR is one red PR inside a fix-pr task_assign.
@@ -513,14 +515,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 			// The queue changed under the preview: look again.
 			continue
 		}
-		var d *fixqueue.Dispatch
-		if atBoundary {
-			d = sched.DispatchAtBoundary(user, cap)
-		} else {
-			d = sched.Dispatch(user, cap)
-		}
+		d := sched.DispatchChecked(user, cap, atBoundary, next)
 		if d == nil {
-			break
+			continue // A concurrent nudge or dispatch changed the preview.
 		}
 		// At a boundary the `ready` handler ships the returned message
 		// itself; pushing it here as well delivered the same task twice,
@@ -549,19 +546,25 @@ func fixTargetIdle(c *ContributorConnection) bool {
 	return c.currentTask == nil && len(c.fixTasks) == 0 && c.unseenPrimaryFix == "" && !c.busyElsewhere
 }
 
-// dropClosedFixes checks the PRs about to be dispatched to user. A PR that
-// merged or closed since it was queued, or whose queued conflict reason no
-// longer holds for its current head (fixReasonStale), leaves the queue
-// (logged), so no relay is sent to rework it. hold is true when a PR's state could not be
-// read: no fix is dispatched this tick (the relay gets ordinary work at a
-// boundary, see selectFixTask), and the next one asks again.
+// dropClosedFixes removes PRs whose queued work no longer applies (closed,
+// superseded CI head, carried in a stack or conflict cleared). A read error
+// holds the fix until the next pass; at a boundary the relay gets ordinary
+// work meanwhile.
 func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (dropped, hold bool) {
 	sched := h.fixQueue()
 	for _, it := range items {
-		state, reason, err := h.fixPRStateOf(context.Background(), it.Repo, it.Number)
+		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "username", user, "pr", it.Key(), "error", err)
 			return dropped, true
+		}
+		if state == fixPRStateHeadMoved {
+			if sched.RemoveQueued(user, it, fixRemoveReasonCleared) {
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a check failure from a superseded head", "username", user, "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
+			}
+			dropped = true
+			continue
 		}
 		if state != fixPRStateGone {
 			if stack, carried := h.fixCarriedIn(it.Repo, it.Number, it.HeadSHA); carried {
@@ -604,15 +607,16 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 	return cp.Stack, ok
 }
 
-// fixPRStateOf answers whether repo#number is still open, from the state
+// fixPRStateOf answers whether the queued PR is still open, from the state
 // cache when it holds the repo (a cached copy inside its freshness bound
 // costs nothing; an older one is re-read once), else with one PR read.
 // reason says "merged" or "closed" for a gone PR. A read that fails is an
-// error, never "open".
-func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number int) (fixPRState, string, error) {
+// error, never "open". For a check failure tied to a head, read the live PR
+// even if cached: after a restart the persisted nudge can predate a fix push.
+func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (fixPRState, string, error) {
 	// A bare configured name is qualified here so it is never read as
 	// "unchecked" (and so dispatched) for lack of an owner.
-	repo = h.canonicalRepoKey(repo)
+	repo, number := h.canonicalRepoKey(it.Repo), it.Number
 	if h.fixPRStateHook != nil {
 		return h.fixPRStateHook(ctx, repo, number)
 	}
@@ -626,7 +630,8 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number 
 	client := h.server.deps.GHClient
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPRStateRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	if view := client.ForgeStateView(); view != nil {
+	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure)
+	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
 			switch {
@@ -658,6 +663,15 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, repo string, number 
 		return fixPRStateGone, "merged", nil
 	case !strings.EqualFold(pr.GetState(), "open"):
 		return fixPRStateGone, "closed", nil
+	}
+	if verifyHead {
+		head := pr.GetHead().GetSHA()
+		if head == "" {
+			return fixPRStateUnchecked, "", errors.New("open PR has no head SHA")
+		}
+		if !strings.EqualFold(head, it.HeadSHA) {
+			return fixPRStateHeadMoved, head, nil
+		}
 	}
 	return fixPRStateOpen, "", nil
 }
@@ -996,14 +1010,9 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 // fix this connection holds, under the nonzero generation it was dispatched
 // with, counts: a stale, unknown, or unversioned decline releases nothing and
 // leaves every other task on the connection alone. The dispatch leaves the
-// connection and the scheduler's in-flight set, but its PRs are not put back
-// in this contributor's queue: a decline (out_of_contributor_scope, say) means
-// the work does not belong on this relay, and requeueing would hand it straight
-// back. No attempt, failure, or cooldown is recorded; the stage engine
-// re-nudges a PR that still needs a fix. That re-nudge still targets the PR's
-// author, so an out-of-scope relay can get it again and decline it once per
-// nudge interval; the slot is freed each time, but nothing yet keeps the PR off
-// this relay. It returns false when msg is not such a decline.
+// connection and the scheduler's in-flight set without counting a failed
+// attempt. Out-of-scope work is not requeued. A queued-fix preflight decline
+// names the PR it checked; other PRs in the batch and newer nudges survive.
 func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
 	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
 		return false
@@ -1026,13 +1035,29 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 		return true
 	}
 	user := c.profile.GitHubUsername
-	dropped := h.fixQueue().Drop(user, msg.TaskID)
+	var target *fixqueue.Item
+	switch msg.Reason {
+	case "fix_pr_closed", "fix_pr_head_moved", "fix_pr_no_failing_checks", "fix_pr_state_unverified":
+		for _, pr := range assign.FixPRs {
+			if strings.EqualFold(pr.Repo, msg.Repo) && pr.Number == msg.Number {
+				target = &fixqueue.Item{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA,
+					Cause: fixqueue.Cause{Check: firstOf(pr.FailingChecks), Signature: pr.Reason}}
+				break
+			}
+		}
+	}
+	dropped := h.fixQueue().DropTarget(user, msg.TaskID, target)
 	for _, it := range dropped {
 		h.forgetFixOwner(user, it.Key())
+		if target != nil {
+			// A ready may arrive before the stage pass sees the fix. Do not
+			// immediately rebuild the assignment the relay just handed back.
+			h.holdFixRecovery(user, it.Key(), time.Now())
+		}
 	}
-	h.logger.Info("[contribute-ws] fix-pr task declined by relay; released without requeue",
+	h.logger.Info("[contribute-ws] fix-pr task declined by relay",
 		"username", user, "task", msg.TaskID, "prs", len(dropped), "reason", reason)
-	if len(dropped) > 0 {
+	if len(dropped) > 0 || target != nil {
 		// Refill the freed slot with another queued fix, if any.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
 			h.dispatchFixes(user, conns, false)

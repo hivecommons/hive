@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.192.2)
+
+### Fixed
+
+- The contributor relay now ends a task as an environment failure with the new `memory_limit` failure reason when the container's memory limit OOM-kills the agent's commands 3 times in one task (`HIVE_OOM_KILL_FAIL_THRESHOLD`), instead of leaving the session to thrash (#23658).
+- Activity monitor "Waiting on you" now counts every PR the your-turn inbox does, and "Approve as-is" is disabled with the server's reason when the server marks `decide:approve` disabled.
+
 ## 2026-12-13 (v6.192.1)
 
 ### Fixed
