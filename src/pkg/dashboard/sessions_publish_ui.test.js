@@ -194,3 +194,21 @@ test('the list flag reaches the section and the user comes from /api/role', () =
   assert.match(html, /publish: data\.publish === true,/);
   assert.match(html, /_sessionsUser = data\.user \|\| '';/);
 });
+
+test('the empty dialog hand-off example is valid JSON with one kind, a GitHub umbrella marker and resolvable depends_on (#23702)', () => {
+  const { h } = load(D(true));
+  for (const status of ['running', 'exited']) {
+    const msg = h.sessionsPublishEmptyDialog(S({ status })).message;
+    const line = msg.split('in its worktree with:\n')[1].split('\n')[0];
+    const req = JSON.parse(line);
+    assert.ok(req.kind === 'rfc' || req.kind === 'feature', 'kind must be one string, got ' + JSON.stringify(req.kind));
+    assert.ok(Array.isArray(req.plan) && req.plan.length >= 2, 'the example shows a dependency between two tasks');
+    const ids = new Set(req.plan.map((t) => t.id));
+    for (const t of req.plan) {
+      for (const d of t.depends_on || []) assert.ok(ids.has(d) && d !== t.id, 'depends_on ' + d + ' of ' + t.id + ' must name another task of the plan');
+    }
+    assert.match(req.rfc.body, /<!-- spek:publish name=\S+ artifact_id=\S+ target=github -->/);
+    assert.match(msg, /"rfc"/);
+    assert.match(msg, /"feature"/);
+  }
+});
