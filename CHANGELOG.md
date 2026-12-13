@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.192.1)
+
+### Fixed
+
+- A cancelled check run whose name still holds an unexpanded `${{ matrix.* }}` expression no longer reads as a failing check when expanded runs of that job exist on the same head, so it stops blocking the PR and looping `fix-pr` dispatches (#23645).
+- A push-branch request the hive denies now withdraws the `hive/awaiting-ci` note from the status comment of the open PR whose head is that branch, so the PR no longer claims a fix was pushed and the sweep will merge when green.
+
 ## 2026-12-13 (v6.192.0)
 
 ### Added

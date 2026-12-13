@@ -1,1 +1,0 @@
-- A push-branch request the hive denies now withdraws the `hive/awaiting-ci` note from the status comment of the open PR whose head is that branch, so the PR no longer claims a fix was pushed and the sweep will merge when green.
