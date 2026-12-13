@@ -89,9 +89,54 @@ func TestReviewModelsSelect(t *testing.T) {
 		if got := SelectReviewModel(claudeFirst, "opus", "claude", "pinned"); got.Model != "gpt-6.1-sol" || got.Fallback {
 			t.Fatalf("opus author must skip the claude reviewer: %+v", got)
 		}
-		// auto is unchanged: its family is unknown, so nothing is excluded.
-		if got := SelectReviewModel(cfg, "auto", "claude", "pinned"); got.Model != "gemini-2.5-flash" || got.Fallback {
-			t.Fatalf("auto author selection changed: %+v", got)
+		// auto has an unknown family, so exclude_author_family fails closed to fallback.
+		if got := SelectReviewModel(cfg, "auto", "claude", "pinned"); !got.Fallback || got.Model != "pinned" {
+			t.Fatalf("auto author must fail closed to fallback under exclude_author_family: %+v", got)
+		}
+	})
+	t.Run("exclude author family fails closed on unknown author or candidate family", func(t *testing.T) {
+		mixed := []ReviewModelPoolEntry{
+			{Backend: "gemini", Model: "gemini-2.5-flash"},
+			{Backend: "claude", Model: "claude-opus-5-5"},
+			{Backend: "codex", Model: "gpt-6.1-sol"},
+		}
+		for _, author := range []string{
+			"gemini-pro-orchestrator",
+			"gemini-pro-orchestrator-neon",
+			"google/gemini-pro-orchestrator-neon",
+			"auto",
+			"unknown",
+			"",
+		} {
+			skipCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
+			if got := SelectReviewModel(skipCfg, author, "claude", "pinned"); !got.Fallback || !got.Skip || got.Model != "" {
+				t.Fatalf("author %q with skip fallback selected pool entry instead of skipping: %+v", author, got)
+			}
+			humanCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackRequiresHuman}
+			if got := SelectReviewModel(humanCfg, author, "claude", "pinned"); !got.Fallback || !got.RequiresHuman || got.Model != "pinned" {
+				t.Fatalf("author %q with requires_human fallback selected pool entry instead of holding: %+v", author, got)
+			}
+			pinnedCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true}
+			if got := SelectReviewModel(pinnedCfg, author, "claude", "pinned"); !got.Fallback || got.Skip || got.RequiresHuman || got.Model != "pinned" {
+				t.Fatalf("author %q with pinned fallback selected pool entry instead of pinned: %+v", author, got)
+			}
+		}
+
+		// Unknown pool candidate family is also skipped when ExcludeAuthorFamily is on.
+		unknownCandidatePool := []ReviewModelPoolEntry{
+			{Backend: "agy", Model: "gemini-pro-orchestrator-neon"},
+			{Backend: "gemini", Model: "auto"},
+			{Backend: "codex", Model: "gpt-6.1-sol"},
+		}
+		cfg := ReviewModelsConfig{Pool: unknownCandidatePool, ExcludeAuthorFamily: true}
+		if got := SelectReviewModel(cfg, "claude-opus-5-5", "claude", "pinned"); got.Fallback || got.Model != "gpt-6.1-sol" {
+			t.Fatalf("unknown candidate family was not skipped: %+v", got)
+		}
+
+		// With ExcludeAuthorFamily disabled, unknown author family still picks from the pool.
+		noFamilyCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: false, Fallback: ReviewModelsFallbackSkip}
+		if got := SelectReviewModel(noFamilyCfg, "gemini-pro-orchestrator-neon", "claude", "pinned"); got.Fallback || got.Skip || got.Model != "gemini-2.5-flash" {
+			t.Fatalf("exclude_author_family=false should not fail closed on unknown family: %+v", got)
 		}
 	})
 	t.Run("WithPool keeps exclusions and fallback", func(t *testing.T) {
