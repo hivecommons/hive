@@ -1,0 +1,1 @@
+- Hub and contributor images now ship omp 19.6.0 (was 19.5.1), matching v5 so the pinned OMP smoke version check passes.
