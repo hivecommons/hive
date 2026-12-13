@@ -19,8 +19,7 @@
     function linuxWidgetsEsc(value) { return escapeHtml(String(value == null ? '' : value)); }
     function linuxWidgetsWhen(iso) {
       if (!iso) return 'never';
-      const d = new Date(iso);
-      return isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+      return formatDashboardDateTime(iso, undefined, String(iso));
     }
 
     function openLinuxWidgetsDialog() {
@@ -37,7 +36,7 @@
       overlay.innerHTML = `<div class="config-modal linux-widgets-modal" role="dialog" aria-modal="true" aria-labelledby="linux-widgets-title-h">
         <header class="feedback-header">
           <div><h2 id="linux-widgets-title-h" class="modal-h">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
-          <button class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
+          <button data-ux-tier="intermediate" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
         </header>
         <div class="feedback-body modal-scroll">
           <fieldset class="linux-widgets-group"><legend>Desktop</legend>${desktops}</fieldset>
@@ -48,7 +47,7 @@
           </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
           <p class="iphone-widget-note">Keys are named "&lt;name&gt; · &lt;widget&gt;". Leave the name empty to use the desktop's name.</p>
-          <button type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
           <div id="linux-widgets-results" class="linux-widgets-results" aria-live="polite"></div>
           <h3 class="modal-h">Linux widget keys</h3>
           <p class="iphone-widget-note">The macOS and iPhone widgets keep their own key; it is not listed here and nothing here changes it. <a href="${LINUX_WIDGET_DOCS_URL}" target="_blank" rel="noopener noreferrer">Guide ↗</a></p>
@@ -130,9 +129,9 @@
         : 'Then right-click the desktop or a panel, choose Add Widgets, and search for "Hive".';
       const rows = data.widgets.map((w, i) => `<li class="linux-widgets-result">
           <strong>${linuxWidgetsEsc(LINUX_WIDGET_LABELS[w.widget] || w.widget)}</strong> <span class="muted-xs">key "${linuxWidgetsEsc(w.keyName)}"</span><br>
-          <button type="button" class="hv-btn btn-primary btn-sm" data-action="linuxWidgetsCopyCommand" data-arg0="${i}">Copy install command</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowCommand" data-arg0="${i}">Show command</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowFiles" data-arg0="${i}">Files</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" data-action="linuxWidgetsCopyCommand" data-arg0="${i}">Copy install command</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowCommand" data-arg0="${i}">Show command</button>
+          <button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsShowFiles" data-arg0="${i}">Files</button>
         </li>`).join('');
       box.innerHTML = `<p class="iphone-widget-note">Paste each command into a terminal on your ${linuxWidgetsEsc(desktop)} desktop. ${linuxWidgetsEsc(after)} Each key is shown only now; to replace a lost key, export the widget again.</p><ol class="linux-widgets-list">${rows}</ol>`;
     }
@@ -199,7 +198,7 @@
           <td>${linuxWidgetsEsc(LINUX_WIDGET_DESKTOPS[k.target] || k.target)}</td>
           <td>${linuxWidgetsEsc(linuxWidgetsWhen(k.createdAt))}</td>
           <td>${linuxWidgetsEsc(linuxWidgetsWhen(k.lastUsedAt))}</td>
-          <td><button type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsRevoke" data-arg0="${linuxWidgetsEsc(k.id)}" data-arg1="${linuxWidgetsEsc(k.name)}">Revoke</button></td>
+          <td><button data-ux-tier="intermediate" type="button" class="hv-btn btn-secondary btn-sm" data-action="linuxWidgetsRevoke" data-arg0="${linuxWidgetsEsc(k.id)}" data-arg1="${linuxWidgetsEsc(k.name)}">Revoke</button></td>
         </tr>`).join('');
       box.innerHTML = `<p class="iphone-widget-note">${keys.length} of ${Number(data.max) || 20} Linux widget keys in use.</p>
         <table class="linux-widgets-table"><thead><tr><th>Name</th><th>Desktop</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;

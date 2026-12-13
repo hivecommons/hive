@@ -104906,8 +104906,7 @@ function burnAreaChart() {
     function linuxWidgetsEsc(value) { return escapeHtml(String(value == null ? '' : value)); }
     function linuxWidgetsWhen(iso) {
       if (!iso) return 'never';
-      const d = new Date(iso);
-      return isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+      return formatDashboardDateTime(iso, undefined, String(iso));
     }
 
     function openLinuxWidgetsDialog() {
