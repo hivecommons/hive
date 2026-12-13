@@ -16444,6 +16444,22 @@ test('#13946 agy Gemini ignores an exhausted 3p window but Claude/GPT and Gemini
   assert.strictEqual(run('mystery-model', limits).admit, false, 'unknown model stays conservative');
 });
 
+test('#23586 agy Orchestrator ids evaluate both the Gemini and 3p quota pools', () => {
+  const run = (model, lim) => loadRelay({ env: { AGENT_BACKEND: 'agy', AGENT_MODEL: model,
+    HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify({ state: 'available', limits: lim }) } })
+    .evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+  const claudeOut = [{ id: '3p-5h', kind: 'short', pct_remaining: 0 }, { id: 'gemini-5h', kind: 'short', pct_remaining: 99 }];
+  for (const model of ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'Gemini-Pro-Orchestrator-Argon']) {
+    const d = run(model, claudeOut);
+    assert.strictEqual(d.admit, false, `${model}: a Claude planner/executor may draw from the exhausted 3p pool`);
+    assert.strictEqual(d.window_id, '3p-5h');
+    const g = run(model, [{ id: '3p-5h', kind: 'short', pct_remaining: 99 }, { id: 'gemini-5h', kind: 'short', pct_remaining: 0 }]);
+    assert.strictEqual(g.admit, false, `${model}: the Gemini pool still holds`);
+    assert.strictEqual(g.window_id, 'gemini-5h');
+  }
+  assert.strictEqual(run('gemini-3.8-flash-high', claudeOut).admit, true, 'plain Gemini ids still ignore the 3p pool');
+});
+
 test('#6951 a recognized kind is held as `guarded`, an unrecognized one as `guarded_unknown_window`', () => {
   // The two holds are identical in effect. They are named differently so an
   // operator reading the banner can tell "your weekly quota is low" apart from

@@ -664,10 +664,10 @@ func deliverReEngagement(
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
 			level := slog.LevelWarn
-			// Pool contention is expected backpressure: retry on a later sweep.
-			// Keep it below WARN so slogfeed does not file a runtime defect
-			// for a healthy shared pool refusing another session (#15350).
-			if isSharedPoolBusyErr(err) {
+			// Active-turn and pool contention are expected backpressure: retry on
+			// a later sweep. Keep below WARN so slogfeed does not file a runtime
+			// defect for a busy agent or healthy shared pool (#15350, #23575).
+			if isKickBackpressureErr(err) {
 				level = slog.LevelInfo
 			}
 			logger.Log(context.Background(), level, "re-engagement kick undeliverable; budget not charged",

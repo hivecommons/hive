@@ -301,6 +301,13 @@ func Family(model string) string {
 // settings, which can be Claude models, so the "gemini" prefix does not name
 // the run's family. Until the pair is recorded the family is Unknown, which
 // keeps review-independence checks from treating the run as gemini-only.
+// IsOrchestrator reports whether model names an agy Orchestrator id, in any
+// spelling Canonical accepts. The attribution resolver uses it to decide when
+// to record the run's planner and executor (hivecommons/hive#23583).
+func IsOrchestrator(model string) bool {
+	return isOrchestrator(Canonical(model))
+}
+
 func isOrchestrator(canonical string) bool {
 	return strings.HasPrefix(canonical, "gemini-") && strings.Contains(canonical, "-orchestrator")
 }
