@@ -199,6 +199,7 @@ func (s *Server) registerSessionRoutes() {
 	s.mux.HandleFunc("POST /api/sessions/{id}/publish", s.handleSessionPublish)
 	s.mux.HandleFunc("GET /api/sessions/{id}/publish-requests", s.handleSessionPublishRequests)
 	s.mux.HandleFunc("POST /api/sessions/{id}/publish-request", s.handleSessionPublishRequest)
+	s.mux.HandleFunc("POST /api/sessions/{id}/publish-guidance", s.handleSessionPublishGuidance)
 }
 
 // sessionsRuntime returns the runtime when the feature is enabled and wired.

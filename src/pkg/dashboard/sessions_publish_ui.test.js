@@ -24,25 +24,32 @@ assert.ok(publishStart > headEnd && publishEnd > publishStart, 'publish block no
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 // load builds one sandbox from the helper, header and publish blocks. api is
-// what the fake sessionsApi answers; prompt is what the name dialog returns.
+// what the fake sessionsApi answers; prompt is what the name dialog returns;
+// confirm is what hiveConfirm returns for sending hand-off instructions.
 function load(data, opts) {
   const o = opts || {};
   const toasts = [];
   const calls = [];
   const prompts = [];
+  const confirms = [];
+  const alerts = [];
+  const queueRefreshes = [];
   const opened = [];
   const body = html.slice(helpersStart, helpersEnd) + '\n' + html.slice(headStart, headEnd) + '\n' + html.slice(publishStart, publishEnd)
-    + '\nreturn { sessionsCanPublish, sessionsCheckPublishName, sessionsPublishResultText, sessionsHeaderHtml, sessionsPublish, sessionsPublishRequestNames,'
+    + '\nreturn { sessionsCanPublish, sessionsCheckPublishName, sessionsPublishResultText, sessionsHeaderHtml, sessionsPublish, sessionsPublishRequestNames, sessionsPublishEmptyDialog, sessionsPublishGuidanceQueuedText,'
     + ' setData: (d) => { _sessionsData = d; }, setRole: (r, u) => { _sessionsRole = r; _sessionsUser = u; } };';
   const win = { open: (url, target, features) => opened.push([url, target, features]) };
-  const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'sessionsApi', body);
+  const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'hiveConfirm', 'hiveAlert', 'sessionsRefreshQueueUI', 'sessionsApi', body);
   const h = fn(win, esc,
     (msg, type, extra) => toasts.push({ msg, type, extra }),
     (cfg) => { prompts.push(cfg); return Promise.resolve(o.prompt === undefined ? 'my-spec' : o.prompt); },
+    (cfg) => { confirms.push(cfg); return Promise.resolve(!!o.confirm); },
+    (msg, title) => { alerts.push({ msg, title }); return Promise.resolve(); },
+    (s) => { queueRefreshes.push(s); },
     (p, method, b) => { calls.push([p, method, b]); return o.api ? o.api(p, method, b) : Promise.resolve({ ok: true, requests: ['my-spec'], publish: {} }); });
   h.setData(data);
   h.setRole(o.role === undefined ? 'read-write' : o.role, o.user === undefined ? 'alice' : o.user);
-  return { h, toasts, calls, prompts, opened };
+  return { h, toasts, calls, prompts, confirms, alerts, queueRefreshes, opened };
 }
 
 const S = (extra) => Object.assign({ id: 'abc123', name: 'spec', group: '', vendor: 'claude', creator: 'alice', status: 'running', workspace_repo: 'org/repo' }, extra || {});
@@ -81,18 +88,51 @@ test('enabled: a refusal or failure toasts the server error; a cancelled prompt 
   assert.deepStrictEqual(cancelled.toasts, []);
 });
 
-test('enabled: no handed-over request says so plainly and posts nothing', async () => {
-  const env = load(D(true), { api: () => Promise.resolve({ ok: true, requests: [] }) });
-  await env.h.sessionsPublish('abc123');
-  assert.deepStrictEqual(env.prompts, []);
-  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined]]);
-  assert.strictEqual(env.toasts.length, 1);
-  assert.strictEqual(env.toasts[0].type, 'error');
-  assert.match(env.toasts[0].msg, /has not handed over a spec yet/);
-  assert.match(env.toasts[0].msg, /\.hive\/outbound\/publish-<name>\.json/);
-  assert.deepStrictEqual(env.h.sessionsPublishRequestNames({ requests: ['ok-name', 'bad name', '', '../x'] }), ['ok-name']);
-  assert.deepStrictEqual(env.h.sessionsPublishRequestNames(null), []);
-  assert.deepStrictEqual(env.h.sessionsPublishRequestNames({}), []);
+test('enabled: no handed-over request shows the schema without citing old guidance, and lets a running session send hand-off instructions', async () => {
+  const declined = load(D(true), { api: () => Promise.resolve({ ok: true, requests: [] }), confirm: false });
+  await declined.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(declined.prompts, []);
+  assert.deepStrictEqual(declined.alerts, []);
+  assert.deepStrictEqual(declined.calls, [['/abc123/publish-requests', 'GET', undefined]]);
+  assert.strictEqual(declined.confirms.length, 1);
+  assert.strictEqual(declined.confirms[0].confirmLabel, 'Send hand-off instructions');
+  assert.strictEqual(declined.confirms[0].danger, false);
+  assert.match(declined.confirms[0].message, /has not handed over a spec yet/);
+  assert.match(declined.confirms[0].message, /\.hive\/outbound\/publish-<name>\.json/);
+  assert.match(declined.confirms[0].message, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\]\}/);
+  assert.match(declined.confirms[0].message, /at most 20 children/);
+  assert.doesNotMatch(declined.confirms[0].message, /hand-off guidance describes/);
+  assert.deepStrictEqual(declined.toasts, []);
+  assert.deepStrictEqual(declined.h.sessionsPublishRequestNames({ requests: ['ok-name', 'bad name', '', '../x'] }), ['ok-name']);
+  assert.deepStrictEqual(declined.h.sessionsPublishRequestNames(null), []);
+  assert.deepStrictEqual(declined.h.sessionsPublishRequestNames({}), []);
+
+  const queue = { length: 1, position: 1, items: [{ id: '1', user: 'alice', submit: true, bytes: 500, mine: true }] };
+  const sent = load(D(true), {
+    confirm: true,
+    api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: [] } : { ok: true, queued: { id: '1', position: 1 }, queue })
+  });
+  await sent.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(sent.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-guidance', 'POST', {}]]);
+  assert.strictEqual(sent.queueRefreshes.length, 1);
+  assert.deepStrictEqual(sent.queueRefreshes[0].queue, queue);
+  assert.deepStrictEqual(sent.toasts.map((t) => [t.msg, t.type]), [['Hand-off instructions sent to spec (delivered when the prompt is idle). Open Publish spec… again once it writes the file.', 'success']]);
+
+  const failed = load(D(true), {
+    confirm: true,
+    api: (p, method) => method === 'GET' ? Promise.resolve({ ok: true, requests: [] }) : Promise.reject(new Error('session is not running'))
+  });
+  await failed.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(failed.toasts.map((t) => [t.msg, t.type]), [['Could not send hand-off instructions: session is not running', 'error']]);
+
+  const ended = load(D(true, [S({ status: 'ended' })]), { api: () => Promise.resolve({ ok: true, requests: [] }), confirm: true });
+  await ended.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(ended.confirms, []);
+  assert.deepStrictEqual(ended.calls, [['/abc123/publish-requests', 'GET', undefined]]);
+  assert.strictEqual(ended.alerts.length, 1);
+  assert.match(ended.alerts[0].msg, /Resume the session/);
+  assert.match(ended.alerts[0].msg, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\]\}/);
+  assert.doesNotMatch(ended.alerts[0].msg, /hand-off guidance describes/);
 });
 
 test('disabled: no Publish action in the menu and no request', async () => {
