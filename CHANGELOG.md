@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.178.2)
+
+### Fixed
+
+- A transient tmux failure (a timed-out or busy probe) no longer marks a running Inception session as ended, so Resume no longer replaces its live pane. (#23433)
+
 ## 2026-12-13 (v6.178.1)
 
 ### Fixed
