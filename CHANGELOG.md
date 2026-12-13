@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.184.1)
+
+### Fixed
+
+- **Give direction on a PR whose fixer gave up now sends a fix.** The owner's direction on a head whose fix-attempt budget was spent was recorded and un-parked the PR to 070, but the dispatcher still refused the fix as `fix-attempts-exhausted` and the stage pass put the PR back at `085` (`fixer-exhausted:N`) within minutes. A direction recorded after the newest fix kick now earns that head one more fix, carrying the direction text, and the PR stays fixing until it is kicked; once that fix is spent with no new head, the PR parks at 085 as before (#23538).
+
 ## 2026-12-13 (v6.184.0)
 
 ### Added
