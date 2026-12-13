@@ -115,7 +115,7 @@ func TestSessionPublishAttemptSurvivesALostResponse(t *testing.T) {
 // what was filed and why it stopped, never as published.
 func TestSessionPublishAttemptRecordsAPartialPublish(t *testing.T) {
 	e, gh, _ := newPublishRequestEnv(t, publishOn())
-	gh.failOn = "Part one"
+	gh.failOn = "[spektacular] Part one"
 	id := e.create(t, callerRW, "spec")
 	if rec := e.publishRequestReq(t, callerRW, id, `{"name":"plan","attempt":"`+testPublishAttempt+`"}`); rec.Code != http.StatusBadGateway {
 		t.Fatalf("publish = %d %s, want 502", rec.Code, rec.Body.String())
