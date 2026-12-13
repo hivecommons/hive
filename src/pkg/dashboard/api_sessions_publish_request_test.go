@@ -307,6 +307,38 @@ func TestSessionPublishRequestNeedsAPusher(t *testing.T) {
 	}
 }
 
+func TestSessionPublishRequestBlockedBy(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	rt.files["deps"] = []byte(`{"rfc":{"title":"RFC: ordered","body":"The spec."},"children":[{"title":"First","body":"Do 1."},{"title":"Second","body":"Do 2.","blocked_by":[0]}]}`)
+	id := e.create(t, callerRW, "spec")
+	rec := e.publishRequestReq(t, callerRW, id, `{"name":"deps"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("publish-request with blocked_by = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.blockedBy) != 1 || gh.blockedBy[0] != [2]int64{103, 9102} {
+		t.Fatalf("blockedBy = %v, want [{103 9102}]", gh.blockedBy)
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	kids, _ := out["children"].([]any)
+	k1, _ := kids[1].(map[string]any)
+	if linked, _ := k1["blocked_by_linked"].([]any); len(linked) != 1 || linked[0] != float64(102) {
+		t.Errorf("child 1 blocked_by_linked = %v, want [102]", k1["blocked_by_linked"])
+	}
+}
+
+func TestSessionPublishRequestRejectsInvalidBlockedBy(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	rt.files["cycle"] = []byte(`{"rfc":{"title":"RFC: bad","body":"B"},"children":[{"title":"A","body":"a","blocked_by":[1]},{"title":"B","body":"b","blocked_by":[0]}]}`)
+	id := e.create(t, callerRW, "spec")
+	rec := e.publishRequestReq(t, callerRW, id, `{"name":"cycle"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("publish-request with cycle = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Fatalf("invalid blocked_by pushed %d or wrote %d times", rt.pushCount(), gh.writes())
+	}
+}
+
 func TestSessionPublishRequestOnlyTheCreator(t *testing.T) {
 	e, gh, rt := newPublishRequestEnv(t, publishOn())
 	shared := e.createShared(t, callerRW, "jam")

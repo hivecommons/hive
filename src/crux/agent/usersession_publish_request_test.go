@@ -222,3 +222,41 @@ func TestReadPublishRequestMissing(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestPublishRequestBlockedBy(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	valid := `{"rfc":{"title":"RFC: thing","body":"why"},"children":[{"title":"c0","body":"b0"},{"title":"c1","body":"b1","blocked_by":[0,0]},{"title":"c2","body":"b2","blocked_by":[0,1]}]}`
+	if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(valid), true); err != nil {
+		t.Fatalf("valid blocked_by rejected: %v", err)
+	}
+	req, err := r.ReadPublishRequest(testSessionID, "", testPublishName)
+	if err != nil {
+		t.Fatalf("reading valid blocked_by: %v", err)
+	}
+	if len(req.Children[0].BlockedBy) != 0 {
+		t.Errorf("child 0 blocked_by = %v, want empty", req.Children[0].BlockedBy)
+	}
+	if len(req.Children[1].BlockedBy) != 1 || req.Children[1].BlockedBy[0] != 0 {
+		t.Errorf("child 1 blocked_by = %v, want [0]", req.Children[1].BlockedBy)
+	}
+	if len(req.Children[2].BlockedBy) != 2 || req.Children[2].BlockedBy[0] != 0 || req.Children[2].BlockedBy[1] != 1 {
+		t.Errorf("child 2 blocked_by = %v, want [0 1]", req.Children[2].BlockedBy)
+	}
+
+	tooMany := strings.Repeat("0,", crux.UserSessionPublishMaxBlockedBy) + "0"
+	for _, bad := range []string{
+		`{"rfc":{"title":"t","body":"b","blocked_by":[0]},"children":[{"title":"c0","body":"b0"}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0","blocked_by":[-1]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0","blocked_by":[1]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0","blocked_by":[0]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0","blocked_by":[1]},{"title":"c1","body":"b1","blocked_by":[0]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0"},{"title":"c1","body":"b1","blocked_by":[2]},{"title":"c2","body":"b2","blocked_by":[1]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0"},{"title":"c1","body":"b1","blocked_by":[` + tooMany + `]}]}`,
+		`{"rfc":{"title":"t","body":"b"},"children":[{"title":"c0","body":"b0","blocked_by":["7d23c361"]}]}`,
+	} {
+		if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(bad), true); err == nil {
+			t.Errorf("invalid blocked_by accepted: %s", bad)
+		}
+	}
+}

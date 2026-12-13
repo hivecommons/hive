@@ -95,6 +95,7 @@ const (
 type sessionPublishClient interface {
 	CreateIssue(ctx context.Context, req github.CreateIssueRequest) (github.CreateIssueResult, error)
 	AddSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
+	AddBlockedBy(ctx context.Context, repo string, issueNumber int, blockerID int64) error
 	EditOperatorMarkerComment(ctx context.Context, repo string, number int, marker string, render func(previous string) string) (github.IssueMarkerCommentResult, error)
 }
 
@@ -112,11 +113,12 @@ type sessionPushedBranch struct {
 	Commit string `json:"commit"`
 }
 
-// sessionPublishIssue is one issue of the request: a title and a markdown
-// body.
+// sessionPublishIssue is one issue of the request: a title, a markdown body,
+// and (for children) optional 0-based indexes into children that block it.
 type sessionPublishIssue struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	BlockedBy []int  `json:"blocked_by,omitempty"`
 }
 
 // sessionPublishBody is the body of POST /api/sessions/{id}/publish.
@@ -141,7 +143,13 @@ type sessionPublishedIssue struct {
 	// sub-issue of the RFC; LinkError says why it was not.
 	Linked    bool   `json:"linked,omitempty"`
 	LinkError string `json:"link_error,omitempty"`
-	// id is the issue's database id, which the sub-issues API takes.
+	// BlockedByLinked (children only) lists the blocker issue numbers that
+	// were recorded as GitHub "blocked by" dependencies of this child;
+	// BlockedByErrors records any blocker link that failed.
+	BlockedByLinked []int    `json:"blocked_by_linked,omitempty"`
+	BlockedByErrors []string `json:"blocked_by_errors,omitempty"`
+	// id is the issue's database id, which the sub-issues and blocked-by
+	// APIs take.
 	id int64
 }
 
@@ -230,7 +238,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with only "push" pushes the branch and files no issue.
-	fileIssues := !body.Push || body.RFC != (sessionPublishIssue{}) || len(body.Children) > 0
+	fileIssues := !body.Push || body.RFC.Title != "" || body.RFC.Body != "" || len(body.RFC.BlockedBy) > 0 || len(body.Children) > 0
 	var rfc sessionPublishIssue
 	var children []sessionPublishIssue
 	if fileIssues {
@@ -341,6 +349,17 @@ func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []ses
 		seen[key] = true
 		children = append(children, child)
 	}
+	childBlockedBy := make([][]int, len(children))
+	for i, c := range children {
+		childBlockedBy[i] = c.BlockedBy
+	}
+	deduped, err := crux.ValidateUserSessionPublishBlockedBy(rfc.BlockedBy, childBlockedBy)
+	if err != nil {
+		return sessionPublishIssue{}, nil, err
+	}
+	for i := range children {
+		children[i].BlockedBy = deduped[i]
+	}
 	return rfc, children, nil
 }
 
@@ -362,7 +381,11 @@ func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (session
 	case len(body) > sessionPublishMaxBodyBytes:
 		return sessionPublishIssue{}, fmt.Errorf("%s.body is larger than %d bytes", field, sessionPublishMaxBodyBytes)
 	}
-	return sessionPublishIssue{Title: title, Body: neutraliseSessionPublishMarkers(body)}, nil
+	var blockedBy []int
+	if len(in.BlockedBy) > 0 {
+		blockedBy = append([]int(nil), in.BlockedBy...)
+	}
+	return sessionPublishIssue{Title: title, Body: neutraliseSessionPublishMarkers(body), BlockedBy: blockedBy}, nil
 }
 
 // neutraliseSessionPublishMarkers escapes every HTML comment opener in text
@@ -396,9 +419,11 @@ func (s *Server) endSessionPublish(id string) {
 }
 
 // publishSessionIssues files the RFC in repo and then each child, linking
-// each new child as a sub-issue of the RFC. It stops at the first create
-// that fails and returns what was filed so far with the error. A failed
-// sub-issue link is reported on the child and does not stop the publish.
+// each new child as a sub-issue of the RFC, and after every child exists,
+// linking any declared blocked-by dependencies between children. It stops at
+// the first create that fails and returns what was filed so far with the
+// error. Failed sub-issue or blocked-by links are reported on the child and do
+// not stop the publish.
 func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	entry := dashboardActorEntry("Filed for Inception (spek) session `"+sessionID+"`", actor, "", time.Now())
@@ -429,6 +454,23 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 			}
 		}
 		res.Children = append(res.Children, child)
+	}
+	for i, c := range children {
+		for _, b := range c.BlockedBy {
+			if b < 0 || b >= len(res.Children) || b == i {
+				continue
+			}
+			blocker := res.Children[b]
+			if blocker.id <= 0 {
+				res.Children[i].BlockedByErrors = append(res.Children[i].BlockedByErrors, fmt.Sprintf("#%d: GitHub returned no issue id to link", blocker.Number))
+				continue
+			}
+			if err := gh.AddBlockedBy(ctx, repo, res.Children[i].Number, blocker.id); err != nil {
+				res.Children[i].BlockedByErrors = append(res.Children[i].BlockedByErrors, fmt.Sprintf("#%d: %s", blocker.Number, redactTokens(err.Error())))
+			} else {
+				res.Children[i].BlockedByLinked = append(res.Children[i].BlockedByLinked, blocker.Number)
+			}
+		}
 	}
 	return res, nil
 }
