@@ -2,7 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"sort"
@@ -320,6 +322,24 @@ func (c *Client) fetchStackContainmentCommits(ctx context.Context, owner, repoNa
 	for page := 0; page < stackContainmentMaxCommitPages; page++ {
 		cmp, resp, err := c.client.Repositories.CompareCommits(WithRESTCaller(ctx, "hive:stack_carried_containment"), owner, repoName, base, headSHA, opts)
 		if err != nil {
+			if isNoCommonAncestorCompareError(err) {
+				// GitHub answers 404 "No common ancestor between
+				// <base> and <head>" when the two histories share no
+				// ancestor (e.g. a PR head on unrelated history to
+				// the default branch). That verdict is immutable for
+				// this (base, headSHA) pair - both sides are fixed
+				// SHAs/branch tips read this sweep - so it is not a
+				// transient failure to warn about and retry every
+				// sweep (hivecommons/hive#23498: 113 warnings in
+				// 10m for one orphan head). Return the empty set as
+				// a successful read: the caller caches it keyed by
+				// headSHA for the containment TTL, so recognition
+				// simply finds no carries over the default branch
+				// and re-reads only after expiry or a new head.
+				// Body-line and Depends-on recognition are
+				// unaffected; only this containment signal rests.
+				return map[string]bool{}, nil
+			}
 			return nil, fmt.Errorf("comparing %s %s...%s for stack-carried recognition: %w", repo, base, headSHA, err)
 		}
 		if cmp != nil {
@@ -335,6 +355,27 @@ func (c *Client) fetchStackContainmentCommits(ctx context.Context, owner, repoNa
 		opts.Page = resp.NextPage
 	}
 	return shas, nil
+}
+
+// isNoCommonAncestorCompareError reports whether err is GitHub's 404
+// "No common ancestor between <base> and <head>" compare verdict. Only
+// that exact verdict is permanent for a (base, head) pair; any other 404
+// (missing repository, unknown ref) and every non-404 failure stay on
+// the warn-and-retry path in stackContainmentCarriers.
+func isNoCommonAncestorCompareError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ghErr *gh.ErrorResponse
+	if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound &&
+		strings.Contains(strings.ToLower(ghErr.Message), "no common ancestor") {
+		return true
+	}
+	// Fall back to the rendered text for wrapped or untyped errors whose
+	// Error() still carries both markers; a typed 404 with a different
+	// message must not slip through here, so this only adds evidence.
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "404") && strings.Contains(text, "no common ancestor")
 }
 
 // Detection traffic bounds and cache lifetimes. All named constants: the
