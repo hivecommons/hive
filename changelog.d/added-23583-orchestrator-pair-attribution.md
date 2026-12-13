@@ -1,0 +1,1 @@
+- PR attribution for an agy Orchestrator run now records the planner and executor saved in the agent's agy settings (`orchestrator_planner`, `orchestrator_executor` and their efforts), or `unknown` when they cannot be read.
