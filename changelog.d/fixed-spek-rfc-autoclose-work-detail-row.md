@@ -1,1 +1,0 @@
-- A delivered Spek RFC labelled `proposal` now closes with its last child even when the enumeration lists it only as a work-detail row, which carries no body (#23709).

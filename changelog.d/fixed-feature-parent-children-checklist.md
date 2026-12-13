@@ -1,1 +1,0 @@
-- A multi-task feature published from an Inception session now lists its filed children on the feature issue as a `- [ ] #N — Title` Children checklist, so each entry is ticked when its child completes (#23696).

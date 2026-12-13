@@ -1,1 +1,0 @@
-- A Spek RFC or feature parent with a plan is no longer auto-closed while a planned task still has no filed child, even when every child filed so far is closed (#23693).

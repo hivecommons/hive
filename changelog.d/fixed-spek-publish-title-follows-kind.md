@@ -1,1 +1,0 @@
-- Changing **Publish as** in the Publish spec… dialog now files the title the chosen kind needs: an RFC gets an `RFC: ` prefix so it is held for discussion, and a feature drops `RFC:` even behind an existing `[spektacular]` tag (#23706).

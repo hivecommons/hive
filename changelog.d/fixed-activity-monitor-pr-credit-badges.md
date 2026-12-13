@@ -1,1 +1,0 @@
-- Activity Monitor PR rows now show the role credit badges from the PR body's `hive:credit` marker, in order, as issue rows already did (#23707).
