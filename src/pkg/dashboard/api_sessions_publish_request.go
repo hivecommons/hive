@@ -137,7 +137,7 @@ func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Req
 // in the queue), so sessions created before publishing was enabled can receive
 // the hand-over file format without retyping it (#23544).
 func (s *Server) handleSessionPublishGuidance(w http.ResponseWriter, r *http.Request) {
-	rt, st, rec, actor, user, ok := s.sessionPublishTarget(w, r, "sending hand-off instructions", "only the session's creator may send hand-off instructions to it", true)
+	rt, st, rec, actor, _, ok := s.sessionPublishTarget(w, r, "sending hand-off instructions", "only the session's creator may send hand-off instructions to it", true)
 	if !ok {
 		return
 	}
