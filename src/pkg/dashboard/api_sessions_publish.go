@@ -111,6 +111,11 @@ const (
 // (hivecommons/hive#23698).
 var errSessionPublishPlanNoUmbrella = errors.New("rfc.body must keep the spec's spek:publish umbrella marker for GitHub when the request carries a plan, for example <!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github --> (no task=); without it the hive cannot release the plan")
 
+// errSessionPublishIdentityConflict signals that the open issue a create
+// reused by its exact title carries another Spek artifact or task
+// (hivecommons/hive#23692).
+var errSessionPublishIdentityConflict = errors.New("refused: an open issue with the same title belongs to another spec or task; rename the task or the feature and publish again")
+
 // errSessionPublishPlanLocked signals that an RFC for the same artifact_id
 // already has filed children and the re-published plan changed (RFC decision 4).
 var errSessionPublishPlanLocked = errors.New("refused: never silently rewrite filed children")
@@ -378,7 +383,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
 	status := http.StatusBadGateway
 	msg := "publishing failed: " + redactTokens(err.Error())
-	if errors.Is(err, errSessionPublishPlanLocked) {
+	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
 		status = http.StatusConflict
 		msg = redactTokens(err.Error())
 	}
@@ -731,9 +736,35 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 	}
 	out := sessionPublishedIssue{Number: created.Number, URL: created.URL, Existed: created.AlreadyExisted, id: created.ID}
 	if created.AlreadyExisted {
+		if err := checkSessionPublishReuse(ctx, gh, repo, created.Number, body); err != nil {
+			return sessionPublishedIssue{}, err
+		}
 		s.postSessionPublishNote(ctx, gh, repo, created.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
 	}
 	return out, nil
+}
+
+// checkSessionPublishReuse refuses to reuse open issue #number, which a
+// create returned for its exact title, unless it is the same Spek work as
+// body: the same artifact for an umbrella, the same artifact and task for a
+// child. Titles drop task-id tags (spekmarker.IssueTitle), so two specs can
+// render the same title; reusing the other spec's issue would note, link and
+// block against work this publish never filed (hivecommons/hive#23692). A
+// body with no spek:publish marker keeps the plain title reuse.
+func checkSessionPublishReuse(ctx context.Context, gh sessionPublishClient, repo string, number int, body string) error {
+	want, ok := spekmarker.Parse(body)
+	if !ok {
+		return nil
+	}
+	existing, err := gh.ReadIssueSnapshot(ctx, repo, number)
+	if err != nil {
+		return fmt.Errorf("reading #%d, an open issue with the same title: %w", number, err)
+	}
+	got, ok := spekmarker.Parse(existing.Body)
+	if !ok || got.ArtifactID != want.ArtifactID || got.Task != want.Task {
+		return fmt.Errorf("%w (#%d)", errSessionPublishIdentityConflict, number)
+	}
+	return nil
 }
 
 func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishClient, repo string, number int, marker, entry string) {
