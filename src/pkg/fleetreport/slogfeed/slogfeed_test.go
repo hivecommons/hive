@@ -1647,6 +1647,28 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
+	const msg = "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"
+	for _, tc := range []struct {
+		name, reason, err, class string
+	}{
+		{"network unreachable", "open-pr-listing-failed", `Get "https://api.github.com/repos/o/r/pulls?state=open": dial tcp: read: network is unreachable`, fleetreport.ClassGitHubFetchTransient},
+		{"timeout reason", "open-pr-listing-timeout", "context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{"http status", "open-pr-listing-failed", "GET https://api.github.com/repos/o/r/pulls: 500 Internal Server Error []", fleetreport.ClassOpenPRGuardListingFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(msg, "repo", "o/r", "issue", 1, "reason", tc.reason, "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), "could not list open PRs") {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+		})
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
