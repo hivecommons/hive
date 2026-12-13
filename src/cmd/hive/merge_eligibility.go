@@ -96,6 +96,21 @@ func mergeLaneTakesAuthorFunc(cfg *config.Config, ghClient *github.Client) func(
 	return engine.MergeLaneTakesAuthor
 }
 
+// trustedBotReviewAdvisoryFunc answers, for the dashboard's your-turn
+// decision, whether the merge sweeps treat the review verdict as advisory for
+// a PR's author (trusted-bot lane with trusted_bot_skip_review on). Nil
+// without a client.
+func trustedBotReviewAdvisoryFunc(cfg *config.Config, ghClient *github.Client) func(repo, author string) bool {
+	if cfg == nil || ghClient == nil {
+		return nil
+	}
+	engine := automerge.New(ghClient, automerge.Options{
+		TrustedBotAuthors:    func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() },
+		TrustedBotSkipReview: func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() },
+	})
+	return func(_, author string) bool { return engine.TrustedBotReviewAdvisory(author) }
+}
+
 // contributorLanePolicyFunc reads auto_merge.contributor_lane.* through cfg
 // on every call so a config reload takes effect without a restart.
 func contributorLanePolicyFunc(cfg *config.Config) func() automerge.ContributorLanePolicy {
