@@ -262,7 +262,9 @@ task spektacular releases as an issue is credited `spektacular`. A credit
 marker in the agent's own text is dropped first: the relay, not the filer,
 says who worked the item. The GitHub author is unchanged; the Activity
 Monitor draws the list as one badge per role next to the title (for example
-`spektacular · decomposer: scanner · consolidator: bundle`).
+`spektacular · decomposer: scanner · consolidator: bundle`), and on a PR row
+next to the PR number when the PR body carries the marker, as a bundled PR's
+does ([#23707](https://github.com/hivecommons/hive/issues/23707)).
 
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies

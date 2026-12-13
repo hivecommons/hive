@@ -1,0 +1,1 @@
+- Feature issues published from an Inception session (the single issue, a multi-task parent and each child) now carry the `hive:credit=spektacular` producer credit, so the Activity Monitor shows the Spektacular role (#23705).

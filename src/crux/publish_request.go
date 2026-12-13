@@ -191,8 +191,9 @@ func ValidateUserSessionPublishBlockedBy(rfcBlockedBy []int, childBlockedBy [][]
 
 // ValidateUserSessionPublishPlan checks a structured publish plan against the
 // shared limits: at most UserSessionPublishMaxChildren tasks, unique non-empty
-// whitespace-free ids, bounded UTF-8 titles/bodies/acceptance items, every
-// depends_on naming a task in the plan, and an acyclic dependency graph.
+// ids a spek:publish marker can carry (UserSessionPublishTaskIDSafe), bounded
+// UTF-8 titles/bodies/acceptance items, every depends_on naming a task in the
+// plan, and an acyclic dependency graph.
 func ValidateUserSessionPublishPlan(plan []UserSessionPublishPlanTask) error {
 	if len(plan) > UserSessionPublishMaxChildren {
 		return fmt.Errorf("plan has too many tasks (max %d)", UserSessionPublishMaxChildren)
@@ -212,6 +213,9 @@ func ValidateUserSessionPublishPlan(plan []UserSessionPublishPlanTask) error {
 		}
 		if utf8.RuneCountInString(t.ID) > UserSessionPublishMaxTitleRunes {
 			return fmt.Errorf("plan[%d].id is longer than %d characters", i, UserSessionPublishMaxTitleRunes)
+		}
+		if !UserSessionPublishTaskIDSafe(t.ID) {
+			return fmt.Errorf("plan[%d].id %q cannot be written in a spek:publish marker: use ASCII letters, digits and punctuation other than < > ! \" ' ` and no \"--\"", i, t.ID)
 		}
 		if prev, dup := indexByID[t.ID]; dup {
 			return fmt.Errorf("plan[%d]: duplicate task id %q (already used at plan[%d])", i, t.ID, prev)
@@ -284,4 +288,26 @@ func ValidateUserSessionPublishPlan(plan []UserSessionPublishPlanTask) error {
 		}
 	}
 	return nil
+}
+
+// UserSessionPublishTaskIDSafe reports whether id survives being written as
+// task=<id> in a child's `<!-- spek:publish ... -->` marker and parsed back
+// unchanged: printable ASCII with no space, quote, backtick, angle bracket or
+// '!', and no "--" (hivecommons/hive#23701). It mirrors safeValue in
+// pkg/spekmarker/format.go, which crux cannot import; keep the two in step.
+func UserSessionPublishTaskIDSafe(id string) bool {
+	if id == "" || strings.Contains(id, "--") {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c <= ' ' || c > '~' {
+			return false
+		}
+		switch c {
+		case '<', '>', '!', '"', '\'', '`':
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,1 @@
+- A Spek publish that carries a plan is now refused, before pushing or filing anything, when `rfc.body` lacks the spec's GitHub `spek:publish` umbrella marker, instead of filing an RFC whose plan can never be released (#23698).

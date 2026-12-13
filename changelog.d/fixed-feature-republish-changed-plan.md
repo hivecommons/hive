@@ -1,0 +1,1 @@
+- Re-publishing a multi-task feature now finds its feature issue by the spec's `artifact_id`: an unchanged retry completes the same family, and a changed plan after children were filed is refused with 409 naming the feature issue instead of mixing the old and new tasks (#23703).

@@ -190,6 +190,7 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 		HivePlan:                       planRef,
 		ScopeContract:                  scopeContract,
 		BodyDigest:                     review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+		Credits:                        ParseCreditMarker(pr.GetBody()),
 		Supersedes:                     prSupersedesNumberOrZero(pr.GetBody()),
 		Reverts:                        PRRevertsReference(pr.GetBody()),
 		MergeableState:                 pr.GetMergeableState(),
