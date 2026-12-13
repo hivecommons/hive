@@ -269,7 +269,7 @@ func TestWidgetActivityDetailLanesMirrorTheMonitorStrip(t *testing.T) {
 
 // TestWidgetActivityDetailCountsNeedsHuman: needs-human items are flagged on
 // the item, first in the list, and counted in the header; a normal item keeps
-// its lane index and age. It reuses the tracker's own NeedsHuman/OnHold counts.
+// its lane index and age. The header counts the monitor's rows.
 func TestWidgetActivityDetailCountsNeedsHuman(t *testing.T) {
 	s := govServer(t)
 	now := time.Now().UTC()
@@ -352,5 +352,65 @@ func TestWidgetActivityDetailBoundsItemCount(t *testing.T) {
 	}
 	if mv, _ := body["moving"].(float64); mv != float64(total) {
 		t.Errorf("moving = %v, want %d", body["moving"], total)
+	}
+}
+
+// TestWidgetActivityDetailCountsMonitorRows: the widget's queue is the
+// Activity Monitor's row count, not len(items) (hivecommons/hive#23622). A PR
+// drawn on its issue's row is one line — the issue's, carrying the PR's lane,
+// age and ask — and a standing meta issue is no line at all, even when it
+// wears needs-human.
+func TestWidgetActivityDetailCountsMonitorRows(t *testing.T) {
+	s := govServer(t)
+	now := time.Now().UTC()
+	issueSince := now.Add(-10 * time.Minute)
+	prSince := now.Add(-2 * time.Minute)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		NeedsHuman: 2,
+		Rows:       2,
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 1, Kind: "issue", Title: "covered issue", Stage: 10, StageSince: &issueSince},
+			{Repo: "org/repo", Number: 2, Kind: "pr", Title: "its PR", Stage: 50, NestedUnder: 1, StageSince: &prSince,
+				NeedsHuman: true, NeedsHumanWhy: &StageTrackerNeedsHumanWhy{Reason: "needs approval"}},
+			{Repo: "org/repo", Number: 3, Kind: "issue", Title: "Dependency Dashboard", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true},
+			{Repo: "org/repo", Number: 4, Kind: "issue", Title: "claimed issue", Stage: 20, StageSince: &issueSince},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	for field, want := range map[string]float64{"total": 2, "backlog": 2, "needsHuman": 1, "moving": 1, "onHold": 0} {
+		if got, _ := body[field].(float64); got != want {
+			t.Errorf("%s = %v, want %v", field, body[field], want)
+		}
+	}
+	if trunc, _ := body["truncated"].(bool); trunc {
+		t.Errorf("truncated = true with every row listed")
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want the 2 monitor rows: %v", len(items), items)
+	}
+	first, _ := items[0].(map[string]any)
+	if num, _ := first["number"].(float64); num != 1 || first["kind"] != "issue" {
+		t.Fatalf("first row = %v, want issue #1 (its PR's ask leads)", first)
+	}
+	if pr, _ := first["pr"].(float64); pr != 2 {
+		t.Errorf("pr = %v, want 2 (the PR drawn on the row)", first["pr"])
+	}
+	if nh, _ := first["needsHuman"].(bool); !nh || first["needsHumanReason"] != "needs approval" {
+		t.Errorf("row needsHuman/reason = %v/%v, want the nested PR's ask", first["needsHuman"], first["needsHumanReason"])
+	}
+	if lane, _ := first["lane"].(float64); lane != 4 || first["laneName"] != "CI / Review" {
+		t.Errorf("row lane = %v %v, want the PR's CI / Review (4)", first["lane"], first["laneName"])
+	}
+	if age, _ := first["ageSeconds"].(float64); age < 110 || age > 140 {
+		t.Errorf("ageSeconds = %v, want the PR's ~120", first["ageSeconds"])
+	}
+	second, _ := items[1].(map[string]any)
+	if num, _ := second["number"].(float64); num != 4 {
+		t.Errorf("second row = %v, want issue #4", second)
+	}
+	if _, ok := second["pr"]; ok {
+		t.Errorf("a row with no PR drawn on it names one: %v", second)
 	}
 }

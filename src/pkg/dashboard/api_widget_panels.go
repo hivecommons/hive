@@ -488,11 +488,15 @@ func widgetActivityDetailLanes() []widgetActivityDetailLane {
 }
 
 type widgetActivityDetailItem struct {
-	Repo             string `json:"repo,omitempty"`
-	Number           int    `json:"number"`
-	Kind             string `json:"kind"`
-	Title            string `json:"title"`
-	Stage            int    `json:"stage"`
+	Repo   string `json:"repo,omitempty"`
+	Number int    `json:"number"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Stage  int    `json:"stage"`
+	// PR is, on an issue row, the furthest-along PR drawn on that row (the
+	// one the monitor's stageTrackerSortKey anchors the row on); Stage, Lane
+	// and the age are then that PR's. 0 when the row's own item leads.
+	PR               int    `json:"pr,omitempty"`
 	Lane             int    `json:"lane"`
 	LaneName         string `json:"laneName"`
 	AgeSeconds       int64  `json:"ageSeconds"`
@@ -504,6 +508,9 @@ type widgetActivityDetailItem struct {
 // widgetActivityDetailResponse is the activity-detail panel: the hive's work
 // lanes, a backlog / needs-human / moving header, and the bounded item list —
 // each item with its lane progress (a chevron index) and age in the lane.
+// Every count is over the Activity Monitor's rows (stageTrackerRowIndices),
+// so Backlog and Total equal the monitor's count pill and the tracker's
+// `rows`, not len(items) (hivecommons/hive#23622).
 type widgetActivityDetailResponse struct {
 	Available  bool                       `json:"available"`
 	Lanes      []widgetActivityDetailLane `json:"lanes"`
@@ -518,10 +525,10 @@ type widgetActivityDetailResponse struct {
 
 // handleWidgetActivityDetail serves the activity-detail panel. It reuses the
 // memoised /api/stage-tracker payload (never the synchronous builder) so a
-// widget poll adds no evidence read, and reports the same lanes, needs-human
-// markers and per-item column the Activity Monitor renders. It carries the
-// hive's own work queue (titles or short refs), never customer data, a token,
-// a secret or a private setting.
+// widget poll adds no evidence read, and reports the same lanes, rows,
+// needs-human markers and per-row column the Activity Monitor renders. It
+// carries the hive's own work queue (titles or short refs), never customer
+// data, a token, a secret or a private setting.
 func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Request) {
 	resp := widgetActivityDetailResponse{
 		Lanes: widgetActivityDetailLanes(),
@@ -537,15 +544,24 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 		if len(body) > 0 {
 			var tr StageTrackerResponse
 			if err := json.Unmarshal(body, &tr); err == nil {
-				resp.NeedsHuman = tr.NeedsHuman
-				resp.OnHold = tr.OnHold
-				resp.Total = len(tr.Items)
+				rows := widgetActivityDetailRows(&tr, now)
+				resp.Total = len(rows)
 				resp.Backlog = resp.Total
-				resp.Moving = resp.Total - resp.NeedsHuman - resp.OnHold
-				if resp.Moving < 0 {
-					resp.Moving = 0
+				for _, row := range rows {
+					if row.NeedsHuman {
+						resp.NeedsHuman++
+					}
+					if row.OnHold {
+						resp.OnHold++
+					}
+					if !row.NeedsHuman && !row.OnHold {
+						resp.Moving++
+					}
 				}
-				resp.Items = widgetActivityDetailItems(&tr, now)
+				if len(rows) > widgetActivityDetailMaxItems {
+					rows = rows[:widgetActivityDetailMaxItems]
+				}
+				resp.Items = rows
 				resp.Truncated = len(resp.Items) < resp.Total
 			}
 		}
@@ -554,35 +570,79 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 	jsonResponse(w, resp)
 }
 
-// widgetActivityDetailItems projects the tracker items, needs-human first then
-// furthest along the pipeline, bounded to widgetActivityDetailMaxItems. A
-// truncating poll must never hide the asks, so needs-human ordering comes
-// before lane order.
-func widgetActivityDetailItems(tr *StageTrackerResponse, now time.Time) []widgetActivityDetailItem {
-	items := make([]widgetActivityDetailItem, 0, len(tr.Items))
+// widgetActivityDetailRows projects the Activity Monitor's rows
+// (stageTrackerRowIndices), needs-human first then furthest along the
+// pipeline; the caller bounds the list to widgetActivityDetailMaxItems. A PR
+// drawn on its issue's row is not a line of its own: the issue's line takes
+// the lane and age of its furthest such PR (as the monitor's
+// stageTrackerSortKey anchors it) and its needs-human flag, so folding the PR
+// never hides its ask. A truncating poll must never hide the asks either, so
+// needs-human ordering comes before lane order.
+func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetActivityDetailItem {
+	rowIdx := stageTrackerRowIndices(tr.Items)
+	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
+	issueRows := map[string]bool{}
+	for _, i := range rowIdx {
+		if it := &tr.Items[i]; it.Kind == "issue" {
+			issueRows[key(it.Repo, it.Number)] = true
+		}
+	}
+	onRow := map[string][]*StageTrackerItem{}
 	for i := range tr.Items {
-		it := &tr.Items[i]
+		pr := &tr.Items[i]
+		if pr.Kind != "pr" || pr.NestedUnder == 0 {
+			continue
+		}
+		if k := key(pr.Repo, pr.NestedUnder); issueRows[k] {
+			onRow[k] = append(onRow[k], pr)
+		}
+	}
+	laneOf := func(it *StageTrackerItem) (int, int) {
 		column := stageTrackerItemColumn(it)
 		laneIdx := slices.Index(widgetActivityDetailLaneNumbers, column)
 		if laneIdx < 0 {
 			laneIdx = 0
 		}
+		return column, laneIdx
+	}
+	items := make([]widgetActivityDetailItem, 0, len(rowIdx))
+	for _, i := range rowIdx {
+		it := &tr.Items[i]
+		lead := it
+		_, leadLane := laneOf(it)
+		needsHuman, why := it.NeedsHuman, it.NeedsHumanWhy
+		for _, pr := range onRow[key(it.Repo, it.Number)] {
+			if _, lane := laneOf(pr); lead == it || lane > leadLane {
+				lead, leadLane = pr, lane
+			}
+			if pr.NeedsHuman && !needsHuman {
+				needsHuman, why = true, pr.NeedsHumanWhy
+			}
+		}
+		column, laneIdx := laneOf(lead)
 		out := widgetActivityDetailItem{
 			Repo:       it.Repo,
 			Number:     it.Number,
 			Kind:       it.Kind,
 			Title:      widgetActivityDetailTitle(it.Title),
-			Stage:      it.Stage,
+			Stage:      lead.Stage,
 			Lane:       laneIdx,
 			LaneName:   widgetActivityDetailLaneName(column),
-			NeedsHuman: it.NeedsHuman,
+			NeedsHuman: needsHuman,
 			OnHold:     it.OnHold,
 		}
-		if it.StageSince != nil && now.After(*it.StageSince) {
-			out.AgeSeconds = int64(now.Sub(*it.StageSince) / time.Second)
+		if lead != it {
+			out.PR = lead.Number
 		}
-		if it.NeedsHumanWhy != nil {
-			out.NeedsHumanReason = it.NeedsHumanWhy.Reason
+		since := lead.StageSince
+		if since == nil {
+			since = it.StageSince
+		}
+		if since != nil && now.After(*since) {
+			out.AgeSeconds = int64(now.Sub(*since) / time.Second)
+		}
+		if why != nil {
+			out.NeedsHumanReason = why.Reason
 		}
 		items = append(items, out)
 	}
@@ -595,9 +655,6 @@ func widgetActivityDetailItems(tr *StageTrackerResponse, now time.Time) []widget
 		}
 		return b.Lane - a.Lane
 	})
-	if len(items) > widgetActivityDetailMaxItems {
-		items = items[:widgetActivityDetailMaxItems]
-	}
 	return items
 }
 
