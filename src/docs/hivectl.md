@@ -761,6 +761,7 @@ only the configured enabled bit, with `—` in STATE.
 | `p` | Pause or resume the selected agent (opens a y/n confirm) | Agents pane |
 | `m` | Open the model picker for the selected agent | Agents pane |
 | `K` | Kick the selected agent now | Agents pane |
+| `c` | Open the agent controls — restart, reset restarts, reasoning effort, backend switch, pin/unpin | Agents pane |
 | `r` | Focus the Runs pane | global |
 | `A` | Open the ACMM level overlay | global |
 | `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint or plan gate | Agents / Runs panes |
@@ -871,6 +872,37 @@ a preview; choosing a model takes effect and interrupts in-flight work.
 Applying is refused while a previous apply is still pending, so repeated
 `enter` presses cannot queue a second restart. A 403 here renders as `Model
 change failed: owner access required`.
+
+#### Agent controls
+
+`c` opens the controls the web dashboard's agent card offers beyond pause,
+model and kick, for the selected agent, over the same owner-only endpoints:
+
+| Row | Write | Effect |
+|---|---|---|
+| Restart | `POST /api/restart/{agent}` | Kills the session; the supervisor starts a fresh one. A kick still being delivered is cancelled, not replayed. |
+| Reset restarts | `POST /api/reset-restarts/{agent}` | Zeroes the restart count the crash-loop breaker escalates on. |
+| Reasoning effort | `POST /api/effort/{agent}/{effort}` | Saves the level (`default` clears it) and restarts the session. |
+| Backend | `POST /api/switch/{agent}/{backend}` | Saves the backend and restarts the session; an agent that is not running picks it up when it starts. |
+| Backend pin / Model pin | `POST /api/pin/{agent}/{cli,model}` or `/api/unpin/…` | Pins the current value, or releases the pin, so the governor stops (or resumes) changing it. |
+
+The overlay reads the agent's current backend, model, effort, pins and restart
+count from `GET /api/status`. The effort levels and backend choices are the
+web card's: one level list per backend for `claude`, `codex` and `agy`, per
+model from `GET /api/config/backends` for `omp`, `copilot` and `litellm`, and
+the known backends plus every gateway `GET /api/config/governor/gateways`
+lists. A backend with no effort control shows none, and a pin row offers pin or
+unpin from the state the hive last reported, never a guess.
+
+`enter` on effort or backend opens the choice list; on any other row, and on a
+chosen value, it opens a y/n question naming the agent and the change. Nothing
+is sent until `y`; `n` or `esc` sends nothing. The overlay stays bound to the
+agent it was opened for, so a roster refresh that moves the Agents pane's
+selection cannot retarget the write. A refused or failed write shows the
+server's answer in the overlay (`… failed: owner access required` for a 403).
+After a write the overlay re-reads the agent, and a successful write also
+refreshes the Agents pane and puts the receipt in the footer. `r` re-reads the
+agent and `esc` closes the overlay.
 
 #### Kick
 

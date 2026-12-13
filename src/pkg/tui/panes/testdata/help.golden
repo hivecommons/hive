@@ -12,6 +12,7 @@
        ┃ m                Open the model picker for the selected agent          Agents pane ┃       
        ┃ K                Kick the selected agent now                           Agents pane ┃       
        ┃ i                Inspect the selected agent's output and kicks         Agents pane ┃       
+       ┃ c                Restart, tune, switch or pin the selected agent       Agents pane ┃       
        ┃ r                Focus the Runs pane                                   global      ┃       
        ┃ A                Open the ACMM level overlay                           global      ┃       
        ┃ a                Attach agent / approve run                            Agents/Runs ┃       
@@ -25,6 +26,5 @@
        ┃                                                                                    ┃       
        ┃ press any key to dismiss                                                           ┃       
        ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       
-                                                                                                    
                                                                                                     
                                                                                                     
