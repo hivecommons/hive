@@ -2089,7 +2089,13 @@ func setBaseURL(client *gh.Client, apiURL string) {
 
 // NewClientForTest creates a client pointing at a test server. Exported for
 // cross-package testing (e.g. dashboard tests that need a mock GH client).
+// It first empties the process-wide REST 404 negative cache: every client it
+// builds shares one token, the cache keys entries by token and host:port, and
+// the kernel hands a closed test server's port to a later one, so an earlier
+// test's 404 would otherwise answer the new server's requests
+// (hivecommons/hive#23712).
 func NewClientForTest(serverURL string, org string, repos []string, logger *slog.Logger) *Client {
+	ResetREST404NegativeCacheForTest()
 	c := NewClient("fake", org, repos, logger, "")
 	base, err := url.Parse(serverURL + "/")
 	if err != nil {
