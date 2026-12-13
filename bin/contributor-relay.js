@@ -5962,7 +5962,13 @@ function ompAdvisorSidecarModel(sidecar) {
 //                                           Gemini 3.7 Flash · high
 //
 // (prefixed with `esc to cancel` while a turn is in flight, and on older
-// builds with `? for shortcuts` at rest). It changes as
+// builds with `? for shortcuts` at rest). agy 1.5.30 also puts the execution
+// mode in front, and in Orchestrator mode names the planner (#23585):
+//
+//                                     auto · Gemini 4 Neon · high
+//                      auto · Orchestrator · Gemini 4 Neon · high
+//
+// It changes as
 // soon as the operator picks another model or effort, so it also answers a
 // mid-session switch. The fixtures in contributor-relay.test.js are real
 // `tmux capture-pane -p` captures of it.
@@ -5970,22 +5976,33 @@ function ompAdvisorSidecarModel(sidecar) {
 // The parse is narrow on purpose. Only the LAST non-blank pane line counts,
 // and only when the line above it is the box's rule: anything scrolled up
 // into task output (a quoted footer, a stale line from an earlier frame) is
-// not the selection. The display name must be a Gemini name, because only
-// those map to agy's catalog ids without a lookup table: `Gemini 3.7 Flash`
-// is `gemini-3.7-flash`, the stem of the `gemini-3.7-flash-{low,medium,high}`
-// catalog entries. The effort is kept apart from the model, so it is not
-// counted twice as a suffix. A Claude or GPT name, an unknown footer, a
+// not the selection. A leading mode word (`auto · `) is skipped. The display
+// name must be a Gemini name, because only those map to agy's catalog ids
+// without a lookup table: `Gemini 3.7 Flash` is `gemini-3.7-flash`, the stem
+// of the `gemini-3.7-flash-{low,medium,high}` catalog entries, and `Gemini 4
+// Neon` is `gemini-4-neon`. The one exception is an `Orchestrator · ` segment:
+// the model is then agy's Orchestrator id, `gemini-pro-orchestrator-<variant>`
+// when the planner is a Gemini 4 name (`Gemini 4 Neon` gives
+// `gemini-pro-orchestrator-neon`) and plain `gemini-pro-orchestrator`
+// otherwise, and the planner may be a Claude or GPT name too, since agy lets
+// the operator pick one (see quotaWindowAppliesToModel). The planner's display
+// name is kept as plannerModel; the footer never names the executor, so
+// executorModel is `unknown`. The effort is kept apart from the model, so it
+// is not counted twice as a suffix. A Claude or GPT name outside
+// Orchestrator, an unknown footer, a
 // footer hidden by a picker, or no pane at all (headless) yields nothing: the
 // model and effort are then unknown, never guessed from the backend or the
 // catalog.
 const AGY_FOOTER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(?:[a-z][a-z-]*\s+·\s+)?(Orchestrator\s+·\s+)?(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash\sLite|Flash-Lite|Flash|Pro|[A-Z][a-z]+))?)(?:\s+·\s+([a-z]+))?\s*$/;
+const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(?:[a-z][a-z-]*\s+·\s+)?(Orchestrator\s+·\s+)?(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash\sLite|Flash-Lite|Flash|Pro|[A-Z][a-z]+))?|(?:Claude|GPT)(?:[\s-][A-Za-z0-9.]+){1,3})(?:\s+·\s+([a-z]+))?\s*$/;
 const AGY_RULE_RE = /^\s*─{8,}\s*$/;
 
 // parseAgyFooter returns { model, effort } from agy's footer in pane text,
-// or null when the bottom of the pane is not that footer. effort is '' when
-// the footer names no effort; a word outside agy's --effort vocabulary
-// rejects the whole footer, because the format is then not the one known.
+// plus { orchestrator: true, plannerModel, executorModel } for an
+// Orchestrator footer, or null when the bottom of the pane is not that
+// footer. effort is '' when the footer names no effort; a word outside agy's
+// --effort vocabulary rejects the whole footer, because the format is then
+// not the one known.
 function parseAgyFooter(text) {
   if (typeof text !== 'string' || !text) return null;
   const lines = text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
@@ -5995,15 +6012,18 @@ function parseAgyFooter(text) {
   if (!m) return null;
   const effort = m[3] || '';
   if (effort && !AGY_FOOTER_EFFORTS.includes(effort)) return null;
-  const planner = m[2].toLowerCase().replace(/\s+/g, '-');
+  const displayName = m[2].replace(/\s+/g, ' ');
+  const stem = displayName.toLowerCase().replace(/\s/g, '-');
   if (m[1]) {
     // Orchestrator footer: `[mode · ]Orchestrator · <planner> · <effort>`. It
     // names the planner only; the executor is not shown, so it is unknown.
-    const variant = /^gemini-4-([a-z]+)$/.exec(planner);
+    const variant = /^gemini-4-([a-z]+)$/.exec(stem);
     const model = variant ? `gemini-pro-orchestrator-${variant[1]}` : 'gemini-pro-orchestrator';
-    return { model, effort, orchestrator: true, planner: m[2].replace(/\s+/g, ' '), executor: 'unknown' };
+    return { model, effort, orchestrator: true, plannerModel: displayName, executorModel: 'unknown' };
   }
-  return { model: planner, effort };
+  // Outside Orchestrator only a Gemini name maps to a catalog id.
+  if (!/^gemini-/.test(stem)) return null;
+  return { model: stem, effort };
 }
 
 // The relay reads the footer for the model and, separately, for the observed
@@ -6055,10 +6075,17 @@ function readAgyFooter() {
 
 // detectAgySelection is agy's SELECTION_DETECTORS entry: the footer's model,
 // with source 'footer', or nothing. The effort travels through
-// observedAgyEffort() instead, so it is reported as observed.
+// observedAgyEffort() instead, so it is reported as observed. An Orchestrator
+// footer's planner and executor (#23585) are logged when they change; they
+// are not sent as omp prewalk fields, which mean a different pair, and the
+// PR's attributed pair comes from agy's saved settings (#23583).
+let agyLoggedOrchestrator = '';
 function detectAgySelection() {
   const footer = readAgyFooter();
   if (!footer) return { model: '', effort: '', source: '' };
+  const pair = footer.orchestrator ? `${footer.plannerModel} -> ${footer.executorModel}` : '';
+  if (pair && pair !== agyLoggedOrchestrator) console.log(`Detected agy Orchestrator from footer: planner ${footer.plannerModel}, executor ${footer.executorModel}`);
+  agyLoggedOrchestrator = pair;
   return { model: footer.model, effort: '', source: 'footer' };
 }
 
