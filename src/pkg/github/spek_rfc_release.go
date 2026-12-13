@@ -416,15 +416,45 @@ func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int,
 // id.
 var spekChildrenLineRe = regexp.MustCompile("^([ \\t]*[-*+] \\[[ xX]\\][ \\t]+)`([^`\\s]+)`")
 
-// spekRFCReleasedBody returns body with each checklist item naming a filed
-// task by id rewritten to its issue number, and the separate bundle
-// directive in force. Items inside fenced code are left alone.
+// spekRFCReleasedBody returns body with its Children checklist naming every
+// filed task by issue number (SpekChildrenChecklist), and the separate bundle
+// directive in force.
 func spekRFCReleasedBody(body string, plan []spekmarker.PlanTask, filed map[string]int) string {
+	out := SpekChildrenChecklist(body, plan, filed)
+	if ParseBundleDirective(out) != BundleDirectiveSeparate {
+		out = withBundleDirectiveMarker(out, BundleDirectiveSeparate)
+	}
+	return out
+}
+
+var (
+	// spekChildrenHeadingRe matches a "Children" heading line.
+	spekChildrenHeadingRe = regexp.MustCompile(`(?i)^#{1,6}[ \t]+children[ \t]*$`)
+	// spekSectionEndRe matches a line that ends a body section: any heading,
+	// a hidden marker or a horizontal rule.
+	spekSectionEndRe = regexp.MustCompile(`^(#{1,6}[ \t]|<!--|---[ \t]*$)`)
+	// spekChecklistIssueRe matches a ticked or unticked task-list item that
+	// starts with an issue number; group 1 is the number.
+	spekChecklistIssueRe = regexp.MustCompile(`^[ \t]*[-*+] \[[ xX]\][ \t]+#(\d+)\b`)
+)
+
+// SpekChildrenChecklist returns body with a Children checklist that names
+// every filed task (task id to issue number) as `- [ ] #N — Title`, so the
+// checklist ticker (parent_checklist_tick.go) can tick it as children
+// complete (hivecommons/hive#23696). A checklist item naming a filed task by
+// its id in backticks is rewritten in place; a filed task no item names yet
+// is added to the body's Children section, or to a new one placed before the
+// spek:plan block (at the end when there is none). Ticked items, items for
+// unfiled tasks, the rest of the body and anything inside fenced code are
+// left alone, and a second call with the same filed map changes nothing.
+func SpekChildrenChecklist(body string, plan []spekmarker.PlanTask, filed map[string]int) string {
 	known := make(map[string]bool, len(plan))
 	for _, t := range plan {
 		known[t.ID] = true
 	}
 	lines := strings.Split(body, "\n")
+	listed := map[int]bool{}
+	heading := -1
 	inFence := false
 	var fenceChar byte
 	var fenceLen int
@@ -441,21 +471,54 @@ func spekRFCReleasedBody(body string, plan []spekmarker.PlanTask, filed map[stri
 		if inFence {
 			continue
 		}
-		m := spekChildrenLineRe.FindStringSubmatchIndex(line)
-		if m == nil {
+		if heading < 0 && spekChildrenHeadingRe.MatchString(line) {
+			heading = i
+		}
+		if m := spekChildrenLineRe.FindStringSubmatchIndex(line); m != nil {
+			id := line[m[4]:m[5]]
+			if n, ok := filed[id]; ok && known[id] {
+				// Drop the backticks around the id along with the id itself.
+				lines[i] = line[:m[4]-1] + "#" + strconv.Itoa(n) + line[m[5]+1:]
+			}
+		}
+		if m := spekChecklistIssueRe.FindStringSubmatch(lines[i]); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				listed[n] = true
+			}
+		}
+	}
+	var missing []string
+	for _, t := range plan {
+		n, ok := filed[t.ID]
+		if !ok || n <= 0 || listed[n] {
 			continue
 		}
-		id := line[m[4]:m[5]]
-		n, ok := filed[id]
-		if !known[id] || !ok {
-			continue
+		listed[n] = true
+		// A plan title is session text: escape a comment opener so it cannot
+		// become a hidden marker in a hive-authored body.
+		title := strings.ReplaceAll(strings.TrimSpace(t.Title), "<!--", "&lt;!--")
+		missing = append(missing, "- [ ] #"+strconv.Itoa(n)+" — "+title)
+	}
+	if len(missing) == 0 {
+		return strings.Join(lines, "\n")
+	}
+	if heading >= 0 {
+		insertAt := heading + 1
+		for i := heading + 1; i < len(lines) && !spekSectionEndRe.MatchString(lines[i]); i++ {
+			if strings.TrimSpace(lines[i]) != "" {
+				insertAt = i + 1
+			}
 		}
-		// Drop the backticks around the id along with the id itself.
-		lines[i] = line[:m[4]-1] + "#" + strconv.Itoa(n) + line[m[5]+1:]
+		if insertAt == heading+1 {
+			missing = append([]string{""}, missing...)
+		}
+		out := append(append(append([]string{}, lines[:insertAt]...), missing...), lines[insertAt:]...)
+		return strings.Join(out, "\n")
 	}
 	out := strings.Join(lines, "\n")
-	if ParseBundleDirective(out) != BundleDirectiveSeparate {
-		out = withBundleDirectiveMarker(out, BundleDirectiveSeparate)
+	section := "## Children\n\n" + strings.Join(missing, "\n")
+	if at := strings.Index(out, "<!-- spek:plan"); at >= 0 {
+		return strings.TrimRight(out[:at], "\n") + "\n\n" + section + "\n\n" + out[at:]
 	}
-	return out
+	return strings.TrimRight(out, "\n") + "\n\n" + section
 }

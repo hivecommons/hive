@@ -169,6 +169,16 @@ func (f *fakePublishGH) EditSessionPublishRFC(_ context.Context, _ string, numbe
 	return nil
 }
 
+func (f *fakePublishGH) ReadIssueSnapshot(_ context.Context, repo string, number int) (github.IssueSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, ok := f.stored[number]
+	if !ok {
+		return github.IssueSnapshot{}, fmt.Errorf("issue %s#%d not found", repo, number)
+	}
+	return github.IssueSnapshot{Repo: repo, Number: is.number, Title: is.title, URL: is.url, Body: is.body, State: "open"}, nil
+}
+
 func (f *fakePublishGH) writes() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

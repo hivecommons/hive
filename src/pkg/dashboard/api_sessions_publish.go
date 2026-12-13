@@ -125,6 +125,7 @@ type sessionPublishClient interface {
 	RepoLabelNames(ctx context.Context, repo string) ([]string, error)
 	FindSpekRFCByArtifactID(ctx context.Context, repo, artifactID string) (github.SpekRFCState, bool, error)
 	EditSessionPublishRFC(ctx context.Context, repo string, number int, title, body string) error
+	ReadIssueSnapshot(ctx context.Context, repo string, number int) (github.IssueSnapshot, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of

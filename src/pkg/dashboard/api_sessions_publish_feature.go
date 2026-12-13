@@ -119,6 +119,9 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	res.RFC = &parent
 
 	ordered := spekmarker.OrderPlanTasks(plan.Tasks)
+	// Whatever was filed, even when a later child fails, is listed on the
+	// parent so the checklist ticker can tick it (hivecommons/hive#23696).
+	defer func() { s.listSessionFeatureChildren(ctx, gh, repo, title, parent, plan.Tasks, ordered, res.Children) }()
 	byID := make(map[string]int, len(ordered))
 	for i, task := range ordered {
 		byID[task.ID] = i
@@ -143,6 +146,44 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	}
 	s.linkSessionBlockedBy(ctx, gh, repo, children, res.Children)
 	return res, nil
+}
+
+// listSessionFeatureChildren writes the children a feature publish filed into
+// the new parent's Children checklist as `- [ ] #N — Title`, against the
+// parent body as GitHub stored it (hivecommons/hive#23696). children are the
+// filed results in the order of ordered. A reused parent is left alone, and a
+// failure is logged without failing the publish: every child is already
+// filed and linked.
+func (s *Server) listSessionFeatureChildren(ctx context.Context, gh sessionPublishClient, repo, title string, parent sessionPublishedIssue, tasks, ordered []spekmarker.PlanTask, children []sessionPublishedIssue) {
+	if parent.Existed || parent.Number <= 0 {
+		return
+	}
+	filed := map[string]int{}
+	for i, child := range children {
+		if i < len(ordered) && child.Number > 0 && (!child.Existed || child.Linked) {
+			filed[ordered[i].ID] = child.Number
+		}
+	}
+	if len(filed) == 0 {
+		return
+	}
+	warn := func(msg string, err error) {
+		if s.logger != nil {
+			s.logger.Warn(msg, "repo", repo, "issue", parent.Number, "error", err)
+		}
+	}
+	current, err := gh.ReadIssueSnapshot(ctx, repo, parent.Number)
+	if err != nil {
+		warn("sessions: publish could not read the feature issue to list its children", err)
+		return
+	}
+	body := github.SpekChildrenChecklist(current.Body, tasks, filed)
+	if body == current.Body {
+		return
+	}
+	if err := gh.EditSessionPublishRFC(ctx, repo, parent.Number, title, body); err != nil {
+		warn("sessions: publish could not list the children on the feature issue", err)
+	}
 }
 
 // featureIssueTitle drops an RFC title prefix so a feature issue reads as
