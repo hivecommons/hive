@@ -555,6 +555,17 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`if (!skipPin && typeof c.ask === 'string' && c.ask.trim())`,
 		`el('button', 'ask-action', 'Ask Hive to fix it')`,
 		`ask(prefilled)`,
+		// Log viewer (hivecommons/hive#23530): scrollable monospace block
+		// rendered with textContent only and capped client-side too.
+		`c.type === 'log'`,
+		`LOG_LINE_CAP`,
+		`el('pre', 'log-lines'`,
+		// Form (hivecommons/hive#23530): closed-catalog inputs that only
+		// compose an ask string and submit through POST /api/chat.
+		`c.type === 'form'`,
+		`FORM_FIELD_CAP`,
+		`composeFormAsk`,
+		`ask(composed)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
@@ -620,5 +631,75 @@ func TestCanvasNeedsAttentionAskReachesConfigProposal(t *testing.T) {
 				t.Fatalf("ask %q: config turn ran with config assist off", ask)
 			}
 		}
+	}
+}
+
+// TestNewCanvasLogCapsAndCopies pins the log component projection
+// (hivecommons/hive#23530): bounded at canvasLogLineCap trailing lines,
+// hint set only when truncated, and caller slice mutations do not alias.
+func TestNewCanvasLogCapsAndCopies(t *testing.T) {
+	short := []string{"line 1", "line 2"}
+	comp := newCanvasLog("Recent log", short)
+	short[0] = "mutated"
+	if comp.Type != "log" || comp.Title != "Recent log" {
+		t.Fatalf("comp = %+v, want type=log with title", comp)
+	}
+	if len(comp.Lines) != 2 || comp.Lines[0] != "line 1" || comp.Hint != "" {
+		t.Errorf("short log = %+v, want 2 copied lines and no hint", comp)
+	}
+
+	many := make([]string, canvasLogLineCap+25)
+	for i := range many {
+		many[i] = fmt.Sprintf("line-%03d", i)
+	}
+	capped := newCanvasLog("Agent log", many)
+	if len(capped.Lines) != canvasLogLineCap {
+		t.Fatalf("capped lines = %d, want %d", len(capped.Lines), canvasLogLineCap)
+	}
+	if capped.Lines[0] != "line-025" || capped.Lines[canvasLogLineCap-1] != fmt.Sprintf("line-%03d", canvasLogLineCap+24) {
+		t.Errorf("capped range = [%s..%s], want trailing %d lines", capped.Lines[0], capped.Lines[canvasLogLineCap-1], canvasLogLineCap)
+	}
+	if want := fmt.Sprintf("showing last %d of %d lines", canvasLogLineCap, len(many)); capped.Hint != want {
+		t.Errorf("capped hint = %q, want %q", capped.Hint, want)
+	}
+}
+
+// TestNewCanvasFormCapsAndNoWriteEndpoint pins the form component
+// projection (hivecommons/hive#23530): bounded at canvasFormFieldCap
+// fields, carries no URL or write target, and only composes an ask.
+func TestNewCanvasFormCapsAndNoWriteEndpoint(t *testing.T) {
+	fields := []canvasFormField{
+		{Name: "agent", Label: "Agent", Type: "text", Placeholder: "scanner"},
+		{Name: "backend", Label: "Backend", Type: "select", Options: []string{"claude", "agy"}, Value: "agy"},
+	}
+	comp := newCanvasForm("Switch backend", "Propose change", "Change {agent} backend to {backend}", fields)
+	if comp.Type != "form" || comp.Title != "Switch backend" || comp.SubmitLabel != "Propose change" {
+		t.Fatalf("comp = %+v, want type=form with title and submit label", comp)
+	}
+	if comp.URL != "" || comp.AskTemplate != "Change {agent} backend to {backend}" || len(comp.Fields) != 2 || comp.Hint != "" {
+		t.Errorf("form = %+v, want 2 fields, ask template, no URL, no hint", comp)
+	}
+	raw, err := json.Marshal(comp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasURL := decoded["url"]; hasURL {
+		t.Errorf("form JSON = %s, must never carry url", raw)
+	}
+
+	var many []canvasFormField
+	for i := range canvasFormFieldCap + 5 {
+		many = append(many, canvasFormField{Name: fmt.Sprintf("f%d", i), Label: fmt.Sprintf("Field %d", i)})
+	}
+	capped := newCanvasForm("Big form", "", "", many)
+	if len(capped.Fields) != canvasFormFieldCap {
+		t.Fatalf("capped fields = %d, want %d", len(capped.Fields), canvasFormFieldCap)
+	}
+	if want := fmt.Sprintf("showing first %d of %d fields", canvasFormFieldCap, len(many)); capped.Hint != want {
+		t.Errorf("capped hint = %q, want %q", capped.Hint, want)
 	}
 }

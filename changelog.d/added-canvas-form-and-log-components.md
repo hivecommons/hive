@@ -1,0 +1,1 @@
+- Added `log` and `form` components to the closed `/ask` canvas catalog with server-side caps (`canvasLogLineCap`, `canvasFormFieldCap`) and ask-only form submission via `POST /api/chat` (#23530).
