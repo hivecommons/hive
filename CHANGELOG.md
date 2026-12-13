@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.176.2)
+
+### Fixed
+
+- Self-hosted (BYO) hives now register as public by default and their owners can toggle public-directory visibility like hosted hives: the choice is stored on the self-service record, is authoritative over the spoke's self-report at heartbeat ingest, and is pushed back to the spoke, so healthy self-hosted hives such as reef and school appear in the public registry instead of being silently unlisted. (#23411)
+
 ## 2026-12-13 (v6.176.1)
 
 ### Fixed
