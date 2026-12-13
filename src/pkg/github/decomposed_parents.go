@@ -389,6 +389,15 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	if !ok || open > 0 {
 		return false
 	}
+	// A consolidated root (hive:bundle consolidate) is its own work package:
+	// its children were folded into it, so their closes say nothing about
+	// delivery. It closes only through its own PR or by a person.
+	if ParseBundleDirective(in.Body) == BundleDirectiveConsolidate {
+		if logger != nil {
+			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
+		}
+		return false
+	}
 	// Only now, with every child confirmed closed, spend a timeline read:
 	// a parent a person reopened after a hive auto-close stays open.
 	if by, kept := c.parentKeptOpenBy(ctx, owner, name, in.Number, logger); kept || by != "" {
