@@ -25,7 +25,12 @@ const REFRESH_MS = 30000; // bounded poll; the work queue moves on the minute
 const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-activity-detail.json";
 const DATA_CACHE = "/tmp/hive-widget-data-activity-detail.json";
-const MAX_ITEMS_SHOWN = 18; // cap the rows drawn regardless of payload bound
+// The card draws every item the payload carries (bounded server-side at 40)
+// inside a scrollable body; the body height is drag-resizable and persisted.
+const HEIGHT_KEY = "hive-activity-detail-widget-height";
+const HEIGHT_MIN = 120;
+const HEIGHT_MAX = 900;
+const HEIGHT_DEFAULT = 260;
 const TITLE_MAX = 30;
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
@@ -144,6 +149,15 @@ const onDragStart = (e) => {
   e.preventDefault();
 };
 
+// render() runs again on every poll (refreshFrequency), so the body height
+// lives at module scope like POSITION, not in component state, or a resize
+// would snap back at the next refresh. Reads localStorage once.
+let widgetHeight = HEIGHT_DEFAULT;
+try {
+  const storedH = Number(localStorage.getItem(HEIGHT_KEY));
+  if (storedH >= HEIGHT_MIN && storedH <= HEIGHT_MAX) widgetHeight = storedH;
+} catch (e) { /* ignore */ }
+
 export const render = ({ output }) => {
   let parsed;
   try { parsed = JSON.parse(output); } catch { parsed = null; }
@@ -155,7 +169,7 @@ export const render = ({ output }) => {
   const online = fetchOk && d.available !== false;
 
   const lanes = (d && d.lanes) || [];
-  const items = ((d && d.items) || []).slice(0, MAX_ITEMS_SHOWN);
+  const items = (d && d.items) || [];
   const nh = (d && d.needsHuman) || 0;
   // Rows the queue holds but this card does not draw: the payload's bound
   // (truncated) and MAX_ITEMS_SHOWN both cut the list, so say "+N more"
@@ -173,6 +187,25 @@ export const render = ({ output }) => {
   const header = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, letterSpacing: 1, marginBottom: 8 };
   const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
   const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
+  const linkRow = { ...row, textDecoration: "none", color: C.text };
+  // Persisted, drag-resizable body height (bottom-right grip below the rows).
+  const onResizeStart = (e) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = widgetHeight;
+    const move = (ev) => {
+      widgetHeight = Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, startH + (ev.clientY - startY)));
+      const body = document.querySelector("[data-hive-widget-body]");
+      if (body) body.style.maxHeight = widgetHeight + "px";
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      try { localStorage.setItem(HEIGHT_KEY, String(widgetHeight)); } catch (e2) { /* ignore */ }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   const chev = { letterSpacing: 0, fontSize: 11, whiteSpace: "nowrap" };
 
   return (
@@ -208,11 +241,31 @@ export const render = ({ output }) => {
             <span>moving <b style={{ color: C.ok }}>{(d && d.moving) || 0}</b></span>
           </div>
 
-          <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6 }}>
+          <div
+            data-hive-widget-body
+            style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, maxHeight: widgetHeight, overflowY: "auto", overscrollBehavior: "contain" }}
+          >
             {items.map((it, i) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
+              // Needs-human rows deep-link to the hive's activity monitor where
+              // the real decisions (approve, adopt, let hive decide) live — the
+              // widget token is read-only by design, so it never mutates.
+              const href = it.needsHuman
+                ? `${HIVE_URL}/#activity-monitor-section`
+                : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
               return (
-                <div key={i} style={row} title={it.needsHumanReason || ""}>
+                <a
+                  key={i}
+                  href={href || undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={linkRow}
+                  title={
+                    (it.needsHuman ? "Needs you — click to decide in the hive dashboard. " : "") +
+                    (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
+                    (href || label)
+                  }
+                >
                   <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 200, color: C.text }}>
                     {label.slice(0, TITLE_MAX)}
@@ -225,14 +278,19 @@ export const render = ({ output }) => {
                   <span style={{ marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" }}>
                     {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
                   </span>
-                </div>
+                </a>
               );
             })}
             {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}
             {hidden > 0 && (
-              <div style={{ fontSize: 8, color: C.muted, marginTop: 4 }}>+{hidden} more</div>
+              <div style={{ fontSize: 8, color: C.muted, marginTop: 4 }}>+{hidden} more — open the hive dashboard for the rest</div>
             )}
           </div>
+          <div
+            onMouseDown={onResizeStart}
+            title="Drag to resize"
+            style={{ cursor: "ns-resize", textAlign: "right", color: C.muted, fontSize: 9, marginTop: 4, userSelect: "none" }}
+          >⤡ resize</div>
         </div>
       )}
     </div>
