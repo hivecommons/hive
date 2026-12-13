@@ -93,6 +93,36 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 		if row[0] == "alpha" && row[1] != "needs login" {
 			t.Errorf("alpha state = %q, want %q", row[1], "needs login")
 		}
+		// A down sandboxed agent's State is "idle" between kicks; the row
+		// must say why it is down, not a word that sounds healthy.
+		if row[0] == "boxed-bad" && row[1] != "run failed" {
+			t.Errorf("boxed-bad state = %q, want %q", row[1], "run failed")
+		}
+	}
+}
+
+func TestCanvasSandboxDownLabel(t *testing.T) {
+	boxed := func(run *FrontendSandboxRun) FrontendAgent {
+		return FrontendAgent{Name: "boxed", State: "idle", Sandboxed: true, SandboxRun: run}
+	}
+	for _, tc := range []struct {
+		name string
+		a    FrontendAgent
+		want string
+	}{
+		{"failed", boxed(&FrontendSandboxRun{Health: SandboxHealthFailed}), "run failed"},
+		{"failed waiting for node", boxed(&FrontendSandboxRun{Health: SandboxHealthFailed, FailReason: "waiting_for_node"}), "no node"},
+		{"failed setup", boxed(&FrontendSandboxRun{Health: SandboxHealthFailed, FailReason: "setup_failed"}), "setup failed"},
+		{"failed timed out", boxed(&FrontendSandboxRun{Health: SandboxHealthFailed, TimedOut: true}), "run timed out"},
+		{"node unhealthy", boxed(&FrontendSandboxRun{Health: SandboxHealthNodeUnhealthy}), "node unhealthy"},
+		{"overdue", boxed(&FrontendSandboxRun{Health: SandboxHealthOverdue}), "run overdue"},
+		{"healthy", boxed(&FrontendSandboxRun{Health: SandboxHealthOK}), ""},
+		{"no run", boxed(nil), ""},
+		{"not sandboxed", FrontendAgent{Name: "plain", State: "stopped", SandboxRun: &FrontendSandboxRun{Health: SandboxHealthFailed}}, ""},
+	} {
+		if got := canvasSandboxDownLabel(tc.a); got != tc.want {
+			t.Errorf("%s: canvasSandboxDownLabel = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

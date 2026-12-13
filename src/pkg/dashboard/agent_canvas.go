@@ -83,6 +83,36 @@ func canvasAgentClass(a FrontendAgent) (running, starting, held, attn bool) {
 	return
 }
 
+// canvasSandboxDownLabel is the short label sandboxDownLabel gives in
+// pkg/tui/agent_state.go, for a sandboxed agent whose last run explains
+// why it is down. A down sandboxed agent's State is "idle" between kicks,
+// so the attention row shows this reason instead of a healthy-sounding
+// state. Empty when the last run does not explain the downtime.
+func canvasSandboxDownLabel(a FrontendAgent) string {
+	run := a.SandboxRun
+	if !a.Sandboxed || run == nil || run.Health == "" {
+		return ""
+	}
+	switch run.Health {
+	case SandboxHealthNodeUnhealthy:
+		return "node unhealthy"
+	case SandboxHealthOverdue:
+		return "run overdue"
+	case SandboxHealthFailed:
+		switch {
+		case run.FailReason == "waiting_for_node":
+			return "no node"
+		case run.FailReason == "setup_failed":
+			return "setup failed"
+		case run.TimedOut:
+			return "run timed out"
+		default:
+			return "run failed"
+		}
+	}
+	return ""
+}
+
 // buildHealthCanvas projects the current status snapshot onto the
 // catalog: stat cards for the headline counts plus a table of the
 // agents that need attention. Pure and deterministic (rows sorted by
@@ -115,9 +145,15 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 			continue
 		}
 		state := a.State
+		sandboxLabel := ""
+		if a.Sandboxed && !isRunning {
+			sandboxLabel = canvasSandboxDownLabel(a)
+		}
 		switch {
 		case a.NeedsLogin:
 			state = "needs login"
+		case sandboxLabel != "":
+			state = sandboxLabel
 		case a.Paused && !a.OnDemand:
 			state = "paused"
 		}
