@@ -150,16 +150,19 @@ type sessionPublishIssue struct {
 type sessionPublishBody struct {
 	Repo     string                            `json:"repo"`
 	Push     bool                              `json:"push"`
+	Kind     string                            `json:"kind"`
 	RFC      sessionPublishIssue               `json:"rfc"`
 	Children []sessionPublishIssue             `json:"children"`
 	Plan     []crux.UserSessionPublishPlanTask `json:"plan"`
 	Labels   []string                          `json:"labels,omitempty"`
 }
 
-// sessionPublishPlan is a validated request: the RFC, either its children or
-// its structured plan tasks (filed as the RFC alone), and the labels every
-// issue is filed with.
+// sessionPublishPlan is a validated request: the chosen kind, the RFC, either
+// its children or its structured plan tasks (a plan is filed as the RFC alone
+// for kind rfc, or released with its ordered children for kind feature), and
+// the labels every issue is filed with.
 type sessionPublishPlan struct {
+	Kind     string
 	RFC      sessionPublishIssue
 	Children []sessionPublishIssue
 	Tasks    []spekmarker.PlanTask
@@ -193,6 +196,7 @@ type sessionPublishedIssue struct {
 // issue keeps its own labels.
 type sessionPublishResult struct {
 	Repo          string                  `json:"repo"`
+	Kind          string                  `json:"kind,omitempty"`
 	Push          *sessionPushedBranch    `json:"push,omitempty"`
 	RFC           *sessionPublishedIssue  `json:"rfc,omitempty"`
 	Children      []sessionPublishedIssue `json:"children"`
@@ -399,6 +403,13 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 // labels within crux's limits that refuseLabel (the reason a label may not be
 // set, "" when it may) accepts.
 func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) string) (sessionPublishPlan, error) {
+	kind, err := crux.NormaliseUserSessionPublishKind(body.Kind)
+	if err != nil {
+		return sessionPublishPlan{}, err
+	}
+	if kind == crux.UserSessionPublishKindFeature && len(body.Children) > 0 {
+		return sessionPublishPlan{}, errors.New("a feature publish carries a plan, not children")
+	}
 	if len(body.Children) > 0 && len(body.Plan) > 0 {
 		return sessionPublishPlan{}, errors.New("publish request cannot carry both children and plan")
 	}
@@ -427,7 +438,7 @@ func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) st
 		if err != nil {
 			return sessionPublishPlan{}, err
 		}
-		return sessionPublishPlan{RFC: rfc, Tasks: tasks, Labels: labels}, nil
+		return sessionPublishPlan{Kind: kind, RFC: rfc, Tasks: tasks, Labels: labels}, nil
 	}
 	children := make([]sessionPublishIssue, 0, len(body.Children))
 	for i, c := range body.Children {
@@ -453,7 +464,7 @@ func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) st
 	for i := range children {
 		children[i].BlockedBy = deduped[i]
 	}
-	return sessionPublishPlan{RFC: rfc, Children: children, Labels: labels}, nil
+	return sessionPublishPlan{Kind: kind, RFC: rfc, Children: children, Labels: labels}, nil
 }
 
 func normaliseSessionPublishPlan(rfcBody string, raw []crux.UserSessionPublishPlanTask, seen map[string]bool) ([]spekmarker.PlanTask, error) {
@@ -575,7 +586,7 @@ func (s *Server) endSessionPublish(id string) {
 // read) and returns what was filed so far with the error. Failed sub-issue or
 // blocked-by links are reported on the child and do not stop the publish.
 func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
-	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
+	res := sessionPublishResult{Repo: repo, Kind: plan.Kind, Children: []sessionPublishedIssue{}}
 	labels, missing, err := sessionPublishRepoLabels(ctx, gh, repo, plan.Labels)
 	if err != nil {
 		return res, fmt.Errorf("reading the labels of %s: %w", repo, err)
@@ -586,52 +597,28 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 	note := renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, "", entry)
 
 	rfc, children := plan.RFC, plan.Children
+	if plan.Kind == crux.UserSessionPublishKindFeature {
+		return s.publishSessionFeature(ctx, gh, repo, res, plan, labels, entry, note)
+	}
 	if len(plan.Tasks) > 0 {
 		return s.publishSessionRFCWithPlan(ctx, gh, res, rfc, plan.Tasks, labels, entry, marker, note)
 	}
 
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry, labels)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry, labels, false)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
 	res.RFC = &parent
 	for i, c := range children {
 		body := c.Body + "\n\nPart of #" + strconv.Itoa(parent.Number) + ".\n\n---\n" + note
-		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry, labels)
+		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry, labels, false)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(children), err)
 		}
-		switch {
-		case child.Existed:
-			child.LinkError = "an open issue with this title already existed; it was not linked"
-		case child.id <= 0:
-			child.LinkError = "GitHub returned no issue id to link"
-		default:
-			if err := gh.AddSubIssue(ctx, repo, parent.Number, child.id); err != nil {
-				child.LinkError = redactTokens(err.Error())
-			} else {
-				child.Linked = true
-			}
-		}
+		child = s.linkSessionChild(ctx, gh, repo, parent.Number, child)
 		res.Children = append(res.Children, child)
 	}
-	for i, c := range children {
-		for _, b := range c.BlockedBy {
-			if b < 0 || b >= len(res.Children) || b == i {
-				continue
-			}
-			blocker := res.Children[b]
-			if blocker.id <= 0 {
-				res.Children[i].BlockedByErrors = append(res.Children[i].BlockedByErrors, fmt.Sprintf("#%d: GitHub returned no issue id to link", blocker.Number))
-				continue
-			}
-			if err := gh.AddBlockedBy(ctx, repo, res.Children[i].Number, blocker.id); err != nil {
-				res.Children[i].BlockedByErrors = append(res.Children[i].BlockedByErrors, fmt.Sprintf("#%d: %s", blocker.Number, redactTokens(err.Error())))
-			} else {
-				res.Children[i].BlockedByLinked = append(res.Children[i].BlockedByLinked, blocker.Number)
-			}
-		}
-	}
+	s.linkSessionBlockedBy(ctx, gh, repo, children, res.Children)
 	return res, nil
 }
 
@@ -696,7 +683,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 			return res, nil
 		}
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, fullBody, entry, labels)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, fullBody, entry, labels, false)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
@@ -706,15 +693,16 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 
 // publishSessionIssue files one issue with labels (or reuses an open one with
 // the same title, which keeps its labels and gets the requested-by note as a
-// comment).
-func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string) (sessionPublishedIssue, error) {
+// comment). noTitleFiler files a feature issue without the `[dashboard] `
+// prefix, so it reads as plain work.
+func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string, noTitleFiler bool) (sessionPublishedIssue, error) {
 	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
 	// children share a title stem and paths, and a fold would leave one
 	// unfiled while the publish reported success. Labels is a fresh copy
 	// per issue: CreateIssue appends the origin label to it.
 	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the session creator asked to publish these issues from the dashboard
 		Repo: repo, Title: title, Body: body, Labels: append([]string(nil), labels...), Origin: config.OriginSourceDashboard,
-		SkipSharedPathFold: true,
+		NoTitleFiler: noTitleFiler, SkipSharedPathFold: true,
 	})
 	if err != nil {
 		return sessionPublishedIssue{}, err
@@ -751,7 +739,11 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 		nums = append(nums, strconv.Itoa(c.Number))
 	}
 	outcome := sessionPublishOutcomePublished
-	detail := []string{"session", sessionID, "repo", res.Repo, "rfc", rfc, "children", strings.Join(nums, " ")}
+	detail := []string{"session", sessionID, "repo", res.Repo}
+	if res.Kind != "" {
+		detail = append(detail, "kind", res.Kind)
+	}
+	detail = append(detail, "rfc", rfc, "children", strings.Join(nums, " "))
 	if len(res.Labels) > 0 {
 		detail = append(detail, "labels", strings.Join(res.Labels, ","))
 	}

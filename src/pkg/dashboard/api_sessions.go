@@ -161,6 +161,9 @@ type sessionView struct {
 	// it runs in its own empty work dir.
 	WorkspaceRepo string `json:"workspace_repo"`
 	Workspace     string `json:"workspace"`
+	// Output (additive) is the kind of output the person chose for this spek
+	// session: "rfc" (the default) or "feature" (hivecommons/hive#23574).
+	Output string `json:"output"`
 	// Message (additive) says what a `preparing` session is waiting on; Error
 	// (additive) is why a `failed` session, or a resume that fell back to
 	// `ended`, did not start.
@@ -296,12 +299,23 @@ func (s *Server) auditSession(user, action, detail string) {
 	}
 }
 
+// sessionOutput reads a session's chosen publish kind, defaulting a record
+// from before the choice existed to rfc.
+func sessionOutput(output string) string {
+	kind, err := crux.NormaliseUserSessionPublishKind(output)
+	if err != nil {
+		return crux.UserSessionPublishKindRFC
+	}
+	return kind
+}
+
 func (st sessionRecord) view(p *crux.UserSessionProbe, rt SessionRuntime) sessionView {
 	v := sessionView{
 		ID: st.ID, Name: st.Name, Group: st.Group, Vendor: st.Vendor, Creator: st.Creator,
 		CreatedAt: st.CreatedAt, LastActivity: st.LastActivity, Status: st.Status,
 		TmuxName: sessionTmuxPrefix + st.ID, Shared: st.Shared,
 		WorkspaceRepo: st.WorkspaceRepo, Workspace: st.Workspace,
+		Output:  sessionOutput(st.Output),
 		Message: st.Message, Error: st.Error, DeleteError: st.DeleteError,
 	}
 	if st.Status == sessionStatusRunning && p != nil {
@@ -568,6 +582,10 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		Group  string `json:"group"`
 		Vendor string `json:"vendor"`
 		Shared bool   `json:"shared"`
+		// Output (additive, hivecommons/hive#23574) is the kind of output the
+		// person wants from this spek session: "rfc" (the default) or
+		// "feature". It is saved on the session and put in its guidance.
+		Output string `json:"output"`
 		// Repo (additive, #23446) picks the managed repository the session
 		// opens in. Empty keeps the default (an Inbox seed's repository, or
 		// the hive's configured workspace repo); a value must be one of
@@ -581,6 +599,11 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Name, body.Group, body.Vendor = strings.TrimSpace(body.Name), strings.TrimSpace(body.Group), strings.TrimSpace(body.Vendor)
+	output, outputErr := crux.NormaliseUserSessionPublishKind(body.Output)
+	if outputErr != nil {
+		jsonError(w, outputErr.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := validateSessionLabel("name", body.Name, sessionNameMaxRunes, true); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -674,7 +697,7 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 	// in the background and moves the record to running or failed.
 	// The creator holds the keyboard from the start (api_sessions_keyboard.go).
 	rec := sessionRecord{ID: id, Name: body.Name, Group: body.Group, Vendor: vendor.ID, Creator: actor.user, CreatedAt: now, LastActivity: now, Status: sessionStatusPreparing, UIDSlot: st.freeSlot(), Shared: body.Shared,
-		WorkspaceRepo: repo, Workspace: rt.SessionWorkspaceDir(id, repo), Message: s.sessionPreparingMessage(rt, repo, vendor.Label),
+		WorkspaceRepo: repo, Workspace: rt.SessionWorkspaceDir(id, repo), Output: output, Message: s.sessionPreparingMessage(rt, repo, vendor.Label),
 		KeyboardHolder: actor.user, KeyboardSince: now}
 	s.setSessionStartInFlightLocked(id, true)
 	if err := st.put(rec); err != nil {
@@ -692,7 +715,7 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 			// The spek guidance travels in the seed's own Send: queued on its
 			// own it reached the agent first, alone, and the agent asked the
 			// person what to spec before the Inbox item arrived (#21996).
-			guidance := sessionGuidance(repo, id, s.sessionPublishEnabled())
+			guidance := sessionGuidance(repo, id, s.sessionPublishEnabled(), output)
 			s.setPendingSessionSeedLocked(id, &sessionSeed{user: seed.user, files: seed.files, guidance: guidance})
 			guidanceInSeed = guidance != ""
 		}
@@ -715,7 +738,7 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 	// ahead of an Inbox seed (api_sessions_guidance.go), unless it travels in
 	// the seed's own Send.
 	if !guidanceInSeed {
-		s.queueSessionGuidance(id, actor.user, repo)
+		s.queueSessionGuidance(id, actor.user, repo, output)
 	}
 	spec := crux.UserSessionSpec{ID: id, Vendor: vendor.ID, UIDSlot: rec.UIDSlot, WorkspaceRepo: repo, SpektacularBinary: s.sessionsSpektacularBinary()}
 	go s.startSessionInBackground(rt, st, spec, actor.user, sessionStatusFailed)

@@ -35,10 +35,10 @@ func withGuidanceWorkspace(t *testing.T, e *sessionTestEnv) {
 // publishing as the session can actually do it: no hive credential, a dry
 // run, and the person's own login for anything that touches GitHub.
 func TestSessionGuidanceText(t *testing.T) {
-	if got := sessionGuidance("", "abc123", false); got != "" {
+	if got := sessionGuidance("", "abc123", false, crux.UserSessionPublishKindRFC); got != "" {
 		t.Errorf("guidance without a workspace = %q, want none", got)
 	}
-	g := sessionGuidance("acme/widgets", "abc123", false)
+	g := sessionGuidance("acme/widgets", "abc123", false, crux.UserSessionPublishKindRFC)
 	for _, want := range []string{
 		"acme/widgets",
 		"hive-session/abc123",
@@ -69,18 +69,17 @@ func TestSessionGuidanceText(t *testing.T) {
 // With dashboard.sessions.publish on, the guidance names the hive's publish
 // action and no longer sends the person to `gh auth login`.
 func TestSessionGuidancePublishEnabled(t *testing.T) {
-	g := sessionGuidance("acme/widgets", "abc123", true)
+	g := sessionGuidance("acme/widgets", "abc123", true, crux.UserSessionPublishKindRFC)
 	for _, want := range []string{
 		"session publish action",
 		"no hive GitHub credential",
 		"spektacular publish <name> --dry-run",
 		"`.hive/outbound/publish-<name>.json`",
-		`{"rfc":{"title":"...","body":"..."},"children":[{"title":"...","body":"...","blocked_by":[0]}],"labels":["..."]}`,
+		`{"kind":"rfc"|"feature","rfc":{"title":"...","body":"..."},"plan":[{"id":"t1","title":"...","body":"...","depends_on":["t0"],"acceptance":["ok"]}],"labels":["v6"]}`,
 		"blocked_by",
 		"`publish.github.labels`",
-		"0-based indexes into `children`",
-		"spektacular's task dependencies",
-		"at most 20 children",
+		"plan` and `children` are mutually exclusive",
+		"at most 20 tasks",
 		"200 runes",
 		"48 KiB",
 		"1 MiB",
@@ -95,10 +94,10 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 			t.Errorf("enabled guidance still contains %q:\n%s", bad, g)
 		}
 	}
-	if off := sessionGuidance("acme/widgets", "abc123", false); strings.Contains(off, "publish action") || !strings.Contains(off, "gh auth login") {
+	if off := sessionGuidance("acme/widgets", "abc123", false, crux.UserSessionPublishKindRFC); strings.Contains(off, "publish action") || !strings.Contains(off, "gh auth login") {
 		t.Errorf("disabled guidance changed:\n%s", off)
 	}
-	if off := sessionGuidance("acme/widgets", "abc123", false); strings.Contains(off, ".hive/outbound/publish-") {
+	if off := sessionGuidance("acme/widgets", "abc123", false, crux.UserSessionPublishKindRFC); strings.Contains(off, ".hive/outbound/publish-") {
 		t.Errorf("disabled guidance must not send the agent to the hand-over file:\n%s", off)
 	}
 	if strings.Contains(g, "\n") {
@@ -108,11 +107,31 @@ func TestSessionGuidancePublishEnabled(t *testing.T) {
 
 // A new session in the spek workspace gets the guidance as its first Send,
 // delivered once it runs and audited for the creator.
+// The chosen output is in the guidance: an RFC session is told to keep the
+// RFC kind and title, a feature session to set kind=feature and use a plain
+// work title (hivecommons/hive#23574).
+func TestSessionGuidanceOutputChoice(t *testing.T) {
+	rfc := sessionGuidance("acme/widgets", "abc123", true, crux.UserSessionPublishKindRFC)
+	if !strings.Contains(rfc, "output is an RFC") || !strings.Contains(rfc, "`kind` to `rfc`") {
+		t.Errorf("RFC guidance lacks the output sentence:\n%s", rfc)
+	}
+	feature := sessionGuidance("acme/widgets", "abc123", true, crux.UserSessionPublishKindFeature)
+	if !strings.Contains(feature, "output is a feature issue") || !strings.Contains(feature, "`kind` to `feature`") {
+		t.Errorf("feature guidance lacks the output sentence:\n%s", feature)
+	}
+	if strings.Contains(feature, "output is an RFC") {
+		t.Errorf("feature guidance still names an RFC output:\n%s", feature)
+	}
+	if legacy := sessionGuidance("acme/widgets", "abc123", true, ""); !strings.Contains(legacy, "output is an RFC") {
+		t.Errorf("an empty output must read as RFC:\n%s", legacy)
+	}
+}
+
 func TestSessionCreateQueuesSpekGuidance(t *testing.T) {
 	e := newSessionTestEnv(t, true)
 	withGuidanceWorkspace(t, e)
 	id := e.create(t, callerRW, "spec it")
-	want := sessionGuidance("acme/widgets", id, false)
+	want := sessionGuidance("acme/widgets", id, false, crux.UserSessionPublishKindRFC)
 	waitSessionsFor(t, "the guidance Send", func() bool { return len(e.rt.typedTexts()) > 0 })
 	if got := e.rt.typedTexts(); len(got) != 1 || got[0] != want {
 		t.Fatalf("typed = %q, want the guidance only", got)
@@ -266,7 +285,7 @@ func TestSessionCreateWithSeedSendsGuidanceWithTheItem(t *testing.T) {
 	if len(typed) != 1 {
 		t.Fatalf("typed %d Sends %q, want the guidance and the item in one", len(typed), typed)
 	}
-	guidance := sessionGuidance("acme/widgets", id, false)
+	guidance := sessionGuidance("acme/widgets", id, false, crux.UserSessionPublishKindRFC)
 	if !strings.HasPrefix(typed[0], guidance+" ") {
 		t.Errorf("first Send does not start with the guidance: %q", typed[0])
 	}

@@ -307,3 +307,23 @@ func TestStoreAndReadPublishRequestWithPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePublishRequestKind(t *testing.T) {
+	for in, want := range map[string]string{"": "rfc", "rfc": "rfc", "feature": "feature", "FEATURE": "feature"} {
+		payload := `{"rfc":{"title":"thing","body":"why"}`
+		if in != "" {
+			payload += `,"kind":"` + in + `"`
+		}
+		payload += `}`
+		req, err := ParseUserSessionPublishRequest([]byte(payload))
+		if err != nil {
+			t.Fatalf("kind %q refused: %v", in, err)
+		}
+		if req.Kind != want {
+			t.Errorf("kind %q = %q, want %q", in, req.Kind, want)
+		}
+	}
+	if _, err := ParseUserSessionPublishRequest([]byte(`{"kind":"proposal","rfc":{"title":"t","body":"b"}}`)); err == nil {
+		t.Error("an unknown kind was accepted")
+	}
+}

@@ -3,6 +3,8 @@ package dashboard
 import (
 	"fmt"
 	"strings"
+
+	"github.com/hivecommons/hive/crux"
 )
 
 // Spek session guidance (#21513). A new Inception (spek) session used to open
@@ -33,26 +35,35 @@ import (
 // dashboard.sessions.publish setting.
 const sessionGuidanceTmpl = "Hive session guide (sent by the hive when this session was created): " +
 	"this is an Inception (spek) session in a git worktree of %[1]s on branch %[2]s, with the spek skills installed. " +
+	"%[4]s" +
 	"Walk the person through these steps one at a time and say which step you are on. " +
 	"1) Spec: write the spec with the spek-new skill, asking the person questions until they agree it is final. " +
 	"2) Plan: when they approve the spec, write the implementation plan with the spek-plan skill. " +
 	"3) Handoff: do not implement the plan or change project code in this session unless the person explicitly asks you to. " +
 	"Tell them where the spec and plan are (under .spektacular/ in this worktree) and offer to commit them on %[2]s. " +
 	"This session holds no hive GitHub credential, so it cannot push, file issues or open pull requests by itself: " +
-	"`spektacular publish <name> --dry-run` previews the RFC issue and its child issues without any network call. " +
+	"`spektacular publish <name> --dry-run` previews the issue and its child issues without any network call. " +
 	"%[3]s" +
 	"Start by explaining these steps in a few lines and asking what they want to spec, unless source material is sent to you next, in which case start the spec from it."
 
+// The output sentence (%[4]s of sessionGuidanceTmpl), per the session's chosen
+// kind (hivecommons/hive#23574).
+const (
+	sessionGuidanceOutputRFC     = "This session's output is an RFC: set `kind` to `rfc` (or omit it) and title the issue `RFC: <summary>`; a maintainer decides before the hive files and works the plan. "
+	sessionGuidanceOutputFeature = "This session's output is a feature issue: set `kind` to `feature` and give the issue plain work title with no `RFC:` prefix; publishing releases it to the hive at once, and a multi-task plan is filed as ordered children. "
+)
+
 // The publish sentence (%[3]s of sessionGuidanceTmpl), per dashboard.sessions.publish.
 const (
-	sessionGuidancePublishOn  = "To file the RFC: once the spec is ready, write `.hive/outbound/publish-<name>.json` in this worktree with exactly `{\"rfc\":{\"title\":\"...\",\"body\":\"...\"},\"children\":[{\"title\":\"...\",\"body\":\"...\",\"blocked_by\":[0]}],\"labels\":[\"...\"]}` (`blocked_by` is optional per child: an array of at most 20 0-based indexes into `children` — no self-references or cycles — translated from spektacular's task dependencies so the hive links native GitHub blocked-by dependencies; `labels` is optional: spektacular's configured `publish.github.labels` (not its `parent_label`), at most 10 of at most 50 characters, put on the RFC and every child when the repository has them; at most 20 children, titles one line of at most 200 runes, bodies at most 48 KiB, the file at most 1 MiB, and no other fields), and tell the person the `<name>`; then tell them to use the hive's session publish action (Publish spec… in the session menu), where the hive files the RFC issue and its child issues in this session's repository with its own credential, names them on each issue and pushes this session's branch; they do not need to log in to GitHub here, and the session pushes nothing itself. "
+	sessionGuidancePublishOn  = "To file it: once the spec and plan are ready, write `.hive/outbound/publish-<name>.json` in this worktree with `{\"kind\":\"rfc\"|\"feature\",\"rfc\":{\"title\":\"...\",\"body\":\"...\"},\"plan\":[{\"id\":\"t1\",\"title\":\"...\",\"body\":\"...\",\"depends_on\":[\"t0\"],\"acceptance\":[\"ok\"]}],\"labels\":[\"v6\"]}` (`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; `labels` is spektacular's configured `publish.github.labels` (not its `parent_label`), at most 10 of at most 50 characters, put on the parent and every child when the repository has them; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the file at most 1 MiB, and no other fields), and tell the person the `<name>`; then tell them to use the hive's session publish action (Publish spec… in the session menu), where the hive files the issue and, for a multi-task plan, its ordered children in this session's repository with its own credential, names them on each issue and pushes this session's branch; they do not need to log in to GitHub here, and the session pushes nothing itself. "
 	sessionGuidancePublishOff = "Filing them (`spektacular publish <name>`) or pushing the branch needs the person's own login in this terminal (for example `gh auth login`); otherwise they can copy the spec out and file it by hand. "
 )
 
 // sessionGuidance is the guidance Send for a session in repo's workspace, or
 // "" when the session has no workspace (no spek skills to point at).
-// publishEnabled is Config.SessionsPublishEnabled().
-func sessionGuidance(repo, id string, publishEnabled bool) string {
+// publishEnabled is Config.SessionsPublishEnabled(); output is the session's
+// chosen kind (rfc or feature, "" meaning rfc).
+func sessionGuidance(repo, id string, publishEnabled bool, output string) string {
 	repo = strings.TrimSpace(repo)
 	if repo == "" {
 		return ""
@@ -61,7 +72,15 @@ func sessionGuidance(repo, id string, publishEnabled bool) string {
 	if publishEnabled {
 		publish = sessionGuidancePublishOn
 	}
-	return fmt.Sprintf(sessionGuidanceTmpl, repo, sessionBranch(id), publish)
+	kind, err := crux.NormaliseUserSessionPublishKind(output)
+	if err != nil {
+		kind = crux.UserSessionPublishKindRFC
+	}
+	outputLine := sessionGuidanceOutputRFC
+	if kind == crux.UserSessionPublishKindFeature {
+		outputLine = sessionGuidanceOutputFeature
+	}
+	return fmt.Sprintf(sessionGuidanceTmpl, repo, sessionBranch(id), publish, outputLine)
 }
 
 // sessionBranch is the branch a session's worktree starts on; it matches
@@ -72,8 +91,8 @@ func sessionBranch(id string) string {
 
 // queueSessionGuidance queues the guidance Send for a just-created session.
 // The queue worker is started once the session runs (startSessionInBackground).
-func (s *Server) queueSessionGuidance(id, user, repo string) {
-	text := sessionGuidance(repo, id, s.sessionPublishEnabled())
+func (s *Server) queueSessionGuidance(id, user, repo, output string) {
+	text := sessionGuidance(repo, id, s.sessionPublishEnabled(), output)
 	if text == "" {
 		return
 	}
