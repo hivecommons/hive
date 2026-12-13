@@ -1,0 +1,1 @@
+- An agy Orchestrator model id now reads as an unknown model family instead of `gemini`, so review-independence checks no longer treat a run whose planner or executor may be Claude as Gemini-only.
