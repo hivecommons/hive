@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727): the hive files a session's RFC
@@ -26,6 +27,9 @@ type fakePublishGH struct {
 	creates []github.CreateIssueRequest
 	links   [][2]int64
 	notes   []string
+	// bodies maps a filed issue number to the body the fake returned, for
+	// the plan re-publish lookup.
+	bodies map[int]string
 	// existing maps a title to an open issue number the dedupe reuses.
 	existing map[string]int
 	// failOn makes the create of this title fail.
@@ -43,7 +47,33 @@ func (f *fakePublishGH) CreateIssue(_ context.Context, req github.CreateIssueReq
 		return github.CreateIssueResult{Number: n, URL: fmt.Sprintf("https://github.com/%s/issues/%d", req.Repo, n), ID: int64(9000 + n), AlreadyExisted: true}, nil
 	}
 	n := 100 + len(f.creates)
+	if f.bodies == nil {
+		f.bodies = map[int]string{}
+	}
+	f.bodies[n] = req.Body
 	return github.CreateIssueResult{Number: n, URL: fmt.Sprintf("https://github.com/%s/issues/%d", req.Repo, n), ID: int64(9000 + n)}, nil
+}
+
+func (f *fakePublishGH) ReadIssueSnapshot(_ context.Context, repo string, number int) (github.IssueSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body, ok := f.bodies[number]
+	if !ok {
+		return github.IssueSnapshot{}, fmt.Errorf("issue %d not found", number)
+	}
+	return github.IssueSnapshot{Repo: repo, Number: number, URL: fmt.Sprintf("https://github.com/%s/issues/%d", repo, number), Body: body, State: "open"}, nil
+}
+
+func (f *fakePublishGH) FindSpekUmbrella(_ context.Context, repo, artifactID string) (github.IssueSnapshot, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for n, body := range f.bodies {
+		m, ok := spekmarker.Parse(body)
+		if ok && m.IsUmbrella() && m.ArtifactID == artifactID {
+			return github.IssueSnapshot{Repo: repo, Number: n, URL: fmt.Sprintf("https://github.com/%s/issues/%d", repo, n), Body: body, State: "open"}, true, nil
+		}
+	}
+	return github.IssueSnapshot{}, false, nil
 }
 
 func (f *fakePublishGH) AddSubIssue(_ context.Context, repo string, parent int, id int64) error {

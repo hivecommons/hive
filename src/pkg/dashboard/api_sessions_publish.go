@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
 // Session publish (hivecommons/hive#21727, part 1 of #21597). POST
@@ -96,6 +97,14 @@ type sessionPublishClient interface {
 	CreateIssue(ctx context.Context, req github.CreateIssueRequest) (github.CreateIssueResult, error)
 	AddSubIssue(ctx context.Context, repo string, parentNumber int, subIssueID int64) error
 	EditOperatorMarkerComment(ctx context.Context, repo string, number int, marker string, render func(previous string) string) (github.IssueMarkerCommentResult, error)
+	// FindSpekUmbrella finds an RFC already filed for a plan's artifact id
+	// so re-publishing the same plan is a no-op and a changed plan is
+	// refused instead of filing a second RFC (#23567).
+	FindSpekUmbrella(ctx context.Context, repo, artifactID string) (github.IssueSnapshot, bool, error)
+	// ReadIssueSnapshot reads an issue the exact-title dedupe reused, so a
+	// changed plan cannot slip past the artifact lookup on a lagging search
+	// index.
+	ReadIssueSnapshot(ctx context.Context, repo string, number int) (github.IssueSnapshot, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -124,10 +133,11 @@ type sessionPublishIssue struct {
 // own workspace repository. Push asks the hive to push the session's own
 // branch too; the request cannot name the branch.
 type sessionPublishBody struct {
-	Repo     string                `json:"repo"`
-	Push     bool                  `json:"push"`
-	RFC      sessionPublishIssue   `json:"rfc"`
-	Children []sessionPublishIssue `json:"children"`
+	Repo     string                   `json:"repo"`
+	Push     bool                     `json:"push"`
+	RFC      sessionPublishIssue      `json:"rfc"`
+	Children []sessionPublishIssue    `json:"children"`
+	Plan     []sessionPublishPlanTask `json:"plan,omitempty"`
 }
 
 // sessionPublishedIssue is one issue the publish filed (or reused).
@@ -151,6 +161,9 @@ type sessionPublishResult struct {
 	Push     *sessionPushedBranch    `json:"push,omitempty"`
 	RFC      *sessionPublishedIssue  `json:"rfc,omitempty"`
 	Children []sessionPublishedIssue `json:"children"`
+	// Planned is true when this publish filed only the RFC, carrying its
+	// structured plan; the hive files the children at release (#23568).
+	Planned bool `json:"planned,omitempty"`
 }
 
 // sessionPublishClientOrNil is the hive's GitHub writer, nil when the hive
@@ -230,12 +243,13 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with only "push" pushes the branch and files no issue.
-	fileIssues := !body.Push || body.RFC != (sessionPublishIssue{}) || len(body.Children) > 0
+	fileIssues := !body.Push || body.RFC != (sessionPublishIssue{}) || len(body.Children) > 0 || len(body.Plan) > 0
 	var rfc sessionPublishIssue
 	var children []sessionPublishIssue
+	planned := false
 	if fileIssues {
 		var err error
-		if rfc, children, err = validateSessionPublish(body); err != nil {
+		if planned, rfc, children, err = validateSessionPublishWithPlan(body); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -283,8 +297,9 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && fileIssues {
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children, planned)
 		res.Push = pushed
+		res.Planned = planned
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
 	if err != nil {
@@ -315,6 +330,34 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 	return true
 }
 
+// validateSessionPublishWithPlan checks and normalises the request. A plan
+// makes the publish RFC-only (planned true): children and plan together are
+// refused, the plan is validated by the shared crux rules, and its
+// machine-readable section is appended to the RFC body. Without a plan it is
+// exactly validateSessionPublish.
+func validateSessionPublishWithPlan(body sessionPublishBody) (planned bool, rfc sessionPublishIssue, children []sessionPublishIssue, err error) {
+	if len(body.Plan) == 0 {
+		rfc, children, err := validateSessionPublish(body)
+		return false, rfc, children, err
+	}
+	if len(body.Children) > 0 {
+		return false, sessionPublishIssue{}, nil, fmt.Errorf("a publish request carries either plan or children, not both")
+	}
+	tasks, err := planTasksFromRequest(body.Plan)
+	if err != nil {
+		return false, sessionPublishIssue{}, nil, err
+	}
+	title, rawBody, err := normaliseSessionPublishIssueParts(body.RFC, "rfc")
+	if err != nil {
+		return false, sessionPublishIssue{}, nil, err
+	}
+	rfc = sessionPublishIssue{Title: title, Body: rawBody}
+	if rfc, err = appendSessionPublishPlan(rfc, tasks); err != nil {
+		return false, sessionPublishIssue{}, nil, err
+	}
+	return true, rfc, nil, nil
+}
+
 // validateSessionPublish checks and normalises the request's issues: an RFC
 // with a title and a body, at most sessionPublishMaxChildren children, each
 // title one line within sessionPublishMaxTitleRunes, each body valid UTF-8
@@ -322,6 +365,9 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []sessionPublishIssue, error) {
 	if len(body.Children) > sessionPublishMaxChildren {
 		return sessionPublishIssue{}, nil, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
+	}
+	if len(body.Plan) > 0 {
+		return sessionPublishIssue{}, nil, fmt.Errorf("a publish request carries either plan or children, not both")
 	}
 	rfc, err := normaliseSessionPublishIssue(body.RFC, "rfc")
 	if err != nil {
@@ -345,24 +391,37 @@ func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []ses
 }
 
 func normaliseSessionPublishIssue(in sessionPublishIssue, field string) (sessionPublishIssue, error) {
+	title, body, err := normaliseSessionPublishIssueParts(in, field)
+	if err != nil {
+		return sessionPublishIssue{}, err
+	}
+	return sessionPublishIssue{Title: title, Body: neutraliseSessionPublishMarkers(body)}, nil
+}
+
+// normaliseSessionPublishIssueParts validates and normalises one issue's
+// title and body without touching HTML comments. The plan publish path
+// needs the raw body so it can read and re-render the RFC's own
+// spek:publish marker before escaping the rest; the legacy path always goes
+// through normaliseSessionPublishIssue, which neutralises every comment.
+func normaliseSessionPublishIssueParts(in sessionPublishIssue, field string) (string, string, error) {
 	if !utf8.ValidString(in.Title) || !utf8.ValidString(in.Body) {
-		return sessionPublishIssue{}, fmt.Errorf("%s: title and body must be valid UTF-8", field)
+		return "", "", fmt.Errorf("%s: title and body must be valid UTF-8", field)
 	}
 	title := strings.Join(strings.FieldsFunc(in.Title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	switch {
 	case title == "":
-		return sessionPublishIssue{}, fmt.Errorf("%s.title is required", field)
+		return "", "", fmt.Errorf("%s.title is required", field)
 	case utf8.RuneCountInString(title) > sessionPublishMaxTitleRunes:
-		return sessionPublishIssue{}, fmt.Errorf("%s.title is longer than %d characters", field, sessionPublishMaxTitleRunes)
+		return "", "", fmt.Errorf("%s.title is longer than %d characters", field, sessionPublishMaxTitleRunes)
 	}
 	body := strings.TrimSpace(in.Body)
 	switch {
 	case body == "":
-		return sessionPublishIssue{}, fmt.Errorf("%s.body is required", field)
+		return "", "", fmt.Errorf("%s.body is required", field)
 	case len(body) > sessionPublishMaxBodyBytes:
-		return sessionPublishIssue{}, fmt.Errorf("%s.body is larger than %d bytes", field, sessionPublishMaxBodyBytes)
+		return "", "", fmt.Errorf("%s.body is larger than %d bytes", field, sessionPublishMaxBodyBytes)
 	}
-	return sessionPublishIssue{Title: title, Body: neutraliseSessionPublishMarkers(body)}, nil
+	return title, body, nil
 }
 
 // neutraliseSessionPublishMarkers escapes every HTML comment opener in text
@@ -398,15 +457,57 @@ func (s *Server) endSessionPublish(id string) {
 // each new child as a sub-issue of the RFC. It stops at the first create
 // that fails and returns what was filed so far with the error. A failed
 // sub-issue link is reported on the child and does not stop the publish.
-func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue) (sessionPublishResult, error) {
+//
+// When the RFC carries a plan section (#23567) it is the RFC-only path:
+// children are not filed here. A re-publish of the same artifact and plan
+// is idempotent (it reuses the RFC and files nothing); a changed plan after
+// the RFC was filed is refused rather than silently rewriting child issues.
+func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, rfc sessionPublishIssue, children []sessionPublishIssue, planned bool) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	entry := dashboardActorEntry("Filed for Inception (spek) session `"+sessionID+"`", actor, "", time.Now())
 	marker := dashboardActorNoteMarker(dashboardActorKindPublish)
 	note := renderDashboardActorNoteWithHeader(marker, dashboardActorPublishHeader, "", entry)
 
+	if planned {
+		existing, found, err := s.findPublishedPlanRFC(ctx, gh, repo, rfc)
+		if err != nil {
+			return res, err
+		}
+		if found {
+			res.RFC = existing
+			res.Planned = true
+			// Keep the JSON shape stable: an RFC-only publish reports no
+			// children, never null.
+			res.Children = []sessionPublishedIssue{}
+			return res, nil
+		}
+	}
 	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
+	}
+	if planned {
+		res.Planned = true
+		// A plan publish stops at the RFC: the release path (#23568) files
+		// the children from the plan section, not this request.
+		children = nil
+		if parent.Existed {
+			// The artifact search can lag; exact-title dedupe still found an
+			// earlier RFC. Compare its plan before treating the re-publish
+			// as idempotent.
+			existing, readErr := gh.ReadIssueSnapshot(ctx, repo, parent.Number)
+			if readErr != nil {
+				return res, fmt.Errorf("reading RFC #%d after the exact-title dedupe: %w", parent.Number, readErr)
+			}
+			filed, planOK, planErr := spekmarker.ParsePlan(existing.Body)
+			if planErr != nil {
+				return res, fmt.Errorf("RFC #%d carries a malformed plan: %w", parent.Number, planErr)
+			}
+			want, _, _ := spekmarker.ParsePlan(rfc.Body)
+			if !planOK || !spekmarker.PlansEqual(filed, want) {
+				return res, fmt.Errorf("RFC #%d was already published with a different plan; change or withdraw the filed child issues explicitly instead of re-publishing", parent.Number)
+			}
+		}
 	}
 	res.RFC = &parent
 	for i, c := range children {
@@ -430,6 +531,37 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 		res.Children = append(res.Children, child)
 	}
 	return res, nil
+}
+
+// findPublishedPlanRFC looks up the RFC a previous plan publish filed for
+// the artifact id in rfc's spek:publish marker. An unchanged plan returns
+// that RFC (Existed true); a different plan is a refusal, because the
+// filed children may already have been worked. No marker or no earlier RFC
+// returns found false.
+func (s *Server) findPublishedPlanRFC(ctx context.Context, gh sessionPublishClient, repo string, rfc sessionPublishIssue) (*sessionPublishedIssue, bool, error) {
+	marker, ok := spekmarker.Parse(rfc.Body)
+	if !ok || !marker.IsUmbrella() {
+		return nil, false, nil
+	}
+	want, ok, err := spekmarker.ParsePlan(rfc.Body)
+	if err != nil || !ok {
+		return nil, false, fmt.Errorf("the RFC plan section is malformed: %v", err)
+	}
+	existing, found, err := gh.FindSpekUmbrella(ctx, repo, marker.ArtifactID)
+	if err != nil {
+		return nil, false, fmt.Errorf("looking for the RFC of artifact %s: %w", marker.ArtifactID, err)
+	}
+	if !found {
+		return nil, false, nil
+	}
+	filed, planOK, err := spekmarker.ParsePlan(existing.Body)
+	if err != nil {
+		return nil, false, fmt.Errorf("RFC #%d carries a malformed plan: %w", existing.Number, err)
+	}
+	if !planOK || !spekmarker.PlansEqual(filed, want) {
+		return nil, false, fmt.Errorf("RFC #%d was already published with a different plan; change or withdraw the filed child issues explicitly instead of re-publishing", existing.Number)
+	}
+	return &sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true}, true, nil
 }
 
 // publishSessionIssue files one issue (or reuses an open one with the same

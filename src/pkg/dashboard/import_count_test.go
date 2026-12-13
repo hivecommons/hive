@@ -130,8 +130,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the same per-mode token values theme.CSS writes so the Übersicht widget
 	// renders the look identically outside the dashboard document, plus
 	// pkg/dashboard/ubersichtwidget for the canonical widget source the
-	// /api/widget/export route bakes a minted token into (RFC #22969 S-51).
-	const maxDashboardInternalImports = 92
+	// /api/widget/export route bakes a minted token into (RFC #22969 S-51),
+	// plus pkg/spekmarker, whose plan section and publish-marker
+	// rendering carry the structured plan an RFC-only publish files
+	// (hivecommons/hive#23567).
+	const maxDashboardInternalImports = 93
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -137,8 +137,14 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("invalid publish request: trailing data")
 	}
+	if len(req.Children) > 0 && len(req.Plan) > 0 {
+		return nil, fmt.Errorf("publish request carries either plan or children, not both")
+	}
 	if len(req.Children) > userSessionPublishMaxChildren {
 		return nil, fmt.Errorf("publish request has too many child issues (max %d)", userSessionPublishMaxChildren)
+	}
+	if err := crux.ValidateUserSessionPublishPlan(req.Plan); err != nil {
+		return nil, fmt.Errorf("invalid publish plan: %w", err)
 	}
 	for i, is := range append([]UserSessionPublishIssue{req.RFC}, req.Children...) {
 		if strings.TrimSpace(is.Title) == "" {

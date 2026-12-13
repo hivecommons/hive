@@ -6747,6 +6747,45 @@ func hardSuppressIssueBucket(filter IssueAdmitter, labels []string) string {
 	return hardSuppressIssueLabel(labels)
 }
 
+// FindSpekUmbrella returns the oldest issue in repo (owner/repo) whose body
+// carries a valid spek:publish umbrella marker (no task=) for artifactID.
+// It is how the RFC-only publish path recognises an RFC it already filed
+// from the same artifact, so a re-publish can compare plans instead of
+// filing a second RFC (hivecommons/hive#23567). ok is false when no such
+// RFC exists; a child marker for the same artifact does not match.
+func (c *Client) FindSpekUmbrella(ctx context.Context, repo, artifactID string) (IssueSnapshot, bool, error) {
+	if c == nil || c.client == nil {
+		return IssueSnapshot{}, false, ErrNoGitHubClient
+	}
+	artifactID = strings.TrimSpace(artifactID)
+	if repo == "" || artifactID == "" {
+		return IssueSnapshot{}, false, nil
+	}
+	owner, repoName := c.splitRepo(repo)
+	q := fmt.Sprintf("repo:%s/%s is:issue in:body %q %q", owner, repoName, "spek:publish", "artifact_id="+artifactID)
+	opts := &gh.SearchOptions{Sort: "created", Order: "asc", ListOptions: gh.ListOptions{PerPage: 100}}
+	for {
+		result, resp, err := c.client.Search.Issues(ctx, q, opts)
+		if err != nil {
+			return IssueSnapshot{}, false, fmt.Errorf("searching issues in %s: %w", repo, err)
+		}
+		for _, issue := range result.Issues {
+			if issue == nil || issue.IsPullRequest() {
+				continue
+			}
+			m, ok := spekmarker.Parse(issue.GetBody())
+			if !ok || !m.IsUmbrella() || m.ArtifactID != artifactID {
+				continue
+			}
+			return issueSnapshotFrom(owner+"/"+repoName, issue), true, nil
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return IssueSnapshot{}, false, nil
+		}
+		opts.ListOptions.Page = resp.NextPage
+	}
+}
+
 // FindIssueByBody returns the URL of the oldest issue in repo (owner/repo)
 // whose body contains marker, or "" when none exists. The inbox uses it to
 // find the RFC a spek agent published, via the provenance reference the RFC
