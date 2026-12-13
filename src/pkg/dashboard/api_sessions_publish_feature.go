@@ -88,14 +88,14 @@ func featurePublishLabels(configured []string) []string {
 func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishClient, repo string, res sessionPublishResult, plan sessionPublishPlan, configured []string, entry, note string) (sessionPublishResult, error) {
 	res.Kind = plan.Kind
 	labels := featurePublishLabels(configured)
-	title := featureIssueTitle(plan.RFC.Title)
+	title := spekmarker.IssueTitle(featureIssueTitle(plan.RFC.Title))
 
 	if len(plan.Tasks) <= 1 {
 		body, err := featureSingleIssueBody(plan.RFC.Body, plan.Tasks)
 		if err != nil {
 			return res, err
 		}
-		parent, err := s.publishSessionIssue(ctx, gh, repo, title, body+"\n\n---\n"+note, entry, labels, true)
+		parent, err := s.publishSessionIssue(ctx, gh, repo, title, body+"\n\n---\n"+note, entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing the feature issue: %w", err)
 		}
@@ -107,7 +107,7 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, title, plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note, entry, labels, true)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the feature issue: %w", err)
 	}
@@ -122,7 +122,7 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	children := make([]sessionPublishIssue, 0, len(ordered))
 	for i, task := range ordered {
 		body := featureChildBody(task, parent.Number, blob, note)
-		child, err := s.publishSessionIssue(ctx, gh, repo, task.Title, body, entry, labels, true)
+		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(task.Title, task.ID), body, entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(ordered), err)
 		}

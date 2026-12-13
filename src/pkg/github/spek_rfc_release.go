@@ -302,7 +302,7 @@ func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issu
 	}
 	res, err := c.createIssue(ctx, CreateIssueRequest{
 		Repo:               repo,
-		Title:              task.Title,
+		Title:              spekmarker.IssueTitle(task.Title, task.ID),
 		Body:               body,
 		Origin:             config.OriginSourceDashboard,
 		SkipSharedPathFold: true,
