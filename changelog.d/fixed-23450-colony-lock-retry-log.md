@@ -1,0 +1,1 @@
+- A Customers or hub colony.db still locked by another process is now logged at Warn only on the first retry (repeats at Debug) instead of a Warn on every retry that the selfreport classifier reported as an unclassified repeated error (#23450).

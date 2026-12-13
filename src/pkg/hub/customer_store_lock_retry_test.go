@@ -5,10 +5,13 @@ package hub
 // must not leave the new pod in json mode for its whole life.
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -84,6 +87,29 @@ func TestHubCustomerStoreLockHeldPastWaitFallsBackToJSON(t *testing.T) {
 	}
 	if st, _ := hubCRM.active(); st != nil {
 		t.Fatal("a store is active although the open failed")
+	}
+}
+
+// A lock held through the retry window logs one Warn; repeats are Debug, so
+// they cannot trip the fleet self-report (#23450).
+func TestHubCustomerStoreLockRetryWarnsOnce(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	fixtureUsers(t)
+	fastHubCustomerStoreLockTiming(t, "0")
+	holdHubCustomerStoreLock(t)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	st, err := openHubCustomerStoreFile(context.Background(), logger, hubCustomerStorePath(), hubCustomerStoreColony, 500*time.Millisecond)
+	if st != nil || !errors.Is(err, store.ErrLocked) {
+		t.Fatalf("open over a held lock = %v, %v; want nil and store.ErrLocked", st, err)
+	}
+	out := logs.String()
+	if n := strings.Count(out, "colony.db locked by another process; retrying"); n < 2 {
+		t.Fatalf("logged %d retries, want repeats to debug:\n%s", n, out)
+	}
+	if n := strings.Count(out, "level=WARN"); n != 1 {
+		t.Fatalf("logged %d Warn retries, want one:\n%s", n, out)
 	}
 }
 
