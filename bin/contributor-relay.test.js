@@ -22122,6 +22122,50 @@ test('#19049 no-work is said once on a state change, then slowly; work arriving 
   } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
 });
 
+test('#23616 the relay says which hive filters dropped listed work (table)', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const cases = [
+      [{ in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 },
+        '3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'],
+      [{ cooldown: 2, claimed_by_pr: 1 },
+        '3 listed items were not offered to you: 2 cooling down after recent work, 1 claimed by an open PR or another holder.'],
+      [{ stack_hold: 1 }, '1 listed item was not offered to you: 1 waiting for a related PR to merge.'],
+      // A filter the relay does not know yet is printed by its name.
+      [{ brand_new_filter: 1 }, '1 listed item was not offered to you: 1 brand_new_filter.'],
+      // Malformed entries are dropped; nothing left says nothing.
+      [{ cooldown: 0, 'bad key\n': 3, in_flight: -1, live_gate: 'x' }, null],
+      [{}, null],
+      [undefined, null],
+      [[1, 2], null],
+    ];
+    for (const [filtered, want] of cases) {
+      assert.strictEqual(relay.describeFilteredCounts(filtered), want, JSON.stringify(filtered));
+    }
+  } finally { teardown(relay); }
+});
+
+test('#23616 a no-match answer prints the filter counts and writes them to the status file', () => {
+  const relay = loadRelay({ backend: 'claude', procAlive: true });
+  const lines = []; const log = console.log; console.log = (...a) => lines.push(a.join(' '));
+  const origSetTimeout = global.setTimeout; global.setTimeout = () => 0;
+  try {
+    relay.setCliReady(true);
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work',
+      filtered: { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 } }), hub);
+    assert.ok(lines.some(l => /No work was assigned to you on .* right now\./.test(l)), lines.join('\n'));
+    assert.ok(lines.includes('3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'), lines.join('\n'));
+    const status = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.deepStrictEqual(status().subscriptions[0].filtered, { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 });
+    assert.strictEqual(status().subscriptions[0].queue_state, 'no-match');
+    // Work arriving clears the counts from the status file.
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'x' }), hub);
+    relay.writeRelayStatus();
+    assert.strictEqual(status().subscriptions[0].filtered, null);
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
 // One relay, several hives: every line names its hive, the status row has one
 // entry per hive, and "everything is empty" is said once.
 const MULTI_HIVE_ENV = {

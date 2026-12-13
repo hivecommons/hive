@@ -4729,9 +4729,13 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			h.logger.Warn("[contribute-ws] failed to send task_unavailable", "error", err)
 			return true
 		}
+		// hivecommons/hive#23616: name the filters that dropped listed
+		// work, the same counts the relay receives, so an operator can say
+		// why a contributor was not offered an item the queue showed.
 		h.logger.Info("[contribute-ws] task unavailable",
 			"username", s.contributor.profile.GitHubUsername,
 			"reason", task.Reason,
+			"filtered", task.Filtered,
 		)
 	case task.Type == evalAssignType:
 		// hivecommons/hive#22339: an eval dispatch is only this frame. It

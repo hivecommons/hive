@@ -1,0 +1,1 @@
+- When the hive has listed work but offers none of it, the contributor relay now prints how many items each hive filter held back (for example "1 claimed by another worker, 1 in your reclaim cooldown") and writes the counts to its status file, and the hive's `task unavailable` log line includes the same counts.
