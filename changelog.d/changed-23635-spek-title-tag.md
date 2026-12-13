@@ -1,1 +1,0 @@
-- Issues filed from a Spek publish (the RFC, the feature issue and every planned child) now lead their title with a readable `[spektacular]` tag instead of a Spek task UUID or `[dashboard]`; the plan and task ids stay in the body ([#23635](https://github.com/hivecommons/hive/issues/23635)).
