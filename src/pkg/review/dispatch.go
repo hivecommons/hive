@@ -2097,6 +2097,9 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 }
 
 func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) {
+	// Read before an expired pending fix comes off the books below: a fix
+	// kicked for a direction spends that direction's grant.
+	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
 	idx := fixIndex(p.State.Fixes, pr.Repo, pr.Number, pr.HeadSHA)
 	pendingAttempts := 0
 	if idx >= 0 {
@@ -2124,7 +2127,8 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 	if historical := maxHistoricalFixAttemptsForPR(p.State.FixAttempts, pr.Repo, pr.Number); historical > attempts {
 		attempts = historical
 	}
-	if attempts >= escalation.MaxReEngagements {
+	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
+	if attempts >= escalation.MaxReEngagements && !granted {
 		p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
 		p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
 		return

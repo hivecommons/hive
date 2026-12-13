@@ -1424,7 +1424,15 @@ func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PR
 	if !hiveFixedPR(obs, pass) && !adoptedInPlace {
 		return review.FixDispatchStatus{}, false
 	}
-	return c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	status, ok := c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if ok {
+		// A person's direction recorded after the fixer gave up earns the
+		// head one more fix, which the dispatcher kicks on its next cycle
+		// (review.DirectionGrantOpen, hivecommons/hive#23538): until it
+		// does, the PR stays fixing instead of re-parking at 085.
+		status = status.WithDirectionGrant(c.humanChangeRequests, obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	}
+	return status, ok
 }
 
 // hiveFixedPR reports whether obs is the hive's own PR for the fixer's

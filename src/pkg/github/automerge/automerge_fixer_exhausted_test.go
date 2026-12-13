@@ -470,6 +470,40 @@ func TestDecisionFixThatPushedNothingReturnsToOwner(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23538: the owner's "Give direction" on a PR whose fixer
+// gave up was recorded and un-parked it to 070, and the next stage pass put
+// it back at 085 fixer-exhausted before the dispatcher could kick the fix
+// the direction earns. The direction holds the PR on its fixing stage until
+// that fix is kicked; once it is spent with no new head, 085 again.
+func TestDirectionAfterFixerExhaustedStaysFixingUntilGrantSpent(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	key := stageKey("acme", "widget", 90)
+	lastFix := o.clock.now().Add(-2 * time.Hour)
+	o.e.humanChangeRequests = review.NewHumanChangeRequests("")
+	direction := review.HumanChangeRequest{Repo: "acme/widget", Number: 90, HeadSHA: "ccc", Source: review.HumanChangeRequestSourceDecision, Actor: "octo", Body: "drop the retry loop", RecordedAt: o.clock.now().Add(-time.Minute)}
+	if err := o.e.humanChangeRequests.Record(direction); err != nil {
+		t.Fatal(err)
+	}
+
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted, LastDispatched: lastFix}
+	o.observeSelf(hiveFixingPRNoIssue(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	if rec, _ := o.e.stageStoreOrShared().Get(key); rec.Stage != stagelabels.Fixing {
+		t.Fatalf("with the direction's fix still to run = %s (%q), want 070", rec.Stage, rec.Reason)
+	}
+	if got := decisionComments(o.api); len(got) != 0 {
+		t.Fatalf("decision comment posted before the direction's fix ran: %q", got)
+	}
+
+	// The granted fix was kicked after the direction and pushed nothing.
+	status[90] = review.FixDispatchStatus{Attempts: 7, Reason: review.FixDispatchExcludedAttemptsExhausted, LastDispatched: o.clock.now()}
+	o.clock.advance(time.Minute)
+	o.observeSelf(hiveFixingPRNoIssue(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	if rec, _ := o.e.stageStoreOrShared().Get(key); rec.Stage != stagelabels.NeedsDecision || rec.Reason != stagelabels.FixerExhaustedReason(7) {
+		t.Fatalf("after the granted fix = %s (%q), want 085 %s", rec.Stage, rec.Reason, stagelabels.FixerExhaustedReason(7))
+	}
+}
+
 func TestHumanDecisionBlocker(t *testing.T) {
 	head := "ccc"
 	verdict := func(v ContributorLaneVerdict) stageObservation {

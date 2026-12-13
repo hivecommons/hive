@@ -18,6 +18,15 @@ import (
 
 const stageTrackerFixerExhaustedSummaryMax = 140
 
+// stageTrackerFixerStatus is the fixer's standing on repo#number at head as
+// the dispatcher will act on it: an exhausted head with a person's
+// direction still to be kicked reads fixable, as it does to the stage
+// engine, so the row does not say "the hive will not re-kick it" right
+// after Give direction (hivecommons/hive#23538).
+func stageTrackerFixerStatus(state review.DispatchState, repo string, number int, head string) review.FixDispatchStatus {
+	return review.FixDispatchStatusFor(state, repo, number, head).WithDirectionGrant(repoItemDecisionChangeRequests(), repo, number, head)
+}
+
 // stageTrackerApplyFixerStatus rewrites the caption and stage actor of a
 // hive-authored PR row when the fix dispatcher has no job on its head and
 // refuses to start one. Rows with an agent on them, non-hive rows and rows
