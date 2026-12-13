@@ -461,7 +461,14 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		return yourTurn(OwnershipReasonReviewRequiresHuman, "Hive's review needs a human decision"), true
 	}
 	if h, ok := pick(pipeline.ReviewHoldDispatch); ok {
-		return yourTurn(OwnershipReasonReviewDispatchHold, "Hive's review is parked for a person: "+strings.TrimPrefix(h.Reason, "review dispatch parked for a human: ")), true
+		o := yourTurn(OwnershipReasonReviewDispatchHold, "Hive's review is parked for a person: "+strings.TrimPrefix(h.Reason, "review dispatch parked for a human: "))
+		// A PR the stage tracker parked at stage/085-needs-decision (a
+		// fixer-exhausted PR) asks the person for a decision, not a review:
+		// same reason code, the DECIDE verb (hivecommons/hive#23668).
+		if labelSet(pr.Labels)[config.PRNeedsDecisionStageLabel] {
+			o.Verb = OwnershipVerbDecide
+		}
+		return o, true
 	}
 	h := holds[0]
 	return yourTurn(OwnershipReasonReviewLoopCap, "Hive's review/fix loop stopped: "+h.Reason), true

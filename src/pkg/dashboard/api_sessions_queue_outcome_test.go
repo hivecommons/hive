@@ -24,6 +24,27 @@ func waitUndelivered(t *testing.T, e *sessionTestEnv, c sessionCaller, id string
 	return got
 }
 
+// waitQueueWorkersStopped registers a cleanup that waits for every session
+// queue worker to return. A worker keeps writing the session store and audit
+// log after the last delivery; without this the test's TempDir can be removed
+// under it ("directory not empty", #23710). Cleanups run last-in first-out, so
+// call it after the env (and its TempDir) exists.
+func waitQueueWorkersStopped(t *testing.T, e *sessionTestEnv) {
+	t.Helper()
+	t.Cleanup(func() {
+		waitSessionsFor(t, "all session queue workers to stop", func() bool {
+			e.s.sessionQueuesMu.Lock()
+			defer e.s.sessionQueuesMu.Unlock()
+			for _, q := range e.s.sessionQueues {
+				if q.running {
+					return false
+				}
+			}
+			return true
+		})
+	})
+}
+
 // waitInputAudit waits for a session_input audit entry carrying want.
 func waitInputAudit(t *testing.T, e *sessionTestEnv, want string) AuditEntry {
 	t.Helper()
@@ -70,6 +91,7 @@ func TestSessionQueueIdleOnlyDropIsRecordedAndAudited(t *testing.T) {
 func TestSessionQueueSendFailureIsRecorded(t *testing.T) {
 	e := newSessionTestEnv(t, true)
 	fastSessionQueue(t, e)
+	waitQueueWorkersStopped(t, e)
 	id := e.create(t, callerRW, "typing")
 	e.rt.setCapture(claudeIdlePane)
 	rt, ok := e.s.sessionsRuntime()
