@@ -148,6 +148,17 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 			return nil, fmt.Errorf("publish request issue %d is too large", i)
 		}
 	}
+	childBlockedBy := make([][]int, len(req.Children))
+	for i, c := range req.Children {
+		childBlockedBy[i] = c.BlockedBy
+	}
+	deduped, err := crux.ValidateUserSessionPublishBlockedBy(req.RFC.BlockedBy, childBlockedBy)
+	if err != nil {
+		return nil, err
+	}
+	for i := range req.Children {
+		req.Children[i].BlockedBy = deduped[i]
+	}
 	return &req, nil
 }
 
