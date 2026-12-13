@@ -3,7 +3,11 @@ package dashboard
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -128,5 +132,165 @@ func TestDecisionForPRFixerExhaustedContributorLeadsWithApprove(t *testing.T) {
 				t.Fatalf("%s: duplicate approve option at %d: %+v", kind, i, d.Options)
 			}
 		}
+	}
+}
+
+// hivecommons/hive#23537: when one perspective requested changes (or
+// rejected) and another perspective approved with an advisory finding, the
+// fixer-exhausted summary, activity blocker, and decision question must quote
+// the blocking perspective instead of the approving one.
+func TestStageTrackerFixerExhaustedSummaryPrefersBlockingPerspective(t *testing.T) {
+	t.Run("changes_requested finding beats earlier approving finding", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictChangesRequested,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"A": review.VerdictApprove,
+				"B": review.VerdictChangesRequested,
+			},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "A", Finding: outputschema.Finding{Title: "X"}},
+				{Perspective: "B", Finding: outputschema.Finding{Title: "Y"}},
+			},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "Y" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want %q", got, "Y")
+		}
+	})
+
+	t.Run("reject finding beats earlier approving finding", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictReject,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"correctness": review.VerdictApprove,
+				"security":    review.VerdictReject,
+			},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "correctness", Finding: outputschema.Finding{Title: "X"}},
+				{Perspective: "security", Finding: outputschema.Finding{Title: "Z"}},
+			},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "Z" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want %q", got, "Z")
+		}
+	})
+
+	t.Run("blocking BlockSummaries beats approving finding when blocker has no structured finding", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictChangesRequested,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"correctness":      review.VerdictApprove,
+				"intent-alignment": review.VerdictChangesRequested,
+			},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "correctness", Finding: outputschema.Finding{Title: "X"}},
+			},
+			BlockSummaries: []string{"intent-alignment: The mutation job fails on survivors"},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "intent-alignment: The mutation job fails on survivors" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want intent-alignment block summary", got)
+		}
+	})
+
+	t.Run("in-scope blocking finding beats out-of-scope blocking finding", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictChangesRequested,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"A": review.VerdictApprove,
+				"B": review.VerdictChangesRequested,
+			},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "A", Finding: outputschema.Finding{Title: "X"}},
+				{Perspective: "B", Finding: outputschema.Finding{Title: "pre-existing", ReviewScope: "out-of-scope"}},
+				{Perspective: "B", Finding: outputschema.Finding{Title: "Y", ReviewScope: "in-scope"}},
+			},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "Y" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want %q", got, "Y")
+		}
+	})
+
+	t.Run("blocking finding beats non-blocking HumanSummaries", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictRequiresHuman,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"A": review.VerdictRequiresHuman,
+				"B": review.VerdictChangesRequested,
+			},
+			HumanSummaries: []string{"A requires human: advisory note"},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "B", Finding: outputschema.Finding{Title: "Y"}},
+			},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "Y" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want %q", got, "Y")
+		}
+	})
+
+	t.Run("falls back to existing order when blocking perspective carries no text", func(t *testing.T) {
+		agg := &review.Aggregate{
+			Verdict: review.VerdictChangesRequested,
+			Perspectives: map[review.Perspective]review.Verdict{
+				"A": review.VerdictApprove,
+				"B": review.VerdictChangesRequested,
+			},
+			Findings: []review.PerspectiveFinding{
+				{Perspective: "A", Finding: outputschema.Finding{Title: "X"}},
+			},
+		}
+		if got := stageTrackerFixerExhaustedSummary(agg); got != "X" {
+			t.Fatalf("stageTrackerFixerExhaustedSummary = %q, want fallback %q", got, "X")
+		}
+	})
+}
+
+func TestFixerExhaustedDecisionQuestionAndReviewBlockerQuoteBlockingPerspective(t *testing.T) {
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	agg := &review.Aggregate{
+		Repo:           "acme/widgets",
+		Number:         540,
+		HeadSHA:        "51b5ece",
+		Verdict:        review.VerdictChangesRequested,
+		FixAttempts:    6,
+		MaxFixAttempts: 6,
+		Perspectives: map[review.Perspective]review.Verdict{
+			"correctness":      review.VerdictApprove,
+			"intent-alignment": review.VerdictChangesRequested,
+		},
+		Findings: []review.PerspectiveFinding{
+			{Perspective: "correctness", Finding: outputschema.Finding{Title: "approving advisory finding"}},
+			{Perspective: "intent-alignment", Finding: outputschema.Finding{Title: "mutation job fails on survivors"}},
+		},
+	}
+
+	it := StageTrackerItem{
+		Repo: "acme/widgets", Number: 540, Kind: "pr", Stage: trackerNumberNeedsDecision,
+		AuthorKind: authorKindHive,
+		Reason:     stagelabels.FixerExhaustedReason(6),
+	}
+	d := decisionForPR(it, agg, "", false)
+	if d == nil || !strings.Contains(d.Question, "mutation job fails on survivors") || strings.Contains(d.Question, "approving advisory finding") {
+		t.Fatalf("decision question = %+v", d)
+	}
+
+	pr := github.PullRequest{Repo: "acme/widgets", Number: 540, HeadSHA: "51b5ece"}
+	bundle := &evidence.Bundle{
+		Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, UpdatedAt: now,
+		Verdicts: []evidence.Verdict{
+			{Perspective: "correctness", Verdict: "approve", RecordedAt: now},
+			{Perspective: "intent-alignment", Verdict: "changes_requested", RecordedAt: now},
+		},
+	}
+	act := stageTrackerReviewActivity(pr, bundle, agg, review.DispatchState{}, nil, now)
+	if act.Blocker != "mutation job fails on survivors" {
+		t.Fatalf("review activity blocker = %q, want %q", act.Blocker, "mutation job fails on survivors")
+	}
+
+	capped := *agg
+	capped.Verdict = review.VerdictRequiresHuman
+	capped.RequiresHuman = true
+	capped.Reasons = []string{"fix cycle cap reached (6/6)"}
+	cappedAct := stageTrackerReviewActivity(pr, bundle, &capped, review.DispatchState{}, nil, now)
+	if cappedAct.Blocker != "mutation job fails on survivors" {
+		t.Fatalf("capped review activity blocker = %q, want %q", cappedAct.Blocker, "mutation job fails on survivors")
 	}
 }

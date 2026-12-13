@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.184.0)
+
+### Added
+
+- Added `log` and `form` components to the closed `/ask` canvas catalog with server-side caps (`canvasLogLineCap`, `canvasFormFieldCap`) and ask-only form submission via `POST /api/chat` (#23530).
+
+### Fixed
+
+- Fixer-exhausted captions, activity blockers, and decision questions now prefer summaries and findings from perspectives that voted `changes_requested` or `reject` instead of quoting an approving perspective's finding first ([#23537](https://github.com/hivecommons/hive/issues/23537)).
+
 ## 2026-12-13 (v6.183.0)
 
 ### Added

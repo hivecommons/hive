@@ -763,6 +763,9 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	case review.VerdictRequiresHuman:
 		out.State, out.Caption = "human_decision", "Review findings · carried from "+from+" · needs owner sign-off"
 		out.Blocker = agg.DecisionQuestion
+		if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(agg) {
+			out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
+		}
 	default:
 		return
 	}
@@ -924,6 +927,9 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 					out.Caption = "Waiting on a human approver · reviewer verified, needs sign-off"
 				}
 				out.Blocker = agg.DecisionQuestion
+				if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(*agg) {
+					out.Blocker = stageTrackerFixerExhaustedSummary(agg)
+				}
 			}
 		}
 		if out.State == "unknown" && (agg == nil || string(agg.Verdict) != "approve") {

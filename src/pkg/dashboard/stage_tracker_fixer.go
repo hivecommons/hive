@@ -61,30 +61,115 @@ func stageTrackerFixerExhaustedCaption(attempts int, summary string) string {
 }
 
 // stageTrackerFixerExhaustedSummary is the reviewer's one-line finding for
-// the exhausted caption, read from the head's review aggregate.
+// the exhausted caption and blocker, read from the head's review aggregate.
+// When any perspective requested changes or rejected, its summaries and
+// findings take precedence over approving or unrelated perspectives.
 func stageTrackerFixerExhaustedSummary(agg *review.Aggregate) string {
 	if agg == nil {
 		return ""
 	}
-	for _, s := range agg.HumanSummaries {
-		if s = strings.TrimSpace(s); s != "" {
-			return stageTrackerFirstLine(s)
+	if blocking := stageTrackerBlockingPerspectives(agg); len(blocking) > 0 {
+		if s := stageTrackerBlockingAggregateSummary(agg, blocking); s != "" {
+			return s
 		}
+	}
+	if s := stageTrackerFirstMatchingLine(agg.HumanSummaries, nil); s != "" {
+		return s
 	}
 	if q := strings.TrimSpace(agg.DecisionQuestion); q != "" {
 		return stageTrackerFirstLine(q)
 	}
-	for _, f := range agg.Findings {
-		if t := strings.TrimSpace(f.Finding.Title); t != "" {
-			return stageTrackerFirstLine(t)
+	if s := stageTrackerFirstFindingSummary(agg.Findings, nil); s != "" {
+		return s
+	}
+	if s := stageTrackerFirstMatchingLine(agg.BlockSummaries, nil); s != "" {
+		return s
+	}
+	return stageTrackerFirstMatchingLine(agg.Reasons, nil)
+}
+
+func stageTrackerBlockingPerspectives(agg *review.Aggregate) map[review.Perspective]bool {
+	if agg == nil || len(agg.Perspectives) == 0 {
+		return nil
+	}
+	blocking := map[review.Perspective]bool{}
+	for p, v := range agg.Perspectives {
+		if v == review.VerdictChangesRequested || v == review.VerdictReject {
+			blocking[p] = true
 		}
 	}
-	for _, r := range agg.Reasons {
-		if r = strings.TrimSpace(r); r != "" {
-			return stageTrackerFirstLine(r)
+	return blocking
+}
+
+func stageTrackerBlockingAggregateSummary(agg *review.Aggregate, blocking map[review.Perspective]bool) string {
+	matchesBlocking := func(s string) bool { return stageTrackerSummaryMatchesPerspectiveMap(s, blocking) }
+	if s := stageTrackerFirstMatchingLine(agg.HumanSummaries, matchesBlocking); s != "" {
+		return s
+	}
+	if s := stageTrackerFirstFindingSummary(agg.Findings, blocking); s != "" {
+		return s
+	}
+	if s := stageTrackerFirstMatchingLine(agg.BlockSummaries, matchesBlocking); s != "" {
+		return s
+	}
+	unattributedBlock := func(s string) bool { return !stageTrackerSummaryMatchesPerspectiveMap(s, agg.Perspectives) }
+	if s := stageTrackerFirstMatchingLine(agg.BlockSummaries, unattributedBlock); s != "" {
+		return s
+	}
+	return stageTrackerFirstMatchingLine(agg.Reasons, matchesBlocking)
+}
+
+func stageTrackerFirstMatchingLine(items []string, match func(string) bool) string {
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item != "" && (match == nil || match(item)) {
+			return stageTrackerFirstLine(item)
 		}
 	}
 	return ""
+}
+
+func stageTrackerFirstFindingSummary(findings []review.PerspectiveFinding, allowed map[review.Perspective]bool) string {
+	for _, inScopeOnly := range []bool{true, false} {
+		for _, useSummary := range []bool{false, true} {
+			for _, f := range findings {
+				if allowed != nil && !allowed[f.Perspective] {
+					continue
+				}
+				if inScopeOnly && !review.InScopeFinding(f.Finding) {
+					continue
+				}
+				text := f.Finding.Title
+				if useSummary {
+					text = f.Finding.Summary
+				}
+				if text = strings.TrimSpace(text); text != "" {
+					return stageTrackerFirstLine(text)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func stageTrackerSummaryMatchesPerspectiveMap[V any](text string, perspectives map[review.Perspective]V) bool {
+	for p := range perspectives {
+		if stageTrackerSummaryMatchesPerspective(text, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func stageTrackerSummaryMatchesPerspective(text string, p review.Perspective) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	name := strings.ToLower(strings.TrimSpace(string(p)))
+	if name == "" {
+		return false
+	}
+	return strings.HasPrefix(lower, name+review.RequiresHumanSummarySeparator) ||
+		strings.HasPrefix(lower, name+":") ||
+		strings.HasPrefix(lower, name+" ")
 }
 
 func stageTrackerFirstLine(s string) string {
