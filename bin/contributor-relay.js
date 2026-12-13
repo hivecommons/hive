@@ -11350,6 +11350,9 @@ const CGROUP_DIR = process.env.HIVE_CGROUP_DIR || '/sys/fs/cgroup';
 // many consecutive such ticks make it sustained.
 const MEMORY_PRESSURE_FULL_PCT = Number(process.env.HIVE_MEMORY_PRESSURE_FULL_PCT) || 40;
 const MEMORY_PRESSURE_CONFIRM_TICKS = 2;
+// OOM kills within one task at which the task is ended as an environment
+// failure with failure_reason 'memory_limit' rather than left to thrash.
+const OOM_KILL_FAIL_THRESHOLD = Number(process.env.HIVE_OOM_KILL_FAIL_THRESHOLD) || 3;
 
 // readCgroupKeyedValue reads one `key value` line from a cgroup v2 flat-keyed
 // file such as memory.events. null when the file or the key is missing (cgroup
@@ -11449,6 +11452,22 @@ function checkContainerMemory() {
           `(${taskOomKills} this task)`,
         ...progressModelFields(),
       });
+      if (taskOomKills >= OOM_KILL_FAIL_THRESHOLD) {
+        // An agent that has already finished (fresh verdict, possibly still in
+        // the #7759 post-verdict review, or a CONFIRMED PR) is not failed for
+        // kills that land after the work is done: the tick's completion path
+        // ends it, exactly as the lease-expiry guard (#7662) does.
+        const { completionVerdict, prConfirmed } = paneTaskFinishedEvidence(captureTmuxLines(PR_SCAN_LINES));
+        if (completionVerdict || prConfirmed) {
+          console.warn(`Task ${currentTask.task_id}: ${taskOomKills} OOM kills reached the ` +
+            `${OOM_KILL_FAIL_THRESHOLD}-kill limit, but the agent has already finished ` +
+            `(${completionVerdict ? 'HIVE_VERDICT on the pane' : 'its PR is confirmed'}) — leaving it to complete`);
+        } else {
+          failCurrentTask(`the container's ${limit} memory limit OOM-killed the agent's commands ` +
+            `${taskOomKills} times in this task`, { kind: 'environment', failureReason: 'memory_limit' });
+          return;
+        }
+      }
     }
   }
   const fullAvg60 = readCgroupMemoryFullAvg60();
@@ -12580,6 +12599,35 @@ function armTaskProgressLease() {
   taskTimeoutHandle = setTimeout(onTaskProgressLeaseExpired, MAX_TASK_DURATION_MS);
 }
 
+// paneTaskFinishedEvidence reads, from one deep capture, the two findings that
+// say the current task is finished even though no completion has been sent
+// yet: a fresh HIVE_VERDICT attributed to THIS task (#5650 baseline; not on a
+// pane parked on an API error), and a PR resolveTaskPR() CONFIRMED as this
+// task's own. Shared by the paths that would otherwise fail the task as an
+// environment failure — progress-lease expiry (#7662) and repeated OOM kills
+// (#23658) — so neither hands a finished task back.
+function paneTaskFinishedEvidence(paneScanLines) {
+  // Same exclusion the tick loop applies: a pane parked on an API error has
+  // not completed, whatever verdict line sits above the error. classifyTmuxPane
+  // is the pure classifier; checkTmuxPaneState() is not used here because it
+  // re-captures the pane and can type into it (the goose retry).
+  const paneState = classifyTmuxPane(paneScanLines.join('\n'));
+  const apiErrorState = paneState === PANE_STATE_TRANSIENT_API_ERROR ||
+    paneState === PANE_STATE_UNKNOWN_API_ERROR ||
+    paneState === PANE_STATE_FATAL_API_ERROR;
+  const paneVerdict = apiErrorState ? null : detectCompletionVerdict(paneScanLines);
+  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
+  const prFinding = resolveTaskPR(paneScanLines, {
+    task: currentTask,
+    repo: currentTask.repo,
+    taskId: currentTask.task_id,
+    taskStartedAt: taskAssignedAt,
+    contributorLogin: CONTRIBUTOR_LOGIN,
+  });
+  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  return { completionVerdict, prFinding, prConfirmed };
+}
+
 // onTaskProgressLeaseExpired runs when MAX_TASK_DURATION_MS elapsed with no
 // observed progress.
 //
@@ -12647,24 +12695,7 @@ function onTaskProgressLeaseExpired() {
   // link, completion_signal so the run log records that no verdict ended it.
   const paneScanLines = captureTmuxLines(PR_SCAN_LINES);
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
-  // Same exclusion the tick loop applies: a pane parked on an API error has
-  // not completed, whatever verdict line sits above the error. classifyTmuxPane
-  // is the pure classifier; checkTmuxPaneState() is not used here because it
-  // re-captures the pane and can type into it (the goose retry).
-  const leasePaneState = classifyTmuxPane(paneScanLines.join('\n'));
-  const leaseApiErrorState = leasePaneState === PANE_STATE_TRANSIENT_API_ERROR ||
-    leasePaneState === PANE_STATE_UNKNOWN_API_ERROR ||
-    leasePaneState === PANE_STATE_FATAL_API_ERROR;
-  const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
-  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
-  const prFinding = resolveTaskPR(paneScanLines, {
-    task: currentTask,
-    repo: currentTask.repo,
-    taskId: currentTask.task_id,
-    taskStartedAt: taskAssignedAt,
-    contributorLogin: CONTRIBUTOR_LOGIN,
-  });
-  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  const { completionVerdict, prFinding, prConfirmed } = paneTaskFinishedEvidence(paneScanLines);
   if (completionVerdict || prConfirmed) {
     const evidence = completionVerdict
       ? `HIVE_VERDICT: ${completionVerdict.verdict} is on the pane`
@@ -13071,8 +13102,10 @@ function progressTick() {
   refreshDetectedModel();
 
   // #23658: read the container's memory state before anything below can
-  // return, so an OOM kill is reported on whatever tick sees it.
+  // return, so an OOM kill is reported on whatever tick sees it. Repeated
+  // OOM kills end the task there, so stop this tick if it did.
   checkContainerMemory();
+  if (!currentTask) return;
 
   try {
     // See probeCLIPresence(): this asks the PANE what it is running, rather than
@@ -14820,6 +14853,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     readCgroupOomKillCount,
     readCgroupMemoryFullAvg60,
     containerMemoryFields,
+    OOM_KILL_FAIL_THRESHOLD,
     MEMORY_PRESSURE_CONFIRM_TICKS,
     paneChangedSince,
     resetPaneStallClock,

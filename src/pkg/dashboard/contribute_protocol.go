@@ -610,6 +610,8 @@ const (
 	TaskFailureReasonIdleTimeout = "idle_timeout"
 	// TaskFailureReasonContainerOrToolchain: the container, CLI version or toolchain could not run the work.
 	TaskFailureReasonContainerOrToolchain = "container_or_toolchain"
+	// TaskFailureReasonMemoryLimit: the container's memory limit repeatedly OOM-killed the agent's commands (#23658).
+	TaskFailureReasonMemoryLimit = "memory_limit"
 )
 
 // NormalizeTaskFailureReason maps a client-supplied reason code onto the
@@ -632,6 +634,8 @@ func NormalizeTaskFailureReason(v string) string {
 		return TaskFailureReasonIdleTimeout
 	case TaskFailureReasonContainerOrToolchain:
 		return TaskFailureReasonContainerOrToolchain
+	case TaskFailureReasonMemoryLimit:
+		return TaskFailureReasonMemoryLimit
 	default:
 		return ""
 	}
