@@ -1,12 +1,12 @@
-# Agent-first GUI (RFC phase 1)
+# Agent-first GUI
 
 Tracks the RFC for an agent-first front page: users ask by typing or
 speaking, and results land on a canvas of composable cards instead of
 requiring a hunt through the dashboard. This document records what
-phase 1 ships, the guardrails it keeps, and the RFC questions it
-deliberately leaves open for maintainers.
+ships, the guardrails it keeps, and how the RFC's open questions were
+decided ([#23416](https://github.com/hivecommons/hive/issues/23416)).
 
-## What ships in phase 1
+## What ships
 
 - **`/ask` canvas page.** The ask bar is the primary interface: a text
   input plus a voice button. Voice uses the browser's Web Speech API
@@ -34,8 +34,23 @@ deliberately leaves open for maintainers.
   pause, governor, operator or watchdog), followed
   by a `link` card to the dashboard control panel
   (`/#section-agents-section`) where those agents are started, logged
-  in or resumed. A healthy hive gets no card. The card is read-only:
-  no new action, no auto-apply, and only the closed catalog.
+  in or resumed. A healthy hive gets no card. The card itself is
+  read-only and uses only the closed catalog.
+- **One-tap fix actions (#23416).** After the attention pair, the
+  health view adds an `action` card per fix it can offer: "Start N
+  agents" for stopped agents and "Resume N agents" for paused ones,
+  each naming the exact agents (sorted, capped at 50). A tap applies
+  nothing: it shows the action and the agent list with Confirm and
+  Cancel, and only Confirm calls anything. Confirm calls the endpoint
+  the control panel already uses for the same fix, once per agent:
+  `POST /api/restart/{agent}` to start (for a stopped session a
+  restart is a start) and `POST /api/resume/{agent}` to resume, so the
+  owner check and audit are the ones those buttons have. The card
+  reports how many succeeded and names any that failed. Agents that
+  need login get no one-tap action (login needs the operator's device
+  code), and neither do sandboxed agents, which have no session to
+  start; both stay on the control panel link. Action cards cannot be
+  pinned, because a saved action would act on a stale agent list.
 - **Generated CI view (#23503).** Picking the "CI queue by repo"
   suggested prompt fetches `GET /api/canvas/ci` instead of asking chat:
   a `stat` card of total CI runs in the last 24 hours and a table of
@@ -45,19 +60,20 @@ deliberately leaves open for maintainers.
   costs no extra GitHub calls; repos whose runs cannot be read are
   named in a `text` card instead of shown as zero. The endpoint
   answers `503` when the hive manages no repos and `502` when no
-  repo's runs could be read. The view is a table, not a chart: chart
-  components wait on the A2UI catalog decision. Its cards pin like any
-  other.
+  repo's runs could be read. Between the stat and the table sits a
+  bar `chart` of runs per repo (busiest 20; #23515); the table stays
+  because it carries the completed count and the truncation mark. Its
+  cards pin like any other.
 - **Pin to a saved view.** Any card can be pinned; pinned cards persist
   in the browser's local storage and can be removed again. Sharing a
-  saved view beyond the browser is not in phase 1.
+  saved view beyond the browser is not built yet.
 - **Classic dashboard fallback.** `/` is unchanged and linked from the
   canvas page for browsing and audit.
 
-## Component catalog (phase-1 A2UI slice)
+## Component catalog
 
-Cards are plain data with a `type` from a closed vocabulary served by
-the health and CI endpoints:
+Cards are plain data with a `type` from a closed, in-house vocabulary
+served by the health and CI endpoints:
 
 | Type | Fields | Renders as |
 | --- | --- | --- |
@@ -65,6 +81,13 @@ the health and CI endpoints:
 | `table` | title, columns, rows | data table |
 | `text` | title, text | answer card |
 | `link` | label, url | link card |
+| `chart` | title, labels, values, unit, hint | horizontal bar chart drawn as SVG from the numbers only |
+| `action` | title, label, text, action, agents | one-tap fix: a button that opens a Confirm step before calling anything |
+
+An `action` carries a verb (`start` or `resume`) and agent names, never
+a URL: the page maps the verb to its existing endpoint itself and drops
+any other verb, so a component cannot aim a button at another write
+path.
 
 A config proposal from `POST /api/chat` renders as a separate diff
 card (before → after change with confirm actions), not a catalog
@@ -72,7 +95,7 @@ component.
 
 The page renderer drops unknown types and sets every server- or
 agent-supplied string with `textContent`, never as HTML. Keeping the
-catalog closed and inert is the phase-1 answer to the RFC's
+catalog closed and inert is the answer to the RFC's
 component-sandboxing question: nothing emitted agent-side can inject
 markup or scripts into the page.
 
@@ -80,6 +103,9 @@ markup or scripts into the page.
 
 - **Reads are free.** Health and CI components and chat answers are
   read-only.
+- **One-tap means one tap to the confirm step.** An `action` card's
+  button never writes; the write happens only on its Confirm, through
+  the existing control-panel endpoint with its owner check and audit.
 - **Writes confirm.** A config-shaped ask produces a proposal card
   showing the exact before → after change, the affected agent, the
   field, and the effect. Nothing applies on typing or speaking; the
@@ -109,21 +135,25 @@ markup or scripts into the page.
   `/api/canvas/ci` register on the dashboard mux behind the same
   authentication as the rest of the dashboard. RBAC therefore matches the API, as the RFC requires.
 
-## Open questions left for maintainers
+## RFC decisions
 
-The RFC names three open questions; phase 1 does not settle them:
+The RFC named three open questions. The owner approved option A on
+[#23416](https://github.com/hivecommons/hive/issues/23416):
 
-1. **A2UI version to adopt.** Phase 1 uses a local closed catalog
-   (`stat`, `table`, `text`, `link`) rather than an external
-   A2UI spec, whose version and sandboxing model need a maintainer
-   decision before generated components beyond this catalog are
-   rendered.
-2. **Confirmation policy.** Phase 1 confirms every write through the
-   existing proposal card. Which classes of action may auto-apply
-   (if any) is undecided.
-3. **Scope.** Phase 1 is per-hive: the canvas answers from this hive's
-   own chat and status. A hub-level multi-hive scope is future work.
+1. **Catalog, not an external A2UI spec.** The canvas keeps the
+   in-house closed catalog above (`stat`, `table`, `text`, `link`,
+   `chart`, `action`). No external A2UI version is adopted; a new
+   component type is added to the catalog, the page renderer and the
+   tests together.
+2. **Confirmation policy.** Every agent-initiated write stays
+   confirm-before-apply: config proposals through their diff card, and
+   one-tap fix actions through their Confirm step. Nothing
+   auto-applies.
+3. **Scope.** Per-hive: the canvas answers from this hive's own chat
+   and status. A hub-level multi-hive canvas is out of scope.
 
-Also future work, noted in the RFC: charts generated on the fly,
-settings resolution beyond the per-agent proposals and the two
-hive-wide fields above, and one-tap fix actions on proactive cards. Each should land as its own phase with its own review.
+Still future work, noted in the RFC: settings resolution beyond the
+per-agent proposals and the two hive-wide fields above, a one-tap
+backend switch (the RFC's "switch to agy?", which needs a target
+backend chosen first), and sharing saved views beyond the browser. Each
+should land as its own change with its own review.

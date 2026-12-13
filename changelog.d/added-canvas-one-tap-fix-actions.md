@@ -1,0 +1,1 @@
+- The `/ask` canvas "Needs attention" card now offers one-tap Start and Resume actions for the stopped and paused agents it names; a tap only opens a Confirm step, and Confirm uses the same restart and resume endpoints as the control panel ([#23416](https://github.com/hivecommons/hive/issues/23416)).

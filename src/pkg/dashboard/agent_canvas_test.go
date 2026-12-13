@@ -148,12 +148,70 @@ func TestBuildHealthCanvasHealthyHasNoAttentionCard(t *testing.T) {
 	}
 	comps := buildHealthCanvas(st)
 	for _, c := range comps {
-		if c.Type == "text" || c.Type == "link" {
+		if c.Type == "text" || c.Type == "link" || c.Type == "action" {
 			t.Errorf("healthy snapshot emitted %+v, want no attention card", c)
 		}
 	}
 	if len(comps) == 0 || comps[0].Type != "stat" || comps[0].Label != "Agents running" {
 		t.Errorf("first component = %+v, want the Agents running stat", comps)
+	}
+}
+
+// TestBuildHealthCanvasFixActions pins the one-tap fixes
+// (hivecommons/hive#23416, option A): after the attention pair come an
+// `action` to start the stopped agents and one to resume the paused
+// ones, each naming its exact agents. canvasTestStatus stops zeta, alpha
+// and boxed-bad: alpha needs login (no one-tap; the code needs the
+// operator) and boxed-bad is sandboxed (no session to start), so only
+// zeta is startable. paused-one is resumable; ondemand-paused is held,
+// not paused, so it is not.
+func TestBuildHealthCanvasFixActions(t *testing.T) {
+	comps := buildHealthCanvas(canvasTestStatus())
+	var actions []canvasComponent
+	for i, c := range comps {
+		if c.Type != "action" {
+			continue
+		}
+		if i < 2 {
+			t.Errorf("action at index %d, want after the Needs attention text and link", i)
+		}
+		actions = append(actions, c)
+	}
+	if len(actions) != 2 {
+		t.Fatalf("actions = %+v, want start and resume", actions)
+	}
+	start, resume := actions[0], actions[1]
+	if start.Action != canvasActionStart || strings.Join(start.Agents, ",") != "zeta" {
+		t.Errorf("start action = %+v, want start for zeta only", start)
+	}
+	if resume.Action != canvasActionResume || strings.Join(resume.Agents, ",") != "paused-one" {
+		t.Errorf("resume action = %+v, want resume for paused-one only", resume)
+	}
+	for _, a := range actions {
+		if a.URL != "" {
+			t.Errorf("action %+v carries a URL; the page owns the endpoint", a)
+		}
+		if !strings.Contains(a.Text, "until you confirm") {
+			t.Errorf("action text = %q, want it to say nothing changes until confirmed", a.Text)
+		}
+	}
+}
+
+func TestCanvasFixActionsSortsCapsAndSkipsEmpty(t *testing.T) {
+	if got := canvasFixActions(nil, nil); got != nil {
+		t.Errorf("nothing to fix = %+v, want nil", got)
+	}
+	got := canvasFixActions([]string{"b", "a"}, nil)
+	if len(got) != 1 || got[0].Action != canvasActionStart || strings.Join(got[0].Agents, ",") != "a,b" || got[0].Label != "Start 2 agents" {
+		t.Errorf("start only = %+v, want one sorted start action labelled Start 2 agents", got)
+	}
+	var many []string
+	for i := range canvasAttentionRowCap + 5 {
+		many = append(many, fmt.Sprintf("agent-%03d", i))
+	}
+	got = canvasFixActions(nil, many)
+	if len(got) != 1 || got[0].Action != canvasActionResume || len(got[0].Agents) != canvasAttentionRowCap {
+		t.Errorf("resume many = %+v, want one resume action capped at %d agents", got, canvasAttentionRowCap)
 	}
 }
 
@@ -449,7 +507,7 @@ func TestHandleCanvasHealthServesComponents(t *testing.T) {
 		// Closed catalog: an unknown type here would be dropped by the
 		// page silently; refuse to serve one.
 		switch c.Type {
-		case "stat", "table", "text", "link":
+		case "stat", "table", "text", "link", "action":
 		default:
 			t.Errorf("component type %q outside the closed catalog", c.Type)
 		}
@@ -503,10 +561,21 @@ func TestAgentCanvasPageContract(t *testing.T) {
 		`var v = Number(values[i]);`,
 		`if (!isFinite(v) || v < 0) v = 0;`,
 		`Math.min(labels.length, values.length, CHART_POINT_CAP)`,
+		// One-tap fix actions (hivecommons/hive#23416, option A): the
+		// verb maps to the existing control-panel endpoints, the tap
+		// only opens a Confirm step, and only Confirm calls the endpoint.
+		`c.type === 'action'`,
+		`var ACTION_PATHS = { start: '/api/restart/', resume: '/api/resume/' };`,
+		`Object.prototype.hasOwnProperty.call(ACTION_PATHS, c.action)`,
+		`confirmBtn.addEventListener('click', async function () {`,
+		`fetch(base + encodeURIComponent(agents[i]),`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+	if tap, call := strings.Index(body, "confirmBtn.addEventListener('click'"), strings.Index(body, "fetch(base + "); tap < 0 || call < tap {
+		t.Error("the action endpoint must be called only from the Confirm handler, never on the first tap")
 	}
 	if strings.Contains(body, "content: q") || strings.Contains(body, "content: String(data.answer)") {
 		t.Error("chat history must use {role, text} like chat.js, not {role, content}")

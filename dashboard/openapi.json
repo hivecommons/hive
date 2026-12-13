@@ -58277,7 +58277,7 @@
           "System"
         ],
         "summary": "Health view as canvas components",
-        "description": "Read-only health view for the /ask canvas: the same status snapshot the dashboard health section reads, rendered as composable canvas components. Answers 503 until the first status snapshot exists (#23416).",
+        "description": "Read-only health view for the /ask canvas: the same status snapshot the dashboard health section reads, rendered as composable canvas components. When agents need attention it includes one-tap action components (start stopped agents, resume paused ones) that carry a verb and agent names, never a URL; the page calls the existing restart and resume endpoints only after an explicit Confirm. Answers 503 until the first status snapshot exists (#23416).",
         "responses": {
           "200": {
             "description": "Health components",

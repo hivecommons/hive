@@ -22,7 +22,7 @@ import (
 //
 // The canvas speaks a closed component catalog — the phase-1 slice of
 // the RFC's A2UI sketch. A component is plain data with a type from a
-// fixed vocabulary (stat, table, text, link, chart; config proposals
+// fixed vocabulary (stat, table, text, link, chart, action; config proposals
 // render as a separate diff card, not a catalog component); the page
 // renders every field with textContent, never as HTML, draws a chart
 // from its labels and numeric values only, and ignores unknown types. Narrowing the catalog now keeps the sandboxing question the
@@ -57,6 +57,13 @@ type canvasComponent struct {
 	Unit   string    `json:"unit,omitempty"`
 	Labels []string  `json:"labels,omitempty"`
 	Values []float64 `json:"values,omitempty"`
+	// Action fields (hivecommons/hive#23416, one-tap fix actions): a verb
+	// from a closed set (canvasActionStart, canvasActionResume) and the
+	// exact agents it targets. No URL: the page maps the verb to the
+	// existing control-panel endpoint itself, so a component cannot point
+	// a button at any other write path.
+	Action string   `json:"action,omitempty"`
+	Agents []string `json:"agents,omitempty"`
 }
 
 // canvasAttentionRowCap bounds the attention table so a hive with many
@@ -134,6 +141,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	var running, needsLogin, paused, starting, held, stoppedOnly int
 	type attention struct{ name, state, backend, model string }
 	var rows []attention
+	var startable, resumable []string
 	for _, a := range status.Agents {
 		isRunning, isStarting, heldByMode, attn := canvasAgentClass(a)
 		if isRunning {
@@ -156,6 +164,16 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 		// the sentence counts each problem agent once.
 		if !isRunning && !isStarting && !heldByMode && !a.NeedsLogin && !(a.Paused && !a.OnDemand) {
 			stoppedOnly++
+			// A sandboxed agent has no session to start: its runs are
+			// kicked, so it gets no one-tap start.
+			if !a.Sandboxed {
+				startable = append(startable, a.Name)
+			}
+		}
+		// Login needs the operator's device code, so a paused agent that
+		// also needs login is left to the control panel.
+		if a.Paused && !a.OnDemand && !a.NeedsLogin {
+			resumable = append(resumable, a.Name)
 		}
 		if !attn {
 			continue
@@ -179,6 +197,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 
 	stopped := len(status.Agents) - running - starting - held
 	out := canvasNeedsAttention(stoppedOnly, needsLogin, paused)
+	out = append(out, canvasFixActions(startable, resumable)...)
 	out = append(out,
 		canvasComponent{Type: "stat", Title: "Health", Label: "Agents running",
 			Value: fmt.Sprintf("%d/%d", running, len(status.Agents))},
@@ -222,7 +241,8 @@ const canvasFixAgentsURL = "/#section-agents-section"
 // (Paused && !OnDemand) whatever set them: governor, operator or
 // watchdog, so the sentence does not name who paused them. Nil when
 // the hive is healthy, so a healthy canvas opens with the headline stats.
-// Read-only: no action, no auto-apply, closed catalog only.
+// Read-only itself; the one-tap fixes that follow it come from
+// canvasFixActions and confirm before they call anything.
 func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
 	var parts []string
 	if stopped > 0 {
@@ -241,6 +261,50 @@ func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
 		{Type: "text", Title: "Needs attention", Text: strings.Join(parts, ", ") + "."},
 		{Type: "link", Label: "Open the control panel to fix it", URL: canvasFixAgentsURL},
 	}
+}
+
+// One-tap fix action verbs. The page maps each to the endpoint the
+// classic control panel already calls for the same fix, with the same
+// owner check and audit: start is POST /api/restart/{agent} (for a
+// stopped session that is simply a start), resume is
+// POST /api/resume/{agent}. Any other verb is dropped by the page.
+const (
+	canvasActionStart  = "start"
+	canvasActionResume = "resume"
+)
+
+// canvasFixActions is the one-tap half of the proactive card
+// (hivecommons/hive#23416): an `action` component per fix the snapshot
+// supports, naming the exact agents. Under the RFC ruling (option A) a
+// tap applies nothing: the page first shows the exact agents and the
+// action and only calls the existing endpoint after an explicit Confirm.
+// Agents are sorted and capped like the attention table. Nil when there
+// is nothing to start or resume.
+func canvasFixActions(startable, resumable []string) []canvasComponent {
+	var out []canvasComponent
+	add := func(verb, title, label, effect string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		names = append([]string(nil), names...)
+		sort.Strings(names)
+		if len(names) > canvasAttentionRowCap {
+			names = names[:canvasAttentionRowCap]
+		}
+		out = append(out, canvasComponent{
+			Type:   "action",
+			Title:  title,
+			Label:  fmt.Sprintf("%s %d %s", label, len(names), canvasPlural(len(names), "agent", "agents")),
+			Text:   effect + " Nothing changes until you confirm.",
+			Action: verb,
+			Agents: names,
+		})
+	}
+	add(canvasActionStart, "Start stopped agents", "Start",
+		"Starts each agent's session, as Restart in the control panel does.", startable)
+	add(canvasActionResume, "Resume paused agents", "Resume",
+		"Clears each agent's pause, as Resume in the control panel does.", resumable)
+	return out
 }
 
 func canvasPlural(n int, one, many string) string {
@@ -646,7 +710,58 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     return { node: svg, points: n };
   }
 
-  // Closed catalog renderer: stat | table | text | link | chart. Unknown
+  // One-tap fix action (hivecommons/hive#23416, option A): the verb maps
+  // to the endpoint the control panel already calls for the same fix, so
+  // the owner check and audit are the same; the component carries no URL.
+  // A tap only shows the exact agents and action; nothing is called until
+  // the explicit Confirm. Unknown verbs are dropped. Not pinnable: a saved
+  // action would act on a stale agent list.
+  var ACTION_PATHS = { start: '/api/restart/', resume: '/api/resume/' };
+  function renderAction(card, c) {
+    var base = Object.prototype.hasOwnProperty.call(ACTION_PATHS, c.action) ? ACTION_PATHS[c.action] : '';
+    var agents = (Array.isArray(c.agents) ? c.agents : []).map(String).filter(Boolean);
+    if (!base || !agents.length) return false;
+    if (c.text) card.appendChild(el('div', 'meta', c.text));
+    var actions = el('div', null, '');
+    var tap = el('button', null, c.label || c.action);
+    tap.type = 'button';
+    tap.addEventListener('click', function () {
+      actions.textContent = '';
+      actions.appendChild(el('div', null, String(c.action) + ': ' + agents.join(', ') + '?'));
+      var confirmBtn = el('button', null, 'Confirm');
+      var cancel = el('button', null, 'Cancel');
+      confirmBtn.type = 'button'; cancel.type = 'button';
+      cancel.addEventListener('click', function () {
+        actions.textContent = '';
+        actions.appendChild(tap);
+      });
+      confirmBtn.addEventListener('click', async function () {
+        confirmBtn.disabled = true; cancel.disabled = true;
+        var failed = [];
+        for (var i = 0; i < agents.length; i++) {
+          try {
+            var res = await fetch(base + encodeURIComponent(agents[i]),
+              { method: 'POST', headers: authHeaders() });
+            var data = await res.json().catch(function () { return {}; });
+            if (!res.ok || data.ok === false) failed.push(agents[i] + ' (' + (data.error || ('HTTP ' + res.status)) + ')');
+          } catch (e) {
+            failed.push(agents[i] + ' (network error)');
+          }
+        }
+        actions.textContent = failed.length
+          ? 'Done for ' + (agents.length - failed.length) + ' of ' + agents.length + '. Failed: ' + failed.join(', ') + '.'
+          : 'Done for ' + agents.length + ' of ' + agents.length + '.';
+      });
+      actions.appendChild(confirmBtn);
+      actions.appendChild(document.createTextNode(' '));
+      actions.appendChild(cancel);
+    });
+    actions.appendChild(tap);
+    card.appendChild(actions);
+    return true;
+  }
+
+  // Closed catalog renderer: stat | table | text | link | chart | action. Unknown
   // types are dropped, and every value is set via textContent.
   function renderComponent(c, skipPin) {
     if (!c || typeof c !== 'object') return null;
@@ -687,6 +802,9 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
       card.appendChild(chart.node);
       if (c.hint) card.appendChild(el('div', 'hint', c.hint));
       bodyText = (c.title || 'Chart') + ': ' + chart.points + ' points';
+    } else if (c.type === 'action') {
+      if (!renderAction(card, c)) return null;
+      return card;
     } else {
       return null;
     }
