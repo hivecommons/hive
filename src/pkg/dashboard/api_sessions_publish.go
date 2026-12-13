@@ -104,6 +104,13 @@ const (
 	sessionPublishOutcomeRefused   = "refused"
 )
 
+// errSessionPublishPlanNoUmbrella refuses a structured plan whose rfc.body
+// lacks a GitHub umbrella spek:publish marker. The release sweep finds an
+// approved RFC, and both kinds key their tasks, by that marker's artifact_id,
+// so without it an RFC would be filed that can never be released
+// (hivecommons/hive#23698).
+var errSessionPublishPlanNoUmbrella = errors.New("rfc.body must keep the spec's spek:publish umbrella marker for GitHub when the request carries a plan, for example <!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github --> (no task=); without it the hive cannot release the plan")
+
 // errSessionPublishPlanLocked signals that an RFC for the same artifact_id
 // already has filed children and the re-published plan changed (RFC decision 4).
 var errSessionPublishPlanLocked = errors.New("refused: never silently rewrite filed children")
@@ -444,6 +451,9 @@ func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) st
 		tasks, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, planSeen)
 		if err != nil {
 			return sessionPublishPlan{}, err
+		}
+		if m, ok := spekmarker.Parse(rfc.Body); !ok || !m.IsUmbrella() || m.Target != spekmarker.TargetGitHub {
+			return sessionPublishPlan{}, errSessionPublishPlanNoUmbrella
 		}
 		return sessionPublishPlan{Kind: kind, RFC: rfc, Tasks: tasks, Labels: labels}, nil
 	}
