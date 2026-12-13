@@ -42,7 +42,12 @@ function load(data, opts) {
   const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'hiveConfirm', 'hiveAlert', 'sessionsRefreshQueueUI', 'sessionsApi', body);
   const h = fn(win, esc,
     (msg, type, extra) => toasts.push({ msg, type, extra }),
-    (cfg) => { prompts.push(cfg); return Promise.resolve(o.prompt === undefined ? 'my-spec' : o.prompt); },
+    (cfg) => {
+      prompts.push(cfg);
+      const v = o.prompt === undefined ? 'my-spec' : o.prompt;
+      if (!v || !cfg.select) return Promise.resolve(v);
+      return Promise.resolve({ value: v, select: o.select === undefined ? cfg.select.value : o.select });
+    },
     (cfg) => { confirms.push(cfg); return Promise.resolve(!!o.confirm); },
     (msg, title) => { alerts.push({ msg, title }); return Promise.resolve(); },
     (s) => { queueRefreshes.push(s); },
@@ -67,7 +72,9 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
   assert.strictEqual(env.prompts[0].defaultValue, '');
   assert.match(env.prompts[0].label, /publish-my-spec\.json/);
   assert.match(env.prompts[0].label, /publish-other-spec\.json/);
-  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec' }]]);
+  assert.strictEqual(env.prompts[0].select.value, 'rfc', 'a session saved before the choice defaults to RFC');
+  assert.deepStrictEqual(env.prompts[0].select.options.map((k) => k.value), ['rfc', 'feature']);
+  assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'rfc' }]]);
   assert.strictEqual(env.toasts.length, 1);
   assert.strictEqual(env.toasts[0].type, 'success');
   assert.strictEqual(env.toasts[0].msg, 'Published to org/repo: RFC #42 and 2 child issues; pushed hive-session/abc123.');
@@ -99,8 +106,8 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.strictEqual(declined.confirms[0].danger, false);
   assert.match(declined.confirms[0].message, /has not handed over a spec yet/);
   assert.match(declined.confirms[0].message, /\.hive\/outbound\/publish-<name>\.json/);
-  assert.match(declined.confirms[0].message, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\],"labels":\["\.\.\."\]\}/);
-  assert.match(declined.confirms[0].message, /at most 20 children/);
+  assert.match(declined.confirms[0].message, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
+  assert.match(declined.confirms[0].message, /at most 20 tasks/);
   assert.doesNotMatch(declined.confirms[0].message, /hand-off guidance describes/);
   assert.deepStrictEqual(declined.toasts, []);
   assert.deepStrictEqual(declined.h.sessionsPublishRequestNames({ requests: ['ok-name', 'bad name', '', '../x'] }), ['ok-name']);
@@ -131,8 +138,23 @@ test('enabled: no handed-over request shows the schema without citing old guidan
   assert.deepStrictEqual(ended.calls, [['/abc123/publish-requests', 'GET', undefined]]);
   assert.strictEqual(ended.alerts.length, 1);
   assert.match(ended.alerts[0].msg, /Resume the session/);
-  assert.match(ended.alerts[0].msg, /\{"rfc":\{"title":"\.\.\.","body":"\.\.\."\},"children":\[\{"title":"\.\.\.","body":"\.\.\."\}\],"labels":\["\.\.\."\]\}/);
+  assert.match(ended.alerts[0].msg, /\{"kind":"rfc"\|"feature","rfc":\{"title":"\.\.\.","body":"\.\.\."\}/);
   assert.doesNotMatch(ended.alerts[0].msg, /hand-off guidance describes/);
+});
+
+test('a feature session defaults the dialog to feature and posts the chosen kind', async () => {
+  const filed = { repo: 'org/repo', kind: 'feature', rfc: { number: 51, url: 'https://github.com/org/repo/issues/51' }, children: [{ number: 52 }, { number: 53 }] };
+  const env = load(D(true, [S({ output: 'feature' })]), { api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec'] } : { ok: true, publish: filed }) });
+  await env.h.sessionsPublish('abc123');
+  assert.strictEqual(env.prompts[0].select.value, 'feature');
+  assert.deepStrictEqual(env.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature' }]);
+  assert.strictEqual(env.toasts[0].msg, 'Published to org/repo: feature issue #51 and 2 child issues.');
+  assert.strictEqual(env.toasts[0].extra.actionLabel, 'Open feature issue');
+
+  const changed = load(D(true, [S({ output: 'rfc' })]), { select: 'feature', api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec'] } : { ok: true, publish: filed }) });
+  await changed.h.sessionsPublish('abc123');
+  assert.strictEqual(changed.prompts[0].select.value, 'rfc', 'the dialog opens on the session choice');
+  assert.deepStrictEqual(changed.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature' }], 'the choice can change at publish time');
 });
 
 test('disabled: no Publish action in the menu and no request', async () => {

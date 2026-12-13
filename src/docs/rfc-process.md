@@ -46,9 +46,13 @@ Accepted means a maintainer has recorded, on the RFC issue, that the direction i
 - Accepted workstreams that become release-line work are listed in [ROADMAP.md](../../ROADMAP.md), with links to the RFC issue or design document.
 - The RFC issue is closed when its implementation has landed: [#18642](https://github.com/hivecommons/hive/issues/18642) was closed as completed after its implementing pull request merged. A merged pull request to `v5` does not close issues on its own, so a maintainer or the hive closes the RFC and cites the pull request.
 
+## Spek sessions: RFC or feature issue
+
+An Inception (spek) session hands its finished spec to the hive through **Publish spec…**, and the person chooses the output when starting the session (and can change it when publishing): an **RFC**, which follows this page and is worked only after a maintainer decision, or a **feature issue**, which publishing releases immediately to the hive, with no approval step. A multi-task feature issue is filed as ordered child issues with native blocked-by links; a one-task plan is worked as the issue itself. Publishing a feature issue is the release, so it is not shown as an open-for-discussion item and does not wait on a decision. The API shape is in the [sessions API reference](api-reference/sessions.md#publishing-from-a-session).
+
 ## Spek RFCs that carry a plan
 
-A Spek session can publish only the RFC, with its structured plan in the RFC body (a hidden `<!-- spek:plan … -->` block; see the `plan` field in the [session publish API](api-reference/sessions.md)). Nothing is filed or worked from that plan until the RFC is released.
+A Spek session can publish the RFC, with its structured plan in the RFC body (a hidden `<!-- spek:plan … -->` block; see the `plan` field in the [session publish API](api-reference/sessions.md)). Nothing is filed or worked from that plan until the RFC is released.
 
 - **Release.** The maintainer's decision comment is authoritative, and `approved-direction` mirrors it: `/hive approve` and `/hive decision <text>` apply the label, and that label is what the hive reads. An RFC that also carries `hold` (or another hold label) is not released.
 - **Only hive-filed RFCs.** The plan is a hidden comment, so the hive files it only from an RFC its own App filed through the publish route, whose body only maintainers can edit. A plan block on anyone else's issue is ignored.

@@ -168,6 +168,9 @@ func ParseUserSessionPublishRequest(data []byte) (*UserSessionPublishRequest, er
 	if req.Labels, err = crux.NormaliseUserSessionPublishLabels(req.Labels); err != nil {
 		return nil, err
 	}
+	if req.Kind, err = crux.NormaliseUserSessionPublishKind(req.Kind); err != nil {
+		return nil, err
+	}
 	if len(req.Plan) > 0 {
 		if err := crux.ValidateUserSessionPublishPlan(req.Plan); err != nil {
 			return nil, err

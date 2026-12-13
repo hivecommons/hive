@@ -112,3 +112,50 @@ func stringSlicesEqual(a, b []string) bool {
 	}
 	return true
 }
+
+// OrderPlanTasks returns the plan's tasks in dependency order: every task
+// comes after the tasks it depends on, and tasks that do not depend on each
+// other keep their plan order. It is stable and returns a copy; a plan whose
+// depends_on names a missing task or that contains a cycle is returned in its
+// original order (validation rejects such a plan before it reaches here).
+func OrderPlanTasks(tasks []PlanTask) []PlanTask {
+	indexByID := make(map[string]int, len(tasks))
+	for i, t := range tasks {
+		indexByID[t.ID] = i
+	}
+	const (
+		unvisited = 0
+		visiting  = 1
+		done      = 2
+	)
+	state := make([]int, len(tasks))
+	out := make([]PlanTask, 0, len(tasks))
+	var visit func(int) bool
+	visit = func(i int) bool {
+		switch state[i] {
+		case done:
+			return true
+		case visiting:
+			return false // cycle: callers validated it away
+		}
+		state[i] = visiting
+		for _, dep := range tasks[i].DependsOn {
+			j, ok := indexByID[dep]
+			if !ok {
+				return false
+			}
+			if !visit(j) {
+				return false
+			}
+		}
+		state[i] = done
+		out = append(out, tasks[i])
+		return true
+	}
+	for i := range tasks {
+		if state[i] == unvisited && !visit(i) {
+			return append([]PlanTask(nil), tasks...)
+		}
+	}
+	return out
+}

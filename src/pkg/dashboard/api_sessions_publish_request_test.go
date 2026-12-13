@@ -611,3 +611,28 @@ func TestSessionPublishRequestWithStructuredPlanFilesOnlyRFC(t *testing.T) {
 		t.Fatalf("pushes = %d, want 1", rt.pushCount())
 	}
 }
+
+// A handed-over file's kind is used, and the Publish dialog's kind overrides
+// it (hivecommons/hive#23580).
+func TestSessionPublishRequestKindFromFileAndDialog(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	rt.files["feature"] = []byte(`{"kind":"feature","rfc":{"title":"Add a widget","body":"The spec."}}`)
+
+	rec := e.publishRequestReq(t, callerRW, id, `{"name":"feature"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("feature-handover publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || !gh.creates[0].NoTitleFiler || !publishTestHasString(gh.creates[0].Labels, "kind/feature") {
+		t.Fatalf("file kind=feature did not file a feature issue: %+v", gh.creates)
+	}
+
+	gh.creates = nil
+	rec = e.publishRequestReq(t, callerRW, id, `{"name":"feature","kind":"rfc"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("override publish = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || gh.creates[0].NoTitleFiler || publishTestHasString(gh.creates[0].Labels, "kind/feature") {
+		t.Fatalf("dialog kind=rfc did not override the file: %+v", gh.creates)
+	}
+}
