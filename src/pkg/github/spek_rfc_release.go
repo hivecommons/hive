@@ -176,32 +176,41 @@ func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, lo
 		return out, fmt.Errorf("listing the RFC's sub-issues: %w", err)
 	}
 	filed := spekFiledChildren(subs, strings.ToLower(repo), marker.ArtifactID)
+	closed := map[int]bool{}
+	for _, sub := range subs {
+		if strings.EqualFold(sub.State, "closed") {
+			closed[sub.Number] = true
+		}
+	}
 	var childLabels []string
 	labelsRead := false
 	for _, task := range order {
-		if _, ok := filed[task.ID]; ok {
-			continue
+		n, existed := filed[task.ID]
+		if !existed {
+			if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
+				// The gate recorded the suppression; filing resumes when it allows.
+				return out, nil
+			}
+			if !labelsRead {
+				if childLabels, err = c.spekRFCChildLabels(ctx, repo, rfc.GetBody(), logger); err != nil {
+					return out, err
+				}
+				labelsRead = true
+			}
+			if n, err = c.fileSpekRFCChild(ctx, repo, rfc, marker, task, childLabels, logger); err != nil {
+				return out, fmt.Errorf("filing task %q: %w", task.ID, err)
+			}
+			filed[task.ID] = n
+			out.filed++
 		}
-		blockers := make([]int, 0, len(task.DependsOn))
-		for _, dep := range task.DependsOn {
-			blockers = append(blockers, filed[dep])
+		pending, linkErr := c.linkSpekChildBlockers(ctx, repo, task, n, filed, closed, existed)
+		if linkErr != nil {
+			return out, fmt.Errorf("linking task %q to its blockers: %w", task.ID, linkErr)
 		}
-		if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
-			// The gate recorded the suppression; filing resumes when it allows.
+		if pending {
+			// Not settled: the next sweep links it once the gate allows.
 			return out, nil
 		}
-		if !labelsRead {
-			if childLabels, err = c.spekRFCChildLabels(ctx, repo, rfc.GetBody(), logger); err != nil {
-				return out, err
-			}
-			labelsRead = true
-		}
-		n, err := c.fileSpekRFCChild(ctx, repo, rfc, marker, task, blockers, childLabels, logger)
-		if err != nil {
-			return out, fmt.Errorf("filing task %q: %w", task.ID, err)
-		}
-		filed[task.ID] = n
-		out.filed++
 	}
 	edited, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
 	out.edited = edited
@@ -341,10 +350,61 @@ func (c *Client) spekRFCChildLabels(ctx context.Context, repo, body string, logg
 	return out, nil
 }
 
+// linkSpekChildBlockers makes child, task's issue, blocked by the issue of
+// every task it depends on. It reads the edges child already has, so an
+// edge is never posted twice and no other edge is touched, and it runs for
+// a child an earlier pass filed as well as a new one: a pass that stopped
+// after filing a child but before its edges, or an edge write that failed,
+// is repaired by the next sweep instead of leaving the child offered as
+// unblocked (hivecommons/hive#23695). A closed child or blocker needs no
+// edge. An edge for a child an earlier pass filed passes the same
+// write-back gate as filing; pending reports that the gate held it back.
+func (c *Client) linkSpekChildBlockers(ctx context.Context, repo string, task spekmarker.PlanTask, child int, filed map[string]int, closed map[int]bool, existed bool) (pending bool, err error) {
+	if child <= 0 || closed[child] {
+		return false, nil
+	}
+	var want []int
+	for _, dep := range task.DependsOn {
+		if n := filed[dep]; n > 0 && !closed[n] {
+			want = append(want, n)
+		}
+	}
+	if len(want) == 0 {
+		return false, nil
+	}
+	have, err := c.IssueBlockedByNumbers(ctx, repo, child)
+	if err != nil {
+		return false, err
+	}
+	linked := make(map[int]bool, len(have))
+	for _, n := range have {
+		linked[n] = true
+	}
+	var missing []int
+	for _, n := range want {
+		if !linked[n] {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) == 0 {
+		return false, nil
+	}
+	if existed {
+		if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
+			return true, nil
+		}
+	}
+	if _, errs := c.linkBlockedBy(ctx, repo, child, missing); len(errs) > 0 {
+		return false, fmt.Errorf("linking #%d as blocked by %s", child, strings.Join(errs, "; "))
+	}
+	return false, nil
+}
+
 // fileSpekRFCChild files one task as a child of rfc (or adopts the open
-// issue an earlier, interrupted pass filed for it), with labels, links it as
-// a sub-issue and links its blockers. It returns the child's number.
-func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, blockers []int, labels []string, logger *slog.Logger) (int, error) {
+// issue an earlier, interrupted pass filed for it), with labels, and links
+// it as a sub-issue. It returns the child's number; linkSpekChildBlockers
+// links its blockers.
+func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, labels []string, logger *slog.Logger) (int, error) {
 	body, err := spekRFCChildBody(task, marker, rfc.GetNumber(), rfc.GetHTMLURL())
 	if err != nil {
 		return 0, err
@@ -374,12 +434,6 @@ func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issu
 	}
 	if err := RecordSplitParentRef("", repo, res.Number, "", rfc.GetNumber(), spekRFCReleaseAgent); err != nil {
 		logger.Warn("spek release: child linked but the split-parent ledger write failed", "repo", repo, "issue", res.Number, "error", err)
-	}
-	if len(blockers) > 0 {
-		_, errs := c.linkBlockedBy(ctx, repo, res.Number, blockers)
-		for _, e := range errs {
-			logger.Warn("spek release: blocked-by link failed, child still filed", "repo", repo, "issue", res.Number, "blocker", e)
-		}
 	}
 	return res.Number, nil
 }

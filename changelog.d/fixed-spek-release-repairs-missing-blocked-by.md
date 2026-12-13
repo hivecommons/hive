@@ -1,0 +1,1 @@
+- The Spek RFC release sweep now checks each filed child's blocked-by links on every pass and adds any that are missing, so a child whose link was never written (an interrupted pass or a failed write) is no longer offered as unblocked (#23695).
