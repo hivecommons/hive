@@ -253,6 +253,58 @@ func TestPlanDispatchPendingFixExpires(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23538: a direction recorded on a head whose fix budget is
+// spent earns that head one fix carrying the direction, and only one: once
+// the granted fix is kicked the head reads exhausted again.
+func TestPlanDispatchDirectionAfterExhaustionGrantsOneFix(t *testing.T) {
+	lastFix := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	exhausted := DispatchState{FixAttempts: []FixAttempt{{Repo: liveCaseRepo, Number: liveCaseNumber, HeadSHA: liveCaseHead, Agent: "scanner", Attempts: escalation.MaxReEngagements, Dispatched: lastFix}}}
+	pr := liveCasePR()
+	req := liveCaseRequest()
+	req.Source, req.SourceID = HumanChangeRequestSourceDecision, 0
+	req.Body = "drop the retry loop and keep the timeout"
+	req.RecordedAt = lastFix.Add(2 * time.Hour)
+	pr.HumanChangeRequest = &req
+	opts := humanRequestOpts()
+	opts.Now = req.RecordedAt.Add(time.Minute)
+
+	if got := FixDispatchStatusFor(exhausted, liveCaseRepo, liveCaseNumber, liveCaseHead); !got.Exhausted() || !DirectionGrantOpen(req, liveCaseHead, got.LastDispatched) {
+		t.Fatalf("status = %+v, want exhausted with the direction's grant open", got)
+	}
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{liveCaseAggregate()}}, exhausted, opts)
+	if len(plan.FixKicks) != 1 || !strings.Contains(plan.FixKicks[0].Message, req.Body) {
+		t.Fatalf("fix kicks = %+v exclusions = %+v, want one kick quoting the direction", plan.FixKicks, plan.FixExclusions)
+	}
+	for _, e := range plan.FixExclusions {
+		if e.Reason == FixDispatchExcludedAttemptsExhausted {
+			t.Fatalf("direction still excluded as exhausted: %+v", plan.FixExclusions)
+		}
+	}
+
+	// The granted fix was delivered and its time ran out with the head
+	// unchanged: the grant is spent, so the head is exhausted again.
+	spent := exhausted
+	spent.FixAttempts = append(append([]FixAttempt(nil), exhausted.FixAttempts...), FixAttempt{Repo: liveCaseRepo, Number: liveCaseNumber, HeadSHA: liveCaseHead, Agent: "scanner", Attempts: escalation.MaxReEngagements + 1, Dispatched: opts.Now})
+	if DirectionGrantOpen(req, liveCaseHead, FixDispatchStatusFor(spent, liveCaseRepo, liveCaseNumber, liveCaseHead).LastDispatched) {
+		t.Fatal("grant still open after the granted fix was kicked")
+	}
+	again := opts
+	again.Now = opts.Now.Add(4 * time.Hour)
+	plan = PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{liveCaseAggregate()}}, spent, again)
+	if len(plan.FixKicks) != 0 || len(plan.FixExclusions) != 1 || plan.FixExclusions[0].Reason != FixDispatchExcludedAttemptsExhausted {
+		t.Fatalf("after the grant: kicks = %+v exclusions = %+v, want exhausted", plan.FixKicks, plan.FixExclusions)
+	}
+
+	// A direction recorded before the fixer gave up earns nothing.
+	early := req
+	early.RecordedAt = lastFix.Add(-time.Hour)
+	pr.HumanChangeRequest = &early
+	plan = PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{liveCaseAggregate()}}, exhausted, opts)
+	if len(plan.FixKicks) != 0 {
+		t.Fatalf("a direction older than the last fix kicked one: %+v", plan.FixKicks)
+	}
+}
+
 // hivecommons/hive#14679: a bare `/hive decision approve` is recorded against
 // the head so the lanes stop asking for a decision, but it is not a change
 // request — the planner must not kick a fix whose instruction is "approve".
