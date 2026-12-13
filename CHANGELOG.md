@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.189.0)
+
+### Added
+
+- **Publish spec…** now files the RFC and every child issue with spektacular's configured `publish.github.labels` (for example `v6`), handed over as `labels` in the publish request: only labels the repository already has are applied, the others are reported as left off, and labels the hive sets itself or never-claim labels such as `epic` are refused.
+- A released Spek RFC that carries a plan (hive-filed, with `approved-direction` and no hold) now gets its children filed by the hive in dependency order, each a sub-issue of the RFC with blocked-by links to its dependencies, the family marked `separate`, and the RFC's Children checklist rewritten to the filed issue numbers; reruns file only missing tasks ([#23568](https://github.com/hivecommons/hive/issues/23568)).
+- **Operations: a Rework queue card for pull requests sent back for a fix** ([#23601](https://github.com/hivecommons/hive/issues/23601)). `/contribute` → Operations now lists every open PR at `stage/070-fixing`, `stage/071-needs-author`, `stage/072-returned-to-contributor` and `stage/074-adopted-by-hive`, grouped **Waiting on author**, **Reworking** and **Hive fixing**. Each row says who owes the fix, who is reworking it now (or nobody yet), why it came back (CI failed with the failing checks, conflicts, needs rebase, changes requested), how long it has waited, the nudges, and when the hive takes it over. A PR waiting on its author appears even when no agent is running a fix, which Fleet work's Reworking PRs filter never showed. The card shares Fleet work's All contributors / Mine scope, and owners keep Adopt now where the Activity monitor offers it. It is fed by the new read-only `GET /api/contribute/rework`. The **Issue lifecycle** card gains a **Rework** column, so an issue whose PR is waiting for a fix is no longer counted under Reviewing.
+
+### Fixed
+
+- The relay now applies the agy effort rule: Orchestrator ids and ids with a `-low`/`-medium`/`-high`/`-xhigh`/`-max` suffix get `--model` alone (the suffix is the reported effort), unsuffixed ids get `--effort` and now accept `xhigh` and `max` ([#23603](https://github.com/hivecommons/hive/issues/23603)).
+
 ## 2026-12-13 (v6.188.0)
 
 ### Added
