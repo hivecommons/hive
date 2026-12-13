@@ -4,9 +4,11 @@
 //
 // The taller companion to the activity panel: the hive's work lanes (the same
 // chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
-// PR in progress → CI / Review → Merge queue → Merged), every tracked item as
-// a compact chevron progression with its age in the lane, and the items parked
-// on a person flagged NH and counted in the header ("3 need you"). Skin-aware
+// PR in progress → CI / Review → Merge queue → Merged), every Activity Monitor
+// row as a compact chevron progression with its age in the lane, and the rows
+// parked on a person flagged NH and counted in the header ("3 need you"). The
+// queue count is the monitor's row count (a PR drawn on its issue's row is one
+// row, not two), so it reads what the monitor's header pill reads. Skin-aware
 // (RFC #22969 S-51): the palette, fonts and radius come from
 // GET /api/widget/skin, re-read at most every SKIN_REFRESH_S seconds. Offline
 // or unauthenticated, the widget keeps the plain palette below and shows
@@ -119,6 +121,10 @@ export const render = ({ output }) => {
   const lanes = (d && d.lanes) || [];
   const items = ((d && d.items) || []).slice(0, MAX_ITEMS_SHOWN);
   const nh = (d && d.needsHuman) || 0;
+  // Rows the queue holds but this card does not draw: the payload's bound
+  // (truncated) and MAX_ITEMS_SHOWN both cut the list, so say "+N more"
+  // whenever either did, not only when the server truncated (#23622).
+  const hidden = Math.max(0, ((d && d.total) || 0) - items.length);
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: 340, boxSizing: "border-box",
@@ -177,8 +183,8 @@ export const render = ({ output }) => {
               );
             })}
             {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}
-            {d && d.truncated && (
-              <div style={{ fontSize: 8, color: C.muted, marginTop: 4 }}>+{(d.total || 0) - items.length} more</div>
+            {hidden > 0 && (
+              <div style={{ fontSize: 8, color: C.muted, marginTop: 4 }}>+{hidden} more</div>
             )}
           </div>
         </div>

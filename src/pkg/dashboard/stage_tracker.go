@@ -55,6 +55,14 @@ type StageTrackerResponse struct {
 	// and the node-driven tests pin the equality.
 	OpenIssues int `json:"open_issues"`
 	OpenPRs    int `json:"open_prs"`
+	// Rows is the Activity Monitor's count pill: the rows its default view
+	// draws (stageTrackerRowIndices). It sits below open_issues + open_prs
+	// by the PRs drawn on a listed issue's row, the review notes folded
+	// under their PR and the standing meta issues the monitor never lists,
+	// so a reader that shows "items in the activity monitor" (the
+	// activity-detail widget) prints the monitor's number rather than
+	// len(items) (hivecommons/hive#23622).
+	Rows int `json:"rows"`
 	// AuthorKindLabels is true when at least one item carried an explicit
 	// author/<kind> label, so the UI can say whether kinds are labelled or
 	// inferred from the PR's hive markers.

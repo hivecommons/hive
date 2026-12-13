@@ -575,6 +575,20 @@ func TestStageTrackerEndpoint(t *testing.T) {
 	if pr102.NestedUnder != 7 || pr101.NestedUnder != 0 {
 		t.Fatalf("nested_under: pr102=%d pr101=%d", pr102.NestedUnder, pr101.NestedUnder)
 	}
+	// rows is the monitor's count pill: no standing meta issue or review note
+	// here, so every item but the PRs drawn on a listed issue's row
+	// (hivecommons/hive#23622). The served payload carries it too.
+	for name, tr := range map[string]StageTrackerResponse{"build": resp, "handler": live} {
+		nested := 0
+		for _, it := range tr.Items {
+			if it.Kind == "pr" && it.NestedUnder > 0 {
+				nested++
+			}
+		}
+		if nested == 0 || tr.Rows != len(tr.Items)-nested {
+			t.Fatalf("%s rows = %d, want %d items - %d nested PRs", name, tr.Rows, len(tr.Items), nested)
+		}
+	}
 	issue8 := trackerItem(t, resp, "issue", 8)
 	if issue8.Stage != 10 || issue8.Mirrored || issue8.Actor != "its PR" || issue8.AuthorKind != authorKindHive ||
 		issue8.Caption != "Covered by PR #103 — "+pr103.Caption {
