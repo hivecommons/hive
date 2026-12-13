@@ -1,1 +1,0 @@
-- The dispatch-time work bundle tells the agent to carry a growing `<!-- hive:credit=... -->` marker on its consolidation PR, keeping the children's spektacular and decomposer credits and appending `consolidator:bundle`.

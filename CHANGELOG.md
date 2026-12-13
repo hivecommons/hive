@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.192.0)
+
+### Added
+
+- The dispatch-time work bundle tells the agent to carry a growing `<!-- hive:credit=... -->` marker on its consolidation PR, keeping the children's spektacular and decomposer credits and appending `consolidator:bundle`.
+
+### Fixed
+
+- The Overview "Your turn" panel no longer says "No exceptions" or "Nothing is waiting on you" while items waiting on you are hidden by a filter; it reports how many are hidden.
+- **Hub auth-check no longer sends a spoke contributor registration token to GitHub.** A public path such as `/api/knowledge/export` now identifies the caller from the hub session cookie only, so the `Authorization` header that nginx forwards is no longer validated against `api.github.com/user` on every knowledge refresh. As a side effect, a client that relied on a GitHub Bearer token alone to be identified on a public path now gets no `X-Hive-User` there; signed-in cookie users are unaffected ([#23647](https://github.com/hivecommons/hive/issues/23647)).
+- A review-backlog item is no longer closed as completed when its PR merges if a person with write access named it in a `/hive decision` (or `Decision:`) comment on that PR: the hive lifts the block, leaves the item open and quotes the decision, even when the PR's re-review reported the finding fixed (#23655).
+- An awaiting-ci note on an in-place adopted PR whose head has not moved no longer claims a fix was pushed or that the sweep will merge when green; it says no push has landed yet.
+- Dashboard: the generated `static/index.html` no longer ships the ~670 authoring comments from `static-src/css/**` (about 130 KB), restoring headroom under the 1 MiB served-shell budget ([#23619](https://github.com/hivecommons/hive/issues/23619)).
+- The contributor relay now watches its own container's cgroup memory: when the kernel OOM-kills a process at the container memory limit, or memory pressure stays at a full stall, the relay logs it, reports it to the hub with the task's progress, and tells the agent once in the pane not to rerun the command locally (#23658).
+- Relay: a new `HIVE_VERDICT` whose first terminal-wrapped line matches the previous task's verdict is no longer discarded as stale; the whole wrapped verdict block is compared (#23646).
+- A trusted bot's PR no longer lands on the owner's turn list for a `changes_requested` review verdict the merge sweeps already treat as advisory (`auto_merge.trusted_bot_skip_review`).
+
 ## 2026-12-13 (v6.191.0)
 
 ### Added
