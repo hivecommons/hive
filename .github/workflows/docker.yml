@@ -135,6 +135,8 @@ jobs:
       sha: ${{ steps.decide.outputs.sha }}
       release_version: ${{ steps.decide.outputs.release_version }}
       ref_name: ${{ steps.decide.outputs.ref_name }}
+      release_branch: ${{ steps.decide.outputs.release_branch }}
+      channels: ${{ steps.decide.outputs.channels }}
       refresh_only: ${{ steps.refresh.outputs.refresh_only }}
     # Job-level permissions replace the workflow's: gate pushes nothing, and
     # the refresh-only check below reads commits and this workflow's runs.
