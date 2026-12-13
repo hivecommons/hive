@@ -623,7 +623,7 @@ func TestSessionPublishRequestKindFromFileAndDialog(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("feature-handover publish = %d %s, want 201", rec.Code, rec.Body.String())
 	}
-	if len(gh.creates) != 1 || !gh.creates[0].NoTitleFiler || !publishTestHasString(gh.creates[0].Labels, "kind/feature") {
+	if len(gh.creates) != 1 || gh.creates[0].Title != "[spektacular] Add a widget" || !publishTestHasString(gh.creates[0].Labels, "kind/feature") {
 		t.Fatalf("file kind=feature did not file a feature issue: %+v", gh.creates)
 	}
 
@@ -632,7 +632,7 @@ func TestSessionPublishRequestKindFromFileAndDialog(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("override publish = %d %s, want 201", rec.Code, rec.Body.String())
 	}
-	if len(gh.creates) != 1 || gh.creates[0].NoTitleFiler || publishTestHasString(gh.creates[0].Labels, "kind/feature") {
+	if len(gh.creates) != 1 || publishTestHasString(gh.creates[0].Labels, "kind/feature") {
 		t.Fatalf("dialog kind=rfc did not override the file: %+v", gh.creates)
 	}
 }

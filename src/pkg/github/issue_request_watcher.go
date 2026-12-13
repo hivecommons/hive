@@ -2165,12 +2165,6 @@ type CreateIssueRequest struct {
 	// Origin is the origin/<source> provenance source (without the prefix).
 	// Agent-filed issues pass the agent name; it is reduced to its lane.
 	Origin string
-	// NoTitleFiler suppresses the `[<filer>] ` prefix CreateIssue adds to
-	// every title. The spek feature-issue publish sets it so the issue reads
-	// as plain work (`Add the widget`) instead of carrying the dashboard
-	// filer tag the RFC path uses (hivecommons/hive#23578). Provenance still
-	// comes from the origin/* label and the body's spek:publish marker.
-	NoTitleFiler bool
 	// ConsolidateOpen turns on open-twin consolidation: a finding over the
 	// same files as an open hive-filed issue is folded into it (#9376).
 	ConsolidateOpen bool
@@ -2294,11 +2288,9 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// Every issue the hive files names its filer in the title (`[reviewer]
 	// Review backlog (security): …`). Hive-internal filers and the watcher
 	// both land here, so a caller cannot forget it; AgentIssueTitle is idempotent
-	// for a title an agent already tagged. NoTitleFiler is the one opt-out:
-	// the spek feature-issue publish files plain work, not a dashboard report.
-	if !req.NoTitleFiler {
-		title = issueshape.AgentIssueTitle(req.TitleFiler(), title)
-	}
+	// for a title an agent already tagged, so a Spek publish's
+	// `[spektacular] …` title keeps its producer tag.
+	title = issueshape.AgentIssueTitle(req.TitleFiler(), title)
 	// Same posture and same placement as validateRepoRef above: a request that
 	// is still carrying its template cannot become a useful issue, and unlike a
 	// bad repo ref it would SUCCEED, leaving a human to triage an empty report

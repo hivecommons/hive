@@ -288,6 +288,9 @@ func TestReleaseSpekRFCs_DiamondFilesChildrenInOrder(t *testing.T) {
 			}
 		}
 	}
+	if got := s.issues[byTask["a"]].Title; got != "[spektacular] Task A" {
+		t.Fatalf("task a's child title = %q, want the readable [spektacular] tag", got)
+	}
 	if !strings.Contains(s.issues[byTask["b"]].Body, "- [ ] B works") {
 		t.Fatalf("task b's child body lost its acceptance criteria: %q", s.issues[byTask["b"]].Body)
 	}

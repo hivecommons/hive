@@ -455,7 +455,7 @@ func TestSessionPublishFilesRFCAndChildrenForTheCreator(t *testing.T) {
 	id := e.create(t, callerRW, "spec")
 	typed, files := len(e.rt.typedTexts()), len(e.rt.storedInboxFiles())
 
-	body := publishBody("Part one", "Part two")
+	body := publishBody("Part one", "[13124450-c0f5-45f3-bfec-7582763f58da] Part two")
 	body["repo"] = "ACME/Widgets"
 	body["rfc"] = map[string]string{"title": "RFC:\n better\twidgets", "body": "The spec. <!-- hive:parent 1 -->"}
 	rec := e.publishReq(t, callerRW, id, body, nil)
@@ -478,8 +478,13 @@ func TestSessionPublishFilesRFCAndChildrenForTheCreator(t *testing.T) {
 		}
 	}
 	rfc := gh.creates[0]
-	if rfc.Title != "RFC: better widgets" {
-		t.Errorf("rfc title = %q, want it on one line", rfc.Title)
+	if rfc.Title != "[spektacular] RFC: better widgets" {
+		t.Errorf("rfc title = %q, want it on one line with the [spektacular] tag", rfc.Title)
+	}
+	// A Spek task UUID never reaches a title: it read as the issue's author
+	// (hivecommons/hive#23635).
+	if got := gh.creates[2].Title; got != "[spektacular] Part two" {
+		t.Errorf("child title = %q, want the task UUID replaced by the [spektacular] tag", got)
 	}
 	if strings.Contains(rfc.Body, "<!-- hive:parent") || !strings.Contains(rfc.Body, "&lt;!-- hive:parent 1 -->") {
 		t.Errorf("rfc body = %q, want the session's hive marker neutralised", rfc.Body)
@@ -522,7 +527,7 @@ func TestSessionPublishFilesRFCAndChildrenForTheCreator(t *testing.T) {
 
 func TestSessionPublishReusedIssueGetsTheNoteAsAComment(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
-	gh.existing = map[string]int{"RFC: better widgets": 42}
+	gh.existing = map[string]int{"[spektacular] RFC: better widgets": 42}
 	id := e.create(t, callerRW, "spec")
 	rec := e.publishReq(t, callerRW, id, publishBody("Part one"), nil)
 	if rec.Code != http.StatusCreated {
@@ -538,7 +543,7 @@ func TestSessionPublishReusedIssueGetsTheNoteAsAComment(t *testing.T) {
 
 func TestSessionPublishPartialFailureReportsWhatWasFiled(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
-	gh.failOn = "Part two"
+	gh.failOn = "[spektacular] Part two"
 	id := e.create(t, callerRW, "spec")
 	rec := e.publishReq(t, callerRW, id, publishBody("Part one", "Part two", "Part three"), nil)
 	if rec.Code != http.StatusBadGateway {
@@ -960,11 +965,8 @@ func TestSessionPublishFeatureFilesOneClaimableIssue(t *testing.T) {
 		t.Fatalf("creates = %d links = %d, want one issue and no children", len(gh.creates), len(gh.links))
 	}
 	issue := gh.creates[0]
-	if issue.NoTitleFiler != true {
-		t.Error("feature issue must not carry the dashboard filer tag")
-	}
-	if strings.Contains(issue.Title, "RFC:") || strings.Contains(issue.Title, "[dashboard]") {
-		t.Errorf("feature title = %q, want a plain work title", issue.Title)
+	if issue.Title != "[spektacular] Add the widget" {
+		t.Errorf("feature title = %q, want the work title tagged [spektacular] with no RFC prefix", issue.Title)
 	}
 	for _, want := range []string{"kind/feature", "triage/accepted"} {
 		if !publishTestHasString(issue.Labels, want) {
@@ -1009,7 +1011,7 @@ func TestSessionPublishFeatureFilesOrderedChildren(t *testing.T) {
 		t.Fatalf("sub-issue links = %d, want 4", len(gh.links))
 	}
 	titles := []string{gh.creates[1].Title, gh.creates[2].Title, gh.creates[3].Title, gh.creates[4].Title}
-	want := []string{"Setup", "Left", "Right", "Join"}
+	want := []string{"[spektacular] Setup", "[spektacular] Left", "[spektacular] Right", "[spektacular] Join"}
 	for i := range want {
 		if titles[i] != want[i] {
 			t.Fatalf("child order = %v, want %v", titles, want)

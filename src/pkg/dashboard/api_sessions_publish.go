@@ -604,14 +604,14 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 		return s.publishSessionRFCWithPlan(ctx, gh, res, rfc, plan.Tasks, labels, entry, marker, note)
 	}
 
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry, labels, false)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(rfc.Title), rfc.Body+"\n\n---\n"+note, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
 	res.RFC = &parent
 	for i, c := range children {
 		body := c.Body + "\n\nPart of #" + strconv.Itoa(parent.Number) + ".\n\n---\n" + note
-		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry, labels, false)
+		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(c.Title), body, entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(children), err)
 		}
@@ -660,6 +660,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
 	fullBody := rfc.Body + "\n\n" + planBlock + "\n\n---\n" + note
+	title := spekmarker.IssueTitle(rfc.Title)
 	if m, ok := spekmarker.Parse(rfc.Body); ok && m.IsUmbrella() {
 		existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
 		if err != nil {
@@ -675,7 +676,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 			if existing.HasFiledChildren {
 				return res, fmt.Errorf("%w: RFC #%d already has filed children and the plan has changed", errSessionPublishPlanLocked, existing.Number)
 			}
-			if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, rfc.Title, fullBody); err != nil {
+			if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, title, fullBody); err != nil {
 				return res, fmt.Errorf("updating RFC #%d: %w", existing.Number, err)
 			}
 			s.postSessionPublishNote(ctx, gh, repo, existing.Number, marker, entry)
@@ -683,7 +684,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 			return res, nil
 		}
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, fullBody, entry, labels, false)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, fullBody, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
@@ -693,16 +694,16 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 
 // publishSessionIssue files one issue with labels (or reuses an open one with
 // the same title, which keeps its labels and gets the requested-by note as a
-// comment). noTitleFiler files a feature issue without the `[dashboard] `
-// prefix, so it reads as plain work.
-func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string, noTitleFiler bool) (sessionPublishedIssue, error) {
+// comment). Callers pass a title spekmarker.IssueTitle already tagged
+// `[spektacular]`, which CreateIssue keeps instead of adding `[dashboard]`.
+func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string) (sessionPublishedIssue, error) {
 	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
 	// children share a title stem and paths, and a fold would leave one
 	// unfiled while the publish reported success. Labels is a fresh copy
 	// per issue: CreateIssue appends the origin label to it.
 	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the session creator asked to publish these issues from the dashboard
 		Repo: repo, Title: title, Body: body, Labels: append([]string(nil), labels...), Origin: config.OriginSourceDashboard,
-		NoTitleFiler: noTitleFiler, SkipSharedPathFold: true,
+		SkipSharedPathFold: true,
 	})
 	if err != nil {
 		return sessionPublishedIssue{}, err
