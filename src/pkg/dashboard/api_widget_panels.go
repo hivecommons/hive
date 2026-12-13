@@ -44,6 +44,9 @@ const (
 	// widgetActivityDetailTitleMax caps a rendered title so one long title
 	// cannot dominate a row.
 	widgetActivityDetailTitleMax = 80
+	// widgetUsageMaxProviders bounds the mini usage horseshoes the cost and
+	// governor panels carry so a hive with many providers keeps a compact row.
+	widgetUsageMaxProviders = 4
 )
 
 // widgetStatusSnapshot returns the current status payload (may be nil) under
@@ -169,12 +172,16 @@ type widgetCostResponse struct {
 	TokenOutput    int64             `json:"tokenOutput"`
 	WindowHours    int               `json:"windowHours"`
 	Sparkline      []widgetCostPoint `json:"sparkline"`
+	// Usage is the bounded per-provider mini horseshoe row (max
+	// widgetUsageMaxProviders): provider label + % left only.
+	Usage []widgetUsageReading `json:"usage"`
 }
 
 func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
 	resp := widgetCostResponse{
 		WindowHours: widgetCostWindowHours,
 		Sparkline:   []widgetCostPoint{},
+		Usage:       []widgetUsageReading{},
 	}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -201,11 +208,22 @@ func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
 		if e.Timestamp < cutoff {
 			continue
 		}
-		resp.Sparkline = append(resp.Sparkline, widgetCostPoint{T: e.Timestamp, USD: e.USD})
+		// The sparkline is a CUMULATIVE estimated-$ series: a running total can
+		// never decrease. A poll that read a partial or stale source lands a
+		// sample below its predecessor; carry the predecessor forward so the
+		// widget never draws a phantom cliff. Real growth is left untouched
+		// (the series also has irregular gaps, which are acceptable as-is).
+		usd := e.USD
+		if n := len(resp.Sparkline); n > 0 && usd < resp.Sparkline[n-1].USD {
+			usd = resp.Sparkline[n-1].USD
+		}
+		resp.Sparkline = append(resp.Sparkline, widgetCostPoint{T: e.Timestamp, USD: usd})
 	}
 	if len(resp.Sparkline) > widgetCostMaxPoints {
 		resp.Sparkline = resp.Sparkline[len(resp.Sparkline)-widgetCostMaxPoints:]
 	}
+
+	resp.Usage = s.widgetUsageReadings()
 
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, resp)
@@ -229,20 +247,29 @@ type widgetGovernorHold struct {
 // widgetGovernorResponse is the governor panel: status first (active, mode,
 // breaker), then the budget, holds and paused lanes. Minimal numbers.
 type widgetGovernorResponse struct {
-	Available        bool                 `json:"available"`
-	Active           bool                 `json:"active"`
-	Mode             string               `json:"mode"`
-	NextKick         string               `json:"nextKick,omitempty"`
-	BreakerEngaged   bool                 `json:"breakerEngaged"`
-	BreakerAgents    []string             `json:"breakerAgents"`
-	Issues           int                  `json:"issues"`
-	PRs              int                  `json:"prs"`
+	Available      bool     `json:"available"`
+	Active         bool     `json:"active"`
+	Mode           string   `json:"mode"`
+	NextKick       string   `json:"nextKick,omitempty"`
+	BreakerEngaged bool     `json:"breakerEngaged"`
+	BreakerAgents  []string `json:"breakerAgents"`
+	Issues         int      `json:"issues"`
+	PRs            int      `json:"prs"`
+	// BacklogIssues and BacklogPRs split the tracker's whole open backlog by
+	// kind, and NeedsHuman counts the items parking on a person — the same
+	// figures the activity-detail panel's BP header reports.
+	BacklogIssues    int                  `json:"backlogIssues"`
+	BacklogPRs       int                  `json:"backlogPRs"`
+	NeedsHuman       int                  `json:"needsHuman"`
 	Budget           widgetGovernorBudget `json:"budget"`
 	Hold             widgetGovernorHold   `json:"hold"`
 	SuppressedLanes  []string             `json:"suppressedLanes"`
 	LanePauseReasons map[string]string    `json:"lanePauseReasons"`
 	LaneQueueDepths  map[string]int       `json:"laneQueueDepths"`
 	CoveredLanes     map[string]string    `json:"coveredLanes"`
+	// Usage is the bounded per-provider mini horseshoe row (max
+	// widgetUsageMaxProviders): provider label + % left only.
+	Usage []widgetUsageReading `json:"usage"`
 }
 
 func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +279,7 @@ func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
 		LanePauseReasons: map[string]string{},
 		LaneQueueDepths:  map[string]int{},
 		CoveredLanes:     map[string]string{},
+		Usage:            []widgetUsageReading{},
 	}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -293,7 +321,16 @@ func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
 			PRs:    status.Hold.PRs,
 			Total:  status.Hold.Total,
 		}
+		// Reuse the activity-detail backlog split so the two panels cannot
+		// disagree on issues vs PRs or the needs-human count.
+		now := time.Now().UTC()
+		if tr := s.widgetTrackerPayload(r, status, now); tr != nil {
+			resp.BacklogIssues, resp.BacklogPRs = widgetBacklogSplit(tr)
+			resp.NeedsHuman = tr.NeedsHuman
+		}
 	}
+
+	resp.Usage = s.widgetUsageReadings()
 
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, resp)
@@ -512,15 +549,57 @@ type widgetActivityDetailItem struct {
 // so Backlog and Total equal the monitor's count pill and the tracker's
 // `rows`, not len(items) (hivecommons/hive#23622).
 type widgetActivityDetailResponse struct {
-	Available  bool                       `json:"available"`
-	Lanes      []widgetActivityDetailLane `json:"lanes"`
-	Backlog    int                        `json:"backlog"`
-	NeedsHuman int                        `json:"needsHuman"`
-	OnHold     int                        `json:"onHold"`
-	Moving     int                        `json:"moving"`
-	Total      int                        `json:"total"`
-	Truncated  bool                       `json:"truncated"`
-	Items      []widgetActivityDetailItem `json:"items"`
+	Available bool                       `json:"available"`
+	Lanes     []widgetActivityDetailLane `json:"lanes"`
+	Backlog   int                        `json:"backlog"`
+	// BacklogIssues and BacklogPRs split the whole backlog by kind, computed
+	// from the full tracker item set before the Items truncation.
+	BacklogIssues int                        `json:"backlogIssues"`
+	BacklogPRs    int                        `json:"backlogPRs"`
+	NeedsHuman    int                        `json:"needsHuman"`
+	OnHold        int                        `json:"onHold"`
+	Moving        int                        `json:"moving"`
+	Total         int                        `json:"total"`
+	Truncated     bool                       `json:"truncated"`
+	Items         []widgetActivityDetailItem `json:"items"`
+}
+
+// widgetTrackerPayload unmarshals the memoised stage-tracker payload for the
+// activity-detail and governor panels. markServed=false adds no SSE nudges;
+// preferStale keeps a widget poll from ever being the synchronous builder.
+// Returns nil when the hive has no status snapshot or no payload yet.
+func (s *Server) widgetTrackerPayload(r *http.Request, status *StatusPayload, now time.Time) *StageTrackerResponse {
+	if status == nil {
+		return nil
+	}
+	body, _, _, _ := s.stageTrackerPayloadFrom(r.Context(), status, now, false, true)
+	if len(body) == 0 {
+		return nil
+	}
+	var tr StageTrackerResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return nil
+	}
+	return &tr
+}
+
+// widgetBacklogSplit counts the tracker's whole item set by kind, the same
+// "issue" vs "pr" semantics the stage tracker and monitor use. It runs over
+// the full set before any widget truncation, so the header describes the whole
+// backlog. Unknown kinds are counted as neither.
+func widgetBacklogSplit(tr *StageTrackerResponse) (issues, prs int) {
+	if tr == nil {
+		return 0, 0
+	}
+	for i := range tr.Items {
+		switch tr.Items[i].Kind {
+		case "issue":
+			issues++
+		case "pr":
+			prs++
+		}
+	}
+	return issues, prs
 }
 
 // handleWidgetActivityDetail serves the activity-detail panel. It reuses the
@@ -547,6 +626,9 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 				rows := widgetActivityDetailRows(&tr, now)
 				resp.Total = len(rows)
 				resp.Backlog = resp.Total
+				// BP split counts the full item set by kind, before the item
+				// list is truncated.
+				resp.BacklogIssues, resp.BacklogPRs = widgetBacklogSplit(&tr)
 				for _, row := range rows {
 					if row.NeedsHuman {
 						resp.NeedsHuman++

@@ -1822,6 +1822,12 @@
     /* Issue slot naming an issue the PR only refers to (`Refs #N`, a `(#N, part 1)` title): a muted "refs" chip tells it from a closing link. */
     .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
     .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
+    /* Role credit badges (hivecommons/hive#23629): one per role, in order,
+       separated by a quiet dot; the glyph tells the roles apart. */
+    .ham-credits { flex: 0 0 auto; display: inline-flex; align-items: baseline; white-space: nowrap; }
+    .ham-credit { font-family: var(--font-mono); }
+    .ham-credit-ico { margin-right: 0.25em; }
+    .ham-credit-sep { color: var(--text-muted); }
     /* Repo chip before the number: monospace, tinted per repo from the
        --ham-repo-tint-N palette (slot = string hash), muted for the primary
        repo; a button that sets the Repo filter. Owner/repo rides its title. */
@@ -27960,6 +27966,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const chip = tag ? `<span class="ham-badge ham-title-tag" title="${esc('Filed by [' + tag + ']')}">${esc(tag)}</span> ` : '';
       return `${chip}<span class="${cls}" title="${esc(full)}">${esc(text)}</span>`;
     }
+    // Role credit (hivecommons/hive#23629): every role that worked a
+    // hive-made item, in order, one badge each (`spektacular · decomposer:
+    // scanner · consolidator: bundle`). A role keeps its own glyph so "when
+    // did the decomposer work, when did the consolidator" reads at a glance;
+    // an unknown role still draws, with a neutral glyph.
+    const TRACKER_CREDIT_ROLES = {
+      spektacular: { glyph: '\u2726', tip: 'spektacular produced the plan and task this came from' },
+      decomposer: { glyph: '\u2442', tip: 'the decomposer split this out of its parent' },
+      consolidator: { glyph: '\u2295', tip: 'the consolidator folded this into one work package' },
+    };
+    function stageTrackerCreditHtml(credits) {
+      const list = Array.isArray(credits) ? credits.map(c => String(c || '').trim()).filter(Boolean) : [];
+      if (!list.length) return '';
+      const badges = list.map(entry => {
+        const cut = entry.indexOf(':');
+        const role = cut < 0 ? entry : entry.slice(0, cut);
+        const who = cut < 0 ? '' : entry.slice(cut + 1);
+        const known = Object.prototype.hasOwnProperty.call(TRACKER_CREDIT_ROLES, role) ? TRACKER_CREDIT_ROLES[role] : null;
+        const glyph = known ? known.glyph : '\u2022';
+        const tip = (known ? known.tip : 'credited role: ' + role) + (who ? ' (' + who + ')' : '');
+        const slug = /^[a-z0-9_-]+$/.test(role) ? role : 'other';
+        return `<span class="ham-badge ham-credit ham-credit-${esc(slug)}" data-credit-role="${esc(role)}" title="${esc(tip)}"><span class="ham-credit-ico" aria-hidden="true">${glyph}</span>${esc(role)}${who ? ': ' + esc(who) : ''}</span>`;
+      });
+      return `<span class="ham-credits" aria-label="${esc('Credited: ' + list.join(', '))}">${badges.join('<span class="ham-credit-sep" aria-hidden="true"> \u00b7 </span>')}</span>`;
+    }
     // Column name for a group header's distribution tooltip (as the column header draws it).
     function stageTrackerColName(idx, stages) {
       if (idx >= STAGE_TRACKER_PATH.length) return 'Merged';
@@ -28134,6 +28165,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}">#${Number(item.number) || 0}</a>
             ${stageTrackerTitleHtml(title)}
+            ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}

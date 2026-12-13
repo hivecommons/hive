@@ -3885,21 +3885,33 @@ func reviewFixExcludedWarnKey(x review.FixDispatchExclusion) string {
 // fixDispatchStatusReader is the automerge engine's view of the review
 // fixer's standing on a PR head (hivecommons/hive#15744): the persisted
 // dispatch state, re-read per call so a stage pass sees the fixer's latest
-// verdict. No state (fresh hive, unreadable file) reads as unknown.
+// verdict. No state (fresh hive, unreadable file) reads as unknown. An
+// exhausted head that holds the regression grant (review.RegressionGrantFor,
+// hivecommons/hive#23643) reads as fixable, judged against the verdict
+// artifact, so the PR is not parked or re-authored before the dispatcher
+// kicks the granted fix; an unreadable artifact grants nothing.
 func fixDispatchStatusReader() func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 	var (
-		mu      sync.Mutex
-		state   review.DispatchState
-		modTime time.Time
-		size    int64
-		loaded  bool
+		mu       sync.Mutex
+		state    review.DispatchState
+		modTime  time.Time
+		size     int64
+		loaded   bool
+		artifact cachedVerdictArtifact
 	)
+	status := func(repo string, number int, head string) review.FixDispatchStatus {
+		s := review.FixDispatchStatusFor(state, repo, number, head)
+		if s.Exhausted() {
+			s = s.WithRegressionGrant(state, artifact.load(), repo, number, head)
+		}
+		return s
+	}
 	return func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		// A stage pass asks once per PR; re-parse only when the file moved.
 		if fi, err := os.Stat(review.ReviewDispatchStatePath); err == nil && loaded && fi.ModTime().Equal(modTime) && fi.Size() == size {
-			return review.FixDispatchStatusFor(state, repo, number, head), true
+			return status(repo, number, head), true
 		} else if err == nil {
 			modTime, size = fi.ModTime(), fi.Size()
 		}
@@ -3909,8 +3921,33 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 			return review.FixDispatchStatus{}, false
 		}
 		state, loaded = st, true
-		return review.FixDispatchStatusFor(state, repo, number, head), true
+		return status(repo, number, head), true
 	}
+}
+
+// cachedVerdictArtifact is the review verdict artifact re-parsed only when
+// its file moved. Not safe for concurrent use: its owner serializes calls.
+type cachedVerdictArtifact struct {
+	artifact review.Artifact
+	modTime  time.Time
+	size     int64
+	loaded   bool
+}
+
+// load returns the artifact at review.ReviewVerdictsPath; an unreadable one
+// is empty.
+func (c *cachedVerdictArtifact) load() review.Artifact {
+	fi, err := os.Stat(review.ReviewVerdictsPath)
+	if err == nil && c.loaded && fi.ModTime().Equal(c.modTime) && fi.Size() == c.size {
+		return c.artifact
+	}
+	art, lerr := review.LoadArtifact("")
+	if err != nil || lerr != nil {
+		c.artifact, c.loaded = review.Artifact{}, false
+		return c.artifact
+	}
+	c.artifact, c.modTime, c.size, c.loaded = art, fi.ModTime(), fi.Size(), true
+	return c.artifact
 }
 
 // reviewCommentPoster is the GitHub write postReviewAcknowledgements needs.

@@ -379,7 +379,9 @@ func spekRFCChildBody(task spekmarker.PlanTask, umbrella spekmarker.Marker, rfcN
 	}
 	fmt.Fprintf(&b, "Part of #%d.\n\n", rfcNumber)
 	b.WriteString(childMarker)
-	return withParentMarker(b.String(), "", rfcNumber), nil
+	// spektacular produced the task, so the child it files is credited to
+	// it (hivecommons/hive#23629).
+	return WithCredit(withParentMarker(b.String(), "", rfcNumber), CreditSpektacular), nil
 }
 
 // finishSpekRFCBody rewrites the RFC's Children checklist to the filed issue

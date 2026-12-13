@@ -250,6 +250,20 @@ flips the root's earlier stamp, because the typed markers' precedence is
 last-wins - the same way a maintainer re-rules a family by appending a new
 marker.
 
+## Role credit on decomposed and planned items
+
+Every role that worked a hive-made item is credited, in order, in one hidden
+body marker that only grows
+([#23629](https://github.com/hivecommons/hive/issues/23629)):
+`<!-- hive:credit=spektacular,decomposer:scanner,consolidator:bundle -->`.
+An entry is a role, optionally qualified by what played it. The watcher
+credits a `--parent` child to its filing agent as `decomposer:<agent>`, and a
+task spektacular releases as an issue is credited `spektacular`. A credit
+marker in the agent's own text is dropped first: the relay, not the filer,
+says who worked the item. The GitHub author is unchanged; the Activity
+Monitor draws the list as one badge per role next to the title (for example
+`spektacular · decomposer: scanner · consolidator: bundle`).
+
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies
 (`POST /repos/{owner}/{repo}/issues/{new}/dependencies/blocked_by`), after the
