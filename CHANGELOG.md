@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.179.0)
+
+### Added
+
+- The hub exposes a read-only MCP tool to list visible hosted and self-hosted hives with their heartbeat status ([#23470](https://github.com/hivecommons/hive/issues/23470)).
+- The Ask canvas (`/ask`) catalog gains a `chart` component: data only (title, optional unit, labels and numeric values), capped server-side at 20 points, and drawn by the page as a plain SVG bar chart built from the values with `createElementNS` and `textContent`, never from payload markup. The "CI queue by repo" view now shows a bar chart of CI runs per repo next to its total and its table, so the busiest repos stand out at a glance ([#23515](https://github.com/hivecommons/hive/issues/23515)).
+
 ## 2026-12-13 (v6.178.3)
 
 ### Fixed
