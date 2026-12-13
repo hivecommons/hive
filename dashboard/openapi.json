@@ -55596,6 +55596,74 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish-guidance": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Queue publishing hand-off instructions for a running session (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. Queues the publishing hand-off guidance (naming .hive/outbound/publish-<name>.json, its exact schema and limits) for a running session through the ordinary queued-Send path (delivered when idle, audited as session_input, cancellable in the queue). Lets sessions created before publishing was enabled receive the hand-off instructions without retyping them (#23544).",
+        "responses": {
+          "202": {
+            "description": "Queued; body carries the item id, its position and the session's queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "queued": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "queue": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, cross-site request, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session is not running, is closing, or has no workspace repository"
+          },
+          "415": {
+            "description": "Content-Type must be application/json"
+          },
+          "429": {
+            "description": "The session's Send queue is full"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/publish-request": {
       "post": {
         "tags": [

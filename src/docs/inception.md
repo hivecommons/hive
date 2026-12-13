@@ -52,9 +52,11 @@ tells the agent to write the handed-over request itself —
 [Publishing a handed-over request](api-reference/sessions.md#publishing-a-handed-over-request)
 — and to tell the person the `<name>`, so **Publish spec…** never asks for a
 name nothing produced (#23442). A session created while the setting was off
-keeps the guidance it was created with; the dashboard now lists the
-session's handed-over requests instead of asking for a free-text name, and
-says plainly when there are none.
+keeps the guidance it was created with; when **Publish spec…** finds no
+handed-over request yet, it shows the exact `.hive/outbound/publish-<name>.json`
+schema and limits and lets the creator click **Send hand-off instructions** on a
+running session to queue those instructions through the ordinary queued-Send
+path (#23544).
 
 ## Retired: the inception API, watcher and brainstorm inception mode
 

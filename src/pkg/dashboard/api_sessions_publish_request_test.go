@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 )
@@ -110,6 +111,27 @@ func (e *sessionTestEnv) publishRequestsReq(t *testing.T, c sessionCaller, id st
 	req.Header.Set("X-Hive-Role", c.role)
 	if c.verified {
 		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	rec := httptest.NewRecorder()
+	e.s.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func (e *sessionTestEnv) publishGuidanceReq(t *testing.T, c sessionCaller, id string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+id+"/publish-guidance", bytes.NewReader([]byte(`{}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-User", c.user)
+	req.Header.Set("X-Hive-Role", c.role)
+	if c.verified {
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	for k, v := range headers {
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
 	}
 	rec := httptest.NewRecorder()
 	e.s.mux.ServeHTTP(rec, req)
@@ -375,5 +397,142 @@ func TestSessionPublishRequestRefusesASymlinkedOutboundPath(t *testing.T) {
 	}
 	if gh.writes() != 0 {
 		t.Fatalf("wrote to GitHub: %+v", gh.creates)
+	}
+}
+
+// Sessions created while publishing was off received sessionGuidancePublishOff
+// at creation. Once publishing is enabled, POST /publish-guidance queues
+// sessionGuidancePublishOn through the same queued-Send path so it is
+// delivered when idle and audited as session_input (#23544).
+func TestSessionPublishGuidanceQueuesAndAudits(t *testing.T) {
+	e, _ := newPublishTestEnv(t, nil)
+	withGuidanceWorkspace(t, e)
+	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
+	id := e.create(t, callerRW, "old-session")
+	waitSessionsFor(t, "creation guidance", func() bool { return len(e.rt.typedTexts()) == 1 })
+	if got := e.rt.typedTexts()[0]; !strings.Contains(got, "gh auth login") {
+		t.Fatalf("initial guidance = %q, want publish-off guidance", got)
+	}
+
+	e.s.deps.Config.Dashboard.Sessions.Publish = publishOn()
+	rec := e.publishGuidanceReq(t, callerRW, id, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("publish-guidance = %d %s, want 202", rec.Code, rec.Body.String())
+	}
+	out := decodeSessionJSON(t, rec)
+	queued, _ := out["queued"].(map[string]any)
+	if queued["id"] == "" || queued["position"] != float64(1) {
+		t.Errorf("queued = %v, want id and position 1", queued)
+	}
+	waitSessionsFor(t, "publish guidance delivery", func() bool { return len(e.rt.typedTexts()) == 2 })
+	if got, want := e.rt.typedTexts()[1], strings.TrimSpace(sessionGuidancePublishOn); got != want {
+		t.Errorf("delivered = %q, want %q", got, want)
+	}
+	waitSessionsFor(t, "session_input audit for publish guidance", func() bool {
+		count := 0
+		for _, a := range e.auditActions() {
+			if a.Action == auditSessionInput && a.User == callerRW.user {
+				count++
+			}
+		}
+		return count >= 2
+	})
+}
+
+func TestSessionPublishGuidanceIsCancellableBeforeDelivery(t *testing.T) {
+	e, _ := newPublishTestEnv(t, publishOn())
+	e.s.sessionQueueTiming = sessionQueuePacing{poll: 50 * time.Millisecond, deliverAfter: 5 * time.Second}
+	e.rt.setCapture("esc to interrupt")
+	t.Cleanup(func() {
+		waitSessionsFor(t, "queue worker to stop", func() bool {
+			e.s.sessionQueuesMu.Lock()
+			defer e.s.sessionQueuesMu.Unlock()
+			for _, q := range e.s.sessionQueues {
+				if q.running {
+					return false
+				}
+			}
+			return true
+		})
+	})
+	id := e.create(t, callerRW, "busy-session")
+	rec := e.publishGuidanceReq(t, callerRW, id, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("publish-guidance = %d %s, want 202", rec.Code, rec.Body.String())
+	}
+	queued, _ := decodeSessionJSON(t, rec)["queued"].(map[string]any)
+	qid, _ := queued["id"].(string)
+	if qid == "" {
+		t.Fatalf("missing queued id in %s", rec.Body.String())
+	}
+	del := e.do(t, callerRW, http.MethodDelete, "/api/sessions/"+id+"/input/"+qid, nil)
+	if del.Code != http.StatusOK {
+		t.Fatalf("cancel queued guidance = %d %s, want 200", del.Code, del.Body.String())
+	}
+	if snap := e.s.sessionQueueSnapshot(id, callerRW.user); snap.Length != 0 {
+		t.Errorf("queue after cancel = %+v, want empty", snap)
+	}
+	if got := e.rt.typedTexts(); len(got) != 0 {
+		t.Errorf("typed = %q, want nothing after cancel", got)
+	}
+}
+
+func TestSessionPublishGuidanceBoundaryAndStateRefusals(t *testing.T) {
+	e, _ := newPublishTestEnv(t, nil)
+	shared := e.createShared(t, callerRW, "jam")
+	private := e.create(t, callerRW, "mine")
+
+	rec := e.publishGuidanceReq(t, callerRW, private, nil)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "dashboard.sessions.publish") {
+		t.Fatalf("publish-guidance when disabled = %d %s, want 403 naming the key", rec.Code, rec.Body.String())
+	}
+
+	e.s.deps.Config.Dashboard.Sessions.Publish = publishOn()
+	for _, tc := range []struct {
+		name    string
+		caller  sessionCaller
+		id      string
+		headers map[string]string
+		want    int
+	}{
+		{"cross-site request", callerRW, private, map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+		{"wrong content-type", callerRW, private, map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
+		{"unsigned user", sessionCaller{"local", callerRW.role, false}, private, nil, http.StatusUnauthorized},
+		{"hive owner on someone else's session", callerOwner, private, nil, http.StatusForbidden},
+		{"another writer on a shared session", callerRW2, shared, nil, http.StatusForbidden},
+		{"another writer on a private session", callerRW2, private, nil, http.StatusNotFound},
+		{"read role on a shared session", callerRead, shared, nil, http.StatusForbidden},
+		{"unknown session", callerRW, "nope", nil, http.StatusNotFound},
+	} {
+		if got := e.publishGuidanceReq(t, tc.caller, tc.id, tc.headers); got.Code != tc.want {
+			t.Errorf("%s: publish-guidance = %d %s, want %d", tc.name, got.Code, got.Body.String(), tc.want)
+		}
+	}
+
+	// Ended session is refused with 409.
+	if end := e.do(t, callerRW, http.MethodDelete, "/api/sessions/"+private, nil); end.Code != http.StatusOK {
+		t.Fatalf("close = %d %s", end.Code, end.Body.String())
+	}
+	if got := e.publishGuidanceReq(t, callerRW, private, nil); got.Code != http.StatusConflict {
+		t.Errorf("ended session = %d %s, want 409", got.Code, got.Body.String())
+	}
+
+	// Session without workspace repo is refused with 409.
+	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = ""
+	noRepo := e.create(t, callerRW, "empty")
+	if got := e.publishGuidanceReq(t, callerRW, noRepo, nil); got.Code != http.StatusConflict {
+		t.Errorf("no workspace repo = %d %s, want 409", got.Code, got.Body.String())
+	}
+
+	// Queue full is refused with 429.
+	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
+	full := e.create(t, callerRW, "full")
+	for i := 0; i < sessionQueueMaxItems; i++ {
+		if _, _, ok := e.s.enqueueSessionInput(full, sessionQueueItem{User: callerRW.user, Text: "x"}); !ok {
+			t.Fatalf("pre-fill queue failed at %d", i)
+		}
+	}
+	if got := e.publishGuidanceReq(t, callerRW, full, nil); got.Code != http.StatusTooManyRequests {
+		t.Errorf("full queue = %d %s, want 429", got.Code, got.Body.String())
 	}
 }

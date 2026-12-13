@@ -53,6 +53,50 @@ type sessionPublishRequestBody struct {
 	Name string `json:"name"`
 }
 
+// sessionPublishTarget enforces the shared boundary for listing, publishing or
+// sending hand-off guidance for a session's publish requests: sessions enabled,
+// dashboard.sessions.publish enabled, optional JSON/CSRF check, a signed-in
+// user with a write role, a visible session owned by the caller, and a
+// workspace repository.
+func (s *Server) sessionPublishTarget(w http.ResponseWriter, r *http.Request, verb, creatorErr string, requireJSON bool) (SessionRuntime, *sessionStore, sessionRecord, sessionActor, string, bool) {
+	rt, st, ok := s.sessionsGate(w)
+	if !ok {
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	// The feature gate comes first: with it off nothing is read or queued.
+	if !s.sessionPublishEnabled() {
+		jsonError(w, "publishing from a session is turned off on this hive (dashboard.sessions.publish)", http.StatusForbidden)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	if requireJSON && !githubTokenRequestAllowed(w, r) {
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+	if auditPseudoUsers[user] {
+		jsonError(w, verb+" needs a signed-in user", http.StatusUnauthorized)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	actor := s.sessionActorOf(r)
+	if !actor.write {
+		jsonError(w, verb+" requires owner or read-write role", http.StatusForbidden)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	rec, found := st.get(r.PathValue("id"))
+	if !found || !canViewSession(actor, rec) {
+		jsonError(w, "session not found", http.StatusNotFound)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	if rec.Creator == "" || rec.Creator != user {
+		jsonError(w, creatorErr, http.StatusForbidden)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	if strings.TrimSpace(rec.WorkspaceRepo) == "" {
+		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
+		return nil, nil, sessionRecord{}, sessionActor{}, "", false
+	}
+	return rt, st, rec, actor, user, true
+}
+
 // handleSessionPublishRequests is
 // GET /api/sessions/{id}/publish-requests: the names of the requests the
 // session has handed over, read as the session's uid. It enforces the same
@@ -63,35 +107,8 @@ type sessionPublishRequestBody struct {
 // acts. An empty list is a 200, not an error: the dashboard says plainly
 // that the session has handed nothing over yet (#23442).
 func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Request) {
-	rt, st, ok := s.sessionsGate(w)
+	rt, _, rec, _, _, ok := s.sessionPublishTarget(w, r, "listing a session's publish requests", "only the session's creator may list its publish requests", false)
 	if !ok {
-		return
-	}
-	if !s.sessionPublishEnabled() {
-		jsonError(w, "publishing from a session is turned off on this hive (dashboard.sessions.publish)", http.StatusForbidden)
-		return
-	}
-	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
-	if auditPseudoUsers[user] {
-		jsonError(w, "listing a session's publish requests needs a signed-in user", http.StatusUnauthorized)
-		return
-	}
-	actor := s.sessionActorOf(r)
-	if !actor.write {
-		jsonError(w, "listing a session's publish requests requires owner or read-write role", http.StatusForbidden)
-		return
-	}
-	rec, found := st.get(r.PathValue("id"))
-	if !found || !canViewSession(actor, rec) {
-		jsonError(w, "session not found", http.StatusNotFound)
-		return
-	}
-	if rec.Creator == "" || rec.Creator != user {
-		jsonError(w, "only the session's creator may list its publish requests", http.StatusForbidden)
-		return
-	}
-	if strings.TrimSpace(rec.WorkspaceRepo) == "" {
-		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
 		return
 	}
 	lister, ok := rt.(sessionPublishRequestLister)
@@ -114,46 +131,61 @@ func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Req
 	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names})
 }
 
-// handleSessionPublishRequest is POST /api/sessions/{id}/publish-request.
-func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Request) {
-	rt, st, ok := s.sessionsGate(w)
+// handleSessionPublishGuidance is POST /api/sessions/{id}/publish-guidance:
+// queues sessionGuidancePublishOn for a running session through the ordinary
+// queued-Send path (delivered when idle, audited as session_input, cancellable
+// in the queue), so sessions created before publishing was enabled can receive
+// the hand-over file format without retyping it (#23544).
+func (s *Server) handleSessionPublishGuidance(w http.ResponseWriter, r *http.Request) {
+	rt, st, rec, actor, user, ok := s.sessionPublishTarget(w, r, "sending hand-off instructions", "only the session's creator may send hand-off instructions to it", true)
 	if !ok {
 		return
 	}
-	// The feature gate comes first: with it off the file is never read.
-	if !s.sessionPublishEnabled() {
-		jsonError(w, "publishing from a session is turned off on this hive (dashboard.sessions.publish)", http.StatusForbidden)
+	if rec.Status != sessionStatusRunning {
+		jsonError(w, "session is not running", http.StatusConflict)
 		return
 	}
-	if !githubTokenRequestAllowed(w, r) {
-		return
-	}
-	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
-	if auditPseudoUsers[user] {
-		jsonError(w, "publishing from a session needs a signed-in user", http.StatusUnauthorized)
-		return
-	}
-	actor := s.sessionActorOf(r)
-	if !actor.write {
-		jsonError(w, "publishing from a session requires owner or read-write role", http.StatusForbidden)
-		return
-	}
-	rec, found := st.get(r.PathValue("id"))
-	if !found || !canViewSession(actor, rec) {
+	s.sessionsMu.Lock()
+	cur, found := st.get(rec.ID)
+	if !found || !canViewSession(actor, cur) {
+		s.sessionsMu.Unlock()
 		jsonError(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if rec.Creator == "" || rec.Creator != user {
-		jsonError(w, "only the session's creator may publish from it", http.StatusForbidden)
+	if cur.Status != sessionStatusRunning {
+		s.sessionsMu.Unlock()
+		jsonError(w, "session is not running", http.StatusConflict)
+		return
+	}
+	if st.closing[rec.ID] {
+		s.sessionsMu.Unlock()
+		jsonError(w, "the session is already closing; try again", http.StatusConflict)
+		return
+	}
+	text := strings.TrimSpace(sessionGuidancePublishOn)
+	item, pos, ok := s.enqueueSessionInput(rec.ID, sessionQueueItem{User: actor.user, Text: text, Submit: true, StartupReady: true})
+	s.sessionsMu.Unlock()
+	if !ok {
+		jsonError(w, fmt.Sprintf("this session already has %d queued sends; wait for some to be delivered", sessionQueueMaxItems), http.StatusTooManyRequests)
+		return
+	}
+	s.ensureSessionQueueWorker(rt, st, rec.ID)
+	jsonStatusResponse(w, http.StatusAccepted, map[string]any{
+		"ok":     true,
+		"queued": map[string]any{"id": item.ID, "position": pos},
+		"queue":  s.sessionQueueSnapshot(rec.ID, actor.user),
+	})
+}
+
+// handleSessionPublishRequest is POST /api/sessions/{id}/publish-request.
+func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Request) {
+	rt, _, rec, actor, user, ok := s.sessionPublishTarget(w, r, "publishing from a session", "only the session's creator may publish from it", true)
+	if !ok {
 		return
 	}
 	// The repository comes from the server-side record, never the request or
 	// the file.
 	repo := strings.TrimSpace(rec.WorkspaceRepo)
-	if repo == "" {
-		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
-		return
-	}
 	var body sessionPublishRequestBody
 	if !readSessionPublishJSON(w, r, &body) {
 		return
