@@ -6422,7 +6422,7 @@ function workIsRework(w){
 // every row IS somebody else's, and renderWork says so in words rather than
 // leaving an unexplained empty list.
 // 'hive' (#23606) keeps only the hive's own agents' rows; 'contributor'
-// (#23713) keeps every non-hive row, so a row from an older hub without `who`
+// (#23713) keeps every non-hive row, so a row from an older hub without a who field
 // still counts as a contributor's; 'all' (shown as Everyone) keeps both. Hive
 // rows carry no github_username, so Mine never matches one.
 function workMatchesScope(w){
