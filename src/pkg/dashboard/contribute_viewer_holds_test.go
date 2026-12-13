@@ -17,7 +17,8 @@ func viewerHoldProfile() *ContributorProfile {
 	return &ContributorProfile{GitHubUsername: "hanthor", ContributorID: "c-hanthor", TrustTier: "merger"}
 }
 
-func queueNumbers(items []ReadyQueueItem) []int {
+// viewerQueueNumbers lists every row's issue number in queue order, held rows included.
+func viewerQueueNumbers(items []ReadyQueueItem) []int {
 	out := make([]int, 0, len(items))
 	for _, it := range items {
 		out = append(out, it.Number)
@@ -33,7 +34,7 @@ func TestMarkQueueNotOffered_ReclaimCooldownRowMarkedAndNotNextUp(t *testing.T) 
 	hub.bookReclaimCooldown(identityOf(conn), "myorg/repo1#10")
 
 	queue := hub.ReadyQueue(readyQueueDefaultLimit)
-	if got := queueNumbers(queue); len(got) != 2 || got[0] != 10 {
+	if got := viewerQueueNumbers(queue); len(got) != 2 || got[0] != 10 {
 		t.Fatalf("shared queue = %v, want [10 20]", got)
 	}
 	if queue[0].NotOfferedReason != "" {
@@ -41,7 +42,7 @@ func TestMarkQueueNotOffered_ReclaimCooldownRowMarkedAndNotNextUp(t *testing.T) 
 	}
 
 	marked := hub.markQueueNotOffered(queue, profile, time.Now())
-	if got := queueNumbers(marked); got[0] != 20 || got[1] != 10 {
+	if got := viewerQueueNumbers(marked); got[0] != 20 || got[1] != 10 {
 		t.Fatalf("viewer queue = %v, want [20 10]: a row not offered to the viewer must not be NEXT UP", got)
 	}
 	if marked[0].NotOfferedReason != "" {
@@ -82,7 +83,7 @@ func TestMarkQueueNotOffered_ConnectedSessionHold(t *testing.T) {
 	hub.bookReclaimCooldown(identityOf(conn), "myorg/repo1#20")
 
 	marked := hub.markQueueNotOffered(hub.ReadyQueue(readyQueueDefaultLimit), profile, time.Now())
-	if got := queueNumbers(marked); got[0] != 10 || got[1] != 20 {
+	if got := viewerQueueNumbers(marked); got[0] != 10 || got[1] != 20 {
 		t.Fatalf("viewer queue = %v, want [10 20]", got)
 	}
 	if marked[1].NotOfferedReason != notOfferedReclaimCooldown {
@@ -102,7 +103,7 @@ func TestMarkQueueNotOffered_RepoPushHoldMarksEveryRow(t *testing.T) {
 
 	marked := hub.markQueueNotOffered(hub.ReadyQueue(readyQueueDefaultLimit), profile, time.Now())
 	if len(marked) != 2 {
-		t.Fatalf("viewer queue = %v", queueNumbers(marked))
+		t.Fatalf("viewer queue = %v", viewerQueueNumbers(marked))
 	}
 	for _, it := range marked {
 		if it.NotOfferedReason != notOfferedRepoPushHold || it.NotOfferedUntil == "" {
@@ -117,7 +118,7 @@ func TestMarkQueueNotOffered_NoProfileUnchanged(t *testing.T) {
 	twoIssueStatus(s)
 	hub.bookReclaimCooldown("c-hanthor", "myorg/repo1#10")
 	marked := hub.markQueueNotOffered(hub.ReadyQueue(readyQueueDefaultLimit), nil, time.Now())
-	if got := queueNumbers(marked); got[0] != 10 || marked[0].NotOfferedReason != "" {
+	if got := viewerQueueNumbers(marked); got[0] != 10 || marked[0].NotOfferedReason != "" {
 		t.Fatalf("anonymous queue changed: %+v", marked)
 	}
 }
