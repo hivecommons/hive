@@ -96,15 +96,22 @@ func runAgyTurnForTest(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestAgyTurnArgsDerivesEffortFromModelSuffix(t *testing.T) {
-	args := agyTurnArgs("gemini-3.8-flash-high", "", "")
-	if v, _ := argValue(args, "--effort"); v != "high" {
-		t.Fatalf("agy turn effort = %q, want high; args: %q", v, args)
+// TestAgyTurnArgsEffortOnlyForUnsuffixedModel: a suffixed id (the id is the
+// effort) and an Orchestrator id get --model alone, never --effort.
+func TestAgyTurnArgsEffortOnlyForUnsuffixedModel(t *testing.T) {
+	for _, model := range []string{"gemini-3.8-flash-high", "gemini-pro-orchestrator-neon"} {
+		args := agyTurnArgs(model, "medium", "")
+		if v, ok := argValue(args, "--effort"); ok {
+			t.Fatalf("agy turn for %s must not carry --effort, got %q; args: %q", model, v, args)
+		}
+		if v, _ := argValue(args, "--model"); v != model {
+			t.Fatalf("agy turn --model = %q, want %q; args: %q", v, model, args)
+		}
 	}
 
-	args = agyTurnArgs("gemini-3.8-flash-high", "medium", "")
+	args := agyTurnArgs("gemini-pro", "medium", "")
 	if v, _ := argValue(args, "--effort"); v != "medium" {
-		t.Fatalf("explicit agy turn effort = %q, want medium; args: %q", v, args)
+		t.Fatalf("unsuffixed agy turn effort = %q, want medium; args: %q", v, args)
 	}
 }
 
