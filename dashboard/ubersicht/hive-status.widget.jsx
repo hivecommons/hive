@@ -26,6 +26,7 @@ const PANELS = ["governor", "agents", "repos"];
 const REFRESH_MS = 5000;
 const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin.json";
+const DATA_CACHE = "/tmp/hive-widget-data-status.json";
 const RESTART_WARN_THRESHOLD = 5;
 const RESTART_HIGH_THRESHOLD = 20;
 const COVERAGE_TARGET = 91;
@@ -54,7 +55,9 @@ const skinFetch = WIDGET_TOKEN
   ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
-export const command = `${skinFetch}echo '{"status":'$(curl -sf ${HIVE_URL}/api/status 2>/dev/null || echo 'null')',"skin":'$(cat "${SKIN_CACHE}" 2>/dev/null || echo '{}')'}'`;
+// The poll captures the HTTP status alongside the body so an expired token or
+// offline hive can be told apart from a healthy empty response.
+export const command = `${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' "${HIVE_URL}/api/status" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"status":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 // Pure palette resolution, kept free of JSX so the node test
@@ -112,6 +115,36 @@ function hiveWidgetPalette(spec, fallback) {
   };
 }
 // hive-widget-palette:end
+
+// ── Connect / error hint (pasted into every widget: Übersicht widgets cannot
+//    import each other) ──
+// An unconfigured widget teaches the owner how to connect it; a configured one
+// whose poll fails (expired token, offline) says how to re-export the token.
+const WIDGET_SETUP_STEPS = [
+  "Set HIVE_URL at the top of this file to your hive's dashboard URL.",
+  "In your hive dashboard open Settings → Widgets → Export token and copy it.",
+  "Paste it into WIDGET_TOKEN at the top of this file.",
+  "Save; Übersicht reloads automatically.",
+];
+const widgetConfigured = () => !!(HIVE_URL && WIDGET_TOKEN);
+function widgetSetupCard(C) {
+  return (
+    <div style={{ fontSize: 10 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Connect this widget</div>
+      {WIDGET_SETUP_STEPS.map((step, i) => (
+        <div key={i} style={{ fontSize: 9, color: C.muted, marginTop: 2, fontFamily: C.font }}>{i + 1}) {step}</div>
+      ))}
+    </div>
+  );
+}
+function widgetErrorCard(C, code) {
+  const status = code && code !== "200" ? ` (HTTP ${code})` : "";
+  return (
+    <div style={{ fontSize: 9, color: C.muted, fontFamily: C.font }}>
+      No data — the widget token may be expired. Re-export it: Settings → Widgets → Export token, then update WIDGET_TOKEN in this file.{status}
+    </div>
+  );
+}
 
 // --- Draggable position persistence ---
 let isDragging = false;
@@ -420,14 +453,16 @@ export const render = ({ output }) => {
   }
   const S = _styles;
 
-  if (!data || data.status === null || data.status === undefined || (data.status && data.status.error)) {
+  const configured = widgetConfigured();
+  const code = data && data.code;
+  if (!configured || !data || data.status === null || data.status === undefined || (data.status && data.status.error)) {
     return (
       <div style={S.container} data-hive-container>
         <div style={S.header}>
           <span onMouseDown={handleDragStart} style={S.dragHandle}>⋮⋮</span>
           🐝 HIVE
         </div>
-        <span style={S.err}>dashboard offline</span>
+        {!configured ? widgetSetupCard(C) : widgetErrorCard(C, code)}
       </div>
     );
   }

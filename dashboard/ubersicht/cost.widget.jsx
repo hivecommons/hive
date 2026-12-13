@@ -17,10 +17,27 @@ const STORAGE_KEY = "hive-cost-widget-pos";
 const REFRESH_MS = 30000; // bounded poll; spend accrues on the minute
 const SKIN_REFRESH_S = 600;
 const SKIN_CACHE = "/tmp/hive-widget-skin-cost.json";
+const DATA_CACHE = "/tmp/hive-widget-data-cost.json";
 const SPARK_W = 100;
 const SPARK_H = 30;
 const BUDGET_WARN_PCT = 85;
 const BUDGET_SAFE_PCT = 50;
+// Mini usage horseshoes — copied from the dashboard's usage-mini.js (the widget
+// cannot import it): a 270° arc in a 44x36 viewBox, wound the same way, with
+// the same %-left colour thresholds.
+const USAGE_MINI_ERROR_LEFT = 10;
+const USAGE_MINI_WARN_LEFT = 25;
+const USAGE_MINI_PCT_MAX = 100;
+const USAGE_MINI_VIEW_W = 44;
+const USAGE_MINI_VIEW_H = 36;
+const USAGE_MINI_R = 15;
+const USAGE_MINI_CX = 22;
+const USAGE_MINI_CY = 21;
+const USAGE_MINI_TEXT_DY = 4;
+const USAGE_MINI_START_DEG = 135;
+const USAGE_MINI_SWEEP_DEG = 270;
+const USAGE_MINI_HALF_TURN_DEG = 180;
+const USAGE_MINI_MAX_SHOWN = 4;
 
 export const refreshFrequency = REFRESH_MS;
 
@@ -28,7 +45,9 @@ const skinFetch = WIDGET_TOKEN
   ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
-export const command = `${skinFetch}echo '{"data":'$(curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/cost" 2>/dev/null || echo 'null')',"skin":'$(cat "${SKIN_CACHE}" 2>/dev/null || echo '{}')'}'`;
+// The poll captures the HTTP status alongside the body so an expired token or
+// offline hive can be told apart from a healthy empty response.
+export const command = `${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/cost" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {
@@ -59,6 +78,61 @@ function hiveWidgetPalette(spec, fallback) {
   };
 }
 // hive-widget-palette:end
+
+// ── Connect / error hint (pasted into every widget: Übersicht widgets cannot
+//    import each other) ──
+// An unconfigured widget teaches the owner how to connect it; a configured one
+// whose poll fails (expired token, offline) says how to re-export the token.
+const WIDGET_SETUP_STEPS = [
+  "Set HIVE_URL at the top of this file to your hive's dashboard URL.",
+  "In your hive dashboard open Settings → Widgets → Export token and copy it.",
+  "Paste it into WIDGET_TOKEN at the top of this file.",
+  "Save; Übersicht reloads automatically.",
+];
+const widgetConfigured = () => !!(HIVE_URL && WIDGET_TOKEN);
+function widgetSetupCard(C) {
+  return (
+    <div style={{ fontSize: 10 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Connect this widget</div>
+      {WIDGET_SETUP_STEPS.map((step, i) => (
+        <div key={i} style={{ fontSize: 9, color: C.muted, marginTop: 2, fontFamily: C.font }}>{i + 1}) {step}</div>
+      ))}
+    </div>
+  );
+}
+function widgetErrorCard(C, code) {
+  const status = code && code !== "200" ? ` (HTTP ${code})` : "";
+  return (
+    <div style={{ fontSize: 9, color: C.muted, fontFamily: C.font }}>
+      No data — the widget token may be expired. Re-export it: Settings → Widgets → Export token, then update WIDGET_TOKEN in this file.{status}
+    </div>
+  );
+}
+
+// usageMiniArc draws one 270° horseshoe arc exactly as usage-mini.js does.
+const usageMiniArc = (fromDeg, toDeg) => {
+  const pt = (deg) => {
+    const a = deg * Math.PI / USAGE_MINI_HALF_TURN_DEG;
+    return (USAGE_MINI_CX + USAGE_MINI_R * Math.cos(a)).toFixed(2) + " " + (USAGE_MINI_CY + USAGE_MINI_R * Math.sin(a)).toFixed(2);
+  };
+  const large = (toDeg - fromDeg) > USAGE_MINI_HALF_TURN_DEG ? 1 : 0;
+  return "M " + pt(fromDeg) + " A " + USAGE_MINI_R + " " + USAGE_MINI_R + " 0 " + large + " 1 " + pt(toDeg);
+};
+
+// usageMiniStatus colours by what is left, as the Overview dials do.
+const usageMiniStatus = (C, left) => (left <= USAGE_MINI_ERROR_LEFT ? C.error : left <= USAGE_MINI_WARN_LEFT ? C.warn : C.ok);
+
+const usageMiniGauge = (C, item, i) => {
+  const left = Math.max(0, Math.min(USAGE_MINI_PCT_MAX, Math.round(Number(item.pctLeft) || 0)));
+  const start = USAGE_MINI_START_DEG;
+  return (
+    <svg key={i} width={USAGE_MINI_VIEW_W} height={USAGE_MINI_VIEW_H} viewBox={`0 0 ${USAGE_MINI_VIEW_W} ${USAGE_MINI_VIEW_H}`} title={`${item.provider || "usage"}: ${left}% left`}>
+      <path d={usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG)} fill="none" stroke={C.border} strokeWidth="3" />
+      {left > 0 && <path d={usageMiniArc(start, start + USAGE_MINI_SWEEP_DEG * left / USAGE_MINI_PCT_MAX)} fill="none" stroke={usageMiniStatus(C, left)} strokeWidth="3" />}
+      <text x={USAGE_MINI_CX} y={USAGE_MINI_CY + USAGE_MINI_TEXT_DY} textAnchor="middle" fontSize="10" fill={C.text}>{left}</text>
+    </svg>
+  );
+};
 
 const sparkPoints = (values, w, h) => {
   if (!values || values.length === 0) return "";
@@ -105,7 +179,11 @@ export const render = ({ output }) => {
   try { parsed = JSON.parse(output); } catch { parsed = null; }
   const C = hiveWidgetPalette(parsed && parsed.skin, null);
   const d = parsed && parsed.data;
-  const online = d && d.available !== false;
+  const code = parsed && parsed.code;
+  const configured = widgetConfigured();
+  const fetchOk = configured && code === "200" && !!d;
+  const online = fetchOk && d.available !== false;
+  const usage = (online && d && Array.isArray(d.usage) ? d.usage : []).slice(0, USAGE_MINI_MAX_SHOWN);
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: 260, boxSizing: "border-box",
@@ -127,7 +205,11 @@ export const render = ({ output }) => {
         <span style={{ marginLeft: "auto", fontSize: 8, color: online ? C.ok : C.error }}>{online ? "● live" : "○ offline"}</span>
       </div>
 
-      {!online ? (
+      {!configured ? (
+        widgetSetupCard(C)
+      ) : !fetchOk ? (
+        widgetErrorCard(C, code)
+      ) : !online ? (
         <div style={{ color: C.muted, fontSize: 11 }}>no data</div>
       ) : (
         <div>
@@ -149,6 +231,11 @@ export const render = ({ output }) => {
               <span>{Math.round(d.hoursRemaining || 0)}h left</span>
             </div>
           </div>
+          {usage.length > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-around", alignItems: "center", borderTop: `1px solid ${C.border}`, marginTop: 8, paddingTop: 6 }}>
+              {usage.map((u, i) => usageMiniGauge(C, u, i))}
+            </div>
+          )}
         </div>
       )}
     </div>
