@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.193.0)
+
+### Added
+
+- `/contribute` Operations: Fleet work gains a **Contributor** scope chip between **Hive** and **Mine**, so you can again list only contributor agents' work now that **Everyone** includes hive rows. Every status filter applies, including **Done**; a row from an older hub that does not say who it belongs to counts as a contributor row ([#23713](https://github.com/hivecommons/hive/issues/23713)).
+
+### Fixed
+
+- Contributor relays skip queued PR fixes whose head moved or whose CI failure cleared, and a hub recovering after a restart no longer reassigns a check failure from a superseded head.
+- The watchdog now logs "agent unobservable" at WARN once when an agent's Observe probe starts failing (and at most once per hour while it persists), with repeats at Debug, and warns afresh after the agent is observable again ([#23690](https://github.com/hivecommons/hive/issues/23690)). A tmux capture-pane timeout under host load is expected and the agent is simply skipped for the sweep; a WARN on every sweep tripped the fleet self-reporter as `unclassified_error_repeated`.
+
 ## 2026-12-13 (v6.192.3)
 
 ### Fixed
