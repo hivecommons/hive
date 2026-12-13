@@ -422,6 +422,24 @@ func TestUserSessionProbe(t *testing.T) {
 	}
 }
 
+// A probe that fails for any reason other than tmux saying the session is gone
+// must be unknown, so reconcile never ends a live session on a transient error.
+func TestUserSessionProbeTransientFailureIsUnknown(t *testing.T) {
+	f := &fakeTmux{handler: func(args []string) ([]byte, error) {
+		return []byte("tmux display-message: server busy\n"), errors.New("signal: killed")
+	}}
+	r := newTestSessionRuntime(t, f, nil)
+	if p := r.Probe(testSessionID); !p.Unknown {
+		t.Errorf("timed-out probe not reported as unknown: %+v", p)
+	}
+	f.handler = func(args []string) ([]byte, error) {
+		return nil, errors.New("tmux display-message: exit status 1: can't find session: " + UserSessionTmuxName(testSessionID))
+	}
+	if p := r.Probe(testSessionID); p.Unknown || p.Exists {
+		t.Errorf("confirmed-absent session not reported as gone: %+v", p)
+	}
+}
+
 func TestUserSessionSendTextUsesPasteBufferNotKeyNames(t *testing.T) {
 	f := &fakeTmux{handler: func(args []string) ([]byte, error) {
 		if args[0] == "display-message" {
