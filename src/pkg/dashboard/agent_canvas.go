@@ -2,9 +2,12 @@ package dashboard
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 )
@@ -161,15 +164,17 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
 
-	out := []canvasComponent{
-		{Type: "stat", Title: "Health", Label: "Agents running",
+	stopped := len(status.Agents) - running - starting - held
+	out := canvasNeedsAttention(stopped, needsLogin, paused)
+	out = append(out,
+		canvasComponent{Type: "stat", Title: "Health", Label: "Agents running",
 			Value: fmt.Sprintf("%d/%d", running, len(status.Agents))},
-		{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", len(status.Agents)-running-starting-held)},
-		{Type: "stat", Label: "Starting", Value: fmt.Sprintf("%d", starting)},
-		{Type: "stat", Label: "Held by schedule", Value: fmt.Sprintf("%d", held)},
-		{Type: "stat", Label: "Needs login", Value: fmt.Sprintf("%d", needsLogin)},
-		{Type: "stat", Label: "Paused", Value: fmt.Sprintf("%d", paused)},
-	}
+		canvasComponent{Type: "stat", Label: "Stopped", Value: fmt.Sprintf("%d", stopped)},
+		canvasComponent{Type: "stat", Label: "Starting", Value: fmt.Sprintf("%d", starting)},
+		canvasComponent{Type: "stat", Label: "Held by schedule", Value: fmt.Sprintf("%d", held)},
+		canvasComponent{Type: "stat", Label: "Needs login", Value: fmt.Sprintf("%d", needsLogin)},
+		canvasComponent{Type: "stat", Label: "Paused", Value: fmt.Sprintf("%d", paused)},
+	)
 	if mode := strings.TrimSpace(status.Governor.Mode); mode != "" {
 		out = append(out, canvasComponent{Type: "stat", Label: "Governor", Value: mode})
 	}
@@ -190,6 +195,45 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	return out
 }
 
+// canvasFixAgentsURL is the classic dashboard page that fixes what the
+// "Needs attention" card reports: the control panel lists every agent
+// with its start, login and resume actions.
+const canvasFixAgentsURL = "/#section-agents-section"
+
+// canvasNeedsAttention is the proactive card pair (hivecommons/hive#23502)
+// that leads the health view when the snapshot shows a problem: a `text`
+// card stating it in one sentence with counts, then a `link` card to the
+// dashboard page that fixes it. stopped excludes agents held by schedule
+// (and starting ones), paused counts effective governor pauses. Nil when
+// the hive is healthy, so a healthy canvas opens with the headline stats.
+// Read-only: no action, no auto-apply, closed catalog only.
+func canvasNeedsAttention(stopped, needsLogin, paused int) []canvasComponent {
+	var parts []string
+	if stopped > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s stopped", stopped, canvasPlural(stopped, "agent", "agents")))
+	}
+	if needsLogin > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s login", needsLogin, canvasPlural(needsLogin, "needs", "need")))
+	}
+	if paused > 0 {
+		parts = append(parts, fmt.Sprintf("%d paused by the governor", paused))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return []canvasComponent{
+		{Type: "text", Title: "Needs attention", Text: strings.Join(parts, ", ") + "."},
+		{Type: "link", Label: "Open the control panel to fix it", URL: canvasFixAgentsURL},
+	}
+}
+
+func canvasPlural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 // handleCanvasHealth serves the health view as canvas components:
 // GET /api/canvas/health. Read-only; registered on the same mux as
 // /api/status summary, so it sits behind the same authentication.
@@ -206,6 +250,161 @@ func (s *Server) handleCanvasHealth(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, map[string]any{
 		"timestamp":  status.Timestamp,
 		"components": buildHealthCanvas(status),
+	})
+}
+
+// canvasCIRowCap bounds the CI runs-per-repo table like the health
+// attention table.
+const canvasCIRowCap = canvasAttentionRowCap
+
+// canvasCIRepoRuns is one managed repo's CI run count for the window,
+// read from the same cached workflow-runs listing /api/ci-cost serves.
+type canvasCIRepoRuns struct {
+	Repo      string
+	Runs      int
+	Completed int
+	Truncated bool
+}
+
+// buildCICanvas projects per-repo CI run counts onto the catalog
+// (hivecommons/hive#23503): a `stat` of total runs in the window and a
+// `table` of runs per repo, busiest first (ties by repo name), capped at
+// canvasCIRowCap rows. unavailable counts repos whose runs could not be
+// read; they are named in a `text` card rather than shown as zero. Pure
+// and deterministic, like buildHealthCanvas. A table rather than a chart:
+// chart types wait on the A2UI decision in hivecommons/hive#23416.
+func buildCICanvas(repos []canvasCIRepoRuns, hours int, unavailable []string) []canvasComponent {
+	rows := append([]canvasCIRepoRuns(nil), repos...)
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Runs != rows[j].Runs {
+			return rows[i].Runs > rows[j].Runs
+		}
+		return rows[i].Repo < rows[j].Repo
+	})
+	total := 0
+	truncated := false
+	for _, r := range rows {
+		total += r.Runs
+		truncated = truncated || r.Truncated
+	}
+	window := fmt.Sprintf("last %dh", hours)
+	stat := canvasComponent{Type: "stat", Title: "CI", Label: "CI runs, " + window,
+		Value: fmt.Sprintf("%d", total)}
+	if truncated {
+		stat.Hint = "at least: a busy repo hit the runs read cap"
+	}
+	out := []canvasComponent{stat}
+	if len(rows) > 0 {
+		if len(rows) > canvasCIRowCap {
+			rows = rows[:canvasCIRowCap]
+		}
+		table := canvasComponent{
+			Type:    "table",
+			Title:   "CI runs by repo, " + window,
+			Columns: []string{"Repo", "Runs", "Completed"},
+		}
+		for _, r := range rows {
+			runs := fmt.Sprintf("%d", r.Runs)
+			if r.Truncated {
+				runs += "+"
+			}
+			table.Rows = append(table.Rows, []string{r.Repo, runs, fmt.Sprintf("%d", r.Completed)})
+		}
+		out = append(out, table)
+	}
+	if len(unavailable) > 0 {
+		names := append([]string(nil), unavailable...)
+		sort.Strings(names)
+		out = append(out, canvasComponent{Type: "text", Title: "CI runs unavailable",
+			Text: "Workflow runs could not be read for: " + strings.Join(names, ", ") + "."})
+	}
+	return out
+}
+
+// canvasCIRepos lists the hive's managed repos as owner/name, the same
+// set /api/ci-cost accepts (prQueueRepoAllowed).
+func (s *Server) canvasCIRepos() []string {
+	if s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, configured := range s.deps.Config.Project.Repos {
+		full := strings.TrimSpace(configured)
+		if s.deps.Config.Project.Org != "" && !strings.Contains(full, "/") {
+			full = s.deps.Config.Project.Org + "/" + full
+		}
+		if !validPRThroughputRepo(full) || seen[strings.ToLower(full)] {
+			continue
+		}
+		seen[strings.ToLower(full)] = true
+		out = append(out, full)
+	}
+	return out
+}
+
+// canvasCIRunsInWindow counts the runs created at or after since, the
+// window rule buildCICost applies.
+func canvasCIRunsInWindow(runs []ciCostRun, since time.Time) (all, completed int) {
+	for _, r := range runs {
+		if r.CreatedAt.Before(since) {
+			continue
+		}
+		all++
+		if r.Status == "completed" {
+			completed++
+		}
+	}
+	return all, completed
+}
+
+// handleCanvasCI serves the CI view as canvas components:
+// GET /api/canvas/ci?hours=N (default 24, capped like /api/ci-cost).
+// Read-only; each managed repo's runs come from the same cached listing
+// /api/ci-cost reads (ciCostRuns), so it costs no extra API calls while
+// that cache is warm. Registered next to /api/canvas/health on the same
+// mux, behind the same authentication. 503 when the hive manages no
+// repos; 502 when no repo's runs could be read.
+func (s *Server) handleCanvasCI(w http.ResponseWriter, r *http.Request) {
+	hours := ciCostDefaultHours
+	if raw := strings.TrimSpace(r.URL.Query().Get("hours")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			jsonError(w, "hours must be a positive integer", http.StatusBadRequest)
+			return
+		}
+		hours = n
+	}
+	if hours > ciCostMaxHours {
+		hours = ciCostMaxHours
+	}
+	repos := s.canvasCIRepos()
+	if len(repos) == 0 {
+		jsonError(w, "no managed repos", http.StatusServiceUnavailable)
+		return
+	}
+	now := time.Now().UTC()
+	since := now.Add(-time.Duration(hours) * time.Hour)
+	var counts []canvasCIRepoRuns
+	var unavailable []string
+	for _, repo := range repos {
+		entry, err := s.ciCostRuns(r.Context(), repo, hours, now)
+		if err != nil {
+			slog.Warn("canvas ci: workflow runs unavailable", "repo", repo, "error", err)
+			unavailable = append(unavailable, repo)
+			continue
+		}
+		all, completed := canvasCIRunsInWindow(entry.runs, since)
+		counts = append(counts, canvasCIRepoRuns{Repo: repo, Runs: all, Completed: completed, Truncated: entry.truncated})
+	}
+	if len(counts) == 0 {
+		jsonError(w, "workflow runs unavailable", http.StatusBadGateway)
+		return
+	}
+	jsonResponse(w, map[string]any{
+		"timestamp":  now.Format(time.RFC3339),
+		"hours":      hours,
+		"components": buildCICanvas(counts, hours, unavailable),
 	})
 }
 
@@ -269,7 +468,7 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
 
 <div class="suggestions">
 <button type="button" data-prompt="Are my hives healthy?">Are my hives healthy?</button>
-<button type="button" data-prompt="Show CI queue by repo last 24h">CI queue by repo, last 24h</button>
+<button type="button" data-prompt="Show CI queue by repo last 24h" data-canvas="ci">CI queue by repo, last 24h</button>
 <button type="button" data-prompt="Why is this hive not listed publicly in the directory?">Why isn't this hive listed publicly?</button>
 </div>
 
@@ -500,8 +699,33 @@ Prefer the classic layout? <a href="/">Open the dashboard</a>.</p>
     ask(q).catch(function (e) { setStatus('Ask failed: ' + e.message); });
   });
 
+  // Generated CI view: the "CI queue" prompt renders GET /api/canvas/ci
+  // (runs per repo from the /api/ci-cost data) without an LLM in the
+  // loop. Cards land at the top of the canvas and pin like any other.
+  async function loadCIView() {
+    setStatus('Loading CI runs…');
+    try {
+      var res = await fetch('/api/canvas/ci', { headers: authHeaders() });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      var comps = Array.isArray(data.components) ? data.components : [];
+      for (var i = comps.length - 1; i >= 0; i--) {
+        var card = renderComponent(comps[i]);
+        if (card) grid.prepend(card);
+      }
+      setStatus('');
+    } catch (e) {
+      setStatus('');
+      var failed = renderComponent({
+        type: 'text', title: 'CI view unavailable', text: String(e.message || e)
+      });
+      if (failed) grid.prepend(failed);
+    }
+  }
+
   document.querySelectorAll('.suggestions button').forEach(function (b) {
     b.addEventListener('click', function () {
+      if (b.getAttribute('data-canvas') === 'ci') { loadCIView(); return; }
       ask(b.getAttribute('data-prompt'))
         .catch(function (e) { setStatus('Ask failed: ' + e.message); });
     });

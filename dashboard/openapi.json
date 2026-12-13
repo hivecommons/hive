@@ -58208,6 +58208,69 @@
         }
       }
     },
+    "/api/canvas/ci": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "CI runs by repo as canvas components",
+        "description": "Read-only CI view for the /ask canvas: total CI runs in the window and runs per managed repo, from the same cached workflow-runs listing /api/ci-cost reads, rendered as composable canvas components (#23503). Answers 503 when the hive manages no repos and 502 when no repo's runs could be read.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "Window in hours (default 24, capped at 168)",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CI components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timestamp": {
+                      "type": "string"
+                    },
+                    "hours": {
+                      "type": "integer"
+                    },
+                    "components": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "timestamp",
+                    "hours",
+                    "components"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "hours is not a positive integer"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "502": {
+            "description": "Workflow runs unavailable for every managed repo"
+          },
+          "503": {
+            "description": "No managed repos"
+          }
+        }
+      }
+    },
     "/api/canvas/health": {
       "get": {
         "tags": [
