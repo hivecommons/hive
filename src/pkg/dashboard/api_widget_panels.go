@@ -71,16 +71,20 @@ type widgetActivityRun struct {
 // issues the hive opened, and the merges it landed, over the window, with a
 // compact per-bucket merge sparkline.
 type widgetActivityResponse struct {
-	Available     bool                `json:"available"`
-	WindowHours   int                 `json:"windowHours"`
-	Since         string              `json:"since,omitempty"`
-	PRsOpened     int                 `json:"prsOpened"`
-	IssuesCreated int                 `json:"issuesCreated"`
-	Merged        int                 `json:"merged"`
-	Closed        int                 `json:"closed"`
-	BucketSeconds int                 `json:"bucketSeconds"`
-	Sparkline     []int               `json:"sparkline"`
-	RecentRuns    []widgetActivityRun `json:"recentRuns"`
+	Available     bool   `json:"available"`
+	WindowHours   int    `json:"windowHours"`
+	Since         string `json:"since,omitempty"`
+	PRsOpened     int    `json:"prsOpened"`
+	IssuesCreated int    `json:"issuesCreated"`
+	Merged        int    `json:"merged"`
+	Closed        int    `json:"closed"`
+	BucketSeconds int    `json:"bucketSeconds"`
+	Sparkline     []int  `json:"sparkline"`
+	// SparklinePartialOmitted is true when the trailing, still-filling bucket
+	// was dropped: a per-interval series drawn with a partial sample reads as
+	// a false collapse to zero at the right edge.
+	SparklinePartialOmitted bool                `json:"sparklinePartialOmitted"`
+	RecentRuns              []widgetActivityRun `json:"recentRuns"`
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +114,9 @@ func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
 	for _, b := range throughput.Buckets {
 		resp.Sparkline = append(resp.Sparkline, b.Merged)
 	}
+	// The final bucket is the current, still-filling hour; drawing it makes the
+	// line dive toward zero at the right edge from nothing but incompleteness.
+	resp.Sparkline, resp.SparklinePartialOmitted = trimPartialSparkline(resp.Sparkline)
 	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
 
 	if status != nil && status.RunHistory != nil {
@@ -424,6 +431,9 @@ type CustomerAggregate struct {
 	Satisfaction       map[string]int `json:"satisfaction"`
 	PendingSuggestions int            `json:"pendingSuggestions"`
 	Sparkline          []int          `json:"sparkline"`
+	// SparklinePartialOmitted is true when the trailing, still-filling day was
+	// dropped (same false-collapse reason as the activity panel).
+	SparklinePartialOmitted bool `json:"sparklinePartialOmitted"`
 }
 
 // customerAggregateSource is implemented by the customers adapter
@@ -456,6 +466,7 @@ func (s *Server) handleWidgetCustomers(w http.ResponseWriter, r *http.Request) {
 				if resp.Sparkline == nil {
 					resp.Sparkline = []int{}
 				}
+				resp.Sparkline, resp.SparklinePartialOmitted = trimPartialSparkline(resp.Sparkline)
 				resp.GrowthPct = customerGrowthPct(resp.New30d, resp.Previous30d)
 			}
 		}
@@ -751,4 +762,15 @@ func widgetActivityDetailTitle(title string) string {
 		return title
 	}
 	return string(runes[:widgetActivityDetailTitleMax]) + "…"
+}
+
+// trimPartialSparkline drops the trailing, still-filling bucket from a
+// per-interval series: a partial sample reads as a false collapse to zero at
+// the chart's right edge. It never empties a series (a single bucket stays)
+// and reports whether a trim happened so the payload can say so.
+func trimPartialSparkline(series []int) ([]int, bool) {
+	if len(series) <= 1 {
+		return series, false
+	}
+	return series[:len(series)-1], true
 }
