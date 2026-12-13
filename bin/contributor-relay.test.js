@@ -1960,6 +1960,39 @@ test('agy effort honors AGENT_REASONING_EFFORT but rejects values agy cannot tak
   } finally { teardown(bogus); }
 });
 
+test('agy effort rule: Orchestrator ids get no --effort and report no effort (#23603)', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-pro-orchestrator-neon', reasoningEffort: 'high' });
+  try {
+    const cmd = relay.buildLaunchCommand();
+    assert.match(cmd, /--model gemini-pro-orchestrator-neon/);
+    assert.ok(!/--effort/.test(cmd), `agy refuses --effort for Orchestrator, got: ${cmd}`);
+    assert.strictEqual(relay.effectiveReasoningEffort(), '');
+    assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+  } finally { teardown(relay); }
+});
+
+test('agy effort rule: a suffixed id is its own effort, never overridden (#23603)', () => {
+  for (const [model, want] of [['gemini-3.8-flash-high', 'high'], ['gemini-3.8-flash-xhigh', 'xhigh'], ['gemini-3.8-flash-max', 'max'], ['gemini-3.8-flash-low', 'low']]) {
+    const relay = loadRelay({ backend: 'agy', model, reasoningEffort: 'medium' });
+    try {
+      const cmd = relay.buildLaunchCommand();
+      assert.ok(!/--effort/.test(cmd), `suffixed ${model} must not get --effort, got: ${cmd}`);
+      assert.strictEqual(relay.effectiveReasoningEffort(), want);
+      assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+    } finally { teardown(relay); }
+  }
+});
+
+test('agy effort rule: unsuffixed ids take xhigh and max as --effort (#23603)', () => {
+  for (const e of ['xhigh', 'max']) {
+    const relay = loadRelay({ backend: 'agy', model: 'gemini-pro', reasoningEffort: e });
+    try {
+      assert.match(relay.buildLaunchCommand(), new RegExp(`--model gemini-pro --effort ${e}`));
+      assert.strictEqual(relay.effectiveReasoningEffort(), e);
+    } finally { teardown(relay); }
+  }
+});
+
 test('muse headless argv uses `muse exec` with the prompt as a trailing positional', () => {
   const relay = loadRelay({
     backend: 'muse', mode: 'headless',

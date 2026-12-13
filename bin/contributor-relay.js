@@ -4824,8 +4824,29 @@ function headlessChildEnv(task) {
 // "minimal"), and forwarding an unknown token here would make agy reject the
 // pairing and drop the model again.
 const AGY_DEFAULT_EFFORT = 'low';
-const AGY_EFFORTS = ['low', 'medium', 'high'];
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const agyEffort = AGY_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : AGY_DEFAULT_EFFORT;
+
+// agy 1.5.30 refuses --effort for two kinds of model id, and honours --model
+// alone there (hivecommons/hive#23603, mirroring the hub-side launcher):
+//   - Orchestrator ids (gemini-pro-orchestrator*): no effort at all;
+//   - ids with a -low|-medium|-high|-xhigh|-max suffix: the id IS the effort,
+//     so the suffix wins over AGENT_REASONING_EFFORT.
+// Only an unsuffixed id gets `--effort <agyEffort>`.
+const AGY_ORCHESTRATOR_RE = /^gemini-pro-orchestrator/i;
+const AGY_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
+
+// agyModelEffort is the effort agy runs MODEL at, or '' for an Orchestrator id.
+function agyModelEffort() {
+  if (AGY_ORCHESTRATOR_RE.test(MODEL)) return '';
+  const m = AGY_SUFFIX_RE.exec(MODEL);
+  return m ? m[1].toLowerCase() : agyEffort;
+}
+
+// agyTakesEffortFlag is true only for an unsuffixed, non-Orchestrator id.
+function agyTakesEffortFlag() {
+  return !AGY_ORCHESTRATOR_RE.test(MODEL) && !AGY_SUFFIX_RE.test(MODEL);
+}
 
 // Single source of truth for the CLI launch command (issue #2203, bug 1).
 // The entrypoint may export AGENT_LAUNCH_CMD with the exact command used for
@@ -4968,7 +4989,7 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // what buildLaunchCommand() and buildHeadlessArgv() pass to the CLI.
 function requestedReasoningEffort() {
   // agy is the only backend whose effort is conditional on a model being passed.
-  if (BACKEND === 'agy') return modelFlagFor() ? agyEffort : '';
+  if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
   // muse applies effort with or without a model, but only for values it takes.
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // claude likewise: --effort with or without --model, only for its own levels.
@@ -4988,7 +5009,9 @@ function effortFlagFor() {
   // agy: paired with --model, never on its own — requestedReasoningEffort()
   // is '' without one. claude: only claude-valid levels (#8377). muse: only
   // values muse accepts, so the report never advertises an effort it rejected.
-  if (BACKEND === 'agy' || BACKEND === 'claude') return `--effort ${effort}`;
+  // agy also gets none for Orchestrator and suffixed ids (#23603).
+  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
+  if (BACKEND === 'claude') return `--effort ${effort}`;
   if (BACKEND === 'muse') return `--reasoning-effort ${effort}`;
   return '';
 }
@@ -5077,7 +5100,7 @@ function effectiveReasoningEffort() {
   // carry agyEffort there, so it is reported - as an inferred default, never
   // as observed (#22390). An entrypoint launch line without --model drops the
   // effort with it (#16222): agy never applied the pair.
-  if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyEffort;
+  if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyModelEffort();
   if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
   return '';
 }
@@ -6926,7 +6949,7 @@ function buildHeadlessArgv(prompt) {
   const reasoningArgs = BACKEND === 'codex' && REASONING_EFFORT ? ['-c', `model_reasoning_effort="${REASONING_EFFORT}"`] : [];
   // Same --model/--effort pairing the interactive launch enforces, so headless
   // agy honors the configured model instead of silently falling back.
-  const agyEffortArgs = BACKEND === 'agy' && modelArgs.length ? ['--effort', agyEffort] : [];
+  const agyEffortArgs = BACKEND === 'agy' && modelArgs.length && agyTakesEffortFlag() ? ['--effort', agyEffort] : [];
   // spec.flag is a single token for most backends, or an array of leading
   // tokens for backends needing a sub-command plus a flag (goose). Normalize
   // to an array so both shapes spread the same way ahead of the prompt.

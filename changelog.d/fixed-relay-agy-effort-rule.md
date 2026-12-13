@@ -1,0 +1,1 @@
+- The relay now applies the agy effort rule: Orchestrator ids and ids with a `-low`/`-medium`/`-high`/`-xhigh`/`-max` suffix get `--model` alone (the suffix is the reported effort), unsuffixed ids get `--effort` and now accept `xhigh` and `max` ([#23603](https://github.com/hivecommons/hive/issues/23603)).
