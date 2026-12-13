@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.182.0)
+
+### Added
+
+- The hub MCP adds `write_preview` and `write_confirm` for setting an agent's backend or model, kicking an agent, and pausing or resuming an agent's lane on one hosted hive as the caller, plus read-only `list_registry` and `contributor_trust_tiers` tools over the public registry ([#23472](https://github.com/hivecommons/hive/issues/23472), [#23473](https://github.com/hivecommons/hive/issues/23473)).
+
 ## 2026-12-13 (v6.181.0)
 
 ### Added
