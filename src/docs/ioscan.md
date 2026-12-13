@@ -163,7 +163,10 @@ override either way.
 **Fail mode.** When the classifier cannot answer (endpoint down, timeout,
 unreadable reply), `open` passes the rule-cleaned text on and records a skip.
 `closed` withholds the text with an `injection.semantic_classifier_unavailable`
-marker and records a fail-closed entry. `classifier.fail_mode` left unset
+marker and records a fail-closed entry. Fail mode does not cover text the
+classifier never calls on because the per-pass call limit or the daily quota
+is spent: that text passes on unscored in either mode (see **What still
+passes** below). `classifier.fail_mode` left unset
 follows `ioscan.fail_mode`, so it is `closed` at L5–L6 and `open` below. At
 L5–L6 a hive with no model endpoint configured therefore withholds all
 untrusted text until one is set (including a model gateway, see **Which model
