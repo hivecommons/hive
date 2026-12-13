@@ -907,7 +907,12 @@ no `epic` label to stay unclaimed meanwhile
 ([#23569](https://github.com/hivecommons/hive/issues/23569)). The sweep reads
 the marker from the enumeration whichever list the RFC came in, including a
 work-detail row that carries no body
-([#23709](https://github.com/hivecommons/hive/issues/23709)). A child closed
+([#23709](https://github.com/hivecommons/hive/issues/23709)). When the RFC
+carries a plan (`<!-- spek:plan ... -->`), it also waits until every planned
+task has a filed sub-issue carrying that task's Spek child marker: closed
+children alone, or an unrelated sub-issue in a missing task's place, do not
+close it while a task is still unfiled
+([#23693](https://github.com/hivecommons/hive/issues/23693)). A child closed
 as not planned counts as closed, as for any parent. `hive/partially-addressed`,
 `epic` and `hold` keep such an RFC open as they would any parent.
 
