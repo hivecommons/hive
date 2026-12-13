@@ -621,7 +621,7 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 		return s.publishSessionRFCWithPlan(ctx, gh, res, rfc, plan.Tasks, labels, entry, marker, note)
 	}
 
-	parent, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(rfc.Title), rfc.Body+"\n\n---\n"+note, entry, labels)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, spekRFCIssueTitle(rfc.Title), rfc.Body+"\n\n---\n"+note, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
@@ -677,7 +677,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
 	fullBody := rfc.Body + "\n\n" + planBlock + "\n\n---\n" + note
-	title := spekmarker.IssueTitle(rfc.Title)
+	title := spekRFCIssueTitle(rfc.Title)
 	if m, ok := spekmarker.Parse(rfc.Body); ok && m.IsUmbrella() {
 		existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
 		if err != nil {

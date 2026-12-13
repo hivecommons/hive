@@ -88,7 +88,7 @@ func featurePublishLabels(configured []string) []string {
 func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishClient, repo string, res sessionPublishResult, plan sessionPublishPlan, configured []string, entry, note string) (sessionPublishResult, error) {
 	res.Kind = plan.Kind
 	labels := featurePublishLabels(configured)
-	title := spekmarker.IssueTitle(featureIssueTitle(plan.RFC.Title))
+	title := spekFeatureIssueTitle(plan.RFC.Title)
 
 	if len(plan.Tasks) <= 1 {
 		body, err := featureSingleIssueBody(plan.RFC.Body, plan.Tasks)
@@ -161,6 +161,41 @@ func featureIssueTitle(title string) string {
 			return t
 		}
 	}
+}
+
+// spekUntaggedTitle is title without the leading `[spektacular]` and task-id
+// tags spekmarker.IssueTitle drops, so an already tagged title can be given
+// the prefix its kind needs before it is tagged again.
+func spekUntaggedTitle(title string) string {
+	return strings.TrimSpace(strings.TrimPrefix(spekmarker.IssueTitle(title), "["+spekmarker.TitleTag+"]"))
+}
+
+// spekHasRFCPrefix reports whether title (untagged) opens with `RFC:` or
+// `[RFC]`, optionally after a 📝, the prefixes the stage engine reads as an
+// RFC (github.isRFCTitle).
+func spekHasRFCPrefix(title string) bool {
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(title), "📝")))
+	return strings.HasPrefix(lower, "rfc:") || strings.HasPrefix(lower, "[rfc]")
+}
+
+// spekFeatureIssueTitle is the title a feature publish files: the work title
+// with any RFC prefix dropped, even behind an existing `[spektacular]` tag,
+// then tagged once (hivecommons/hive#23706).
+func spekFeatureIssueTitle(title string) string {
+	return spekmarker.IssueTitle(featureIssueTitle(spekUntaggedTitle(title)))
+}
+
+// spekRFCIssueTitle is the title an RFC publish files: tagged once, with an
+// `RFC: ` prefix added when the title has none, so an RFC published from a
+// session whose hand-over was written as a feature still reads as an RFC
+// and is staged for discussion (hivecommons/hive#23706). A title that already
+// opens with an RFC prefix is kept as written.
+func spekRFCIssueTitle(title string) string {
+	rest := spekUntaggedTitle(title)
+	if rest == "" || spekHasRFCPrefix(rest) {
+		return spekmarker.IssueTitle(title)
+	}
+	return spekmarker.IssueTitle("RFC: " + rest)
 }
 
 // featureSingleIssueBody renders a one-task (or plan-less) feature issue: the
