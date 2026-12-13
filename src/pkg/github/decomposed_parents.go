@@ -370,8 +370,9 @@ func decomposedParentCloseComment(children []ChildRef, closers map[ChildRef]int)
 func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) bool {
 	owner, name := c.splitRepo(in.Repo)
 	// Label/config exemptions cost no API call, so they run first.
-	// A work-detail row carries no body, so SpekUmbrella falls back to the
-	// body when one is present; with neither, the RFC label rule applies.
+	// Actionable and work-detail rows both carry SpekUmbrella (a work-detail
+	// row has no body, hivecommons/hive#23709); the body is a fallback for an
+	// input built without it. With neither, the RFC label rule applies.
 	spekUmbrella := in.SpekUmbrella || spekmarker.IsUmbrella(in.Body)
 	if reason := parentAutoCloseExemptFor(c.parentAutoClosePolicy(in.Repo), in.Labels, spekUmbrella); reason != "" {
 		if logger != nil {

@@ -6290,6 +6290,11 @@ type RepoWorkIssue struct {
 	// checklist marker, "Decision required: no"), read here because the
 	// body itself is not carried (hivecommons/hive#15381).
 	Advisory *IssueAdvisory `json:"advisory,omitempty"`
+	// SpekUmbrella is true when the body carries the Spek publish umbrella
+	// marker (no `task=`), read here for the same reason, so the stage
+	// sweep applies the Spek RFC auto-close rule to a work-detail row as it
+	// does to an actionable one (hivecommons/hive#23709).
+	SpekUmbrella bool `json:"spek_umbrella,omitempty"`
 	// LatestPersonComment is the newest comment a person (not a bot, not
 	// this hive) left on the issue, set on reporter_triage rows only
 	// (issue_person_comment.go); nil when there is none or it was not read.
@@ -6328,6 +6333,7 @@ func repoWorkIssueFromIssue(issue Issue, bucket, reason string) RepoWorkIssue {
 		TrackerProgress:          progress,
 		IsTracker:                RendersAsTracker(issue.IsTracker, issue.Labels, progress),
 		Advisory:                 IssueAdvisoryFromBody(issue.Body),
+		SpekUmbrella:             spekmarker.IsUmbrella(issue.Body),
 	}
 }
 
@@ -6383,6 +6389,7 @@ func (c *Client) repoWorkIssue(repo string, issue *gh.Issue, labels []string, bu
 		Bucket:          bucket,
 		Reason:          reason,
 		Advisory:        IssueAdvisoryFromBody(issue.GetBody()),
+		SpekUmbrella:    spekmarker.IsUmbrella(issue.GetBody()),
 	}
 }
 
