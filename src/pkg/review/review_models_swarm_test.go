@@ -101,6 +101,43 @@ func TestSwarmKickRequiresHumanFallbackHoldsPR(t *testing.T) {
 	}
 }
 
+func TestSwarmKickUnknownAuthorFamilyFailsClosed(t *testing.T) {
+	for _, authorModel := range []string{"gemini-pro-orchestrator-neon", "auto"} {
+		t.Run(authorModel+" requires_human", func(t *testing.T) {
+			pr := dispatchPR("sha1")
+			pr.AuthorModel = authorModel
+			agent := poolReviewer("r1",
+				config.ReviewModelPoolEntry{Backend: "copilot", Model: "gemini-4-argon"},
+				config.ReviewModelPoolEntry{Backend: "copilot", Model: "gpt-6-astra"},
+			)
+			agent.ReviewModels.Fallback = config.ReviewModelsFallbackRequiresHuman
+			plan := PlanDispatch([]PullRequest{pr}, Artifact{}, DispatchState{}, swarmOpts(agent))
+			if len(plan.ReviewKicks) != 0 {
+				t.Fatalf("unknown author family %q still dispatched %d kicks", authorModel, len(plan.ReviewKicks))
+			}
+			if len(plan.State.Human) != 1 || !strings.Contains(plan.State.Human[0].Reason, "no independent review model") {
+				t.Fatalf("human hold not recorded for %q: %+v", authorModel, plan.State.Human)
+			}
+		})
+		t.Run(authorModel+" skip", func(t *testing.T) {
+			pr := dispatchPR("sha1")
+			pr.AuthorModel = authorModel
+			agent := poolReviewer("r1",
+				config.ReviewModelPoolEntry{Backend: "copilot", Model: "gemini-4-argon"},
+				config.ReviewModelPoolEntry{Backend: "copilot", Model: "gpt-6-astra"},
+			)
+			agent.ReviewModels.Fallback = config.ReviewModelsFallbackSkip
+			plan := PlanDispatch([]PullRequest{pr}, Artifact{}, DispatchState{}, swarmOpts(agent))
+			if len(plan.ReviewKicks) != 0 || len(plan.State.Pending) != 0 {
+				t.Fatalf("unknown author family %q still dispatched: kicks=%d pending=%d", authorModel, len(plan.ReviewKicks), len(plan.State.Pending))
+			}
+			if len(plan.SkippedReviewModels) != 1 || plan.SkippedReviewModels[0].AuthorModel != authorModel {
+				t.Fatalf("skip not recorded for %q: %+v", authorModel, plan.SkippedReviewModels)
+			}
+		})
+	}
+}
+
 func TestSwarmKickWithoutPoolCarriesNoModelInstruction(t *testing.T) {
 	pr := dispatchPR("sha1")
 	pr.AuthorModel = "claude-fable-5.1"

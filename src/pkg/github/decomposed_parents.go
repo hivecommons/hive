@@ -229,9 +229,12 @@ func annotateIssueChildren(repo string, summaries map[int]IssueChildren, ledger 
 // (hivecommons/hive#18680); empty means the parent's repo. Body and
 // CreatedAt let the repeat-breakdown guard (breakdown_guard.go) tell a
 // relay-filed child from one a person linked, and when it was filed.
+// StateReason tells a child closed as completed from one closed as not
+// planned (parent_checklist_tick.go).
 type subIssueRef struct {
 	Number        int       `json:"number"`
 	State         string    `json:"state"`
+	StateReason   string    `json:"state_reason,omitempty"`
 	RepositoryURL string    `json:"repository_url,omitempty"`
 	Body          string    `json:"body,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`

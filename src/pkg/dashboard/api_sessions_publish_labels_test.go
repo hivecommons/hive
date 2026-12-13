@@ -49,6 +49,38 @@ func TestSessionPublishAppliesExistingRepoLabelsToEveryIssue(t *testing.T) {
 	}
 }
 
+func TestSessionPublishPlanAppliesLabelsToTheRFC(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	gh.repoLabels = []string{"V6"}
+	id := e.create(t, callerRW, "spec")
+	body := publishPlanBody("", map[string]any{"id": "t1", "title": "Add schema", "body": "Define types."})
+	body["labels"] = []string{"v6", "release/next"}
+	rec := e.publishReq(t, callerRW, id, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("plan publish with labels = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if len(gh.creates) != 1 || !reflect.DeepEqual(gh.creates[0].Labels, []string{"V6"}) {
+		t.Fatalf("creates = %+v, want the RFC alone filed with [V6]", gh.creates)
+	}
+	out, _ := decodeSessionJSON(t, rec)["publish"].(map[string]any)
+	if got, _ := out["labels_missing"].([]any); len(got) != 1 || got[0] != "release/next" {
+		t.Errorf("publish.labels_missing = %v, want [release/next]", out["labels_missing"])
+	}
+}
+
+func TestSessionPublishPlanRefusesNeverClaimLabel(t *testing.T) {
+	e, gh := newPublishTestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	body := publishPlanBody("", map[string]any{"id": "t1", "title": "Add schema", "body": "Define types."})
+	body["labels"] = []string{"epic"}
+	if rec := e.publishReq(t, callerRW, id, body, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("plan publish with never-claim label = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if gh.writes() != 0 {
+		t.Fatalf("refused plan publish wrote to GitHub: %+v", gh.creates)
+	}
+}
+
 func TestSessionPublishWithoutLabelsReadsNoRepoLabels(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
 	id := e.create(t, callerRW, "spec")
