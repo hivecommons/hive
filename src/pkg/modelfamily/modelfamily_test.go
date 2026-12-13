@@ -265,3 +265,16 @@ func TestFamilyOrchestratorIsUnknown(t *testing.T) {
 		t.Errorf("Family(gemini-4-neon-high)=%q want %q", got, BucketGemini)
 	}
 }
+
+func TestIsOrchestrator(t *testing.T) {
+	for _, in := range []string{"gemini-pro-orchestrator", "Gemini-Pro-Orchestrator-Neon", "google/gemini-pro-orchestrator-argon"} {
+		if !IsOrchestrator(in) {
+			t.Errorf("IsOrchestrator(%q)=false want true", in)
+		}
+	}
+	for _, in := range []string{"", "gemini-4-neon-high", "claude-opus-5-5", "gemini-3.7-flash"} {
+		if IsOrchestrator(in) {
+			t.Errorf("IsOrchestrator(%q)=true want false", in)
+		}
+	}
+}

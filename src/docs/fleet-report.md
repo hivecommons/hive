@@ -324,13 +324,7 @@ so a long hold crossed the repeat threshold on its own
 (hivecommons/hive#22724). The WARN and its `open_prs` / `limit` / `withheld`
 fields stay in local logs.
 
-The re-engagement sweep logs `re-engagement kick undeliverable; budget not
-charged` at INFO rather than WARN when the cause is `shared session pool is
-busy` (`deliverReEngagement`, `src/cmd/hive/main_sweeps.go`): a saturated shared CLI
-session pool refusing another session is backpressure. The kick can be retried
-on a later sweep and consumes no repair budget, so a burst across PRs is not a
-repeated runtime defect (hivecommons/hive#15350). Other undeliverable-kick
-causes stay at WARN and remain reportable.
+The re-engagement, review-feedback and analysis fact-check sweeps (`deliverReEngagement` in `src/cmd/hive/main_sweeps.go`, `reviewFeedbackSweep` in `src/cmd/hive/review_feedback_wire.go`, and `factCheckSweep` in `src/cmd/hive/factcheck_wire.go`) log their `kick undeliverable` lines at INFO rather than WARN when the cause is `shared session pool is busy` or `crux.ErrAgentBusy` (`agent turn in progress`): a busy agent mid-turn or a saturated shared CLI session pool refusing another session is expected backpressure. The kick is retried on a later sweep without spending retry/repair budget (and `reviewFeedbackSweep` defers further PRs for that same agent until the next pass), so a burst across PRs is not filed as `agent_pane_timeout` (hivecommons/hive#15350, hivecommons/hive#23575). Other undeliverable-kick causes stay at WARN and remain reportable.
 
 Deferred to follow-ups (defined, not yet wired): `upgrade_stalled`,
 `data_disk_pressure`, `github_app_token_mint_failed`,
