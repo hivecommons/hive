@@ -184,7 +184,7 @@ func TestContributorLandingFetchesAreExplicitlyClassifiedForSaaSPublicAuth(t *te
 		"/api/gh-user-auth/status": true,
 		"/api/themes":              true,
 	}
-	privatePrefixes := []string{"/api/config/governor", "/api/contributors/"}
+	privatePrefixes := []string{"/api/config/governor", "/api/contributors/", "/api/repos/"}
 	privateExact := map[string]bool{
 		"/api/audit":        true,
 		"/api/contributors": true,

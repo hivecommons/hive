@@ -38,7 +38,7 @@ const (
 
 var reworkGroupOrder = []string{reworkGroupWaiting, reworkGroupReworking, reworkGroupHive}
 
-var reworkGroupLabel = map[string]string{
+var reworkGroupLabel = map[string]string{ // #nosec G101 -- display labels for the card's groups ("Waiting on author"), not credentials
 	reworkGroupWaiting:   "Waiting on author",
 	reworkGroupReworking: "Reworking",
 	reworkGroupHive:      "Hive fixing",

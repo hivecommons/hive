@@ -24815,6 +24815,187 @@
         }
       }
     },
+    "/api/contribute/rework": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Rework queue",
+        "description": "Returns every open pull request at a rework stage on the stage tracker (070 fixing, 071 needs-author, 072 returned-to-contributor, 074 adopted-by-hive), grouped Waiting on author, Reworking and Hive fixing, with who owes the fix, who is running it now, why it came back, nudges and the hive's take-over time. Projected per request from the memoised stage tracker plus the fleet snapshot; available is false while the hive has no tracker yet. Public, GET only, read-only; a caller without a dashboard role sees only the hive's public repositories.",
+        "responses": {
+          "200": {
+            "description": "Rework queue snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "reworking",
+                              "hive"
+                            ]
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "rows": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "author": {
+                                  "type": "string"
+                                },
+                                "author_kind": {
+                                  "type": "string"
+                                },
+                                "stage": {
+                                  "type": "integer"
+                                },
+                                "stage_label": {
+                                  "type": "string"
+                                },
+                                "group": {
+                                  "type": "string"
+                                },
+                                "owed_by": {
+                                  "type": "object",
+                                  "description": "Who owes the fix: hive, clanker or person.",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "login": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "reworker": {
+                                  "type": "object",
+                                  "nullable": true,
+                                  "description": "Who is running the fix now; absent while nobody is.",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "login": {
+                                      "type": "string"
+                                    },
+                                    "hive": {
+                                      "type": "string"
+                                    },
+                                    "agent": {
+                                      "type": "string"
+                                    },
+                                    "backend": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "task_id": {
+                                      "type": "string"
+                                    },
+                                    "since": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                "why": {
+                                  "type": "string"
+                                },
+                                "why_text": {
+                                  "type": "string"
+                                },
+                                "checks_failing": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "caption": {
+                                  "type": "string"
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "nudges": {
+                                  "type": "integer"
+                                },
+                                "last_nudge_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "takeover_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "takeover_due": {
+                                  "type": "boolean"
+                                },
+                                "presence": {
+                                  "type": "string",
+                                  "enum": [
+                                    "online",
+                                    "offline",
+                                    "unknown"
+                                  ]
+                                },
+                                "rework_state": {
+                                  "type": "string"
+                                },
+                                "rework_since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "adopt_now": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/triage": {
       "get": {
         "tags": [
@@ -24842,6 +25023,7 @@
                               "ready",
                               "implementing",
                               "reviewing",
+                              "rework",
                               "closed"
                             ]
                           },
@@ -24898,6 +25080,15 @@
                                 "withheld_detail": {
                                   "type": "string",
                                   "description": "Held back rows only: the full reason sentence, shown as the tag's hover text."
+                                },
+                                "rework_group": {
+                                  "type": "string",
+                                  "enum": [
+                                    "waiting",
+                                    "reworking",
+                                    "hive"
+                                  ],
+                                  "description": "Rework rows only: the Rework queue group the issue's pull request sits in."
                                 }
                               }
                             }
