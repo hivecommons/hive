@@ -116,6 +116,10 @@ type attributedPRRecord struct {
 	PWPlanEff  string        `json:"prewalk_planner_effort,omitempty"`
 	PWExec     string        `json:"prewalk_executor,omitempty"`
 	PWExecEff  string        `json:"prewalk_executor_effort,omitempty"`
+	OrPlanner  string        `json:"orchestrator_planner,omitempty"`
+	OrPlanEff  string        `json:"orchestrator_planner_effort,omitempty"`
+	OrExec     string        `json:"orchestrator_executor,omitempty"`
+	OrExecEff  string        `json:"orchestrator_executor_effort,omitempty"`
 	State      string        `json:"state,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitzero"`
 	ClosedAt   time.Time     `json:"closed_at,omitzero"`
@@ -150,33 +154,37 @@ func (r *attributedPRRecord) reworkPending() bool {
 
 func (r *attributedPRRecord) pullRequest() PullRequest {
 	return PullRequest{
-		Repo:                      r.Repo,
-		Number:                    r.Number,
-		Title:                     r.Title,
-		URL:                       r.URL,
-		Labels:                    append([]string(nil), r.Labels...),
-		CreatedAt:                 r.CreatedAt,
-		ClosedAt:                  r.ClosedAt,
-		MergedAt:                  r.MergedAt,
-		State:                     r.State,
-		HiveAttributed:            true,
-		HiveAgent:                 r.Agent,
-		HiveBackend:               r.Backend,
-		HiveModel:                 r.Model,
-		HiveEffort:                r.Effort,
-		HiveAdvisor:               r.Advisor,
-		HiveAdvisorEffort:         r.AdvisorEff,
-		HivePrewalkPlanner:        r.PWPlanner,
-		HivePrewalkPlannerEffort:  r.PWPlanEff,
-		HivePrewalkExecutor:       r.PWExec,
-		HivePrewalkExecutorEffort: r.PWExecEff,
-		Supersedes:                r.Supersedes,
-		Reverts:                   r.Reverts,
-		Rework:                    r.Rework,
-		DiffAdditions:             r.Additions,
-		DiffDeletions:             r.Deletions,
-		DiffChangedFiles:          r.ChangedFiles,
-		DiffSizeKnown:             r.SizeKnown,
+		Repo:                           r.Repo,
+		Number:                         r.Number,
+		Title:                          r.Title,
+		URL:                            r.URL,
+		Labels:                         append([]string(nil), r.Labels...),
+		CreatedAt:                      r.CreatedAt,
+		ClosedAt:                       r.ClosedAt,
+		MergedAt:                       r.MergedAt,
+		State:                          r.State,
+		HiveAttributed:                 true,
+		HiveAgent:                      r.Agent,
+		HiveBackend:                    r.Backend,
+		HiveModel:                      r.Model,
+		HiveEffort:                     r.Effort,
+		HiveAdvisor:                    r.Advisor,
+		HiveAdvisorEffort:              r.AdvisorEff,
+		HivePrewalkPlanner:             r.PWPlanner,
+		HivePrewalkPlannerEffort:       r.PWPlanEff,
+		HivePrewalkExecutor:            r.PWExec,
+		HivePrewalkExecutorEffort:      r.PWExecEff,
+		HiveOrchestratorPlanner:        r.OrPlanner,
+		HiveOrchestratorPlannerEffort:  r.OrPlanEff,
+		HiveOrchestratorExecutor:       r.OrExec,
+		HiveOrchestratorExecutorEffort: r.OrExecEff,
+		Supersedes:                     r.Supersedes,
+		Reverts:                        r.Reverts,
+		Rework:                         r.Rework,
+		DiffAdditions:                  r.Additions,
+		DiffDeletions:                  r.Deletions,
+		DiffChangedFiles:               r.ChangedFiles,
+		DiffSizeKnown:                  r.SizeKnown,
 	}
 }
 
@@ -197,6 +205,10 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		PWPlanEff:  pr.HivePrewalkPlannerEffort,
 		PWExec:     pr.HivePrewalkExecutor,
 		PWExecEff:  pr.HivePrewalkExecutorEffort,
+		OrPlanner:  pr.HiveOrchestratorPlanner,
+		OrPlanEff:  pr.HiveOrchestratorPlannerEffort,
+		OrExec:     pr.HiveOrchestratorExecutor,
+		OrExecEff:  pr.HiveOrchestratorExecutorEffort,
 		State:      pr.State,
 		CreatedAt:  utcOrZero(pr.CreatedAt),
 		ClosedAt:   utcOrZero(pr.ClosedAt),

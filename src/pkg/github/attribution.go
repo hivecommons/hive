@@ -279,6 +279,18 @@ type InvocationMeta struct {
 	PrewalkPlannerEffort  string
 	PrewalkExecutorModel  string
 	PrewalkExecutorEffort string
+	// Orchestrator* are the planner and executor (each with its effort) an
+	// agy Orchestrator run used (hivecommons/hive#23583). The Orchestrator id
+	// in Model does not name them: agy keeps them in its saved settings.
+	// Rendered as "orchestrator_planner=<model>",
+	// "orchestrator_planner_effort=<v>", "orchestrator_executor=<model>" and
+	// "orchestrator_executor_effort=<v>"; omitted when empty (additive keys).
+	// Unlike the prewalk keys, a literal "unknown" is a recorded value: the
+	// run was an Orchestrator run whose pair could not be read.
+	OrchestratorPlannerModel   string
+	OrchestratorPlannerEffort  string
+	OrchestratorExecutorModel  string
+	OrchestratorExecutorEffort string
 	// Tool is the display name for the version field (e.g. "bobshell"); the
 	// trailer renders it as "<tool>=<version>".
 	Tool string
@@ -327,6 +339,10 @@ func (m InvocationMeta) pairs() []string {
 	add("prewalk_planner_effort", m.PrewalkPlannerEffort)
 	add("prewalk_executor", m.PrewalkExecutorModel)
 	add("prewalk_executor_effort", m.PrewalkExecutorEffort)
+	add("orchestrator_planner", m.OrchestratorPlannerModel)
+	add("orchestrator_planner_effort", m.OrchestratorPlannerEffort)
+	add("orchestrator_executor", m.OrchestratorExecutorModel)
+	add("orchestrator_executor_effort", m.OrchestratorExecutorEffort)
 	if ver := strings.TrimSpace(m.ToolVersion); ver != "" {
 		tool := strings.TrimSpace(m.Tool)
 		if tool == "" {
@@ -728,6 +744,14 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.PrewalkExecutorModel = NormalizeAttributionModel(value)
 		case "prewalk_executor_effort":
 			meta.PrewalkExecutorEffort = value
+		case "orchestrator_planner":
+			meta.OrchestratorPlannerModel = NormalizeAttributionModel(value)
+		case "orchestrator_planner_effort":
+			meta.OrchestratorPlannerEffort = value
+		case "orchestrator_executor":
+			meta.OrchestratorExecutorModel = NormalizeAttributionModel(value)
+		case "orchestrator_executor_effort":
+			meta.OrchestratorExecutorEffort = value
 		case "hive_version":
 			// Version strings are case-sensitive and not normalized like
 			// model names: keep the raw field value.
@@ -751,7 +775,10 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 	}
 	// advisor/prewalk keys are additive: a trailer written before they existed
 	// parses with them empty, which means legacy/unknown, never "solo". Only
-	// placeholder values are cleared.
+	// placeholder values are cleared. The orchestrator_* keys are not in this
+	// loop on purpose: their "unknown" means an Orchestrator run whose pair
+	// could not be read, which stats and review independence must tell apart
+	// from a trailer that never had the keys.
 	for _, p := range []*string{
 		&meta.AdvisorModel, &meta.AdvisorEffort,
 		&meta.PrewalkPlannerModel, &meta.PrewalkPlannerEffort,
