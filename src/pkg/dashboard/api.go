@@ -118,6 +118,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/snapshot/frame-ancestors", s.handleSnapshotFrameAncestors)
 	s.mux.HandleFunc("GET /api/snapshot", s.handleSnapshotAPI)
 	s.mux.HandleFunc("GET /snapshot", s.handleSnapshotPage)
+	// Agent-first GUI canvas (hivecommons/hive#23416 phase 1): the /ask
+	// front page and its read-only health components. Answers ride the
+	// existing POST /api/chat; the classic dashboard at / stays the
+	// fallback.
+	s.mux.HandleFunc("GET /ask", s.handleAgentCanvasPage)
+	s.mux.HandleFunc("GET /api/canvas/health", s.handleCanvasHealth)
 	s.mux.HandleFunc("GET /api/history", s.handleHistory)
 	s.mux.HandleFunc("GET /api/trends", s.handleTrends)
 	s.mux.HandleFunc("GET /api/timeline", s.handleTimeline)
