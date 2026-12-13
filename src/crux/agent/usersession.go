@@ -406,15 +406,37 @@ func (r *UserSessionRuntime) Probe(id string) crux.UserSessionProbe {
 	}
 	uid, err := r.sessionUID(id)
 	if err != nil {
-		return crux.UserSessionProbe{}
+		return crux.UserSessionProbe{Unknown: true}
 	}
 	return r.probeAs(uid, id)
+}
+
+// userSessionAbsentMarkers are the tmux messages that mean the session or its
+// server is really gone. Any other probe failure is unknown, not absent.
+var userSessionAbsentMarkers = []string{"can't find session", "no server running"}
+
+// userSessionProbeFailure classifies a failed tmux probe. Only tmux saying the
+// session (or its server socket) is gone counts as absent; a timeout, a busy
+// server or a failed su-exec leaves the session's state unknown.
+func userSessionProbeFailure(out []byte, err error) crux.UserSessionProbe {
+	// tmux writes its complaint to the output while the error may only carry
+	// the exit status, so both are classified.
+	msg := err.Error() + "\n" + string(out)
+	for _, m := range userSessionAbsentMarkers {
+		if strings.Contains(msg, m) {
+			return crux.UserSessionProbe{}
+		}
+	}
+	if strings.Contains(msg, "error connecting to") && strings.Contains(msg, "No such file or directory") {
+		return crux.UserSessionProbe{}
+	}
+	return crux.UserSessionProbe{Unknown: true}
 }
 
 func (r *UserSessionRuntime) probeAs(uid int, id string) crux.UserSessionProbe {
 	out, err := r.tmuxAs(uid, id, "", "display-message", "-p", "-t", UserSessionTmuxName(id), userSessionProbeFormat)
 	if err != nil {
-		return crux.UserSessionProbe{}
+		return userSessionProbeFailure(out, err)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != userSessionProbeFields {

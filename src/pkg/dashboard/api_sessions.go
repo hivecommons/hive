@@ -354,15 +354,18 @@ func (s *Server) reconcileSessions(rt SessionRuntime, st *sessionStore) map[stri
 			s.reconcileSessionRemoval(rt, st, rec)
 			continue
 		}
-		p := rt.Probe(rec.ID)
-		if !p.Exists || p.Dead {
+		p := s.settleProbe(rec.ID, rt.Probe(rec.ID), time.Now())
+		// An unknown probe (timeout, busy server) says nothing about the
+		// session: keep it running and retry on the next poll, until the
+		// failure has lasted sessionUnknownGrace.
+		if !p.Unknown && (!p.Exists || p.Dead) {
 			cur, claimed := s.claimSessionClose(st, rec.ID)
 			if !claimed {
 				continue
 			}
 			// Close and Resume may have replaced the session since the first probe.
-			p = rt.Probe(cur.ID)
-			if !p.Exists || p.Dead {
+			p = s.settleProbe(cur.ID, rt.Probe(cur.ID), time.Now())
+			if !p.Unknown && (!p.Exists || p.Dead) {
 				s.markSessionEnded(st, cur.ID, now, sessionResumeCommand(rt, cur))
 			}
 			s.releaseSessionClose(st, cur.ID)
@@ -372,6 +375,36 @@ func (s *Server) reconcileSessions(rt SessionRuntime, st *sessionStore) map[stri
 		}
 	}
 	return probes
+}
+
+// sessionUnknownGrace bounds how long a running session whose probe keeps
+// failing stays running. A deleted user or a permanently broken su-exec would
+// otherwise hold the session running forever.
+const sessionUnknownGrace = 10 * time.Minute
+
+// settleProbe tracks how long id's probe has been unknown. A known probe
+// clears the tracking; an unknown one within the grace stays unknown, and one
+// past it is reported as the session being gone.
+func (s *Server) settleProbe(id string, p crux.UserSessionProbe, at time.Time) crux.UserSessionProbe {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if !p.Unknown {
+		delete(s.sessionUnknownSince, id)
+		return p
+	}
+	if s.sessionUnknownSince == nil {
+		s.sessionUnknownSince = map[string]time.Time{}
+	}
+	since, ok := s.sessionUnknownSince[id]
+	if !ok {
+		s.sessionUnknownSince[id] = at
+		return p
+	}
+	if at.Sub(since) < sessionUnknownGrace {
+		return p
+	}
+	delete(s.sessionUnknownSince, id)
+	return crux.UserSessionProbe{}
 }
 
 func sessionResumeCommand(rt SessionRuntime, rec sessionRecord) string {

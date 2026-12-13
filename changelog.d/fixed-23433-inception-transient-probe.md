@@ -1,0 +1,1 @@
+- A transient tmux failure (a timed-out or busy probe) no longer marks a running Inception session as ended, so Resume no longer replaces its live pane. (#23433)
