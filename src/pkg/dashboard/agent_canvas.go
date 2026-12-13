@@ -53,6 +53,36 @@ type canvasComponent struct {
 // stopped agents cannot push an unbounded payload at the canvas.
 const canvasAttentionRowCap = 50
 
+// canvasAgentClass buckets one agent for the health canvas, following
+// pkg/tui/agent_state.go (liveAgentState/agentSessionDown):
+//
+//   - on-demand overrides paused (paused := Paused && !OnDemand);
+//   - a sandboxed agent has no session between kicks (State "idle"), so it
+//     is up unless its last run's health is failed, node_unhealthy or
+//     overdue — never "stopped" merely for waiting between kicks;
+//   - starting agents are neither down nor held.
+//
+// Canvas-specific folding, where this differs from the TUI on purpose:
+// on-demand counts as held instead of its own state, and the Paused stat
+// counts effective paused (above), not the raw flag. running, starting
+// and held are disjoint, so Stopped = total-running-starting-held >= 0.
+func canvasAgentClass(a FrontendAgent) (running, starting, held, attn bool) {
+	running = strings.EqualFold(strings.TrimSpace(a.State), "running")
+	// Sandboxed agents have no session between kicks (State is "idle");
+	// judge them by the last run's health, as agentSessionDown does.
+	if run := a.SandboxRun; a.Sandboxed && run != nil && run.Health != "" {
+		running = run.Health != SandboxHealthFailed &&
+			run.Health != SandboxHealthNodeUnhealthy &&
+			run.Health != SandboxHealthOverdue
+	}
+	paused := a.Paused && !a.OnDemand
+	starting = a.Starting && !running
+	held = !running && !a.Starting && !paused &&
+		(a.OffByCadence || a.UnscheduledInMode || a.OnDemand)
+	attn = a.NeedsLogin || paused || (!a.Starting && !running && !held)
+	return
+}
+
 // buildHealthCanvas projects the current status snapshot onto the
 // catalog: stat cards for the headline counts plus a table of the
 // agents that need attention. Pure and deterministic (rows sorted by
@@ -65,28 +95,22 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 	type attention struct{ name, state, backend, model string }
 	var rows []attention
 	for _, a := range status.Agents {
-		isRunning := strings.EqualFold(strings.TrimSpace(a.State), "running")
+		isRunning, isStarting, heldByMode, attn := canvasAgentClass(a)
 		if isRunning {
 			running++
 		}
 		if a.NeedsLogin {
 			needsLogin++
 		}
-		if a.Paused {
+		if a.Paused && !a.OnDemand {
 			paused++
 		}
-		if a.Starting && !isRunning {
+		if isStarting {
 			starting++
 		}
-		// Held by the governor schedule or on-demand: parked on purpose, not
-		// down (same rule as pkg/tui/agent_state.go).
-		heldByMode := !isRunning && !a.Starting && !a.Paused &&
-			(a.OffByCadence || a.UnscheduledInMode || a.OnDemand)
 		if heldByMode {
 			held++
 		}
-		attn := a.NeedsLogin || a.Paused ||
-			(!a.Starting && !isRunning && !heldByMode)
 		if !attn {
 			continue
 		}
@@ -94,7 +118,7 @@ func buildHealthCanvas(status *StatusPayload) []canvasComponent {
 		switch {
 		case a.NeedsLogin:
 			state = "needs login"
-		case a.Paused:
+		case a.Paused && !a.OnDemand:
 			state = "paused"
 		}
 		rows = append(rows, attention{a.Name, state, a.CLI, a.Model})

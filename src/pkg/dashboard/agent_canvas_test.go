@@ -22,6 +22,15 @@ func canvasTestStatus() *StatusPayload {
 			{Name: "booter", State: "stopped", Starting: true, CLI: "claude", Model: "sonnet"},
 			{Name: "paused-one", State: "running", Paused: true, CLI: "claude", Model: "sonnet"},
 			{Name: "sleeper", State: "stopped", OffByCadence: true, CLI: "claude", Model: "sonnet"},
+			// Sandboxed and waiting between kicks: State is "idle" with no
+			// session to be down; last run ok, so up — not stopped, not
+			// attention (agentSessionDown in pkg/tui/agent_state.go).
+			{Name: "boxed", State: "idle", Sandboxed: true, SandboxRun: &FrontendSandboxRun{Health: SandboxHealthOK}, CLI: "claude", Model: "sonnet"},
+			// Sandboxed whose last run failed: down, so stopped + attention.
+			{Name: "boxed-bad", State: "idle", Sandboxed: true, SandboxRun: &FrontendSandboxRun{Health: SandboxHealthFailed}, CLI: "claude", Model: "sonnet"},
+			// On-demand overrides paused (liveAgentState): held, not
+			// attention, and not counted in the Paused stat.
+			{Name: "ondemand-paused", State: "stopped", Paused: true, OnDemand: true, CLI: "claude", Model: "sonnet"},
 		},
 	}
 }
@@ -29,9 +38,11 @@ func canvasTestStatus() *StatusPayload {
 // TestBuildHealthCanvasCountsAndAttention pins the projection: running
 // includes a paused-but-running agent in the count, starting agents are
 // not "needing attention", needs-login/paused/stopped are, held-by-
-// schedule agents are neither stopped nor attention, and rows come
-// out sorted by name. If the attention rule regresses to "every stopped
-// agent", booter appears and this fails.
+// schedule agents are neither stopped nor attention, a healthy sandboxed
+// agent waiting between kicks counts as running (a failed one does not),
+// on-demand overrides paused, and rows come out sorted by name. If the
+// attention rule regresses to "every stopped agent", booter and boxed
+// appear and this fails.
 func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 	comps := buildHealthCanvas(canvasTestStatus())
 	stats := map[string]string{}
@@ -44,23 +55,23 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 			table = &comps[i]
 		}
 	}
-	if got := stats["Agents running"]; got != "3/7" {
-		t.Errorf("Agents running = %q, want 3/7", got)
+	if got := stats["Agents running"]; got != "4/10" {
+		t.Errorf("Agents running = %q, want 4/10 (healthy sandboxed boxed counts as running)", got)
 	}
-	if got := stats["Stopped"]; got != "2" {
-		t.Errorf("Stopped = %q, want 2 (starting and held agents are not stopped)", got)
+	if got := stats["Stopped"]; got != "3" {
+		t.Errorf("Stopped = %q, want 3 (zeta, alpha, failed boxed-bad; starting, held and healthy boxed are not stopped)", got)
 	}
 	if got := stats["Starting"]; got != "1" {
 		t.Errorf("Starting = %q, want 1", got)
 	}
-	if got := stats["Held by schedule"]; got != "1" {
-		t.Errorf("Held by schedule = %q, want 1 (sleeper parked by cadence)", got)
+	if got := stats["Held by schedule"]; got != "2" {
+		t.Errorf("Held by schedule = %q, want 2 (sleeper parked by cadence, ondemand-paused held via on-demand)", got)
 	}
 	if got := stats["Needs login"]; got != "1" {
 		t.Errorf("Needs login = %q, want 1", got)
 	}
 	if got := stats["Paused"]; got != "1" {
-		t.Errorf("Paused = %q, want 1", got)
+		t.Errorf("Paused = %q, want 1 (ondemand-paused excluded: on-demand overrides paused)", got)
 	}
 	if got := stats["Governor"]; got != "BUSY" {
 		t.Errorf("Governor = %q, want BUSY", got)
@@ -72,9 +83,9 @@ func TestBuildHealthCanvasCountsAndAttention(t *testing.T) {
 	for _, row := range table.Rows {
 		names = append(names, row[0])
 	}
-	want := []string{"alpha", "paused-one", "zeta"}
+	want := []string{"alpha", "boxed-bad", "paused-one", "zeta"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Errorf("attention rows = %v, want %v (sorted, starting agent excluded)", names, want)
+		t.Errorf("attention rows = %v, want %v (sorted; starting, held, healthy boxed and ondemand-paused excluded)", names, want)
 	}
 	// The needs-login agent must say so in the state column, not merely
 	// "stopped": that label is the actionable part of the card.
