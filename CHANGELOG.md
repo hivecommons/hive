@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.181.0)
+
+### Added
+
+- The hub MCP adds a read-only `fleet_health` tool reporting agents, quota, disk and backend health for hives the caller owns ([#23471](https://github.com/hivecommons/hive/issues/23471)).
+
+### Fixed
+
+- The open-PR claim guard failing to list open PRs because the connection to GitHub dropped is now classed as a transient GitHub fetch instead of filing an `open_pr_guard_listing_failed` defect ([#23523](https://github.com/hivecommons/hive/issues/23523)).
+
 ## 2026-12-13 (v6.180.0)
 
 ### Added

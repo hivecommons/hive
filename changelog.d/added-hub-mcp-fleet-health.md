@@ -1,1 +1,0 @@
-- The hub MCP adds a read-only `fleet_health` tool reporting agents, quota, disk and backend health for hives the caller owns ([#23471](https://github.com/hivecommons/hive/issues/23471)).
