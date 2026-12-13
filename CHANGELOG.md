@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-13 (v6.178.0)
+
+### Added
+
+- The `/ask` canvas "CI queue by repo" prompt now renders a generated CI view from the new `GET /api/canvas/ci`: total CI runs in the last 24 hours and a runs-per-repo table, pinnable like other cards.
+- The `/ask` canvas health view now leads with a "Needs attention" card and a link to the control panel when agents are stopped, need login, or are paused.
+
 ## 2026-12-13 (v6.177.0)
 
 ### Added
