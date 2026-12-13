@@ -182,7 +182,7 @@ A `changes_requested` perspective whose in-scope findings are all `low` or `info
 
 - a **Hive-authored PR**: the hive's own fixer acts on the request, so the `changes_requested` stands;
 - a perspective with any in-scope finding rated `medium` or higher, or with a severity outside the five known ones (`required`, empty, a typo);
-- a hive whose `review.severity.block_at` is `P3`: there every finding blocks, `low` and `info` included, so the verdict stands. Under `P1`, `P2` or no `block_at`, `low` and `info` are below the line; the rule never reaches past them, so a `medium` finding below a `P1` line still keeps `changes_requested`.
+- a hive whose `review.severity.block_at` is `P3`: there every finding blocks, `low` and `info` included, so the verdict stands, and the reviewer prompt tells reviewers to hand in `changes_requested` for such findings rather than approve them as notes. The confidence line on the posted review is scored under the same `block_at`. Under `P1`, `P2` or no `block_at`, `low` and `info` are below the line; the rule never reaches past them, so a `medium` finding below a `P1` line still keeps `changes_requested`.
 
 The default human threshold is `high`. Review-triggered fix cycles use the same cap value as the escalation re-engagement circuit breaker (`escalation.MaxReEngagements`) so bot loops remain bounded.
 

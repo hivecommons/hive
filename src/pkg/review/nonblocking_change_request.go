@@ -9,6 +9,27 @@ import (
 // only of low or info findings becomes (NonBlockingChangeRequest).
 const nonBlockingFindingsGuidance = "On a PR the hive did not author, low and info findings are non-blocking notes: when every in-scope finding of a perspective is low or info, that perspective's verdict is approve, with the findings listed as notes, not changes_requested. The hive records such a changes_requested as approve.\n"
 
+// nonBlockingFindingsGuidanceAtP3 replaces nonBlockingFindingsGuidance under
+// review.severity.block_at: P3, where low and info findings block too.
+const nonBlockingFindingsGuidanceAtP3 = "This hive blocks on every finding (review.severity.block_at: P3): low and info findings are blockers too, so an in-scope low or info finding is changes_requested, not approve.\n"
+
+// nonBlockingFindingsGuidanceFor is the reviewer guidance on low and info
+// findings under blockAt, kept in step with NonBlockingChangeRequest: under
+// P3 a reviewer told to approve them would hand in an approve the
+// aggregation cannot block again.
+func nonBlockingFindingsGuidanceFor(blockAt string) string {
+	if blockAtP3(blockAt) {
+		return nonBlockingFindingsGuidanceAtP3
+	}
+	return nonBlockingFindingsGuidance
+}
+
+// blockAtP3 reports whether blockAt (review.severity.block_at) is P3.
+func blockAtP3(blockAt string) bool {
+	b, ok := config.NormalizeReviewSeverityBlockAt(blockAt)
+	return ok && b == "P3"
+}
+
 // NonBlockingChangeRequest reports whether r asks for changes on a PR the
 // hive did not author when every in-scope finding it names is below the
 // blocking tier (info or low), so its effective verdict is approve.
@@ -32,7 +53,7 @@ func NonBlockingChangeRequest(r PerspectiveReport, blockAt string) bool {
 	if r.Verdict != VerdictChangesRequested || r.HiveAuthored || r.NotApplicable {
 		return false
 	}
-	if b, ok := config.NormalizeReviewSeverityBlockAt(blockAt); ok && b == "P3" {
+	if blockAtP3(blockAt) {
 		return false
 	}
 	inScope := 0

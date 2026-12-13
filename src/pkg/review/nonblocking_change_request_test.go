@@ -1,6 +1,7 @@
 package review
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/outputschema"
@@ -46,5 +47,27 @@ func TestNonBlockingChangeRequestAggregatesAsApprove(t *testing.T) {
 				t.Fatalf("aggregate findings = %+v, want the %d notes kept", got.Findings, len(tt.findings))
 			}
 		})
+	}
+}
+
+// Under block_at P3 the reviewer must not be told to approve a low-only
+// change request: the aggregation keeps such a verdict, but an approve the
+// reviewer hands in directly could not be blocked again.
+func TestNonBlockingFindingsGuidanceFollowsBlockAt(t *testing.T) {
+	pr := PullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}
+	for _, blockAt := range []string{"", "P1", "P2", "P3", "p3"} {
+		p3 := strings.EqualFold(blockAt, "P3")
+		prompts := map[string]string{
+			"perspective": BuildPerspectivePromptWith(PerspectiveCorrectness, pr, PromptOptions{BlockAt: blockAt}),
+			"combined":    BuildCombinedPrompt(pr, []Perspective{PerspectiveCorrectness, PerspectiveSecurity}, PromptOptions{BlockAt: blockAt}),
+		}
+		for name, prompt := range prompts {
+			if got := strings.Contains(prompt, nonBlockingFindingsGuidance); got == p3 {
+				t.Errorf("block_at %q %s prompt: approve-low guidance present = %v, want %v", blockAt, name, got, !p3)
+			}
+			if got := strings.Contains(prompt, nonBlockingFindingsGuidanceAtP3); got != p3 {
+				t.Errorf("block_at %q %s prompt: P3 guidance present = %v, want %v", blockAt, name, got, p3)
+			}
+		}
 	}
 }
