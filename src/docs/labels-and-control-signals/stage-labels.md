@@ -908,6 +908,21 @@ no `epic` label to stay unclaimed meanwhile
 as not planned counts as closed, as for any parent. `hive/partially-addressed`,
 `epic` and `hold` keep such an RFC open as they would any parent.
 
+**Checklist boxes tick as children complete.** When a tracked parent (a
+decomposed parent or a Spek RFC) lists its children as a task list
+(`- [ ] #N title` or `- [ ] owner/repo#N title`), the sweep ticks a child's box
+once that child closes as completed
+([#23562](https://github.com/hivecommons/hive/issues/23562)). Only lines whose
+leading reference is one of the parent's own children change, and only from
+`[ ]` to `[x]`; other boxes (requirements, acceptance criteria, fenced
+examples) are never touched, and nothing is ever unticked. A child closed as
+not planned or as a duplicate stays unticked. The hive records each child it
+ticked in a hidden `<!-- hive:checklist-ticked ... -->` marker in the body, so
+a box a person unticks afterwards stays unticked. The edit is the
+`parent_issue_edit` write-back kind. Ticked boxes never close a parent on
+their own: the task-list sweep leaves an issue with an open sub-issue alone,
+and the parent closes through parent auto-close as above.
+
 ```yaml
 repos:
   torch-spyre/spyre-inference:

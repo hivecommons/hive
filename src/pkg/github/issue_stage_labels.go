@@ -721,6 +721,11 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
 		awaitingChildren := false
+		// Tick the parent's checklist box for each child that closed as
+		// completed (hivecommons/hive#23562), before a possible close.
+		if in.Children != nil && in.Children.Completed > 0 && client.tickParentChecklist(ctx, in, key, logger) {
+			res.Writes++
+		}
 		if in.Children != nil && in.Children.Total > 0 {
 			if in.Children.AllClosed() && client.closeDecomposedParent(ctx, in, store, key, logger) {
 				res.ParentsClosed++

@@ -49,6 +49,9 @@ const (
 	// merged PRs only reference it without a closing keyword
 	// (hivecommons/hive#19956).
 	taskListReasonPartial = "partially-addressed-no-closing-pr"
+	// taskListReasonOpenSubIssues skips a fully ticked issue that still has
+	// an open native sub-issue (hivecommons/hive#23562).
+	taskListReasonOpenSubIssues = "open-sub-issues"
 )
 
 // TaskListSweepOptions mirrors AutoMergeSweepOptions.
@@ -239,9 +242,12 @@ func (c *Client) SweepCompletedTaskListIssues(ctx context.Context, opts TaskList
 			break
 		}
 		owner, repoName := c.splitRepo(repo)
-		issues, err := c.listOpenIssuesForTaskListSweep(ctx, owner, repoName)
+		// The list keeps GitHub's sub-issue summary so a parent with an
+		// open sub-issue is never closed for its ticked boxes
+		// (hivecommons/hive#23562).
+		issues, _, subIssues, err := c.listOpenIssuesWithBlockedCounts(ctx, owner, repoName)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("listing open issues for %s/%s: %w", owner, repoName, err)
 		}
 		mergedByIssue, err := c.collectMergedReferencingPRs(ctx, repo, owner, repoName, mergedCutoff)
 		if err != nil {
@@ -255,7 +261,11 @@ func (c *Client) SweepCompletedTaskListIssues(ctx context.Context, opts TaskList
 				continue
 			}
 			result.Seen++
-			event, reason, err := c.trySweepTaskListIssue(ctx, repo, owner, repoName, issue, mergedByIssue)
+			var summary *IssueChildren
+			if sc, ok := subIssues[issue.GetNumber()]; ok {
+				summary = &sc
+			}
+			event, reason, err := c.trySweepTaskListIssue(ctx, repo, owner, repoName, issue, mergedByIssue, summary)
 			if err != nil {
 				if c.logger != nil {
 					c.logger.Warn("task-list sweep skipped issue", "repo", repo, "issue", issue.GetNumber(), "reason", reason, "error", err)
@@ -925,7 +935,7 @@ func sortedMergedRefs(merged []mergedPRRef) []mergedPRRef {
 // trySweepTaskListIssue evaluates one issue against every gate in order. reason
 // is a non-empty skip code when the issue is ineligible; err is non-nil only
 // for API failures the caller should log.
-func (c *Client) trySweepTaskListIssue(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, mergedByIssue map[int][]mergedPRRef) (TaskListSweepEvent, string, error) {
+func (c *Client) trySweepTaskListIssue(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, mergedByIssue map[int][]mergedPRRef, subIssues *IssueChildren) (TaskListSweepEvent, string, error) {
 	if issue.IsPullRequest() {
 		return TaskListSweepEvent{}, taskListReasonPullRequest, nil
 	}
@@ -981,6 +991,14 @@ func (c *Client) trySweepTaskListIssue(ctx context.Context, displayRepo, owner, 
 	// rule close-on-merge applies.
 	if labelPresent(labels, PartiallyAddressedLabel) && !anyClosingMergedRef(mergedRefs) {
 		return TaskListSweepEvent{}, taskListReasonPartial, nil
+	}
+
+	// A parent with an open sub-issue is not done however its boxes read:
+	// the hive ticks a child's box when that child completes
+	// (parent_checklist_tick.go), and a checklist need not list every
+	// sub-issue. closeDecomposedParent closes it once every child is closed.
+	if automatedCloseOpenSubIssues(subIssues) > 0 {
+		return TaskListSweepEvent{}, taskListReasonOpenSubIssues, nil
 	}
 
 	// Full completion. Update the sweep's marker comment to a closure body
