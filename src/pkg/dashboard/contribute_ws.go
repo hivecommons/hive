@@ -1850,8 +1850,8 @@ type ContributeWSHub struct {
 	standbyDispatches map[string][]time.Time
 	standbyMu         sync.Mutex
 	selectMu          sync.Mutex
-	// assignmentTimes records, per contributor identity (identityOf), the wall-clock
-	// times of the task_assign messages that identity has been handed. It backs the
+	// assignmentTimes records, per contributor account (accountOf), the wall-clock
+	// times of the task_assign messages that account has been handed. It backs the
 	// #2436/#2566 per-tier rate gate: tier_limits.max_per_hour / max_per_day were
 	// admin-writable and displayed by the Management & Operations control-plane
 	// (#2562) as if authoritative, but selectTask enforced only max_concurrent, so
@@ -1862,7 +1862,7 @@ type ContributeWSHub struct {
 	// exactly `rateLimitHourWindow` / `rateLimitDayWindow` after it was taken, so a
 	// contributor who hit max_per_hour can resume as soon as their oldest assignment
 	// in the trailing hour ages out. The counter is ASSIGNMENTS (each task handed
-	// out), mirroring max_concurrent's "tasks handed to this identity" semantics and
+	// out), mirroring max_concurrent's "tasks handed to this account" semantics and
 	// the max_tasks_per_hour/day field naming; it is not gated on completion. Old
 	// entries beyond the day window are pruned on every recording pass so the map
 	// stays bounded. Guarded by rateMu.
@@ -4924,7 +4924,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		h.revokeLease(identityOf(contributor), msg.TaskID)
 		h.auditRelay(contributor, agentaudit.AuditRelayTaskDeclined, declined, "reason", auditRelayText(msg.Reason))
 		if msg.Reason == taskDeclinedOutOfScope {
-			h.unrecordAssignment(identityOf(contributor), assignedAt)
+			h.unrecordAssignment(accountOf(contributor), assignedAt)
 		}
 		h.logger.Info("[contribute-ws] task declined by contributor preflight",
 			"username", contributor.profile.GitHubUsername,
@@ -6880,14 +6880,26 @@ func sanitizeSessionLabel(s string) string {
 	return b.String()
 }
 
-func identityOf(c *ContributorConnection) string {
+// accountOf returns the bare per-account identity (the ContributorID, or the
+// GitHub username when no ID is recorded) WITHOUT the session suffix. The
+// tier-limit accounting in selection — concurrent holds and the hourly/daily
+// assignment windows — keys on the account, so distinct HIVE_SESSION relays
+// under one account share one allowance instead of multiplying it per relay
+// (#23486). Leases, cooldowns, failure streaks and ownership stay keyed on
+// the session-scoped identityOf, so concurrent relays still hold independent
+// task slots.
+func accountOf(c *ContributorConnection) string {
 	if c == nil || c.profile == nil {
 		return ""
 	}
-	base := c.profile.ContributorID
-	if base == "" {
-		base = c.profile.GitHubUsername
+	if c.profile.ContributorID != "" {
+		return c.profile.ContributorID
 	}
+	return c.profile.GitHubUsername
+}
+
+func identityOf(c *ContributorConnection) string {
+	base := accountOf(c)
 	// Session-scoped identity (multi-session-per-account): a distinct session
 	// label lets concurrent relays under one account hold independent task
 	// leases/cooldowns/ownership. Empty session preserves the historical bare
