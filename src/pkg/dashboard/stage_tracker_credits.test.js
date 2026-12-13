@@ -48,3 +48,8 @@ test('issue rows call the credit renderer with the row credits', () => {
   const render = pick(/function stageTrackerRowHtml\([\s\S]*?stageTrackerCreditHtml\(item\.credits\)/, 'row renderer uses credits');
   assert.ok(render.length > 0);
 });
+
+test('PR rows call the credit renderer with the row credits (hivecommons/hive#23707)', () => {
+  const render = pick(/prRefs = \[stageTrackerPRRef\(item\.number[^\n]*stageTrackerCreditHtml\(item\.credits\)/, 'PR row renderer uses credits');
+  assert.ok(render.length > 0);
+});
