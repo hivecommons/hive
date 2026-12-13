@@ -61,7 +61,9 @@ func (s *Server) linkSessionBlockedBy(ctx context.Context, gh sessionPublishClie
 // carry: kind/feature, the admission label that sends trusted operator work
 // straight to stage/010-actionable, and the configured labels the repository
 // has. A feature publish never puts proposal, kind/design, hold or an epic
-// label on the work (hivecommons/hive#23578).
+// label on the work (hivecommons/hive#23578); the only hold it adds is the
+// one a dependent child wears until its blocked-by links exist
+// (linkSessionChildBlockers, hivecommons/hive#23694).
 func featurePublishLabels(configured []string) []string {
 	labels := []string{"kind/feature", "triage/accepted"}
 	seen := map[string]bool{"kind/feature": true, "triage/accepted": true}
@@ -132,25 +134,97 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 		byID[task.ID] = i
 	}
 	blob := featureChildMarker(plan.RFC.Body)
-	children := make([]sessionPublishIssue, 0, len(ordered))
 	for i, task := range ordered {
+		// ordered puts every task after the tasks it depends on, so its
+		// blockers are already filed.
+		var blockers []int
+		for _, dep := range task.DependsOn {
+			if idx, ok := byID[dep]; ok && idx < i {
+				blockers = append(blockers, idx)
+			}
+		}
+		childLabels := labels
+		if len(blockers) > 0 {
+			// A dependent task is filed held, so it is never offered in the
+			// window before its blocked-by links exist (hivecommons/hive#23694).
+			childLabels = append(append([]string(nil), labels...), sessionPublishHoldLabel)
+		}
 		body := featureChildBody(task, parent.Number, blob, note)
-		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(task.Title, task.ID), body, entry, labels)
+		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(task.Title, task.ID), body, entry, childLabels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(ordered), err)
 		}
 		child = s.linkSessionChild(ctx, gh, repo, parent.Number, child)
+		child = s.linkSessionChildBlockers(ctx, gh, repo, child, blockers, res.Children)
 		res.Children = append(res.Children, child)
-		var blockedBy []int
-		for _, dep := range task.DependsOn {
-			if idx, ok := byID[dep]; ok && idx != i {
-				blockedBy = append(blockedBy, idx)
-			}
-		}
-		children = append(children, sessionPublishIssue{Title: task.Title, BlockedBy: blockedBy})
 	}
-	s.linkSessionBlockedBy(ctx, gh, repo, children, res.Children)
 	return res, nil
+}
+
+// sessionPublishHoldLabel is the label a dependent feature child is filed
+// with until its blocked-by links exist; github.HasHoldLabel honours it.
+const sessionPublishHoldLabel = "hold"
+
+// linkSessionChildBlockers links child as blocked by each already filed
+// child at blockers (indexes into filed) as soon as child exists, before the
+// next child is filed (hivecommons/hive#23694). A new child was filed with
+// `hold`; it comes off only once every edge exists, so a dependent task is
+// never offered before its blockers, and a failed edge leaves it held
+// (Held) and reports the failure. Publishing again reuses the same issue
+// and links only the edges it is still missing; a reused issue's labels are
+// never changed, because its hold cannot be told from one a person added.
+func (s *Server) linkSessionChildBlockers(ctx context.Context, gh sessionPublishClient, repo string, child sessionPublishedIssue, blockers []int, filed []sessionPublishedIssue) sessionPublishedIssue {
+	if len(blockers) == 0 {
+		return child
+	}
+	have := map[int]bool{}
+	complete := true
+	if child.Existed {
+		numbers, err := gh.IssueBlockedByNumbers(ctx, repo, child.Number)
+		if err != nil {
+			child.BlockedByErrors = append(child.BlockedByErrors, "reading its blocked-by links: "+redactTokens(err.Error()))
+			child.Held = github.HasHoldLabel(child.labels)
+			return child
+		}
+		for _, n := range numbers {
+			have[n] = true
+		}
+	}
+	for _, b := range blockers {
+		if b < 0 || b >= len(filed) {
+			complete = false
+			continue
+		}
+		blocker := filed[b]
+		if have[blocker.Number] {
+			child.BlockedByLinked = append(child.BlockedByLinked, blocker.Number)
+			continue
+		}
+		if blocker.id <= 0 {
+			child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("#%d: GitHub returned no issue id to link", blocker.Number))
+			complete = false
+			continue
+		}
+		if err := gh.AddBlockedBy(ctx, repo, child.Number, blocker.id); err != nil {
+			child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("#%d: %s", blocker.Number, redactTokens(err.Error())))
+			complete = false
+			continue
+		}
+		child.BlockedByLinked = append(child.BlockedByLinked, blocker.Number)
+	}
+	if child.Existed {
+		child.Held = github.HasHoldLabel(child.labels)
+		return child
+	}
+	if !complete {
+		child.Held = true
+		return child
+	}
+	if err := gh.RemoveLabel(ctx, repo, child.Number, sessionPublishHoldLabel); err != nil {
+		child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("taking off %s: %s", sessionPublishHoldLabel, redactTokens(err.Error())))
+		child.Held = true
+	}
+	return child
 }
 
 // reuseSessionFeatureParent finds the open feature issue an earlier publish

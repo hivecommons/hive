@@ -131,6 +131,8 @@ type sessionPublishClient interface {
 	FindSpekRFCByArtifactID(ctx context.Context, repo, artifactID string) (github.SpekRFCState, bool, error)
 	EditSessionPublishRFC(ctx context.Context, repo string, number int, title, body string) error
 	ReadIssueSnapshot(ctx context.Context, repo string, number int) (github.IssueSnapshot, error)
+	RemoveLabel(ctx context.Context, repo string, number int, label string) error
+	IssueBlockedByNumbers(ctx context.Context, repo string, number int) ([]int, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -198,9 +200,17 @@ type sessionPublishedIssue struct {
 	// BlockedByErrors records any blocker link that failed.
 	BlockedByLinked []int    `json:"blocked_by_linked,omitempty"`
 	BlockedByErrors []string `json:"blocked_by_errors,omitempty"`
+	// Held (feature children with dependencies only) is true when the child
+	// still wears a hold label: a new child keeps the `hold` it was filed
+	// with until every blocked-by link exists, so it is never offered
+	// before its blockers (hivecommons/hive#23694); a reused child keeps
+	// whatever labels it has.
+	Held bool `json:"held,omitempty"`
 	// id is the issue's database id, which the sub-issues and blocked-by
 	// APIs take.
 	id int64
+	// labels are a reused issue's labels when they were read.
+	labels []string
 }
 
 // sessionPublishResult is what one publish filed. Labels are the requested
@@ -736,9 +746,11 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 	}
 	out := sessionPublishedIssue{Number: created.Number, URL: created.URL, Existed: created.AlreadyExisted, id: created.ID}
 	if created.AlreadyExisted {
-		if err := checkSessionPublishReuse(ctx, gh, repo, created.Number, body); err != nil {
+		reusedLabels, err := checkSessionPublishReuse(ctx, gh, repo, created.Number, body)
+		if err != nil {
 			return sessionPublishedIssue{}, err
 		}
+		out.labels = reusedLabels
 		s.postSessionPublishNote(ctx, gh, repo, created.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
 	}
 	return out, nil
@@ -750,21 +762,22 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 // child. Titles drop task-id tags (spekmarker.IssueTitle), so two specs can
 // render the same title; reusing the other spec's issue would note, link and
 // block against work this publish never filed (hivecommons/hive#23692). A
-// body with no spek:publish marker keeps the plain title reuse.
-func checkSessionPublishReuse(ctx context.Context, gh sessionPublishClient, repo string, number int, body string) error {
+// body with no spek:publish marker keeps the plain title reuse. It returns
+// the reused issue's labels when it read them.
+func checkSessionPublishReuse(ctx context.Context, gh sessionPublishClient, repo string, number int, body string) ([]string, error) {
 	want, ok := spekmarker.Parse(body)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	existing, err := gh.ReadIssueSnapshot(ctx, repo, number)
 	if err != nil {
-		return fmt.Errorf("reading #%d, an open issue with the same title: %w", number, err)
+		return nil, fmt.Errorf("reading #%d, an open issue with the same title: %w", number, err)
 	}
 	got, ok := spekmarker.Parse(existing.Body)
 	if !ok || got.ArtifactID != want.ArtifactID || got.Task != want.Task {
-		return fmt.Errorf("%w (#%d)", errSessionPublishIdentityConflict, number)
+		return nil, fmt.Errorf("%w (#%d)", errSessionPublishIdentityConflict, number)
 	}
-	return nil
+	return existing.Labels, nil
 }
 
 func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishClient, repo string, number int, marker, entry string) {
