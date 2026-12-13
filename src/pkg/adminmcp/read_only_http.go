@@ -7,10 +7,25 @@ import (
 	"strings"
 )
 
+// ReadOnlyTool is one tool served by ServeReadOnlyToolsHTTP. Read returns
+// false when the arguments are invalid.
+type ReadOnlyTool struct {
+	Name        string
+	Description string
+	Schema      map[string]any
+	Read        func(map[string]any) (any, bool)
+}
+
 // ServeReadOnlyHTTP serves the admin MCP wire format with a single read-only
 // tool. The caller authenticates first. It returns a bounded operation and
 // outcome for auditing; arbitrary request strings never become audit fields.
 func ServeReadOnlyHTTP(w http.ResponseWriter, r *http.Request, server, tool, description string, schema map[string]any, read func(map[string]any) (any, bool)) (string, string) {
+	return ServeReadOnlyToolsHTTP(w, r, server, []ReadOnlyTool{{Name: tool, Description: description, Schema: schema, Read: read}})
+}
+
+// ServeReadOnlyToolsHTTP is ServeReadOnlyHTTP for a fixed set of read-only
+// tools. The audit operation is a tool name only when it is in tools.
+func ServeReadOnlyToolsHTTP(w http.ResponseWriter, r *http.Request, server string, tools []ReadOnlyTool) (string, string) {
 	resp := rpcResponse{JSONRPC: "2.0"}
 	defer func() { writeRPC(w, resp) }()
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxRequestBytes))
@@ -40,28 +55,41 @@ func ServeReadOnlyHTTP(w http.ResponseWriter, r *http.Request, server, tool, des
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": []map[string]any{{"name": tool, "description": description, "inputSchema": schema, "annotations": map[string]bool{"readOnlyHint": true}}}}
+		list := make([]map[string]any, 0, len(tools))
+		for _, t := range tools {
+			list = append(list, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema, "annotations": map[string]bool{"readOnlyHint": true}})
+		}
+		resp.Result = map[string]any{"tools": list}
 	case "tools/call":
 		var p struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name != tool {
+		var tool *ReadOnlyTool
+		if err := json.Unmarshal(req.Params, &p); err == nil {
+			for i := range tools {
+				if tools[i].Name == p.Name {
+					tool = &tools[i]
+					break
+				}
+			}
+		}
+		if tool == nil {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid tool params or unknown tool"}
 			return "tools/call", "invalid_params"
 		}
-		data, ok := read(p.Arguments)
+		data, ok := tool.Read(p.Arguments)
 		if !ok {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid tool arguments"}
-			return tool, "invalid_params"
+			return tool.Name, "invalid_params"
 		}
 		b, err := EncodeResult(data)
 		if err != nil {
 			resp.Error = &rpcError{Code: -32000, Message: "could not encode tool result"}
-			return tool, "error"
+			return tool.Name, "error"
 		}
 		resp.Result = map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}
-		return tool, "ok"
+		return tool.Name, "ok"
 	default:
 		if strings.HasPrefix(req.Method, "notifications/") {
 			resp.Result = map[string]any{}
