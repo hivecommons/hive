@@ -434,7 +434,14 @@ func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) st
 		if len(rfc.BlockedBy) > 0 {
 			return sessionPublishPlan{}, errors.New("rfc cannot have blocked_by")
 		}
-		tasks, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, seen)
+		planSeen := seen
+		if kind == crux.UserSessionPublishKindFeature && len(body.Plan) == 1 {
+			// A one-task feature is worked on the feature issue itself
+			// (hivecommons/hive#23581): no second issue is filed, so its
+			// only task may carry the feature's own title (#23700).
+			planSeen = map[string]bool{}
+		}
+		tasks, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, planSeen)
 		if err != nil {
 			return sessionPublishPlan{}, err
 		}
