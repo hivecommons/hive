@@ -158,7 +158,7 @@ func TestFleetWorkEmptyMineExplainsItself(t *testing.T) {
 	for _, want := range []string{
 		`<div class="me-signin">`, // the Profile tab's class, reused not reinvented
 		"Sign in with GitHub",
-		"All contributors", // names the way back to the full view
+		"Everyone", // names the way back to the full view (#23606 renamed All contributors)
 		"You have no work in flight",
 	} {
 		if !strings.Contains(fn, want) {

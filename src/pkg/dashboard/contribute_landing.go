@@ -2480,8 +2480,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-filters" role="tablist">
 <button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs a contributor agent is running now (dispatched fix-pr or rework of its own PR)">Reworking PRs</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review">Review requests</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
 <!-- Scope chips. A SEPARATE class from .ops-filter (they share styling, not
      wiring): the status handler deactivates every .ops-filter it finds, so
@@ -2489,7 +2489,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
      filter. data-scope=mine stays clickable while anonymous on purpose — the
      empty state is what tells a signed-out viewer that signing in fills it. -->
 <span class="ops-filters__sep" aria-hidden="true"></span>
-<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent">All contributors</button>
+<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
+<button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
 <button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
@@ -6351,7 +6352,7 @@ function workMatchesFilter(w){
   if(currentFilter==='all')return true;
   if(currentFilter==='active')return w.status==='in-progress';
   if(currentFilter==='rework')return workIsRework(w);
-  if(currentFilter==='review')return w.status==='review';
+  if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
   if(currentFilter==='done')return w.status==='done';
   return true;
 }
@@ -6360,6 +6361,7 @@ function workMatchesFilter(w){
 // never reach the work array, so they never match.
 function workIsRework(w){
   if(!w||w.status!=='in-progress')return false;
+  if(w.who==='hive'&&(w.activity==='rework'||w.activity==='ci_repair'))return true;
   return w.work_kind==='rework'||w.kind==='fix-pr';
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
@@ -6370,7 +6372,11 @@ function workIsRework(w){
 // An anonymous viewer matches nothing — deliberately, and it is not an error:
 // every row IS somebody else's, and renderWork says so in words rather than
 // leaving an unexplained empty list.
+// 'hive' (#23606) keeps only the hive's own agents' rows; 'all' (shown as
+// Everyone) keeps both. Hive rows carry no github_username, so Mine never
+// matches one.
 function workMatchesScope(w){
+  if(currentScope==='hive')return !!w&&w.who==='hive';
   if(currentScope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
@@ -6382,6 +6388,22 @@ function statusPill(s){
   if(s==='done')return '<span class="pill pill-passed">done</span>';
   if(s==='blocked')return '<span class="pill pill-blocked">blocked</span>';
   return '<span class="pill pill-idle">'+esc(s)+'</span>';
+}
+// workHiveRowHTML renders one hive agent's row (#23606). It reads only the
+// public-safe fields the hub projects onto a hive row: agent name and role,
+// the item, the activity, started_at and backend/model. There is no prompt
+// preview, log or pane output to show, and none is ever sent.
+function workHiveRowHTML(w){
+  var words={fixing:'fixing',reviewing:'reviewing',rework:'reworking PR',ci_repair:'CI repair'};
+  var repoLabel=(w.repo||'')+(w.number?('#'+w.number):'');
+  var act=(words.hasOwnProperty(w.activity)&&words[w.activity])||w.activity||'working';
+  var agent=esc(w.agent_name||'hive agent')+(w.agent_role?(' ('+esc(w.agent_role)+')'):'');
+  var model=[w.cli_backend,w.model].filter(Boolean).map(esc).join(' / ');
+  var since=w.started_at?rel(w.started_at):'';
+  return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
+    '<div class="work-title">'+agent+' '+esc(act)+'</div>'+
+    '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span><span class="feed-role">'+esc(act)+'</span>'+
+    (model?(' &middot; '+model):'')+(since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'')+'</div></div>';
 }
 function renderWork(list){
   lastWork=list;
@@ -6407,11 +6429,15 @@ function renderWork(list){
     // rather than reporting a fleet-wide fact about a list scoped to nobody.
     if(currentScope==='mine'&&!ccMeUsername){
       el.innerHTML='<div class="me-signin">'+ccSignInCTA('Sign in with GitHub')+' to see your own work here. '
-        +'Switch back to <b>All contributors</b> for everything in flight across the hive.</div>';
+        +'Switch back to <b>Everyone</b> for everything in flight across the hive.</div>';
       return;
     }
     var msg;
-    if(currentScope==='mine'){
+    if(currentScope==='hive'){
+      msg=(currentFilter==='done')
+        ?'Done lists contributor completions only; switch to Everyone.'
+        :('No hive agent is holding an issue or PR'+(currentFilter!=='all'?' for this filter.':' right now.'));
+    }else if(currentScope==='mine'){
       msg=(currentFilter==='done')
         ?'You have no completed tasks yet — finished work will appear here.'
         :('You have no work in flight'+(currentFilter!=='all'?' for this filter.':'.'));
@@ -6432,7 +6458,8 @@ function renderWork(list){
   var priorDetails=el.querySelectorAll('details.prompt-preview[open]');
   for(var p=0;p<priorDetails.length;p++){var pk=priorDetails[p].getAttribute('data-wkey');if(pk)openKeys[pk]=true;}
   el.innerHTML=shown.map(function(w){
-    var who=w.github_username?('<span class="feed-role">'+esc(w.github_username)+'</span>'):'';
+    if(w.who==='hive')return workHiveRowHTML(w);
+    var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+esc(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">reworking PR'+(w.mode?(' ('+esc(w.mode)+')'):'')+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus

@@ -1201,6 +1201,19 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		heldCount = s.contributeHub.HeldCount()
 		umbrellaCount, humanOnlyCount = s.contributeHub.ExcludedCounts()
 	}
+	// hivecommons/hive#23606: the hive's own agents holding an issue or PR,
+	// as sanitized rows beside the contributor rows. Public-safe by
+	// construction (fleetHiveWork copies named fields only), so the same
+	// rows go to every viewer.
+	if hive := s.hiveFleetWork(); len(hive) > 0 {
+		snap.Work = append(snap.Work, hive...)
+		sort.SliceStable(snap.Work, func(i, j int) bool {
+			if snap.Work[i].Repo != snap.Work[j].Repo {
+				return snap.Work[i].Repo < snap.Work[j].Repo
+			}
+			return snap.Work[i].Number < snap.Work[j].Number
+		})
+	}
 	// #7317 item 3: the live pane tail is gated exactly like the stored one on
 	// /api/contribute/runs — see paneTailViewer. The snapshot builds it for
 	// every viewer (it is a bounded copy, cheap) and this boundary decides who
