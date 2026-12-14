@@ -173,10 +173,16 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	cavemanMissing := false
 	if backend == "claude" && !isInference {
 		var cavemanRepaired bool
+		// Repair is allowed even when CavemanMode is empty: repairCavemanForAgent
+		// uninstalls first and its reinstall early-returns on empty mode, so for
+		// agents that never asked for caveman this is an uninstall-only cleanup
+		// of a broken registration. Without it, a missing hook in a shared/manual
+		// install re-probes, re-disables and re-observes on every launch forever
+		// (#23846); with it, the second probe finds no registration and stops.
 		cavemanMissing, cavemanHealthy, cavemanRepaired = probeAndRepairCaveman(
 			func() (bool, bool) { return m.cavemanHooksMissing(agent) },
 			func() { m.repairCavemanForAgent(agent, backend) },
-			agent.Config.CavemanMode != "",
+			true,
 		)
 		if cavemanRepaired {
 			// A surviving pane still runs the CLI that loaded the broken
