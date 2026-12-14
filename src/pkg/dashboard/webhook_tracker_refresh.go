@@ -399,6 +399,7 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 	s.recordMergedSnapshots(snaps)
 	s.forgetClosedSnapshots(snaps)
 	s.noteClosedSnapshots(snaps)
+	s.forgetClosedStageRecords(snaps)
 	s.notePushedSnapshots(snaps)
 	if s.deps != nil && s.deps.ApplyWebhookItems != nil {
 		s.deps.ApplyWebhookItems(snaps)
@@ -463,6 +464,46 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 	// revocation reassigns the session, which reads the snapshot.
 	s.preemptBlockedSnapshots(snaps)
 	return changed
+}
+
+// forgetClosedStageRecords drops stage-store records for closed or merged PRs
+// (except close-first supersession records whose copy is still polled), keeping
+// the stage store aligned with the open-item snapshot so the contributor card
+// and the Rework queue panel agree (hivecommons/hive#23893).
+func (s *Server) forgetClosedStageRecords(snaps []github.WebhookItemSnapshot) {
+	if s == nil || len(snaps) == 0 {
+		return
+	}
+	qualify := s.mergedRepoQualifier()
+	srvStore := s.stageStoreOrShared()
+	var hubStore *stagelabels.Store
+	if s.contributeHub != nil && s.contributeHub.stageStore != nil && s.contributeHub.stageStore != srvStore {
+		hubStore = s.contributeHub.stageStore
+	}
+	for _, snap := range snaps {
+		if !snap.IsPR || snap.Open() || snap.Number <= 0 || strings.TrimSpace(snap.Repo) == "" {
+			continue
+		}
+		repo := qualify(snap.Repo)
+		keys := []string{stagelabels.Key(repo, snap.Number)}
+		if rawKey := stagelabels.Key(snap.Repo, snap.Number); rawKey != keys[0] {
+			keys = append(keys, rawKey)
+		}
+		for _, store := range []*stagelabels.Store{srvStore, hubStore} {
+			if store == nil {
+				continue
+			}
+			for _, key := range keys {
+				if rec, ok := store.Get(key); ok && !rec.SupersededClosedFirst {
+					store.Forget(key)
+				}
+			}
+		}
+		if s.contributeHub != nil {
+			s.contributeHub.reworkCacheNoteClosed(repo, snap.Number)
+			s.contributeHub.forgetClosedQueuedFixes(repo, snap.Number)
+		}
+	}
 }
 
 // notePushedSnapshots books the head each open PR re-read reports on its

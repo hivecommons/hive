@@ -1,12 +1,16 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/forgestate"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -17,9 +21,12 @@ import (
 // (a) the relay's parallel capacity, (b) every work item in flight when that
 // capacity is above 1, and (c) whether each item is NEW work or REWORK of one
 // of the contributor's own red PRs — "so I can see whether the clankers are
-// getting the rework our labels claim they should get". Everything here is
-// derived from state the hub already holds (connection tasks, the fix
-// scheduler behind stage 072, the stage-label store); nothing calls GitHub.
+// getting the rework our labels claim they should get". Most state comes from
+// what the hub already holds (connection tasks, the fix scheduler behind stage
+// 072, the stage-label store, the open-PR index and forge cache); when neither
+// the open-PR index nor the forge cache knows whether a candidate is still
+// open, a bounded, cached GitHub check resolves it, and PRs whose state
+// remains unknown are omitted rather than shown as awaiting rework (#23893).
 
 const (
 	// FleetWorkKindNew marks an in-flight item that is a fresh issue claim or
@@ -127,6 +134,22 @@ type FleetRework struct {
 	PendingReworkBlocked string `json:"pending_rework_blocked,omitempty"`
 }
 
+const (
+	reworkPRCacheOpenTTL     = 5 * time.Minute
+	reworkPRCacheClosedTTL   = 30 * time.Minute
+	reworkPRCacheUnknownTTL  = time.Minute
+	reworkPRCacheMaxEntries  = 1024
+	reworkPRLookupMaxPerPass = 10
+	reworkPRLookupTimeout    = 3 * time.Second
+	reworkPRLookupRESTCaller = "hive:fleet_rework_state"
+)
+
+type reworkPRCacheEntry struct {
+	open  bool
+	known bool
+	at    time.Time
+}
+
 // stageStoreOrShared returns the injected stage store or the process-wide one.
 func (h *ContributeWSHub) stageStoreOrShared() *stagelabels.Store {
 	if h != nil && h.stageStore != nil {
@@ -139,6 +162,29 @@ func (h *ContributeWSHub) stageStoreOrShared() *stagelabels.Store {
 // cache the hive already holds (never a GitHub call): known=false when the
 // cache has no entry. prOpenFn is the test seam.
 func (h *ContributeWSHub) prOpenState(repo string, number int) (open, known bool) {
+	return h.prOpenStateFor(repo, number, stagelabels.Record{}, false, time.Time{})
+}
+
+func (h *ContributeWSHub) forgeStateRepoKey(fs *forgestate.Store, repo string) string {
+	canon := h.canonicalRepoKey(repo)
+	if canon == "" {
+		canon = repo
+	}
+	if _, held := fs.Snapshot(canon); held {
+		return canon
+	}
+	if _, short, ok := strings.Cut(canon, "/"); ok && short != "" {
+		if _, held := fs.Snapshot(short); held {
+			return short
+		}
+	}
+	return canon
+}
+
+// prOpenStateFor checks the forge cache for repo#number, consulting open PRs,
+// explicit removal tombstones, and complete non-stale repo snapshots whose
+// last reconcile did not predate the rework evidence.
+func (h *ContributeWSHub) prOpenStateFor(repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt time.Time) (open, known bool) {
 	if h.prOpenFn != nil {
 		return h.prOpenFn(repo, number)
 	}
@@ -149,11 +195,314 @@ func (h *ContributeWSHub) prOpenState(repo string, number int) (open, known bool
 	if fs == nil {
 		return false, false
 	}
-	item, ok := fs.PR(repo, number)
-	if !ok {
+	fsRepo := h.forgeStateRepoKey(fs, repo)
+	if item, ok := fs.PR(fsRepo, number); ok {
+		return item.Open(), true
+	}
+	if tombAt, tomb := fs.PRTombstone(fsRepo, number); tomb {
+		if !predatesEvidence(tombAt, rec, hasRec, enqueuedAt) {
+			return false, true
+		}
 		return false, false
 	}
-	return item.Open(), true
+	if snap, held := fs.Snapshot(fsRepo); held && snap.Ready && !snap.Stale && !snap.LastGoodAt.IsZero() {
+		if !predatesEvidence(snap.LastGoodAt, rec, hasRec, enqueuedAt) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func (h *ContributeWSHub) canLookupPROpenState() bool {
+	if h == nil {
+		return false
+	}
+	if h.prLookupFn != nil {
+		return true
+	}
+	return h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil && h.server.deps.GHClient.GoGitHub() != nil
+}
+
+func reworkPRCacheTTL(e reworkPRCacheEntry) time.Duration {
+	if !e.known {
+		return reworkPRCacheUnknownTTL
+	}
+	if e.open {
+		return reworkPRCacheOpenTTL
+	}
+	return reworkPRCacheClosedTTL
+}
+
+func (h *ContributeWSHub) reworkPRCacheKey(repo string, number int) string {
+	canon := h.canonicalRepoKey(repo)
+	if canon == "" {
+		canon = repo
+	}
+	return stagelabels.Key(canon, number)
+}
+
+func (h *ContributeWSHub) cachedPROpenState(repo string, number int, now time.Time) (open, known, cached bool) {
+	if h == nil {
+		return false, false, false
+	}
+	key := h.reworkPRCacheKey(repo, number)
+	h.reworkPRCacheMu.Lock()
+	defer h.reworkPRCacheMu.Unlock()
+	e, ok := h.reworkPRCache[key]
+	if !ok || now.Sub(e.at) > reworkPRCacheTTL(e) {
+		return false, false, false
+	}
+	return e.open, e.known, true
+}
+
+func (h *ContributeWSHub) storeReworkPRCache(repo string, number int, open, known bool, now time.Time) {
+	if h == nil {
+		return
+	}
+	key := h.reworkPRCacheKey(repo, number)
+	h.reworkPRCacheMu.Lock()
+	defer h.reworkPRCacheMu.Unlock()
+	if h.reworkPRCache == nil {
+		h.reworkPRCache = map[string]reworkPRCacheEntry{}
+	}
+	if len(h.reworkPRCache) >= reworkPRCacheMaxEntries {
+		for k, e := range h.reworkPRCache {
+			if now.Sub(e.at) > reworkPRCacheTTL(e) {
+				delete(h.reworkPRCache, k)
+			}
+		}
+		if len(h.reworkPRCache) >= reworkPRCacheMaxEntries {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, e := range h.reworkPRCache {
+				if oldestKey == "" || e.at.Before(oldestAt) {
+					oldestKey, oldestAt = k, e.at
+				}
+			}
+			if oldestKey != "" {
+				delete(h.reworkPRCache, oldestKey)
+			}
+		}
+	}
+	h.reworkPRCache[key] = reworkPRCacheEntry{open: open, known: known, at: now}
+}
+
+func (h *ContributeWSHub) reworkCacheNoteClosed(repo string, number int) {
+	if h == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return
+	}
+	h.storeReworkPRCache(repo, number, false, true, time.Now())
+}
+
+func (h *ContributeWSHub) forgetClosedStageRecord(repo string, number int) {
+	if h == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return
+	}
+	canon := h.canonicalRepoKey(repo)
+	if canon == "" {
+		canon = repo
+	}
+	keys := []string{stagelabels.Key(canon, number)}
+	if rawKey := stagelabels.Key(repo, number); rawKey != keys[0] {
+		keys = append(keys, rawKey)
+	}
+	forgetIn := func(store *stagelabels.Store) {
+		if store == nil {
+			return
+		}
+		for _, key := range keys {
+			if rec, ok := store.Get(key); ok && !rec.SupersededClosedFirst {
+				store.Forget(key)
+			}
+		}
+	}
+	hubStore := h.stageStoreOrShared()
+	forgetIn(hubStore)
+	if h.server != nil {
+		if srvStore := h.server.stageStoreOrShared(); srvStore != hubStore {
+			forgetIn(srvStore)
+		}
+	}
+}
+
+func (h *ContributeWSHub) forgetClosedQueuedFixes(repo string, number int) {
+	if h == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return
+	}
+	canon := h.canonicalRepoKey(repo)
+	if canon == "" {
+		canon = repo
+	}
+	keys := []string{fixqueue.Key(canon, number)}
+	if rawKey := fixqueue.Key(repo, number); rawKey != keys[0] {
+		keys = append(keys, rawKey)
+	}
+	h.fixQueueMu.Lock()
+	sched := h.fixSched
+	owners := map[string]bool{}
+	for user, owned := range h.fixOwners {
+		for _, k := range keys {
+			if owned[k] {
+				owners[user] = true
+			}
+		}
+	}
+	for _, k := range keys {
+		h.forgetFixRecoveryLocked(k)
+	}
+	h.fixQueueMu.Unlock()
+	if sched == nil {
+		return
+	}
+	for user := range owners {
+		sched.RemoveFor(user, canon, number, fixRemovePRClosed)
+		if canon != repo {
+			sched.RemoveFor(user, repo, number, fixRemovePRClosed)
+		}
+		for _, k := range keys {
+			h.forgetFixOwner(user, k)
+		}
+	}
+}
+
+type reworkLookupTarget struct {
+	repo   string
+	number int
+}
+
+// warmReworkPRStates resolves uncached open/closed state for connected
+// contributors' rework candidates outside hub and connection locks.
+func (h *ContributeWSHub) warmReworkPRStates(open openPRIndex) {
+	if !h.canLookupPROpenState() {
+		return
+	}
+	seenUsers := map[string]bool{}
+	var users []string
+	h.mu.RLock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		user := ""
+		if c.profile != nil {
+			user = strings.TrimSpace(c.profile.GitHubUsername)
+		}
+		c.mu.Unlock()
+		if user == "" {
+			continue
+		}
+		lower := strings.ToLower(user)
+		if !seenUsers[lower] {
+			seenUsers[lower] = true
+			users = append(users, user)
+		}
+	}
+	h.mu.RUnlock()
+	h.warmReworkPRStatesForUsers(users, open)
+}
+
+func (h *ContributeWSHub) warmReworkPRStatesForUsers(users []string, open openPRIndex) {
+	if !h.canLookupPROpenState() || len(users) == 0 {
+		return
+	}
+	store := h.stageStoreOrShared()
+	sched := h.fixQueue()
+	now := time.Now()
+	seen := map[string]bool{}
+	var targets []reworkLookupTarget
+	consider := func(repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt time.Time) {
+		if len(targets) >= reworkPRLookupMaxPerPass || repo == "" || number <= 0 {
+			return
+		}
+		if hasRec && (rec.Stage == stagelabels.AdoptedByHive || rec.Superseded()) {
+			return
+		}
+		if open.vouches(repo) && (!open.closed(repo, number) || !open.predates(rec, hasRec, enqueuedAt)) {
+			return
+		}
+		if _, known := h.prOpenStateFor(repo, number, rec, hasRec, enqueuedAt); known {
+			return
+		}
+		if _, _, cached := h.cachedPROpenState(repo, number, now); cached {
+			return
+		}
+		key := h.reworkPRCacheKey(repo, number)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		targets = append(targets, reworkLookupTarget{repo: repo, number: number})
+	}
+	for _, user := range users {
+		if sched != nil {
+			for _, it := range sched.Queued(user) {
+				var rec stagelabels.Record
+				var hasRec bool
+				if store != nil {
+					rec, hasRec = store.Get(stagelabels.Key(it.Repo, it.Number))
+				}
+				consider(it.Repo, it.Number, rec, hasRec, it.EnqueuedAt)
+			}
+		}
+		if store != nil {
+			for _, ai := range store.ByAuthor(user, stagelabels.ReturnedToContributor) {
+				repo, number := splitStageKey(ai.Key)
+				consider(repo, number, ai.Record, true, time.Time{})
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	baseCtx := context.Background()
+	if h.server != nil && h.server.deps != nil && h.server.deps.Ctx != nil {
+		baseCtx = h.server.deps.Ctx
+	}
+	ctx, cancel := context.WithTimeout(github.WithRESTCaller(baseCtx, reworkPRLookupRESTCaller), reworkPRLookupTimeout)
+	defer cancel()
+	for _, tgt := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		isOpen, known := h.fetchPROpenState(ctx, tgt.repo, tgt.number)
+		h.storeReworkPRCache(tgt.repo, tgt.number, isOpen, known, time.Now())
+		if known && !isOpen {
+			h.forgetClosedStageRecord(tgt.repo, tgt.number)
+			h.forgetClosedQueuedFixes(tgt.repo, tgt.number)
+		}
+	}
+}
+
+func (h *ContributeWSHub) fetchPROpenState(ctx context.Context, repo string, number int) (open, known bool) {
+	canon := h.canonicalRepoKey(repo)
+	if canon == "" {
+		canon = repo
+	}
+	if h.prLookupFn != nil {
+		return h.prLookupFn(ctx, canon, number)
+	}
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return false, false
+	}
+	client := h.server.deps.GHClient
+	if mode, _ := client.APIBudgetMode(); mode == github.APIBudgetCritical {
+		return false, false
+	}
+	gh := client.GoGitHub()
+	if gh == nil {
+		return false, false
+	}
+	owner, name, ok := strings.Cut(strings.TrimSpace(canon), "/")
+	if !ok || owner == "" || name == "" || number <= 0 {
+		return false, false
+	}
+	pr, resp, err := gh.PullRequests.Get(ctx, owner, name, number)
+	if err != nil {
+		if resp != nil && resp.Response != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+			return false, true
+		}
+		return false, false
+	}
+	isOpen := !pr.GetMerged() && pr.GetMergedAt().Time.IsZero() && strings.EqualFold(pr.GetState(), "open")
+	return isOpen, true
 }
 
 // reworkCandidateOpen reports whether a rework candidate is still an open
@@ -171,10 +520,16 @@ func (h *ContributeWSHub) reworkCandidateOpen(open openPRIndex, repo string, num
 // decides, unless the listing predates the evidence that the PR is open (a
 // 071/072 record observed, or the fix enqueued, after the listing ran):
 // then the index steps aside. Otherwise the forge cache decides when it
-// knows the PR; otherwise owedRework's unseen bound on the stage record.
+// knows the PR, then the bounded GitHub lookup cache; when live lookup is
+// configured and open/closed remains unknown, it is omitted rather than
+// shown as awaiting rework. When no GitHub lookup is configured, owedRework's
+// unseen bound decides.
 func (h *ContributeWSHub) reworkCandidateGone(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) string {
 	if hasRec && rec.Stage == stagelabels.AdoptedByHive {
 		return fleetReworkGoneAdopted
+	}
+	if hasRec && rec.Superseded() {
+		return fleetReworkGoneSuperseded
 	}
 	if open.vouches(repo) {
 		if !open.closed(repo, number) {
@@ -185,17 +540,23 @@ func (h *ContributeWSHub) reworkCandidateGone(open openPRIndex, repo string, num
 		}
 		open = openPRIndex{}
 	}
-	if isOpen, known := h.prOpenState(repo, number); known {
+	if isOpen, known := h.prOpenStateFor(repo, number, rec, hasRec, enqueuedAt); known {
 		if isOpen {
 			return ""
 		}
 		return fleetReworkGoneForgeClosed
 	}
+	if isOpen, known, cached := h.cachedPROpenState(repo, number, now); cached && known {
+		if isOpen {
+			return ""
+		}
+		return fleetReworkGoneLookupClosed
+	}
+	if h.canLookupPROpenState() {
+		return fleetReworkGoneStateUnknown
+	}
 	if !hasRec {
 		return ""
-	}
-	if rec.Superseded() {
-		return fleetReworkGoneSuperseded
 	}
 	if !owedRework(open, repo, number, rec, now) {
 		return fleetReworkGoneUnseen
@@ -407,10 +768,18 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 	for _, it := range sched.Queued(user) {
 		rec, hasRec := store.Get(stagelabels.Key(it.Repo, it.Number))
 		if gone := h.reworkCandidateGone(open, it.Repo, it.Number, rec, hasRec, it.EnqueuedAt, now); gone != "" {
+			if gone == fleetReworkGoneStateUnknown {
+				// Open/closed state could not be verified: keep the fix
+				// queued for dispatch-time check, but do not show on card.
+				continue
+			}
 			// Merged, closed or adopted while queued: nothing left for the
 			// relay to fix, and handing it out would waste the agent's turn.
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveFleetCardPrefix+gone)
 			h.forgetFixOwner(user, it.Key())
+			if gone == fleetReworkGoneForgeClosed || gone == fleetReworkGoneLookupClosed {
+				h.forgetClosedStageRecord(it.Repo, it.Number)
+			}
 			continue
 		}
 		out.FixQueueDepth++
@@ -435,7 +804,13 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 			continue
 		}
 		repo, number := splitStageKey(ai.Key)
-		if repo == "" || number == 0 || !h.reworkCandidateOpen(open, repo, number, ai.Record, true, time.Time{}, now) {
+		if repo == "" || number == 0 {
+			continue
+		}
+		if gone := h.reworkCandidateGone(open, repo, number, ai.Record, true, time.Time{}, now); gone != "" {
+			if gone == fleetReworkGoneForgeClosed || gone == fleetReworkGoneLookupClosed {
+				h.forgetClosedStageRecord(repo, number)
+			}
 			continue
 		}
 		pr := FleetReworkPR{Repo: repo, Number: number, Stage: ai.Record.Stage.Label()}

@@ -1603,6 +1603,13 @@ type ContributeWSHub struct {
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
+	// reworkPRCache caches bounded live PR open/closed checks when neither
+	// openPRIndex nor the forge cache knows whether a stage-072 PR is still
+	// open (hivecommons/hive#23893). Guarded by reworkPRCacheMu.
+	reworkPRCacheMu sync.Mutex
+	reworkPRCache   map[string]reworkPRCacheEntry
+	// prLookupFn overrides the live GitHub PR open-state lookup; a test hook.
+	prLookupFn func(ctx context.Context, repo string, number int) (open, known bool)
 	// fixFailedSig is closed (and replaced) whenever a relay reports a
 	// fix-pr task failed, waking a Nudge that is waiting to learn whether its
 	// dispatch was refused (hivecommons/hive#14668). fixAckGrace overrides
