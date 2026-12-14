@@ -1037,10 +1037,18 @@ type StatusPayload struct {
 	// ReclaimDeadline is the provisioner's RFC3339 first-run deadline, when a
 	// hub (or a heartbeat push) supplies one. The onboarding status resolver
 	// reads it as its last fallback; empty means no reclaim clock.
-	ReclaimDeadline   string             `json:"reclaim_deadline,omitempty"`
-	InferenceBackends []InferenceBackend `json:"inferenceBackends,omitempty"`
-	SystemAlerts      []SystemAlert      `json:"systemAlerts,omitempty"`
-	HubBanner         *HubBannerState    `json:"hubBanner,omitempty"`
+	ReclaimDeadline string `json:"reclaim_deadline,omitempty"`
+	// OwnerProviderLogins names the AI providers whose credential the owner
+	// established by their own action — a dashboard sign-in or an in-agent
+	// /login — rather than a credential provisioning staged (an env token the
+	// pack injected). The getting-started gate's logins step reads it so a
+	// staged credential on a fresh placeholder never satisfies "sign in to a
+	// model provider". Populated at status build from the agent manager's
+	// credential provenance; absent means "none or not yet known".
+	OwnerProviderLogins []string           `json:"ownerProviderLogins,omitempty"`
+	InferenceBackends   []InferenceBackend `json:"inferenceBackends,omitempty"`
+	SystemAlerts        []SystemAlert      `json:"systemAlerts,omitempty"`
+	HubBanner           *HubBannerState    `json:"hubBanner,omitempty"`
 	// Platform surfaces the v4 spoke capabilities — the configured forge, the
 	// mint token service state, and the skills registry. It is additive and
 	// nil-safe: a github-only, mint-off hive with no skills dir still gets a
@@ -1260,10 +1268,17 @@ type FrontendAgent struct {
 	// names it instead of a generic needs-login.
 	CredentialBridgeBroken bool `json:"credentialBridgeBroken,omitempty"`
 
-	AuthAvailable   bool   `json:"authAvailable"`
-	AuthKnown       bool   `json:"authKnown"`
-	CLI             string `json:"cli"`
-	Model           string `json:"model"`
+	AuthAvailable bool   `json:"authAvailable"`
+	AuthKnown     bool   `json:"authKnown"`
+	CLI           string `json:"cli"`
+	Model         string `json:"model"`
+	// ModelOwner / BackendOwner record WHO last set Model / Backend (pack,
+	// operator, spec). The getting-started gate reads them to tell a method or
+	// model the owner picked from one the provisioning pack supplied: a
+	// pack-owned pair is a provisioning default, not an owner choice
+	// (#22979 follow-up).
+	ModelOwner      string `json:"modelOwner,omitempty"`
+	BackendOwner    string `json:"backendOwner,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	Cadence         string `json:"cadence"`
 	Doing           string `json:"doing"`
@@ -3664,6 +3679,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 		onboardingCfg = s.deps.Config
 	}
 	status.OnboardingIssues = onboardingIssuesFor(status, onboardingCfg)
+	// Credential provenance for the gate: which providers the owner actually
+	// signed in to, as opposed to ones provisioning staged a token for.
+	status.OwnerProviderLogins = s.ownerProviderLogins()
 	status.Onboarding = onboardingStatusFor(status, onboardingCfg)
 
 	status.InferenceBackends = s.buildInferenceBackends()
