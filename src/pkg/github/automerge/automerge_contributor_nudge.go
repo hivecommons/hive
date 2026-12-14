@@ -750,7 +750,7 @@ func (c *Engine) noteParkedIssue(ctx context.Context, store *stagelabels.Store, 
 			_, _, err = c.gh.Issues.EditComment(ctx, obs.Owner, obs.Repo, existing.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}) // writeback:gated
 		}
 	} else {
-		_, _, err = c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)})
+		_, _, err = c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)}) // writeback:solicited replaces the contributor's one fix nudge, posted once per park on their own PR
 		if err == nil {
 			posted = 1
 		}
