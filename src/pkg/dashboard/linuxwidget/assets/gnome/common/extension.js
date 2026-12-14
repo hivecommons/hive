@@ -29,6 +29,17 @@ const GAUGE_W = 44;
 const GAUGE_H = 36;
 const CARD_WIDTH = {'activity-detail': 340, 'activity': 300};
 
+// Card opacity (#23885, the GNOME side of #23879). The card sits inside this
+// indicator's own popup, whose content box carries the Shell theme's opaque
+// background, border, shadow and padding: a translucent card shows the desktop
+// only when that box is see-through too. These inline styles go on this
+// indicator's menu box and its one item, never on any other Shell menu.
+const MENU_TRANSLUCENT_STYLE = 'background-color: transparent; border: none; box-shadow: none; padding: 0;';
+const ITEM_TRANSLUCENT_STYLE = 'padding: 0;';
+// Below the core's shadow threshold the card's text (St inherits it into
+// every label) gets a soft shadow so it stays readable on a busy wallpaper.
+const TEXT_SHADOW_STYLE = ' text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);';
+
 function px(n) {
     return `${Math.round(n)}px`;
 }
@@ -218,6 +229,11 @@ export default class HiveWidgetExtension extends Extension {
         this._session = new Soup.Session({timeout: 20});
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
+        // The card opacity the user picks in the extension's preferences.
+        this._settings = this._openSettings();
+        this._opacityId = this._settings
+            ? this._settings.connect('changed::card-opacity', () => this._render())
+            : 0;
 
         this._button = new PanelMenu.Button(0.0, Cfg.HIVE_LABEL ? `Hive ${Cfg.WIDGET_ID} (${Cfg.HIVE_LABEL})` : `Hive ${Cfg.WIDGET_ID}`, false);
         this._dot = label('●', '#8b949e', 11);
@@ -255,6 +271,10 @@ export default class HiveWidgetExtension extends Extension {
             this._interface.disconnect(this._schemeId);
         this._interface = null;
         this._schemeId = 0;
+        if (this._settings && this._opacityId)
+            this._settings.disconnect(this._opacityId);
+        this._settings = null;
+        this._opacityId = 0;
         if (this._button) {
             this._button.destroy();
             this._button = null;
@@ -317,6 +337,31 @@ export default class HiveWidgetExtension extends Extension {
         }
     }
 
+    // _openSettings reads this widget's GSettings schema (metadata.json
+    // settings-schema). gnome-extensions compiles it on install; an extension
+    // unpacked by hand without glib-compile-schemas has none, and then the
+    // card stays fully opaque instead of the extension failing to enable.
+    _openSettings() {
+        try {
+            return this.getSettings();
+        } catch (e) {
+            console.warn(`Hive ${Cfg.WIDGET_ID}: no settings schema, card opacity fixed at 100%: ${e.message}`);
+            return null;
+        }
+    }
+
+    _cardOpacity() {
+        return this._settings ? this._settings.get_int('card-opacity') : 100;
+    }
+
+    // _applyPopupTranslucency makes this indicator's own popup see-through
+    // while the card is translucent, and hands it back to the Shell theme
+    // when the card is opaque again.
+    _applyPopupTranslucency(translucent) {
+        this._button.menu.box.set_style(translucent ? MENU_TRANSLUCENT_STYLE : null);
+        this._item.set_style(translucent ? ITEM_TRANSLUCENT_STYLE : null);
+    }
+
     _preferDark() {
         try {
             return this._interface.get_string('color-scheme') === 'prefer-dark';
@@ -328,14 +373,16 @@ export default class HiveWidgetExtension extends Extension {
     _render() {
         if (!this._cardBox)
             return;
-        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css', Cfg.HIVE_LABEL);
+        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css', Cfg.HIVE_LABEL, this._cardOpacity());
         const C = card.palette;
+        this._applyPopupTranslucency(C.opacity < 100);
         this._dot.set_style(`color: ${card.online ? C.ok : C.error}; font-size: 11px;`);
         this._headline.text = card.compact.text;
 
         this._cardBox.destroy_all_children();
         const width = CARD_WIDTH[card.widget] || 260;
-        this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;`);
+        const shadow = C.textShadow ? TEXT_SHADOW_STYLE : '';
+        this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;${shadow}`);
 
         const head = row([label(card.heading, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
         if (card.badge)

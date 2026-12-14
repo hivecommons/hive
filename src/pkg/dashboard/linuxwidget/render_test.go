@@ -147,7 +147,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		if pkg.Name != uuid || pkg.ID != uuid || pkg.Extension() != ".zip" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
-		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "stylesheet.css"}
+		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + id + ".gschema.xml", "stylesheet.css"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
 			t.Errorf("%s: files = %v, want %v", id, got, want)
 		}
