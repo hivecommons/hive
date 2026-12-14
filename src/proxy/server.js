@@ -1331,6 +1331,14 @@ const publicAssetProxy = createProxyMiddleware({
 for (const assetPath of GO_PUBLIC_ASSET_PATHS) {
   app.get(assetPath, publicAssetProxy);
 }
+// The operator branding stylesheet is served by the Go API from the data
+// volume, so it is not an embedded static asset and cannot live in
+// dashboard_public_assets.json (that list is pinned to embedded files). It
+// still must reach the Go API unauthenticated: the served index links it, and
+// a stylesheet cannot require a session. Without this route the gateway's
+// asset-like fallback answered it with a plain 404 and the browser refused
+// the text/plain body as CSS on every load.
+app.get('/branding/custom.css', publicAssetProxy);
 
 app.use(express.static(STATIC_DIR, { index: false }));
 
