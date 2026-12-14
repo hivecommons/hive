@@ -26,11 +26,16 @@ const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-activity-detail.json";
 const DATA_CACHE = "/tmp/hive-widget-data-activity-detail.json";
 // The card draws every item the payload carries (bounded server-side at 40)
-// inside a scrollable body; the body height is drag-resizable and persisted.
+// inside a scrollable body; the body height and the card width are
+// drag-resizable and persisted.
 const HEIGHT_KEY = "hive-activity-detail-widget-height";
 const HEIGHT_MIN = 120;
 const HEIGHT_MAX = 900;
 const HEIGHT_DEFAULT = 260;
+const WIDTH_KEY = "hive-activity-detail-widget-width";
+const WIDTH_MIN = 280;
+const WIDTH_MAX = 900;
+const WIDTH_DEFAULT = 340;
 const TITLE_MAX = 30;
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
@@ -149,13 +154,18 @@ const onDragStart = (e) => {
   e.preventDefault();
 };
 
-// render() runs again on every poll (refreshFrequency), so the body height
-// lives at module scope like POSITION, not in component state, or a resize
-// would snap back at the next refresh. Reads localStorage once.
+// render() runs again on every poll (refreshFrequency), so the body height and
+// the card width live at module scope like POSITION, not in component state,
+// or a resize would snap back at the next refresh. Reads localStorage once.
 let widgetHeight = HEIGHT_DEFAULT;
 try {
   const storedH = Number(localStorage.getItem(HEIGHT_KEY));
   if (storedH >= HEIGHT_MIN && storedH <= HEIGHT_MAX) widgetHeight = storedH;
+} catch (e) { /* ignore */ }
+let widgetWidth = WIDTH_DEFAULT;
+try {
+  const storedW = Number(localStorage.getItem(WIDTH_KEY));
+  if (storedW >= WIDTH_MIN && storedW <= WIDTH_MAX) widgetWidth = storedW;
 } catch (e) { /* ignore */ }
 
 export const render = ({ output }) => {
@@ -179,7 +189,8 @@ export const render = ({ output }) => {
   const haveSplit = d && typeof d.backlogIssues === "number" && typeof d.backlogPRs === "number";
 
   const container = {
-    position: "fixed", top: pos.top, left: pos.left, width: 340, boxSizing: "border-box",
+    position: "fixed", top: pos.top, left: pos.left, width: widgetWidth,
+    minWidth: WIDTH_MIN, maxWidth: WIDTH_MAX, boxSizing: "border-box",
     background: C.background, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
     borderRadius: C.radius, border: `1px solid ${C.border}`, padding: 14,
     fontFamily: C.font, fontSize: C.fontSize, color: C.text, lineHeight: 1.4, zIndex: 9999,
@@ -188,20 +199,30 @@ export const render = ({ output }) => {
   const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
   const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
   const linkRow = { ...row, textDecoration: "none", color: C.text };
-  // Persisted, drag-resizable body height (bottom-right grip below the rows).
+  // Persisted, drag-resizable body height and card width (bottom-right grip
+  // below the rows). The grip tracks both axes: horizontal drag widens the
+  // card, vertical drag grows the scroll body.
   const onResizeStart = (e) => {
     e.preventDefault();
+    const startX = e.clientX;
     const startY = e.clientY;
+    const startW = widgetWidth;
     const startH = widgetHeight;
+    const el = e.target.closest("[data-hive-widget]");
     const move = (ev) => {
+      widgetWidth = Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, startW + (ev.clientX - startX)));
       widgetHeight = Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, startH + (ev.clientY - startY)));
+      if (el) el.style.width = widgetWidth + "px";
       const body = document.querySelector("[data-hive-widget-body]");
       if (body) body.style.maxHeight = widgetHeight + "px";
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      try { localStorage.setItem(HEIGHT_KEY, String(widgetHeight)); } catch (e2) { /* ignore */ }
+      try {
+        localStorage.setItem(WIDTH_KEY, String(widgetWidth));
+        localStorage.setItem(HEIGHT_KEY, String(widgetHeight));
+      } catch (e2) { /* ignore */ }
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -243,7 +264,7 @@ export const render = ({ output }) => {
 
           <div
             data-hive-widget-body
-            style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, maxHeight: widgetHeight, overflowY: "auto", overscrollBehavior: "contain" }}
+            style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, maxHeight: widgetHeight, overflowY: "auto", overflowX: "auto", overscrollBehavior: "contain" }}
           >
             {items.map((it, i) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
@@ -289,7 +310,7 @@ export const render = ({ output }) => {
           <div
             onMouseDown={onResizeStart}
             title="Drag to resize"
-            style={{ cursor: "ns-resize", textAlign: "right", color: C.muted, fontSize: 9, marginTop: 4, userSelect: "none" }}
+            style={{ cursor: "nwse-resize", textAlign: "right", color: C.muted, fontSize: 9, marginTop: 4, userSelect: "none" }}
           >⤡ resize</div>
         </div>
       )}

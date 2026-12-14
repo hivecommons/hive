@@ -1,0 +1,82 @@
+package dashboard
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestActivityDetailWidgetResizesBothAxes pins the activity-detail widget's
+// window-style resizing contract (hivecommons/hive): the bottom-right grip
+// tracks both axes, the card width is a persisted module-scope value separate
+// from the body height, and the scroll body allows horizontal overflow so a
+// wide row scrolls instead of clipping. The widget is an authoring copy, so
+// this reads the source rather than rendering it.
+func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
+	const authoring = "../../../dashboard/ubersicht/activity-detail.widget.jsx"
+	data, err := os.ReadFile(authoring)
+	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skip("authoring activity-detail widget copy not present (module-only checkout)")
+		}
+		t.Fatalf("reading %s: %v", authoring, err)
+	}
+	source := string(data)
+
+	// Named constants: the width key, clamp bounds and default must exist so
+	// the clamp is not expressed as a magic number.
+	for _, want := range []string{
+		`const WIDTH_KEY = "hive-activity-detail-widget-width";`,
+		"const WIDTH_MIN = 280;",
+		"const WIDTH_MAX = 900;",
+		"const WIDTH_DEFAULT = 340;",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget is missing the width constant %s", want)
+		}
+	}
+
+	// Module-scope width state, seeded from localStorage once at load, and
+	// written back alongside the height on drag end.
+	for _, want := range []string{
+		"let widgetWidth = WIDTH_DEFAULT;",
+		"localStorage.getItem(WIDTH_KEY)",
+		"localStorage.setItem(WIDTH_KEY",
+		"localStorage.setItem(HEIGHT_KEY",
+		"const startX = e.clientX;",
+		"const startY = e.clientY;",
+		"startW + (ev.clientX - startX)",
+		"startH + (ev.clientY - startY)",
+		"el.style.width = widgetWidth",
+		"body.style.maxHeight = widgetHeight",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget resize is missing %q", want)
+		}
+	}
+
+	// The width is applied to the outer container; the scroll body keeps its
+	// vertical overflow and gains horizontal overflow.
+	for _, want := range []string{
+		"width: widgetWidth",
+		"minWidth: WIDTH_MIN",
+		"maxWidth: WIDTH_MAX",
+		"data-hive-widget-body",
+		`overflowY: "auto"`,
+		`overflowX: "auto"`,
+		"maxHeight: widgetHeight",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget layout is missing %q", want)
+		}
+	}
+
+	// The data path stays read-only: no client-side item cap, and rows remain
+	// clickable links.
+	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
+		t.Error("activity-detail widget must not cap items client-side")
+	}
+	if !strings.Contains(source, "items.map((it, i)") || !strings.Contains(source, "href={href || undefined}") {
+		t.Error("activity-detail widget must keep rendering every item as a clickable row")
+	}
+}
