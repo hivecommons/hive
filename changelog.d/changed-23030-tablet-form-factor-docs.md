@@ -1,1 +1,0 @@
-- The dashboard documentation now describes the tablet and iPad touch-first rules and how Split View and Slide Over widths resolve to the phone and tablet classes ([#23030](https://github.com/hivecommons/hive/issues/23030)).

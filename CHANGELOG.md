@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.204.0)
+
+### Added
+
+- **Stacked-dispatch metrics now count every stacking mode.** Family-sibling promotions and red-main stacked dispatches increment hive_stacked_dispatch_total alongside dependent promotions, so stacking activity is comparable across modes. ([#22849](https://github.com/hivecommons/hive/issues/22849))
+- On tablet and phone a long press (about half a second) on a row that has row actions now opens a menu of those same actions, dismissed by an outside tap or Escape ([#23030](https://github.com/hivecommons/hive/issues/23030)).
+- The open-PR duplicate sweep now flags ports of the same upstream commit SHA, upstream PR, or GHSA advisory, not just identical changed-file sets: when two open PRs cite the same reference, the hive posts one linked suggestion on BOTH PRs so a maintainer can pick one before both get full review and sentinel attention, while leaving the choice of which to keep to the maintainer ([#23767](https://github.com/hivecommons/hive/issues/23767)). This rides the existing opt-in `duplicate_sweep.enabled` and `duplicate_sweep.post_comments` settings and never closes or merges a PR, ignores references to PRs in the swept repo itself, and does not cluster one bot citing the same reference for different jobs; PRs closing the same issue were already handled by the same-issue duplicate resolver.
+- **Factory Droid, CodeWhale, Kiro, Grok, and Hermes Agent as T3 experimental headless contributor backends (local mode only).** `just contribute-hive droid|codewhale|kiro|grok|hermes local` now runs each CLI headless on the host (`droid exec --auto high`, `codewhale exec --auto`, `kiro-cli chat --no-interactive --agent-engine v3 --trust-all-tools`, `grok --permission-mode bypassPermissions -p`, `hermes --yolo -z`). None is in the contributor image, and none has a sandbox hive can claim (droid's `--skip-permissions-unsafe` is never wired; kiro's `--trust-tools` pattern list accepted a bogus value at parse time and is not wired), so local mode refuses to launch any of them without its per-backend unconfined opt-in and container mode is refused up front. `detect_cli` probes each documented credential (`FACTORY_API_KEY`, provider keys for codewhale, `KIRO_API_KEY` or whoami, `XAI_API_KEY` or `~/.grok/auth.json`, provider env keys or `~/.hermes/.env`/`auth.json` for hermes). Grok Build is the renamed Cursor Agent CLI (Cursor folded into Grok Build on 2026-11-30), so the legacy `cursor-agent` Node CLI is not registered as a separate backend. Spec: #23833, #23842.
+- **Qwen Code and Crush as T3 experimental headless contributor backends (local mode only).** `just contribute-hive qwen local` and `just contribute-hive crush local` now run Qwen Code (`qwen`, one-shot positional prompt, `--approval-mode yolo`) and Crush (`crush run -y`) as ClankeRs on the host. Neither binary is in the contributor image, neither has a sandbox hive can claim (qwen's `--sandbox` accepts an invalid value and still exits 0 in 0.30.0; crush's `-y` dangerous-command patterns are vendor-internal and unverified), so local mode refuses to launch either without its per-backend `HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1` / `HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1` opt-in and container mode is refused up front. `detect_cli` probes credentials because both CLIs exit 0 on `--version` with none configured. Spec: #23833.
+
+### Changed
+
+- The dashboard documentation now describes the tablet and iPad touch-first rules and how Split View and Slide Over widths resolve to the phone and tablet classes ([#23030](https://github.com/hivecommons/hive/issues/23030)).
+- Internal: the dashboard's fix-pr settlement path now shares one scheduler lookup between the terminal-frame peek and the settle step, so the two cannot drift apart on reconnect-flap dispatches. No operator-visible behavior change ([#23837](https://github.com/hivecommons/hive/pull/23837)).
+
+### Fixed
+
+- **A broken caveman plugin registration no longer re-disables on every launch.** When the caveman hook file is missing and the agent never asked for caveman mode, the manager now removes the broken registration (uninstall-only repair) instead of disabling the plugin via launch settings forever, which repeated the self-report on every start. ([#23846](https://github.com/hivecommons/hive/issues/23846))
+- Hive refuses to automatically merge non-Hive PRs with missing or mismatched commit sign-offs, and PRs that reference or close an open, blocked or held issue in the same repository ([#23856](https://github.com/hivecommons/hive/issues/23856)).
+- Übersicht widgets: the self-updater now matches the configuration-block markers as exact comment lines. Before this, the updater script text itself contained those marker strings, so the extraction ran to the end of the file and the first update duplicated the whole widget inside the config block, leaving invalid JS and a broken widget.
+
 ## 2026-12-14 (v6.203.2)
 
 ### Fixed

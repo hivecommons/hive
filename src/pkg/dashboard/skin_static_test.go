@@ -47,6 +47,10 @@ func TestSkinStaticSourcesRegenerated(t *testing.T) {
 		"hiveSkinTryOnCopy",
 		"hiveSkinTryOnApply",
 		"hiveSkinTryOnDismiss",
+		// An expired session on the switcher offers Sign in rather than the
+		// browser's raw rejection text (js/skins.js).
+		"hiveSkinSignIn",
+		"skin-menu-error",
 		`id="skins-tab-root"`,
 		"hiveSkinGalleryPreview",
 		"saveSkinsPolicy",

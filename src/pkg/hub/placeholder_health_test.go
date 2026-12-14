@@ -747,3 +747,105 @@ func TestMyHivesAvailablePlaceholderSuppressesGHEAppCheck(t *testing.T) {
 		t.Errorf("summary = %#v, want github_app_broken=1 and github_app_unknown=1", resp.Summary)
 	}
 }
+
+// vllmdSlotHealth is the live shape of an UNCLAIMED vllm-d pool slot: the
+// slot is seeded with the literal placeholder org/repo, so the spoke's
+// project_org setup check fails alongside the designed auth/login/tokens
+// checks. The lke slots are seeded with an empty repo instead, which is why
+// they never emit project_org — the difference that made every vllm-d
+// placeholder read red while every lke placeholder read green.
+func vllmdSlotHealth() map[string]any {
+	return map[string]any{
+		"status": "critical",
+		"fails":  3,
+		"warns":  1,
+		"checks": []any{
+			map[string]any{"name": "ready", "status": "pass"},
+			map[string]any{"name": "github_auth", "status": "fail", "detail": "GitHub App not installed — no installation for this org"},
+			map[string]any{"name": healthCheckAgents, "status": "fail", "detail": "0 running, 1 paused, 5 need login: guide, quality, reviewer, scanner, supervisor"},
+			map[string]any{"name": healthCheckTokens, "status": "warn", "detail": "zero consumed — no model calls recorded"},
+			map[string]any{"name": healthCheckProjectOrg, "status": "fail", "detail": "project.org placeholder is a slot placeholder — enter Owner/repo (e.g. PUT /api/config/governor/repos) so GitHub App discovery can find the installation; until then every GitHub call fails and the governor never kicks"},
+		},
+	}
+}
+
+// An AVAILABLE (unclaimed) vllm-d slot whose project_org check fails only
+// because the slot is still seeded with a placeholder org/bare repo must ship
+// GREEN: the repo/org are set on claim, exactly like the auth checks. Before
+// this, the surviving project_org fail kept status "critical" and every
+// vllm-d placeholder showed a red dot while its HTTPS endpoint answered 401
+// (serving) and its heartbeat was fresh.
+func TestPlaceholderRowGreenWhenProjectOrgIsSlotSeed(t *testing.T) {
+	e := placeholderEntryWithHealth(vllmdSlotHealth())
+	e.ProvStatus = statusAvailable
+
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusOK {
+		t.Fatalf("available vllm-d slot with project_org slot seed: status = %q, want %q", st, healthStatusOK)
+	}
+	if fails, _ := got["fails"].(int); fails != 0 {
+		t.Errorf("fails = %v, want 0 — designed-state checks must not render a failing pill", got["fails"])
+	}
+	st, detail := checkStatusByName(t, got, healthCheckProjectOrg)
+	if st != healthCheckStatusSkip {
+		t.Errorf("project_org status = %q, want %q", st, healthCheckStatusSkip)
+	}
+	if detail != placeholderProjectOrgNote {
+		t.Errorf("project_org detail = %q, want %q", detail, placeholderProjectOrgNote)
+	}
+}
+
+// The project_org exemption is gated on a genuinely AVAILABLE slot: a claimed
+// hive that still carries the "available-" org prefix (spoke has not adopted
+// the pushed config yet) must keep the failing check, matching the alert
+// layer's withoutAuthClassChecks(available) rule.
+func TestPlaceholderProjectOrgExemptOnlyWhenAvailable(t *testing.T) {
+	e := placeholderEntryWithHealth(vllmdSlotHealth()) // ProvStatus "" + org prefix
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusDegraded {
+		t.Fatalf("not-yet-available placeholder: status = %q, want %q — project_org must stay a fault", st, healthStatusDegraded)
+	}
+	if st, _ := checkStatusByName(t, got, healthCheckProjectOrg); st != healthCheckStatusFail {
+		t.Errorf("project_org = %q, want fail on a non-available slot", st)
+	}
+}
+
+// Exempting project_org must not blanket-green a slot: a genuine ready failure
+// alongside it still owns the row colour.
+func TestPlaceholderProjectOrgDoesNotMaskGenuineFailure(t *testing.T) {
+	health := vllmdSlotHealth()
+	// Flip the fixture's existing ready check rather than appending a second
+	// one: the sanitizer counts duplicate names as separate checks, and
+	// checkStatusByName reads the first match, so an appended pair would show
+	// the fixture's "pass" (this test read "pass", want fail).
+	for _, v := range health["checks"].([]any) {
+		ck, ok := v.(map[string]any)
+		if ok && ck["name"] == "ready" {
+			ck["status"] = "fail"
+			ck["detail"] = "not ready"
+		}
+	}
+
+	e := placeholderEntryWithHealth(health)
+	e.ProvStatus = statusAvailable
+
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusDegraded {
+		t.Fatalf("status = %q, want %q — a genuine ready failure must survive", st, healthStatusDegraded)
+	}
+	if st, _ := checkStatusByName(t, got, "ready"); st != healthCheckStatusFail {
+		t.Errorf("ready = %q, want fail", st)
+	}
+	if fails, _ := got["fails"].(int); fails != 1 {
+		t.Errorf("fails = %v, want 1 — only the genuine failure counts", got["fails"])
+	}
+}

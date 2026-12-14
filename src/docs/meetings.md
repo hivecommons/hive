@@ -163,7 +163,7 @@ The CLI uses the sign-in the agents get, without hive logging it or writing it t
 | `codex` | | | Refused: `codex` has no flag that removes its shell tool. With a read-only sandbox, approval policy never and an empty workspace, `codex exec` still lets the model run read-only commands, which can read the CLI's sign-in and other files on the hive and repeat them into a meeting. |
 | `gemini` | | | Refused: the gemini CLI is not installed in the hive image (no pinned version in `src/Dockerfile`), has no flag that removes every tool (its non-interactive mode still runs read-only shell and file tools), and stopped serving personal and Google AI Pro accounts on 2026-06-18. |
 | `agy`, `bob` | | | Refused: neither has a flag that turns its tools off (the agent launcher cannot pass them tool rules either). |
-| `goose`, `aider`, `cline`, `pi`, `opencode`, `kilo`, `muse`, `openhands`, `omnigent` | | | Refused: hive has no verified launch of the CLI that answers one prompt with every tool, MCP server and file write turned off. |
+| `goose`, `aider`, `cline`, `pi`, `opencode`, `kilo`, `muse`, `openhands`, `omnigent`, `qwen`, `crush` | | | Refused: hive has no verified launch of the CLI that answers one prompt with every tool, MCP server and file write turned off. |
 | `watsonx` | | | Refused: watsonx needs a short-lived IAM bearer minted from the IBM Cloud key and a project header, which the meetings OpenAI-compatible path does not send. |
 
 A refused backend fails config validation and `PUT /api/meetings/model` with its reason, and the Settings picker lists it disabled, with the reason under "Why some backends are unavailable for meetings". A `meetings.llm.backend` that is neither a known backend nor a configured gateway is refused the same way.

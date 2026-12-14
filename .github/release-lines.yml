@@ -189,12 +189,8 @@ pinned:
   # Tests the Crux conflict resolver v7-sync.yml runs; it carries on both the
   # source line (v6) and the sync target (v7), never v5.
   v7-sync-resolve-tests.yml: [ -v5]
-  # Publishes src/crux to hivecommons/crux (#14138). crux is published from
-  # v6 ONLY (#21302): the trigger watches v6, `crux/vX.Y.Z` tags must be
-  # reachable from v6, and publishing from two lines would race on
-  # hivecommons/crux main. v4 is feature-frozen and has no src/crux; v5 carries
-  # the identical (inert) file so top-ups never conflict on it.
-  crux-sync.yml: [ -v5]
+  # crux-sync.yml is RETIRED: it no longer carries a push/pull_request branch
+  # filter (hivecommons/crux is the source of truth), so it is not listed here.
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

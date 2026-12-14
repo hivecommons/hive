@@ -41,6 +41,8 @@ container mode by default; local mode needs an explicit opt-in.
 <tr><td><img src="assets/logos/claude.svg" height="40" alt="Claude logo"></td><td>Claude Managed Agents</td><td>Experimental</td><td>Hosted execution; private self_hosted spoke, report-only, USD 25/day ledger cap</td><td><a href="agent-configuration.md#claude-managed-agents-hosted-execution">agent-configuration.md</a>, <a href="backend-support-tiers.md#hosted-execution-tier">backend-support-tiers.md</a></td></tr>
 <tr><td><img src="assets/logos/openai-agents-badge.svg" height="40" alt="OpenAI Agents"></td><td>OpenAI Agents API</td><td>Planned</td><td>—</td><td><a href="https://github.com/hivecommons/hive/issues/14093">#14093</a></td></tr>
 <tr><td><img src="assets/logos/omnigent-badge.svg" height="40" alt="Omnigent"></td><td>Omnigent</td><td>Opt-in</td><td>T3</td><td><a href="backend-support-tiers.md#the-three-tiers">backend-support-tiers.md</a></td></tr>
+<tr><td><img src="assets/logos/qwen-badge.svg" height="40" alt="Qwen Code"></td><td>Qwen Code</td><td>Opt-in</td><td>T3 (headless-only, host)</td><td><a href="../../docs/backend-setup.md">backend-setup.md</a></td></tr>
+<tr><td><img src="assets/logos/crush-badge.svg" height="40" alt="Crush"></td><td>Crush</td><td>Opt-in</td><td>T3 (headless-only, host)</td><td><a href="../../docs/backend-setup.md">backend-setup.md</a></td></tr>
 </table>
 
 ## Local contributor inference

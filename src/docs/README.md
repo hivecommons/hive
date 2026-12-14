@@ -150,6 +150,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Monitoring a hive with Prometheus and Grafana](monitoring.md)
 - [Securing your hive: a first-time operator's guide](securing-your-hive.md)
 - [Community and support](community.md)
+- [Deprecated knowledge entries](knowledge-deprecations.md) — stale knowledge-store entries and the page that now owns each claim.
 - [Documentation map](documentation-map.md)
 
 Current docs target branch `v5`; use the [documentation map](documentation-map.md) for v2 → v4 and v4 → v5 migration pointers.
