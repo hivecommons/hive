@@ -136,7 +136,12 @@ func TestWriteReviewEvidenceUnwritableRepoFallsBackToUIDSibling(t *testing.T) {
 	const repo, number, head = "o/r", 739, "abc1234"
 	path := ReviewEvidencePath(root, repo, number, head)
 	repoDir := filepath.Dir(filepath.Dir(path))
-	if err := os.MkdirAll(repoDir, 0o555); err != nil {
+	// Keep the organization directory writable so the writer can create a
+	// sibling of the read-only repository directory.
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(repoDir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(repoDir, 0o755) })
