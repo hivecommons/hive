@@ -682,9 +682,10 @@
     .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
     .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
-    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
-    #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }
-    #welcome-topbar-btn .nav-chip__caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
+    #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .theme-menu-caret { margin-left: var(--sp-1); }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -7761,6 +7762,8 @@ body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
 
 body.onboarding-gate-open #acmm-main-badge,
 body.onboarding-gate-open #oc-drawer-toggle,
+body.onboarding-gate-open #oc-theme-menu-wrap,
+body.onboarding-gate-open #oc-gh-menu-activity,
 body.onboarding-gate-open #oc-matrix-tab,
 body.onboarding-gate-open #oc-skin-btn,
 body.onboarding-gate-open [id="feedback-bug-btn"],
@@ -10885,17 +10888,28 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <button type="button" class="nav-chip nav-chip--icon nav-chip--action" id="oc-skin-btn" data-ux-tier="beginner" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins" aria-label="Skins">🎨</button>
-      <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span><span class="nav-chip__label">Coach</span></button>
-      <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+      <!-- Theme menu: the light/dark trigger keeps its one-click toggle; the
+           caret (or ArrowDown) opens this dropdown. It also carries the View
+           (experience), Coach and Skins entries that used to be standalone
+           nav chips, so the bar stays uncluttered. -->
+      <div id="oc-theme-menu-wrap">
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-action="toggleLayout" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
+          <div class="avatar-menu-label">Theme</div>
+          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-light" data-action="hiveChooseLayout" data-arg0="light">☀ Light</button>
+          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-dark" data-action="hiveChooseLayout" data-arg0="dark">☾ Dark</button>
+          <div class="avatar-menu-divider"></div>
+          <div class="avatar-menu-label">View and look</div>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span> Skins</button>
+        </div>
+      </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--status gh-budget-chip" id="oc-gh-budget" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0" title="Nothing is waiting on you" aria-label="0 waiting on you — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Waiting on you · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
@@ -10949,6 +10963,16 @@ html[data-ff="phone"] .hive-row-menu {
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
+          <!-- Activity shortcuts that used to be standalone nav chips: Code
+               activity (opens the reader tab) and the GitHub API budget
+               indicator. Both keep their ids and start hidden, driven by the
+               same status payloads as before. -->
+          <div id="oc-gh-menu-activity">
+            <div class="avatar-menu-divider"></div>
+            <div class="avatar-menu-label">Activity</div>
+            <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+            <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+          </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
           <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ macOS widgets</button>
@@ -15470,7 +15494,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lbl = LAYOUT_LABELS[mode] || LAYOUT_LABELS.dark;
       const ttl = LAYOUT_TITLES[mode] || LAYOUT_TITLES.dark;
       document.querySelectorAll('.layout-toggle').forEach(btn => {
-        btn.textContent = lbl;
+        // The top-bar trigger splits its face into a glyph plus a menu caret;
+        // update only the glyph so the caret survives. Other toggles are
+        // text-only.
+        const glyph = btn.querySelector('.theme-menu-glyph');
+        if (glyph) glyph.textContent = lbl;
+        else btn.textContent = lbl;
         btn.title = ttl;
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
@@ -15492,6 +15521,100 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
+    // The trigger keeps its one-click theme toggle; the caret inside it (or
+    // ArrowDown on the trigger) opens this menu. The menu holds explicit
+    // Light/Dark choices plus the View (experience), Coach and Skins entries
+    // that used to be standalone nav chips.
+    function hiveThemeMenuItems() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return [];
+      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+    }
+    function hiveSyncThemeMenuTrigger() {
+      const menu = document.getElementById('oc-theme-menu');
+      const btn = document.getElementById('oc-theme-btn');
+      if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    function openThemeMenu(focusWhich) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      hiveSyncThemeMenuTrigger();
+      const items = hiveThemeMenuItems();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+    }
+    function closeThemeMenu(returnFocus) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      hiveSyncThemeMenuTrigger();
+      if (returnFocus) {
+        const btn = document.getElementById('oc-theme-btn');
+        if (btn) btn.focus();
+      }
+    }
+    function toggleThemeMenu() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      if (menu.hidden) openThemeMenu(null); else closeThemeMenu(false);
+    }
+    // Explicit theme choice from the dropdown. Same persisted mode and side
+    // effects as the one-click toggle, so the two entry points cannot drift.
+    function hiveChooseLayout(mode) {
+      if (mode !== 'light' && mode !== 'dark') return;
+      setLayout(mode);
+      applyLayout(mode);
+      closeThemeMenu(false);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
+    }
+    (function installThemeMenu() {
+      // Capture phase so the caret can open the menu without also firing the
+      // trigger's delegated toggleLayout action on the same click.
+      document.addEventListener('click', function(e) {
+        const wrap = document.getElementById('oc-theme-menu-wrap');
+        const menu = document.getElementById('oc-theme-menu');
+        if (!wrap || !menu || menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleThemeMenu();
+          return;
+        }
+        // A click on the rest of the trigger toggles the theme; close the menu
+        // so its state does not outlive the action.
+        if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
+        // Choosing any menu item runs its action and closes the menu.
+        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+      }, true);
+      document.addEventListener('keydown', function(e) {
+        const menu = document.getElementById('oc-theme-menu');
+        const btn = document.getElementById('oc-theme-btn');
+        if (!menu || !btn) return;
+        if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeThemeMenu(true); return; }
+        if (e.key === 'Tab') { closeThemeMenu(false); return; }
+        const items = hiveThemeMenuItems();
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        let next = -1;
+        if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        items[next].focus();
+      });
+    })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A
     // single observer covers every overlay (config, acmm, welcome, gh-auth,
@@ -73429,7 +73552,9 @@ function burnAreaChart() {
       chip.hidden = m.hidden;
       if (m.hidden) return;
       if (chip.dataset.status !== m.status) chip.dataset.status = m.status;
-      const label = chip.querySelector('.nav-chip__label');
+      // The indicator lives in the account menu now and uses a menu-scoped
+      // label class; keep the nav-chip label fallback for older markup.
+      const label = chip.querySelector('.gh-budget-label') || chip.querySelector('.nav-chip__label');
       if (label && label.textContent !== m.label) label.textContent = m.label;
       if (chip.title !== m.title) chip.title = m.title;
       chip.setAttribute('aria-label', m.label + ' — open the GitHub API budget card');
