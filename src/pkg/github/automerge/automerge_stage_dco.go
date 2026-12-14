@@ -169,9 +169,16 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 // contributorDCOGate requires author-matching sign-off before any Hive merge
 // of a non-Hive PR, independent of branch protection. A green label cannot
 // authorize the head and the live no-dco label can refuse it.
+//
+// Bot authors are exempt for the same reason the squash attribution check
+// skips them: a bot's commits cannot carry a DCO trailer (Renovate and
+// Dependabot sign nothing), and a squash under a [bot] author stays
+// bot-authored, so there is no person whose certification the gate could
+// require. This includes the stage reconciler's own no-dco label, which the
+// gate would otherwise read as a refusal (hivecommons/hive#23951).
 func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	author := hgithub.SafeGetLogin(pr.GetUser())
-	if hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+	if botSquashAuthor(author) || hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
 		return "", nil
 	}
 	for _, label := range pr.Labels {

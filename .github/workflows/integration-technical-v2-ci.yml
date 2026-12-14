@@ -504,6 +504,9 @@ jobs:
     - name: ttyd finds the default tmux socket under an arbitrary container UID
       working-directory: .
       run: bash src/deploy/test_ttyd_default_socket_uid.sh
+    - name: ttyd refuses a tmux socket another agent planted
+      working-directory: .
+      run: bash src/deploy/test_ttyd_socket_owner_trust.sh
     - name: ttyd refuses a user-session attach without its per-session token
       working-directory: .
       run: bash src/deploy/test_ttyd_session_attach_token.sh

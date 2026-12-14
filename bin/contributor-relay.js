@@ -12486,8 +12486,16 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
     author = '@me';
   }
 
+  // No env-assignment prefix. gh already reads GH_TOKEN from the environment,
+  // so `GH_TOKEN=$GH_TOKEN gh pr list ...` added nothing functionally — but
+  // the prompt tells the agent to run these lines verbatim, and at least one
+  // backend renders an env-prefixed command as a tool call whose header prints
+  // the EXPANDED value. The prefix therefore put the contributor's personal
+  // token on screen (tmux scrollback, `just contribute-watch`, any screen
+  // share) in clear text, once per authorized repository, while the
+  // unprefixed form authenticates identically and prints nothing.
   const commands = ordered
-    .map(repo => `GH_TOKEN=$GH_TOKEN gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
+    .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
