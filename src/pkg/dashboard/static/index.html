@@ -71934,7 +71934,7 @@ function burnAreaChart() {
       if (!archived || !archived.length) return '';
       const tabs = archived.filter(function(s) { return open || s.id === selected; }).map(sessionsTabHtml).join('');
       return '<div class="sessions-group sessions-archived" role="presentation">'
-        + '<button type="button" class="sessions-group-toggle" aria-expanded="' + !!open + '" data-action="sessionsToggleArchived" title="' + (open ? 'Hide' : 'Show') + ' archived sessions">'
+        + '<button type="button" class="sessions-group-toggle" data-ux-tier="intermediate" aria-expanded="' + !!open + '" data-action="sessionsToggleArchived" title="' + (open ? 'Hide' : 'Show') + ' archived sessions">'
         + '<span class="sessions-group-chevron">' + (open ? '▼' : '▶') + '</span>' + esc(sessionsArchivedLabel(archived.length)) + '</button>'
         + '<div class="sessions-group-tabs" role="presentation">' + tabs + '</div></div>';
     }
@@ -72029,8 +72029,8 @@ function burnAreaChart() {
     function sessionsArchiveItemHtml(s) {
       if (!sessionsCanArchive(s)) return '';
       return sessionsIsArchived(s)
-        ? '<button type="button" data-action="sessionsUnarchive" data-arg0="' + esc(s.id) + '" title="Put this session back in ' + esc(sessionsGroupLabel(s.group)) + '">Unarchive</button>'
-        : '<button type="button" data-action="sessionsArchive" data-arg0="' + esc(s.id) + '" title="Move this session to Archived; nothing is deleted">Archive</button>';
+        ? '<button type="button" data-ux-tier="intermediate" data-action="sessionsUnarchive" data-arg0="' + esc(s.id) + '" title="Put this session back in ' + esc(sessionsGroupLabel(s.group)) + '">Unarchive</button>'
+        : '<button type="button" data-ux-tier="intermediate" data-action="sessionsArchive" data-arg0="' + esc(s.id) + '" title="Move this session to Archived; nothing is deleted">Archive</button>';
     }
     // The pending Send queue under the input bar; Cancel on your own items.
     function sessionsQueueHtml(s) {
