@@ -184,7 +184,7 @@ func TestAnonymousAuditActorIsNotLinked(t *testing.T) {
 // login with no GitHub account (probe or synthetic identities) on every load.
 func TestAvatarImagesUseAvatarCDN(t *testing.T) {
 	html := indexHTML(t)
-	if !strings.Contains(html, "https://avatars.githubusercontent.com/${encodeURIComponent(String(username || '')}") {
+	if !strings.Contains(html, "https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}") {
 		t.Error("ghAvatarURL no longer builds the canonical avatar CDN URL from an encoded username")
 	}
 	for _, gone := range []string{

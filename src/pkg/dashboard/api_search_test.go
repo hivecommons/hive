@@ -393,8 +393,8 @@ func TestSearchProbeRunsNoQueryAndIsNotAudited(t *testing.T) {
 		t.Errorf("viewer probe: status %d, want 403", w.Code)
 	}
 	off := searchTestServer(t, false, searchFixtureBackend(t, searchFixtureDocs()))
-	if w := searchRequest(off, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusNotFound {
-		t.Errorf("disabled probe: status %d, want 404", w.Code)
+	if w := searchRequest(off, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"available":false`) {
+		t.Errorf("disabled probe: status %d body %s, want 200 available:false (the quiet answer; queries still 404)", w.Code, w.Body.String())
 	}
 	none := searchTestServer(t, true, nil)
 	if w := searchRequest(none, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusServiceUnavailable {

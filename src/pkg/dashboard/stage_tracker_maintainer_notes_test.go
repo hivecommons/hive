@@ -118,7 +118,7 @@ assert.ok(p.includes('id="' + hamNotesPanelId('hivecommons/hive#42') + '"'), 'pa
 assert.ok(p.includes('data-ham-notes="2"'));
 assert.ok(p.includes('first &lt;b&gt;'), 'escaped text');
 assert.ok(p.includes('@alice') && p.includes('@bob'));
-assert.ok(p.includes('github.com/alice.png'), 'avatar');
+assert.ok(p.includes('avatars.githubusercontent.com/alice?s='), 'avatar');
 assert.ok(p.includes('class="cue-event-age ham-note-when" data-at="' + Date.parse('2026-01-01T00:00:00Z') + '"'), 'relative time hook');
 assert.strictEqual((p.match(/class="ham-note-del"/g) || []).length, 1, 'alice deletes only her own: ' + p);
 assert.ok(p.includes('aria-label="Delete note by @alice"'));

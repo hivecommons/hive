@@ -28,12 +28,22 @@ func inferenceQuietServer(t *testing.T) *Server {
 	return s
 }
 
+// inferenceModelsMux routes the handler through a real pattern so the
+// {backend} path value resolves (handleInferenceModels reads PathValue, which
+// is empty on an unrouted request).
+func inferenceModelsMux(s *Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/inference/models/{backend}", s.handleInferenceModels)
+	return mux
+}
+
 func TestInferenceModelsUnconfiguredBackendAnswersConfiguredFalse(t *testing.T) {
 	s := inferenceQuietServer(t)
+	mux := inferenceModelsMux(s)
 	for _, backend := range []string{"litellm", "openrouter", "watsonx", "vllm", "llm-d"} {
 		req := httptest.NewRequest(http.MethodGet, "/api/inference/models/"+backend, nil)
 		w := httptest.NewRecorder()
-		s.handleInferenceModels(w, req)
+		mux.ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
 			t.Errorf("%s: status = %d, want 200 (a known backend with no endpoint is the normal unconfigured case): %s",
 				backend, w.Code, w.Body.String())
@@ -65,7 +75,7 @@ func TestInferenceModelsUnknownBackendStill404(t *testing.T) {
 	s := inferenceQuietServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/inference/models/not-a-backend", nil)
 	w := httptest.NewRecorder()
-	s.handleInferenceModels(w, req)
+	inferenceModelsMux(s).ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unknown backend: status = %d, want 404", w.Code)
 	}
