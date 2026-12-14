@@ -178,6 +178,63 @@ func TestFailedTaskRunRecordCarriesModelSource(t *testing.T) {
 	}
 }
 
+// A terminal frame's provenance wins over the state the last progress tick
+// left behind: the router read the relay forced at completion names the
+// upstream that actually served this task, and the booked run must say so.
+// A terminal frame with no source at all (an older relay) changes nothing.
+func TestTerminalFrameModelSourceBooked(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		frame        WSMessage
+		wantOutcome  string
+		wantResolved string
+	}{
+		{"complete carries terminal resolved", WSMessage{Type: "task_complete", Result: "completed"}, outcomeCompleted, "deepseek-v4"},
+		{"failed carries terminal resolved", WSMessage{Type: "task_failed", Reason: "tests failed"}, outcomeFailed, "deepseek-v4"},
+		{"failed without a source keeps earlier state", WSMessage{Type: "task_failed", Reason: "tests failed"}, outcomeFailed, "gpt-6.1-terra"},
+	} {
+		path := scratchRunLog(t)
+		s, ts := setupWSTest(t)
+		user := "terminalmodelsrc"
+		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		holder.mu.Lock()
+		holder.currentTask = &WSTaskAssign{TaskID: "t-terminal-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+		holder.mu.Unlock()
+		frame := tc.frame
+		frame.TaskID = "t-terminal-alias"
+		if tc.wantResolved == "deepseek-v4" {
+			frame.ModelSource = modelSourceRouterAlias
+			frame.ResolvedModel = tc.wantResolved
+		}
+		if err := conn.WriteJSON(frame); err != nil {
+			t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
+		}
+		var rec *TaskRunRecord
+		waitFor(t, func() bool {
+			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+			if err != nil {
+				return false
+			}
+			for i := range recs {
+				if recs[i].TaskID == "t-terminal-alias" {
+					rec = &recs[i]
+					return true
+				}
+			}
+			return false
+		}, "terminal run record")
+		if rec.Outcome != tc.wantOutcome {
+			t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
+		}
+		if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
+			t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
+		}
+		conn.Close()
+		ts.Close()
+	}
+}
+
 func TestModelSourceLabel(t *testing.T) {
 	cases := []struct {
 		name, model, source, resolved, want string

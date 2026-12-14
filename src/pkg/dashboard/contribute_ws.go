@@ -5565,10 +5565,32 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 
 }
 
+// applyTerminalModelSource records the model provenance a terminal frame
+// (task_complete / task_failed) carries, so the run booked below reads the
+// upstream the router actually served during this task, not whatever the
+// last progress tick left behind. Same sanitized assign as the progress
+// handler, but guarded: a frame that names no source (an older relay)
+// keeps the contributor's existing state instead of wiping it to unknown.
+// Display metadata only, exactly like the progress values it mirrors.
+func (s *wsSession) applyTerminalModelSource(msg WSMessage) {
+	if s.contributor == nil || msg.ModelSource == "" {
+		return
+	}
+	source := sanitizeModelSource(msg.ModelSource)
+	resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
+	s.contributor.mu.Lock()
+	s.contributor.modelSource, s.contributor.resolvedModel = source, resolved
+	if s.contributor.profile != nil {
+		s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = source, resolved
+	}
+	s.contributor.mu.Unlock()
+}
+
 // handleTaskComplete is the settlement phase for successful work: PR linkage,
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
+	s.applyTerminalModelSource(msg)
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	if s.contributor != nil && msg.TaskID != "" && h.completeFixTask(s.contributor, msg.TaskID) {
@@ -6183,6 +6205,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 // cooldowns, and releasing the task.
 func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	h := s.h
+	s.applyTerminalModelSource(msg)
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
