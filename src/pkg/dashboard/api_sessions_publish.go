@@ -133,6 +133,7 @@ type sessionPublishClient interface {
 	ReadIssueSnapshot(ctx context.Context, repo string, number int) (github.IssueSnapshot, error)
 	RemoveLabel(ctx context.Context, repo string, number int, label string) error
 	IssueBlockedByNumbers(ctx context.Context, repo string, number int) ([]int, error)
+	PathExistsAtRef(ctx context.Context, owner, repo, path, ref string) (bool, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -376,7 +377,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && fileIssues {
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), plan)
+		res, err = s.publishSessionIssues(ctx, gh, repo, sessionPublishLinkRef(rec.ID, pushed), rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
@@ -628,6 +629,15 @@ func (s *Server) endSessionPublish(id string) {
 	delete(s.sessionPublishing, id)
 }
 
+// sessionPublishLinkRef is the ref a publish links the session's files at
+// (hivecommons/hive#23936): the commit it pushed, else the session branch.
+func sessionPublishLinkRef(sessionID string, pushed *sessionPushedBranch) string {
+	if pushed != nil && pushed.Commit != "" {
+		return pushed.Commit
+	}
+	return sessionBranch(sessionID)
+}
+
 // publishSessionIssues files the plan's RFC in repo and then each child, all
 // with the plan's labels the repository has, linking each new child as a
 // sub-issue of the RFC, and after every child exists, linking any declared
@@ -636,12 +646,15 @@ func (s *Server) endSessionPublish(id string) {
 // fails (or, before filing anything, when the repository's labels cannot be
 // read) and returns what was filed so far with the error. Failed sub-issue or
 // blocked-by links are reported on the child and do not stop the publish.
-func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
+// Paths of the session's files that exist in repo at ref become links to
+// them first (api_sessions_publish_links.go).
+func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, ref, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Kind: plan.Kind, Children: []sessionPublishedIssue{}}
 	labels, missing, err := sessionPublishRepoLabels(ctx, gh, repo, plan.Labels)
 	if err != nil {
 		return res, fmt.Errorf("reading the labels of %s: %w", repo, err)
 	}
+	plan = s.newSessionFileLinker(ctx, gh, repo, ref, sessionPublishLinkTexts(plan)).linkPlan(plan)
 	res.Labels, res.LabelsMissing = labels, missing
 	entry := dashboardActorEntry("Filed for Inception (spek) session `"+sessionID+"`", actor, "", time.Now())
 	marker := dashboardActorNoteMarker(dashboardActorKindPublish)
@@ -728,7 +741,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 		}
 		if found {
 			existingPlan, hasPlan, parseErr := spekmarker.ParsePlan(existing.Body)
-			if parseErr == nil && hasPlan && spekmarker.PlansEqual(existingPlan, plan) {
+			if parseErr == nil && hasPlan && sessionPlansEqual(existingPlan, plan, repo) {
 				s.postSessionPublishNote(ctx, gh, repo, existing.Number, marker, entry)
 				res.RFC = &sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true, id: existing.ID}
 				return res, nil
