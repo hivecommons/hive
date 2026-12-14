@@ -8037,7 +8037,7 @@ const BACKEND_LOGIN_HELP = {
       'to sign in again when the next container starts.',
       'When it is done, press Ctrl-B D to detach.',
     ],
-    waiting: `Waiting for login to complete — this wait times out after ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes rather than waiting indefinitely.`,
+    waiting: `Waiting for login to complete — this wait expires after ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes (failing any assigned task), then the relay waits again; finishing sign-in in the pane is what brings the relay up.`,
   },
   omp: {
     product: 'Oh My Pi',
@@ -8187,12 +8187,25 @@ function cliNotReadySuffix() {
   return cliNotReadyReason ? ` [${cliNotReadyReason}]` : '';
 }
 
-// needsLoginTimeoutMessage is the rejection reason when a pane stays at
-// needs-login past CLI_READY_TIMEOUT_MS. The needs-login branch of
-// waitForCLI() used to bypass that timeout entirely, so an agy pane no
-// sign-in could ever clear inside the container waited forever (#23921).
-// agy gets the keyring explanation in the message itself, because the
-// operator who needs it is the one reading this log line after the wait.
+// needsLoginTimeoutApplies gates the needs-login readiness timeout: only
+// agy expires. Every other backend's needs-login is an operator-interactive
+// login (claude/codex/copilot/omp/...) that a human may legitimately take
+// longer than CLI_READY_TIMEOUT_MS to complete; expiring it would turn
+// armCLIReadyWait()'s catch into failCurrentTask(... environment ...) for
+// a working operator. Agy is different: its pane blocks on a sign-in the
+// container can never receive from a keyring-backed host login (#23921),
+// so one wait sitting forever says nothing new — expiring each wait at
+// least names the limitation and fails any assigned task promptly. The
+// catch in armCLIReadyWait() re-arms a fresh wait either way, so the
+// relay-level wait is still unbounded; only the per-cycle wait expires.
+function needsLoginTimeoutApplies(backend) {
+  return backend === 'agy';
+}
+
+// needsLoginTimeoutMessage is the rejection reason when an agy pane stays
+// at needs-login past CLI_READY_TIMEOUT_MS (#23921). Agy gets the keyring
+// explanation in the message itself, because the operator who needs it is
+// the one reading this log line after the wait.
 function needsLoginTimeoutMessage(backend) {
   if (backend === 'agy') {
     return `Antigravity (agy) needs authentication: no sign-in completed within ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes. ` +
@@ -8381,10 +8394,12 @@ function waitForCLI() {
         }
         // #23921: needs-login bypassed CLI_READY_TIMEOUT_MS, so a pane no
         // sign-in could clear (agy with a keyring-backed host login) waited
-        // indefinitely. Bound it like every other not-ready state; the
-        // catch in armCLIReadyWait() re-arms, so a login completed after
-        // the timeout still brings the relay up on the next wait.
-        if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
+        // forever in a single wait. Expire this wait for agy only (see
+        // needsLoginTimeoutApplies): the catch in armCLIReadyWait() fails
+        // any assigned task and re-arms a fresh wait, so the relay keeps
+        // waiting across cycles and a sign-in completed later still
+        // brings the relay up on a subsequent cycle.
+        if (needsLoginTimeoutApplies(BACKEND) && Date.now() - start > CLI_READY_TIMEOUT_MS) {
           reject(new Error(needsLoginTimeoutMessage(BACKEND)));
           return;
         }
@@ -14405,6 +14420,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // needs-authentication banner tells a human to paste.
     ATTACH_COMMAND,
     loginBannerLines,
+    needsLoginTimeoutApplies,
     needsLoginTimeoutMessage,
     CLI_READY_TIMEOUT_MS,
     renderBoxedBanner,
