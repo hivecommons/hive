@@ -5570,32 +5570,60 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 // upstream the router actually served during this task, not whatever the
 // last progress tick left behind. Same sanitized assign as the progress
 // handler, but guarded: a frame that names no source (an older relay)
-// keeps the contributor's existing state instead of wiping it to unknown.
-// Display metadata only, exactly like the progress values it mirrors.
+// keeps the contributor's existing state instead of wiping it to unknown,
+// and a frame that names the current source but no resolved_model (a relay
+// with no upstream known yet) keeps the resolved model an earlier progress
+// frame recorded instead of blanking it. Display metadata only, exactly
+// like the progress values it mirrors.
+//
+// Callers must apply it only for a frame the hub has accepted for this
+// connection: after the eval-task refusal and, on the primary path, after
+// the stale-generation Gate and the held-task match, so a stale or refused
+// frame cannot overwrite live provenance. The fix-pr branch is the one
+// place that applies before settlement, and only once the frame is
+// identified as a fix task this connection (or the scheduler, for the
+// complete path) actually holds, because completeFixTask snapshot-records
+// its activity entry from this state.
 func (s *wsSession) applyTerminalModelSource(msg WSMessage) {
+	if s.contributor == nil {
+		return
+	}
+	s.contributor.mu.Lock()
+	s.applyTerminalModelSourceLocked(msg)
+	s.contributor.mu.Unlock()
+}
+
+// applyTerminalModelSourceLocked is applyTerminalModelSource for a caller
+// already holding s.contributor.mu.
+func (s *wsSession) applyTerminalModelSourceLocked(msg WSMessage) {
 	if s.contributor == nil || msg.ModelSource == "" {
 		return
 	}
 	source := sanitizeModelSource(msg.ModelSource)
 	resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
-	s.contributor.mu.Lock()
+	if resolved == "" && source == s.contributor.modelSource {
+		resolved = s.contributor.resolvedModel
+	}
 	s.contributor.modelSource, s.contributor.resolvedModel = source, resolved
 	if s.contributor.profile != nil {
 		s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = source, resolved
 	}
-	s.contributor.mu.Unlock()
 }
 
 // handleTaskComplete is the settlement phase for successful work: PR linkage,
 // ledgers, rewards, and releasing the task.
 func (s *wsSession) handleTaskComplete(msg WSMessage) {
 	h := s.h
-	s.applyTerminalModelSource(msg)
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
-	if s.contributor != nil && msg.TaskID != "" && h.completeFixTask(s.contributor, msg.TaskID) {
-		h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
-		return
+	// Terminal provenance is applied only once the frame is identified as a
+	// held fix task, and before settlement records its activity snapshot.
+	if s.contributor != nil && msg.TaskID != "" && h.fixTaskHeldForComplete(s.contributor, msg.TaskID) {
+		s.applyTerminalModelSource(msg)
+		if h.completeFixTask(s.contributor, msg.TaskID) {
+			h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
+			return
+		}
 	}
 	// #22316/#22336: an eval task NEVER completes through task_complete. A
 	// completion carrying a PR URL for an eval task is a sandbox policy
@@ -5629,6 +5657,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			return
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
+		// Terminal provenance (#23828): applied only here, after the
+		// stale-generation Gate above and the eval refusal, for the task
+		// this connection actually holds, so the run booked below reads it
+		// and a stale or refused frame cannot overwrite it.
+		if hasTask {
+			s.applyTerminalModelSourceLocked(msg)
+		}
 		completedTask := s.contributor.currentTask
 		// #21931: the run configuration, captured from this task's
 		// snapshot before the clear below can change the running model.
@@ -6205,13 +6240,18 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 // cooldowns, and releasing the task.
 func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	h := s.h
-	s.applyTerminalModelSource(msg)
 	// hivecommons/hive#12436: a fix-pr task settles in the contributor's fix
 	// queue (freeing its slot and refilling it) and never touches currentTask.
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
 	// then dropped back to the stage engine), not settled as done.
-	if s.contributor != nil && msg.TaskID != "" && h.failFixTask(s.contributor, msg) {
-		return
+	// Terminal provenance is applied only once the frame is identified as a
+	// fix task held on this connection (failFixTask's own test), so a frame
+	// for work this connection does not hold cannot overwrite it.
+	if s.contributor != nil && msg.TaskID != "" && h.fixTaskOnConnection(s.contributor, msg.TaskID) {
+		s.applyTerminalModelSource(msg)
+		if h.failFixTask(s.contributor, msg) {
+			return
+		}
 	}
 	// #22316: an eval task's failure is eval data, not a production run; it
 	// never writes the task-run log or books a failure cooldown.
@@ -6249,6 +6289,12 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			return
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
+		// Terminal provenance (#23828): same placement as task_complete,
+		// after the eval routing and the stale-generation Gate, for the
+		// held task only, so the failed run booked below reads it.
+		if hasTask {
+			s.applyTerminalModelSourceLocked(msg)
+		}
 		failedTask := s.contributor.currentTask
 		// #21931: captured before the clear below rewrites the model.
 		failedRunConfig := h.runConfigLocked(s.contributor, msg.TaskID, false)

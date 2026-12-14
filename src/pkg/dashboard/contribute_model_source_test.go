@@ -181,7 +181,10 @@ func TestFailedTaskRunRecordCarriesModelSource(t *testing.T) {
 // A terminal frame's provenance wins over the state the last progress tick
 // left behind: the router read the relay forced at completion names the
 // upstream that actually served this task, and the booked run must say so.
-// A terminal frame with no source at all (an older relay) changes nothing.
+// A terminal frame with no source at all (an older relay) changes nothing,
+// and neither does one that names the current source with no resolved
+// model (a relay with no upstream known yet): the resolved model an
+// earlier progress frame recorded survives both.
 func TestTerminalFrameModelSourceBooked(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -189,9 +192,11 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		wantOutcome  string
 		wantResolved string
 	}{
-		{"complete carries terminal resolved", WSMessage{Type: "task_complete", Result: "completed"}, outcomeCompleted, "deepseek-v4"},
-		{"failed carries terminal resolved", WSMessage{Type: "task_failed", Reason: "tests failed"}, outcomeFailed, "deepseek-v4"},
+		{"complete carries terminal resolved", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4"}, outcomeCompleted, "deepseek-v4"},
+		{"failed carries terminal resolved", WSMessage{Type: "task_failed", Reason: "tests failed", ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4"}, outcomeFailed, "deepseek-v4"},
 		{"failed without a source keeps earlier state", WSMessage{Type: "task_failed", Reason: "tests failed"}, outcomeFailed, "gpt-6.1-terra"},
+		{"complete with source but no resolved keeps earlier resolved", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias}, outcomeCompleted, "gpt-6.1-terra"},
+		{"failed with source but no resolved keeps earlier resolved", WSMessage{Type: "task_failed", Reason: "tests failed", ModelSource: modelSourceRouterAlias}, outcomeFailed, "gpt-6.1-terra"},
 	} {
 		path := scratchRunLog(t)
 		s, ts := setupWSTest(t)
@@ -203,10 +208,6 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		holder.mu.Unlock()
 		frame := tc.frame
 		frame.TaskID = "t-terminal-alias"
-		if tc.wantResolved == "deepseek-v4" {
-			frame.ModelSource = modelSourceRouterAlias
-			frame.ResolvedModel = tc.wantResolved
-		}
 		if err := conn.WriteJSON(frame); err != nil {
 			t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
 		}
@@ -232,6 +233,101 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		}
 		conn.Close()
 		ts.Close()
+	}
+}
+
+// A stale-generation terminal frame is refused before any mutation: its
+// provenance must not overwrite the live contributor the new owner is
+// working through (#23828 gap 2, the #2568 Gate's "checked before any
+// mutation" contract). Driven synchronously through the handlers, so the
+// assertion is on state immediately after the refused frame.
+func TestTerminalFrameStaleGenerationDoesNotOverwriteProvenance(t *testing.T) {
+	for _, frame := range []WSMessage{
+		{Type: "task_complete", Result: "completed"},
+		{Type: "task_failed", Reason: "tests failed"},
+	} {
+		s, ts := setupWSTest(t)
+		conn, reg := authWithModelSource(t, s, ts, "staleterminal", modelSourceRouterAlias, "gpt-6.1-terra")
+		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		holder.mu.Lock()
+		holder.currentTask = &WSTaskAssign{TaskID: "t-stale-terminal", Kind: "issue", Repo: "acme/widgets", Number: 1}
+		holder.currentTaskGen = 9
+		holder.sawTaskGen = true
+		holder.mu.Unlock()
+
+		frame.TaskID = "t-stale-terminal"
+		frame.TaskGen = 3
+		frame.ModelSource = modelSourceRouterAlias
+		frame.ResolvedModel = "deepseek-v4"
+		sess := &wsSession{h: s.contributeHub, contributor: holder}
+		if frame.Type == "task_complete" {
+			sess.handleTaskComplete(frame)
+		} else {
+			sess.handleTaskFailed(frame)
+		}
+
+		holder.mu.Lock()
+		gotSource, gotResolved := holder.modelSource, holder.resolvedModel
+		profSource, profResolved := holder.profile.ModelSource, holder.profile.ResolvedModel
+		held := holder.currentTask
+		holder.mu.Unlock()
+		if gotSource != modelSourceRouterAlias || gotResolved != "gpt-6.1-terra" ||
+			profSource != modelSourceRouterAlias || profResolved != "gpt-6.1-terra" {
+			t.Fatalf("%s stale-gen frame overwrote provenance: conn %q/%q profile %q/%q, want router_alias/gpt-6.1-terra",
+				frame.Type, gotSource, gotResolved, profSource, profResolved)
+		}
+		if held == nil || held.TaskID != "t-stale-terminal" {
+			t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
+		}
+		conn.Close()
+		ts.Close()
+	}
+}
+
+// The fix-pr terminal path (#23828's live failure): a fix settlement writes
+// no run-ledger record (the documented decision in recordFixTaskFinished),
+// but the terminal frame's provenance must land on the live
+// contributor/profile and in the activity snapshot the settlement records,
+// and the fix task must settle.
+func TestFixTaskTerminalFrameProvenanceInActivitySnapshot(t *testing.T) {
+	hub, c, fix, _, _ := spawnedFixForDecline(t)
+	c.mu.Lock()
+	c.modelSource, c.resolvedModel = modelSourceRouterAlias, "gpt-6.1-terra"
+	c.profile.ModelSource, c.profile.ResolvedModel = modelSourceRouterAlias, "gpt-6.1-terra"
+	c.mu.Unlock()
+
+	(&wsSession{h: hub, contributor: c}).handleTaskComplete(WSMessage{
+		Type: "task_complete", TaskID: fix.TaskID,
+		ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4",
+	})
+
+	c.mu.Lock()
+	gotSource, gotResolved := c.modelSource, c.resolvedModel
+	profSource, profResolved := c.profile.ModelSource, c.profile.ResolvedModel
+	_, held := c.fixTasks[fix.TaskID]
+	c.mu.Unlock()
+	if gotSource != modelSourceRouterAlias || gotResolved != "deepseek-v4" ||
+		profSource != modelSourceRouterAlias || profResolved != "deepseek-v4" {
+		t.Fatalf("fix terminal provenance = conn %q/%q profile %q/%q, want router_alias/deepseek-v4",
+			gotSource, gotResolved, profSource, profResolved)
+	}
+	if held {
+		t.Fatal("fix task still held after its terminal frame")
+	}
+
+	hub.activityMu.Lock()
+	var snap *ActivityEntry
+	for i := range hub.activity {
+		if hub.activity[i].Username == "bob" && hub.activity[i].Action == activityFixAttemptFinished {
+			snap = &hub.activity[i]
+		}
+	}
+	hub.activityMu.Unlock()
+	if snap == nil {
+		t.Fatal("no finished-fix activity entry recorded")
+	}
+	if snap.ModelSource != modelSourceRouterAlias || snap.ResolvedModel != "deepseek-v4" {
+		t.Fatalf("fix activity snapshot provenance = %q/%q, want router_alias/deepseek-v4", snap.ModelSource, snap.ResolvedModel)
 	}
 }
 

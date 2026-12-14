@@ -832,6 +832,41 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)
 }
 
+// fixTaskOnConnection reports whether taskID is a fix task held on this
+// connection. It is the identification failFixTask itself makes, peeked
+// without settling so a caller can act (terminal model provenance,
+// #23828) only for a frame naming work the connection actually holds.
+func (h *ContributeWSHub) fixTaskOnConnection(c *ContributorConnection, taskID string) bool {
+	if c == nil || taskID == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.fixTasks[taskID]
+	return ok
+}
+
+// fixTaskHeldForComplete is fixTaskOnConnection plus completeFixTask's
+// scheduler fallback: a fix dispatched on an earlier socket (the 1006
+// flap) that this connection never saw assigned but the scheduler still
+// books to this contributor. Peeking both lets the terminal-provenance
+// apply in handleTaskComplete precede the settlement that records it,
+// without applying it for a frame naming no held fix at all.
+func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskID string) bool {
+	if h.fixTaskOnConnection(c, taskID) {
+		return true
+	}
+	if c == nil || c.profile == nil || taskID == "" {
+		return false
+	}
+	for _, d := range h.fixQueue().InFlight(c.profile.GitHubUsername) {
+		if d.ID == taskID {
+			return true
+		}
+	}
+	return false
+}
+
 // completeFixTask settles a fix-pr task the relay reported done/failed. It
 // returns false when taskID is not a fix task on this connection.
 func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID string) bool {
@@ -891,6 +926,19 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 // "completed": that one reads as a merged PR on the battle log and feeds the
 // success streaks, while a finished fix attempt proves neither CI nor merge.
 // Nothing here touches currentTask, rewards or the run ledger.
+//
+// Decision recorded for #23828: fix-pr settlements stay activity-only and
+// write no TaskRunRecord. A fix attempt is not a completed primary run —
+// one dispatch can cover several PRs (a run record names one repo/number),
+// a finished attempt proves neither CI nor merge, and a failed attempt is
+// requeued for a retry rather than terminal. Booking it as a completed or
+// failed run would distort run history and model stats. The terminal
+// frame's model provenance (#23828) is still recorded: the caller applies
+// it before settlement, so the activity snapshot below and the live
+// contributor/profile carry it. Whether fix settlements should also write
+// a run-ledger entry is flagged for an explicit maintainer decision on
+// #23828; until then this activity-only shape is the documented behavior,
+// and the changelog says so.
 func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time) {
 	if c == nil || c.profile == nil {
 		return
