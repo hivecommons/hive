@@ -233,8 +233,14 @@ class Report(unittest.TestCase):
              contextlib.redirect_stdout(output):
             freshness.main()
 
-        self.assertNotIn("- `fable`", output.getvalue())
-        self.assertIn("- `claude-unknown-1`", output.getvalue())
+        text = output.getvalue()
+        # A bare alias is the CLI's own id and is never compared.
+        self.assertNotIn("`fable`", text)
+        # An unknown id is still reported, but as an unverified hint: the
+        # OpenRouter comparison cannot prove CLI support (#23822).
+        self.assertIn(freshness.REPORT_HINTS_HEADING, text)
+        self.assertIn("no OpenRouter counterpart: `claude-unknown-1`", text)
+        self.assertTrue(text.startswith("NO_DRIFT"))
 
     def test_compare_list_skips_verified_cli_only_ids(self):
         by_vendor = freshness.index_catalog([{"id": "openai/gpt-5.5"}, {"id": "google/gemini-2.5-pro"}])
