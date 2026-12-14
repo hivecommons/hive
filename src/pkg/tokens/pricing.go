@@ -155,9 +155,14 @@ var modelPrices = map[string]ModelPrice{
 	"gpt-5-4": {InputPerMTok: 2.50, OutputPerMTok: 15.00, CacheReadPerMTok: 0.25, CacheWritePerMTok: 2.50},
 	"gpt-5-3": {InputPerMTok: 1.25, OutputPerMTok: 10.00, CacheReadPerMTok: 0.125, CacheWritePerMTok: 1.25},
 	"gpt-5-2": {InputPerMTok: 1.75, OutputPerMTok: 14.00, CacheReadPerMTok: 0.175, CacheWritePerMTok: 1.75},
-	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.03 (2026-12-14 refresh; OpenRouter may round 0.025). Literals authoritative.
+	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.025.
 	"gpt-5-4-mini": {InputPerMTok: 0.75, OutputPerMTok: 4.50, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
-	"gpt-5-mini":   {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.03, CacheWritePerMTok: 0.25},
+	// GPT-5 mini: OpenAI pricing page, developers.openai.com/api/docs/pricing,
+	// checked 2026-12-14 ($0.25 in / $2 out / $0.025 cached). The row left the
+	// live page with the June 2026 deprecation notice (shutdown 2026-12-11);
+	// value per the page's 2026-05-03 snapshot. OpenRouter quotes cached
+	// $0.03, which the vendor page does not show, so the vendor page wins.
+	"gpt-5-mini": {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
 	// Codex variants inherit the flagship GPT-5.x rate.
 	"gpt-5-6-sol":         {InputPerMTok: 5.50, OutputPerMTok: 33.00, CacheReadPerMTok: 0.55, CacheWritePerMTok: 6.875},
 	"gpt-5-6-terra":       {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.50},

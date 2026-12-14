@@ -320,7 +320,7 @@
   "gpt-5-mini": {
     "InputPerMTok": 0.25,
     "OutputPerMTok": 2,
-    "CacheReadPerMTok": 0.03,
+    "CacheReadPerMTok": 0.025,
     "CacheWritePerMTok": 0.25
   },
   "gpt-6-astra": {
