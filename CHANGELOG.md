@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.200.0)
+
+### Added
+
+- Dashboard viewers can now rearrange and fold the left sidebar's top-level groups ([#23545](https://github.com/hivecommons/hive/issues/23545)). Drag a group heading by its grip to drop it between two groups, pick it up from the keyboard with Space, move it with the arrow keys and drop or cancel with Escape (Alt+Up/Down moves it one step), or use the hover and focus move buttons; every move is announced with the group's new position. Clicking a group's name collapses it to its heading, which then shows when the current page or a waiting count is inside. The group order and collapsed groups are saved with the dashboard layout, so presets, export and import, reset with undo, reset to skin and the modified indicator include them; older saved layouts get the default arrangement, hidden groups keep their place, the owner's layout lock still allows collapsing but not moving, and display mode never saves.
+
 ## 2026-12-14 (v6.199.0)
 
 ### Added

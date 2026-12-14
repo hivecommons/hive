@@ -275,6 +275,35 @@ func TestModelStatsRouterAliasesStayOutOfConcreteRankings(t *testing.T) {
 	}
 }
 
+// TestModelStatsUnknownSourceStaysOutOfConcreteRankings: a run whose relay
+// sent no recognized model_source is stored as unknown and counts in its own
+// unattributed bucket, never under the reported name (hivecommons/hive#23794).
+// A record older than the field (empty source) keeps its model.
+func TestModelStatsUnknownSourceStaysOutOfConcreteRankings(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(n int, source string) (TaskRunRecord, ghpkg.PullRequest) {
+		rec := TaskRunRecord{
+			TS: now.Format(time.RFC3339), Backend: "omp", Model: "9router/hive-free",
+			ModelSource: source, DurationS: 60, PRVerified: true,
+			PRURL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n),
+		}
+		pr := ghpkg.PullRequest{Repo: "org/repo", Number: n, HiveAttributed: true, HiveModel: "9router/hive-free", HiveBackend: "omp"}
+		return rec, pr
+	}
+	unknownRun, unknownPR := mk(1, modelSourceUnknown)
+	legacyRun, legacyPR := mk(2, "")
+	gotPRs, gotRuns := (*Server)(nil).modelStatsEfforts([]ghpkg.PullRequest{unknownPR, legacyPR}, []TaskRunRecord{unknownRun, legacyRun})
+	if gotRuns[0].Model != modelStatsUnknownSource || gotPRs[0].HiveModel != modelStatsUnknownSource {
+		t.Fatalf("unknown-source run should use its own bucket: %+v %+v", gotRuns[0], gotPRs[0])
+	}
+	if gotRuns[1].Model != "9router/hive-free" || gotPRs[1].HiveModel != "9router/hive-free" {
+		t.Fatalf("a record older than model_source must keep its model: %+v %+v", gotRuns[1], gotPRs[1])
+	}
+	if !unattributedStatsModel(modelStatsUnknownSource) {
+		t.Fatal("the unknown-source bucket must be unattributed")
+	}
+}
+
 func TestModelStatsRouterAliasesRewriteRunConfigExecutor(t *testing.T) {
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	mk := func(n int, resolved string) (TaskRunRecord, ghpkg.PullRequest) {
