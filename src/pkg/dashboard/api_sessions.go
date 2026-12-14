@@ -914,6 +914,13 @@ func (s *Server) sessionForMutation(w http.ResponseWriter, r *http.Request, st *
 	return rec, actor, true
 }
 
+const sessionArchiveLiveMsg = "only an ended or failed session can be archived; close it first"
+
+// sessionFinished reports whether a session status is terminal (archivable).
+func sessionFinished(status string) bool {
+	return status == sessionStatusEnded || status == sessionStatusFailed
+}
+
 func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	rt, st, ok := s.sessionsGate(w)
 	if !ok {
@@ -940,8 +947,8 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// Only a finished session is archived: a live one still holds a slot and
 	// people may be typing into it, so it is closed first.
 	if body.Archived != nil && *body.Archived && rec.ArchivedAt == "" &&
-		rec.Status != sessionStatusEnded && rec.Status != sessionStatusFailed {
-		jsonError(w, "only an ended or failed session can be archived; close it first", http.StatusConflict)
+		!sessionFinished(rec.Status) {
+		jsonError(w, sessionArchiveLiveMsg, http.StatusConflict)
 		return
 	}
 	name, group := rec.Name, rec.Group
@@ -972,11 +979,22 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 			archivedAt = time.Now().UTC().Format(time.RFC3339)
 		}
 	}
+	notFinished := false
 	updated, _, err := st.update(rec.ID, func(x *sessionRecord) {
+		// Re-check against the live record: a resume may have landed since rec
+		// was read, and a live session must never be left archived.
+		if archivedAt != "" && x.ArchivedAt == "" && !sessionFinished(x.Status) {
+			notFinished = true
+			return
+		}
 		x.Name, x.Group, x.Shared, x.ArchivedAt = name, group, shared, archivedAt
 	})
 	if err != nil {
 		jsonError(w, "could not save the session", http.StatusInternalServerError)
+		return
+	}
+	if notFinished {
+		jsonError(w, sessionArchiveLiveMsg, http.StatusConflict)
 		return
 	}
 	if body.Name != nil || body.Group != nil || body.Shared != nil {
