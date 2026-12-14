@@ -524,7 +524,7 @@ func (c *Client) workflowPermissionsTighteningOnly(ctx context.Context, req Revi
 			if f == nil {
 				continue
 			}
-			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch()})
+			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch(), PreviousPath: f.GetPreviousFilename()})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			complete = true

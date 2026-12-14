@@ -210,6 +210,25 @@ func TestWorkflowPermissionsTighteningOnly(t *testing.T) {
 			want:  false,
 		},
 		{
+			// The files API lists a rename under its new path, so a workflow
+			// renamed away reads as a non-workflow file: the old path must
+			// still disqualify the carve-out (GHSA-g7f3-mc7r-ffvm).
+			name: "tightening plus a workflow renamed away",
+			files: []ChangedFile{
+				{Path: ".github/workflows/ci.yml", Patch: hunk("-  contents: write", "+  contents: read")},
+				{Path: "docs/release.yml", PreviousPath: ".github/workflows/release.yml", Status: "renamed", Patch: hunk("-  contents: write", "+  contents: read")},
+			},
+			want: false,
+		},
+		{
+			name: "tightening plus a sensitive path renamed away",
+			files: []ChangedFile{
+				{Path: ".github/workflows/ci.yml", Patch: hunk("-  contents: write", "+  contents: read")},
+				{Path: "docs/codeowners.txt", PreviousPath: "CODEOWNERS", Status: "renamed", Patch: hunk("-old", "+new")},
+			},
+			want: false,
+		},
+		{
 			name:  "missing patch fails closed",
 			files: []ChangedFile{{Path: ".github/workflows/ci.yml"}},
 			want:  false,
