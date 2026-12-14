@@ -360,22 +360,28 @@ func Find(prs []PR, opts Options) []Cluster {
 }
 
 // buildCluster turns a bucket into a cluster. ok is false when the bucket is
-// one bot's independent jobs that merely share a file — renovate bumping
-// different dependencies in one package.json, the false positive #7469 names
-// — which are not duplicates of each other at all. A finding identity, a
-// shared upstream reference, or a byte-identical patch is evidence beyond the
-// shared file, so those still cluster.
+// one bot's independent jobs that merely share a file: renovate bumping
+// different dependencies in one package.json, the false positive #7469 names.
+// Those are not duplicates of each other at all. A finding identity or a
+// byte-identical patch is evidence beyond the shared file, so those still
+// cluster. A shared upstream reference is deliberately NOT such an exemption
+// for a single bot: dependabot/renovate bodies routinely quote upstream
+// owner/repo#N changelog PRs and advisory ids, so two bumps for different
+// dependencies can cite the same ref without being the same job. The same-bot
+// guard therefore applies to the upstream-ref pass too; only a same-job
+// series (or a byte-identical patch) still clusters there.
 func buildCluster(b *clusterBucket, botAuthors []string, identity bool) (Cluster, bool) {
 	members := append([]PR(nil), b.members...)
 	sort.Slice(members, func(i, j int) bool { return members[i].Number < members[j].Number })
 
-	confidence := gradeConfidence(members, identity)
+	baseConfidence := gradeConfidence(members, identity)
+	confidence := baseConfidence
 	if b.upstreamRef != "" {
 		confidence = ConfidenceSharedUpstreamRef
 	}
 	sameBot := sameBotAuthor(members, botAuthors)
-	botSeries := b.upstreamRef == "" && sameBot && (confidence == ConfidenceIdenticalDiff || sameJob(members))
-	if b.upstreamRef == "" && sameBot && !botSeries && confidence != ConfidenceFindingIdentity {
+	botSeries := sameBot && (baseConfidence == ConfidenceIdenticalDiff || sameJob(members))
+	if sameBot && !botSeries && confidence != ConfidenceFindingIdentity {
 		return Cluster{}, false
 	}
 	survivor := pickSurvivor(members, botSeries)
