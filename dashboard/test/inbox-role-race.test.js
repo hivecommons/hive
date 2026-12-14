@@ -29,6 +29,10 @@ const NAMES = [
   'inboxRoleKnown', 'inboxOnRoleReady', 'inboxCanShare', 'inboxViewerCanPlay',
   'inboxItemKey', 'inboxShownItems', 'inboxPruneSelection', 'renderInbox',
   'hiveFetchRoleOnce', 'hiveRoleSettled', 'hiveApplyRoleData', 'hiveRetryRole',
+  // hiveApplyRoleData builds the signed-in user's avatar with the shared
+  // ghAvatarURL helper (defined in the contributors module of the same
+  // bundled script; extracted here so the sandbox matches the real scope).
+  'ghAvatarURL',
 ];
 
 function makeSandbox(opts) {

@@ -64,6 +64,9 @@ func TestStageTrackerMaintainerNotesRenderNode(t *testing.T) {
 		jsFunc(t, html, "stageTrackerNotesMenuItem"),
 		jsFunc(t, html, "stageTrackerNoteHtml"),
 		jsFunc(t, html, "stageTrackerNotesPanelHtml"),
+		// stageTrackerNoteHtml builds its avatar with the shared ghAvatarURL
+		// helper from the contributors module of the same bundled script.
+		jsFunc(t, html, "ghAvatarURL"),
 		`
 const assert = require('assert');
 const item = { repo: 'HiveCommons/Hive', number: 42, kind: 'issue' };
