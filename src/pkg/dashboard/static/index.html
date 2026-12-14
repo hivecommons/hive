@@ -29400,6 +29400,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      // An issue riding the stage of the PR that covers it waits on that PR,
+      // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
+      // own row is the human gate and the server counts the issue in
+      // waiting_on_pr, so the chip's count and this filter agree.
+      if (item.waiting_on_pr) return false;
       // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.

@@ -101,7 +101,7 @@ func TestStageTrackerNeedsHumanWhyFeedsFlagCountAndWaitingList(t *testing.T) {
 		{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 9, BlockedOwnerReason: "needs an owner action: set the topics"},
 		{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 10},
 	}
-	needs, _ := stageTrackerHumanCounts(items)
+	needs, _, _ := stageTrackerHumanCounts(items)
 	if needs != 1 || !items[0].NeedsHuman || items[0].NeedsHumanWhy == nil || items[1].NeedsHuman || items[1].NeedsHumanWhy != nil {
 		t.Fatalf("flags wrong: needs=%d %+v / %+v", needs, items[0], items[1])
 	}
@@ -119,7 +119,7 @@ func TestStageTrackerNeedsHumanWhyFeedsFlagCountAndWaitingList(t *testing.T) {
 // tooltip says the filer will not get it back (hivecommons/hive#21571).
 func TestStageTrackerFiledForHelpStaysActionable(t *testing.T) {
 	items := []StageTrackerItem{{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 9, Stage: stagelabels.Actionable.Number(), FiledForHelp: "outreach"}}
-	needs, _ := stageTrackerHumanCounts(items)
+	needs, _, _ := stageTrackerHumanCounts(items)
 	if needs != 0 || items[0].NeedsHuman || items[0].NeedsHumanWhy != nil {
 		t.Fatalf("flags wrong: needs=%d %+v", needs, items[0])
 	}

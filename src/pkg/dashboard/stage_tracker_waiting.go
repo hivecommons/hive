@@ -97,6 +97,11 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 	if stageTrackerOnHold(it) || it.Advisory != nil || decided || stageTrackerWaitStandingMeta(it) {
 		return "", ""
 	}
+	// An issue riding its covering PR waits on that PR, whose own row names
+	// the decision: listing the issue here too reported one blocker twice.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
+		return "", ""
+	}
 	switch {
 	case it.Kind == "pr" && it.Stage == stagelabels.NeedsDecision.Number() && stageTrackerReReviewer(it) != "":
 		return waitKindReReview, stageTrackerReReviewer(it)
