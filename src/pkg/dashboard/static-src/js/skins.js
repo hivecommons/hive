@@ -321,9 +321,11 @@
     } catch (e) {
       var expired = await reportSkinFailure('Could not change the skin', e);
       state.sessionExpired = !!expired;
+      // A fixed phrase: never repeat the browser's own rejection text
+      // ("Load failed" / "Failed to fetch") to the user.
       throw reportedError(expired
         ? SESSION_EXPIRED_MESSAGE
-        : 'Could not change the skin - could not reach this hive (' + ((e && e.message) || e) + ')');
+        : 'Could not change the skin - could not reach this hive');
     }
     var data = await res.json().catch(function () { return null; });
     if (!res.ok) {

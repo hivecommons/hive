@@ -88,6 +88,8 @@ function loadRuntime(overrides) {
   );
   return {
     ctx, elements, docElement, toasts, reported,
+    // The vm exposes the same state object the dashboard reads.
+    state: ctx.state,
     calls: () => fetchCalls,
     setFetch(fn) { fetchImpl = fn; },
   };
