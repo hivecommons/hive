@@ -23,6 +23,9 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import HiveWidgetCore from './hive-widget-core.js';
 import * as Cfg from './config.js';
+import {scaleBackground, textShadowStyle} from './opacity.mjs';
+
+const SCHEMA_ID = 'org.gnome.shell.extensions.hive-widget';
 
 const SPARK_H = 28;
 const GAUGE_W = 44;
@@ -218,6 +221,14 @@ export default class HiveWidgetExtension extends Extension {
         this._session = new Soup.Session({timeout: 20});
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
+        // Card opacity (#23885); a missing schema leaves the card opaque.
+        try {
+            this._settings = this.getSettings(SCHEMA_ID);
+            this._opacityId = this._settings.connect('changed::card-opacity', () => this._render());
+        } catch (e) {
+            this._settings = null;
+            this._opacityId = 0;
+        }
 
         this._button = new PanelMenu.Button(0.0, `Hive ${Cfg.WIDGET_ID}`, false);
         this._dot = label('●', '#8b949e', 11);
@@ -255,6 +266,10 @@ export default class HiveWidgetExtension extends Extension {
             this._interface.disconnect(this._schemeId);
         this._interface = null;
         this._schemeId = 0;
+        if (this._settings && this._opacityId)
+            this._settings.disconnect(this._opacityId);
+        this._settings = null;
+        this._opacityId = 0;
         if (this._button) {
             this._button.destroy();
             this._button = null;
@@ -325,6 +340,10 @@ export default class HiveWidgetExtension extends Extension {
         }
     }
 
+    _opacity() {
+        return this._settings ? this._settings.get_int('card-opacity') : 100;
+    }
+
     _render() {
         if (!this._cardBox)
             return;
@@ -335,7 +354,9 @@ export default class HiveWidgetExtension extends Extension {
 
         this._cardBox.destroy_all_children();
         const width = CARD_WIDTH[card.widget] || 260;
-        this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;`);
+        const opacity = this._opacity();
+        const shadow = textShadowStyle(opacity);
+        this._cardBox.set_style(`background-color: ${scaleBackground(C.background, opacity)}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;${shadow}`);
 
         const head = row([label(card.title, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
         if (card.badge)

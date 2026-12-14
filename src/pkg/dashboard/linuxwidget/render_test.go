@@ -146,7 +146,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		if pkg.Name != uuid || pkg.ID != uuid || pkg.Extension() != ".zip" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
-		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "stylesheet.css"}
+		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "opacity.mjs", "prefs.js", "schemas/org.gnome.shell.extensions.hive-widget.gschema.xml", "stylesheet.css"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
 			t.Errorf("%s: files = %v, want %v", id, got, want)
 		}
@@ -189,7 +189,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 			}
 		}
 		ext, _ := fileOf(pkg, "extension.js")
-		for _, want := range []string{"export default class", "extends Extension", "import HiveWidgetCore from './hive-widget-core.js'", "import * as Cfg from './config.js'", "disable()"} {
+		for _, want := range []string{"export default class", "extends Extension", "import HiveWidgetCore from './hive-widget-core.js'", "import * as Cfg from './config.js'", "scaleBackground(C.background", "card-opacity", "disable()"} {
 			if !strings.Contains(ext, want) {
 				t.Errorf("%s: extension.js missing %q", id, want)
 			}
@@ -447,5 +447,20 @@ func TestInstallCommandKDEUsesStatusCheckNotStderrRedirect(t *testing.T) {
 	// The command must still be a single line
 	if strings.Count(cmd, "\n") != 0 {
 		t.Errorf("KDE install command must be one line:\n%s", cmd)
+	}
+}
+
+// TestGNOMEOpacityStepsMatchTheSchema pins the GNOME opacity steps (#23885) to
+// the settings schema range and to the steps the Go export validates for KDE.
+func TestGNOMEOpacityStepsMatchTheSchema(t *testing.T) {
+	pkg := render(t, TargetGNOME, "cost")
+	xml, _ := fileOf(pkg, "schemas/org.gnome.shell.extensions.hive-widget.gschema.xml")
+	want := fmt.Sprintf(`<range min="%d" max="%d"/>`, 40, 100)
+	if !strings.Contains(xml, want) || !strings.Contains(xml, `name="card-opacity"`) {
+		t.Errorf("schema missing card-opacity %s:\n%s", want, xml)
+	}
+	mod, _ := fileOf(pkg, "opacity.mjs")
+	if !strings.Contains(mod, "OPACITY_STEPS = [100, 90, 80, 70, 60, 50, 40];") || !strings.Contains(mod, "OPACITY_MIN = 40;") {
+		t.Errorf("opacity.mjs steps drifted from the schema range")
 	}
 }

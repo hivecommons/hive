@@ -17,6 +17,25 @@ const source = fs.readFileSync(corePath, 'utf8');
 // compare structurally with the test's own.
 const Core = vm.runInThisContext(source + '\n;HiveWidgetCore', { filename: corePath });
 
+// GNOME Shell card opacity (#23885): pure ES module shared with the extension.
+test('GNOME opacity steps, background scaling and text shadow', async () => {
+  const mod = await import(require('node:url').pathToFileURL(
+    path.join(__dirname, 'linuxwidget', 'assets', 'gnome', 'common', 'opacity.mjs')).href);
+  assert.deepEqual(mod.OPACITY_STEPS, [100, 90, 80, 70, 60, 50, 40]);
+  assert.equal(mod.normalizeOpacity(undefined), 100);
+  assert.equal(mod.normalizeOpacity('junk'), 100);
+  assert.equal(mod.normalizeOpacity(0), 40);
+  assert.equal(mod.normalizeOpacity(73), 70);
+  assert.equal(mod.normalizeOpacity(250), 100);
+  assert.equal(mod.scaleBackground('#0f0f19', 100), '#0f0f19');
+  assert.equal(mod.scaleBackground('#0f0f19', 50), 'rgba(15, 15, 25, 0.5)');
+  assert.equal(mod.scaleBackground('rgba(15, 15, 25, 0.88)', 50), 'rgba(15, 15, 25, 0.44)');
+  assert.equal(mod.scaleBackground('rgba(15, 15, 25, 0.88)', 5), 'rgba(15, 15, 25, 0.35)');
+  assert.equal(mod.scaleBackground('var(--x)', 50), 'var(--x)');
+  assert.equal(mod.textShadowStyle(80), '');
+  assert.match(mod.textShadowStyle(70), /text-shadow/);
+});
+
 const SLOTS = ['background', 'surface', 'text', 'muted', 'border', 'ok', 'warn', 'error', 'info', 'accent'];
 const QML_COLOR = /^#[0-9a-f]{8}$/;
 const CSS_COLOR = /^(#[0-9a-f]{6}|rgba\(\d{1,3}, \d{1,3}, \d{1,3}, (0|1|0?\.\d+)\))$/;

@@ -1,0 +1,1 @@
+- The GNOME Shell widgets now have a card opacity setting (40 to 100 percent in steps of 10) on the extension's settings page, with a text shadow below 80 percent so the card stays readable, matching the KDE Plasma widget ([#23885](https://github.com/hivecommons/hive/issues/23885)).

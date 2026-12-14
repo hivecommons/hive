@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.hive-widget" path="/org/gnome/shell/extensions/hive-widget/">
+    <key name="card-opacity" type="i">
+      <default>100</default>
+      <range min="40" max="100"/>
+      <summary>Card opacity in percent</summary>
+      <description>How opaque the widget card in the top-bar dropdown is, in steps of 10 from 100 (opaque) down to 40. Below 80 the card text gets a shadow.</description>
+    </key>
+  </schema>
+</schemalist>
