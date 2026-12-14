@@ -168,9 +168,14 @@ running stacking reads apart from one that does not:
 promoted from held to offered as the next stack layer, and
 `hive_stack_refresh_heads_total` counts successful hive-initiated
 update-branch refreshes (refreshes an agent pushes itself are not
-counted). Both reset on restart. Open-to-merge percentiles and CI runs
-per merged PR split by stacked cohort are not built yet; the ci-cost
-report already reports those numbers per repository without the split.
+counted). Both reset on restart. The ci-cost report
+(`GET /api/ci-cost`) additionally splits open-to-merge p50/p90 and CI
+runs per merged PR by stacked cohort — PRs whose body carries the
+stacked-layer marker versus the rest — joined from the same runs and
+merged-PR listings it already reads, so the cohort comparison costs
+no extra GitHub reads. Runs GitHub associates with a cohort's PRs
+count toward that cohort; runs naming no PR (merge groups, pushes)
+count toward neither.
 
 ### Stacking on the fix-main PR
 
