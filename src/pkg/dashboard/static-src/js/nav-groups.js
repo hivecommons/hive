@@ -11,19 +11,10 @@
     var NAV_GROUPS_ORDER_VERSION = 1;
     var NAV_GROUPS_COLLAPSED_KEY = 'hive.dashboard.navGroupsCollapsed';
     var NAV_GROUPS_COLLAPSED_VERSION = 1;
-    var NAV_GROUP_DEFAULT_ORDER = [
-      'dashboard-section-nav-group',
-      'collaborate-nav-group',
-      'oc-agent-nav-group',
-      'resources-nav-group',
-      'intelligence-nav-group',
-      'pull-requests-nav-group',
-      'usage-nav-group',
-      'troubleshooting-nav-group',
-      'help-nav-group',
-      'community-nav-group',
-      'hf-nav-group'
-    ];
+    // NAV_GROUP_DEFAULT_ORDER is declared in js/init-declarations.js, which the
+    // generator emits before this file: dashboardNormalizeSnapshot reads it
+    // through navGroupsNormalizeOrder while the main script is still being
+    // evaluated (js/skins.js runs its init at that point under `defer`).
     var _navGroupsRefreshing = false;
     var _navGroupsDisplayOrder = null;
     var _navGroupsDisplayCollapsed = null;

@@ -853,8 +853,11 @@
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
+    // _acmmEvalData and _acmmSelectedRepo are declared in
+    // js/init-declarations.js, emitted before this file: js/sections.js reads
+    // them while the main script is still being evaluated, and a `let` behind
+    // that read would be in its temporal dead zone, where even `typeof x`
+    // throws. Their assignments stay here and in js/acmm.js.
     const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
     // Where "Open Issue" files: null = the server's configured default
     // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the

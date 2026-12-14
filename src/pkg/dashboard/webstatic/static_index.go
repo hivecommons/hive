@@ -44,11 +44,12 @@ type IndexDocument struct {
 // BrandingLinkTag is injected into the served index document so an operator
 // can restyle the dashboard without forking the embedded SPA.
 //
-// It is injected UNCONDITIONALLY, not "only when the file exists": the index
-// document is built once with a strong ETag and immutable gzip cache, so making
-// its content depend on a file that can appear later would mean either
-// rebuilding it per request or serving a stale page forever. An absent override
-// simply 404s, and a 404'd stylesheet is inert.
+// It is injected only when the override exists at startup: the index document
+// is built once with a strong ETag and immutable gzip cache, so the decision
+// cannot be made per request, but an unconditional link made every un-branded
+// hive fetch a path that 404s and put a failed-resource error in the console
+// on each load. An operator creating the override later gets the link after a
+// restart; editing an existing one still takes effect on reload.
 const BrandingLinkTag = `<link rel="stylesheet" href="/branding/custom.css">`
 
 // InjectBranding places the override link immediately before </head> so it

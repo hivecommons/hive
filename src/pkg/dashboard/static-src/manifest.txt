@@ -90,6 +90,7 @@ html/faq.html
 html/skin-coach.html
 glue/main-script-open.html
 js/core.js
+js/init-declarations.js
 js/charts.js
 js/widgets.js
 js/progressive.js

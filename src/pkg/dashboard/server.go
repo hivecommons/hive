@@ -2240,7 +2240,13 @@ func (s *Server) Start() error {
 		// body, so its content cannot vary per request without discarding both.
 		// Editing branding.json therefore needs a restart; editing the
 		// stylesheet does not. That asymmetry is documented in branding.md.
-		branded := webstatic.InjectBranding(applyBranding(rawIndex, s.loadBranding()))
+		// The link to the override is emitted only when the file exists at
+		// startup (and passes the same guards the handler applies): linking it
+		// unconditionally put a 404 in the console of every un-branded hive.
+		branded := applyBranding(rawIndex, s.loadBranding())
+		if s.brandingCSSLinkable() {
+			branded = webstatic.InjectBranding(branded)
+		}
 		// The kiosk call-to-action badge (#16236) is baked in the same way:
 		// its QR code and copy are static per process.
 		branded = kioskcta.Inject(branded, s.kioskCTAOptions())

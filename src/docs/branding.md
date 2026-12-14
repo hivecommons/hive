@@ -42,15 +42,18 @@ replacing every `HIVE` or `🐝` would corrupt script and prose. A consequence
 worth knowing: if that markup changes upstream, branding silently stops
 applying rather than breaking the page.
 
-> **Strings are read once at startup.** The index document carries a
-> precomputed gzip body and a strong ETag, so its content cannot vary per
-> request without discarding both. **Editing `branding.json` needs a restart.**
-> `custom.css` is read per request and takes effect on reload.
+> **Strings and the link are decided once at startup.** The index document
+> carries a precomputed gzip body and a strong ETag, so its content cannot vary
+> per request without discarding both. **Editing `branding.json`, or adding a
+> `custom.css` where none existed at startup, needs a restart.** Once the file
+> exists at startup it is read per request, so editing it takes effect on
+> reload. An absent override is not linked at all, which is why an un-branded
+> hive makes no request for it.
 
 ## Colours
 
-`custom.css` is served at `/branding/custom.css` and linked last in `<head>`,
-so it wins the cascade without `!important`.
+`custom.css` is served at `/branding/custom.css` and, when present at startup,
+linked last in `<head>`, so it wins the cascade without `!important`.
 
 Restyle **custom properties**, not layout. The dashboard is one embedded SPA
 whose markup changes between releases; re-pointing tokens survives upgrades,
@@ -99,7 +102,7 @@ a branding bundle delivered as a Kubernetes Secret or ConfigMap, or an
 
 | Variable | Default | Read |
 |---|---|---|
-| `HIVE_BRANDING_CSS` | `<data>/branding/custom.css` | per request |
+| `HIVE_BRANDING_CSS` | `<data>/branding/custom.css` | existence once at startup; contents per request |
 | `HIVE_BRANDING_JSON` | `branding.json` **beside the resolved CSS path** | once at startup |
 
 The lookup chain, exactly as `src/pkg/dashboard/branding.go` implements it:

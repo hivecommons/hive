@@ -384,7 +384,9 @@
     // Shared long-content scroll region (.modal-scroll). The fade affordance
     // (.is-scrollable-more) is on while content remains below the fold; it
     // clears at the bottom so the user knows they have reached the end.
-    const HIVE_MODAL_SCROLL_EPS = 2;
+    // HIVE_MODAL_SCROLL_EPS is declared in js/init-declarations.js, emitted
+    // before this file: hiveModalScrollInit is a hoisted function declaration,
+    // so bundle-evaluation code can call it before this file's top level runs.
     function hiveModalScrollSync(el) {
       if (!el || !el.classList) return false;
       const remaining = (el.scrollHeight || 0) - (el.clientHeight || 0) - (el.scrollTop || 0);

@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- interactive-widget=resizes-content is Chrome/Android only: the chat
+       sheet depends on 100dvh shrinking with the keyboard (#11836). Browsers
+       that do not know the key ignore it, which is why they warn; the warning
+       is expected and the key stays for the browsers that honour it. -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <!-- Browser chrome follows the page background; skin-engine.js rewrites it
        on skin and light/dark changes (RFC #22969 S-19). -->

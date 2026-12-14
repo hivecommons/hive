@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- interactive-widget=resizes-content is Chrome/Android only: the chat
+       sheet depends on 100dvh shrinking with the keyboard (#11836). Browsers
+       that do not know the key ignore it, which is why they warn; the warning
+       is expected and the key stays for the browsers that honour it. -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <!-- Browser chrome follows the page background; skin-engine.js rewrites it
        on skin and light/dark changes (RFC #22969 S-19). -->
@@ -11991,6 +11995,40 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // Declarations that must be initialized before any other main-script file
+    // executes.
+    //
+    // The served shell replaces the inline main script with
+    // /assets/dashboard-main.<sha>.js loaded with `defer`
+    // (webstatic.ExternalizeDashboardScript). A deferred classic script runs
+    // while document.readyState is already 'interactive', so js/skins.js takes
+    // its `else init();` branch in the middle of this bundle instead of waiting
+    // for DOMContentLoaded. Whatever that init path can reach has to be
+    // declared before js/skins.js is emitted:
+    //   - a `const`/`let` read before its declaration sits in its temporal dead
+    //     zone and throws ReferenceError, even behind `typeof` (the reported
+    //     HIVE_MODAL_SCROLL_EPS and _acmmEvalData failures);
+    //   - a `var` read before its assignment executes is still undefined (the
+    //     reported NAV_GROUP_DEFAULT_ORDER.slice failure).
+    // Keep this file emitted first in the main script, right after js/core.js,
+    // and keep these declarations here rather than in the later area files.
+    // js/bundle_declaration_order.test.js enforces the ordering.
+    const HIVE_MODAL_SCROLL_EPS = 2;
+    const NAV_GROUP_DEFAULT_ORDER = [
+      'dashboard-section-nav-group',
+      'collaborate-nav-group',
+      'oc-agent-nav-group',
+      'resources-nav-group',
+      'intelligence-nav-group',
+      'pull-requests-nav-group',
+      'usage-nav-group',
+      'troubleshooting-nav-group',
+      'help-nav-group',
+      'community-nav-group',
+      'hf-nav-group'
+    ];
+    let _acmmEvalData = null;
+    let _acmmSelectedRepo = null; // null = aggregate view
     // ── hiveChart: the dashboard's chart kinds (RFC #22969 S-12) ──
     // One renderer for the twelve chart kinds a skin may switch a widget to
     // (plus table, the data-table-only view the skin menu offers):
@@ -19031,19 +19069,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var NAV_GROUPS_ORDER_VERSION = 1;
     var NAV_GROUPS_COLLAPSED_KEY = 'hive.dashboard.navGroupsCollapsed';
     var NAV_GROUPS_COLLAPSED_VERSION = 1;
-    var NAV_GROUP_DEFAULT_ORDER = [
-      'dashboard-section-nav-group',
-      'collaborate-nav-group',
-      'oc-agent-nav-group',
-      'resources-nav-group',
-      'intelligence-nav-group',
-      'pull-requests-nav-group',
-      'usage-nav-group',
-      'troubleshooting-nav-group',
-      'help-nav-group',
-      'community-nav-group',
-      'hf-nav-group'
-    ];
+    // NAV_GROUP_DEFAULT_ORDER is declared in js/init-declarations.js, which the
+    // generator emits before this file: dashboardNormalizeSnapshot reads it
+    // through navGroupsNormalizeOrder while the main script is still being
+    // evaluated (js/skins.js runs its init at that point under `defer`).
     var _navGroupsRefreshing = false;
     var _navGroupsDisplayOrder = null;
     var _navGroupsDisplayCollapsed = null;
@@ -74275,7 +74304,9 @@ function burnAreaChart() {
     // Shared long-content scroll region (.modal-scroll). The fade affordance
     // (.is-scrollable-more) is on while content remains below the fold; it
     // clears at the bottom so the user knows they have reached the end.
-    const HIVE_MODAL_SCROLL_EPS = 2;
+    // HIVE_MODAL_SCROLL_EPS is declared in js/init-declarations.js, emitted
+    // before this file: hiveModalScrollInit is a hoisted function declaration,
+    // so bundle-evaluation code can call it before this file's top level runs.
     function hiveModalScrollSync(el) {
       if (!el || !el.classList) return false;
       const remaining = (el.scrollHeight || 0) - (el.clientHeight || 0) - (el.scrollTop || 0);
@@ -75995,8 +76026,11 @@ function burnAreaChart() {
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
+    // _acmmEvalData and _acmmSelectedRepo are declared in
+    // js/init-declarations.js, emitted before this file: js/sections.js reads
+    // them while the main script is still being evaluated, and a `let` behind
+    // that read would be in its temporal dead zone, where even `typeof x`
+    // throws. Their assignments stay here and in js/acmm.js.
     const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
     // Where "Open Issue" files: null = the server's configured default
     // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
