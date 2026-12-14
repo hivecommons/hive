@@ -854,7 +854,11 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
 	if reason == contributorLaneReasonNoVerdict {
-		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		if o.Detail.VerdictKnown && o.Detail.Verdict.ReviewPaused {
+			v.Reason = stagelabels.ReviewersPausedReason
+		}
+		return v
 	}
 	if v, ok := ReviewGateStage(reason, fixing); ok {
 		return v
