@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.210.0)
+
+### Added
+
+- The GNOME Shell widgets can now be made translucent: each widget's preferences page has a card opacity setting (100% to 40%, the same steps as KDE) that also clears the widget's own dropdown background so the desktop shows through, with a text shadow below 80% ([#23885](https://github.com/hivecommons/hive/issues/23885)).
+- Knowledge aging: an approved knowledge entry whose provenance (`verified_at:`, a source date, or the page's update time) is older than `knowledge.primer.max_age_days` (default 180 days, `HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS` overrides) is no longer injected into agent kicks as plain fact. Aged entries stay in their stores, searchable, carried in kicks marked `(stale, last verified YYYY-MM-DD)` and ranked after fresh entries, and the dashboard Knowledge view shows an Aged count as the re-verification backlog. Every entry the wiki and synthesis layers write now carries a `verified_at:` provenance timestamp on the same clock the confidence scoring already reads (#23961, the stale-entry class behind #23349).
+- Knowledge retirement registry: a knowledge page whose frontmatter lists entry ids under `retires:` withholds those ids from kick injection whatever their age or state, which is the retirement path for entries living in non-writable layers (synthesized, wiki, git-source) that the owner-only state API cannot rewrite. The shipped registry `src/docs/knowledge/retired-entries.md` retires the 88 documented-stale ids from #23349, and the state API's 404 `knowledge entry not found in a writable channel` now names the read-only source layer holding the entry instead of leaving the operator with nowhere to go (#23961).
+
+### Fixed
+
+- **Contributor cards no longer list closed or merged PRs as awaiting rework when the open-PR index or forge cache lacks an entry.** Webhook close/merge handling now clears author-wait (`071`/`072`) records from the stage-label store (while preserving close-first supersession records and non-rework records such as `090` merge admissions), the forge-cache check reads PR tombstones and complete non-stale snapshots, and unvouched/uncached candidates use a bounded, cached GitHub check (omitting PRs whose state remains unknown). ([#23893](https://github.com/hivecommons/hive/issues/23893))
+- fix(dashboard): the contributor card no longer states "N PRs awaiting rework" twice — the idle line repeated the pending-rework line's count, so it is suppressed while rework is waiting.
+- Terminal hardening (GHSA-63v5-wp68-26pq): the dashboard proxy now closes a websocket upgrade addressed to a path with no websocket endpoint behind it; previously the socket was left open with no error listener, so a client that reset it could exit the proxy process and an idle one held a file descriptor. The terminal attach helper no longer trusts a tmux socket by session name alone: with per-agent UIDs, a socket owned by an agent's uid may serve only that agent's own session, an unreadable uid map fails closed, and the default-socket fallback is checked the same way. The agent-session attach that crosses uids now runs with a scrubbed environment instead of inheriting the hive process's. The webhook relay replay cache keys a delivery ID once regardless of which header carried it, so the same signed delivery cannot be accepted twice by moving its ID between headers.
+- fix(relay): an omp router alias now resolves from the `upstreamModel` field omp persists on assistant records (the relay read only `responseModel`/`response_model`), so routed aliases stop reading "upstream unknown" whenever omp records the served model there.
+
+### Security
+
+- **Security:** the contributor relay's periodic PR review prompt no longer prefixes its `gh pr list` command lines with `GH_TOKEN=$GH_TOKEN`. gh reads `GH_TOKEN` from the environment either way, but the agent is told to run the lines verbatim and at least one backend renders an env-prefixed command as a tool call whose header prints the expanded value — putting the contributor's personal GitHub token on screen in clear text (tmux scrollback, `just contribute-watch`, any screen share) once per authorized repository. The unprefixed command authenticates identically and prints nothing.
+
 ## 2026-12-14 (v6.209.0)
 
 ### Added
