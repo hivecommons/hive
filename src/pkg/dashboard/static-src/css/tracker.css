@@ -127,7 +127,9 @@
        Explicit grid spans share the chevrons' tracks, including the two
        concurrent CI/Review tracks, without content changing their widths. */
     .ham-row-head { position: relative; display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-sm); min-width: 0; line-height: 1.3; }
-    .ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; align-items: flex-start; flex-wrap: wrap; row-gap: var(--sp-1); }
+    .ham-strip-row.ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+    .ham-head-cols > .ham-strip { grid-column: 1; grid-row: 1; }
+    .ham-head-cols > .ham-since { grid-column: 2; grid-row: 1; }
     .ham-head-cols .ham-strip { height: auto; }
     .ham-head-cols .ham-seg { background: transparent; clip-path: none; align-items: flex-start; justify-content: flex-start; padding: 0 var(--sp-2) 0 var(--sp-4); white-space: normal; }
     .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
@@ -174,7 +176,7 @@
        ("reques/ts", "reposi/tory"). The line is one fixed-height row with
        an ellipsis; the full text stays in the title span's title= tooltip,
        so the list never reflows with the title. */
-    .ham-row-title { flex: 1 0 100%; display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; line-height: 1.3; }
+    .ham-row-title { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; line-height: 1.3; }
     /* The title span is inline inside the truncating block, not a flex item,
        so no sibling chip can shrink it and no break-anywhere rule applies. */
     .ham-row-title > .ham-title { display: inline; flex: none; min-width: 0; max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal; }
@@ -1101,7 +1103,7 @@
       .ham-active-ico { display: block; }
       .ham-row .ham-actor-ico { display: none; }
       .ham-current-stage { display: block; }
-      .ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
+      .ham-strip-row.ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
       .ham-head-cols > .ham-strip { display: contents; }
       .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
       .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }

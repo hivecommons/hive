@@ -180,10 +180,12 @@ test('the issue title rides its own full-width line under the chip row and never
   assert.match(titleLine, /ham-title-tag[\s\S]*class="ham-title"/, 'the agent tag then the title text on the title line');
   assert.ok(titleLine.includes(title), 'complete title, not a shortened replacement');
   assert.match(rendered, /<span class="ham-title" title="\[scanner\] [^"]*"/, 'the full title stays on the title= tooltip');
-  const container = rule('.ham-head-cols');
-  assert.match(container, /flex-wrap: wrap/, 'the title block wraps below the chip row');
+  const container = rule('.ham-strip-row.ham-head-cols');
+  assert.match(container, /display: grid/, 'the chip row and the title block are two grid rows');
+  assert.match(container, /grid-template-columns: minmax\(0, 1fr\) auto/, 'the chip row shares row 1 with the since spacer');
   const t = rule('.ham-row-title');
-  assert.match(t, /flex: 1 0 100%/, 'the title line spans the full row');
+  assert.match(t, /grid-column: 1 \/ -1/, 'the title line spans the full row');
+  assert.match(t, /grid-row: 2/, 'the title line is its own row below the chips');
   assert.match(t, /white-space: nowrap/, 'the title stays one line');
   assert.match(t, /overflow: hidden/);
   assert.match(t, /text-overflow: ellipsis/, 'a long title ellipsises instead of wrapping into one-word lines');
@@ -203,7 +205,7 @@ test('long metadata wraps in bounded slots and the narrow layout resets both gri
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /max-width: 100%/);
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /justify-content: flex-end/);
   assert.match(rule('.ham-head-cols .ham-badge'), /white-space: normal; overflow-wrap: anywhere/);
-  assert.match(html, /\.ham-row-title \{ flex: 1 0 100%;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal;/,
+  assert.match(html, /\.ham-row-title \{ grid-column: 1 \/ -1; grid-row: 2;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal;/,
     'the title line spans the row, truncates with an ellipsis and never breaks a word');
   assert.match(html, /\.ham-row-title > \.ham-title \{ display: inline; flex: none;[^}]*overflow-wrap: normal; word-break: normal; \}/,
     'the title itself is inline inside the truncating block, not a shrinking flex item');
