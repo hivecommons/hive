@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.202.2)
+
+### Fixed
+
+- Active stacking: hive-open-pr's red-main refusal now accepts a base that is the head branch of a same-repo fix-main PR the relay recorded as opened, matching the person's-PR base gate and the scheduler's layer planner (#22910).
+
 ## 2026-12-14 (v6.202.1)
 
 ### Fixed
