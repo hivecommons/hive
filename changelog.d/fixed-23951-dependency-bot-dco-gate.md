@@ -1,0 +1,1 @@
+- Dependency-bot pull requests merge again: the sign-off gate no longer refuses a `[bot]` author (Renovate, Dependabot, mergeraptor) for unsigned commits or the stage reconciler's `no-dco` label, matching the existing squash-attribution policy for bot authors. Human PRs still require author-matching `Signed-off-by` trailers (#23951).

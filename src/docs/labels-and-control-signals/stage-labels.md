@@ -612,7 +612,10 @@ on repos without a required DCO check. A `no-dco` label or a non-merge
 commit without a `Signed-off-by:` matching its own author refuses the PR
 with `contributor-lane:no_dco`. The author gets the corresponding 071 or 072
 stage; at 072 the nudge asks for sign-off. A `dco` label or approval does
-not override this guard.
+not override this guard. A `[bot]` author (Renovate, Dependabot, a trusted
+bot) is exempt, matching the squash attribution policy: a bot cannot sign a
+DCO trailer and its squash stays bot-authored, so the stage reconciler's own
+`no-dco` label does not stop it.
 
 A PR that references or closes an open, same-repo issue labeled `blocked`
 or held also stays out of automatic merge. The reason names the issue and
