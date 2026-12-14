@@ -2737,11 +2737,13 @@ contribute-hive backend="" mode="docker": check-version
         # credential an interactive login minted in the container before the
         # throwaway copy is destroyed, so the next bounded run starts signed
         # in. This is the only sync-back: it runs here, after the container has
-        # exited, never on a timer while the container is live. Narrow by
-        # construction: one allowlisted regular file, atomic 0600 install, no
-        # symlink following, and a host-recorded install time gates rollback
-        # (see syncBackAgyAuth in bin/agy-backend.js).
+        # exited cleanly (exit code 0), never on a timer while the container is
+        # live and never from a failed run. Narrow by construction: one
+        # allowlisted regular file, atomic 0600 install, no symlink following,
+        # and a host-recorded install time gates rollback (see
+        # syncBackAgyAuth in bin/agy-backend.js).
         if [ "${BACKEND}" = "agy" ] && [ "${AGY_PERSIST:-}" = "1" ] \
+           && [ "${FINAL_EXIT:-}" = "0" ] \
            && [ -n "${AGY_AUTH_STORE:-}" ] && [ -d "${CLI_STAGE:-}/.gemini" ]; then
           # Rootless Docker (below) leaves the container-written file owned by
           # an unmapped sub-uid, which the host user cannot read. Hand the

@@ -57,11 +57,12 @@
 //   - no file contents in stdout, stderr, argv or environment; status lines
 //     name paths and outcomes only
 //
-// The launcher runs --sync-back once, after the container has exited, from
-// cleanup_container. It is not run on a timer while the container is live: a
-// live pass would repeatedly read a directory a compromised container can
-// rewrite between checks, and the exit pass already saves the credential
-// before the throwaway staging copy is deleted.
+// The launcher runs --sync-back once, after the container has exited cleanly
+// (exit code 0), from cleanup_container. It is not run on a timer while the
+// container is live and not from a failed run: a live pass would repeatedly
+// read a directory a compromised container can rewrite between checks, and the
+// exit pass already saves the credential before the throwaway staging copy is
+// deleted.
 //
 // Concurrent bounded runs that share one store still race each other's
 // refreshes, the same limitation omp documents for one host store. Run one

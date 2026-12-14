@@ -203,6 +203,9 @@ func TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy(t *testing.T) {
 	if !strings.Contains(cleanup, `[ "${BACKEND}" = "agy" ]`) || !strings.Contains(cleanup, `[ "${AGY_PERSIST:-}" = "1" ]`) {
 		t.Error("the exit sync must run only for an opted-in agy run")
 	}
+	if !strings.Contains(cleanup, `[ "${FINAL_EXIT:-}" = "0" ]`) {
+		t.Error("the exit sync must run only after a clean container exit (exit code 0)")
+	}
 	if !strings.Contains(cleanup, `command -v node`) {
 		t.Error("the exit sync must skip cleanly when node is unavailable")
 	}
