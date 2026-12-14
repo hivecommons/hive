@@ -1258,6 +1258,7 @@ func runEvalCycle(
 	for _, msg := range messages {
 		assembledTargets = append(assembledTargets, config.CadenceTargetKey(msg.Agent, msg.Repo))
 	}
+	renderedAt := time.Now()
 	logger.Info("governor eval complete",
 		"mode", govState.Mode,
 		"issues", govState.QueueIssues,
@@ -1527,6 +1528,11 @@ func runEvalCycle(
 	hasExistingPinnedIssueForEmptyDigest := hasPinnedAdvisoryIssue &&
 		primaryRepo == primaryRepoAtCycleStart &&
 		hadPinnedAdvisoryIssueAtCycleStart
+	// #23732: the advisory digest's GitHub post (below) is paced network
+	// write I/O; it runs after kick dispatch so a due kick is not held
+	// behind it. The digest itself is still built and published before
+	// dispatch, so the dashboard payload is unchanged.
+	var deferredAdvisoryPost func()
 	if shouldBuildAdvisoryDigest(beadStores, ghClient, hasExistingPinnedIssueForEmptyDigest) {
 		// Mark findings no agent has re-reported inside the staleness window
 		// BEFORE the digest is built, so stale evidence is captioned. Silence is
@@ -1617,184 +1623,186 @@ func runEvalCycle(
 			(advisoryTarget == config.AdvisoryTargetLinear && advisoryRouteErr == nil)
 		if shouldPostAdvisoryDigest(digest, ghClient, hasDigestHome) &&
 			advisoryPostDue(advCfg, primaryRepo, time.Now(), logger) {
-			bySeverity, agentNames := summarizeDigestForLog(digest)
-			logger.Info("advisory digest built",
-				"total_findings", digest.TotalCount,
-				"critical", bySeverity["critical"],
-				"high", bySeverity["high"],
-				"medium", bySeverity["medium"],
-				"low", bySeverity["low"],
-				"agents", agentNames,
-				"resolved_count", len(digest.RecentlyResolved),
-			)
-			if digest.TotalCount == 0 && len(digest.RecentlyResolved) == 0 {
-				logger.Info("advisory digest empty — posting freshness marker",
-					"repo", primaryRepo, "issue", issueNum)
-			}
+			deferredAdvisoryPost = func() {
+				bySeverity, agentNames := summarizeDigestForLog(digest)
+				logger.Info("advisory digest built",
+					"total_findings", digest.TotalCount,
+					"critical", bySeverity["critical"],
+					"high", bySeverity["high"],
+					"medium", bySeverity["medium"],
+					"low", bySeverity["low"],
+					"agents", agentNames,
+					"resolved_count", len(digest.RecentlyResolved),
+				)
+				if digest.TotalCount == 0 && len(digest.RecentlyResolved) == 0 {
+					logger.Info("advisory digest empty — posting freshness marker",
+						"repo", primaryRepo, "issue", issueNum)
+				}
 
-			buildInfo, instrInfo := advisoryBuildFooter(cfg)
-			md := advisory.FormatDigestMarkdown(digest, advisory.DigestOptions{
-				MaxFindings:  digestOpts.MaxFindings,
-				ShowAll:      digestOpts.ShowAll,
-				Org:          org,
-				ShowEmpty:    digest.TotalCount == 0 && len(digest.RecentlyResolved) == 0,
-				PrimaryRepo:  repoName,
-				Advice:       hiveAdvice,
-				DashboardURL: advisoryDashboardOrigin(cfg),
-				Build:        buildInfo,
-				Instructions: instrInfo,
-			})
-			// The routing/classification decisions live in
-			// publishAdvisoryDigest (#7232); only the effects are wired here.
-			// The App is the sole advisory-digest writer (#1927): a user-token
-			// failure must never drive the App banner, so every banner hook
-			// below is fed exclusively by the App's own error.
-			// digest_min_interval is read live like the other advisory knobs
-			// (#17435): a dashboard edit applies from the next cycle.
-			ghClient.SetAdvisoryDigestMinInterval(advCfg.EffectiveDigestMinInterval())
-			publishAdvisoryDigest(ctx, md, digest, advisoryPublishRoute{
-				target:         advisoryTarget,
-				linearIssue:    advisoryLinearIssue,
-				routeErr:       advisoryRouteErr,
-				primaryRepo:    primaryRepo,
-				issueNum:       issueNum,
-				hasPinnedIssue: hasPinnedAdvisoryIssue,
-				ensureErr:      advisoryEnsureErr,
-				// #20226: a Forgejo-only hive has no GitHub issue to post to.
-				primaryNotOnGitHub: !cfg.RepoOnGitHub(primaryRepo),
-			}, advisoryPublishDeps{
-				postGitHub: ghClient.PostAdvisoryDigest,
-				postLinear: func(ctx context.Context, linearIssue, md string) error {
-					return postAdvisoryDigestToLinear(ctx, cfg, linearIssue, md)
-				},
-				recordError: dashSrv.RecordAdvisoryError,
-				recordPosted: func(findings, overflow int) {
-					dashSrv.RecordAdvisoryPost(findings)
-					recordAdvisoryPostSuccess(primaryRepo, time.Now())
-					dashSrv.RecordAdvisoryOverflow(overflow)
-				},
-				onWriteForbidden: func(ctx context.Context) {
-					// App is installed (we found the issue) but a real WRITE
-					// was forbidden. #2353: attribute this honestly — surface
-					// a DISTINCT write-forbidden state naming the likeliest
-					// cause instead of faking a permission gap the diagnosis
-					// just disproved.
-					msg, state := classifyGitHubAppWriteForbidden(ctx, ghClient.AppAuth(), cfg.Project.Org, primaryRepo)
-					dashSrv.SetGitHubAppRequired(true)
-					dashSrv.SetGitHubAppPermIssue(msg)
-					dashSrv.SetGitHubAppState(state.String())
-					logger.Warn("GitHub App write failed — cannot write issue comments",
-						"repo", primaryRepo, "state", state.String(),
-						"operator_actionable", state.OperatorActionable(), "detail", msg)
-				},
-				onRepoMoved: func(ctx context.Context, moved *github.RepoMovedError) {
-					// #11791: the write was refused because the repository
-					// now lives under another owner. The installation is
-					// healthy, so the generic write-forbidden remedy would
-					// misdirect the operator; name the move instead.
-					dashSrv.SetGitHubAppRequired(true)
-					dashSrv.SetGitHubAppPermIssue(moved.Error())
-					dashSrv.SetGitHubAppState(github.AppStateRepoMoved.String())
-					logger.Warn("GitHub App write failed — repository transferred to another owner",
-						"configured", moved.Configured, "current", moved.Current)
-				},
-				recordRepoPaused: func(repo string) {
-					recordAdvisoryPostSuccess(repo, time.Now())
-				},
-				recordWriteForbidden: func(repo string) {
-					backoff := advCfg.PostRetryBackoff()
-					recordAdvisoryPostForbidden(repo, time.Now(), backoff)
-					if backoff > 0 {
-						logger.Warn("advisory digest write forbidden — pausing post attempts",
-							"repo", repo, "retry_after", backoff.String(),
-							"knob", "governor.advisory.post_retry_backoff_s")
-					}
-				},
-				onAuthFailure: func(ctx context.Context) {
-					// Same verdict function as boot and Re-check, so a healthy
-					// or unclassifiable probe cannot raise the banner here.
-					raise, msg, state := classifyGitHubAppFailure(ctx, ghClient.AppAuth(), cfg.Project.Org, logger)
-					if !raise {
-						return
-					}
-					dashSrv.SetGitHubAppRequired(true)
-					if msg != "" {
-						dashSrv.SetGitHubAppPermIssue(msg)
-					}
-					dashSrv.SetGitHubAppState(state.String())
-					logger.Warn("GitHub App authentication failed posting advisory digest",
-						"repo", primaryRepo, "state", state.String(),
-						"operator_actionable", state.OperatorActionable())
-				},
-				onWriteProven: func(ctx context.Context) {
-					// A successful write proves the app is installed AND has
-					// write access — clear BOTH the perm issue and the
-					// app-required flag, or the "Not Installed" banner sticks
-					// forever despite tokens working.
-					dashSrv.SetGitHubAppPermIssue("")
-					dashSrv.SetGitHubAppRequired(false)
-					dashSrv.ClearPendingGitHubAppInstall()
-					// The same proof retires stale ACCESS findings (#2575).
-					if healed := advisory.CloseHealedAppAuthFindings(beadStores); len(healed) > 0 {
-						logger.Info("closed healed GitHub App access findings after successful App digest post",
-							"count", len(healed), "titles", strings.Join(healed, "; "))
-					}
-					// Repo-ACCESS findings need their own proof: a digest post
-					// only proves issues:WRITE, so verify with a real
-					// advisor-scoped Contents read, memoized per repo.
-					readVerified := map[string]bool{}
-					canRead := func(ownerRepo string) bool {
-						target := ownerRepo
-						if target == "" {
-							target = primaryRepo
-						}
-						owner, name := cfg.Project.Org, target
-						if i := strings.LastIndex(target, "/"); i > 0 {
-							owner, name = target[:i], target[i+1:]
-						}
-						if owner == "" || name == "" {
-							return false
-						}
-						key := owner + "/" + name
-						if v, ok := readVerified[key]; ok {
-							return v
-						}
-						appAuth := ghClient.AppAuth()
-						if appAuth == nil {
-							// Static-token client: no advisor-tier token can be
-							// minted, so leave the finding open.
-							return false
-						}
-						err := appAuth.VerifyRepoRead(ctx, owner, name)
-						if err != nil {
-							logger.Info("repo-access finding left open: advisor read probe failed",
-								"repo", key, "error", err)
-						}
-						readVerified[key] = err == nil
-						return readVerified[key]
-					}
-					if healed := advisory.CloseHealedRepoAccessFindings(beadStores, canRead); len(healed) > 0 {
-						logger.Info("closed healed repo-access findings after verified advisory read path",
-							"count", len(healed), "titles", strings.Join(healed, "; "))
-					}
-				},
-			}, logger)
-			// Opt-in (#18448): the same digest goes to each other repo's own
-			// report, paced per repo by the post gate. Off, the list is empty.
-			if advisoryTarget == config.AdvisoryTargetGitHub {
-				postAdvisoryDigestToSecondaryRepos(ctx, md, advisoryIssues, advisoryPerRepoSecondaryRepos(cfg), advisoryRepoIssueGate, advisorySecondaryPostDeps{
-					post:   ghClient.PostAdvisoryDigest,
-					isOpen: ghClient.AdvisoryIssueOpen,
-					due: func(repo string) bool {
-						return advisoryPostDue(advCfg, repo, time.Now(), logger)
+				buildInfo, instrInfo := advisoryBuildFooter(cfg)
+				md := advisory.FormatDigestMarkdown(digest, advisory.DigestOptions{
+					MaxFindings:  digestOpts.MaxFindings,
+					ShowAll:      digestOpts.ShowAll,
+					Org:          org,
+					ShowEmpty:    digest.TotalCount == 0 && len(digest.RecentlyResolved) == 0,
+					PrimaryRepo:  repoName,
+					Advice:       hiveAdvice,
+					DashboardURL: advisoryDashboardOrigin(cfg),
+					Build:        buildInfo,
+					Instructions: instrInfo,
+				})
+				// The routing/classification decisions live in
+				// publishAdvisoryDigest (#7232); only the effects are wired here.
+				// The App is the sole advisory-digest writer (#1927): a user-token
+				// failure must never drive the App banner, so every banner hook
+				// below is fed exclusively by the App's own error.
+				// digest_min_interval is read live like the other advisory knobs
+				// (#17435): a dashboard edit applies from the next cycle.
+				ghClient.SetAdvisoryDigestMinInterval(advCfg.EffectiveDigestMinInterval())
+				publishAdvisoryDigest(ctx, md, digest, advisoryPublishRoute{
+					target:         advisoryTarget,
+					linearIssue:    advisoryLinearIssue,
+					routeErr:       advisoryRouteErr,
+					primaryRepo:    primaryRepo,
+					issueNum:       issueNum,
+					hasPinnedIssue: hasPinnedAdvisoryIssue,
+					ensureErr:      advisoryEnsureErr,
+					// #20226: a Forgejo-only hive has no GitHub issue to post to.
+					primaryNotOnGitHub: !cfg.RepoOnGitHub(primaryRepo),
+				}, advisoryPublishDeps{
+					postGitHub: ghClient.PostAdvisoryDigest,
+					postLinear: func(ctx context.Context, linearIssue, md string) error {
+						return postAdvisoryDigestToLinear(ctx, cfg, linearIssue, md)
 					},
-					recordSuccess: func(repo string) {
+					recordError: dashSrv.RecordAdvisoryError,
+					recordPosted: func(findings, overflow int) {
+						dashSrv.RecordAdvisoryPost(findings)
+						recordAdvisoryPostSuccess(primaryRepo, time.Now())
+						dashSrv.RecordAdvisoryOverflow(overflow)
+					},
+					onWriteForbidden: func(ctx context.Context) {
+						// App is installed (we found the issue) but a real WRITE
+						// was forbidden. #2353: attribute this honestly — surface
+						// a DISTINCT write-forbidden state naming the likeliest
+						// cause instead of faking a permission gap the diagnosis
+						// just disproved.
+						msg, state := classifyGitHubAppWriteForbidden(ctx, ghClient.AppAuth(), cfg.Project.Org, primaryRepo)
+						dashSrv.SetGitHubAppRequired(true)
+						dashSrv.SetGitHubAppPermIssue(msg)
+						dashSrv.SetGitHubAppState(state.String())
+						logger.Warn("GitHub App write failed — cannot write issue comments",
+							"repo", primaryRepo, "state", state.String(),
+							"operator_actionable", state.OperatorActionable(), "detail", msg)
+					},
+					onRepoMoved: func(ctx context.Context, moved *github.RepoMovedError) {
+						// #11791: the write was refused because the repository
+						// now lives under another owner. The installation is
+						// healthy, so the generic write-forbidden remedy would
+						// misdirect the operator; name the move instead.
+						dashSrv.SetGitHubAppRequired(true)
+						dashSrv.SetGitHubAppPermIssue(moved.Error())
+						dashSrv.SetGitHubAppState(github.AppStateRepoMoved.String())
+						logger.Warn("GitHub App write failed — repository transferred to another owner",
+							"configured", moved.Configured, "current", moved.Current)
+					},
+					recordRepoPaused: func(repo string) {
 						recordAdvisoryPostSuccess(repo, time.Now())
 					},
-					recordForbidden: func(repo string) {
-						recordAdvisoryPostForbidden(repo, time.Now(), advCfg.PostRetryBackoff())
+					recordWriteForbidden: func(repo string) {
+						backoff := advCfg.PostRetryBackoff()
+						recordAdvisoryPostForbidden(repo, time.Now(), backoff)
+						if backoff > 0 {
+							logger.Warn("advisory digest write forbidden — pausing post attempts",
+								"repo", repo, "retry_after", backoff.String(),
+								"knob", "governor.advisory.post_retry_backoff_s")
+						}
 					},
-				}, time.Now(), logger)
+					onAuthFailure: func(ctx context.Context) {
+						// Same verdict function as boot and Re-check, so a healthy
+						// or unclassifiable probe cannot raise the banner here.
+						raise, msg, state := classifyGitHubAppFailure(ctx, ghClient.AppAuth(), cfg.Project.Org, logger)
+						if !raise {
+							return
+						}
+						dashSrv.SetGitHubAppRequired(true)
+						if msg != "" {
+							dashSrv.SetGitHubAppPermIssue(msg)
+						}
+						dashSrv.SetGitHubAppState(state.String())
+						logger.Warn("GitHub App authentication failed posting advisory digest",
+							"repo", primaryRepo, "state", state.String(),
+							"operator_actionable", state.OperatorActionable())
+					},
+					onWriteProven: func(ctx context.Context) {
+						// A successful write proves the app is installed AND has
+						// write access — clear BOTH the perm issue and the
+						// app-required flag, or the "Not Installed" banner sticks
+						// forever despite tokens working.
+						dashSrv.SetGitHubAppPermIssue("")
+						dashSrv.SetGitHubAppRequired(false)
+						dashSrv.ClearPendingGitHubAppInstall()
+						// The same proof retires stale ACCESS findings (#2575).
+						if healed := advisory.CloseHealedAppAuthFindings(beadStores); len(healed) > 0 {
+							logger.Info("closed healed GitHub App access findings after successful App digest post",
+								"count", len(healed), "titles", strings.Join(healed, "; "))
+						}
+						// Repo-ACCESS findings need their own proof: a digest post
+						// only proves issues:WRITE, so verify with a real
+						// advisor-scoped Contents read, memoized per repo.
+						readVerified := map[string]bool{}
+						canRead := func(ownerRepo string) bool {
+							target := ownerRepo
+							if target == "" {
+								target = primaryRepo
+							}
+							owner, name := cfg.Project.Org, target
+							if i := strings.LastIndex(target, "/"); i > 0 {
+								owner, name = target[:i], target[i+1:]
+							}
+							if owner == "" || name == "" {
+								return false
+							}
+							key := owner + "/" + name
+							if v, ok := readVerified[key]; ok {
+								return v
+							}
+							appAuth := ghClient.AppAuth()
+							if appAuth == nil {
+								// Static-token client: no advisor-tier token can be
+								// minted, so leave the finding open.
+								return false
+							}
+							err := appAuth.VerifyRepoRead(ctx, owner, name)
+							if err != nil {
+								logger.Info("repo-access finding left open: advisor read probe failed",
+									"repo", key, "error", err)
+							}
+							readVerified[key] = err == nil
+							return readVerified[key]
+						}
+						if healed := advisory.CloseHealedRepoAccessFindings(beadStores, canRead); len(healed) > 0 {
+							logger.Info("closed healed repo-access findings after verified advisory read path",
+								"count", len(healed), "titles", strings.Join(healed, "; "))
+						}
+					},
+				}, logger)
+				// Opt-in (#18448): the same digest goes to each other repo's own
+				// report, paced per repo by the post gate. Off, the list is empty.
+				if advisoryTarget == config.AdvisoryTargetGitHub {
+					postAdvisoryDigestToSecondaryRepos(ctx, md, advisoryIssues, advisoryPerRepoSecondaryRepos(cfg), advisoryRepoIssueGate, advisorySecondaryPostDeps{
+						post:   ghClient.PostAdvisoryDigest,
+						isOpen: ghClient.AdvisoryIssueOpen,
+						due: func(repo string) bool {
+							return advisoryPostDue(advCfg, repo, time.Now(), logger)
+						},
+						recordSuccess: func(repo string) {
+							recordAdvisoryPostSuccess(repo, time.Now())
+						},
+						recordForbidden: func(repo string) {
+							recordAdvisoryPostForbidden(repo, time.Now(), advCfg.PostRetryBackoff())
+						},
+					}, time.Now(), logger)
+				}
 			}
 		}
 	} else if d := dashSrv.GetAdvisoryDigest(); d != nil {
@@ -1827,6 +1835,11 @@ func runEvalCycle(
 		kickCtx, kickPassSpan := tracing.StartSpan(ctx, "governor.kick",
 			attribute.Int("hive.kicks.assembled", len(messages)))
 		ctx := kickCtx
+		dispatchStartedAt := time.Now()
+		logger.Info("kick dispatch starting",
+			"messages", len(messages),
+			"agents", pendingKickAgentsFromMessages(messages),
+			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
 			sendKick: kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
@@ -1953,6 +1966,15 @@ func runEvalCycle(
 		}, logger)
 		kickPassSpan.SetAttributes(attribute.Int("hive.kicks.review_delivered", len(deliveredReviewKicks)))
 		kickPassSpan.End()
+		logger.Info("kick dispatch complete",
+			"delivered", len(deliveredKicks),
+			"dispatch_s", time.Since(dispatchStartedAt).Round(time.Second).String(),
+			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
+	}
+	// #23732: advisory posting runs after dispatch (see deferredAdvisoryPost
+	// above); it must not sit between kick assembly and delivery.
+	if deferredAdvisoryPost != nil {
+		deferredAdvisoryPost()
 	}
 	governorKickFairness.ObserveCycle(messages, deliveredKicks, reviewKickByMessage)
 	persistReviewDispatchState(reviewPlan, deliveredReviewKicks, logger)

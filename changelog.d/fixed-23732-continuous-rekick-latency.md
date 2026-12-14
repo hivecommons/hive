@@ -1,0 +1,1 @@
+- Fixed multi-minute continuous re-kick pickup delays: kick freshness re-reads now run concurrently (deduped per ref) instead of serially before dispatch, the advisory digest GitHub post runs after kick dispatch instead of between assembly and delivery, and the wake/eval/dispatch logs now carry due/render/dispatch latency fields so a gated or slow lane is attributable.
