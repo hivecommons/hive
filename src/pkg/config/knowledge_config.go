@@ -148,7 +148,12 @@ const (
 	DefaultKnowledgePrimerMaxBytes      = 8192
 	DefaultKnowledgePrimerMergeStrategy = "precedence"
 	DefaultKnowledgePrimerMMRLambda     = 0.7
-	DefaultKnowledgeAdvisorMaxPerKick   = 3
+	// DefaultKnowledgePrimerMaxAgeDays matches the freshness bucket the
+	// knowledge confidence scoring already uses (<180d), so the primer's
+	// aging gate (hivecommons/hive#23961) ages on the same clock the search
+	// layer scores rather than introducing a second threshold.
+	DefaultKnowledgePrimerMaxAgeDays  = 180
+	DefaultKnowledgeAdvisorMaxPerKick = 3
 )
 
 // KnowledgeSchedules are the schedule values the bead synthesizer, curator
@@ -237,6 +242,7 @@ func ValidateKnowledgePipeline(k KnowledgeConfig) error {
 		{"knowledge.code_maps.max_bytes", k.CodeMaps.MaxBytes},
 		{"knowledge.primer.max_facts", k.Primer.MaxFacts},
 		{"knowledge.primer.max_bytes", k.Primer.MaxBytes},
+		{"knowledge.primer.max_age_days", k.Primer.MaxAgeDays},
 	}
 	if rp := k.BeadSynthesizer.RetentionPolicy; rp != nil {
 		ints = append(ints,
@@ -334,6 +340,14 @@ type KnowledgePrimer struct {
 	MaxFacts      int      `yaml:"max_facts"`
 	Priority      []string `yaml:"priority"`
 	MergeStrategy string   `yaml:"merge_strategy"`
+	// MaxAgeDays is the knowledge-aging threshold (hivecommons/hive#23961):
+	// an approved entry whose provenance (verified_at, a source date, or the
+	// page's update time) is older than this many days is no longer injected
+	// into an agent kick as plain fact. It stays in the store, searchable,
+	// marked stale with its date and ranked after fresh entries. Zero takes
+	// DefaultKnowledgePrimerMaxAgeDays (180, the freshness bucket the search
+	// layer already scores); HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS overrides.
+	MaxAgeDays int `yaml:"max_age_days,omitempty" json:"max_age_days,omitempty"`
 	// MaxBytes caps the rendered knowledge primer per kick; facts past it are
 	// dropped whole and a marker says so. Zero takes the knowledge package
 	// default (8192).

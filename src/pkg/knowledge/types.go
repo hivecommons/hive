@@ -195,6 +195,14 @@ type PrimerConfig struct {
 	MaxFacts      int      `yaml:"max_facts"       json:"max_facts"`
 	Priority      []string `yaml:"priority"        json:"priority"`
 	MergeStrategy string   `yaml:"merge_strategy"  json:"merge_strategy"`
+	// MaxAgeDays is the knowledge-aging threshold (#23961): an approved entry
+	// whose provenance (verified_at, a source date, or the page's update time)
+	// is older than this many days is no longer injected into a kick as plain
+	// fact. It stays in the store, stays searchable, and is rendered marked
+	// stale with its date, ranked after fresh entries. Zero takes
+	// DefaultPrimerMaxAgeDays; the HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS
+	// environment variable overrides both.
+	MaxAgeDays int `yaml:"max_age_days" json:"max_age_days,omitempty"`
 	// IncludeStates admits non-approved lifecycle states (draft, deprecated,
 	// superseded) into primed knowledge. Empty means approved facts only.
 	IncludeStates []LifecycleState `yaml:"include_states" json:"include_states,omitempty"`
@@ -305,6 +313,42 @@ type Fact struct {
 	Updated  time.Time `json:"-"`
 	BodySize int       `json:"-"`
 	Origin   string    `json:"-"`
+
+	// VerifiedAt is the entry's verifiable provenance timestamp (#23961): the
+	// `verified_at:` frontmatter value, or the legacy `synthesized:` /
+	// `imported:` / `synced:` date the freshness scoring already reads. It is
+	// the same clock confidenceTime scores, exposed so the primer's aging gate
+	// and the dashboard can age entries without a second time source. Zero
+	// means the entry records no provenance date.
+	VerifiedAt time.Time `json:"verified_at,omitempty"`
+	// Stale marks an entry the primer's aging gate found older than the
+	// configured threshold (#23961). It is set on the facts a kick carries so
+	// the render can mark them, and never persisted.
+	Stale bool `json:"stale,omitempty"`
+	// Retires lists entry ids this entry retires from kick injection (#23961):
+	// a registry page in a repository knowledge folder names documented-stale
+	// entries that live in non-writable layers, and the primer withholds
+	// whatever it lists, whatever their age or state. The retired entries stay
+	// in the store and searchable.
+	Retires []string `json:"retires,omitempty"`
+}
+
+// FreshnessTime is when the entry was last verified or proven: the frontmatter
+// provenance date, else the first recorded source date, else the page's update
+// time (file mtime or, for git sources, the last commit that touched the
+// page). The precedence mirrors confidenceTime in confidence.go, so the aging
+// gate ages on the same signal the search layer scores. Zero means unknown,
+// and an entry with unknown freshness is never aged out.
+func (f Fact) FreshnessTime() time.Time {
+	if !f.VerifiedAt.IsZero() {
+		return f.VerifiedAt
+	}
+	for _, s := range f.Sources {
+		if !s.Date.IsZero() {
+			return s.Date
+		}
+	}
+	return f.Updated
 }
 
 // Source tracks where a fact was extracted from.
@@ -336,6 +380,15 @@ type PrimedKnowledge struct {
 	// higher-ranked representative before spending the budget (#22340). Render
 	// reports it in the omission marker.
 	Collapsed int `json:"collapsed,omitempty"`
+	// Stale counts facts the aging gate marked older than the configured
+	// threshold (#23961). They are still carried, marked stale with their
+	// provenance date and ranked after every fresh fact, so the max_facts cap
+	// spends its budget on fresh knowledge first.
+	Stale int `json:"stale,omitempty"`
+	// Retired counts facts withheld from the kick because a registry page in
+	// a knowledge folder lists their id under `retires:` (#23961). Retired
+	// entries stay in the store and searchable; they just never prime a kick.
+	Retired int `json:"retired,omitempty"`
 }
 
 // RenderedSlugs returns the slugs of the facts the last Render kept — the
