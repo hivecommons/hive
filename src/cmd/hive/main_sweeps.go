@@ -689,7 +689,8 @@ func deliverReEngagement(
 // grant is spent only when the kick is delivered, and never again for the
 // same escalation: the PR keeps needs-human, a green head lifts it through
 // the ordinary un-park, and a still red head stays with the person
-// (hivecommons/hive#23854).
+// (hivecommons/hive#23854). A diagnosis written against an older head is not
+// delivered: its line numbers may be stale after a push.
 func deliverDiagnosedFix(
 	cfg *config.Config,
 	store *escalation.Store,
@@ -697,31 +698,43 @@ func deliverDiagnosedFix(
 	kicker fixKicker,
 	available func(string) bool,
 	logger *slog.Logger,
-) bool {
+) {
 	note, ok := store.DiagnosedFixDue(o.Repo, o.Number)
 	if !ok || kicker == nil {
-		return false
+		return
+	}
+	if note.SHA != "" && o.HeadSHA != "" && note.SHA != o.HeadSHA {
+		if logger != nil {
+			logger.Info("diagnosed fix skipped: head moved since the diagnosis",
+				"repo", o.Repo, "pr", o.Number, "diagnosed_sha", note.SHA, "head_sha", o.HeadSHA)
+		}
+		return
 	}
 	fixer := resolveRedPRFixer(cfg, o.Agent, available)
 	if fixer == "" {
-		return false
+		return
 	}
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
-			logger.Info("diagnosed fix kick undeliverable; grant not spent",
+			// Same level policy as deliverReEngagement: backpressure stays at
+			// INFO so slogfeed does not file a defect for a busy agent.
+			level := slog.LevelWarn
+			if isKickBackpressureErr(err) {
+				level = slog.LevelInfo
+			}
+			logger.Log(context.Background(), level, "diagnosed fix kick undeliverable; grant not spent",
 				"repo", o.Repo, "pr", o.Number, "agent", fixer, "error", err)
 		}
-		return false
+		return
 	}
 	store.RecordDiagnosedFixSent(o.Repo, o.Number)
 	if logger != nil {
 		logger.Info("escalated PR: one diagnosed fix dispatched",
 			"repo", o.Repo, "pr", o.Number, "agent", fixer, "diagnosed_by", note.Agent)
 	}
-	return true
 }
 
 // diagnosedFixKickSection tells the fixer why an escalated PR is being
