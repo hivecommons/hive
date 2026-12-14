@@ -23,21 +23,7 @@ import (
 	"github.com/hivecommons/hive/crux/jev"
 )
 
-// agentNoProxy returns the NO_PROXY value handed to agents: loopback, the
-// host of OMP_AUTH_BROKER_URL, and one entry per http(s) MCP connection the
-// operator configured for the agent. Nothing else is added, so every other
-// private address stays behind the proxy's destination guard.
-//
-// A connection URI with an explicit port yields host:port, so the bypass does
-// not cover other ports on that host (an API server on :6443, say).
-//
-// An entry is skipped when its host is not an IP literal or a plain DNS name
-// (NO_PROXY reads wildcards and stray dots as "bypass everything" or a suffix
-// match), or when it is a link-local, metadata, multicast or unspecified
-// address. A connection host name is also skipped when it does not resolve or
-// resolves to such an address; a skipped connection is logged. The lookups
-// run when the agent env is built, share one time budget, and a name
-// re-pointed later is caught only at the next agent start.
+// noProxyHostRe matches a plain DNS hostname.
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 // noProxyExtraMetadata lists instance-metadata addresses outside link-local:
@@ -57,6 +43,21 @@ var lookupNoProxyHost = func(ctx context.Context, host string) ([]netip.Addr, er
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
+// agentNoProxy returns the NO_PROXY value handed to agents: loopback, the
+// host of OMP_AUTH_BROKER_URL, and one entry per http(s) MCP connection the
+// operator configured for the agent. Nothing else is added, so every other
+// private address stays behind the proxy's destination guard.
+//
+// A connection URI with an explicit port yields host:port, so the bypass does
+// not cover other ports on that host (an API server on :6443, say).
+//
+// An entry is skipped when its host is not an IP literal or a plain DNS name
+// (NO_PROXY reads wildcards and stray dots as "bypass everything" or a suffix
+// match), or when it is a link-local, metadata, multicast or unspecified
+// address. A connection host name is also skipped when it does not resolve or
+// resolves to such an address; a skipped connection is logged. The lookups
+// run when the agent env is built, share one time budget, and a name
+// re-pointed later is caught only at the next agent start.
 func agentNoProxy(conns []config.ConnectionConfig) string {
 	entries := []string{"127.0.0.1", "localhost", "::1"}
 	add := func(e string) {
