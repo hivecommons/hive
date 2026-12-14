@@ -18,8 +18,9 @@ import (
 // health score from GET /api/repos/{owner}/{repo}/health (#14638), printed
 // with every component's weight, n and reason so the score can be disputed.
 
-// repoHealthUnavailable is the 503 the health endpoint answers while the
-// search indexer is not wired (search.enabled off).
+// repoHealthUnavailable is the 404 the health endpoint answers while the
+// search indexer is not wired (search.enabled off); it must not be a 503,
+// which the hosted Ingress masks as its generic "hive unavailable" page.
 const repoHealthUnavailable = "repo health unavailable: search is not enabled"
 
 type repoHealthCLIComponent struct {
@@ -87,10 +88,10 @@ func newRepoHealthCommand(env *commandEnv) *cobra.Command {
 }
 
 // repoHealthAPIError keeps the API error and its exit code but replaces the
-// 503 the endpoint answers while search is off with what to do about it.
+// 404 the endpoint answers while search is off with what to do about it.
 func repoHealthAPIError(err error) error {
 	var apiErr *hivectl.APIError
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusServiceUnavailable || apiErr.Message != repoHealthUnavailable {
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound || apiErr.Message != repoHealthUnavailable {
 		return err
 	}
 	return &hivectl.APIError{StatusCode: apiErr.StatusCode, Message: searchDisabledHint, Body: apiErr.Body}
