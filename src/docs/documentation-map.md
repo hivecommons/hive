@@ -233,6 +233,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Knowledge curator](knowledge-curator.md) — configure fact extraction, sources, vaults, document imports, code maps, and retention.
 - [Knowledge confidence scoring](knowledge-confidence.md) — interpret confidence badges and score explanations.
 - [Knowledge lifecycle states](knowledge-lifecycle.md) — approve, deprecate, or supersede facts and keep stale knowledge out of prompts.
+- [Deprecated knowledge entries](knowledge-deprecations.md) — the stale knowledge-store entries listed in #23349, their claims, and the page that now owns each one; the owner-run `hivectl knowledge state` call is separate.
 - [Scoped knowledge table of contents](knowledge-toc.md) — **Developer reference:** list and read knowledge through API/MCP.
 - [Public knowledge MCP endpoint](public-knowledge-mcp.md) — the owner-switched, read-only `POST /mcp/knowledge` surface that lets any external agent (Goose, Claude, Copilot) read a hive's operational knowledge without a session; what is and is not exposed, and client configuration.
 - [Skill registry](skills.md) — opt agents into reusable skills; covers registry/repository lookup, live reload, and whole-skill size limits.
