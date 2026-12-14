@@ -275,11 +275,19 @@ contribute-check-backend backend="claude":
           # confinement mechanism at all" list) — Container is the only mode
           # with any host boundary, and is now possible: src/Dockerfile.contributor
           # installs the agy binary (#5048; it did not before). agy signs in
-          # through an interactive Google OAuth flow with no API-key mode, so
-          # sign in once — either on the host first (this recipe stages a
-          # signed-in ~/.gemini into the container) or interactively inside the
-          # container itself.
-          echo "  Recommended: sign in once (run: agy), then run this backend CONTAINERIZED:"
+          # through an interactive Google OAuth flow with no API-key mode.
+          # A host sign-in transfers only when agy wrote a credential FILE
+          # under ~/.gemini; a keyring-backed host login (agy logs
+          # "authenticated via keyring", no oauth_creds.json / token file)
+          # does not transfer — the host keyring is never mounted (#23921).
+          # The supported container sign-in is therefore the interactive one
+          # inside the container, and it lasts only for that container run.
+          echo "  Sign in:   inside the CONTAINER when the relay banner appears (attach to the pane)."
+          echo "             A host sign-in transfers only from a credential file under ~/.gemini;"
+          echo "             a keyring-backed host login does NOT transfer (host keyring never mounted, #23921)."
+          echo "  Note:      an in-container sign-in lives in the disposable staged home — expect"
+          echo "             to sign in again on the next run."
+          echo "  Recommended: run this backend CONTAINERIZED:"
           echo "    just contribute-hive agy"
           echo "  Local mode has no sandbox for agy and REFUSES to launch unless you set"
           echo "  HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1, which runs agy directly against your"
@@ -2424,6 +2432,25 @@ contribute-hive backend="" mode="docker": check-version
           # is insufficient, sign in interactively inside the container once
           # (same `agy` interactive OAuth flow as on a host).
           #
+          # #23921: on hosts where agy authenticates via the OS keyring
+          # ("ChainedAuth: authenticated via keyring" / "keyringAuth: loaded
+          # token", agy 1.5.30), there is NO credential file under
+          # ~/.gemini to stage — oauth_creds.json is absent and the token
+          # lives in the host keyring. Staging ~/.gemini then transfers
+          # state, not the login, and agy inside the container correctly
+          # reports "needs authentication" even though host `agy` works.
+          # The host keyring/socket is deliberately never mounted (that
+          # would expose host credentials to the agent container), so the
+          # supported path is the in-container sign-in, which lives only in
+          # this disposable staged home: re-authentication on the next run
+          # is expected. Detect the no-file-credential case here, on the
+          # host, and say so before the relay starts waiting — do not fail
+          # the launch, because the in-container sign-in still works. The
+          # check names the files agy versions have used for a file-backed
+          # login; absence proves "no file credential to stage", not which
+          # of never-signed-in vs keyring-backed applies, so the warning
+          # offers both readings instead of asserting the keyring.
+          #
           # H6 (CWE-668) is unaffected: this stages into the same ephemeral,
           # 0700, cleanup_container-destroyed staging dir as every other
           # backend below, not the host's real ${HOME}/.gemini. A poisoned
@@ -2431,6 +2458,11 @@ contribute-hive backend="" mode="docker": check-version
           if [ -d "${HOME}/.gemini" ]; then
             stage_copy "${HOME}/.gemini" ".gemini"
             CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
+            if [ ! -f "${HOME}/.gemini/oauth_creds.json" ] \
+               && [ ! -f "${HOME}/.gemini/antigravity-cli/antigravity-oauth-token" ]; then
+              echo "⚠  agy: no credential file under ~/.gemini (no oauth_creds.json, no antigravity-cli/antigravity-oauth-token), so there is no file-backed host login to stage (#23921)." >&2
+              echo "   If standalone host agy works, its sign-in is most likely backed by the OS keyring (agy logs 'authenticated via keyring'); that login does NOT transfer into the container — the host keyring is deliberately never mounted. Expect the relay's 'Antigravity (agy) needs authentication' banner: sign in inside the container (attach to the pane). That sign-in lives only in this run's disposable staged home, so expect to sign in again on the next run." >&2
+            fi
           elif [ -d "${HOME}/.antigravitycli" ]; then
             stage_copy "${HOME}/.antigravitycli" ".antigravitycli"
             CLI_MOUNTS="-v ${CLI_STAGE}/.antigravitycli:/home/dev/.antigravitycli${VOLSUF}"
