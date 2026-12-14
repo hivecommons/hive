@@ -1920,7 +1920,10 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// Public skins MCP and authenticated hub inventory MCP.
 	s.registerSkinMCPRoutes()
 	s.mux.HandleFunc("POST /api/hub/mcp", s.handleHubMCP)
-	s.mux.HandleFunc("/api/hub/mcp/tokens", s.handleHubMCPTokens)
+	// Explicit methods: a method-less pattern conflicts with the root catch-all (#23448).
+	for _, m := range []string{"GET", "POST", "DELETE"} {
+		s.mux.HandleFunc(m+" /api/hub/mcp/tokens", s.handleHubMCPTokens)
+	}
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
