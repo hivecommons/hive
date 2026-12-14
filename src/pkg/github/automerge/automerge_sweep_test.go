@@ -3228,7 +3228,9 @@ func newAutoMergeSweepAPI(t *testing.T, expectedLabel string, prs []sweepPR, mer
 		byNumber[pr.number] = pr
 	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if servePRCommitsSigned(w, r) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/pulls/") && strings.HasSuffix(r.URL.Path, "/commits") {
+			number := pathNumber(t, r.URL.Path, "/repos/acme/widget/pulls/", "/commits")
+			servePRCommitsSigned(w, r, byNumber[number].headSHA)
 			return
 		}
 		switch {
@@ -3748,13 +3750,24 @@ func TestSweepSelfAuthoredNeedsRebaseLabelAsksSupersededCloser(t *testing.T) {
 // signed-off branch commit, so a fixture's squash merge keeps a
 // Signed-off-by instead of being refused as unsigned (hivecommons/hive#18203).
 // It reports whether it served the request.
-func servePRCommitsSigned(w http.ResponseWriter, r *http.Request) bool {
+func servePRCommitsSigned(w http.ResponseWriter, r *http.Request, heads ...string) bool {
 	if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/pulls/") || !strings.HasSuffix(r.URL.Path, "/commits") {
 		return false
 	}
+	head := ""
+	if len(heads) > 0 {
+		head = heads[0]
+	}
+	if head == "" {
+		_, number, _ := strings.Cut(strings.TrimSuffix(r.URL.Path, "/commits"), "/pulls/")
+		head = "sha" + number
+	}
 	json.NewEncoder(w).Encode([]map[string]any{{
-		"sha":     "c0",
-		"commit":  map[string]any{"message": "Fix\n\nSigned-off-by: hive[bot] <hive@example.com>"},
+		"sha": head,
+		"commit": map[string]any{
+			"message": "Fix\n\nSigned-off-by: hive[bot] <hive@example.com>",
+			"author":  map[string]string{"email": "hive@example.com"},
+		},
 		"parents": []map[string]any{{"sha": "p"}},
 	}})
 	return true

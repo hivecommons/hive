@@ -130,7 +130,11 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 			if messages != nil {
 				out := make([]map[string]any, 0, len(messages))
 				for i, m := range messages {
-					out = append(out, map[string]any{"sha": "c" + strconv.Itoa(i), "commit": map[string]any{"message": m}})
+					sha := "c" + strconv.Itoa(i)
+					if i == len(messages)-1 {
+						sha = "sha7"
+					}
+					out = append(out, map[string]any{"sha": sha, "commit": map[string]any{"message": m}})
 				}
 				json.NewEncoder(w).Encode(out)
 				return
@@ -227,6 +231,7 @@ type linkedIssueCase struct {
 
 var linkedIssueCases = []linkedIssueCase{
 	{name: "hold", issue: linkedIssue{state: "open", labels: []string{"bug", "hold"}}, wantReason: "linked-issue:hold:#42:hold"},
+	{name: "blocked", issue: linkedIssue{state: "open", labels: []string{"blocked"}}, wantReason: "linked-issue:hold:#42:blocked"},
 	{name: "on-hold", issue: linkedIssue{state: "open", labels: []string{"on-hold"}}, wantReason: "linked-issue:hold:#42:on-hold"},
 	{name: "do-not-merge", issue: linkedIssue{state: "open", labels: []string{"do-not-merge/hold"}}, wantReason: "linked-issue:hold:#42:do-not-merge/hold"},
 	{name: "stage/045", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
@@ -513,11 +518,16 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 		name       string
 		body       string
 		labels     []string
+		second     []string
+		approved   bool
 		wantReason string
 	}{
 		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
 		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
-		{name: "referenced hold is not a park", body: "Implements #605", labels: []string{"hold"}},
+		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}, wantReason: "linked-issue:hold:#605:hold"},
+		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}, wantReason: "linked-issue:hold:#605:Blocked"},
+		{name: "approved park does not skip later blocked issue", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true, wantReason: "linked-issue:hold:#606:blocked"},
+		{name: "approved park still releases", body: "Refs #605", labels: []string{"needs-human"}, approved: true},
 		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -527,7 +537,7 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 			defer api.Close()
 			front := &linkedIssueFront{body: tc.body, issues: map[string]linkedIssue{
 				"acme/widget#605": {state: "open", labels: tc.labels},
-				"acme/widget#606": {state: "open"},
+				"acme/widget#606": {state: "open", labels: tc.second},
 			}}
 			srv := newLinkedIssueFront(t, api.URL, front)
 			defer srv.Close()
@@ -538,7 +548,14 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
 				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
 				ContributorSoak:         soakedTracker(clock),
+				MergerAuthorizer:        func(login string) bool { return login == "bob" },
 			})
+			if tc.approved {
+				engine.humanChangeRequests = review.NewHumanChangeRequests("")
+				if err := engine.humanChangeRequests.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
 			if err != nil {
 				t.Fatalf("err = %v", err)

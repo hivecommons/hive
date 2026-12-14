@@ -84,7 +84,7 @@ func newPromotionSweepAPI(t *testing.T, fx *promotionSweepFixture) *httptest.Ser
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fx.mu.Lock()
 		defer fx.mu.Unlock()
-		if servePRCommitsSigned(w, r) {
+		if servePRCommitsSigned(w, r, fx.head) {
 			return
 		}
 		p := r.URL.Path

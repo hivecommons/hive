@@ -181,12 +181,18 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	// A hold on an issue the PR closes outranks the merger queue, as a hold
 	// on the PR does.
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
 	} else if linkedReason != "" {
 		return reject(linkedReason)
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 
 	// Approval desk (RFC #4000) for the trusted human merge-queue lane.

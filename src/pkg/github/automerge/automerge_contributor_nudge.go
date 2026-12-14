@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -193,6 +194,8 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 		asks = append(asks, "the branch conflicts with the base and needs a rebase")
 	case r == autoMergeReasonForkNotEditable:
 		asks = append(asks, "the branch is behind the base and Hive cannot update it; enable \"allow edits by maintainers\" or rebase")
+	case r == prstage.ContributorLaneReasonNoDCO:
+		asks = append(asks, "every commit needs a `Signed-off-by` trailer matching its author (DCO) - run `"+dcoRebaseCommand(d.DCOTotal)+"`")
 	case r == stagelabels.LaneReasonDCOMissing:
 		asks = append(asks, dcoAsk(d))
 	case r == stagelabels.LaneReasonHiveSignoffAttribution:
@@ -205,7 +208,7 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 	if verdictBlocks(d) && r != contributorLaneReasonChangesRequested && r != stagelabels.LaneReasonChangesRequested {
 		asks = append(asks, swarmChangesAsks(d)...)
 	}
-	if d.DCO == stagelabels.DCONo && r != stagelabels.LaneReasonDCOMissing {
+	if d.DCO == stagelabels.DCONo && r != stagelabels.LaneReasonDCOMissing && r != prstage.ContributorLaneReasonNoDCO {
 		asks = append(asks, dcoAsk(d))
 	}
 	return checks, asks, human
@@ -706,9 +709,8 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	return posted, nil
 }
 
-// nudgeParkedIssueReason returns the linked-issue park reason
-// (`linked-issue:needs-decision:#N:<label>`) when the PR closes or refers to
-// an open issue in its own repository that is parked on a person, or "".
+// nudgeParkedIssueReason reports an open linked issue's hold or park so the
+// contributor does not get a fix task while the issue is off limits.
 func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservation) (string, error) {
 	if obs.Owner == "" || obs.Repo == "" || strings.TrimSpace(obs.Body) == "" {
 		return "", nil
@@ -719,16 +721,22 @@ func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservatio
 	if len(issues) == 0 {
 		return "", nil
 	}
-	return c.parkedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA, issues)
+	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, sync.OnceValues(func() (string, bool) {
+		return c.humanDecisionForHead(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
+	}))
 }
 
 // ParkedIssueNudgeComment renders the note a PR working on a parked issue
 // gets in place of the fix nudge: no checks or asks, and no fix task.
 func ParkedIssueNudgeComment(author, head, reason string) string {
-	_, n, label, _ := prstage.ParseLinkedIssueReason(reason)
+	kind, n, label, _ := prstage.ParseLinkedIssueReason(reason)
 	var b strings.Builder
 	b.WriteString(contributorNudgeMarker(reason, head, 1, "comment", nil, 0))
 	b.WriteString("\n")
+	if kind == linkedIssueReasonHoldPrefix {
+		fmt.Fprintf(&b, "@%s this PR works on #%d, which is on hold (`%s`). The hive will not queue fixes or merge it until a maintainer removes `%s` from #%d.\n", author, n, label, label, n)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "@%s this PR works on #%d, which is parked for a maintainer's decision (`%s`). ", author, n, label)
 	b.WriteString("The hive will not queue fixes for it or merge it until that is decided.\n\n")
 	fmt.Fprintf(&b, "Once a maintainer removes `%s` from #%d, or approves this PR's head, it returns to the normal path. Until then, please leave #%d to the maintainers rather than push more work on it.\n", label, n, n)
