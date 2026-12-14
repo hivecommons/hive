@@ -533,20 +533,6 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
-    cursor)
-      # `cursor-agent --version` exits 0 signed out, and the signed-out
-      # auth file is a 23-byte JSON marker rather than an absent file, so
-      # probe the env credentials or a signed-in auth file.
-      if ! cursor-agent --version &>/dev/null; then
-        echo "NOT_AUTHED"
-      elif [[ -n "${CURSOR_API_KEY:-}" || -n "${CURSOR_AUTH_TOKEN:-}" ]]; then
-        echo "OK"
-      elif [[ -s "${HOME}/.config/cursor/auth.json" ]] && ! grep -q '"signedOut":true' "${HOME}/.config/cursor/auth.json" 2>/dev/null; then
-        echo "OK"
-      else
-        echo "NOT_AUTHED"
-      fi
-      ;;
     hermes)
       # `hermes --version` exits 0 with no provider configured; a first -z
       # run then fails with "No LLM provider configured". Probe the

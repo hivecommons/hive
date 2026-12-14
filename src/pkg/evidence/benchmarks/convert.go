@@ -60,7 +60,7 @@ const (
 )
 
 var knownHarnesses = map[string]bool{"agy": true, "aider": true, "bob": true, "claude": true, "cline": true, "codex": true,
-	"codewhale": true, "copilot": true, "crush": true, "cursor": true, "droid": true, "gemini": true, "goose": true, "grok": true, "kilo": true, "kiro": true, "muse": true, "omnigent": true, "omp": true, "qwen": true, "hermes": true,
+	"codewhale": true, "copilot": true, "crush": true, "droid": true, "gemini": true, "goose": true, "grok": true, "kilo": true, "kiro": true, "muse": true, "omnigent": true, "omp": true, "qwen": true, "hermes": true,
 	"opencode": true, "openhands": true, "pi": true, "clanker": true}
 
 var verdictRank = map[string]int{"reject": 4, "changes_requested": 3, "requires_human": 2, "comment": 1, "approve": 0}

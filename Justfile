@@ -376,19 +376,6 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
-      cursor)
-        if command -v cursor-agent &>/dev/null; then
-          echo "Cursor Agent CLI detected ($(cursor-agent --version 2>&1 | head -1))"
-          echo "  Headless only: cursor-agent --sandbox enabled --force --trust --model MODEL -p prompt"
-          echo "  Auth: export CURSOR_API_KEY=... or run 'agent login' (credential at ~/.config/cursor/auth.json)."
-          echo "  A fresh Cursor config defaults sandbox to disabled, so hive passes --sandbox enabled explicitly;"
-          echo "  no workspace narrowing is claimed, and local mode refuses without"
-          echo "  HIVE_CURSOR_DANGEROUSLY_RUN_UNCONFINED=1."
-        else
-          echo "ERROR: cursor-agent CLI not found. Install: https://cursor.com/install"
-          exit 1
-        fi
-        ;;
       hermes)
         if command -v hermes &>/dev/null; then
           echo "Hermes Agent CLI detected ($(hermes --version 2>&1 | head -1))"
@@ -1180,7 +1167,7 @@ contribute-hive backend="" mode="docker": check-version
     # qwen and crush are host-installed headless-only backends: the
     # contributor image does not install them, so a container launch would
     # only fail later with "CLI not found". Say so now.
-    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "cursor" || "$BACKEND" == "hermes" ]]; then
+    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "hermes" ]]; then
       if [[ "$_MODE" != "local" ]]; then
         echo "ERROR: ${BACKEND} runs only in local mode (it is not in the contributor image)."
         echo "  just contribute-hive ${BACKEND} local"
@@ -1191,9 +1178,9 @@ contribute-hive backend="" mode="docker": check-version
     # would otherwise start and only then report "<backend> CLI not found".
     # Same list contribute-check-backend accepts.
     case "$BACKEND" in
-      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|cursor|hermes) ;;
+      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|hermes) ;;
       *)
-        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, cursor, hermes"
+        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, hermes"
         echo "  Usage: just contribute-hive [backend] [docker|local|krun]"
         exit 1
         ;;
@@ -1589,7 +1576,7 @@ contribute-hive backend="" mode="docker": check-version
         codex)
           PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
           ;;
-        qwen|crush|droid|codewhale|kiro|grok|cursor|hermes)
+        qwen|crush|droid|codewhale|kiro|grok|hermes)
           # Headless-only and unconfined (see the unconfined block in
           # config/backends.conf): refuse local launch without the
           # per-backend opt-in, then run headless on the host binary.

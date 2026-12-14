@@ -557,7 +557,6 @@ func TestContributeK8sHeadlessCapability(t *testing.T) {
 		{"codewhale", false, "headless-capable on host (codewhale exec) but not installed in the pod image"},
 		{"kiro", false, "headless-capable on host (kiro-cli chat --no-interactive) but not installed in the pod image"},
 		{"grok", false, "headless-capable on host (grok -p) but not installed in the pod image"},
-		{"cursor", false, "headless-capable on host (cursor-agent -p) but not installed in the pod image"},
 		{"hermes", false, "headless-capable on host (hermes -z) but not installed in the pod image"},
 	} {
 		// The capability map is emitted as a JS object literal keyed by backend.

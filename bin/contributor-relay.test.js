@@ -576,17 +576,6 @@ test('grok headless argv uses -p with bypassPermissions and model before the pro
   } finally { teardown(relay); }
 });
 
-test('cursor headless argv passes explicit sandbox, force, trust and model before -p', () => {
-  const relay = loadRelay({ backend: 'cursor', backendBinary: 'cursor-agent', backendPerm: '--sandbox enabled --force --trust', mode: 'interactive', model: 'gpt-5' });
-  try {
-    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
-    assert.strictEqual(relay.headlessSupportsBackend(), true);
-    const built = relay.buildHeadlessArgv('fix the thing');
-    assert.strictEqual(built.bin, 'cursor-agent');
-    assert.deepStrictEqual(built.args, ['--sandbox', 'enabled', '--force', '--trust', '--model', 'gpt-5', '-p', 'fix the thing']);
-  } finally { teardown(relay); }
-});
-
 test('hermes headless argv uses -z with yolo and model before the prompt flag', () => {
   const relay = loadRelay({ backend: 'hermes', backendPerm: '--yolo', mode: 'interactive', model: 'test/model-1' });
   try {

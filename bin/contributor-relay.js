@@ -356,7 +356,7 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'cursor', 'hermes']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
@@ -7498,14 +7498,6 @@ const HEADLESS_BACKENDS = {
   // invalid values with exit 2 (verified against grok 1.0.112).
   // Headless-only: no interactive-tmux wiring for grok.
   grok: { flag: '-p' },
-  // cursor-agent -p: Cursor Agent print mode for scripts and
-  // non-interactive use (cursor-agent --help: "Has access to all tools,
-  // including write and shell"). Hive passes --sandbox enabled explicitly
-  // because a fresh config defaults sandbox to disabled, plus --force and
-  // --trust; invalid --sandbox/--mode values exit 1 with the accepted
-  // choices (verified against 2026.12.10-bbb5732). Binary is cursor-agent,
-  // backend cursor. Headless-only.
-  cursor: { flag: '-p' },
   // hermes -z: Hermes Agent's one-shot mode ("send a single prompt and
   // print ONLY the final response text... Intended for scripts/pipes",
   // hermes --help). Approvals are auto-bypassed in -z by design; --yolo is
