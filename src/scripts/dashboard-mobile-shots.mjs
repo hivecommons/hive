@@ -544,7 +544,7 @@ async function main() {
               }
             })()`);
             results.push({ probe: probe.name, ...result });
-            if (!result.ok) activityFailures.push(vp.name + ' ' + theme + ' ' + probe.name + ' ' + JSON.stringify(result.result?.failures || result.result || ''));
+            if (!result.ok) activityFailures.push(vp.name + ' ' + theme + ' ' + probe.name);
             // 390×844 is the phone the pill was sized for: it must actually
             // exercise the pill there, never pass by falling into the strip tier.
             if (probe.name === 'tracker-phone-pill' && vp.name === PILL_REQUIRED_VIEWPORT && !(result.ok && result.result && result.result.phone === true && result.result.pills > 0)) {
