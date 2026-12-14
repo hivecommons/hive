@@ -30,6 +30,21 @@ Evidence gathered against the installed binaries:
 
 Neither binary is added to the contributor image in this slice (agy precedent: headless-capable on host, out of the image, out of K8S_HEADLESS_BACKENDS). Container mode refuses up front in the Justfile; local mode refuses without the per-backend HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1 or HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1 opt-in.
 
+## Slice 2: droid, codewhale, kiro, grok, cursor, hermes
+
+Verified against installed binaries in a dev container (parse and auth-gate level; no valid credentials were available for any tool, so no end-to-end task run is claimed for any backend in this slice or slice 1):
+
+- Factory Droid 1.33.0: `droid exec` owns `--model` and `--auto`; an invalid `--auto` value exits 1 listing low, medium, high. `--skip-permissions-unsafe` is mutually exclusive with `--auto` and is never wired. No-credential exec fails fast naming `FACTORY_API_KEY`.
+- CodeWhale 0.10.5 (formerly deepseek-tui, which is why both names appear in router lists): `codewhale exec` owns `--model`/`--auto`; invalid `--permission-mode` and `--auto=bogus` values exit 2. No-credential exec fails at provider preflight naming `DEEPSEEK_API_KEY` for the default provider.
+- Kiro CLI 3.10.2: `kiro-cli chat --no-interactive` with the engine pinned to v3 in the relay spec tokens (selection is stateful). `--trust-all-tools` rejects invalid boolean values with exit 2; the free-form `--trust-tools` pattern list accepted a bogus value at parse time and is not wired. Probe is `KIRO_API_KEY` or `kiro-cli whoami` (settings and data files are created logged out, so file presence proves nothing).
+- Grok Build 1.0.112: `grok -p` single-turn mode; `--permission-mode bypassPermissions` rejects invalid modes with exit 2 listing the accepted values (`--always-approve`/`--yolo` are aliases). Probe is `XAI_API_KEY` or `~/.grok/auth.json`; `grok models` exits 0 unauthenticated and is not a probe. Org policy can refuse headless runs regardless of local flags (documented in the shipped user guide).
+- Cursor Agent 2026.12.10-bbb5732: `cursor-agent -p` print mode. Hive passes `--sandbox enabled` explicitly because a fresh config defaults sandbox to disabled, plus `--force` and `--trust`; invalid `--sandbox`/`--mode` values exit 1 with the accepted choices. No workspace narrowing is claimed. Probe is `CURSOR_API_KEY`/`CURSOR_AUTH_TOKEN` or a signed-in `~/.config/cursor/auth.json`.
+
+Amp was verified and deferred: its unattended flag `--dangerously-allow-all` is hidden from `--help`, the documented settings equivalent is deprecated past its removal date, and a no-credential `-x` run hangs in a device-login flow instead of failing fast. It needs a documented unattended flag before it meets the flag-honoring bar.
+Hermes Agent 0.19.0 was verified in the same pass and included: `hermes -z` is the one-shot mode (approvals auto-bypassed by design), `--yolo` is the explicit unattended flag and rejects invalid values with exit 2, `-m/--model` is top-level, and a no-credential `-z` run fails fast naming the missing provider configuration. Probe is a provider env key or `~/.hermes/.env` / `auth.json` (`hermes --version` exits 0 with nothing configured).
+
+OpenClaw was verified and deferred: `openclaw agent exec` is a genuine isolated headless turn, but there is no per-run permission flag — unattended posture requires mutating persistent user config via `openclaw exec-policy preset`, which is not a Hive-style per-invocation gated flag. It also needs stdin from /dev/null and slow-startup timeout headroom. Revisit once the per-run `--config-override` policy overlay is verified end to end.
+
 ## Phase 2 candidates (verification required before any claim)
 
 | Tool | Known shape | Missing evidence |

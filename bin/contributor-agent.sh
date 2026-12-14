@@ -481,6 +481,86 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    droid)
+      # `droid --version` exits 0 with no credential; a first exec run then
+      # fails with "Authentication failed... set a valid FACTORY_API_KEY".
+      # Probe the documented env credential; a browser /login on the host
+      # is the other supported path and is not probed here.
+      if ! droid --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${FACTORY_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    codewhale)
+      # `codewhale --version` exits 0 with no provider key; a first exec run
+      # fails at provider preflight naming the provider env var (default
+      # deepseek: DEEPSEEK_API_KEY). Probe the common provider env vars or
+      # a populated secret store (a failed fresh-HOME run creates neither
+      # config nor secrets, so the directory existing is a real signal).
+      if ! codewhale --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${DEEPSEEK_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" ]] || [[ -d "${HOME}/.codewhale/secrets" && -n "$(ls -A "${HOME}/.codewhale/secrets" 2>/dev/null)" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    kiro)
+      # `kiro-cli --version` exits 0 logged out. Probe the documented env
+      # credential or ask whoami (exit 1 logged out, verified against
+      # 3.10.2). Do not probe config file existence: kiro-cli creates
+      # settings and a data store even when logged out.
+      if ! kiro-cli --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${KIRO_API_KEY:-}" ]] || kiro-cli whoami &>/dev/null; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    grok)
+      # `grok --version` and `grok models` exit 0 with no credential. Probe
+      # the documented resolution order: XAI_API_KEY env fallback or the
+      # session token file a login writes (verified against 1.0.112).
+      if ! grok --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${XAI_API_KEY:-}" || -s "${HOME}/.grok/auth.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    cursor)
+      # `cursor-agent --version` exits 0 signed out, and the signed-out
+      # auth file is a 23-byte JSON marker rather than an absent file, so
+      # probe the env credentials or a signed-in auth file.
+      if ! cursor-agent --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${CURSOR_API_KEY:-}" || -n "${CURSOR_AUTH_TOKEN:-}" ]]; then
+        echo "OK"
+      elif [[ -s "${HOME}/.config/cursor/auth.json" ]] && ! grep -q '"signedOut":true' "${HOME}/.config/cursor/auth.json" 2>/dev/null; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    hermes)
+      # `hermes --version` exits 0 with no provider configured; a first -z
+      # run then fails with "No LLM provider configured". Probe the
+      # documented credential sources: a provider env key, or the pooled
+      # auth / env files under HERMES_HOME (default ~/.hermes). Presence is
+      # not validity, matching the other env-key probes.
+      if ! hermes --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENROUTER_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DEEPSEEK_API_KEY:-}" || -s "${HERMES_HOME:-${HOME}/.hermes}/.env" || -s "${HERMES_HOME:-${HOME}/.hermes}/auth.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;
