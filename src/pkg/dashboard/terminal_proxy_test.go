@@ -163,3 +163,74 @@ func TestTerminalProxyTtydDown(t *testing.T) {
 		t.Fatalf("ttyd down: body %q, want it to mention Terminal unavailable", rec.Body.String())
 	}
 }
+
+// startFakeTtydSocket runs the fake ttyd on a Unix socket and points the
+// terminal proxy at it in socket mode (GHSA-4gvf-ww8h-xwq9).
+func startFakeTtydSocket(t *testing.T, sawAuth *string) *string {
+	t.Helper()
+	var last string
+	dir := t.TempDir()
+	sock := dir + "/ttyd.sock"
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listening on unix socket: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			last = r.URL.RequestURI()
+			if sawAuth != nil {
+				*sawAuth = r.Header.Get("Authorization")
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "ttyd-ok")
+		}))
+	}()
+	t.Setenv("HIVE_TTYD_TRANSPORT", "socket")
+	t.Setenv("HIVE_TTYD_SOCKET", sock)
+	return &last
+}
+
+// Socket mode: the proxy reaches ttyd over the Unix socket with the /terminal
+// prefix stripped, and presents no basic-auth credential even when a
+// dashboard token is set — the socket's 0700 directory is the gate, so the
+// token no longer needs to be anywhere ttyd (or its argv) can be read from.
+func TestTerminalProxySocketMode(t *testing.T) {
+	var sawAuth string
+	last := startFakeTtydSocket(t, &sawAuth)
+	t.Setenv("HIVE_DASHBOARD_TOKEN", "dash-token-must-not-be-presented")
+	h := newTerminalTestHandler(t, "")
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/terminal/?arg=hive-quality", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /terminal/?arg=hive-quality in socket mode: got %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if *last != "/?arg=hive-quality" {
+		t.Fatalf("backend saw %q, want %q", *last, "/?arg=hive-quality")
+	}
+	if sawAuth != "" {
+		t.Fatalf("socket mode presented a credential to ttyd: %q", sawAuth)
+	}
+}
+
+// HIVE_TTYD_BIND is the legacy escape hatch: set, it forces TCP mode even
+// when a transport decision says socket.
+func TestTerminalProxyBindForcesTCP(t *testing.T) {
+	t.Setenv("HIVE_TTYD_TRANSPORT", "socket")
+	t.Setenv("HIVE_TTYD_BIND", "127.0.0.1")
+	if ttydSocketMode() {
+		t.Fatal("HIVE_TTYD_BIND must force TCP mode")
+	}
+	// The credential is derived and presented as before in TCP mode.
+	user, pass, ok := ttydCredential()
+	t.Setenv("HIVE_DASHBOARD_TOKEN", "dash-tcp-token")
+	_, _ = user, pass
+	if ok {
+		t.Fatal("no credential is derived without a token set")
+	}
+	user, pass, ok = ttydCredential()
+	if !ok || user != "hive" || pass != "dash-tcp-token" {
+		t.Fatalf("TCP mode credential = %q %q %v, want hive dash-tcp-token", user, pass, ok)
+	}
+}

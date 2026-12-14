@@ -109,7 +109,7 @@ func inspectCavemanHooks(home, workdir, userSpec string) (cavemanHookProbeResult
 	if userSpec == "" {
 		cmd = exec.CommandContext(ctx, "node", "-e", cavemanHookProbe)
 	} else {
-		cmd = exec.CommandContext(ctx, "su-exec", userSpec, "node", "-e", cavemanHookProbe)
+		cmd = agentUserCommandContext(ctx, "su-exec", userSpec, "node", "-e", cavemanHookProbe)
 	}
 	// su-exec can reset HOME to the account's passwd entry.
 	cmd.Env = agentSubprocessEnv("HOME="+home, "CAVEMAN_HOME="+home, "CAVEMAN_WORKDIR="+workdir)

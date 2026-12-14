@@ -1195,6 +1195,11 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_url_arg.sh
 
+      - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_attach_env_scrub.sh
+
+
       # The browser terminal's attach helper falls back to the DEFAULT tmux
       # socket when agents share one UID. It assumed that socket lived under
       # dev's passwd uid (/tmp/tmux-1001), but under OpenShift's restricted

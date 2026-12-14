@@ -69,8 +69,15 @@ trap cleanup EXIT
 # Only the banner is dropped, because it writes to stdout and would land in the
 # captured argv.
 EXTRACT="${WORK}/ttyd-flags.sh"
-sed -n '/^TTYD_PORT=/,/^echo "\[entrypoint\] Starting ttyd/p' "$ENTRYPOINT" \
-  | sed '/^echo "\[entrypoint\] Starting ttyd/d' > "$EXTRACT"
+# Two pieces, taken verbatim from entrypoint.sh and never restated here (a
+# copy would keep passing after the original regressed):
+#   (a) the transport decision, which the entrypoint runs (and exports)
+#       before the Go binary starts so all three processes agree
+#   (b) the launch flag assembly, from TTYD_PORT= down to the startup banner
+sed -n '/^# ── ttyd transport decision/,/^export HIVE_TTYD_TRANSPORT$/p' "$ENTRYPOINT" > "$EXTRACT"
+echo "" >> "$EXTRACT"
+sed -n '/^TTYD_PORT=/,/^[[:space:]]*echo "\[entrypoint\] Starting ttyd/p' "$ENTRYPOINT" \
+  | sed '/^[[:space:]]*echo "\[entrypoint\] Starting ttyd/d' >> "$EXTRACT"
 grep -E '^[[:space:]]*ttyd -W' "$ENTRYPOINT" | sed 's/^[[:space:]]*//' >> "$EXTRACT"
 
 if ! grep -q '^TTYD_CRED=' "$EXTRACT" || ! grep -q '^ttyd -W' "$EXTRACT"; then
@@ -94,7 +101,7 @@ pass "flag assembly extracted from src/deploy/entrypoint.sh (not restated here)"
 # change what is measured. `ttyd` is a shell function, so nothing is executed.
 render_argv() {
   (
-    unset HIVE_TTYD_PORT HIVE_TTYD_BIND HIVE_TTYD_CREDENTIAL HIVE_DASHBOARD_TOKEN
+    unset HIVE_TTYD_PORT HIVE_TTYD_BIND HIVE_TTYD_CREDENTIAL HIVE_DASHBOARD_TOKEN HIVE_TTYD_TRANSPORT HIVE_TTYD_SOCKET
     for kv in "$@"; do export "${kv?}"; done
     ttyd() { printf '%s\n' "$@"; }
     # shellcheck disable=SC1090
@@ -137,10 +144,10 @@ run_with_timeout() {
   fi
 }
 
-# check_case <label> <expect-cred: yes|no> [VAR=VAL...]
+# check_case <label> <expect-cred: yes|no> <expect-transport: socket|tcp> [VAR=VAL...]
 check_case() {
-  local label="$1" expect_cred="$2"
-  shift 2
+  local label="$1" expect_cred="$2" expect_transport="$3"
+  shift 3
   local out="${WORK}/argv.$$"
   render_argv "$@" > "$out" 2>/dev/null
   echo "     ${label}: $(tr '\n' ' ' < "$out" | sed 's/t0ken-[^ ]*/<REDACTED>/g')"
@@ -161,19 +168,28 @@ check_case() {
     fi
   else
     if has_arg "$out" "-c"; then
-      fail "${label}: ttyd must not be credentialed here" "an empty -c value would reject every login"
+      fail "${label}: ttyd must not be credentialed here" \
+           "an empty -c value would reject every login, and in socket mode no credential is needed (GHSA-4gvf-ww8h-xwq9)"
     else
-      pass "${label}: no -c, as expected with no credential configured"
+      pass "${label}: no -c, as expected"
     fi
   fi
 
-  # The loopback bind is the primary control from #2178 — ttyd is a writable
-  # terminal into the container that holds the GitHub credentials.
-  if has_arg "$out" "127.0.0.1"; then
-    pass "${label}: ttyd still binds loopback by default"
+  # GHSA-4gvf-ww8h-xwq9: in socket mode the argv names the Unix socket and
+  # NEVER the dashboard token; in TCP mode the loopback bind from #2178 stays.
+  if [ "$expect_transport" = "socket" ]; then
+    if grep -qxF -e "$(cat "${WORK}/ttyd-sock-path")" "$out"; then
+      pass "${label}: ttyd listens on the Unix socket (no TCP surface at all)"
+    else
+      fail "${label}: ttyd listens on the Unix socket" "$(tr '\n' ' ' < "$out")"
+    fi
   else
-    fail "${label}: ttyd still binds loopback by default" \
-         "$(tr '\n' ' ' < "$out")"
+    if has_arg "$out" "127.0.0.1"; then
+      pass "${label}: ttyd still binds loopback in TCP mode"
+    else
+      fail "${label}: ttyd still binds loopback in TCP mode" \
+           "$(tr '\n' ' ' < "$out")"
+    fi
   fi
   rm -f "$out"
 }
@@ -181,24 +197,45 @@ check_case() {
 echo ""
 echo "--- the argv ttyd is actually started with ---"
 
-# The branch that was NOT broken. Kept so a fix that only moves the bug around
-# — say, making -a conditional the other way — still fails here.
-check_case "no credential" no
+# A scratch socket dir the transport check can use (0700, this uid).
+SOCK_DIR="${WORK}/ttyd-sockdir"
+mkdir -p "$SOCK_DIR"
+chmod 700 "$SOCK_DIR"
+printf '%s\n' "${SOCK_DIR}/ttyd.sock" > "${WORK}/ttyd-sock-path"
+SOCK_ENV="HIVE_TTYD_SOCKET=${SOCK_DIR}/ttyd.sock"
 
-# THE REGRESSION. HIVE_DASHBOARD_TOKEN is generated unconditionally by
-# bin/hive-podman-setup.sh, so this is the configuration nearly every hive runs.
-check_case "dashboard token" yes HIVE_DASHBOARD_TOKEN=t0ken-abc123
+# THE FIX (GHSA-4gvf-ww8h-xwq9). HIVE_DASHBOARD_TOKEN is generated
+# unconditionally by bin/hive-podman-setup.sh, so this is the configuration
+# nearly every hive runs — and the token used to ride ttyd's argv, readable by
+# every uid in the container through /proc/<ttyd-pid>/cmdline. In socket mode
+# it must not appear at all.
+check_case "socket mode with dashboard token" no socket "$SOCK_ENV" HIVE_DASHBOARD_TOKEN=t0ken-abc123
 
-# An operator-supplied credential takes the same path.
-check_case "explicit credential" yes HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789
+# Nothing set: socket mode, no credential (the historical "no credential"
+# branch, now on the socket).
+check_case "no credential" no socket "$SOCK_ENV"
 
-# Both set: the explicit credential wins, and -a survives that branch too.
-check_case "both set" yes HIVE_DASHBOARD_TOKEN=t0ken-abc123 HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789
+# An explicit credential is ignored in socket mode: no auth is needed or used.
+check_case "explicit credential in socket mode" no socket "$SOCK_ENV" HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789
+
+# HIVE_TTYD_BIND forces the legacy TCP mode, credentialed exactly as before.
+check_case "HIVE_TTYD_BIND keeps TCP with dashboard token" yes tcp HIVE_TTYD_BIND=127.0.0.1 HIVE_DASHBOARD_TOKEN=t0ken-abc123
+
+# An operator-supplied credential takes the same TCP path.
+check_case "explicit credential over TCP" yes tcp HIVE_TTYD_BIND=127.0.0.1 HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789
+
+# An unusable socket directory falls back to TCP with the credential derived
+# from the dashboard token, so a broken socket dir can never silently leave
+# ttyd uncredentialed on a TCP listener.
+check_case "unusable socket dir falls back to TCP" yes tcp HIVE_TTYD_SOCKET=/proc/nonexistent/ttyd.sock HIVE_DASHBOARD_TOKEN=t0ken-abc123
+
+# Both set over TCP: the explicit credential wins, and -a survives that branch too.
+check_case "both set over TCP" yes tcp HIVE_TTYD_BIND=127.0.0.1 HIVE_DASHBOARD_TOKEN=t0ken-abc123 HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789
 
 # The explicit credential really is the one used, so "both set" above is not
 # silently testing the dashboard-token path twice.
 BOTH="${WORK}/both.argv"
-render_argv HIVE_DASHBOARD_TOKEN=t0ken-abc123 HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789 > "$BOTH" 2>/dev/null
+render_argv HIVE_TTYD_BIND=127.0.0.1 HIVE_DASHBOARD_TOKEN=t0ken-abc123 HIVE_TTYD_CREDENTIAL=hive:t0ken-xyz789 > "$BOTH" 2>/dev/null
 if has_arg "$BOTH" "hive:t0ken-xyz789"; then
   pass "HIVE_TTYD_CREDENTIAL takes precedence over HIVE_DASHBOARD_TOKEN"
 else
@@ -206,19 +243,26 @@ else
 fi
 
 # The dashboard token is wrapped as hive:<token>, which is the username the
-# proxy authenticates with.
+# proxy authenticates with — in TCP MODE ONLY; socket mode derives nothing.
 TOK="${WORK}/tok.argv"
-render_argv HIVE_DASHBOARD_TOKEN=t0ken-abc123 > "$TOK" 2>/dev/null
+render_argv HIVE_TTYD_BIND=127.0.0.1 HIVE_DASHBOARD_TOKEN=t0ken-abc123 > "$TOK" 2>/dev/null
 if has_arg "$TOK" "hive:t0ken-abc123"; then
-  pass "a dashboard token is passed as hive:<token>"
+  pass "a dashboard token is passed as hive:<token> in TCP mode"
 else
-  fail "a dashboard token is passed as hive:<token>" "$(tr '\n' ' ' < "$TOK")"
+  fail "a dashboard token is passed as hive:<token> in TCP mode" "$(tr '\n' ' ' < "$TOK")"
+fi
+SOCKTOK="${WORK}/socktok.argv"
+render_argv "$SOCK_ENV" HIVE_DASHBOARD_TOKEN=t0ken-abc123 > "$SOCKTOK" 2>/dev/null
+if grep -q "t0ken-abc123" "$SOCKTOK"; then
+  fail "socket mode must not carry the dashboard token on the argv" "$(tr '\n' ' ' < "$SOCKTOK")"
+else
+  pass "socket mode carries no dashboard token on the argv"
 fi
 
 # --- the credential must not be logged ---------------------------------------
 # The startup banner sits right next to the credential assignment; printing the
 # token there would put it in every container log.
-BANNER="$(grep -E '^echo "\[entrypoint\] Starting ttyd' "$ENTRYPOINT" || true)"
+BANNER="$(grep -E '^[[:space:]]*echo "\[entrypoint\] Starting ttyd' "$ENTRYPOINT" || true)"
 if [ -z "$BANNER" ]; then
   fail "find the ttyd startup banner" "the anchor moved"
 elif printf '%s' "$BANNER" | grep -qE 'TTYD_CRED|CRED_ARGS|DASHBOARD_TOKEN'; then
