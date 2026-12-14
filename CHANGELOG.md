@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.202.4)
+
+### Fixed
+
+- Stack re-targeting no longer marks a fork-head PR as hive-authored for the `stack_retarget` write-back gate, even when the relay ownership record names it or the App authored it ([#22911](https://github.com/hivecommons/hive/issues/22911)). The ownership helper's contract now states the fork rule per caller, including the restart-recovery path that has no head info and is bounded by the hive-account pending-reopen note.
+
 ## 2026-12-14 (v6.202.3)
 
 ### Fixed
