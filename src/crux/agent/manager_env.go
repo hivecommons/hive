@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,26 +19,47 @@ import (
 	"github.com/hivecommons/hive/crux/jev"
 )
 
-// agentNoProxy returns the NO_PROXY value handed to agents: loopback plus the
-// host of OMP_AUTH_BROKER_URL, and only that host. An unset, unparsable or
-// host-less URL adds nothing, so every other private address stays behind the
-// proxy's destination guard. The host is appended only when it is an IP
-// literal or a plain DNS hostname: wildcards, leading or trailing dots and
-// any other odd characters fall back to loopback, since NO_PROXY would read
-// them as "bypass everything" or a domain-suffix match.
+// agentNoProxy returns the NO_PROXY value handed to agents: loopback, the
+// host of OMP_AUTH_BROKER_URL, and the host of each http(s) MCP connection the
+// operator configured for the agent. Nothing else is added, so every other
+// private address stays behind the proxy's destination guard. A host is
+// appended only when it is an IP literal or a plain DNS hostname: wildcards,
+// leading or trailing dots and any other odd characters are skipped, since
+// NO_PROXY would read them as "bypass everything" or a domain-suffix match.
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
-func agentNoProxy() string {
-	const loopback = "127.0.0.1,localhost,::1"
-	u, err := url.Parse(strings.TrimSpace(os.Getenv("OMP_AUTH_BROKER_URL")))
+func agentNoProxy(conns []config.ConnectionConfig) string {
+	hosts := []string{"127.0.0.1", "localhost", "::1"}
+	add := func(rawURL string) {
+		host, ok := noProxyHost(rawURL)
+		if ok && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	add(os.Getenv("OMP_AUTH_BROKER_URL"))
+	// An MCP server the operator points an agent at sits on the cluster or
+	// LAN far more often than not, and the plain-forward guard refuses those
+	// addresses, so the CLI could never reach it through the proxy.
+	for _, conn := range conns {
+		uri := strings.TrimSpace(conn.URI)
+		if conn.Type == "mcp" && (strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://")) {
+			add(uri)
+		}
+	}
+	return strings.Join(hosts, ",")
+}
+
+// noProxyHost returns the host of rawURL when it is safe to list in NO_PROXY.
+func noProxyHost(rawURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return loopback
+		return "", false
 	}
 	host := u.Hostname()
 	if net.ParseIP(host) == nil && !noProxyHostRe.MatchString(host) {
-		return loopback
+		return "", false
 	}
-	return loopback + "," + host
+	return host, true
 }
 
 func (m *Manager) buildBootstrapPrompt(agent *AgentProcess) string {
@@ -292,8 +314,8 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	// polling a local dev server would otherwise get proxy-side dial errors (#14076).
 	// The credential broker (OMP_AUTH_BROKER_URL) usually sits on a private
 	// address the proxy's plain-forward guard refuses, so its host bypasses
-	// the proxy too (#15432).
-	vars = append(vars, agentEnvPair{"NO_PROXY", agentNoProxy(), false})
+	// the proxy too (#15432), as do the hosts of the agent's MCP connections.
+	vars = append(vars, agentEnvPair{"NO_PROXY", agentNoProxy(agent.Config.Connections), false})
 	vars = append(vars, agentEnvPair{"HIVE_PROXY_AGENT", agent.Name, false})
 	vars = append(vars, agentEnvPair{"GIT_TERMINAL_PROMPT", "0", false})
 	vars = append(vars, agentEnvPair{"NODE_EXTRA_CA_CERTS", proxyCACertPath, false})
