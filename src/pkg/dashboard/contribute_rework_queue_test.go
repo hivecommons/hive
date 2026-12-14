@@ -444,6 +444,12 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			Adoption: &StageTrackerAdoption{Author: "castrojo", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson},
 			Takeover: &StageTrackerTakeover{Author: "castrojo", GraceElapsed: true, AdoptNow: true},
 		},
+		{
+			Repo: "acme/unblocked", Number: 744, Kind: "pr", Title: "approve needed, unblocked",
+			Author: "alice", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-60), Reason: "ci-red",
+			WaitingOnYou: true, WaitKind: waitKindApproveNeeded,
+		},
 	}
 
 	snap := buildContributeReworkQueue(contributeReworkRows(items, FleetSnapshot{}, nil, nil))
@@ -484,6 +490,11 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 	r743 := reworkRowByNumber(t, snap, 743)
 	if r743.TakeoverDue || r743.Group != reworkGroupReworking {
 		t.Fatalf("#743 takeover_due=%v group=%q, want false / reworking while a fix runs", r743.TakeoverDue, r743.Group)
+	}
+
+	r744 := reworkRowByNumber(t, snap, 744)
+	if r744.Group != reworkGroupWaiting {
+		t.Fatalf("#744 group=%q, want %q when adoption is not blocked", r744.Group, reworkGroupWaiting)
 	}
 }
 

@@ -280,25 +280,39 @@ func reworkRowFor(it StageTrackerItem, fleet FleetSnapshot, workers map[string]s
 	row.OwedBy = reworkAuthorParty(it)
 	row.Presence = reworkPresence(it)
 	row.TakeoverAt, row.TakeoverDue = reworkTakeover(it)
-	if it.Adoption != nil && it.Adoption.BlockedBy != "" {
-		row.AdoptionBlocked = it.Adoption.BlockedBy
-		row.AdoptionBlockedText = reworkAdoptionBlockedText(it.Adoption)
-		if it.DecisionNeeded != nil {
-			row.DecisionQuestion = strings.TrimSpace(it.DecisionNeeded.Question)
-			row.DecisionOptions = reworkDecisionOptions(it.DecisionNeeded)
-		}
-	}
+	reworkApplyAdoptionBlock(&row, it)
 	if it.Takeover != nil {
 		row.AdoptNow = it.Takeover.AdoptNow
 	}
-	row.Group = reworkGroupWaiting
+	row.Group = reworkGroupFor(row)
+	return row
+}
+
+// reworkApplyAdoptionBlock fills the blocked-adoption reason and the
+// operator's decision_needed prompt/options when automatic adoption is blocked.
+func reworkApplyAdoptionBlock(row *ContributeReworkRow, it StageTrackerItem) {
+	if it.Adoption == nil || it.Adoption.BlockedBy == "" {
+		return
+	}
+	row.AdoptionBlocked = it.Adoption.BlockedBy
+	row.AdoptionBlockedText = reworkAdoptionBlockedText(it.Adoption.BlockedBy, it.Adoption.Policy)
+	if it.DecisionNeeded != nil {
+		row.DecisionQuestion = strings.TrimSpace(it.DecisionNeeded.Question)
+		row.DecisionOptions = reworkDecisionOptions(it.DecisionNeeded)
+	}
+}
+
+// reworkGroupFor classifies a 071 / 072 row into Reworking, Waiting on
+// operator (when automatic adoption is blocked), or Waiting on author.
+func reworkGroupFor(row ContributeReworkRow) string {
 	switch {
 	case row.Reworker != nil || row.ReworkState == reworkStateInProgress || row.ReworkState == reworkStatePushed:
-		row.Group = reworkGroupReworking
-	case row.AdoptionBlocked != "" || (it.WaitingOnYou && it.WaitKind != waitKindReturnedOffline):
-		row.Group = reworkGroupOperator
+		return reworkGroupReworking
+	case row.AdoptionBlocked != "":
+		return reworkGroupOperator
+	default:
+		return reworkGroupWaiting
 	}
-	return row
 }
 
 // reworkAuthorParty is the author who owes the fix on a 071 / 072 row.
@@ -358,16 +372,13 @@ func reworkTakeover(it StageTrackerItem) (*time.Time, bool) {
 }
 
 // reworkAdoptionBlockedText returns the plain-words reason the hive will not
-// take the PR over on its own when Adoption.BlockedBy is set.
-func reworkAdoptionBlockedText(a *StageTrackerAdoption) string {
-	if a == nil || a.BlockedBy == "" {
-		return ""
-	}
-	switch a.BlockedBy {
+// take the PR over on its own when BlockedBy is set.
+func reworkAdoptionBlockedText(blockedBy, policy string) string {
+	switch blockedBy {
 	case stagelabels.AdoptBlockedAuthorPerson:
 		return "author is a person"
 	case stagelabels.AdoptBlockedAuthorMaintainer:
-		if a.Policy == config.AdoptionMaintainerPolicyNever {
+		if policy == config.AdoptionMaintainerPolicyNever {
 			return "author maintains this repository (maintainer_policy=never)"
 		}
 		return "author maintains this repository"
@@ -384,7 +395,7 @@ func reworkAdoptionBlockedText(a *StageTrackerAdoption) string {
 	case stagelabels.AdoptBlockedSupersedeConflict:
 		return "supersede conflicts with base"
 	default:
-		return strings.ReplaceAll(a.BlockedBy, "-", " ")
+		return strings.ReplaceAll(blockedBy, "-", " ")
 	}
 }
 
