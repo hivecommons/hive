@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.196.2)
+
+### Fixed
+
+- Clients built with `NewClientForTest` now forget REST 404 responses cached for an earlier test server on a reused port, so GitHub package tests no longer flake with spurious "not found" results.
+
+### Security
+
+- Tool-result spill files are now written through an `os.Root` pinned at the agent workspace, so a symlink planted in `.hive/tool-results` (or a spill file pre-created as a symlink) can no longer redirect the proxy — which writes outside the agent's sandbox with its own privileges — to create, truncate, overwrite or chmod a file outside the workspace; such spills now fail and the result is truncated without a spill path instead (#23748).
+
 ## 2026-12-14 (v6.196.1)
 
 ### Security
