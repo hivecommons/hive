@@ -69090,10 +69090,10 @@ function burnAreaChart() {
       if (typeof escapeHtml === 'function') return escapeHtml(value);
       return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
-    function hiveOnboardingGateStepActions(stepOrId, owner) {
-      if (!owner) return '';
-      var id = typeof stepOrId === 'string' ? stepOrId : (stepOrId && stepOrId.id) || '';
-      var agent = (stepOrId && typeof stepOrId === 'object' && stepOrId.agent) ? String(stepOrId.agent).trim() : '';
+    function hiveOnboardingGateStepActions(step, owner) {
+      if (!owner || !step) return '';
+      var id = typeof step === 'string' ? step : (step.id || '');
+      var agent = typeof step === 'object' && step.agent ? String(step.agent).trim() : '';
       if (id === 'github-app') {
         return '<div class="onboarding-gate-actions">' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeInstallGitHubApp">Install GitHub App</button>' +
@@ -69101,7 +69101,7 @@ function burnAreaChart() {
           '</div>';
       }
       if (id === 'methods' || id === 'models') {
-        var agentAttr = agent ? ' data-arg0="' + _onboardingEsc(agent) + '"' : '';
+        var agentAttr = agent ? ' data-arg0="' + _onboardingEsc(agent) + '" data-arg-types="s"' : '';
         return '<div class="onboarding-gate-actions">' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowAgentCard"' + agentAttr + '>Pick a method and model</button>' +
           '</div>';

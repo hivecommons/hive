@@ -446,7 +446,7 @@ test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowA
     ],
   });
   const html = h.elements['onboarding-gate-steps'].innerHTML;
-  assert.match(html, /data-action="welcomeShowAgentCard" data-arg0="architect"/);
+  assert.match(html, /data-action="welcomeShowAgentCard" data-arg0="architect" data-arg-types="s"/);
   assert.match(html, /data-action="welcomeShowAgentCard">Pick a method and model</);
 
   const selected = [];
@@ -489,4 +489,36 @@ test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowA
   welcomeCtx.window._lastStatus.agents[1].model = 'claude-sonnet-4-6';
   welcomeCtx.welcomeShowAgentCard();
   assert.deepEqual(selected, ['architect', 'architect', 'guide']);
+});
+
+function extractFn(sourceText, name) {
+  const startAt = sourceText.indexOf('function ' + name + '(');
+  assert.ok(startAt >= 0, name + ' not found');
+  let i = sourceText.indexOf('{', sourceText.indexOf(')', startAt));
+  let depth = 0;
+  for (; i < sourceText.length; i++) {
+    if (sourceText[i] === '{') depth++;
+    else if (sourceText[i] === '}' && --depth === 0) return sourceText.slice(startAt, i + 1);
+  }
+  throw new Error('unbalanced ' + name);
+}
+
+test('the onboarding gate button passes one string argument through data-arg-types', () => {
+  const h = harness();
+  h.window._hiveRole = 'owner';
+  vm.runInContext("_onboardingGateRole = 'owner'", h.ctx);
+  h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [{ id: 'methods', done: false, agent: 'architect', reason: 'Agent architect has no model chosen yet.' }],
+  });
+  const html = h.elements['onboarding-gate-steps'].innerHTML;
+  const tag = html.match(/<button[^>]*data-action="welcomeShowAgentCard"[^>]*>/)[0];
+  const dataset = {};
+  for (const m of tag.matchAll(/data-([a-z0-9-]+)="([^"]*)"/g)) {
+    dataset[m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = m[2];
+  }
+  const resolveArgs = new Function(
+    extractFn(source('tooltips-dialogs'), 'hiveResolveActionArgs') + '\nreturn hiveResolveActionArgs;'
+  )();
+  assert.deepEqual(resolveArgs({ dataset }, {}), ['architect']);
 });

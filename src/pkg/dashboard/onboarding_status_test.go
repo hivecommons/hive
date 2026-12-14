@@ -320,7 +320,7 @@ func TestOnboardingStatus_MethodsStep(t *testing.T) {
 // owner choice, while an owner pick (which stamps the operator owner) must
 // finish the step.
 func TestOnboardingStatus_MethodsStepProvisioningProvenance(t *testing.T) {
-	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	t.Setenv(EnvProvisionedAt, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	t.Setenv(EnvReclaimDeadline, "")
 	packBoth := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
 	packBackend := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerOperator}
@@ -366,6 +366,7 @@ func TestOnboardingStatus_MethodsStepProvisioningProvenance(t *testing.T) {
 // model_owner: pack / backend_owner: pack from initial ACMM pack apply (or
 // clearing a model back to default). Upgrading must not re-open the gate on
 // concrete pack-owned values, while genuinely unset methods/models still block.
+// The logins step is out of scope for #23804 and keeps its own provenance rule.
 func TestOnboardingStatus_PackOwnerWithoutReclaimDeadline(t *testing.T) {
 	t.Setenv(EnvProvisionedAt, "")
 	t.Setenv(EnvReclaimDeadline, "")
@@ -376,14 +377,12 @@ func TestOnboardingStatus_PackOwnerWithoutReclaimDeadline(t *testing.T) {
 		{Name: "bob", CLI: "bob", Model: "auto", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
 	}
 	st := onboardingStatusFor(&StatusPayload{Agents: agents, ACMMLevel: 3}, nil)
-	if !st.Done {
-		t.Fatalf("pack-owned values without a reclaim deadline must not hold the gate: %+v", st.Steps)
-	}
 	if m := onboardingStep(t, st, OnboardingStepMethods); !m.Done || m.Agent != "" {
 		t.Errorf("methods = %+v, want done=true and empty agent", m)
 	}
+	// The owner-chosen running agent still proves a provider is signed in.
 	if l := onboardingStep(t, st, OnboardingStepLogins); !l.Done {
-		t.Errorf("logins = %+v, want done=true for running agents without reclaim deadline", l)
+		t.Errorf("logins = %+v, want the owner-chosen running agent to keep it done", l)
 	}
 
 	// A pack-owned agent that still lacks a concrete model still holds the gate.
@@ -394,6 +393,41 @@ func TestOnboardingStatus_PackOwnerWithoutReclaimDeadline(t *testing.T) {
 	st2 := onboardingStatusFor(&StatusPayload{Agents: missingModel, ACMMLevel: 3}, nil)
 	if m := onboardingStep(t, st2, OnboardingStepMethods); m.Done || m.Agent != "architect" {
 		t.Errorf("missing concrete model with pack owner = %+v, want done=false and agent=architect", m)
+	}
+}
+
+// An elapsed first-run window is no longer a reclaim clock: the hive is
+// established, so pack-owned and legacy-unmarked values stay accepted just as
+// they are on a self-hosted hive, while genuinely unset methods/models still
+// hold the gate.
+func TestOnboardingStatus_PackOwnerAfterReclaimWindow(t *testing.T) {
+	t.Setenv(EnvProvisionedAt, time.Now().Add(-2*FirstTimeReclaimTTL).UTC().Format(time.RFC3339))
+	t.Setenv(EnvReclaimDeadline, "")
+	agents := []FrontendAgent{
+		{Name: "guide", CLI: "claude", Model: "claude-opus-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator},
+		{Name: "architect", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerPack},
+		{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+		{Name: "bob", CLI: "bob", Model: "auto", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+	}
+	st := onboardingStatusFor(&StatusPayload{Agents: agents, ACMMLevel: 3}, nil)
+	if st.ReclaimDeadline == "" {
+		t.Fatal("the expired deadline must still be rendered so the gate can say the setup window ended")
+	}
+	if !st.Done {
+		t.Fatalf("pack-owned values must not hold the gate after the reclaim window: %+v", st.Steps)
+	}
+	if m := onboardingStep(t, st, OnboardingStepMethods); !m.Done || m.Agent != "" {
+		t.Errorf("methods = %+v, want done=true and empty agent", m)
+	}
+
+	// A genuinely unset method/model still blocks an established hive.
+	unset := []FrontendAgent{
+		{Name: "guide", CLI: "claude", Model: "claude-opus-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator},
+		{Name: "architect", CLI: "copilot", Model: "auto", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+	}
+	st2 := onboardingStatusFor(&StatusPayload{Agents: unset, ACMMLevel: 3}, nil)
+	if m := onboardingStep(t, st2, OnboardingStepMethods); m.Done || m.Agent != "architect" {
+		t.Errorf("unset model after the reclaim window = %+v, want done=false and agent=architect", m)
 	}
 }
 
@@ -410,19 +444,45 @@ func TestOnboardingStatus_LegacyOwnerMarkerBackCompat(t *testing.T) {
 		t.Errorf("empty owner off the reclaim clock must stay chosen: %+v", got)
 	}
 
-	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	t.Setenv(EnvProvisionedAt, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	if got := onboardingStep(t, onboardingStatusFor(&StatusPayload{Agents: []FrontendAgent{legacy}, ACMMLevel: 3}, nil), OnboardingStepMethods); got.Done {
 		t.Errorf("empty owner on the reclaim clock must not count as chosen: %+v", got)
+	}
+
+	t.Setenv(EnvProvisionedAt, time.Now().Add(-2*FirstTimeReclaimTTL).UTC().Format(time.RFC3339))
+	if got := onboardingStep(t, onboardingStatusFor(&StatusPayload{Agents: []FrontendAgent{legacy}, ACMMLevel: 3}, nil), OnboardingStepMethods); !got.Done {
+		t.Errorf("empty owner after the reclaim clock must stay chosen: %+v", got)
+	}
+}
+
+func TestReclaimClockActive(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name     string
+		deadline string
+		want     bool
+	}{
+		{"no deadline", "", false},
+		{"invalid deadline", "not-a-time", false},
+		{"window open", now.Add(time.Hour).Format(time.RFC3339), true},
+		{"window ended", now.Add(-time.Minute).Format(time.RFC3339), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reclaimClockActive(tc.deadline, now); got != tc.want {
+				t.Errorf("reclaimClockActive(%q) = %v, want %v", tc.deadline, got, tc.want)
+			}
+		})
 	}
 }
 
 // --- Provisioning provenance: logins step -------------------------------
 
-// On a reclaim-clock hive, a running agent the pack launched on a machine
-// credential is NOT proof the owner signed in; an owner-established credential
-// or an owner-chosen running agent is.
+// A running agent the pack launched on a machine credential is NOT proof the
+// owner signed in; an owner-established credential or an owner-chosen running
+// agent is.
 func TestOnboardingStatus_LoginsStepProvisioningProvenance(t *testing.T) {
-	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	t.Setenv(EnvProvisionedAt, "")
 	t.Setenv(EnvReclaimDeadline, "")
 	packRunning := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
 	packStoppedCreds := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "stopped", AuthKnown: true, AuthAvailable: true, BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}

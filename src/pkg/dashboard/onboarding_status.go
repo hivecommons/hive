@@ -154,14 +154,17 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 		required = onboardingCfg.RequiredStepsOrDefault()
 	}
 	deadline := firstTimeReclaimDeadline(onboardingCfg, status)
-	// A hive with a reclaim deadline is a hub-provisioned hive in its
-	// first-run setup flow: both pack-owned defaults (FieldOwnerPack) and
-	// pre-marker empty owners can only have come from the provisioning pack,
-	// so neither counts as an owner choice until the owner picks. Without a
-	// reclaim deadline (self-hosted or hand-seeded hives), pack-owned and
-	// unmarked concrete values are accepted so upgrading an established hive
-	// never re-opens the gate (#23804, #22979 follow-up).
-	onReclaimClock := deadline != ""
+	// A hive inside its first-run reclaim window is a hub-provisioned
+	// placeholder: both pack-owned defaults (FieldOwnerPack) and pre-marker
+	// empty owners can only have come from the provisioning pack, so neither
+	// counts as an owner choice until the owner picks. Outside that window —
+	// self-hosted or hand-seeded hives, and hosted hives whose 24-hour window
+	// has elapsed — pack-owned and unmarked concrete values are accepted so
+	// upgrading an established hive never re-opens the gate (#23804, #22979
+	// follow-up). The stamp's presence alone is not enough: hosted spokes keep
+	// HIVE_PROVISIONED_AT in their pod spec long after the window, and treating
+	// that stale stamp as a live clock would re-gate an established hosted hive.
+	onReclaimClock := reclaimClockActive(deadline, time.Now())
 	steps := make([]OnboardingStep, 0, len(required))
 	done := true
 	for _, id := range required {
@@ -180,6 +183,16 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 	}
 	out.BudgetPresets = FirstTimeBudgetPresets(level)
 	return out
+}
+
+// reclaimClockActive reports whether the first-run reclaim window is still
+// open at now. A deadline that has elapsed keeps rendering as an ended window
+// (the browser says so), but it no longer marks the hive as a fresh
+// placeholder: after the window the hive is established, so pack-owned
+// defaults must not re-open the gate.
+func reclaimClockActive(deadline string, now time.Time) bool {
+	d := parseRFC3339(deadline)
+	return !d.IsZero() && now.Before(d)
 }
 
 // firstTimeReclaimDeadline resolves the one server-authoritative deadline the
@@ -232,7 +245,7 @@ func onboardingStepFor(status *StatusPayload, id string, onReclaimClock bool) On
 	case "models":
 		return onboardingModelsStep(status, onReclaimClock)
 	case OnboardingStepLogins:
-		return onboardingLoginsStep(status, onReclaimClock)
+		return onboardingLoginsStep(status)
 	default:
 		return OnboardingStep{
 			ID:     id,
@@ -281,20 +294,30 @@ func ghAppStateOperatorSide(state string) bool {
 	return false
 }
 
+// onboardingAgentStepReasons is the prose for one agent-backed step. The
+// methods and models steps share one evaluation loop but describe their own
+// waiting state, so each caller supplies its own reasons.
+type onboardingAgentStepReasons struct {
+	Nil   string // status payload not available yet
+	Empty string // no agents configured
+	OK    string // every agent satisfied
+}
+
 // onboardingMethodsStep: every available agent has a concrete method AND a
 // concrete model. This is the first-time skin's "pick methods and models for
 // the agents" condition, presented per the hive's ACMM level in its reason.
 func onboardingMethodsStep(status *StatusPayload, onReclaimClock bool) OnboardingStep {
-	okReason := ""
+	reasons := onboardingAgentStepReasons{
+		Nil:   "The hive is still starting; agent methods are not known yet.",
+		Empty: "No agents are configured yet; add an agent and pick its method and model.",
+	}
 	if status != nil {
-		okReason = "Every agent has a method and a model at ACMM level L" + strconv.Itoa(ClampACMMLevel(status.ACMMLevel)) + "."
+		reasons.OK = "Every agent has a method and a model at ACMM level L" + strconv.Itoa(ClampACMMLevel(status.ACMMLevel)) + "."
 	}
 	return onboardingAgentsStep(
 		status,
 		OnboardingStepMethods,
-		"The hive is still starting; agent methods are not known yet.",
-		"No agents are configured yet; add an agent and pick its method and model.",
-		okReason,
+		reasons,
 		func(a FrontendAgent) string {
 			if reason := agentMethodIssue(a, onReclaimClock); reason != "" {
 				return reason
@@ -310,9 +333,11 @@ func onboardingModelsStep(status *StatusPayload, onReclaimClock bool) Onboarding
 	return onboardingAgentsStep(
 		status,
 		"models",
-		"The hive is still starting; agent models are not known yet.",
-		"No agents are configured yet, so no model is chosen.",
-		"Every agent has a concrete model.",
+		onboardingAgentStepReasons{
+			Nil:   "The hive is still starting; agent models are not known yet.",
+			Empty: "No agents are configured yet, so no model is chosen.",
+			OK:    "Every agent has a concrete model.",
+		},
 		func(a FrontendAgent) string {
 			return agentModelIssue(a, onReclaimClock)
 		},
@@ -322,14 +347,14 @@ func onboardingModelsStep(status *StatusPayload, onReclaimClock bool) Onboarding
 // onboardingAgentsStep evaluates every configured agent with issueFn, returning
 // the first failing agent's key name in Agent and naming both that agent and
 // the total count of agents needing a choice when more than one fails.
-func onboardingAgentsStep(status *StatusPayload, stepID, nilReason, emptyReason, okReason string, issueFn func(FrontendAgent) string) OnboardingStep {
+func onboardingAgentsStep(status *StatusPayload, stepID string, reasons onboardingAgentStepReasons, issueFn func(FrontendAgent) string) OnboardingStep {
 	st := OnboardingStep{ID: stepID}
 	if status == nil {
-		st.Reason = nilReason
+		st.Reason = reasons.Nil
 		return st
 	}
 	if len(status.Agents) == 0 {
-		st.Reason = emptyReason
+		st.Reason = reasons.Empty
 		return st
 	}
 	var firstReason string
@@ -356,7 +381,7 @@ func onboardingAgentsStep(status *StatusPayload, stepID, nilReason, emptyReason,
 		return st
 	}
 	st.Done = true
-	st.Reason = okReason
+	st.Reason = reasons.OK
 	return st
 }
 
@@ -417,12 +442,13 @@ func agentBackend(a FrontendAgent) string {
 }
 
 // agentOwnerChosen reports whether a method/model value belongs to the owner
-// rather than to an unconfigured provisioning-pack default. On a hive with a
-// reclaim deadline (a hub-provisioned hive in its first-run flow), neither
-// FieldOwnerPack nor an unmarked legacy owner counts until the owner picks.
-// Without a reclaim deadline (self-hosted or hand-seeded hives), pack-owned
-// and unmarked values stay accepted so upgrading an established hive never
-// re-opens the gate (#23804, #22979 follow-up).
+// rather than to an unconfigured provisioning-pack default. While the
+// first-run reclaim window is open (a hub-provisioned hive in its setup
+// flow), neither FieldOwnerPack nor an unmarked legacy owner counts until the
+// owner picks. Outside that window (self-hosted or hand-seeded hives, and
+// hosted hives whose window has elapsed), pack-owned and unmarked values stay
+// accepted so upgrading an established hive never re-opens the gate (#23804,
+// #22979 follow-up).
 func agentOwnerChosen(owner string, onReclaimClock bool) bool {
 	if !onReclaimClock {
 		return true
@@ -474,10 +500,10 @@ func configuredAgentValue(v string) bool {
 // onboardingLoginsStep: at least one model provider is signed in. An
 // owner-established credential wins outright. Otherwise the per-agent auth
 // probe (authKnown / authAvailable), the agent's run state and the pane login
-// prompt (needsLogin) decide — except on a reclaim-clock hive where a
-// pack-provisioned agent is never by itself proof the owner signed in, because
-// the pack can stage a machine credential and launch an agent on it.
-func onboardingLoginsStep(status *StatusPayload, onReclaimClock bool) OnboardingStep {
+// prompt (needsLogin) decide — but a pack-provisioned agent is never by itself
+// proof the owner signed in, because the pack can stage a machine credential
+// and launch an agent on it.
+func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 	st := OnboardingStep{ID: OnboardingStepLogins}
 	switch {
 	case status == nil:
@@ -493,7 +519,7 @@ func onboardingLoginsStep(status *StatusPayload, onReclaimClock bool) Onboarding
 		return st
 	}
 	for _, a := range status.Agents {
-		if agentProviderSignedIn(a, status.OwnerProviderLogins, onReclaimClock) {
+		if agentProviderSignedIn(a, status.OwnerProviderLogins) {
 			st.Done = true
 			provider := strings.TrimSpace(a.CLI)
 			if provider == "" {
@@ -521,22 +547,21 @@ func firstOwnerProviderLogin(providers []string) (string, bool) {
 // agentProviderSignedIn reports whether the agent's backend has working
 // credentials. The pane login prompt (needsLogin) always means no. An
 // owner-established credential for the agent's provider is positive evidence.
-// On a reclaim-clock hive, a pack-provisioned agent is NOT: the provisioning
-// pack supplies both the method/model and the machine credential it runs on, so
-// a running placeholder agent says nothing about whether the owner has signed
-// in. For any other agent (and for self-hosted hives without a reclaim clock),
-// either the auth probe confirmed credentials, or the agent is running: the
-// probe deliberately reports "no opinion" (authKnown=false) for a running
+// A pack-provisioned agent is NOT: the provisioning pack supplies both the
+// method/model and the machine credential it runs on, so a running placeholder
+// agent says nothing about whether the owner has signed in. For any other
+// agent, either the auth probe confirmed credentials, or the agent is running:
+// the probe deliberately reports "no opinion" (authKnown=false) for a running
 // interactive agent with no login prompt, because a running agent is itself
 // the positive evidence that it is signed in (crux AgentAuthState rule 2).
-func agentProviderSignedIn(a FrontendAgent, ownerLogins []string, onReclaimClock bool) bool {
+func agentProviderSignedIn(a FrontendAgent, ownerLogins []string) bool {
 	if a.NeedsLogin {
 		return false
 	}
 	if agentProviderOwnerLoggedIn(a, ownerLogins) {
 		return true
 	}
-	if onReclaimClock && agentIsPackProvisioned(a) {
+	if agentIsPackProvisioned(a) {
 		return false
 	}
 	if a.AuthKnown {
