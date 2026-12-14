@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.208.1)
+
+### Changed
+
+- Pull requests whose diff touches only provably non-code paths (changelog fragments, `CHANGELOG.md`, root `docs/`, markdown outside `src/`, and the `src/deploy/ci-runners/lke/` runner-pool provisioning tree) no longer run the heavy CI lanes: the Go test shards, coverage, patch-coverage, `build-go`, the docker image matrix, `overlayfs-exec-guard` and the Go security scans all report success without running, the same "push and scheduled runs test it in full" trade the affected-package selection already makes. The classification is a narrow allowlist in `.github/scripts/non-code-diff.sh` that fails closed toward running — any Go file, Dockerfile, workflow, script or other `src/` path keeps the full matrix — so a docs-and-terraform PR like [#23896](https://github.com/hivecommons/hive/pull/23896) (91 check-runs, ~5 informative) stops paying for 30+ build-and-test jobs it cannot affect.
+
+### Fixed
+
+- dashboard: defer boot past top-level declarations (TDZ load error) (#23938)
+
 ## 2026-12-14 (v6.208.0)
 
 ### Added
