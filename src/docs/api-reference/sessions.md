@@ -29,7 +29,7 @@ Sessions are interactive, named CLI-agent terminals. Each runs as its own unpriv
 
 ## Roles
 
-| Role | List, log, watch the live terminal | Send (`/input`), upload, keyboard | Rename, share, close, resume, delete |
+| Role | List, log, watch the live terminal | Send (`/input`), upload, keyboard | Rename, share, archive, close, resume, delete |
 |---|---|---|---|
 | `read` (shared session only) | yes, read-only | no | no |
 | `read-write` (creator, or any writer on a shared session) | yes | yes | creator only |

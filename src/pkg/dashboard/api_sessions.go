@@ -921,6 +921,27 @@ func sessionFinished(status string) bool {
 	return status == sessionStatusEnded || status == sessionStatusFailed
 }
 
+// resolveArchivedAt returns the archived_at a PATCH leaves on a record whose
+// current value is cur: unchanged when archived is nil, cleared for false, and
+// stamped now (kept if already set) for true.
+func resolveArchivedAt(archived *bool, cur string) string {
+	switch {
+	case archived == nil:
+		return cur
+	case !*archived:
+		return ""
+	case cur == "":
+		return time.Now().UTC().Format(time.RFC3339)
+	}
+	return cur
+}
+
+// archiveBlocked reports whether setting archivedAt on x would archive a live
+// session: only a finished session may newly become archived.
+func archiveBlocked(archivedAt string, x sessionRecord) bool {
+	return archivedAt != "" && x.ArchivedAt == "" && !sessionFinished(x.Status)
+}
+
 func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	rt, st, ok := s.sessionsGate(w)
 	if !ok {
@@ -946,8 +967,8 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a finished session is archived: a live one still holds a slot and
 	// people may be typing into it, so it is closed first.
-	if body.Archived != nil && *body.Archived && rec.ArchivedAt == "" &&
-		!sessionFinished(rec.Status) {
+	archivedAt := resolveArchivedAt(body.Archived, rec.ArchivedAt)
+	if archiveBlocked(archivedAt, rec) {
 		jsonError(w, sessionArchiveLiveMsg, http.StatusConflict)
 		return
 	}
@@ -970,20 +991,11 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.Shared != nil {
 		shared = *body.Shared
 	}
-	archivedAt := rec.ArchivedAt
-	if body.Archived != nil {
-		switch {
-		case !*body.Archived:
-			archivedAt = ""
-		case archivedAt == "":
-			archivedAt = time.Now().UTC().Format(time.RFC3339)
-		}
-	}
 	notFinished := false
 	updated, _, err := st.update(rec.ID, func(x *sessionRecord) {
 		// Re-check against the live record: a resume may have landed since rec
 		// was read, and a live session must never be left archived.
-		if archivedAt != "" && x.ArchivedAt == "" && !sessionFinished(x.Status) {
+		if archiveBlocked(archivedAt, *x) {
 			notFinished = true
 			return
 		}
@@ -1000,7 +1012,7 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.Name != nil || body.Group != nil || body.Shared != nil {
 		s.auditSession(actor.user, auditSessionRenamed, auditDetail("session", rec.ID))
 	}
-	if body.Archived != nil && (archivedAt == "") != (rec.ArchivedAt == "") {
+	if (archivedAt == "") != (rec.ArchivedAt == "") {
 		s.auditSession(actor.user, auditSessionArchived, auditDetail("session", rec.ID, "archived", strconv.FormatBool(archivedAt != "")))
 	}
 	p := rt.Probe(rec.ID)
