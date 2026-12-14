@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Rework queue card on /contribute Operations (hivecommons/hive#23601).
