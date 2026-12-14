@@ -846,6 +846,32 @@ func (h *ContributeWSHub) fixTaskOnConnection(c *ContributorConnection, taskID s
 	return ok
 }
 
+// schedulerFixDispatch returns the scheduler's in-flight dispatch taskID
+// booked to user, if any. It is the one scan behind both paths to a fix
+// handed out on an earlier socket (the 1006 flap):
+// fixTaskHeldForComplete (peek) and completeFixTask's scheduler fallback
+// (settle), which rebuilds its PRs (in dispatch order) and dispatchedAt
+// (d.At) from the entry. Dispatch IDs are unique per contributor, so the
+// first match is the only match.
+//
+// The peek and the settle deliberately remain separate critical sections
+// rather than one combined lookup-and-settle: handleTaskComplete must
+// apply terminal provenance only once the peek identifies a held fix,
+// but before completeFixTask settles and snapshot-records it; and
+// completeFixTask first drops the task from c.fixTasks under c.mu,
+// releasing it, before it ever consults the scheduler. Folding the two
+// together would either record provenance after settlement (missing
+// from the snapshot it records) or hold c.mu across the apply and the
+// scheduler scan.
+func (h *ContributeWSHub) schedulerFixDispatch(user, taskID string) (fixqueue.Dispatch, bool) {
+	for _, d := range h.fixQueue().InFlight(user) {
+		if d.ID == taskID {
+			return d, true
+		}
+	}
+	return fixqueue.Dispatch{}, false
+}
+
 // fixTaskHeldForComplete is fixTaskOnConnection plus completeFixTask's
 // scheduler fallback: a fix dispatched on an earlier socket (the 1006
 // flap) that this connection never saw assigned but the scheduler still
@@ -859,12 +885,8 @@ func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskI
 	if c == nil || c.profile == nil || taskID == "" {
 		return false
 	}
-	for _, d := range h.fixQueue().InFlight(c.profile.GitHubUsername) {
-		if d.ID == taskID {
-			return true
-		}
-	}
-	return false
+	_, ok := h.schedulerFixDispatch(c.profile.GitHubUsername, taskID)
+	return ok
 }
 
 // completeFixTask settles a fix-pr task the relay reported done/failed. It
@@ -890,18 +912,13 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 		// 1006 flap): this connection never saw the task_assign, but the
 		// scheduler still books the dispatch under this contributor. Settle
 		// it there rather than leaving the slot occupied for good.
-		for _, d := range sched.InFlight(user) {
-			if d.ID != taskID {
-				continue
-			}
-			ok = true
-			dispatchedAt = d.At
-			for _, it := range d.Items {
-				prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
-			}
-		}
-		if !ok {
+		d, found := h.schedulerFixDispatch(user, taskID)
+		if !found {
 			return false
+		}
+		dispatchedAt = d.At
+		for _, it := range d.Items {
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
