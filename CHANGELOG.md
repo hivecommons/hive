@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.198.0)
+
+### Added
+
+- Übersicht desktop widgets now keep themselves current. On start and at most once a day an installed widget fetches its own latest source from the new read-only, widget-token-authenticated `GET /api/widget/source/<name>` endpoint, compares the release digest, carries its configuration block (`HIVE_URL`, `WIDGET_TOKEN`, `SKIN_MODE`, `POSITION`, `STORAGE_KEY`, `PANELS`) into the new file, writes a `.bak` beside it and atomically replaces it; Übersicht reloads the changed widget. A file without the widget's marker, or the original shipped header for a pre-updater install (which migrates once), is never touched, and any fetch, parse or write error leaves the installed file as it is. `AUTOUPDATE = false` opts out. The endpoint is read-only and allowlisted at the hub gateway, so a hosted hive's widget updates behind the hub.
+
+### Fixed
+
+- fix(dashboard): declutter the first-time getting-started gate (#23758)
+- A pull request whose body says an issue stays open (for example "**Review fix — #838 stays open:** `Refs #838`, not `Closes`") no longer gets a closing link to that issue, so merging it leaves the issue open instead of closing it ([#23769](https://github.com/hivecommons/hive/issues/23769)). The claim parser's prose matching had read the noun phrase "fix — #838" as a closing claim and outranked the explicit stays-open statement; such claims now grade as references, the stage-link and close-on-merge paths honour the stays-open wording when GitHub's own closing form is absent, and a retraction check memoised before a link existed no longer blocks removing the hive's own closing link after a later downgrade.
+
+## 2026-12-14 (v6.197.2)
+
+### Changed
+
+- Activity detail widget: rows now show a stable issue/PR number column, the title column takes the card's extra width instead of truncating at a fixed character count, and the default card width is wider.
+
+### Fixed
+
+- agy agents now get `--effort` only for an unsuffixed, adjustable model; Orchestrator ids and ids with an effort suffix get `--model` alone, so agy 1.5.30 no longer refuses the launch.
+- Fixed multi-minute continuous re-kick pickup delays: kick freshness re-reads now run concurrently (deduped per ref) instead of serially before dispatch, the advisory digest GitHub post runs after kick dispatch instead of between assembly and delivery, and the wake/eval/dispatch logs now carry due/render/dispatch latency fields so a gated or slow lane is attributable.
+- fix(onboarding): don't count provisioning defaults as owner setup (#23761)
+- Hosted hives no longer show "Signed in, but this hive could not verify the hub ... invalid proxy proof header": the per-hive `hive-secrets/dashboard-token` Secret is now the single source of truth for a hosted spoke's dashboard token, overriding any stale static `dashboard.auth_token` in hive.yaml at every load, and the hub's stored `dashboard_token_hash` follows the Secret instead of a stuck spoke's reported config hash. Rotating the Secret alone now converges both sides.
+- Unassigned, repo-less pool placeholders (`status == "available"`) no longer fail the GitHub App health check or render red in the Hives table while preserving forge-unreachable nudges; once assigned and carrying repositories, the App check applies at full severity ([#23764](https://github.com/hivecommons/hive/issues/23764)).
+
 ## 2026-12-14 (v6.197.1)
 
 ### Fixed

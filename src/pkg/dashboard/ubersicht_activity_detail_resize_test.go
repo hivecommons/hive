@@ -96,3 +96,57 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 		t.Error("activity-detail widget must keep rendering every item as a clickable row")
 	}
 }
+
+// TestActivityDetailWidgetRendersIssuePRPairs pins the paired-row contract: a
+// row whose payload carries a PR renders a second compact line with that PR's
+// number and title, while an unpaired row keeps the single-line layout. Both
+// lines live inside the one row-level link (no nested anchors), and the
+// existing invariants — no client-side cap, clickable rows, flexed ellipsised
+// title — still hold.
+func TestActivityDetailWidgetRendersIssuePRPairs(t *testing.T) {
+	const authoring = "../../../dashboard/ubersicht/activity-detail.widget.jsx"
+	data, err := os.ReadFile(authoring)
+	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skip("authoring activity-detail widget copy not present (module-only checkout)")
+		}
+		t.Fatalf("reading %s: %v", authoring, err)
+	}
+	source := string(data)
+
+	// The pair is keyed off the payload's PR number, and the second line is
+	// rendered only when it is set; the single-line row is the default.
+	for _, want := range []string{
+		"const paired = !!it.PR;",
+		"style={paired ? pairRow : linkRow}",
+		"{paired && (",
+		"PR #{it.PR}",
+		"{prLabel}",
+		"it.prTitle",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget pair rendering is missing %q", want)
+		}
+	}
+
+	// Both lines sit inside the row's single anchor; no nested <a> may appear.
+	if got := strings.Count(source, "<a"); got != 1 {
+		t.Errorf("activity-detail widget has %d <a> tags, want exactly 1 row-level anchor", got)
+	}
+	for _, want := range []string{
+		"items.map((it, i)",
+		"href={href || undefined}",
+		`flex: "1 1 auto"`,
+		"minWidth: KIND_MIN_W",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget lost an existing invariant %q", want)
+		}
+	}
+	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
+		t.Error("activity-detail widget must not cap items client-side")
+	}
+	if strings.Contains(source, "TITLE_MAX") {
+		t.Error("activity-detail title must not be truncated to a fixed character count")
+	}
+}
