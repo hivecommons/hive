@@ -1,17 +1,21 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/advisorhook"
@@ -45,25 +49,92 @@ func agentHiveSHA() string {
 	return buildCommit
 }
 
-// agentNoProxy returns the NO_PROXY value handed to agents: loopback plus the
-// host of OMP_AUTH_BROKER_URL, and only that host. An unset, unparsable or
-// host-less URL adds nothing, so every other private address stays behind the
-// proxy's destination guard. The host is appended only when it is an IP
-// literal or a plain DNS hostname: wildcards, leading or trailing dots and
-// any other odd characters fall back to loopback, since NO_PROXY would read
-// them as "bypass everything" or a domain-suffix match.
+// agentNoProxy returns the NO_PROXY value handed to agents: loopback, the
+// host of OMP_AUTH_BROKER_URL, and one entry per http(s) MCP connection the
+// operator configured for the agent. Nothing else is added, so every other
+// private address stays behind the proxy's destination guard.
+//
+// A connection URI with an explicit port yields host:port, so the bypass does
+// not cover other ports on that host (an API server on :6443, say).
+//
+// An entry is skipped when its host is not an IP literal or a plain DNS name
+// (NO_PROXY reads wildcards and stray dots as "bypass everything" or a suffix
+// match), or when it is a link-local, metadata, multicast or unspecified
+// address. A connection host name is also skipped when it does not resolve or
+// resolves to such an address. The lookup runs when the env is built, so a
+// name re-pointed later is not caught.
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
-func agentNoProxy() string {
-	u, err := url.Parse(strings.TrimSpace(os.Getenv("OMP_AUTH_BROKER_URL")))
+// noProxyExtraMetadata lists instance-metadata addresses outside link-local:
+// Alibaba Cloud (in the CGNAT range, which cluster services also use, so the
+// range itself cannot be barred) and the AWS IPv6 endpoint.
+var noProxyExtraMetadata = []netip.Addr{
+	netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("fd00:ec2::254"),
+}
+
+// lookupNoProxyHost resolves a connection host. A var so tests need no DNS.
+var lookupNoProxyHost = func(host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func agentNoProxy(conns []config.ConnectionConfig) string {
+	entries := []string{"127.0.0.1", "localhost", "::1"}
+	add := func(e string) {
+		if !slices.Contains(entries, e) {
+			entries = append(entries, e)
+		}
+	}
+	if u, ok := noProxyURL(os.Getenv("OMP_AUTH_BROKER_URL")); ok {
+		add(u.Hostname())
+	}
+	for _, c := range conns {
+		if c.Type != "mcp" {
+			continue
+		}
+		u, ok := noProxyURL(c.URI)
+		if !ok || (u.Scheme != "http" && u.Scheme != "https") || !noProxyHostResolvesSafe(u.Hostname()) {
+			continue
+		}
+		if port := u.Port(); port != "" {
+			add(net.JoinHostPort(u.Hostname(), port))
+		} else {
+			add(u.Hostname())
+		}
+	}
+	return strings.Join(entries, ",")
+}
+
+// noProxyURL parses rawURL and reports whether its host may be listed.
+func noProxyURL(rawURL string) (*url.URL, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return loopbackNoProxy
+		return nil, false
 	}
 	host := u.Hostname()
-	if net.ParseIP(host) == nil && !noProxyHostRe.MatchString(host) {
-		return loopbackNoProxy
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return u, !noProxyForbiddenAddr(addr)
 	}
-	return loopbackNoProxy + "," + host
+	return u, noProxyHostRe.MatchString(host)
+}
+
+func noProxyHostResolvesSafe(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true // literal, already checked by noProxyURL
+	}
+	addrs, err := lookupNoProxyHost(host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(addrs, noProxyForbiddenAddr)
+}
+
+func noProxyForbiddenAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() || slices.Contains(noProxyExtraMetadata, addr)
 }
 
 func (m *Manager) buildBootstrapPrompt(agent *AgentProcess) string {
@@ -332,8 +403,9 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	// instead of the proxy's 502.
 	// The credential broker (OMP_AUTH_BROKER_URL) usually sits on a private
 	// address the proxy's plain-forward guard refuses, so its host bypasses
-	// the proxy too (#15432).
-	noProxy := agentNoProxy()
+	// the proxy too (#15432). So do the operator's http(s) MCP connection
+	// hosts, which sit on cluster-internal addresses for the same reason.
+	noProxy := agentNoProxy(agent.Config.Connections)
 	vars = append(vars, agentEnvPair{"NO_PROXY", noProxy, false})
 	vars = append(vars, agentEnvPair{"no_proxy", noProxy, false})
 	vars = append(vars, agentEnvPair{"HIVE_PROXY_AGENT", agent.Name, false})
