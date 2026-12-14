@@ -1,0 +1,1 @@
+- Übersicht widgets: the self-updater now matches the configuration-block markers as exact comment lines. Before this, the updater script text itself contained those marker strings, so the extraction ran to the end of the file and the first update duplicated the whole widget inside the config block, leaving invalid JS and a broken widget.
