@@ -10951,7 +10951,7 @@ html[data-ff="phone"] .hive-row-menu {
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
-          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ Widget</button>
+          <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ macOS widgets</button>
           <button type="button" id="oc-gh-menu-iphone-widget" class="avatar-menu-item" data-action="openIPhoneWidgetModal" title="Put this hive on your iPhone Home Screen">📱 iPhone widget</button>
           <button data-ux-tier="intermediate" type="button" id="oc-gh-menu-linux-widgets" class="avatar-menu-item" data-action="openLinuxWidgetsDialog" title="Install Hive widgets on KDE Plasma or GNOME">⬇ Linux widgets</button>
           <button type="button" id="oc-gh-menu-download" class="avatar-menu-item" data-action="hiveOpenTextEndpoint" data-arg0="/api/config/download" data-arg1="hive.yaml" data-arg-types="s,s" hidden>View hive.yaml</button>
@@ -11991,6 +11991,20 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // ── Shared ACMM evaluation state ─────────────────────────────────────
+    // These mutable bindings are read by js/sections.js (collapsed advisory
+    // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
+    // live here, in a module that loads before every reader, rather than at
+    // the tail of js/plan-agent-controls.js: all sources are concatenated
+    // into one classic script, so a `let`/`const` declared after an earlier
+    // file that reads it is in its temporal dead zone while that file runs.
+    let _acmmEvalData = null;
+    let _acmmSelectedRepo = null; // null = aggregate view
+    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
+    // Where "Open Issue" files: null = the server's configured default
+    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
+    // level dialog's selector. Only offered when the work source is Linear.
+    let _acmmTracker = null;
     // ── hiveChart: the dashboard's chart kinds (RFC #22969 S-12) ──
     // One renderer for the twelve chart kinds a skin may switch a widget to
     // (plus table, the data-table-only view the skin menu offers):
@@ -16236,8 +16250,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinGalleryPreview = galleryPreview;
   window.hiveSkinGalleryPreviewClear = galleryPreviewClear;
 
+  // The dashboard main script is served with `defer` (webstatic
+  // ExternalizeDashboardScript), so readyState is 'interactive' while it
+  // evaluates, not 'loading'. Calling init() inline here would run the
+  // dashboard pipeline before later files in the same concatenated script have
+  // evaluated their top-level declarations (nav-group order, modal-scroll
+  // epsilon, ACMM state), producing a "Cannot access … before initialization"
+  // TDZ boot failure. A microtask runs after the whole script has evaluated,
+  // matching the DOMContentLoaded branch, and still before first paint.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  else queueMicrotask(init);
 })();
 // Skin Studio (RFC #22969, issues #22993 and #23001-#23003).
 //
@@ -19975,7 +19997,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initNavGroups);
       } else {
-        initNavGroups();
+        // The main script is deferred, so readyState is 'interactive' here.
+        // Defer to a microtask so every top-level declaration in the rest of
+        // the concatenated script is initialized before this runs (TDZ guard).
+        queueMicrotask(initNavGroups);
       }
     }
     // ── Sparkline helper ──
@@ -70378,7 +70403,10 @@ function burnAreaChart() {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', initScrollStabilizer);
     } else {
-      initScrollStabilizer();
+      // The main script is deferred, so readyState is 'interactive' here.
+      // Defer to a microtask so every top-level declaration in the rest of the
+      // concatenated script is initialized before this runs (TDZ guard).
+      queueMicrotask(initScrollStabilizer);
     }
     // Dashboard boot hooks that used to share this file with the removed
     // Inception wizard (the section is now Inception (spek), sessions.js).
@@ -71570,7 +71598,7 @@ function burnAreaChart() {
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
@@ -72860,6 +72888,13 @@ function burnAreaChart() {
       const requests = data && Array.isArray(data.requests) ? data.requests : [];
       return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
     }
+    // The RFC title of each handed-over file, as the hive read it (#23881).
+    function sessionsPublishRequestTitles(data) {
+      const t = data && data.titles && typeof data.titles === 'object' ? data.titles : {};
+      const out = {};
+      Object.keys(t).forEach(function(k) { if (typeof t[k] === 'string' && t[k].trim()) out[k] = t[k].trim(); });
+      return out;
+    }
     // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
     // (#23544): never points the person at creation-time guidance the session
     // may not have received, includes the exact schema and limits, and offers
@@ -72921,7 +72956,9 @@ function burnAreaChart() {
         return;
       }
       const sessionKind = sessionsPublishKind(s.output);
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const titles = sessionsPublishRequestTitles(listed);
+      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
@@ -74410,11 +74447,21 @@ function burnAreaChart() {
         const id = 'hive-prompt-' + Math.random().toString(36).slice(2);
         const errId = id + '-error';
         const selId = id + '-select';
+        // cfg.choices = [{ value, label }] replaces the free-text input with
+        // a read-only choice: one entry is shown as plain text (its value
+        // rides in a hidden input), several as a <select> (#23881).
+        const choices = Array.isArray(cfg.choices) ? cfg.choices.filter(c => c && typeof c.value === 'string') : [];
+        let choiceHtml = '';
+        if (choices.length === 1) {
+          choiceHtml = '<div class="hive-dialog-body">' + hiveDialogEscape(choices[0].label || choices[0].value) + '</div><input id="' + id + '" type="hidden" value="' + hiveDialogEscape(choices[0].value) + '">';
+        } else if (choices.length > 1) {
+          choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
+        }
         overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
-          <input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>
-          ${Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
+          ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
+          ${choiceHtml ? '' : Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
           ${sel ? '<label for="' + selId + '" class="hive-dialog-label">' + hiveDialogEscape(sel.label || '') + '</label><select id="' + selId + '" class="hive-dialog-select campaigns-input">' + (Array.isArray(sel.options) ? sel.options : []).map(o => '<option value="' + hiveDialogEscape(o.value) + '"' + (o.value === sel.value ? ' selected' : '') + '>' + hiveDialogEscape(o.label || o.value) + '</option>').join('') + '</select>' : ''}
           <div id="${errId}" class="hive-dialog-error" role="alert"></div>
           ${check ? `<label class="hive-dialog-check"><input type="checkbox" class="hive-dialog-check-input"${check.checked ? ' checked' : ''}>${hiveDialogEscape(check.label || 'Don\'t ask again')}</label>` : ''}
@@ -75995,13 +76042,10 @@ function burnAreaChart() {
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
-    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
-    // Where "Open Issue" files: null = the server's configured default
-    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
-    // level dialog's selector. Only offered when the work source is Linear.
-    let _acmmTracker = null;
+    // Shared ACMM mutable state (_acmmEvalData, _acmmSelectedRepo,
+    // _acmmOpenedIssues, _acmmTracker) is declared in js/acmm-state.js, which
+    // loads before the first reader. It must not be declared here: this file
+    // is concatenated after js/sections.js, which reads the state.
 
     function acmmTrackerAvailable() {
       return !!(_acmmEvalData && _acmmEvalData.work_source_type === 'linear');
@@ -105622,7 +105666,7 @@ function burnAreaChart() {
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
        row fetches a ready widget file with this hive's origin, a freshly
        minted read-only widget token and the skin choice baked in, and shows
        it in the in-app export viewer (copy-based, like every other export —
@@ -106430,8 +106474,8 @@ function burnAreaChart() {
        Linux widget key, so a Linux export never disconnects another widget
        (Linux, macOS or iPhone). The same dialog lists the Linux keys and
        revokes any one after an in-app confirmation. Copy-based like every
-       other export: no browser download, no native dialog. The macOS
-       "⬇ Widget" and iPhone entries keep their own code. */
+       other export: no browser download, no native dialog. The
+       "⬇ macOS widgets" and iPhone entries keep their own code. */
     const LINUX_WIDGET_IDS = ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor'];
     const LINUX_WIDGET_LABELS = {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',

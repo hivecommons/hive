@@ -573,6 +573,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		Head:             obs.HeadSHA,
 		HeadDirty:        headDirty,
 		Verdict:          humanVerdict(contributorVerdict),
+		ReviewPaused:     contributorVerdict.ReviewPaused,
 		ApprovedAsIsBy:   authorReplyApprovedBy(contributorVerdict),
 		Conflict:         humanConflict(obs) || stageGatedConflict(obs, headDirty),
 		Holds:            stagelabels.Holds(obs.Labels),

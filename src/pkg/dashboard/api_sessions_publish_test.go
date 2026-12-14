@@ -1139,3 +1139,19 @@ func TestSessionPublishAppliesExistingConfiguredLabels(t *testing.T) {
 		t.Errorf("result does not report the missing label: %s", rec.Body.String())
 	}
 }
+
+// A plan that meets every per-field limit but not the combined cap is
+// refused with the sizes named (#23884).
+func TestNormaliseSessionPublishPlanOverCombinedCapNamesSizes(t *testing.T) {
+	_, err := normaliseSessionPublishPlan(strings.Repeat("a", sessionPublishMaxBodyBytes), []crux.UserSessionPublishPlanTask{
+		{ID: "t1", Title: "Task 1", Body: strings.Repeat("b", 16<<10)},
+	}, map[string]bool{})
+	if err == nil {
+		t.Fatal("want an error for an RFC body plus plan over the combined cap")
+	}
+	for _, want := range []string{"rfc.body (48.0 KiB)", "plan (16.", "over the 60 KiB limit", "shorten by"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}

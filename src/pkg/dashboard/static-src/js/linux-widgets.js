@@ -5,8 +5,8 @@
        Linux widget key, so a Linux export never disconnects another widget
        (Linux, macOS or iPhone). The same dialog lists the Linux keys and
        revokes any one after an in-app confirmation. Copy-based like every
-       other export: no browser download, no native dialog. The macOS
-       "⬇ Widget" and iPhone entries keep their own code. */
+       other export: no browser download, no native dialog. The
+       "⬇ macOS widgets" and iPhone entries keep their own code. */
     const LINUX_WIDGET_IDS = ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor'];
     const LINUX_WIDGET_LABELS = {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',

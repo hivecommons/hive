@@ -78,10 +78,9 @@ test('enabled: the session menu offers Publish spec, which calls publish-request
   await env.h.sessionsPublish('abc123');
   assert.strictEqual(env.prompts.length, 1);
   assert.strictEqual(env.prompts[0].validate('ok-name'), true);
-  assert.deepStrictEqual(env.prompts[0].options, [{ value: 'my-spec', label: '' }, { value: 'other-spec', label: '' }]);
-  assert.strictEqual(env.prompts[0].defaultValue, '');
-  assert.match(env.prompts[0].label, /publish-my-spec\.json/);
-  assert.match(env.prompts[0].label, /publish-other-spec\.json/);
+  assert.deepStrictEqual(env.prompts[0].choices, [{ value: 'my-spec', label: 'my-spec' }, { value: 'other-spec', label: 'other-spec' }]);
+  assert.strictEqual(env.prompts[0].options, undefined, 'no free-text suggestions');
+  assert.strictEqual(env.prompts[0].defaultValue, undefined);
   assert.strictEqual(env.prompts[0].select.value, 'rfc', 'a session saved before the choice defaults to RFC');
   assert.deepStrictEqual(env.prompts[0].select.options.map((k) => k.value), ['rfc', 'feature']);
   assert.deepStrictEqual(env.calls, [['/abc123/publish-requests', 'GET', undefined], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'rfc', attempt: ATTEMPT }]]);
@@ -98,7 +97,7 @@ test('enabled: a refusal or failure toasts the server error; a cancelled prompt 
   await env.h.sessionsPublish('abc123');
   assert.deepStrictEqual(env.toasts.map((t) => [t.msg, t.type]), [['Could not publish: no publish request "my-spec" in this session', 'error']]);
   assert.strictEqual(env.calls.length, 2, 'a refusal from the hive is final: no attempt lookup');
-  assert.strictEqual(env.prompts[0].defaultValue, 'my-spec', 'a single handed-over request is prefilled');
+  assert.deepStrictEqual(env.prompts[0].choices, [{ value: 'my-spec', label: 'my-spec' }]);
 
   const cancelled = load(D(true), { prompt: null });
   await cancelled.h.sessionsPublish('abc123');
@@ -320,4 +319,18 @@ test('the empty dialog hand-off example is valid JSON with one kind, a GitHub um
     assert.match(msg, /"rfc"/);
     assert.match(msg, /"feature"/);
   }
+});
+
+test('enabled: the dialog offers read-only choices with the RFC title, never free text (#23881)', async () => {
+  const one = load(D(true), { api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['my-spec'], titles: { 'my-spec': 'RFC: better widgets' } } : { ok: true, publish: {} }) });
+  await one.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(one.prompts[0].choices, [{ value: 'my-spec', label: 'RFC: better widgets (my-spec)' }]);
+  assert.strictEqual(one.prompts[0].defaultValue, undefined);
+  assert.strictEqual(one.prompts[0].options, undefined);
+  assert.match(one.prompts[0].label, /edit the issue after publishing/);
+
+  const many = load(D(true), { api: (p, method) => Promise.resolve(method === 'GET' ? { ok: true, requests: ['a-spec', 'b-spec'], titles: { 'a-spec': 'First' } } : { ok: true, publish: {} }) });
+  await many.h.sessionsPublish('abc123');
+  assert.deepStrictEqual(many.prompts[0].choices, [{ value: 'a-spec', label: 'First (a-spec)' }, { value: 'b-spec', label: 'b-spec' }]);
+  assert.strictEqual(many.prompts[0].options, undefined);
 });

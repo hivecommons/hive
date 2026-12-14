@@ -8,7 +8,7 @@
 // keeping the configuration block. Files without the hive-widget-name marker
 // (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
-// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
 // One focused panel: recent runs, PRs and issues the hive opened, and the
 // merges it landed, with a compact merge sparkline. Skin-aware (RFC #22969

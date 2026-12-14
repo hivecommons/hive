@@ -1,0 +1,1 @@
+- dashboard: the avatar menu's "⬇ Widget" export is labelled "⬇ macOS widgets" so the Übersicht export is easy to find next to the Linux and iPhone entries (#23888)

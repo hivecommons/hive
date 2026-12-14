@@ -1,0 +1,1 @@
+- Keep paused reviewers configured and preserve their recorded verdicts, explain how to resume pending reviews, and show Claude login-detector pauses as one hive-level sign-in alert instead of per-PR missing-reviewer decisions.
