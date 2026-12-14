@@ -253,7 +253,7 @@ const ClaudeBackend = "claude"
 var ReasoningEffortsByBackend = map[string][]string{
 	"cline":       {"none", "low", "medium", "high", "xhigh"},
 	"codex":       {"minimal", "low", "medium", "high", "xhigh"},
-	"agy":         {"low", "medium", "high"},
+	"agy":         {"low", "medium", "high", "xhigh", "max"},
 	ClaudeBackend: {ClaudeEffortLow, ClaudeEffortMedium, ClaudeEffortHigh, ClaudeEffortXHigh, ClaudeEffortMax},
 }
 
