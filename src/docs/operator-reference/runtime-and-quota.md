@@ -979,7 +979,11 @@ them exactly as before. What changes:
   the bound is kicked as-is, an older one is confirmed with one targeted
   `GET` (dropped from the kick if it closed or merged meanwhile), and a ref
   in a stale repo is withheld (`kick ref withheld: snapshot not fresh enough
-  to act on`). A kick whose refs all fail is not sent.
+  to act on`). A kick whose refs all fail is not sent. A confirming read that
+  errors is retried once; if it still fails the ref is kept with its
+  freshness recorded as unknown (`kick ref unreadable: freshness unknown,
+  kick allowed`) rather than treated as failed, since an unanswered read is
+  not a stale item.
 - **Single-item reads feed the cache.** The webhook patch `GET` and the
   freshness confirmation `GET` are observed into the cache (as a webhook
   patch carrying the `X-GitHub-Delivery` id, or as a read-through), and the
