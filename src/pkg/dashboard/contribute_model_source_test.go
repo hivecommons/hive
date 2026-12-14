@@ -278,6 +278,12 @@ func TestTerminalFrameStaleGenerationDoesNotOverwriteProvenance(t *testing.T) {
 		}
 		if held == nil || held.TaskID != "t-stale-terminal" {
 			t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
+		}
+		conn.Close()
+		ts.Close()
+	}
+}
+
 // A fix-pr task_failed settles in the fix queue, not the primary run
 // ledger: the recorded decision (hivecommons/hive#23828 criterion 4,
 // review 6327434021 on #23831) is that fix-pr settlements stay
