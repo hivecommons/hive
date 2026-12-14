@@ -9,6 +9,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // The CI re-trigger of a re-targeted layer (hivecommons/hive#22847).
@@ -159,6 +160,62 @@ func TestStackRetargetReopen_RestartFindsALayerLeftClosed(t *testing.T) {
 		if writesMatching(f.writes, `"state":"closed"`) != 0 {
 			t.Errorf("mode %s: closed something: %v", mode, f.writes)
 		}
+	}
+}
+
+// A relay-recorded layer the re-trigger closed is found and reopened after
+// a restart, like an App layer; without the record it is left alone
+// (hivecommons/hive#22911).
+func TestStackRetargetReopen_RelayLayerRestartRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		record  RelayOpenedPRLookup
+		reopens int
+	}{
+		{"relay layer with a record", relayOpenedRecord(11), 1},
+		{"person layer, no record", nil, 0},
+	} {
+		closedPR := map[string]any{"number": 11, "state": "closed", "user": map[string]any{"login": "alice"},
+			"pull_request": map[string]any{"url": "https://api.github.com/repos/acme/widget/pulls/11"}}
+		f := &fakeRetargetGitHub{
+			pulls: map[int]map[string]any{11: {"number": 11, "state": "closed", "merged": false,
+				"user": map[string]any{"login": "alice"}}},
+			comments: retargetNote("pending"),
+			closed:   []map[string]any{closedPR},
+		}
+		c := newRetargetClient(t, f)
+		if tc.record != nil {
+			c.SetRelayOpenedPRLookup(tc.record)
+		}
+		withRetargetClock(t, retargetEditAt.Add(time.Hour))
+		c.sweepStackRetargets(t.Context(), "acme", "widget", nil, retargetPolicy(config.StackModeDependent))
+		if got := writesMatching(f.writes, `PATCH /pulls/11 {"state":"open"}`); got != tc.reopens {
+			t.Errorf("%s: reopens = %d, want %d (writes %v)", tc.name, got, tc.reopens, f.writes)
+		}
+		if writesMatching(f.writes, `"state":"closed"`) != 0 {
+			t.Errorf("%s: closed something: %v", tc.name, f.writes)
+		}
+	}
+}
+
+// A relay-recorded layer gets the same close-and-reopen CI re-trigger as an
+// App layer (hivecommons/hive#22911), behind an installed write-back gate.
+func TestStackRetargetReopen_RelayLayerClosesAndReopensOnce(t *testing.T) {
+	f := &fakeRetargetGitHub{pulls: map[int]map[string]any{}, comments: retargetNote("")}
+	c := newRetargetClient(t, f)
+	c.SetRelayOpenedPRLookup(relayOpenedRecord(11))
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 4 }}, ""))
+	withRetargetClock(t, retargetEditAt.Add(11*time.Minute))
+	pr := retargetedLayer()
+	pr.User.Login = gh.Ptr("alice")
+	c.sweepStackRetargets(t.Context(), "acme", "widget", []*gh.PullRequest{pr}, retargetPolicy(config.StackModeDependent))
+	joined := strings.Join(f.writes, "\n")
+	pending := strings.Index(joined, "reopen=pending")
+	closeAt := strings.Index(joined, `PATCH /pulls/11 {"state":"closed"}`)
+	reopenAt := strings.Index(joined, `PATCH /pulls/11 {"state":"open"}`)
+	done := strings.Index(joined, "reopen=done")
+	if pending < 0 || closeAt < 0 || reopenAt < 0 || done < 0 || !(pending < closeAt && closeAt < reopenAt && reopenAt < done) {
+		t.Fatalf("want mark pending, close, reopen, mark done in that order; writes:\n%s", joined)
 	}
 }
 

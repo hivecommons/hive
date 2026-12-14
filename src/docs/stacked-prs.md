@@ -207,7 +207,9 @@ layer is left targeting a branch nobody will merge
 enumeration, for an open PR whose base is not the default branch and not the
 head of any open PR, and whose body says `Stacked on #N`, the hive reads #N.
 When #N was closed unmerged, its head branch is the PR's base, and both PRs
-are the hive App's own from branches in the repository, the hive:
+are the hive's own from branches in the repository — App-authored, or named
+by the relay's ownership record (see "Contributor-relay work" below) — the
+hive:
 
 1. adds the `hive/stack-retargeted` label, before anything else, so every
    automerge lane refuses the PR (`stack-retargeted`) from then on;
@@ -239,7 +241,8 @@ saying so. If CI still does not run, the next push to the PR, or a person
 removing the label, releases it.
 
 A merged layer is left to GitHub, which re-stacks the next layer itself. A
-stack a person built (either PR not opened by the App) is left to its author,
+stack a person built (either PR neither App-authored nor named by the relay
+ownership record) is left to its author,
 and with `mode: off` nothing is re-targeted; a PR that still carries the label
 after `mode` is turned off is released the same way. The writes go through the
 write-back gate as `stack_retarget` (hive PRs only, L≥4). A read or write that
@@ -263,7 +266,12 @@ alongside an App-authored one. The one rule serves the dependent, family and
 fix-main planners for the hive's own agents and the relay planners below. A
 person's PR the record does not name, including one that carries the hive
 attribution trailer, never qualifies
-([#20635](https://github.com/hivecommons/hive/issues/20635)).
+([#20635](https://github.com/hivecommons/hive/issues/20635)). The re-target
+sweep above reads the same record for both layers, so a relay-built layer on
+a relay-built prerequisite is re-targeted when the layer below closes
+unmerged, labelled and released on the same terms as an App layer
+([#22911](https://github.com/hivecommons/hive/issues/22911)); a fork head is
+never re-targeted, record or not.
 
 **Relay selection.** For a repository with `mode: dependent` or `family`, a
 relay selection pass runs the same planners
