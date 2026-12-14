@@ -306,25 +306,33 @@ func contributorRegistryTierFunc() automerge.ContributorRegistryTierFunc {
 	return dashboard.ContributorTrustTierByLogin
 }
 
-// contributorLaneReviewerConfigured reports whether any enabled, unpaused
+// contributorLaneReviewerConfigured reports whether any enabled
 // agent is a reviewer under the dispatcher's own rule (review.ReviewCapable).
 // With no reviewer the contributor-lane tier skips (contributor-lane:
 // no-reviewer, #12041): nobody can produce a verdict, so those PRs wait for a
 // human instead of merging unreviewed.
 func contributorLaneReviewerConfigured(cfg *config.Config) bool {
+	configured, _ := contributorLaneReviewerAvailability(cfg)
+	return configured
+}
+
+// A pause temporarily prevents dispatch; it does not remove a reviewer or
+// invalidate a verdict it already recorded.
+func contributorLaneReviewerAvailability(cfg *config.Config) (configured, available bool) {
 	if cfg == nil {
-		return false
+		return false, false
 	}
 	allowed := review.ReviewerAgentSet(cfg.Review.ReviewerAgents)
 	for name, ac := range cfg.EnabledAgents() {
-		if ac.Paused || ac.OnDemand {
+		if ac.OnDemand {
 			continue
 		}
 		if review.ReviewCapable(review.CapabilityFromConfig(name, ac), allowed) {
-			return true
+			configured = true
+			available = available || !ac.Paused
 		}
 	}
-	return false
+	return configured, available
 }
 
 // contributorLaneReviewDispatched reports whether the review planner asks
@@ -344,7 +352,8 @@ func contributorLaneReviewDispatched(cfg *config.Config) bool {
 // (contributor-lane:review-off) instead of waiting at no-verdict forever.
 func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automerge.ContributorLaneVerdictFunc {
 	return func(repo string, number int, headSHA string) automerge.ContributorLaneVerdict {
-		if !contributorLaneReviewerConfigured(cfg) {
+		configured, available := contributorLaneReviewerAvailability(cfg)
+		if !configured {
 			return automerge.ContributorLaneVerdict{}
 		}
 		reviewOff := !contributorLaneReviewDispatched(cfg)
@@ -352,16 +361,17 @@ func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automer
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				// Nothing was ever reviewed: no verdict for this head either.
-				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff}
+				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available}
 			}
 			if logger != nil {
 				logger.Warn("contributor-lane verdict gate: review-verdicts.json unavailable; failing closed", "error", err)
 			}
-			return automerge.ContributorLaneVerdict{Configured: true}
+			return automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available}
 		}
 		approved := artifact.HasAggregateApproval(repo, number, headSHA)
 		v := contributorLaneVerdictFromArtifact(artifact, repo, number, headSHA, approved)
 		v.ReviewOff = reviewOff && !approved && strings.TrimSpace(v.Verdict) == ""
+		v.ReviewPaused = !available
 		return v
 	}
 }
