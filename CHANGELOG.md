@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.198.0)
+
+### Added
+
+- Übersicht desktop widgets now keep themselves current. On start and at most once a day an installed widget fetches its own latest source from the new read-only, widget-token-authenticated `GET /api/widget/source/<name>` endpoint, compares the release digest, carries its configuration block (`HIVE_URL`, `WIDGET_TOKEN`, `SKIN_MODE`, `POSITION`, `STORAGE_KEY`, `PANELS`) into the new file, writes a `.bak` beside it and atomically replaces it; Übersicht reloads the changed widget. A file without the widget's marker, or the original shipped header for a pre-updater install (which migrates once), is never touched, and any fetch, parse or write error leaves the installed file as it is. `AUTOUPDATE = false` opts out. The endpoint is read-only and allowlisted at the hub gateway, so a hosted hive's widget updates behind the hub.
+
+### Fixed
+
+- fix(dashboard): declutter the first-time getting-started gate (#23758)
+- A pull request whose body says an issue stays open (for example "**Review fix — #838 stays open:** `Refs #838`, not `Closes`") no longer gets a closing link to that issue, so merging it leaves the issue open instead of closing it ([#23769](https://github.com/hivecommons/hive/issues/23769)). The claim parser's prose matching had read the noun phrase "fix — #838" as a closing claim and outranked the explicit stays-open statement; such claims now grade as references, the stage-link and close-on-merge paths honour the stays-open wording when GitHub's own closing form is absent, and a retraction check memoised before a link existed no longer blocks removing the hive's own closing link after a later downgrade.
+
 ## 2026-12-14 (v6.197.2)
 
 ### Changed
