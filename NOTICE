@@ -7061,9 +7061,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/text
-Version:  v0.44.0
+Version:  v0.45.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE
+Source:   https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
