@@ -1552,6 +1552,16 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
 }
 
+// modelSourceInfo carries only the model's provenance (hivecommons/hive#23794)
+// for feed lines that name the model but not the assisting roles, so a router
+// alias or an unknown-source model is never rendered as a concrete model.
+func (c *ContributorConnection) modelSourceInfo() advisorInfo {
+	if c == nil {
+		return advisorInfo{}
+	}
+	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
+}
+
 type ContributeWSHub struct {
 	connections map[string]*ContributorConnection
 	mu          sync.RWMutex
@@ -2806,7 +2816,7 @@ func (h *ContributeWSHub) bookAndRevokeReleased(targets []releaseTarget, reason,
 		)
 		// #2568: record the operator's reason in the activity log so the release is
 		// auditable (the reason rides in the Task field alongside the task id).
-		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID)
+		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID, tgt.conn.modelSourceInfo())
 		h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskRevoked, &tgt.task, "reason", auditRelayText(reason))
 		// Push the EXISTING task_revoke message so the relay stops cleanly and
 		// re-readies. Best-effort: if the socket is already gone the disconnect path
@@ -3067,7 +3077,7 @@ func (h *ContributeWSHub) yankAndReassign(targets []releaseTarget, reason, revok
 			yankKey = worksource.Ref{Repo: msg.Repo, Number: msg.Number}.Key()
 		}
 		taskDesc := assignDesc(msg.Kind, yankKey, msg.Title, msg.TaskID)
-		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, taskDesc)
+		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, taskDesc, tgt.conn.modelSourceInfo())
 		h.logger.Info("[contribute-ws] clanker "+activity,
 			"username", username, "task", msg.TaskID, "repo", msg.Repo, "number", msg.Number)
 		if !h.requireExplicitAccept() {
@@ -3696,7 +3706,7 @@ func (h *ContributeWSHub) bookAbandonmentAfterGrace(c *ContributorConnection, ta
 		h.logger.Info("[contribute-ws] task released on disconnect",
 			"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 		h.addActivity(c.profile.GitHubUsername, "released: connection lost",
-			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task))
+			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task), c.modelSourceInfo())
 		h.auditRelay(c, agentaudit.AuditRelayTaskAbandoned, task)
 		h.appendAbandonedRun(c, task, abandonCauseDisconnect, assignedAt)
 		// The relay did not come back inside the grace window: the issue
@@ -4660,7 +4670,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// the activity feed either.
 		h.addActivity(s.contributor.profile.GitHubUsername, "released: gave the task back",
 			s.contributor.role, s.contributor.cliBackend, s.contributor.model,
-			s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDescOf(abandoned))
+			s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDescOf(abandoned), s.contributor.modelSourceInfo())
 		h.logger.Warn("[contribute-ws] task abandoned without completion",
 			"username", s.contributor.profile.GitHubUsername,
 			"abandoned_task", abandoned.TaskID,
@@ -6084,6 +6094,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// non-escalating issue cooldown in markTaskCompletedVerdictKeySignal.
 			promotedCLI := s.contributor.cliBackend
 			promotedModel := s.contributor.model
+			promotedModelSource := s.contributor.modelSourceInfo()
 			promotedEffort := s.contributor.reasoningEffort
 			promotedEffortSource := s.contributor.reasoningEffortSource
 			countCompletion := !isEvidenceLessCompletion(verifiedPR, verdict, msg.CompletionSignal)
@@ -6139,7 +6150,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if promoted {
 				h.logger.Info("[contribute-ws] auto-promoted", "username", promotedUser, "tier", promotion.Tier, "prev", promotion.Prev, "reason", promotion.Reason)
 				h.auditTierChange(promotedUser, promotion)
-				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, promotedEffortSource, "contributor")
+				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, promotedEffortSource, "contributor", promotedModelSource)
 			}
 		} else {
 			// N9: this is now literally true. It previously logged "ignored"

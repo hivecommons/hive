@@ -23168,6 +23168,42 @@ test('#23358 an upstream equal to the alias is not resolved_model, and the name 
   }
 });
 
+// #23794: an omp user-defined provider is a router alias however omp's
+// provider config is written: models.json as well as models.yml/models.yaml,
+// an inline flow mapping, a quoted or differently cased provider id, and any
+// spelling of the endpoint key (baseUrl, baseURL, base_url).
+test('#23794 an omp user-defined provider is router_alias whichever way its config is written', () => {
+  const shapes = {
+    'models.json': JSON.stringify({ providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } } }),
+    'models.yml#flow': 'providers:\n  9router: { baseURL: "http://localhost:20128/v1", api: openai-completions, models: [{ id: hive-free }] }\n',
+    'models.yaml#quoted': '"providers":\n  "9Router":\n    "base_url": "http://router.example.test/v1" # 9Router combo\n    models:\n      - id: hive-free\n',
+    'models.yml#flow-top': 'providers: { 9router: { baseUrl: http://router.example.test/v1 } }\n',
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+    fs.writeFileSync(path.join(fx.agentDir, shape.split('#')[0]), text);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.strictEqual(relay.reportedModelSource(), 'router_alias', `${shape} should make 9router a router alias`);
+      assert.strictEqual(authModelFields(relay).model_source, 'router_alias', `${shape}: auth_response carries router_alias`);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+  // A provider entry with no endpoint of its own (an override of a provider
+  // omp ships with) is still not a router alias.
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.json'), JSON.stringify({ providers: { '9router': { apiKey: 'x' } } }));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(direct.reportedModelSource(), 'observed');
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
   const { createModelRotation } = require('./lib/model-rotation.js');
   const models = ['model-a', 'model-b', 'model-c'];
