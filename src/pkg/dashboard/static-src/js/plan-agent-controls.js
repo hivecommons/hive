@@ -853,11 +853,8 @@
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
-    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
-    // Where "Open Issue" files: null = the server's configured default
-    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
-    // level dialog's selector. Only offered when the work source is Linear.
-    let _acmmTracker = null;
+    // Shared ACMM mutable state (_acmmEvalData, _acmmSelectedRepo,
+    // _acmmOpenedIssues, _acmmTracker) is declared in js/acmm-state.js, which
+    // loads before the first reader. It must not be declared here: this file
+    // is concatenated after js/sections.js, which reads the state.
 
