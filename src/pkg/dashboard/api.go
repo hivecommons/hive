@@ -732,6 +732,10 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
+	// Each shipped widget's own source, for its in-place self-update. Read-only
+	// and widget-token admitted like the panels below; the name is a closed
+	// allowlist (ubersichtwidget.Known), so it never reaches the filesystem.
+	s.mux.HandleFunc("GET /api/widget/source/{name}", s.handleWidgetSource)
 	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
 	// Focused desktop widgets (RFC #22969 S-51 follow-up): one aggregate panel
 	// each, read-only and token-authenticated like the summary and the skin.

@@ -42854,6 +42854,45 @@
         }
       }
     },
+    "/api/widget/source/{name}": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get a shipped widget's own source for self-update",
+        "description": "The current embedded source of one shipped Ubersicht widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) with its release digest in the X-Hive-Widget-Version response header and the matching hive-widget-version marker in the body. An installed widget fetches this on start and at most once a day, carries its configuration block into the new source and atomically replaces its own file; it never executes the payload. Read-only: accepts the owner-minted read-only widget token in the X-Hive-Widget-Token header (never a write credential), GET or HEAD only, and an unknown name is a 404.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["hive-status", "activity", "activity-detail", "contributors", "cost", "customers", "governor"]
+            },
+            "description": "Shipped widget name (closed allowlist)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget source with the X-Hive-Widget-Version digest header",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid widget token"
+          },
+          "404": {
+            "description": "Unknown widget name"
+          }
+        }
+      }
+    },
     "/api/widget/export": {
       "get": {
         "tags": [

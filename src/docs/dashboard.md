@@ -161,7 +161,24 @@ canonical widget source with this hive's origin, a freshly minted read-only
 widget token and the skin choice baked in, shown in the dashboard's in-app
 export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
 Minting rotates the hive's single widget token, so a previously exported
-widget stops updating until it is re-exported. The same endpoint
+widget stops updating until it is re-exported.
+
+An installed Übersicht widget keeps itself current without a re-export or a
+manual re-copy. On start and at most once a day it fetches its own latest
+source from `GET /api/widget/source/<name>` with the same read-only widget
+token, compares the release digest in the `X-Hive-Widget-Version` header with
+the `hive-widget-version` marker in its file, and, only when they differ,
+carries its configuration block (`HIVE_URL`, `WIDGET_TOKEN`, `SKIN_MODE`,
+`POSITION`, `STORAGE_KEY`, and `PANELS` where the widget has it) into the new
+source, writes a `.bak` beside the file and atomically replaces it. Übersicht
+watches the widget directory and reloads the changed file. A file that does
+not carry the widget's `hive-widget-name` marker, or the original shipped
+header line for an install made before the updater existed (which migrates
+once), is never touched, so a hand-edited widget is left alone. The update is
+fail-safe: any fetch, parse or write error leaves the installed file as it is.
+Set `AUTOUPDATE = false` in the widget's Auto-update block to opt out. The
+source endpoint is read-only and token-admitted like the panel endpoints; an
+unknown widget name is a 404. The same endpoint
 (`GET /api/widget/export`) produces one widget per panel
 (`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
 (`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
@@ -1801,6 +1818,12 @@ polls on a bounded, named interval and carries no hive-specific strings.
 | Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the BP issues/PRs split with the needs-human count, the budget, hold counts, queue, paused lanes, and the same mini usage horseshoes. |
 | Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
 | Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
+
+Every focused widget carries the same self-update block as the combined
+widget: it fetches its own latest source from `GET /api/widget/source/<name>`
+at most once a day and replaces itself, keeping its configuration block, so a
+focused install also never needs a manual re-copy. Each widget's name is its
+file name without `.widget.jsx`.
 
 The five endpoints are read-only and aggregate-only, registered like
 `/api/widget/summary` and `/api/widget/skin`, and admitted by the widget token

@@ -1,4 +1,12 @@
 // Hive Customers — Übersicht widget (focused panel)
+// hive-widget-name: customers
+// hive-widget-file: customers.widget.jsx
+// hive-widget-version: sha256:unknown
+//
+// This file updates itself (see Auto-update below): on start and at most once
+// a day it fetches its latest source from the hive and replaces itself,
+// keeping the configuration block. Files without the hive-widget-name marker
+// (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
 // Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
 //
@@ -10,11 +18,106 @@
 // it keeps the plain palette and shows "no data".
 
 // ── Configuration — the dashboard's Export fills these in ──
+// hive-widget-config:start
 const HIVE_URL = "";
 const WIDGET_TOKEN = "";
 const SKIN_MODE = "follow";
 const POSITION = { top: 360, left: 300 };
 const STORAGE_KEY = "hive-customers-widget-pos";
+// hive-widget-config:end
+
+// ── Auto-update ──
+// Keeps this widget on the version the hive ships, with no re-download. On
+// start and at most once per UPDATE_INTERVAL_S it fetches its own latest
+// source from GET /api/widget/source/<name> with the read-only widget token,
+// carries the configuration block above into the new source, writes a .bak
+// beside this file and atomically replaces the file. Ubersicht watches the
+// widget directory and reloads a changed widget automatically.
+//
+// It only ever rewrites a file that carries this widget's hive-widget-name
+// marker, or, for a pre-updater install, the exact legacy header line below
+// (that install migrates once and then carries the marker). A file with
+// neither is someone else's widget and is never touched. Set AUTOUPDATE =
+// false to opt out. Fail-safe: any fetch, parse or write error leaves this
+// file exactly as it is and the widget keeps rendering.
+const AUTOUPDATE = true;
+const UPDATE_INTERVAL_S = 86400; // at most once a day
+const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
+const UPDATE_BACKUP_SUFFIX = ".bak";
+const UPDATE_TIMEOUT_S = 20; // one bounded fetch attempt per run
+const UPDATE_MARKER = "// hive-widget-version:";
+const WIDGET_NAME = "customers";
+const WIDGET_FILE = "customers.widget.jsx";
+const UPDATE_STAMP = "/tmp/hive-widget-update-customers.stamp";
+const LEGACY_HEADER = "// Hive Customers — Übersicht widget (focused panel)";
+
+// The updater is plain POSIX shell run by Ubersicht's bash-backed command
+// runner (the command runs with the widgets root as its working directory).
+// It never executes what it fetches: the payload is only read, merged and
+// renamed into place. Placeholders are filled from the constants above, so
+// the script text itself carries no configuration.
+const AUTOUPDATE_SCRIPT = `
+NOW=$(date +%s)
+STAMP="__UPDATE_STAMP__"
+if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0) )) -ge __UPDATE_INTERVAL_S__ ]; then
+  SELF=""
+  while IFS= read -r -d "" F; do
+    if grep -qF "__LEGACY_HEADER__" "$F" || grep -qF "hive-widget-name: __WIDGET_NAME__" "$F"; then SELF="$F"; break; fi
+  done < <(find "$PWD" -maxdepth 4 -name "__WIDGET_FILE__" -type f -print0 2>/dev/null)
+  if [ -n "$SELF" ]; then
+    DIR=$(dirname "$SELF")
+    HDR=$(mktemp "$DIR/.hive-update-hdr.XXXXXX" 2>/dev/null)
+    BODY=$(mktemp "$DIR/.hive-update-body.XXXXXX" 2>/dev/null)
+    if [ -n "$HDR" ] && [ -n "$BODY" ]; then
+      curl -sf --max-time __UPDATE_TIMEOUT_S__ -D "$HDR" -o "$BODY" -H "X-Hive-Widget-Token: __WIDGET_TOKEN__" "__HIVE_URL__/api/widget/source/__WIDGET_NAME__" 2>/dev/null
+      RC=$?
+      SIZE=$(wc -c < "$BODY" 2>/dev/null | tr -d " ")
+      if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
+        NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
+          CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
+          if [ -n "$CFG" ]; then
+            awk "/hive-widget-config:start/{f=1;next}/hive-widget-config:end/{f=0}f" "$SELF" > "$CFG" 2>/dev/null
+            if [ ! -s "$CFG" ]; then grep -E "^const (HIVE_URL|WIDGET_TOKEN|SKIN_MODE|POSITION|PANELS|STORAGE_KEY) =" "$SELF" > "$CFG" 2>/dev/null; fi
+            if [ -s "$CFG" ]; then
+              MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
+              if [ -n "$MERGED" ]; then
+                awk -v cfg="$CFG" "/hive-widget-config:start/{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next}/hive-widget-config:end/{skip=0;print;next}skip{next}{print}" "$BODY" > "$MERGED" 2>/dev/null
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
+                  SUFFIX="__UPDATE_BACKUP_SUFFIX__"
+                  cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
+                  mv -f "$MERGED" "$SELF" 2>/dev/null
+                fi
+                rm -f "$MERGED"
+              fi
+            fi
+            rm -f "$CFG"
+          fi
+        fi
+      fi
+      rm -f "$HDR" "$BODY"
+    fi
+    touch "$STAMP" 2>/dev/null
+  fi
+fi
+`;
+
+const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
+  ? AUTOUPDATE_SCRIPT
+      .split("__HIVE_URL__").join(HIVE_URL)
+      .split("__WIDGET_TOKEN__").join(WIDGET_TOKEN)
+      .split("__WIDGET_NAME__").join(WIDGET_NAME)
+      .split("__WIDGET_FILE__").join(WIDGET_FILE)
+      .split("__UPDATE_STAMP__").join(UPDATE_STAMP)
+      .split("__UPDATE_INTERVAL_S__").join(String(UPDATE_INTERVAL_S))
+      .split("__UPDATE_MAX_BYTES__").join(String(UPDATE_MAX_BYTES))
+      .split("__UPDATE_TIMEOUT_S__").join(String(UPDATE_TIMEOUT_S))
+      .split("__UPDATE_MARKER__").join(UPDATE_MARKER)
+      .split("__UPDATE_BACKUP_SUFFIX__").join(UPDATE_BACKUP_SUFFIX)
+      .split("__LEGACY_HEADER__").join(LEGACY_HEADER)
+  : "";
+
 
 const REFRESH_MS = 60000; // bounded poll; customer aggregates change slowly
 const SKIN_REFRESH_S = 600;
@@ -31,7 +134,7 @@ const skinFetch = WIDGET_TOKEN
 
 // The poll captures the HTTP status alongside the body so an expired token or
 // offline hive can be told apart from a healthy empty response.
-export const command = `${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/customers" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {
