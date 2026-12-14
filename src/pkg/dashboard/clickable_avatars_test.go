@@ -86,6 +86,7 @@ func TestAvatarHelpersPresent(t *testing.T) {
 	html := indexHTML(t)
 	for _, snippet := range []string{
 		"function ghProfileURL(username)",
+		"function ghAvatarURL(username, px)",
 		"function avatarProfileLink(username, label, avatarHTML)",
 		"function avatarImg(src, px, extraStyle)",
 		"function linkedAvatar(username, px, label, avatarURL, extraStyle)",
@@ -167,11 +168,35 @@ func TestRedundantProfileAffordancesRemoved(t *testing.T) {
 // profile and imply they performed the action.
 func TestAnonymousAuditActorIsNotLinked(t *testing.T) {
 	html := indexHTML(t)
-	if !strings.Contains(html, "face = avatarImg(ghProfileURL('ghost') + '.png', AUDIT_AVATAR_PX, 'margin-right:4px');") {
+	if !strings.Contains(html, "face = avatarImg(ghAvatarURL('ghost'), AUDIT_AVATAR_PX, 'margin-right:4px');") {
 		t.Error("the audit log's actorless placeholder face is no longer rendered unlinked")
 	}
 	if strings.Contains(html, "linkedAvatar(e.user||'ghost'") {
 		t.Error("the audit log links its 'ghost' placeholder to a real github.com account")
+	}
+}
+
+// TestAvatarImagesUseAvatarCDN asserts avatar <img> sources use the canonical
+// avatars.githubusercontent.com form. The historical github.com/<login>.png
+// answered with a 302 to that host — a cross-origin redirect Safari and Chrome
+// refuse for image loads ("Origin ... is not allowed by
+// Access-Control-Allow-Origin"), which broke every avatar — and 404ed for a
+// login with no GitHub account (probe or synthetic identities) on every load.
+func TestAvatarImagesUseAvatarCDN(t *testing.T) {
+	html := indexHTML(t)
+	if !strings.Contains(html, "https://avatars.githubusercontent.com/${encodeURIComponent(String(username || '')}") {
+		t.Error("ghAvatarURL no longer builds the canonical avatar CDN URL from an encoded username")
+	}
+	for _, gone := range []string{
+		".png`;",
+		"ghProfileURL('ghost') + '.png'",
+		`src="https://github.com/' + encodeURIComponent(login) + '.png`,
+		`src="https://github.com/' + roleData.user + '.png'`,
+		`src="https://github.com/${encodeURIComponent(login)}.png`,
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("an avatar image still uses the redirecting github.com/<login>.png form: %q", gone)
+		}
 	}
 }
 
