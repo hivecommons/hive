@@ -85,6 +85,22 @@ var closingLinkLanes = []closingLinkLane{
 	}},
 }
 
+func TestNonHiveMergeLanesRefuseUnsignedHead(t *testing.T) {
+	for _, lane := range closingLinkLanes {
+		if lane.name != "trusted-author" && lane.name != "queued" {
+			continue
+		}
+		t.Run(lane.name, func(t *testing.T) {
+			front := newClosingLinkFront("Fixes #42")
+			front.commits = []string{"Fix the widget"}
+			tick, merges := lane.build(t, front)
+			if reason, err := tick(); reason != "contributor-lane:no_dco" || err != nil || merges() != 0 {
+				t.Fatalf("reason=%q err=%v merges=%d; want contributor-lane:no_dco and no merge", reason, err, merges())
+			}
+		})
+	}
+}
+
 // closingContradictionBody is projectbluefin/testsuite#1057's shape: a
 // partial `Refs` note and a `Closes` for the same issue.
 const closingContradictionBody = "Refs #42 — partial: two items remain open.\n\nCloses #42\n"
