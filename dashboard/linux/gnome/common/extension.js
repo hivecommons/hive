@@ -219,7 +219,7 @@ export default class HiveWidgetExtension extends Extension {
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
 
-        this._button = new PanelMenu.Button(0.0, `Hive ${Cfg.WIDGET_ID}`, false);
+        this._button = new PanelMenu.Button(0.0, Cfg.HIVE_LABEL ? `Hive ${Cfg.WIDGET_ID} (${Cfg.HIVE_LABEL})` : `Hive ${Cfg.WIDGET_ID}`, false);
         this._dot = label('●', '#8b949e', 11);
         this._dot.y_align = Clutter.ActorAlign.CENTER;
         this._headline = new St.Label({text: 'Hive', y_align: Clutter.ActorAlign.CENTER, style: 'margin-left: 4px;'});
@@ -328,7 +328,7 @@ export default class HiveWidgetExtension extends Extension {
     _render() {
         if (!this._cardBox)
             return;
-        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css');
+        const card = HiveWidgetCore.card(Cfg.WIDGET_ID, this._results, this._skinSpec, this._preferDark(), 'css', Cfg.HIVE_LABEL);
         const C = card.palette;
         this._dot.set_style(`color: ${card.online ? C.ok : C.error}; font-size: 11px;`);
         this._headline.text = card.compact.text;
@@ -337,7 +337,7 @@ export default class HiveWidgetExtension extends Extension {
         const width = CARD_WIDTH[card.widget] || 260;
         this._cardBox.set_style(`background-color: ${C.background}; border: 1px solid ${C.border}; border-radius: ${px(C.radius)}; padding: 14px; width: ${px(width)}; spacing: 3px;`);
 
-        const head = row([label(card.title, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
+        const head = row([label(card.heading, C.text, 13, ` font-weight: bold; letter-spacing: 1px; font-family: ${C.font};`)], 'spacing: 6px; margin-bottom: 6px;');
         if (card.badge)
             head.add_child(label(card.badge.text, card.badge.color, 8, ` font-weight: bold; background-color: ${card.badge.background}; border-radius: 6px; padding: 1px 6px;`));
         head.add_child(spacer());

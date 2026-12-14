@@ -52,7 +52,10 @@ dashboard's **Linux widgets** dialog, which creates a new key.
    (owners only; the export shows a new key's value).
 2. Pick the desktop (**KDE Plasma** or **GNOME**), the widgets (one, several or
    all seven), the skin mode (follow the hive's look, or pin the current skin)
-   and, optionally, a key name.
+   and, optionally, a key name and a hive label. The label (default: the
+   hive's name, shortened) is shown small in each card header, in the tooltip,
+   in the Plasma widget title and in the GNOME indicator name, so widgets from
+   several hives are easy to tell apart.
 3. Choose **Create keys + commands**. Each widget gets its own key and one
    install command. **Copy install command** copies it; **Show command** opens
    it in the in-app viewer; **Files** shows the package files for review.

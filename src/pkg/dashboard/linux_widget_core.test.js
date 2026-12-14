@@ -96,6 +96,19 @@ function seeded(widget) {
   return out;
 }
 
+test('the card heading carries the hive label in both dialects', () => {
+  for (const id of Core.WIDGET_IDS) {
+    for (const dialect of ['css', 'qml']) {
+      const card = Core.card(id, seeded(id), null, true, dialect, ' knuckle ');
+      assert.equal(card.label, 'knuckle');
+      assert.equal(card.heading, card.title + ' \u00b7 knuckle');
+      const bare = Core.card(id, seeded(id), null, true, dialect);
+      assert.equal(bare.label, '');
+      assert.equal(bare.heading, bare.title);
+    }
+  }
+});
+
 test('the widget list and polled paths match the macOS set', () => {
   assert.deepEqual(Array.from(Core.WIDGET_IDS), ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor']);
   assert.deepEqual(Array.from(Core.dataPaths('hive-status')), [P.summary, P.governor]);
