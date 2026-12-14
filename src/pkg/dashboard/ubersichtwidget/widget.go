@@ -13,7 +13,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"runtime/debug"
 	"sort"
+	"strconv"
+	"time"
 )
 
 //go:embed hive-status.widget.jsx
@@ -64,15 +67,89 @@ var versionMarkerRE = regexp.MustCompile(`(?m)^// hive-widget-version: .*$`)
 // VersionMarkerPrefix is the literal the widget's updater greps for.
 const VersionMarkerPrefix = "// hive-widget-version:"
 
+// builtAtMarkerRE matches the installed-build line. It is rewritten by the
+// endpoint and the export to the running binary's build time, and stripped
+// from the digest for the same reason as the version marker: the value
+// changes with every build while the widget source may not, so it must not
+// move the digest.
+var builtAtMarkerRE = regexp.MustCompile(`(?m)^const WIDGET_BUILT_AT = [0-9]+;$`)
+
+// BuiltAtMarkerPrefix is the literal the widget's updater greps for.
+const BuiltAtMarkerPrefix = "const WIDGET_BUILT_AT = "
+
+// buildTimeStamp is the source build time in unix seconds, stamped by the
+// release build with
+//
+//	-ldflags "-X github.com/hivecommons/hive/pkg/dashboard/ubersichtwidget.buildTimeStamp=<unix>"
+//
+// where <unix> is the source commit time (`git log -1 --format=%ct`). The
+// image builds compile outside a git checkout (source in /src, `.git` only
+// copied to /repo), so Go's own vcs.time is unavailable there; this ldflag is
+// the source of truth for a shipped image. A plain `go build` in a checkout
+// leaves it empty and detectBuildTimeUnix falls back to vcs.time.
+var buildTimeStamp = ""
+
+// buildTimeUnix is the running binary's build time in unix seconds. Source of
+// truth, in order: the release build's buildTimeStamp ldflag (the source
+// commit time), else Go's embedded `vcs.time` build setting (the same
+// committer timestamp, for a checkout build). Both are stable across restarts
+// for one build and advance with newer commits, which is exactly the
+// monotonic order the widget's updater needs to refuse a downgrade from a
+// hive that runs an older build. A build with neither (plain tarball,
+// -buildvcs=false) reports 0 and the source endpoint omits the header, so the
+// widget falls back to its conservative rule (never downgrade an install that
+// already recorded a built-at).
+//
+// It is a var so tests can pin a deterministic value.
+var buildTimeUnix = detectBuildTimeUnix()
+
+// detectBuildTimeUnix resolves the build time from the ldflag stamp, then
+// vcs.time.
+func detectBuildTimeUnix() int64 {
+	if buildTimeStamp != "" {
+		if t, err := strconv.ParseInt(buildTimeStamp, 10, 64); err == nil && t > 0 {
+			return t
+		}
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return 0
+	}
+	for _, kv := range info.Settings {
+		if kv.Key != "vcs.time" || kv.Value == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, kv.Value); err == nil {
+			return t.Unix()
+		}
+	}
+	return 0
+}
+
+// BuiltAt returns the running binary's build time in unix seconds, or 0 when
+// the build carries no vcs.time. It is the value the source endpoint sends in
+// X-Hive-Widget-Built-At and stamps into the served source.
+func BuiltAt() int64 { return buildTimeUnix }
+
+// BuiltAtLine is the source line a widget carries, "const WIDGET_BUILT_AT =
+// <unix>;". A build with no known time writes 0 ("unknown").
+func BuiltAtLine() string {
+	if buildTimeUnix <= 0 {
+		return BuiltAtMarkerPrefix + "0;"
+	}
+	return BuiltAtMarkerPrefix + strconv.FormatInt(buildTimeUnix, 10) + ";"
+}
+
 // Digest returns the release digest of a named widget: the SHA-256 of its
-// embedded source with the version-marker line removed. Empty name or an
-// unknown name returns an empty digest.
+// embedded source with the version-marker and built-at lines removed. Empty
+// name or an unknown name returns an empty digest.
 func Digest(name string) string {
 	src, ok := widgetSources[name]
 	if !ok {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(versionMarkerRE.ReplaceAllString(src, "")))
+	stripped := builtAtMarkerRE.ReplaceAllString(versionMarkerRE.ReplaceAllString(src, ""), "")
+	sum := sha256.Sum256([]byte(stripped))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -88,15 +165,18 @@ func DigestLine(name string) string {
 }
 
 // SourceFor returns a named widget's embedded source with its version marker
-// rewritten to the current digest, and that digest. ok is false for the empty
-// name and any name outside the shipped allowlist.
+// rewritten to the current digest and its built-at line stamped with this
+// binary's build time, plus that digest. ok is false for the empty name and
+// any name outside the shipped allowlist.
 func SourceFor(name string) (src, digest string, ok bool) {
 	raw, found := widgetSources[name]
 	if !found {
 		return "", "", false
 	}
 	digest = Digest(name)
-	return versionMarkerRE.ReplaceAllString(raw, DigestLine(name)), digest, true
+	src = versionMarkerRE.ReplaceAllString(raw, DigestLine(name))
+	src = builtAtMarkerRE.ReplaceAllString(src, BuiltAtLine())
+	return src, digest, true
 }
 
 // Known reports whether name is a shipped widget. It is the endpoint's and the
@@ -235,5 +315,11 @@ func bake(cfg Config, raw, digestName string, panels *[]string) (string, error) 
 		return "", fmt.Errorf("ubersichtwidget: version marker line not found in the widget source")
 	}
 	out = versionMarkerRE.ReplaceAllString(out, DigestLine(digestName))
+	// Stamp the build time too, so the freshly exported file records the
+	// hive that wrote it and the updater can order it against later hives.
+	if !builtAtMarkerRE.MatchString(out) {
+		return "", fmt.Errorf("ubersichtwidget: built-at line not found in the widget source")
+	}
+	out = builtAtMarkerRE.ReplaceAllString(out, BuiltAtLine())
 	return out, nil
 }
