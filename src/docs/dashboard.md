@@ -154,7 +154,7 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ Widget** row exports a ready
+The account/avatar menu's **Export → ⬇ macOS widgets** row exports a ready
 `hive-status.widget/` for
 [Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
 canonical widget source with this hive's origin, a freshly minted read-only

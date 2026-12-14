@@ -8,7 +8,7 @@
 // keeping the configuration block. Files without the hive-widget-name marker
 // (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
-// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
 // One focused panel: token and cost burn — current spend, the day/week windows,
 // the projection against the budget, and a sparkline of the last N hours.

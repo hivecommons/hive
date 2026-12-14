@@ -18,7 +18,7 @@
 // unauthenticated, the widget keeps the plain palette below. macOS light
 // appearance picks the skin's light palette, dark the dark one.
 
-// ── Configuration — the dashboard's Export → ⬇ Widget fills these in ──
+// ── Configuration — the dashboard's Export → ⬇ macOS widgets fills these in ──
 // HIVE_URL: the hive origin the widget polls.
 // hive-widget-config:start
 const HIVE_URL = "";
