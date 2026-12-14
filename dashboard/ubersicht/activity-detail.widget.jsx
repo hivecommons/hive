@@ -143,6 +143,7 @@ const KIND_MIN_W = 54; // reserve a stable column for "issue #123" / "PR #456"
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
 const NH_CHIP = "NH";
+const HOLD_CHIP = "H";
 const AGE_MIN_UNIT = 60;
 const AGE_HOUR_UNIT = 3600;
 const AGE_DAY_UNIT = 86400;
@@ -346,6 +347,21 @@ function widgetErrorCard(C, code) {
   );
 }
 
+// monitorHref is the dashboard Activity Monitor filtered to exactly one row:
+// the am.kind / am.repo / am.q parameters (hivecommons/hive#15924) make the
+// monitor show only that item, matched by kind, repo and number. The widget
+// token is read-only by design, so a decision affordance opens this URL and
+// the action runs in the dashboard under the operator's own session.
+const monitorHref = (it) => {
+  const origin = String(HIVE_URL || "").replace(/\/+$/, "");
+  if (!origin) return "#activity-monitor-section";
+  const params = [];
+  if (it && it.kind) params.push("am.kind=" + encodeURIComponent(it.kind));
+  if (it && it.repo) params.push("am.repo=" + encodeURIComponent(it.repo));
+  if (it && it.number) params.push("am.q=" + encodeURIComponent(String(it.number)));
+  return params.length ? `${origin}/?${params.join("&")}#activity-monitor-section` : `${origin}/#activity-monitor-section`;
+};
+
 // ageWord renders a lane age in seconds as a compact "3m" / "2h" / "5d".
 const ageWord = (sec) => {
   const s = Number(sec) || 0;
@@ -452,6 +468,17 @@ export const render = ({ output }) => {
   const kindCol = { flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W };
   const titleCol = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text };
   const metaCol = { marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" };
+  // A row is a column: its identity block (one anchor, one or two lines) and,
+  // when the payload names any, a strip of decision affordances. The strip is
+  // its own anchors, so a row is never one anchor with nested links.
+  const rowWrap = { display: "flex", flexDirection: "column" };
+  const decisionRow = { display: "flex", alignItems: "baseline", gap: 4, flexWrap: "wrap", paddingLeft: 2, marginBottom: 1 };
+  const decisionChip = (enabled) => ({
+    fontSize: 8, padding: "0 4px", borderRadius: 6,
+    border: `1px solid ${enabled ? C.accent : C.border}`,
+    color: enabled ? C.accent : C.muted,
+    textDecoration: "none", whiteSpace: "nowrap", flex: "0 0 auto",
+  });
   // Persisted, drag-resizable body height and card width (bottom-right grip
   // below the rows). The grip tracks both axes: horizontal drag widens the
   // card, vertical drag grows the scroll body.
@@ -512,6 +539,9 @@ export const render = ({ output }) => {
               <span>queue <b style={{ color: C.text }}>{(d && d.backlog) || 0}</b></span>
             )}
             <span>needs human <b style={{ color: nh > 0 ? C.warn : C.text }}>{nh}</b></span>
+            {d && d.onHold > 0 && (
+              <span>on hold <b style={{ color: C.info }}>{d.onHold}</b></span>
+            )}
             <span>moving <b style={{ color: C.ok }}>{(d && d.moving) || 0}</b></span>
           </div>
 
@@ -523,52 +553,88 @@ export const render = ({ output }) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
               const paired = !!it.PR;
               const prLabel = it.prTitle || `PR #${it.PR}`;
-              // Needs-human rows deep-link to the hive's activity monitor where
-              // the real decisions (approve, adopt, let hive decide) live — the
-              // widget token is read-only by design, so it never mutates.
+              const decisions = Array.isArray(it.decisions) ? it.decisions : [];
+              // Needs-human rows open this exact item in the hive's activity
+              // monitor where the decisions live; other rows open it on
+              // GitHub. The widget token is read-only by design, so the widget
+              // never mutates — every decision affordance below is a link to
+              // the dashboard item, with the action's own name on it.
               const href = it.needsHuman
-                ? `${HIVE_URL}/#activity-monitor-section`
+                ? monitorHref(it)
                 : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
               return (
-                <a
-                  key={i}
-                  data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}
-                  href={href || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={paired ? pairRow : linkRow}
-                  title={
-                    (it.needsHuman ? "Needs you — click to decide in the hive dashboard. " : "") +
-                    (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
-                    (href || label) +
-                    (paired ? " · paired with " + prLabel : "")
-                  }
-                >
-                  <span style={line}>
-                    <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
-                    <span style={kindCol}>
-                      {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                <div key={i} style={rowWrap} data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}>
+                  <a
+                    href={href || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={paired ? pairRow : linkRow}
+                    title={
+                      (it.onHold ? "On hold (H) — paused on purpose. " : "") +
+                      (it.needsHuman ? "Needs you — click to open this item in the hive dashboard. " : "") +
+                      (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
+                      (href || label) +
+                      (paired ? " · paired with " + prLabel : "")
+                    }
+                  >
+                    <span style={line}>
+                      <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
+                      <span style={kindCol}>
+                        {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                      </span>
+                      <span style={titleCol}>
+                        {label}
+                      </span>
+                      {it.onHold && (
+                        <span
+                          title="On hold (H) — paused on purpose; release the hold to let the hive pick it up again"
+                          style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.info, borderRadius: 6, padding: "0 4px" }}
+                        >
+                          {HOLD_CHIP}
+                        </span>
+                      )}
+                      {it.needsHuman && (
+                        <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
+                          {NH_CHIP}
+                        </span>
+                      )}
+                      <span style={metaCol}>
+                        {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
+                      </span>
                     </span>
-                    <span style={titleCol}>
-                      {label}
-                    </span>
-                    {it.needsHuman && (
-                      <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
-                        {NH_CHIP}
+                    {paired && (
+                      <span style={line}>
+                        <span style={{ ...chev, visibility: "hidden" }} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
+                        <span style={kindCol}>PR #{it.PR}</span>
+                        <span style={{ ...titleCol, color: C.muted }}>{prLabel}</span>
                       </span>
                     )}
-                    <span style={metaCol}>
-                      {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
-                    </span>
-                  </span>
-                  {paired && (
-                    <span style={line}>
-                      <span style={{ ...chev, visibility: "hidden" }} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
-                      <span style={kindCol}>PR #{it.PR}</span>
-                      <span style={{ ...titleCol, color: C.muted }}>{prLabel}</span>
-                    </span>
+                  </a>
+                  {decisions.length > 0 && (
+                    <div style={decisionRow}>
+                      {decisions.map((dec, j) => dec.enabled ? (
+                        <a
+                          key={j}
+                          href={monitorHref(it)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={decisionChip(true)}
+                          title={`${dec.label} — opens this item in the hive dashboard, where the action runs`}
+                        >
+                          {dec.label}
+                        </a>
+                      ) : (
+                        <span
+                          key={j}
+                          style={decisionChip(false)}
+                          title={`${dec.label} — unavailable: ${dec.reason || "not available on this row"}`}
+                        >
+                          {dec.label}
+                        </span>
+                      ))}
+                    </div>
                   )}
-                </a>
+                </div>
               );
             })}
             {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}

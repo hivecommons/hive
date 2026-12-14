@@ -129,9 +129,12 @@ func TestActivityDetailWidgetRendersIssuePRPairs(t *testing.T) {
 		}
 	}
 
-	// Both lines sit inside the row's single anchor; no nested <a> may appear.
-	if got := strings.Count(source, "<a"); got != 1 {
-		t.Errorf("activity-detail widget has %d <a> tags, want exactly 1 row-level anchor", got)
+	// Both identity lines sit inside the row's single identity anchor. The
+	// decision strip adds its own anchors (one per decision affordance), so
+	// the source carries exactly two <a> tags: the identity block and the
+	// decision-strip map. No anchor is nested in another.
+	if got := strings.Count(source, "<a"); got != 2 {
+		t.Errorf("activity-detail widget has %d <a> tags, want 2 (identity block + decision affordances)", got)
 	}
 	for _, want := range []string{
 		"items.map((it, i)",
@@ -148,5 +151,102 @@ func TestActivityDetailWidgetRendersIssuePRPairs(t *testing.T) {
 	}
 	if strings.Contains(source, "TITLE_MAX") {
 		t.Error("activity-detail title must not be truncated to a fixed character count")
+	}
+}
+
+// TestActivityDetailWidgetRendersHoldAndDecisions pins the hold indicator and
+// the decision affordances: a row whose payload says onHold renders the short
+// "H" chip (full sentence in the tooltip) in a colour distinct from the NH
+// chip, and the payload's decisions render as labelled links to the exact item
+// in the dashboard activity monitor. The widget token is read-only, so the
+// affordance carries the action name and opens the dashboard where the action
+// runs; the row itself stays one anchor for its identity block (the decision
+// strip is a sibling, never a nested anchor).
+func TestActivityDetailWidgetRendersHoldAndDecisions(t *testing.T) {
+	const authoring = "../../../dashboard/ubersicht/activity-detail.widget.jsx"
+	data, err := os.ReadFile(authoring)
+	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skip("authoring activity-detail widget copy not present (module-only checkout)")
+		}
+		t.Fatalf("reading %s: %v", authoring, err)
+	}
+	source := string(data)
+
+	// The hold chip is a named constant, drawn only on onHold rows, and its
+	// colour (info) is distinct from the needs-human chip (warn).
+	for _, want := range []string{
+		`const HOLD_CHIP = "H";`,
+		"{it.onHold && (",
+		"{HOLD_CHIP}",
+		"background: C.info",
+		"background: C.warn",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget hold rendering is missing %q", want)
+		}
+	}
+
+	// Decisions come from the payload, render with the server's label, and
+	// link to the exact dashboard item. Disabled decisions are muted text
+	// with the server's reason, never a dead link.
+	for _, want := range []string{
+		"const decisions = Array.isArray(it.decisions) ? it.decisions : [];",
+		"{decisions.length > 0 && (",
+		"{dec.label}",
+		"style={decisionChip(true)}",
+		"style={decisionChip(false)}",
+		"dec.reason",
+		"href={monitorHref(it)}",
+		"am.kind=",
+		"am.repo=",
+		"am.q=",
+		"#activity-monitor-section",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget decision rendering is missing %q", want)
+		}
+	}
+
+	// Restructured row: a wrapper div holds the single identity anchor and the
+	// decision strip. Exactly two anchors exist in source — no nested links.
+	if !strings.Contains(source, "<div key={i} style={rowWrap}") {
+		t.Error("activity-detail row must be a wrapper div so decisions are not nested anchors")
+	}
+	if got := strings.Count(source, "<a"); got != 2 {
+		t.Errorf("activity-detail widget has %d <a> tags, want 2 (identity block + decision affordances)", got)
+	}
+	// Existing invariants survive the restructure.
+	for _, want := range []string{
+		"style={paired ? pairRow : linkRow}",
+		"const paired = !!it.PR;",
+		"{paired && (",
+		`flex: "1 1 auto"`,
+		"minWidth: KIND_MIN_W",
+		"href={href || undefined}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget lost an existing invariant %q", want)
+		}
+	}
+	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
+		t.Error("activity-detail widget must not cap items client-side")
+	}
+
+	// The merge animation (#23905) survives the row restructure: its pure
+	// planner markers stay, the header keeps its vanish anchor, and the row
+	// wrapper carries the identity the animation looks up. Reduced motion is
+	// still honoured by the planner block itself.
+	for _, want := range []string{
+		"// hive-widget-merge:start",
+		"// hive-widget-merge:end",
+		"data-hive-merge-header",
+		"data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}",
+		`querySelectorAll("[data-hive-merge-key]")`,
+		"prefers-reduced-motion: reduce",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget lost a merge-animation invariant %q", want)
+		}
 	}
 }
