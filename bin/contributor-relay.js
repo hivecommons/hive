@@ -356,10 +356,62 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
+// Pane-host transport. The interactive path historically assumed tmux owns
+// the pane. When the relay itself runs inside Herdr (HERDR_ENV=1 and
+// HERDR_PANE_ID set by the host), capture, send, foreground and liveness go
+// through the herdr CLI against that pane; the pure pane classifier is
+// unchanged because it consumes pane text either way. Verified live
+// against herdr 0.9.5: pane read --source visible returns plain text,
+// pane process-info returns foreground_processes JSON, and pane send-keys
+// rejects unknown keys. Orca is detected and reported the same way, but
+// its terminal transport is not wired in this slice (its JSON read shapes
+// were not verified against a live runtime), so the tmux path still runs
+// inside Orca terminals. HIVE_PANE_HOST=tmux|herdr|orca overrides detection.
+function detectPaneHostKind() {
+  const override = process.env.HIVE_PANE_HOST;
+  if (override === 'herdr') {
+    if (!process.env.HERDR_PANE_ID) {
+      console.log('HIVE_PANE_HOST=herdr without HERDR_PANE_ID; falling back to tmux transport');
+      return 'tmux';
+    }
+    return override;
+  }
+  if (override === 'orca' || override === 'tmux') return override;
+  if (process.env.HERDR_ENV === '1' && process.env.HERDR_PANE_ID) return 'herdr';
+  if (process.env.ORCA_PANE_KEY || process.env.TERM_PROGRAM === 'Orca') return 'orca';
+  return 'tmux';
+}
+// Pinned at startup, like CONTRIBUTOR_MODE: a later environment mutation
+// must not reroute pane IO mid-task.
+const PANE_HOST = detectPaneHostKind();
+const HERDR_PANE_ID = process.env.HERDR_PANE_ID || '';
+function paneHostKind() { return PANE_HOST; }
+function herdrPaneId() { return HERDR_PANE_ID; }
+function herdrPaneExec(args) {
+  // argv form only: pane ids and task text are untrusted positional data and
+  // must never be interpolated into a shell string.
+  return execFileSync('herdr', ['pane', ...args], { encoding: 'utf8', timeout: 15000 });
+}
+const HERDR_KEY_NAMES = { Enter: 'enter', Escape: 'esc', 'C-c': 'ctrl+c', 'C-u': 'ctrl+u', 'C-l': 'ctrl+l', 'C-a': 'ctrl+a', 'C-k': 'ctrl+k', Down: 'down', Up: 'up', Space: 'space' };
+function herdrKeyName(key) { return HERDR_KEY_NAMES[key] || String(key).toLowerCase(); }
+function paneSendKeys(...keys) {
+  if (PANE_HOST === 'herdr') {
+    herdrPaneExec(['send-keys', herdrPaneId(), ...keys.map(herdrKeyName)]);
+  } else {
+    execSync(`tmux send-keys -t ${TMUX_SESSION} ${keys.join(' ')}`, { timeout: 15000 });
+  }
+}
+function paneSendText(text) {
+  if (PANE_HOST === 'herdr') {
+    herdrPaneExec(['send-text', herdrPaneId(), '--', text]);
+  } else {
+    execSync(`tmux send-keys -t ${TMUX_SESSION} -l ${shellQuote(text)}`, { timeout: 15000 });
+  }
+}
 // contributor-agent.sh creates and exports this before starting the relay. Pin
 // it at process startup just like CONTRIBUTOR_MODE so a later environment
 // mutation cannot make the one-shot CLI run outside the workspace that was
@@ -7412,8 +7464,58 @@ const HEADLESS_BACKENDS = {
   // no --model flag — the model is LLM_MODEL in the environment, which
   // headlessChildEnv() derives from AGENT_MODEL (see NO_MODEL_FLAG_BACKENDS).
   openhands: { flag: ['--headless', '-t'] },
+  // qwen: Qwen Code 0.30.0 treats a positional prompt as one-shot by
+  // default ("Defaults to one-shot; use -i/--prompt-interactive for
+  // interactive", qwen --help), so no one-shot token precedes the prompt:
+  // the argv is perm flags, --model, then the prompt positional. Verified
+  // against @qwen-code/qwen-code 0.30.0: an invalid --approval-mode value
+  // exits 1 listing the accepted choices, and a run with no credential
+  // selected fails before any task work. Headless-only: hive has no
+  // interactive-tmux wiring for qwen, so it joins HEADLESS_ONLY_BACKENDS.
+  qwen: { flag: [] },
+  // crush: Crush's documented one-shot sub-command (crush v1.0.0 run
+  // --help). `run` owns -m/--model and -y/--yolo, so flagsAfterCommand
+  // puts perm and model flags after it. Headless-only: hive has no
+  // interactive-tmux wiring for crush, so it joins HEADLESS_ONLY_BACKENDS.
+  crush: { flag: 'run', flagsAfterCommand: true },
+  // droid exec: Factory Droid's non-interactive sub-command ("Run
+  // non-interactively (for scripts/automation)", droid exec --help).
+  // --model and --auto exist only on exec, validated against @factory/cli
+  // 1.33.0: an invalid --auto value exits 1 listing low, medium, high, and
+  // a missing credential fails fast naming FACTORY_API_KEY. --auto and
+  // --skip-permissions-unsafe are mutually exclusive; hive wires only
+  // --auto high and never the skip flag. Headless-only: it joins
+  // HEADLESS_ONLY_BACKENDS.
+  droid: { flag: 'exec', flagsAfterCommand: true },
+  // codewhale exec: Codewhale's non-interactive prompt ("Run a
+  // non-interactive prompt"). exec --auto is the unattended flag
+  // (automatic approvals and Full Access, no shell sandbox); an invalid
+  // boolean value exits 2 (verified against codewhale 0.10.5). The valued
+  // --permission-mode flag behaves the same way. flagsAfterCommand because
+  // exec owns --model/--auto parsing. Headless-only.
+  codewhale: { flag: 'exec', flagsAfterCommand: true },
+  // kiro-cli chat: the one-shot shape is chat with INPUT positional. The
+  // engine is pinned to v3 in the spec tokens because selection is
+  // stateful (v2 when --no-interactive is present alone in some flows, v3
+  // with --trust-all-tools); pinning keeps every run reproducible.
+  // --trust-all-tools is the unattended flag (invalid boolean value exits
+  // 2, verified against kiro-cli 3.10.2). Binary is kiro-cli, backend kiro.
+  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true },
+  // grok -p: Grok Build's single-turn headless mode ("-p/--single:
+  // single-turn, prints response to stdout, exits", bundled user guide).
+  // --permission-mode bypassPermissions is the unattended flag and rejects
+  // invalid values with exit 2 (verified against grok 1.0.112).
+  // Headless-only: no interactive-tmux wiring for grok.
+  grok: { flag: '-p' },
+  // hermes -z: Hermes Agent's one-shot mode ("send a single prompt and
+  // print ONLY the final response text... Intended for scripts/pipes",
+  // hermes --help). Approvals are auto-bypassed in -z by design; --yolo is
+  // the explicit unattended flag and rejects an invalid value with exit 2
+  // (verified against hermes-agent 0.19.0). The prompt is the value of -z,
+  // which the generic argv builder appends last. Headless-only: hive has
+  // no interactive-tmux wiring for hermes.
+  hermes: { flag: '-z' },
 };
-
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.
 function headlessSupportsBackend() {
@@ -8860,6 +8962,20 @@ let consecutiveShellReadings = 0;
 // paneForegroundCommand asks tmux what the pane is actually RUNNING. Empty when
 // tmux cannot answer (session gone, tmux missing) — an unknown, never a death.
 function paneForegroundCommand() {
+  if (PANE_HOST === 'herdr') {
+    // Fail closed: an unreadable foreground reports as a shell, so the send
+    // gate blocks typing and the death probe can confirm a relaunch instead
+    // of typing task text into whatever owns the pane.
+    try {
+      const info = JSON.parse(herdrPaneExec(['process-info', herdrPaneId()]));
+      const procs = info && info.result && info.result.process_info && info.result.process_info.foreground_processes;
+      const fg = Array.isArray(procs) && procs[0] ? (procs[0].name || procs[0].cmdline || '') : '';
+      const base = String(fg).split('/').pop().trim();
+      return base || 'sh';
+    } catch (_) {
+      return 'sh';
+    }
+  }
   try {
     return execSync(
       `tmux display-message -p -t ${TMUX_SESSION} '#{pane_current_command}' 2>/dev/null`,
@@ -8938,6 +9054,13 @@ function paneIsRunningShell() {
 }
 
 function capturePaneText() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      return herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']).toString();
+    } catch (_) {
+      return '';
+    }
+  }
   try {
     return execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p 2>/dev/null`,
@@ -9139,6 +9262,14 @@ function renderBoxedBanner(lines) {
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
 function tmuxSessionMissing() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      herdrPaneExec(['get', herdrPaneId()]);
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
     return false;
@@ -9165,6 +9296,11 @@ function recreateTmuxSession() {
 // that is already armed.
 function typeLaunchCommand() {
   const launchCmd = buildLaunchCommand();
+  if (PANE_HOST === 'herdr') {
+    paneSendText(launchCommandWithCwd(launchCmd));
+    paneSendKeys('Enter');
+    return launchCmd;
+  }
   execSync(`tmux send-keys -t ${TMUX_SESSION} ${shellQuote(launchCommandWithCwd(launchCmd))} Enter`, { timeout: 15000 });
   return launchCmd;
 }
@@ -9572,7 +9708,7 @@ function sleepMs(ms) {
 
 function tmuxSendEnters() {
   for (let i = 0; i < ENTER_COUNT; i++) {
-    execSync(`tmux send-keys -t ${TMUX_SESSION} Enter`, { timeout: 15000 });
+    paneSendKeys('Enter');
     if (i < ENTER_COUNT - 1) sleepMs(ENTER_DELAY_MS);
   }
 }
@@ -9631,6 +9767,10 @@ function tmuxPasteTaskPrompt(text) {
 }
 
 function tmuxDeliverTaskPrompt(text) {
+  if (PANE_HOST === 'herdr') {
+    paneSendText(text);
+    return;
+  }
   if (TASK_PROMPT_BRACKETED_PASTE_BACKENDS.has(BACKEND) ||
       Buffer.byteLength(text, 'utf8') > TASK_PROMPT_PASTE_BUFFER_THRESHOLD_BYTES) {
     tmuxPasteTaskPrompt(text);
@@ -9826,12 +9966,12 @@ function tmuxSendKeys(text) {
       tasksCompletedCount % RESET_EVERY_N === 0 && tasksCompletedCount !== lastResetAtCount;
     if (needsClaudeClear) {
       console.log(`Context at ${ctxPct}% — sending /clear before next task`);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} Escape`, { timeout: 15000 });
+      paneSendKeys('Escape');
       sleepMs(200);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} C-a`, { timeout: 15000 });
-      execSync(`tmux send-keys -t ${TMUX_SESSION} C-k`, { timeout: 15000 });
+      paneSendKeys('C-a');
+      paneSendKeys('C-k');
       sleepMs(200);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} -l '/clear'`, { timeout: 15000 });
+      paneSendText('/clear');
       sleepMs(200);
       tmuxSendEnters();
       sleepMs(3000);
@@ -9882,10 +10022,10 @@ function tmuxSendKeys(text) {
     let sent = false;
     for (let attempt = 1; attempt <= MAX_SEND_RETRIES; attempt++) {
       try {
-        execSync(`tmux send-keys -t ${TMUX_SESSION} Escape`, { timeout: 15000 });
+        paneSendKeys('Escape');
         sleepMs(200);
-        execSync(`tmux send-keys -t ${TMUX_SESSION} C-a`, { timeout: 15000 });
-        execSync(`tmux send-keys -t ${TMUX_SESSION} C-k`, { timeout: 15000 });
+        paneSendKeys('C-a');
+        paneSendKeys('C-k');
         sleepMs(200);
         // #9078: Codex task prompts are large enough for Codex to mishandle a
         // raw `send-keys -l` burst as delayed/partial paste content. For that
@@ -9968,6 +10108,14 @@ function redactTokens(text) {
 }
 
 function captureTmuxLines(n) {
+  if (PANE_HOST === 'herdr') {
+    try {
+      const output = herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']);
+      return redactTokens(output).trim().split('\n').slice(-n);
+    } catch (_) {
+      return [];
+    }
+  }
   try {
     const output = execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p -S -${n} 2>/dev/null`,
@@ -11285,6 +11433,12 @@ function tmuxSessionHasAttachedClient() {
 // that makes recovery cheap; clearing or restarting would throw away the very
 // thing being rescued.
 function tmuxSendNudge(message) {
+  if (PANE_HOST === 'herdr') {
+    paneSendText(message);
+    sleepMs(ENTER_DELAY_MS);
+    tmuxSendEnters();
+    return;
+  }
   execFileSync('tmux', ['send-keys', '-t', TMUX_SESSION, '-l', message], { timeout: 15000 });
   sleepMs(ENTER_DELAY_MS);
   tmuxSendEnters();
@@ -11300,16 +11454,12 @@ function classifyTmuxPane(text) {
 
 function checkTmuxPaneState() {
   try {
-    const output = execSync(
-      `tmux capture-pane -t ${TMUX_SESSION} -p 2>/dev/null`,
-      { encoding: 'utf8', timeout: 15000 }
-    );
-    const text = output.toString();
+    const text = capturePaneText();
     const hasNetworkError = BACKEND === 'goose' && /Network error:|Please resend your message|Could not connect/i.test(text);
     if (hasNetworkError && /> Enter to send/.test(text)) {
       console.log('Goose network error detected — pressing Enter to retry');
       try {
-        execSync(`tmux send-keys -t ${TMUX_SESSION} Enter`, { timeout: 15000 });
+        paneSendKeys('Enter');
       } catch (_) {}
       return PANE_STATE_WORKING;
     }
@@ -15440,6 +15590,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     launchCommandWithCwd,
     cliProcessLooksGone,
     paneForegroundCommand,
+    paneHostKind,
+    capturePaneText,
+    paneSendText,
     quitLiveCLI,
     stopAgentForTaskExit,
     dropTaskCredential,

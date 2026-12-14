@@ -66,6 +66,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
 
   const fakeExecSync = (cmd, opts) => {
     if (commands.length < MAX_RECORDED_COMMANDS) commands.push(cmd);
+    if (/\bherdr pane get\b/.test(cmd)) {
+      if (tmuxSessionGone()) throw new Error('no such pane');
+      return '{"result":{"pane":{"pane_id":"w1:p1"}}}\n';
+    }
+    if (/\bherdr pane process-info\b/.test(cmd)) {
+      if (tmuxSessionGone()) throw new Error('no such pane');
+      return JSON.stringify({ result: { process_info: { foreground_processes: [{ name: backend }] } } });
+    }
     if (/\btmux has-session\b/.test(cmd)) {
       if (tmuxSessionGone()) throw new Error('no server running on /tmp/tmux-1000/default');
       return '';
@@ -77,6 +85,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     }
     if (tmuxSessionGone() && /\btmux (capture-pane|send-keys|display-message)\b/.test(cmd)) {
       throw new Error('no server running on /tmp/tmux-1000/default');
+    }
+    if (tmuxSessionGone() && /\bherdr pane (read|send-keys|send-text|run)\b/.test(cmd)) {
+      throw new Error('no such pane');
     }
     // Recorded BEFORE throwing: a test needs to see that the send was
     // ATTEMPTED, which is the difference between "spent the budget" and
@@ -105,7 +116,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       currentProcAlive = false;
       return '';
     }
-    if (/capture-pane/.test(cmd)) {
+    if (/capture-pane|herdr pane read/.test(cmd)) {
       // paneText, when given, is returned verbatim — for tests that need a
       // REAL pane rendering (e.g. a codex modal menu) rather than one of the
       // three synthetic states below. A function is called fresh each capture
@@ -245,6 +256,11 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'herdr') {
+      // Route through the execSync fake as a joined command string so the
+      // herdr command matchers (and __commands recording) see one shape.
+      return fakeExecSync(`herdr ${args.join(' ')}`, opts);
+    }
     if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
       const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
       const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
@@ -497,6 +513,131 @@ test('opencode runs headless whatever CONTRIBUTOR_MODE says: the relay has no pa
   } finally { teardown(relay); }
 });
 
+test('qwen runs headless whatever CONTRIBUTOR_MODE says, with approval-mode and model before the positional prompt', () => {
+  const relay = loadRelay({ backend: 'qwen', backendPerm: '--approval-mode yolo', mode: 'interactive', model: 'qwen-test-model' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'qwen');
+    assert.deepStrictEqual(built.args, ['--approval-mode', 'yolo', '--model', 'qwen-test-model', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('crush headless argv puts -y and --model after the run subcommand and never -yy', () => {
+  const relay = loadRelay({ backend: 'crush', backendPerm: '-y', mode: 'interactive', model: 'anthropic/claude-sonnet-4-6' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'crush');
+    assert.deepStrictEqual(built.args, ['run', '-y', '--model', 'anthropic/claude-sonnet-4-6', 'fix the thing']);
+    assert.ok(!built.args.includes('-yy'), `crush headless must never allow dangerous commands: ${JSON.stringify(built.args)}`);
+  } finally { teardown(relay); }
+});
+
+test('droid headless argv puts --auto and --model after exec and never skips permissions unsafely', () => {
+  const relay = loadRelay({ backend: 'droid', backendPerm: '--auto high', mode: 'interactive', model: 'factory-model-1' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'droid');
+    assert.deepStrictEqual(built.args, ['exec', '--auto', 'high', '--model', 'factory-model-1', 'fix the thing']);
+    assert.ok(!built.args.includes('--skip-permissions-unsafe'), `droid headless must never skip all permission checks: ${JSON.stringify(built.args)}`);
+  } finally { teardown(relay); }
+});
+
+test('codewhale headless argv puts --auto and --model after exec', () => {
+  const relay = loadRelay({ backend: 'codewhale', backendPerm: '--auto', mode: 'interactive', model: 'deepseek/deepseek-flash' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'codewhale');
+    assert.deepStrictEqual(built.args, ['exec', '--auto', '--model', 'deepseek/deepseek-flash', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('kiro headless argv pins the v3 engine, trust-all-tools and model after chat', () => {
+  const relay = loadRelay({ backend: 'kiro', backendBinary: 'kiro-cli', backendPerm: '--trust-all-tools', mode: 'interactive', model: 'kiro-test-model' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'kiro-cli');
+    assert.deepStrictEqual(built.args, ['chat', '--no-interactive', '--agent-engine', 'v3', '--trust-all-tools', '--model', 'kiro-test-model', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('grok headless argv uses -p with bypassPermissions and model before the prompt flag', () => {
+  const relay = loadRelay({ backend: 'grok', backendPerm: '--permission-mode bypassPermissions', mode: 'interactive', model: 'grok-4.6' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'grok');
+    assert.deepStrictEqual(built.args, ['--permission-mode', 'bypassPermissions', '--model', 'grok-4.6', '-p', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('hermes headless argv uses -z with yolo and model before the prompt flag', () => {
+  const relay = loadRelay({ backend: 'hermes', backendPerm: '--yolo', mode: 'interactive', model: 'test/model-1' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'hermes');
+    assert.deepStrictEqual(built.args, ['--yolo', '--model', 'test/model-1', '-z', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('herdr pane host: capture, foreground, liveness and enters go through herdr, not tmux', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'herdr');
+    assert.strictEqual(relay.capturePaneText(), 'ready screen\n');
+    assert.strictEqual(relay.paneForegroundCommand(), 'claude');
+    assert.strictEqual(relay.tmuxSessionMissing(), false);
+    relay.tmuxSendEnters();
+    assert.ok(relay.__commands.some(c => /herdr pane send-keys w1:p1 enter/.test(c)), `expected herdr send-keys, got: ${relay.__commands.join(' | ')}`);
+    assert.ok(!relay.__commands.some(c => /tmux send-keys/.test(c)), 'tmux send-keys must not be used under the herdr transport');
+    relay.paneSendText('fix the thing');
+    assert.ok(relay.__commands.some(c => /herdr pane send-text w1:p1/.test(c) && c.includes('fix the thing')), `expected herdr pane send-text for the prompt, got: ${relay.__commands.join(' | ')}`);
+    // De-vacuous: capture, foreground and liveness must have gone through
+    // herdr, and none of the tmux read paths may have been used.
+    assert.ok(relay.__commands.some(c => /herdr pane read w1:p1 --source visible/.test(c)), `expected herdr pane read, got: ${relay.__commands.join(' | ')}`);
+    assert.ok(relay.__commands.some(c => /herdr pane process-info w1:p1/.test(c)), 'expected herdr pane process-info for foreground');
+    assert.ok(relay.__commands.some(c => /herdr pane get w1:p1/.test(c)), 'expected herdr pane get for liveness');
+    assert.ok(!relay.__commands.some(c => /tmux capture-pane|tmux display-message|tmux has-session/.test(c)), `tmux read paths must not be used under herdr, got: ${relay.__commands.join(' | ')}`);
+    // Task text goes via argv with `--`, never a shell string.
+    const sendText = relay.__execFileSyncCalls.find(c => c.bin === 'herdr' && c.args[1] === 'send-text');
+    assert.deepStrictEqual(sendText && sendText.args, ['pane', 'send-text', 'w1:p1', '--', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('herdr pane host: HIVE_PANE_HOST=herdr without HERDR_PANE_ID falls back to tmux', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_PANE_HOST: 'herdr' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'tmux');
+  } finally { teardown(relay); }
+});
+
+test('orca environment is detected as pane host orca while the tmux transport still runs', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { ORCA_PANE_KEY: 'pane-1' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'orca');
+    assert.strictEqual(relay.capturePaneText(), 'ready screen\n');
+    assert.ok(relay.__commands.some(c => /tmux capture-pane/.test(c)), 'orca detection alone keeps the tmux transport in this slice');
+  } finally { teardown(relay); }
+});
+
+test('HIVE_PANE_HOST override wins over environment detection', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1', HIVE_PANE_HOST: 'tmux' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'tmux');
+  } finally { teardown(relay); }
+});
 test('Cline stdin EPIPE is a bounded task failure, not an uncaught relay error', () => {
   const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true } });
   try {
