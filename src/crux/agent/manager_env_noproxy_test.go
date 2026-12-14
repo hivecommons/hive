@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/crux/config"
 )
@@ -43,7 +45,7 @@ func stubNoProxyLookup(t *testing.T, answers map[string][]string) {
 	t.Helper()
 	orig := lookupNoProxyHost
 	t.Cleanup(func() { lookupNoProxyHost = orig })
-	lookupNoProxyHost = func(host string) ([]netip.Addr, error) {
+	lookupNoProxyHost = func(_ context.Context, host string) ([]netip.Addr, error) {
 		ips, ok := answers[host]
 		if !ok {
 			return nil, errors.New("no such host")
@@ -84,5 +86,45 @@ func TestAgentNoProxyMCPConnections(t *testing.T) {
 	want := loopNoProxy + ",broker.internal,hive-mcp:8090,hive-mcp:8000,mcp.internal,10.0.0.7:8091,[fd00::7]:8091"
 	if got := agentNoProxy(conns); got != want {
 		t.Errorf("agentNoProxy() =\n %q\nwant\n %q", got, want)
+	}
+}
+
+func TestAgentNoProxyBareHostCoversPorts(t *testing.T) {
+	t.Setenv("OMP_AUTH_BROKER_URL", "")
+	stubNoProxyLookup(t, map[string][]string{"mcp.internal": {"10.1.2.3"}})
+	conns := []config.ConnectionConfig{
+		{Name: "a", Type: "mcp", URI: "https://mcp.internal/mcp"},
+		{Name: "b", Type: "mcp", URI: "http://mcp.internal:8080/mcp"},
+	}
+	if got, want := agentNoProxy(conns), loopNoProxy+",mcp.internal"; got != want {
+		t.Errorf("agentNoProxy() = %q, want %q", got, want)
+	}
+}
+
+func TestAgentNoProxyLookupsShareOneBudget(t *testing.T) {
+	t.Setenv("OMP_AUTH_BROKER_URL", "")
+	orig := lookupNoProxyHost
+	t.Cleanup(func() { lookupNoProxyHost = orig })
+	var deadlines []time.Time
+	lookupNoProxyHost = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		d, ok := ctx.Deadline()
+		if !ok {
+			t.Fatalf("lookup for %s has no deadline", host)
+		}
+		deadlines = append(deadlines, d)
+		return nil, errors.New("no such host")
+	}
+	conns := []config.ConnectionConfig{
+		{Name: "a", Type: "mcp", URI: "http://a.internal:1/mcp"},
+		{Name: "b", Type: "mcp", URI: "http://b.internal:1/mcp"},
+	}
+	if got := agentNoProxy(conns); got != loopNoProxy {
+		t.Errorf("agentNoProxy() = %q, want %q", got, loopNoProxy)
+	}
+	if len(deadlines) != 2 || !deadlines[0].Equal(deadlines[1]) {
+		t.Errorf("lookups got deadlines %v, want one shared deadline", deadlines)
+	}
+	if d := time.Until(deadlines[0]); d > noProxyLookupBudget {
+		t.Errorf("deadline %v away, want at most %v", d, noProxyLookupBudget)
 	}
 }

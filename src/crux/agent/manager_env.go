@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -61,8 +62,9 @@ func agentHiveSHA() string {
 // (NO_PROXY reads wildcards and stray dots as "bypass everything" or a suffix
 // match), or when it is a link-local, metadata, multicast or unspecified
 // address. A connection host name is also skipped when it does not resolve or
-// resolves to such an address. The lookup runs when the env is built, so a
-// name re-pointed later is not caught.
+// resolves to such an address; a skipped connection is logged. The lookups
+// run when the agent env is built, share one time budget, and a name
+// re-pointed later is caught only at the next agent start.
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 // noProxyExtraMetadata lists instance-metadata addresses outside link-local:
@@ -73,10 +75,12 @@ var noProxyExtraMetadata = []netip.Addr{
 	netip.MustParseAddr("fd00:ec2::254"),
 }
 
+// noProxyLookupBudget bounds all connection host lookups of one env build
+// together, so many unresolvable names cannot stall an agent launch.
+const noProxyLookupBudget = 2 * time.Second
+
 // lookupNoProxyHost resolves a connection host. A var so tests need no DNS.
-var lookupNoProxyHost = func(host string) ([]netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+var lookupNoProxyHost = func(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
@@ -87,6 +91,8 @@ func agentNoProxy(conns []config.ConnectionConfig) string {
 			entries = append(entries, e)
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), noProxyLookupBudget)
+	defer cancel()
 	if u, ok := noProxyURL(os.Getenv("OMP_AUTH_BROKER_URL")); ok {
 		add(u.Hostname())
 	}
@@ -95,13 +101,19 @@ func agentNoProxy(conns []config.ConnectionConfig) string {
 			continue
 		}
 		u, ok := noProxyURL(c.URI)
-		if !ok || (u.Scheme != "http" && u.Scheme != "https") || !noProxyHostResolvesSafe(u.Hostname()) {
+		if !ok || (u.Scheme != "http" && u.Scheme != "https") {
 			continue
 		}
-		if port := u.Port(); port != "" {
-			add(net.JoinHostPort(u.Hostname(), port))
+		host := u.Hostname()
+		if reason := noProxyHostUnsafe(ctx, host); reason != "" {
+			slog.Warn("MCP connection host stays behind the proxy", "connection", c.Name, "host", host, "reason", reason)
+			continue
+		}
+		// A bare host entry already covers every port on that host.
+		if port := u.Port(); port != "" && !slices.Contains(entries, host) {
+			add(net.JoinHostPort(host, port))
 		} else {
-			add(u.Hostname())
+			add(host)
 		}
 	}
 	return strings.Join(entries, ",")
@@ -120,15 +132,21 @@ func noProxyURL(rawURL string) (*url.URL, bool) {
 	return u, noProxyHostRe.MatchString(host)
 }
 
-func noProxyHostResolvesSafe(host string) bool {
+// noProxyHostUnsafe returns why host must stay behind the proxy, or "".
+func noProxyHostUnsafe(ctx context.Context, host string) string {
 	if _, err := netip.ParseAddr(host); err == nil {
-		return true // literal, already checked by noProxyURL
+		return "" // literal, already checked by noProxyURL
 	}
-	addrs, err := lookupNoProxyHost(host)
-	if err != nil || len(addrs) == 0 {
-		return false
+	addrs, err := lookupNoProxyHost(ctx, host)
+	switch {
+	case err != nil:
+		return "lookup failed: " + err.Error()
+	case len(addrs) == 0:
+		return "no address"
+	case slices.ContainsFunc(addrs, noProxyForbiddenAddr):
+		return "resolves to a link-local or metadata address"
 	}
-	return !slices.ContainsFunc(addrs, noProxyForbiddenAddr)
+	return ""
 }
 
 func noProxyForbiddenAddr(addr netip.Addr) bool {
