@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.201.2)
+
+### Fixed
+
+- Read-only lane passes (the integration-eligibility probe and observe-only evaluations on auto-merge-off repos) no longer try to approve held workflow runs for registry-trusted contributors: the attempt was refused by the read-only transport by design, claimed the head on the probe's ledger, and logged "contributor-lane could not approve held workflow run" at WARN on every re-evaluation ([#23791](https://github.com/hivecommons/hive/issues/23791)). The real contributor-lane sweep still approves the head on its own pass.
+- Onboarding gate: "Pick a method and model" opens the failing agent named by the step instead of the first agent, reports how many agents need a choice when multiple fail, and pack-owned agent defaults no longer re-open the gate on hives without a reclaim deadline ([#23804](https://github.com/hivecommons/hive/issues/23804)).
+
 ## 2026-12-14 (v6.201.1)
 
 ### Fixed
