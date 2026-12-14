@@ -103,8 +103,9 @@ type ModelPrice struct {
 // input rate (these providers do not charge a separate cache-write premium the
 // way Anthropic does).
 //
-// Kimi K3 uses the published default 5-minute cache-write rate ($3/MTok);
-// its optional 1-hour tier ($6/MTok) is not tracked here. K2.7 Code publishes
+// Kimi K3 cache writes are priced at the row's published default rate (see
+// the kimi-k3 row; halved in the 2026-12-14 refresh); its optional 1-hour
+// tier is not tracked here. K2.7 Code publishes
 // cached-input pricing but no separate write rate, so writes use input pricing.
 //
 // The literals are authoritative; the inline comments record the tier a row
@@ -154,7 +155,7 @@ var modelPrices = map[string]ModelPrice{
 	"gpt-5-4": {InputPerMTok: 2.50, OutputPerMTok: 15.00, CacheReadPerMTok: 0.25, CacheWritePerMTok: 2.50},
 	"gpt-5-3": {InputPerMTok: 1.25, OutputPerMTok: 10.00, CacheReadPerMTok: 0.125, CacheWritePerMTok: 1.25},
 	"gpt-5-2": {InputPerMTok: 1.75, OutputPerMTok: 14.00, CacheReadPerMTok: 0.175, CacheWritePerMTok: 1.75},
-	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.025.
+	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.03 (2026-12-14 refresh; OpenRouter may round 0.025). Literals authoritative.
 	"gpt-5-4-mini": {InputPerMTok: 0.75, OutputPerMTok: 4.50, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
 	"gpt-5-mini":   {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.03, CacheWritePerMTok: 0.25},
 	// Codex variants inherit the flagship GPT-5.x rate.
