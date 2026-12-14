@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.202.3)
+
+### Fixed
+
+- The dashboard's static Codex fallback now offers GPT-6.3 Astra (priority 1 in the Codex 0.177.4 catalog), and the static Copilot fallback no longer offers `o3`, which GitHub deprecated in Copilot on 2025-10-23 ([#23822](https://github.com/hivecommons/hive/issues/23822)).
+- **Run history now books the model a router alias actually resolved to at completion.** The hub records the `resolved_model` carried on a relay's final report instead of whatever the last progress tick saw, and headless relays now report their model provenance on progress ticks too, so a finished run no longer shows the router alias alone (or an unknown model source) when the upstream was known. ([#23828](https://github.com/hivecommons/hive/issues/23828))
+- The person's-PR base gate's merge refusal is now logged at INFO, so a PR stacked on a person's PR no longer files an unclassified_error_repeated selfreport (#23830).
+
 ## 2026-12-14 (v6.202.2)
 
 ### Fixed
