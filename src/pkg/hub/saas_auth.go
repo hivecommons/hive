@@ -246,6 +246,10 @@ func (s *HubServer) verifySpokeUpgradeProof(hiveID, proof string) spokeProofVerd
 // Callers must have authenticated the beat's per-hive bearer first. An empty
 // or malformed value changes nothing: old spokes and token-less spokes report
 // nothing, and the hub must keep whatever record it already has.
+//
+// The hive-secrets Secret outranks the report whenever the hub can read it
+// (see detectDashboardTokenDrift): the record is the hub's cached copy of the
+// Secret, not of the spoke's config, so a stuck spoke cannot drag it stale.
 func (s *HubServer) adoptSpokeDashboardTokenHash(payload *HeartbeatPayload) {
 	reported := payload.DashboardTokenHash
 	if reported == "" || !isHexSHA256(reported) {
@@ -255,13 +259,83 @@ func (s *HubServer) adoptSpokeDashboardTokenHash(payload *HeartbeatPayload) {
 		return
 	}
 	h := loadSaaSHive(payload.HiveID)
-	if h == nil || h.DashboardTokenHash == reported {
+	if h == nil {
 		return
 	}
-	h.DashboardTokenHash = reported
+	// The hive-secrets Secret is the SINGLE SOURCE OF TRUTH. When the hub can
+	// read it, record ITS hash — never the beat's report alone — so a spoke
+	// still running a stale config token cannot overwrite a correct record
+	// with a stale one. That overwrite is exactly the second half of the
+	// "invalid proxy proof header" drift: a rotated Secret updates the record
+	// via the live read, then the next beat (whose hash comes from the stale
+	// hive.yaml token) put the old hash back. On a push-reported cluster the
+	// Secret is unreadable; there the authenticated beat remains the only
+	// source, as before.
+	drift := s.detectDashboardTokenDrift(payload.HiveID, reported)
+	if drift.Drifted() {
+		s.logger.Warn("dashboard token drift: spoke's reported token does not match its hive-secrets Secret — the spoke is running a stale config token; reload or upgrade it to converge",
+			"hive_id", payload.HiveID)
+	}
+	target := reported
+	if drift.SecretReadable {
+		target = drift.SecretHash
+	}
+	if h.DashboardTokenHash == target {
+		return
+	}
+	h.DashboardTokenHash = target
 	if err := saveSaaSHive(h); err != nil {
 		s.logger.Warn("failed to store heartbeat-reported dashboard token hash", "hive_id", payload.HiveID, "error", err)
 	}
+}
+
+// dashboardTokenDrift is the detection half of the dashboard-token reconcile:
+// it compares a spoke's heartbeat-reported hash (its EFFECTIVE config token)
+// against the hive-secrets Secret the hub reads. A hosted spoke resolves its
+// token from that Secret (src/pkg/config applyBootstrapEnv), so on a reachable
+// cluster a disagreement means the spoke is still running a stale static
+// dashboard.auth_token — the value that makes it reject the hub's proxy proof.
+// SecretReadable false (push-reported/unreachable cluster) means there is no
+// reference to compare against and the report is accepted as-is.
+type dashboardTokenDrift struct {
+	SecretReadable bool
+	SecretHash     string
+	ReportedHash   string
+}
+
+// Drifted reports whether a readable Secret and a reported hash disagree.
+// An empty ReportedHash is "spoke too old to report", never drift.
+func (d dashboardTokenDrift) Drifted() bool {
+	return d.SecretReadable && d.ReportedHash != "" && d.ReportedHash != d.SecretHash
+}
+
+// detectDashboardTokenDrift resolves the hive's live dashboard token and
+// compares it with the reported hash. The live read goes through
+// spokeProxyAuthToken (memoized, bounded), and only when the hive's cluster is
+// kubectl-reachable: a push-reported cluster has no readable Secret, and
+// attempting a kubectl there would burn a timeout per interval for nothing.
+func (s *HubServer) detectDashboardTokenDrift(hiveID, reported string) dashboardTokenDrift {
+	d := dashboardTokenDrift{ReportedHash: strings.ToLower(strings.TrimSpace(reported))}
+	clusterID := ""
+	s.mu.RLock()
+	for i := range s.registry.Hives {
+		if s.registry.Hives[i].ID == hiveID {
+			clusterID = s.registry.Hives[i].ClusterID
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if clusterID == "" {
+		return d
+	}
+	if c, ok := s.clusters[clusterID]; !ok || !c.KubectlReachable() {
+		return d
+	}
+	if secret := s.spokeProxyAuthToken(hiveID); secret != "" {
+		d.SecretReadable = true
+		d.SecretHash = HashDashboardToken(secret)
+	}
+	return d
 }
 
 // isHexSHA256 reports whether s is a well-formed lowercase-or-uppercase hex
