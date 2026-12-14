@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.203.0)
+
+### Added
+
+- The CI-cost report (`GET /api/ci-cost`) now splits open-to-merge p50/p90 and CI runs per merged PR by stacked cohort — PRs whose body carries the stacked-layer marker versus the rest ([#22849](https://github.com/hivecommons/hive/issues/22849)). The split joins the runs and merged-PR listings the report already reads, so comparing effort with and without active stacking costs no extra GitHub reads.
+
+### Fixed
+
+- The dashboard's static Codex fallback now offers GPT-6.3 Astra (priority 1 in the Codex 0.177.4 catalog), the shipped Codex CLI pin moves from 0.175.0 to 0.177.4 in both Dockerfiles to match the catalog the fallback was captured from, and the static Copilot fallback no longer offers `o3`, which GitHub deprecated in Copilot on 2025-10-23 ([#23822](https://github.com/hivecommons/hive/issues/23822)).
+- Report app_not_installed when hub has no GitHub client, instead of no_matching_work.
+- **Run history now books the model a router alias actually resolved to at completion for primary tasks.** The hub records the `resolved_model` carried on a relay's final report instead of whatever the last progress tick saw, and headless relays now report their model provenance on progress ticks too, so a finished primary run no longer shows the router alias alone (or an unknown model source) when the upstream was known. Fix-pr settlements keep their activity-only record, now carrying the terminal frame's provenance in its snapshot; whether they should also write a run-ledger entry is flagged for a maintainer decision on #23828. ([#23828](https://github.com/hivecommons/hive/issues/23828))
+- A close request for a tracking/archive issue is now quarantined on the first attempt instead of retrying for up to 24 hours and self-reporting as stuck ([#23675](https://github.com/hivecommons/hive/issues/23675)).
+
 ## 2026-12-14 (v6.202.4)
 
 ### Fixed

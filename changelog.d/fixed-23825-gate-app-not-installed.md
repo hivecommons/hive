@@ -1,1 +1,0 @@
-- Report app_not_installed when hub has no GitHub client, instead of no_matching_work.
