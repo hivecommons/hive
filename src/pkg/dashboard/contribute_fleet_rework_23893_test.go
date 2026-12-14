@@ -150,8 +150,15 @@ func TestFleetReworkForgeStateSnapshotAndTombstoneDropClosedPRs(t *testing.T) {
 	api := httptest.NewServer(mux)
 	defer api.Close()
 
+	// #23809 is already closed (absent from fresh forge snapshot); #23826 and #23836 are open.
+	noteRework(store, "org/r", 23809, stagelabels.ReturnedToContributor, "repires")
+	noteRework(store, "org/r", 23826, stagelabels.ReturnedToContributor, "repires")
+	noteRework(store, "org/r", 23836, stagelabels.ReturnedToContributor, "repires")
+
 	client := github.NewClientForTest(api.URL, "org", []string{"r"}, hub.logger)
-	now := time.Now()
+	// Reconcile after the stage store's LastSeen so the fresh forge snapshot
+	// is strictly newer than the 072 observations.
+	now := time.Now().Add(time.Second)
 	fs, err := forgestate.New(forgestate.Options{
 		Repos:   client.Repositories(),
 		Fetcher: github.ForgeStateFetcher{Current: func() *github.Client { return client }},
@@ -167,10 +174,6 @@ func TestFleetReworkForgeStateSnapshotAndTombstoneDropClosedPRs(t *testing.T) {
 	client.SetForgeState(fs)
 	srv.deps.GHClient = client
 
-	// #23809 is already closed (absent from fresh forge snapshot); #23826 and #23836 are open.
-	noteRework(store, "org/r", 23809, stagelabels.ReturnedToContributor, "repires")
-	noteRework(store, "org/r", 23826, stagelabels.ReturnedToContributor, "repires")
-	noteRework(store, "org/r", 23836, stagelabels.ReturnedToContributor, "repires")
 	// Unvouched openPRIndex so forge cache decides.
 	setReworkStatus(srv, FrontendRepo{Name: "r", Full: "org/r", UnlistedPRs: 1})
 
@@ -210,6 +213,9 @@ func TestApplyWebhookItemSnapshotsForgetsClosedStageRecords(t *testing.T) {
 	// Close-first superseded record must stay for copy polling.
 	noteRework(store, "org/r", 23800, stagelabels.AdoptedByHive, "repires")
 	store.MarkSupersededClosedFirst(stagelabels.Key("org/r", 23800), 23801, false, time.Now())
+	// Non-rework records (e.g. 090 ready-for-human-merge admissions) must stay.
+	store.Observe(stagelabels.Key("org/r", 23802), stagelabels.ReadyForHumanMerge, "human-merge")
+	store.NoteAdmission(stagelabels.Key("org/r", 23802), "deadbeef", "operator-approval:writer", time.Now())
 
 	hub.fixQueue().Enqueue("repires", fixqueue.Item{Repo: "org/r", Number: 23809, Title: "closed"})
 	hub.rememberFixOwner("repires", fixqueue.Key("org/r", 23809))
@@ -219,6 +225,7 @@ func TestApplyWebhookItemSnapshotsForgetsClosedStageRecords(t *testing.T) {
 		{Repo: "org/r", Number: 23809, IsPR: true, State: "closed", Merged: false, UpdatedAt: now, FetchedAt: now},
 		{Repo: "org/r", Number: 23826, IsPR: true, State: "closed", Merged: true, UpdatedAt: now, FetchedAt: now},
 		{Repo: "org/r", Number: 23800, IsPR: true, State: "closed", Merged: false, UpdatedAt: now, FetchedAt: now},
+		{Repo: "org/r", Number: 23802, IsPR: true, State: "closed", Merged: true, UpdatedAt: now, FetchedAt: now},
 	})
 
 	if _, ok := store.Get(stagelabels.Key("org/r", 23809)); ok {
@@ -232,6 +239,9 @@ func TestApplyWebhookItemSnapshotsForgetsClosedStageRecords(t *testing.T) {
 	}
 	if rec, ok := store.Get(stagelabels.Key("org/r", 23800)); !ok || !rec.SupersededClosedFirst {
 		t.Fatalf("close-first superseded record must stay: ok=%v rec=%+v", ok, rec)
+	}
+	if rec, ok := store.Get(stagelabels.Key("org/r", 23802)); !ok || rec.Admission("deadbeef") != "operator-approval:writer" {
+		t.Fatalf("non-rework 090 admission record must stay: ok=%v rec=%+v", ok, rec)
 	}
 	if q := hub.fixQueue().Queued("repires"); len(q) != 0 {
 		t.Fatalf("closed PR #23809 should leave fix queue, got %+v", q)

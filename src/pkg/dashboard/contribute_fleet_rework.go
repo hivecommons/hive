@@ -311,7 +311,7 @@ func (h *ContributeWSHub) forgetClosedStageRecord(repo string, number int) {
 			return
 		}
 		for _, key := range keys {
-			if rec, ok := store.Get(key); ok && !rec.SupersededClosedFirst {
+			if rec, ok := store.Get(key); ok && rec.Stage.WaitsOnPush() && !rec.SupersededClosedFirst {
 				store.Forget(key)
 			}
 		}

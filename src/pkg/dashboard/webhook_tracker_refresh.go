@@ -466,10 +466,11 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 	return changed
 }
 
-// forgetClosedStageRecords drops stage-store records for closed or merged PRs
-// (except close-first supersession records whose copy is still polled), keeping
-// the stage store aligned with the open-item snapshot so the contributor card
-// and the Rework queue panel agree (hivecommons/hive#23893).
+// forgetClosedStageRecords drops author-wait (071/072) stage-store records
+// for closed or merged PRs (except close-first supersession records whose copy
+// is still polled), keeping the stage store aligned with the open-item snapshot
+// so the contributor card and the Rework queue panel agree while preserving
+// non-rework records such as 090 merge admissions (hivecommons/hive#23893).
 func (s *Server) forgetClosedStageRecords(snaps []github.WebhookItemSnapshot) {
 	if s == nil || len(snaps) == 0 {
 		return
@@ -494,7 +495,7 @@ func (s *Server) forgetClosedStageRecords(snaps []github.WebhookItemSnapshot) {
 				continue
 			}
 			for _, key := range keys {
-				if rec, ok := store.Get(key); ok && !rec.SupersededClosedFirst {
+				if rec, ok := store.Get(key); ok && rec.Stage.WaitsOnPush() && !rec.SupersededClosedFirst {
 					store.Forget(key)
 				}
 			}
