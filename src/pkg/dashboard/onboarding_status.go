@@ -112,6 +112,10 @@ type OnboardingStep struct {
 	ID     string `json:"id"`
 	Done   bool   `json:"done"`
 	Reason string `json:"reason"`
+	// Agent names the canonical agent key (FrontendAgent.Name) when this step
+	// is waiting on a specific agent (methods/models), so the gate button can
+	// open that agent's card directly instead of defaulting to agents[0].
+	Agent string `json:"agent,omitempty"`
 }
 
 // OnboardingStatus is the getting-started state: the required steps in
@@ -150,17 +154,18 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 		required = onboardingCfg.RequiredStepsOrDefault()
 	}
 	deadline := firstTimeReclaimDeadline(onboardingCfg, status)
-	// A hive still on its reclaim clock is a fresh, hub-provisioned
-	// placeholder: a method/model with no owner marker predates the owner
-	// vocabulary, so it can only have come from the provisioning pack. Treat
-	// it as un-chosen there — and only there — so an existing self-hosted hive
-	// that predates the marker is not retroactively locked out (documented
-	// back-compat rule, #22979 follow-up).
-	legacyUnowned := deadline != ""
+	// A hive with a reclaim deadline is a hub-provisioned hive in its
+	// first-run setup flow: both pack-owned defaults (FieldOwnerPack) and
+	// pre-marker empty owners can only have come from the provisioning pack,
+	// so neither counts as an owner choice until the owner picks. Without a
+	// reclaim deadline (self-hosted or hand-seeded hives), pack-owned and
+	// unmarked concrete values are accepted so upgrading an established hive
+	// never re-opens the gate (#23804, #22979 follow-up).
+	onReclaimClock := deadline != ""
 	steps := make([]OnboardingStep, 0, len(required))
 	done := true
 	for _, id := range required {
-		st := onboardingStepFor(status, id, legacyUnowned)
+		st := onboardingStepFor(status, id, onReclaimClock)
 		if !st.Done {
 			done = false
 		}
@@ -218,16 +223,16 @@ func parseRFC3339(raw string) time.Time {
 // onboardingStepFor derives one step by id. Ids an operator may name in
 // dashboard.onboarding.required_steps but that have no automatic check are
 // reported not done, with a reason that says so, rather than silently passing.
-func onboardingStepFor(status *StatusPayload, id string, legacyUnowned bool) OnboardingStep {
+func onboardingStepFor(status *StatusPayload, id string, onReclaimClock bool) OnboardingStep {
 	switch id {
 	case OnboardingStepGitHubApp:
 		return onboardingGitHubAppStep(status)
 	case OnboardingStepMethods:
-		return onboardingMethodsStep(status, legacyUnowned)
+		return onboardingMethodsStep(status, onReclaimClock)
 	case "models":
-		return onboardingModelsStep(status, legacyUnowned)
+		return onboardingModelsStep(status, onReclaimClock)
 	case OnboardingStepLogins:
-		return onboardingLoginsStep(status)
+		return onboardingLoginsStep(status, onReclaimClock)
 	default:
 		return OnboardingStep{
 			ID:     id,
@@ -279,64 +284,116 @@ func ghAppStateOperatorSide(state string) bool {
 // onboardingMethodsStep: every available agent has a concrete method AND a
 // concrete model. This is the first-time skin's "pick methods and models for
 // the agents" condition, presented per the hive's ACMM level in its reason.
-func onboardingMethodsStep(status *StatusPayload, legacyUnowned bool) OnboardingStep {
-	st := OnboardingStep{ID: OnboardingStepMethods}
-	if status == nil {
-		st.Reason = "The hive is still starting; agent methods are not known yet."
-		return st
+func onboardingMethodsStep(status *StatusPayload, onReclaimClock bool) OnboardingStep {
+	okReason := ""
+	if status != nil {
+		okReason = "Every agent has a method and a model at ACMM level L" + strconv.Itoa(ClampACMMLevel(status.ACMMLevel)) + "."
 	}
-	if len(status.Agents) == 0 {
-		st.Reason = "No agents are configured yet; add an agent and pick its method and model."
-		return st
-	}
-	for _, a := range status.Agents {
-		if !agentOwnerChosen(a.BackendOwner, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " still has the method the provisioning pack supplied; choose a method to finish this step."
-			return st
-		}
-		if !agentHasConcreteMethod(a, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " has no method chosen yet."
-			return st
-		}
-		if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " still has the model the provisioning pack supplied; choose a model to finish this step."
-			return st
-		}
-		if !agentHasConcreteModel(a, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " has no model chosen yet."
-			return st
-		}
-	}
-	st.Done = true
-	st.Reason = "Every agent has a method and a model at ACMM level L" + strconv.Itoa(ClampACMMLevel(status.ACMMLevel)) + "."
-	return st
+	return onboardingAgentsStep(
+		status,
+		OnboardingStepMethods,
+		"The hive is still starting; agent methods are not known yet.",
+		"No agents are configured yet; add an agent and pick its method and model.",
+		okReason,
+		func(a FrontendAgent) string {
+			if reason := agentMethodIssue(a, onReclaimClock); reason != "" {
+				return reason
+			}
+			return agentModelIssue(a, onReclaimClock)
+		},
+	)
 }
 
 // onboardingModelsStep is the standalone "models" variant an operator may name
 // instead of (or beside) "methods".
-func onboardingModelsStep(status *StatusPayload, legacyUnowned bool) OnboardingStep {
-	st := OnboardingStep{ID: "models"}
+func onboardingModelsStep(status *StatusPayload, onReclaimClock bool) OnboardingStep {
+	return onboardingAgentsStep(
+		status,
+		"models",
+		"The hive is still starting; agent models are not known yet.",
+		"No agents are configured yet, so no model is chosen.",
+		"Every agent has a concrete model.",
+		func(a FrontendAgent) string {
+			return agentModelIssue(a, onReclaimClock)
+		},
+	)
+}
+
+// onboardingAgentsStep evaluates every configured agent with issueFn, returning
+// the first failing agent's key name in Agent and naming both that agent and
+// the total count of agents needing a choice when more than one fails.
+func onboardingAgentsStep(status *StatusPayload, stepID, nilReason, emptyReason, okReason string, issueFn func(FrontendAgent) string) OnboardingStep {
+	st := OnboardingStep{ID: stepID}
 	if status == nil {
-		st.Reason = "The hive is still starting; agent models are not known yet."
+		st.Reason = nilReason
 		return st
 	}
 	if len(status.Agents) == 0 {
-		st.Reason = "No agents are configured yet, so no model is chosen."
+		st.Reason = emptyReason
 		return st
 	}
+	var firstReason string
+	var firstAgent string
+	failing := 0
 	for _, a := range status.Agents {
-		if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " still has the model the provisioning pack supplied; choose a model to finish this step."
-			return st
+		reason := issueFn(a)
+		if reason == "" {
+			continue
 		}
-		if !agentHasConcreteModel(a, legacyUnowned) {
-			st.Reason = "Agent " + agentLabel(a) + " has no model chosen yet."
-			return st
+		if failing == 0 {
+			firstReason = reason
+			firstAgent = agentKeyName(a)
 		}
+		failing++
+	}
+	if failing > 0 {
+		st.Agent = firstAgent
+		if failing > 1 {
+			st.Reason = firstReason + " (" + strconv.Itoa(failing) + " agents need a choice)."
+		} else {
+			st.Reason = firstReason + "."
+		}
+		return st
 	}
 	st.Done = true
-	st.Reason = "Every agent has a concrete model."
+	st.Reason = okReason
 	return st
+}
+
+// agentMethodIssue reports why an agent's method still blocks onboarding, or ""
+// when satisfied.
+func agentMethodIssue(a FrontendAgent, onReclaimClock bool) string {
+	if !agentOwnerChosen(a.BackendOwner, onReclaimClock) {
+		return "Agent " + agentLabel(a) + " still has the method the provisioning pack supplied; choose a method to finish this step"
+	}
+	if !configuredAgentValue(agentBackend(a)) {
+		return "Agent " + agentLabel(a) + " has no method chosen yet"
+	}
+	return ""
+}
+
+// agentModelIssue reports why an agent's model still blocks onboarding, or ""
+// when satisfied.
+func agentModelIssue(a FrontendAgent, onReclaimClock bool) string {
+	if !agentOwnerChosen(a.ModelOwner, onReclaimClock) {
+		return "Agent " + agentLabel(a) + " still has the model the provisioning pack supplied; choose a model to finish this step"
+	}
+	if !agentHasConcreteModel(a) {
+		return "Agent " + agentLabel(a) + " has no model chosen yet"
+	}
+	return ""
+}
+
+// agentKeyName is the canonical agent key ocSelectAgent expects (a.Name,
+// falling back to a.ID when Name is empty). Unlike agentLabel, it never
+// returns DisplayName or a prose placeholder.
+func agentKeyName(a FrontendAgent) string {
+	for _, candidate := range []string{a.Name, a.ID} {
+		if v := strings.TrimSpace(candidate); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // agentLabel is the agent's display name, falling back to its id then "an
@@ -360,38 +417,28 @@ func agentBackend(a FrontendAgent) string {
 }
 
 // agentOwnerChosen reports whether a method/model value belongs to the owner
-// rather than to the provisioning pack. FieldOwnerPack never counts. An empty
-// owner (a config written before the owner marker existed) counts as chosen
-// for a hive that is no longer on its reclaim clock, so an existing
-// self-hosted hive keeps its gate clearable; on a fresh placeholder the
-// unmarked value can only be the pack's, so legacyUnowned makes it not count.
-func agentOwnerChosen(owner string, legacyUnowned bool) bool {
+// rather than to an unconfigured provisioning-pack default. On a hive with a
+// reclaim deadline (a hub-provisioned hive in its first-run flow), neither
+// FieldOwnerPack nor an unmarked legacy owner counts until the owner picks.
+// Without a reclaim deadline (self-hosted or hand-seeded hives), pack-owned
+// and unmarked values stay accepted so upgrading an established hive never
+// re-opens the gate (#23804, #22979 follow-up).
+func agentOwnerChosen(owner string, onReclaimClock bool) bool {
+	if !onReclaimClock {
+		return true
+	}
 	switch owner {
-	case config.FieldOwnerPack:
+	case config.FieldOwnerPack, "":
 		return false
-	case "":
-		return !legacyUnowned
 	default:
 		return true
 	}
 }
 
-// agentHasConcreteMethod reports whether the agent has a resolved method that
-// is not the empty/auto/default placeholder.
-func agentHasConcreteMethod(a FrontendAgent, legacyUnowned bool) bool {
-	if !agentOwnerChosen(a.BackendOwner, legacyUnowned) {
-		return false
-	}
-	return configuredAgentValue(agentBackend(a))
-}
-
 // agentHasConcreteModel reports whether the agent has a concrete model, or
 // uses a backend that offers exactly one (bob), the same rule
 // _welcomeAgentHasConcreteModel applies.
-func agentHasConcreteModel(a FrontendAgent, legacyUnowned bool) bool {
-	if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
-		return false
-	}
+func agentHasConcreteModel(a FrontendAgent) bool {
 	backend := agentBackend(a)
 	// bob offers exactly one model ("auto"), so choosing anything there IS a
 	// concrete choice. Mirrors SINGLE_OPTION_BACKENDS in welcome.js.
@@ -427,10 +474,10 @@ func configuredAgentValue(v string) bool {
 // onboardingLoginsStep: at least one model provider is signed in. An
 // owner-established credential wins outright. Otherwise the per-agent auth
 // probe (authKnown / authAvailable), the agent's run state and the pane login
-// prompt (needsLogin) decide — but a pack-provisioned agent is never by itself
-// proof the owner signed in, because the pack can stage a machine credential
-// and launch an agent on it.
-func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
+// prompt (needsLogin) decide — except on a reclaim-clock hive where a
+// pack-provisioned agent is never by itself proof the owner signed in, because
+// the pack can stage a machine credential and launch an agent on it.
+func onboardingLoginsStep(status *StatusPayload, onReclaimClock bool) OnboardingStep {
 	st := OnboardingStep{ID: OnboardingStepLogins}
 	switch {
 	case status == nil:
@@ -446,7 +493,7 @@ func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 		return st
 	}
 	for _, a := range status.Agents {
-		if agentProviderSignedIn(a, status.OwnerProviderLogins) {
+		if agentProviderSignedIn(a, status.OwnerProviderLogins, onReclaimClock) {
 			st.Done = true
 			provider := strings.TrimSpace(a.CLI)
 			if provider == "" {
@@ -474,21 +521,22 @@ func firstOwnerProviderLogin(providers []string) (string, bool) {
 // agentProviderSignedIn reports whether the agent's backend has working
 // credentials. The pane login prompt (needsLogin) always means no. An
 // owner-established credential for the agent's provider is positive evidence.
-// A pack-provisioned agent is NOT: the provisioning pack supplies both the
-// method/model and the machine credential it runs on, so a running placeholder
-// agent says nothing about whether the owner has signed in. For any other
-// agent, either the auth probe confirmed credentials, or the agent is running:
-// the probe deliberately reports "no opinion" (authKnown=false) for a running
+// On a reclaim-clock hive, a pack-provisioned agent is NOT: the provisioning
+// pack supplies both the method/model and the machine credential it runs on, so
+// a running placeholder agent says nothing about whether the owner has signed
+// in. For any other agent (and for self-hosted hives without a reclaim clock),
+// either the auth probe confirmed credentials, or the agent is running: the
+// probe deliberately reports "no opinion" (authKnown=false) for a running
 // interactive agent with no login prompt, because a running agent is itself
 // the positive evidence that it is signed in (crux AgentAuthState rule 2).
-func agentProviderSignedIn(a FrontendAgent, ownerLogins []string) bool {
+func agentProviderSignedIn(a FrontendAgent, ownerLogins []string, onReclaimClock bool) bool {
 	if a.NeedsLogin {
 		return false
 	}
 	if agentProviderOwnerLoggedIn(a, ownerLogins) {
 		return true
 	}
-	if agentIsPackProvisioned(a) {
+	if onReclaimClock && agentIsPackProvisioned(a) {
 		return false
 	}
 	if a.AuthKnown {
