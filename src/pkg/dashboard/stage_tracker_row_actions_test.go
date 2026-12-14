@@ -29,6 +29,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_WRITE"),
 		jsConstLine(t, html, "STAGE_TRACKER_WHY_ROLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_STAGE"),
+		jsConstLine(t, html, "STAGE_TRACKER_OPEN_FOR_DISCUSSION_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTIONABLE_STAGE"),
 		jsConstLine(t, html, "STAGE_TRACKER_TRIAGE_LABEL"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEW_MOVER_MAINTAINER"),
