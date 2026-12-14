@@ -302,6 +302,15 @@ export const render = ({ output }) => {
   const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
   const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
   const linkRow = { ...row, textDecoration: "none", color: C.text };
+  // A paired row (an issue carrying its furthest-along PR) stacks two compact
+  // lines inside one row-level link; an unpaired row stays the one-line flex
+  // row above. Line 2 repeats a hidden chevron strip so its kind column lands
+  // under the title column without a magic indent.
+  const pairRow = { ...linkRow, flexDirection: "column", alignItems: "stretch" };
+  const line = { display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, width: "100%" };
+  const kindCol = { flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W };
+  const titleCol = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text };
+  const metaCol = { marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" };
   // Persisted, drag-resizable body height and card width (bottom-right grip
   // below the rows). The grip tracks both axes: horizontal drag widens the
   // card, vertical drag grows the scroll body.
@@ -371,6 +380,8 @@ export const render = ({ output }) => {
           >
             {items.map((it, i) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
+              const paired = !!it.PR;
+              const prLabel = it.prTitle || `PR #${it.PR}`;
               // Needs-human rows deep-link to the hive's activity monitor where
               // the real decisions (approve, adopt, let hive decide) live — the
               // widget token is read-only by design, so it never mutates.
@@ -383,28 +394,38 @@ export const render = ({ output }) => {
                   href={href || undefined}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={linkRow}
+                  style={paired ? pairRow : linkRow}
                   title={
                     (it.needsHuman ? "Needs you — click to decide in the hive dashboard. " : "") +
                     (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
-                    (href || label)
+                    (href || label) +
+                    (paired ? " · paired with " + prLabel : "")
                   }
                 >
-                  <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
-                  <span style={{ flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W }}>
-                    {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                  <span style={line}>
+                    <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
+                    <span style={kindCol}>
+                      {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                    </span>
+                    <span style={titleCol}>
+                      {label}
+                    </span>
+                    {it.needsHuman && (
+                      <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
+                        {NH_CHIP}
+                      </span>
+                    )}
+                    <span style={metaCol}>
+                      {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
+                    </span>
                   </span>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text }}>
-                    {label}
-                  </span>
-                  {it.needsHuman && (
-                    <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
-                      {NH_CHIP}
+                  {paired && (
+                    <span style={line}>
+                      <span style={{ ...chev, visibility: "hidden" }} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
+                      <span style={kindCol}>PR #{it.PR}</span>
+                      <span style={{ ...titleCol, color: C.muted }}>{prLabel}</span>
                     </span>
                   )}
-                  <span style={{ marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" }}>
-                    {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
-                  </span>
                 </a>
               );
             })}

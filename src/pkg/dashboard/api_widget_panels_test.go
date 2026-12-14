@@ -407,6 +407,11 @@ func TestWidgetActivityDetailCountsMonitorRows(t *testing.T) {
 	if pr, _ := first["pr"].(float64); pr != 2 {
 		t.Errorf("pr = %v, want 2 (the PR drawn on the row)", first["pr"])
 	}
+	// The paired PR's title rides along so the widget can draw both identities:
+	// the issue's own title stays on line 1, the PR's on line 2.
+	if title, _ := first["prTitle"].(string); title != "its PR" {
+		t.Errorf("prTitle = %q, want %q (the paired PR's title)", first["prTitle"], "its PR")
+	}
 	if nh, _ := first["needsHuman"].(bool); !nh || first["needsHumanReason"] != "needs approval" {
 		t.Errorf("row needsHuman/reason = %v/%v, want the nested PR's ask", first["needsHuman"], first["needsHumanReason"])
 	}
@@ -422,6 +427,37 @@ func TestWidgetActivityDetailCountsMonitorRows(t *testing.T) {
 	}
 	if _, ok := second["pr"]; ok {
 		t.Errorf("a row with no PR drawn on it names one: %v", second)
+	}
+	if _, ok := second["prTitle"]; ok {
+		t.Errorf("an unpaired row must not carry a prTitle: %v", second)
+	}
+}
+
+// TestWidgetActivityDetailPRWithoutKnownIssueStaysSingle: a PR nested under an
+// issue the tracker does not draw as a row must not fabricate a pair — it
+// stays one single-entry row, and no prTitle is invented.
+func TestWidgetActivityDetailPRWithoutKnownIssueStaysSingle(t *testing.T) {
+	s := govServer(t)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 7, Kind: "pr", Title: "orphan PR", Stage: 50, NestedUnder: 999},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want the single PR row: %v", len(items), items)
+	}
+	row, _ := items[0].(map[string]any)
+	if num, _ := row["number"].(float64); num != 7 || row["kind"] != "pr" {
+		t.Errorf("row = %v, want PR #7", row)
+	}
+	if _, ok := row["pr"]; ok {
+		t.Errorf("a PR with no known issue must not borrow a pair: %v", row)
+	}
+	if _, ok := row["prTitle"]; ok {
+		t.Errorf("a PR with no known issue must not name a paired title: %v", row)
 	}
 }
 
