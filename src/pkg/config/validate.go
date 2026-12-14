@@ -73,6 +73,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateRepoIgnorePaths(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.IgnorePaths); err != nil {
 			return err
 		}
+		if err := ValidateRepoPolicyClanker(rp); err != nil {
+			return err
+		}
+	}
+	// The reporter-trust block is validated at load as well as on the
+	// dashboard save, so a typo in hive.yaml cannot silently widen or narrow
+	// a trust set the running hive then acts on (#23935).
+	if err := ValidateReporterTrust(c.Project.IssueFilter.ReporterTrust); err != nil {
+		return err
 	}
 	if err := ValidateMergeFrontTimeout("project", c.Project.MergeFrontTimeout); err != nil {
 		return err

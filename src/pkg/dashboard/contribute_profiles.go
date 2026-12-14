@@ -506,6 +506,28 @@ func ContributorTrustTierByLogin(login string) (tier string, ok bool) {
 	return p.TrustTier, true
 }
 
+// ContributorTierAndVerifiedByLogin returns the contributor registry's tier
+// for a GitHub login and whether the profile has proven it owns that login
+// (GitHubVerifiedAt set), or ok=false when the login has no profile. It is
+// the registry read behind the clanker-requested policy's tier approval
+// source (hivecommons/hive#23935): a tier approves only a verified login,
+// and a revoked profile never approves (the caller checks the tier).
+func ContributorTierAndVerifiedByLogin(login string) (tier string, verified bool, ok bool) {
+	login = strings.TrimSpace(strings.TrimPrefix(login, "@"))
+	if login == "" {
+		return "", false, false
+	}
+	p := findContributor(login)
+	if p == nil || !strings.EqualFold(p.GitHubUsername, login) {
+		return "", false, false
+	}
+	return p.TrustTier, strings.TrimSpace(p.GitHubVerifiedAt) != "", true
+}
+
+// ContributorTierRevoked is the terminal tier a revoked contributor profile
+// carries; it never approves anything.
+const ContributorTierRevoked = "revoked"
+
 func registrationTokenFromAuthorization(r *http.Request) string {
 	authz := r.Header.Get("Authorization")
 	if strings.HasPrefix(authz, "Bearer ") {
