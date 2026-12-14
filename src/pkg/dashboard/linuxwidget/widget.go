@@ -10,7 +10,7 @@
 // The sources are never patched. Each package is the target's common files,
 // the widget's own metadata, the shared logic core wrapped for the target's
 // script dialect, and one generated config.js holding the hive address, the
-// widget key, the skin mode and the refresh interval as JSON literals. A
+// widget key, the hive label, the skin mode and the refresh interval as JSON literals. A
 // reviewer can therefore see that a package's only per-hive content is that
 // one file.
 package linuxwidget
@@ -141,6 +141,9 @@ type Config struct {
 	HiveURL  string
 	Key      string
 	SkinMode string
+	// HiveLabel is the short hive name shown on the card, the tooltip, the
+	// Plasma title and the GNOME indicator name; empty shows no label.
+	HiveLabel string
 	// RefreshMs overrides the widget's default refresh; 0 keeps the default.
 	RefreshMs int
 }
@@ -236,6 +239,7 @@ func Render(cfg Config) (Package, error) {
 		{"HIVE_URL", jsString(cfg.HiveURL)},
 		{"WIDGET_KEY", jsString(cfg.Key)},
 		{"SKIN_MODE", jsString(skinMode)},
+		{"HIVE_LABEL", jsString(strings.TrimSpace(cfg.HiveLabel))},
 		{"REFRESH_MS", fmt.Sprintf("%d", refresh)},
 		{"WIDGET_ID", jsString(w.ID)},
 		{"TARGET", jsString(cfg.Target)},
@@ -361,7 +365,11 @@ func InstallCommand(pkg Package, archive []byte) (string, error) {
 	switch pkg.Target {
 	case TargetKDE:
 		return "t=$(mktemp --suffix=.plasmoid) && printf '%s' '" + b64 + "' | base64 -d > \"$t\" && " +
-			"(kpackagetool6 -t Plasma/Applet -u \"$t\" 2>/dev/null || kpackagetool6 -t Plasma/Applet -i \"$t\"); " +
+			"if kpackagetool6 -t Plasma/Applet -s " + pkg.ID + " >/dev/null 2>&1; then " +
+			"kpackagetool6 -t Plasma/Applet -u \"$t\"; " +
+			"else " +
+			"kpackagetool6 -t Plasma/Applet -i \"$t\"; " +
+			"fi; " +
 			"rm -f \"$t\"", nil
 	case TargetGNOME:
 		return "t=$(mktemp --suffix=.zip) && printf '%s' '" + b64 + "' | base64 -d > \"$t\" && " +

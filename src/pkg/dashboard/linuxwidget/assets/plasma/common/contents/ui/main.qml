@@ -25,11 +25,11 @@ PlasmoidItem {
     // Plasma's colour scheme decides light or dark: a dark window background
     // picks the skin's dark palette.
     readonly property bool preferDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
-    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml")
+    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml", Cfg.HIVE_LABEL)
     readonly property var pal: card.palette
 
-    Plasmoid.title: card.title
-    toolTipMainText: "Hive · " + card.title
+    Plasmoid.title: card.heading
+    toolTipMainText: "Hive · " + card.heading
     toolTipSubText: card.compact.text
     switchWidth: Kirigami.Units.gridUnit * 10
     switchHeight: Kirigami.Units.gridUnit * 8
@@ -130,7 +130,7 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 spacing: 6
                 Text {
-                    text: root.card.title
+                    text: root.card.heading
                     color: root.pal.text
                     font.family: root.pal.font
                     font.pixelSize: 13

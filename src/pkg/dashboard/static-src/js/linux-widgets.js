@@ -5,8 +5,8 @@
        Linux widget key, so a Linux export never disconnects another widget
        (Linux, macOS or iPhone). The same dialog lists the Linux keys and
        revokes any one after an in-app confirmation. Copy-based like every
-       other export: no browser download, no native dialog. The macOS
-       "⬇ Widget" and iPhone entries keep their own code. */
+       other export: no browser download, no native dialog. The
+       "⬇ macOS widgets" and iPhone entries keep their own code. */
     const LINUX_WIDGET_IDS = ['hive-status', 'activity', 'activity-detail', 'contributors', 'cost', 'customers', 'governor'];
     const LINUX_WIDGET_LABELS = {
       'hive-status': 'Hive status', 'activity': 'Activity', 'activity-detail': 'Activity detail',
@@ -46,6 +46,8 @@
             <label class="linux-widgets-choice"><input type="radio" name="linux-widgets-skin" value="pin"> Pin the current skin</label>
           </fieldset>
           <label class="linux-widgets-group">Key name <input type="text" id="linux-widgets-name" maxlength="64" placeholder="KDE" autocomplete="off"></label>
+          <label class="linux-widgets-group">Hive label <input type="text" id="linux-widgets-label" maxlength="24" placeholder="this hive's name" autocomplete="off"></label>
+          <p class="iphone-widget-note">The label is shown small on every card, so widgets from several hives are easy to tell apart. Leave it empty to use the hive's name.</p>
           <p class="iphone-widget-note">Keys are named "&lt;name&gt; · &lt;widget&gt;". Leave the name empty to use the desktop's name.</p>
           <button data-ux-tier="intermediate" type="button" class="hv-btn btn-primary btn-sm" id="linux-widgets-create" data-action="linuxWidgetsCreate">Create keys + commands</button>
           <div id="linux-widgets-results" class="linux-widgets-results" aria-live="polite"></div>
@@ -96,6 +98,9 @@
       const nameEl = document.getElementById('linux-widgets-name');
       const name = nameEl ? nameEl.value.trim() : '';
       if (name) params.set('name', name);
+      const labelEl = document.getElementById('linux-widgets-label');
+      const hiveLabel = labelEl ? labelEl.value.trim() : '';
+      if (hiveLabel) params.set('label', hiveLabel);
       if (btn) btn.dataset.busy = '1';
       let resp;
       try {

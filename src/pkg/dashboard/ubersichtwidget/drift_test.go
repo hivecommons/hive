@@ -2,7 +2,9 @@ package ubersichtwidget
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -138,15 +140,21 @@ func TestKnownAndDigestLine(t *testing.T) {
 }
 
 // TestRenderStampsVersionMarker: an exported file carries the same release
-// marker the source endpoint serves, so its updater compares equal on the
-// first run instead of rewriting the freshly exported file.
+// marker and build time the source endpoint serves, so its updater compares
+// equal on the first run instead of rewriting the freshly exported file.
 func TestRenderStampsVersionMarker(t *testing.T) {
+	saved := buildTimeUnix
+	defer func() { buildTimeUnix = saved }()
+	buildTimeUnix = 1700000000
 	out, err := Render(Config{HiveURL: "https://hive.example.com", WidgetToken: "hwt_x"})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	if !strings.Contains(out, DigestLine("hive-status")) {
 		t.Errorf("rendered widget is missing %q", DigestLine("hive-status"))
+	}
+	if !strings.Contains(out, BuiltAtMarkerPrefix+"1700000000;") {
+		t.Errorf("rendered widget is missing %q", BuiltAtMarkerPrefix+"1700000000;")
 	}
 	if strings.Contains(out, "sha256:unknown") {
 		t.Error("rendered widget still carries the authoring placeholder marker")
@@ -218,11 +226,99 @@ func TestRenderRefusesMissingConfigurationLine(t *testing.T) {
 		`const WIDGET_TOKEN = "";`,
 		`const SKIN_MODE = "follow";`,
 		`const PANELS = ["governor", "agents", "repos"];`,
+		`const WIDGET_BUILT_AT = 0;`,
 	} {
 		source = strings.Replace(saved, line, "", 1)
 		if _, err := Render(Config{HiveURL: "https://hive.example.com", WidgetToken: "hwt_x"}); err == nil {
 			t.Errorf("Render must refuse a widget source missing %q", line)
 		}
+	}
+}
+
+// TestEveryShippedWidgetCarriesBuiltAtLine pins the monotonic-update contract:
+// every shipped widget records its install build time in a WIDGET_BUILT_AT
+// line the updater can grep, and that line is outside the preserved config
+// block so a self-update adopts the served value instead of carrying the old
+// one forward.
+func TestEveryShippedWidgetCarriesBuiltAtLine(t *testing.T) {
+	for _, name := range Names() {
+		raw := widgetSources[name]
+		if !builtAtMarkerRE.MatchString(raw) {
+			t.Errorf("%s: missing a %q line", name, BuiltAtMarkerPrefix)
+			continue
+		}
+		if !strings.Contains(raw, "\n"+BuiltAtMarkerPrefix+"0;\n") {
+			t.Errorf("%s: the authoring copy must carry %q as its placeholder", name, BuiltAtMarkerPrefix+"0;")
+		}
+		start := strings.Index(raw, "hive-widget-config:start")
+		end := strings.Index(raw, "hive-widget-config:end")
+		line := strings.Index(raw, "\n"+BuiltAtMarkerPrefix)
+		if start < 0 || end < 0 || line < 0 {
+			t.Fatalf("%s: missing config markers or built-at line", name)
+		}
+		if line > start && line < end {
+			t.Errorf("%s: WIDGET_BUILT_AT must be outside the config block, or a self-update would keep the old value", name)
+		}
+	}
+}
+
+// TestSourceForStampsBuiltAt: the served source carries this binary's build
+// time in its WIDGET_BUILT_AT line, replacing the authoring placeholder, at
+// every value including the unknown-build 0.
+func TestSourceForStampsBuiltAt(t *testing.T) {
+	saved := buildTimeUnix
+	defer func() { buildTimeUnix = saved }()
+	for _, built := range []int64{0, 1700000000, 1893456000} {
+		buildTimeUnix = built
+		want := BuiltAtMarkerPrefix + strconv.FormatInt(built, 10) + ";"
+		for _, name := range Names() {
+			src, _, ok := SourceFor(name)
+			if !ok {
+				t.Fatalf("%s: SourceFor reported unknown", name)
+			}
+			if !strings.Contains(src, want) {
+				t.Errorf("%s: served source is missing %q", name, want)
+			}
+			if got := len(builtAtMarkerRE.FindAllString(src, -1)); got != 1 {
+				t.Errorf("%s: served source must carry exactly one built-at line, found %d", name, got)
+			}
+		}
+	}
+}
+
+// TestDetectBuildTimePrefersStamp pins the ordering of the two sources of
+// truth: the release build's ldflag stamp wins, and a malformed stamp is
+// ignored rather than trusted.
+func TestDetectBuildTimePrefersStamp(t *testing.T) {
+	saved := buildTimeStamp
+	defer func() { buildTimeStamp = saved }()
+	buildTimeStamp = "1700000000"
+	if got := detectBuildTimeUnix(); got != 1700000000 {
+		t.Errorf("detectBuildTimeUnix() with the stamp = %d, want 1700000000", got)
+	}
+	buildTimeStamp = "not-a-time"
+	if got := detectBuildTimeUnix(); got == 1700000000 {
+		t.Error("a malformed stamp must be ignored, not parsed as the build time")
+	}
+}
+
+// TestDigestIgnoresBuiltAt: the digest is a pure function of the source, so it
+// must not move when the build time (which changes every build) does. It is
+// the SHA-256 of the source with both marker lines removed.
+func TestDigestIgnoresBuiltAt(t *testing.T) {
+	saved := buildTimeUnix
+	defer func() { buildTimeUnix = saved }()
+	buildTimeUnix = 1700000000
+	first := Digest("activity")
+	buildTimeUnix = 1893456000
+	if again := Digest("activity"); again != first {
+		t.Errorf("digest changed with the build time: %q vs %q", first, again)
+	}
+	raw := widgetSources["activity"]
+	stripped := builtAtMarkerRE.ReplaceAllString(versionMarkerRE.ReplaceAllString(raw, ""), "")
+	sum := sha256.Sum256([]byte(stripped))
+	if want := hex.EncodeToString(sum[:]); first != want {
+		t.Errorf("digest = %q, want %q over the marker-stripped source", first, want)
 	}
 }
 

@@ -22,7 +22,7 @@ exception of hive status.
 | --- | --- | --- | --- |
 | Hive status | `/api/widget/summary`, `/api/widget/governor` | Agent states (running out of total, each agent's state), governor status and mode, queue, next kick, budget bar, and the your-turn counts. | 5 s |
 | Activity | `/api/widget/activity` | Merges, opened PRs and created issues, a sparkline, and the latest runs. | 15 s |
-| Activity detail | `/api/widget/activity-detail` | The BP issues/PRs split (or the single backlog number on an older hive), needs-human and moving counts, and each open item with its lane chevrons, NH chip and age. | 30 s |
+| Activity detail | `/api/widget/activity-detail` | The BP issues/PRs split (or the single backlog number on an older hive), needs-human, on-hold and moving counts, and each open item with its lane chevrons, NH and H chips, age, and the row's decision affordances (Let hive decide, Approve / Approve and let hive merge, Accept triage, Hold / Release hold). A decision is a labelled link to that exact item in the dashboard activity monitor — the widget token is read-only, so the action runs there. | 30 s |
 | Contributors | `/api/widget/contributors` | Registered, online, active and PR counters, and the top contributors by PRs. | 30 s |
 | Cost | `/api/widget/cost` | Estimated total, this hour, today and this week, the budget bar with projection, a spend sparkline, and up to four remaining-usage horseshoes. | 30 s |
 | Customers | `/api/widget/customers` | Derived aggregates only: total and 30-day growth, new and active counts, a sparkline, and engagement levels. | 60 s |
@@ -52,7 +52,10 @@ dashboard's **Linux widgets** dialog, which creates a new key.
    (owners only; the export shows a new key's value).
 2. Pick the desktop (**KDE Plasma** or **GNOME**), the widgets (one, several or
    all seven), the skin mode (follow the hive's look, or pin the current skin)
-   and, optionally, a key name.
+   and, optionally, a key name and a hive label. The label (default: the
+   hive's name, shortened) is shown small in each card header, in the tooltip,
+   in the Plasma widget title and in the GNOME indicator name, so widgets from
+   several hives are easy to tell apart.
 3. Choose **Create keys + commands**. Each widget gets its own key and one
    install command. **Copy install command** copies it; **Show command** opens
    it in the in-app viewer; **Files** shows the package files for review.

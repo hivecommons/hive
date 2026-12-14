@@ -54,6 +54,28 @@ resource "linode_lke_cluster" "hive_ci" {
       max = var.runner_pool_max
     }
   }
+
+  # Second runner pool for the `hive-runners-lke-b` scale set (README, "Two
+  # pools"). Appended after the first runner pool on purpose: LKE identifies
+  # pools by their position in this list, so adding this one at the end leaves
+  # `arc-system` and `runners` at index 0 and 1 and does not recreate either.
+  # Set runner_b_pool_enabled=false to skip it (for example when the pool was
+  # created outside Terraform and has not been imported yet).
+  dynamic "pool" {
+    for_each = var.runner_b_pool_enabled ? [1] : []
+    content {
+      type  = var.runner_b_pool_type
+      count = var.runner_b_pool_count
+      tags  = ["runners-b"]
+      labels = {
+        "hive-ci-runner-b" = "true"
+      }
+      autoscaler {
+        min = var.runner_b_pool_min
+        max = var.runner_b_pool_max
+      }
+    }
+  }
 }
 
 locals {

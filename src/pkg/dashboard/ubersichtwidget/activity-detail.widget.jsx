@@ -13,10 +13,13 @@
 // The taller companion to the activity panel: the hive's work lanes (the same
 // chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
 // PR in progress → CI / Review → Merge queue → Merged), every Activity Monitor
-// row as a compact chevron progression with its age in the lane, and the rows
-// parked on a person flagged NH and counted in the header ("3 need you"). The
-// queue count is the monitor's row count (a PR drawn on its issue's row is one
-// row, not two), so it reads what the monitor's header pill reads. Skin-aware
+// row as one compact line — chevrons, kind/number, an ellipsised title, an
+// inline PR chip when the row folds a PR, the lane and age, and the row's
+// decision affordances as single letters (a approve, l let hive decide, m
+// merge, h hold) — and the rows parked on a person flagged NH and counted in
+// the header ("3 need you"). The queue count is the monitor's row count (a PR
+// drawn on its issue's row is one row, not two), so it reads what the
+// monitor's header pill reads. Skin-aware
 // (RFC #22969 S-51): the palette, fonts and radius come from
 // GET /api/widget/skin, re-read at most every SKIN_REFRESH_S seconds. Offline
 // or unauthenticated, the widget keeps the plain palette below and shows
@@ -42,9 +45,14 @@ const STORAGE_KEY = "hive-activity-detail-widget-pos";
 // It only ever rewrites a file that carries this widget's hive-widget-name
 // marker, or, for a pre-updater install, the exact legacy header line below
 // (that install migrates once and then carries the marker). A file with
-// neither is someone else's widget and is never touched. Set AUTOUPDATE =
-// false to opt out. Fail-safe: any fetch, parse or write error leaves this
-// file exactly as it is and the widget keeps rendering.
+// neither is someone else's widget and is never touched. Updates are
+// monotonic: the hive sends its build time in X-Hive-Widget-Built-At and this
+// file records the time it was installed in WIDGET_BUILT_AT; only a strictly
+// newer build replaces it, so a hive running an older build can never
+// downgrade a newer install. A hive too old to send that header may still
+// upgrade a file that has not recorded a built-at yet. Set AUTOUPDATE = false
+// to opt out. Fail-safe: any fetch, parse or write error leaves this file
+// exactly as it is and the widget keeps rendering.
 const AUTOUPDATE = true;
 const UPDATE_INTERVAL_S = 86400; // at most once a day
 const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
@@ -55,6 +63,12 @@ const WIDGET_NAME = "activity-detail";
 const WIDGET_FILE = "activity-detail.widget.jsx";
 const UPDATE_STAMP = "/tmp/hive-widget-update-activity-detail.stamp";
 const LEGACY_HEADER = "// Hive Activity Detail — Übersicht widget (focused panel)";
+
+// WIDGET_BUILT_AT: the build time (unix seconds) of the hive that wrote this
+// file, stamped by the export and by every self-update. The updater only
+// accepts a source whose hive is strictly newer, so an older hive cannot
+// downgrade this file. 0 means "not recorded" (an authoring copy).
+const WIDGET_BUILT_AT = 0;
 
 // The updater is plain POSIX shell run by Ubersicht's bash-backed command
 // runner (the command runs with the widgets root as its working directory).
@@ -80,7 +94,27 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
       if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
         NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
         OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
-        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
+        # Monotonic update guard: X-Hive-Widget-Built-At is the hive binary's
+        # build time (unix seconds). A source may replace this file only when
+        # its build is strictly newer than the WIDGET_BUILT_AT this file
+        # records, so a hive running an older build can never downgrade a
+        # newer install. A file with no WIDGET_BUILT_AT line migrates once. A
+        # missing or malformed header is treated as unknown: it can still
+        # perform that one-time migration, but never a downgrade. Any
+        # fetch/parse/compare error leaves the file untouched.
+        NEW_BUILT=$(grep -i "^X-Hive-Widget-Built-At:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        case "$NEW_BUILT" in ""|*[!0-9]*) NEW_BUILT="" ;; esac
+        OLD_BUILT_LINE=$(grep -m1 "^const WIDGET_BUILT_AT = " "$SELF")
+        OLD_BUILT=$(printf "%s" "$OLD_BUILT_LINE" | tr -cd "0-9")
+        REPLACE=0
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ]; then
+          if [ -n "$NEW_BUILT" ] && [ -n "$OLD_BUILT" ]; then
+            if [ "$NEW_BUILT" -gt "$OLD_BUILT" ]; then REPLACE=1; fi
+          elif [ -z "$OLD_BUILT_LINE" ]; then
+            REPLACE=1
+          fi
+        fi
+        if [ "$REPLACE" = "1" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$BODY" ); then
           CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
           if [ -n "$CFG" ]; then
             awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
@@ -89,7 +123,7 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
               MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
               if [ -n "$MERGED" ]; then
                 awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
-                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$MERGED" ); then
                   SUFFIX="__UPDATE_BACKUP_SUFFIX__"
                   cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
                   mv -f "$MERGED" "$SELF" 2>/dev/null
@@ -136,13 +170,21 @@ const HEIGHT_MIN = 120;
 const HEIGHT_MAX = 900;
 const HEIGHT_DEFAULT = 260;
 const WIDTH_KEY = "hive-activity-detail-widget-width";
-const WIDTH_MIN = 280;
+// Every row is one line tall, so the floor is wide enough for the fixed parts
+// of that line (chevrons, kind/number, PR chip, hold/NH indicators, lane/age,
+// four letter affordances) and still leaves the title a few characters.
+const WIDTH_MIN = 380;
 const WIDTH_MAX = 900;
-const WIDTH_DEFAULT = 480; // wide enough for the kind column, chevrons and a readable title
+const WIDTH_DEFAULT = 560;
 const KIND_MIN_W = 54; // reserve a stable column for "issue #123" / "PR #456"
+const ROW_LINE_H = 18; // one row, one line: a fixed height, never a second line
+const PAIR_CHIP_MAX_W = 64; // "PR #12345" fits; a longer number ellipsises
+const META_MAX_W = 88; // lane name + age ellipsise rather than push the title out
+const ACTION_CHIP_SIZE = 14; // the letter affordance's square, in px
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
 const NH_CHIP = "NH";
+const HOLD_CHIP = "h"; // the hold indicator and the hold toggle share the letter
 const AGE_MIN_UNIT = 60;
 const AGE_HOUR_UNIT = 3600;
 const AGE_DAY_UNIT = 86400;
@@ -346,6 +388,21 @@ function widgetErrorCard(C, code) {
   );
 }
 
+// monitorHref is the dashboard Activity Monitor filtered to exactly one row:
+// the am.kind / am.repo / am.q parameters (hivecommons/hive#15924) make the
+// monitor show only that item, matched by kind, repo and number. The widget
+// token is read-only by design, so a decision affordance opens this URL and
+// the action runs in the dashboard under the operator's own session.
+const monitorHref = (it) => {
+  const origin = String(HIVE_URL || "").replace(/\/+$/, "");
+  if (!origin) return "#activity-monitor-section";
+  const params = [];
+  if (it && it.kind) params.push("am.kind=" + encodeURIComponent(it.kind));
+  if (it && it.repo) params.push("am.repo=" + encodeURIComponent(it.repo));
+  if (it && it.number) params.push("am.q=" + encodeURIComponent(String(it.number)));
+  return params.length ? `${origin}/?${params.join("&")}#activity-monitor-section` : `${origin}/#activity-monitor-section`;
+};
+
 // ageWord renders a lane age in seconds as a compact "3m" / "2h" / "5d".
 const ageWord = (sec) => {
   const s = Number(sec) || 0;
@@ -365,6 +422,62 @@ const chevrons = (C, laneCount, lane) => {
     </span>
   ));
 };
+
+// ── Decision letters ──
+// Each decision affordance is one letter, matching the operator's key map, so
+// a row's actions read the same in the widget as on the keyboard: a approve,
+// l let hive decide, m merge, h hold (release on a held row). The payload
+// names the actions it offers and whether the server allows them (a held row's
+// "Let hive decide" is off); the widget only letter-izes verbs in this table.
+// A verb outside it — Accept triage, whose dialog the dashboard owns — keeps
+// its home in the dashboard's row menu, reached from the row's identity link.
+// hive-widget-actions:start
+const ACTION_LETTERS = [
+  { action: "decide:approve", letter: "a", name: "Approve" },
+  { action: "decide:delegate", letter: "l", name: "Let hive decide" },
+  { action: "decide:merge-now", letter: "m", name: "Merge" },
+  { action: "decide:queue-merge", letter: "m", name: "Merge" },
+  { action: "hold", letter: "h", name: "Hold" },
+  { action: "release", letter: "h", name: "Release hold" },
+];
+
+// Pure: the table entry for one payload action, or null when the widget does
+// not letter it.
+function hiveWidgetActionLetter(action) {
+  const a = String(action || "");
+  for (let i = 0; i < ACTION_LETTERS.length; i++) {
+    if (ACTION_LETTERS[i].action === a) return ACTION_LETTERS[i];
+  }
+  return null;
+}
+
+// Pure: the letter affordances one row shows, in the payload's order. One
+// chip per letter: merge-now and queue-merge are the same verb to the
+// operator, so an enabled twin replaces a disabled one rather than drawing two
+// `m`s. `enabled` keeps the server's answer; a disabled letter renders muted
+// with the server's reason and links nowhere.
+function hiveWidgetRowActions(it) {
+  const list = Array.isArray(it && it.decisions) ? it.decisions : [];
+  const byLetter = {};
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const dec = list[i] || {};
+    const spec = hiveWidgetActionLetter(dec.action);
+    if (!spec) continue;
+    const entry = {
+      letter: spec.letter,
+      name: spec.name,
+      action: String(dec.action || ""),
+      enabled: dec.enabled !== false,
+      reason: String(dec.reason || ""),
+    };
+    const at = byLetter[entry.letter];
+    if (at === undefined) { byLetter[entry.letter] = out.length; out.push(entry); continue; }
+    if (!out[at].enabled && entry.enabled) out[at] = entry;
+  }
+  return out;
+}
+// hive-widget-actions:end
 
 let pos = POSITION;
 try { const s = localStorage.getItem(STORAGE_KEY); if (s) pos = JSON.parse(s); } catch (e) { /* ignore */ }
@@ -441,17 +554,55 @@ export const render = ({ output }) => {
   };
   const header = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, letterSpacing: 1, marginBottom: 8 };
   const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
-  const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
-  const linkRow = { ...row, textDecoration: "none", color: C.text };
-  // A paired row (an issue carrying its furthest-along PR) stacks two compact
-  // lines inside one row-level link; an unpaired row stays the one-line flex
-  // row above. Line 2 repeats a hidden chevron strip so its kind column lands
-  // under the title column without a magic indent.
-  const pairRow = { ...linkRow, flexDirection: "column", alignItems: "stretch" };
-  const line = { display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, width: "100%" };
+  // One row, one line. The row is a flex line of fixed height with nowrap and
+  // hidden overflow, so nothing can wrap into a second line — a narrow card
+  // ellipsises the title instead. The row container is a div, not an anchor:
+  // the identity (chevrons, kind/number, title) is the identity link, and the
+  // PR chip and the letter affordances are their own sibling anchors.
+  const rowLine = {
+    display: "flex", alignItems: "center", gap: 5, height: ROW_LINE_H,
+    minWidth: 0, flexWrap: "nowrap", whiteSpace: "nowrap", overflow: "hidden",
+    fontSize: 9, marginBottom: 2,
+  };
+  const identityLink = {
+    display: "flex", alignItems: "baseline", gap: 6, flex: "1 1 auto",
+    minWidth: 0, overflow: "hidden", textDecoration: "none", color: C.text,
+  };
   const kindCol = { flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W };
   const titleCol = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text };
-  const metaCol = { marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" };
+  const metaCol = {
+    marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap",
+    flex: "0 0 auto", maxWidth: META_MAX_W, overflow: "hidden", textOverflow: "ellipsis",
+  };
+  const chev = { letterSpacing: 0, fontSize: 10, whiteSpace: "nowrap", flex: "0 0 auto" };
+  // The paired PR is one compact chip on the same line; its title rides in the
+  // tooltip, never on the row.
+  const pairChip = {
+    flex: "0 0 auto", display: "inline-block", boxSizing: "border-box",
+    fontSize: 8, color: C.muted, textDecoration: "none",
+    border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 3px",
+    maxWidth: PAIR_CHIP_MAX_W, overflow: "hidden", textOverflow: "ellipsis",
+    whiteSpace: "nowrap", lineHeight: `${ROW_LINE_H - 6}px`,
+  };
+  // The hold indicator is a filled chip; the hold affordance in the action
+  // cluster is an outlined square, so "this row is held" never reads as the
+  // letter that holds it.
+  const holdIndicator = {
+    flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background,
+    background: C.info, borderRadius: 4, padding: "0 4px",
+    lineHeight: `${ROW_LINE_H - 6}px`,
+  };
+  const nhChip = { flex: "0 0 auto", fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" };
+  const actionCluster = { display: "flex", alignItems: "center", gap: 3, flex: "0 0 auto" };
+  const actionChip = (enabled) => ({
+    flex: "0 0 auto", display: "inline-block", boxSizing: "border-box",
+    width: ACTION_CHIP_SIZE, height: ACTION_CHIP_SIZE, textAlign: "center",
+    lineHeight: `${ACTION_CHIP_SIZE - 2}px`, fontSize: 8, fontWeight: 700,
+    borderRadius: 3, textDecoration: "none", background: "transparent",
+    border: `1px solid ${enabled ? C.accent : C.border}`,
+    color: enabled ? C.accent : C.muted,
+    whiteSpace: "nowrap",
+  });
   // Persisted, drag-resizable body height and card width (bottom-right grip
   // below the rows). The grip tracks both axes: horizontal drag widens the
   // card, vertical drag grows the scroll body.
@@ -480,7 +631,6 @@ export const render = ({ output }) => {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
-  const chev = { letterSpacing: 0, fontSize: 11, whiteSpace: "nowrap" };
 
   return (
     <div style={container} data-hive-widget>
@@ -512,6 +662,9 @@ export const render = ({ output }) => {
               <span>queue <b style={{ color: C.text }}>{(d && d.backlog) || 0}</b></span>
             )}
             <span>needs human <b style={{ color: nh > 0 ? C.warn : C.text }}>{nh}</b></span>
+            {d && d.onHold > 0 && (
+              <span>on hold <b style={{ color: C.info }}>{d.onHold}</b></span>
+            )}
             <span>moving <b style={{ color: C.ok }}>{(d && d.moving) || 0}</b></span>
           </div>
 
@@ -523,52 +676,96 @@ export const render = ({ output }) => {
               const label = (it.title || `${it.kind || "item"} #${it.number}`);
               const paired = !!it.PR;
               const prLabel = it.prTitle || `PR #${it.PR}`;
-              // Needs-human rows deep-link to the hive's activity monitor where
-              // the real decisions (approve, adopt, let hive decide) live — the
-              // widget token is read-only by design, so it never mutates.
-              const href = it.needsHuman
-                ? `${HIVE_URL}/#activity-monitor-section`
-                : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
+              const actions = hiveWidgetRowActions(it);
+              // Needs-human rows open this exact item in the hive's activity
+              // monitor where the decisions live; other rows open it on
+              // GitHub. The widget token is read-only by design, so the widget
+              // never mutates — every letter affordance below is a link to the
+              // dashboard item, where the action runs under the operator's own
+              // session.
+              const repoHref = it.repo && it.number
+                ? `https://github.com/${it.repo}/${it.kind === "pr" ? "pull" : "issues"}/${it.number}`
+                : null;
+              const href = it.needsHuman ? monitorHref(it) : repoHref;
+              const prHref = paired && it.repo
+                ? `https://github.com/${it.repo}/pull/${it.PR}`
+                : null;
               return (
-                <a
-                  key={i}
-                  data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}
-                  href={href || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={paired ? pairRow : linkRow}
-                  title={
-                    (it.needsHuman ? "Needs you — click to decide in the hive dashboard. " : "") +
-                    (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
-                    (href || label) +
-                    (paired ? " · paired with " + prLabel : "")
-                  }
-                >
-                  <span style={line}>
-                    <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
+                <div key={i} style={rowLine} data-hive-merge-key={hiveWidgetMergeKey(it) || undefined} data-hive-row>
+                  <a
+                    href={href || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={identityLink}
+                    title={
+                      (it.onHold ? "On hold — paused on purpose. " : "") +
+                      (it.needsHuman ? "Needs you — click to open this item in the hive dashboard. " : "") +
+                      (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
+                      (href || label) +
+                      (paired ? " · paired with " + prLabel : "")
+                    }
+                  >
+                    <span style={chev} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
                     <span style={kindCol}>
                       {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
                     </span>
                     <span style={titleCol}>
                       {label}
                     </span>
-                    {it.needsHuman && (
-                      <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
-                        {NH_CHIP}
-                      </span>
-                    )}
-                    <span style={metaCol}>
-                      {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
-                    </span>
-                  </span>
-                  {paired && (
-                    <span style={line}>
-                      <span style={{ ...chev, visibility: "hidden" }} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
-                      <span style={kindCol}>PR #{it.PR}</span>
-                      <span style={{ ...titleCol, color: C.muted }}>{prLabel}</span>
+                  </a>
+                  {paired && prHref && (
+                    <a
+                      href={prHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={pairChip}
+                      title={`PR #${it.PR} — ${prLabel}`}
+                      data-hive-pair-chip
+                    >
+                      PR #{it.PR}
+                    </a>
+                  )}
+                  {it.onHold && (
+                    <span style={holdIndicator} title="On hold — paused on purpose" data-hive-hold-indicator>
+                      {HOLD_CHIP}
                     </span>
                   )}
-                </a>
+                  {it.needsHuman && (
+                    <span style={nhChip} title="Needs you">
+                      {NH_CHIP}
+                    </span>
+                  )}
+                  <span style={metaCol}>
+                    {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
+                  </span>
+                  {actions.length > 0 && (
+                    <span style={actionCluster} data-hive-row-actions>
+                      {actions.map((act) => act.enabled ? (
+                        <a
+                          key={act.letter}
+                          href={monitorHref(it)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={actionChip(true)}
+                          title={`${act.name} — opens this item in the hive dashboard, where ${act.name} runs`}
+                          data-hive-action={act.letter}
+                        >
+                          {act.letter}
+                        </a>
+                      ) : (
+                        <span
+                          key={act.letter}
+                          style={actionChip(false)}
+                          title={`${act.name} — unavailable: ${act.reason || "not available on this row"}`}
+                          data-hive-action={act.letter}
+                          aria-disabled="true"
+                        >
+                          {act.letter}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </div>
               );
             })}
             {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}

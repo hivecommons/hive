@@ -263,6 +263,12 @@ type InvocationMeta struct {
 	// Effort is the reasoning effort (e.g. "low", "medium", "high", "minimal")
 	// requested at launch for backends that support it. Omitted when empty.
 	Effort string
+	// FusionTier is the effective Copilot Fusion tier (e.g. "high", "max")
+	// a relay reported for a Fusion (model=auto) run (hivecommons/hive#23915),
+	// rendered as "fusion_tier=<v>". Fusion has no reasoning effort, so the
+	// tier is never written into Effort. Omitted when empty (additive key), so
+	// existing signatures are unchanged.
+	FusionTier string
 	// AdvisorModel is the SECOND model that reviewed the work — omp's
 	// --advisor today (hivecommons/hive#7760) — rendered as "advisor=<model>".
 	// Omitted when the launch had no reviewer; a single-model backend's trailer
@@ -332,6 +338,7 @@ func (m InvocationMeta) pairs() []string {
 	add("agent", m.Agent)
 	add("backend", m.Backend)
 	add("model", m.Model)
+	add("fusion_tier", m.FusionTier)
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
@@ -732,6 +739,8 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.Model = value
 		case "effort":
 			meta.Effort = value
+		case "fusion_tier":
+			meta.FusionTier = value
 		case "advisor":
 			meta.AdvisorModel = NormalizeAttributionModel(value)
 		case "advisor_effort":

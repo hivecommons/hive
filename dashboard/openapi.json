@@ -42860,7 +42860,7 @@
           "Status"
         ],
         "summary": "Get a shipped widget's own source for self-update",
-        "description": "The current embedded source of one shipped Ubersicht widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) with its release digest in the X-Hive-Widget-Version response header and the matching hive-widget-version marker in the body. An installed widget fetches this on start and at most once a day, carries its configuration block into the new source and atomically replaces its own file; it never executes the payload. Read-only: accepts the owner-minted read-only widget token in the X-Hive-Widget-Token header (never a write credential), GET or HEAD only, and an unknown name is a 404.",
+        "description": "The current embedded source of one shipped Ubersicht widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) with its release digest in the X-Hive-Widget-Version response header, its build time in unix seconds in the X-Hive-Widget-Built-At response header (omitted when the build carries no vcs.time), and the matching hive-widget-version and WIDGET_BUILT_AT lines in the body. An installed widget fetches this on start and at most once a day, carries its configuration block into the new source and atomically replaces its own file; it never executes the payload. Updates are monotonic: the widget replaces its file only when the served build time is strictly newer than the WIDGET_BUILT_AT it records, so a hive running an older build cannot downgrade a newer install. Read-only: accepts the owner-minted read-only widget token in the X-Hive-Widget-Token header (never a write credential), GET or HEAD only, and an unknown name is a 404.",
         "parameters": [
           {
             "name": "name",
@@ -42875,7 +42875,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Widget source with the X-Hive-Widget-Version digest header",
+            "description": "Widget source with the X-Hive-Widget-Version digest header and the X-Hive-Widget-Built-At build-time header",
             "content": {
               "text/plain": {
                 "schema": {

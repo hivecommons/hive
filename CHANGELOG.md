@@ -11,6 +11,51 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.208.0)
+
+### Added
+
+- The activity-detail Übersicht widget now surfaces what a row is waiting on and what can be done about it: a short `H` chip on held rows (distinct from the amber `NH` chip, with the full sentence in the tooltip) and an `on hold` header count, plus a decision strip on every row naming the Activity Monitor's own verbs — `Let hive decide`, `Approve` / `Approve direction` / `Approve and let hive merge` / `Merge now`, `Accept triage`, and `Hold` / `Release hold` — each linking to that exact item in the dashboard activity monitor (`am.kind`/`am.repo`/`am.q`) where the action runs. The widget token stays read-only, so the widget offers the decision rather than mutating the hive itself; the activity-detail payload gains a `decisions` array with each action's id, label, enabled flag and disabled reason (#23909).
+
+### Changed
+
+- dashboard: the avatar menu's "⬇ Widget" export is labelled "⬇ macOS widgets" so the Übersicht export is easy to find next to the Linux and iPhone entries (#23888)
+- ci: route eleven automation workflows off the hosted runner queue (#23898)
+
+### Fixed
+
+- The KDE widget install command no longer prints a false "Error: Plugin ... is not installed" on first install ([#23875](https://github.com/hivecommons/hive/issues/23875)). Previously `kpackagetool6 -u` wrote that message to stdout (not stderr), so the `2>/dev/null` redirect didn't hide it; now the command first checks with `kpackagetool6 -s` whether the plasmoid is already installed and chooses `-u` or `-i` accordingly.
+- Keep paused reviewers configured and preserve their recorded verdicts, explain how to resume pending reviews, and show Claude login-detector pauses as one hive-level sign-in alert instead of per-PR missing-reviewer decisions.
+- spek publish: the Publish spec dialog shows the handed-over spec read-only with its RFC title instead of an editable file key, and an RFC plus plan over the 60 KiB combined limit now reports both sizes and how much to cut; the limit is stated in the session guidance (#23881, #23884)
+
+## 2026-12-14 (v6.207.0)
+
+### Added
+
+- Finished Inception (spek) sessions can now be archived from the session's ⋯ menu ([#23858](https://github.com/hivecommons/hive/issues/23858)). Archive is offered once a session has ended or failed; its pill leaves the session strip and its group heading (a group left with only archived sessions disappears) and moves under an **Archived (N)** expander, where it can still be opened read-only, resumed, started again, unarchived back into its original group, or deleted. Nothing on disk is removed. The flag is `archived_at` on the session record, set with `PATCH /api/sessions/{id}` `{"archived": true|false}` under the same creator-or-owner check as rename, so it survives hive restarts and shows the same in every browser; a resume clears it.
+
+### Changed
+
+- CI: the LKE runner cluster can now run a second self-hosted scale set (`hive-runners-lke-b`) on its own node pool (`runners-b`), so heavy lanes (docker image builds, integration suites, `-race` shards) can be split off for an independent failure domain and concurrency past the first pool's density ceiling. Operators apply the optional `runners-b` Terraform pool, install `hive-runners-lke-b-values.yaml`, and add the separate `HIVE_HEAVY_RUNNER_LABELS` variable last (`HIVE_RUNNER_LABELS` stays at the primary pool; the two are never combined, since a `runs-on` array is an AND); moving heavy lanes onto the new scale set is a follow-up workflow change. See `src/deploy/ci-runners/lke/README.md` ("Two pools").
+
+### Fixed
+
+- The weekly static model freshness report now reports every release line and separates verified drift from OpenRouter-only hints, so a CLI-only or newer upstream id no longer keeps the tracking issue actionable every week ([#23822](https://github.com/hivecommons/hive/issues/23822)).
+- The test-rest shard selector no longer fails closed when a partial PR diff selects no Go packages in a given bucket (e.g. workflow-only or docs-only PRs). Previously an empty `PKGS` value could reach the test step and trigger `empty package bucket — failing closed`; now the selector explicitly reports success without running tests for that bucket, while still failing closed for genuine analysis failures that fall back to the full suite. ([#23898](https://github.com/hivecommons/hive/pull/23898))
+- One contributor dropping an issue with no pull request no longer withholds it from every contributor for four hours ([#23906](https://github.com/hivecommons/hive/issues/23906)). The contributor who dropped it is kept off it for `governor.claims.reclaim_cooldown_s` (default 6h), and everyone else waits only the 10-minute failure window. The escalating no-PR hold (4h, 8h, … up to the with-PR cooldown) now starts when a second, different contributor drops the issue. An exit with no conclusion and no PR counts toward quarantine as `task_failed` does. With the reclaim cooldown turned off, the old global hold still applies.
+- Retry a stalled Copilot model-catalog request once on a fresh SDK connection, force-stopping the timed-out CLI while keeping the existing overall discovery deadline.
+
+## 2026-12-14 (v6.206.0)
+
+### Added
+
+- widgets: animate merges in the activity-detail bersicht widget (#23905)
+
+### Fixed
+
+- The Activity Monitor no longer describes a pull request at review as needing triage: an 018-open-for-discussion issue whose reporter still wears the lingering `needs-triage` label stopped offering Accept triage and stopped captioning its open contributor PR as "Triage needed", and a PR never renders an issue-only stage such as `stage/015-triage-needed` (cited evidence: [#23836](https://github.com/hivecommons/hive/pull/23836)). 015-triage-needed issues awaiting accept-or-close are unchanged.
+- skins: an expired session offers Sign in instead of a raw "Load failed" (#23882)
+
 ## 2026-12-14 (v6.205.0)
 
 ### Added

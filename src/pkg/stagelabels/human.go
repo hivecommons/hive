@@ -56,6 +56,10 @@ const (
 	VerdictRequiresHuman
 )
 
+// ReviewersPausedReason does not infer a pause's cause from configuration:
+// only live login-detector provenance can establish an expired sign-in.
+const ReviewersPausedReason = "the reviewer agents are paused; review resumes after an operator resumes them or, if Claude sign-in expired, signs the hive back in"
+
 // DCOState is what the DCO context said about the head.
 type DCOState int
 
@@ -128,6 +132,7 @@ type Evidence struct {
 	// turn that decision into a review wait.
 	WorkflowRunsHeld bool
 	Verdict          VerdictState
+	ReviewPaused     bool
 	Checks           CheckSummary
 	DCO              DCOState
 	// Sentinel is true when the sentinel alert label is on the PR.
@@ -823,7 +828,11 @@ func routeProgress(e Evidence) Route {
 	// A decision park (DecisionParked) is not waiting on the reviewer: a
 	// person was asked, so it stays at 085 below whatever the verdict.
 	if !e.DecisionParked && !e.WorkflowRunsHeld && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
-		return Route{Stage: ReviewPending, Reasons: []string{"no reviewer verdict for this head yet"}, Summary: summary}
+		reason := "no reviewer verdict for this head yet"
+		if e.ReviewPaused {
+			reason = ReviewersPausedReason
+		}
+		return Route{Stage: ReviewPending, Reasons: []string{reason}, Summary: summary}
 	}
 	var decide []string
 	// decideReason names the fork guard as the 085 reason, unless the

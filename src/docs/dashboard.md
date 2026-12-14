@@ -154,7 +154,7 @@ does. Two alert families come from the GitHub integration:
 
 ## Übersicht widget
 
-The account/avatar menu's **Export → ⬇ Widget** row exports a ready
+The account/avatar menu's **Export → ⬇ macOS widgets** row exports a ready
 `hive-status.widget/` for
 [Übersicht](https://github.com/felixhageloh/uebersicht) (owner only): the
 canonical widget source with this hive's origin, a freshly minted read-only
@@ -167,7 +167,16 @@ An installed Übersicht widget keeps itself current without a re-export or a
 manual re-copy. On start and at most once a day it fetches its own latest
 source from `GET /api/widget/source/<name>` with the same read-only widget
 token, compares the release digest in the `X-Hive-Widget-Version` header with
-the `hive-widget-version` marker in its file, and, only when they differ,
+the `hive-widget-version` marker in its file, and, when they differ, applies
+the monotonic guard before replacing: the `X-Hive-Widget-Built-At` header
+carries the serving binary's build time in unix seconds (Go's embedded
+`vcs.time`, stable for one build and newer with each newer build), and the
+widget only replaces itself when that value is strictly greater than the
+`WIDGET_BUILT_AT` line the file records. A hive running an older build
+therefore can never downgrade a newer install; an install that records no
+built-at yet (an older file, or a hive too old to send the header) migrates
+once. A missing or malformed header is treated as unknown and can only
+perform that one-time migration, never a downgrade. On an accepted update it
 carries its configuration block (`HIVE_URL`, `WIDGET_TOKEN`, `SKIN_MODE`,
 `POSITION`, `STORAGE_KEY`, and `PANELS` where the widget has it) into the new
 source, writes a `.bak` beside the file and atomically replaces it. Übersicht

@@ -23952,3 +23952,28 @@ test('#23658 sustained full memory pressure on an unchanged pane is reported bef
     fs.rmSync(cg.dir, { recursive: true, force: true });
   }
 });
+
+test('fusionTierFields reports the declared Copilot Fusion tier only for copilot (#23915)', () => {
+  // loadRelay restores process.env once the module is loaded, and
+  // fusionTierFields reads the env at call time, so declare the tier around
+  // the call itself rather than through loadRelay's `env`.
+  const prior = process.env.AGENT_COPILOT_FUSION_TIER;
+  const withTier = (relay, tier) => {
+    if (tier === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER;
+    else process.env.AGENT_COPILOT_FUSION_TIER = tier;
+    return relay.fusionTierFields();
+  };
+  let relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.deepStrictEqual(withTier(relay, ' High '), { fusion_tier: 'high' });
+    assert.deepStrictEqual(withTier(relay, undefined), {});
+    assert.deepStrictEqual(withTier(relay, 'not a tier!'), {});
+  } finally { teardown(relay); }
+  relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.deepStrictEqual(withTier(relay, 'high'), {});
+  } finally {
+    teardown(relay);
+    if (prior === undefined) delete process.env.AGENT_COPILOT_FUSION_TIER; else process.env.AGENT_COPILOT_FUSION_TIER = prior;
+  }
+});

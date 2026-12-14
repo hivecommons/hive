@@ -138,7 +138,20 @@ func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Req
 	if names == nil {
 		names = []string{}
 	}
-	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names})
+	// titles maps each readable name to its rfc.title so the dialog can show
+	// what will be filed (#23881). A file that cannot be read or has no
+	// title is left out and the dashboard falls back to the bare name.
+	titles := map[string]string{}
+	if reader, ok := rt.(sessionPublishRequestReader); ok {
+		for _, n := range names {
+			if req, err := reader.ReadPublishRequest(rec.ID, rec.Workspace, n); err == nil && req != nil {
+				if t := collapseSessionPublishTitle(req.RFC.Title); t != "" {
+					titles[n] = t
+				}
+			}
+		}
+	}
+	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names, "titles": titles})
 }
 
 // handleSessionPublishGuidance is POST /api/sessions/{id}/publish-guidance:

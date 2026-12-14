@@ -6725,6 +6725,16 @@ function modelStateFields(model) {
   return BACKEND === 'agy' && !model ? { model_state: 'unknown' } : {};
 }
 
+// fusionTierFields reports the Copilot Fusion tier the operator declared in
+// AGENT_COPILOT_FUSION_TIER (#23915), only for a copilot relay. Additive: an
+// unset or malformed value omits the field, so existing signatures are
+// unchanged and an older hub ignores it. The tier is never an effort.
+function fusionTierFields() {
+  if (BACKEND !== 'copilot') return {};
+  const tier = String(process.env.AGENT_COPILOT_FUSION_TIER || '').trim().toLowerCase();
+  return /^[a-z0-9_-]{1,32}$/.test(tier) ? { fusion_tier: tier } : {};
+}
+
 // reportedReasoningEffort is the effort sent to the hub (auth_response and
 // task_progress), as distinct from the effort put on the command line. It is
 // effectiveReasoningEffort() when that names one (the env var, agy's paired
@@ -7337,6 +7347,7 @@ function progressModelFields() {
   if (model) out.model = model;
   Object.assign(out, modelStateFields(model));
   out.reasoning_effort = reportedReasoningEffort();
+  Object.assign(out, fusionTierFields());
   // #22390: the provenance travels beside the value; an older hub ignores
   // it, and an older relay omitting it reads as unknown hub-side.
   out.reasoning_effort_source = reportedEffortSource();
@@ -14338,6 +14349,7 @@ function handleMessage(data, hub) {
         model: refreshDetectedModel(),
         // #21723: `default` when no effort is set or recorded by the CLI.
         reasoning_effort: reportedReasoningEffort(),
+        ...fusionTierFields(),
         // #22390: where that effort came from. Additive and optional; an
         // older hub ignores it, an older relay omits it (read as unknown).
         reasoning_effort_source: reportedEffortSource(),
@@ -15614,6 +15626,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     effectiveReasoningEffort,
     // Reported effort with the `default` fallback (hivecommons/hive#21723).
     reportedReasoningEffort,
+    fusionTierFields,
     // #22390 observed-effort surface: the per-backend readers, the
     // provenance reporter and the refresh, exported so the precedence and
     // the transcript shapes are tested behaviourally.

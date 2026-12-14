@@ -504,14 +504,14 @@ var HiveWidgetCore = (function () {
 
   // ---- card ----
   // card turns the poll results into everything a desktop file draws: the
-  // palette, the title, the live/offline marker, the compact panel text and
+  // palette, the title (and heading, the title with the hive label), the live/offline marker, the compact panel text and
   // the ordered blocks of the full card. results maps each polled path to
   // {code, data}; code 0 means the request failed. Colours are already in
   // the requested dialect, so the desktop file only assigns them.
 
   function block(type, fields) { fields.type = type; return fields; }
 
-  function cardFor(widget, results, skinSpec, preferDark, dialect) {
+  function cardFor(widget, results, skinSpec, preferDark, dialect, hiveLabel) {
     var def = WIDGETS[widget];
     if (!def) throw new Error("unknown widget " + widget);
     var res = results || {};
@@ -520,8 +520,10 @@ var HiveWidgetCore = (function () {
     var primary = fetchState(res[def.paths[0]]);
     var C = palette(primary.state === "ok" ? skinSpec : null, preferDark, dialect);
     var color = function (slot) { return C[slot] || C.muted; };
+    var label = str(hiveLabel).trim();
     var out = {
-      widget: widget, title: def.title, state: primary.state, code: primary.code,
+      widget: widget, title: def.title, label: label,
+      heading: label ? def.title + " \u00b7 " + label : def.title, state: primary.state, code: primary.code,
       palette: C, online: false,
       live: { text: "○ offline", color: C.error },
       compact: { text: "no data", color: C.muted },
