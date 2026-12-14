@@ -11850,6 +11850,47 @@ html[data-ff="phone"] .hive-row-menu {
         detail: 'Your session has expired or you are not signed in to this hive. Sign in again and retry — the request was NOT applied.',
         sign_in: '/'
       });
+
+      /* ---- One session-expired event, not one error per fetch ----
+         The 401 synthesis above made the expired session READABLE, but each
+         of the dozens of fetches a dashboard load makes still surfaced its
+         own failure: the shell rendered, every panel stayed data-dead, and
+         nothing on the page said why. The first opaqueredirect now latches
+         `_sessionExpired` and emits ONE 'hive:session-expired' event on
+         window; js/session-expired.js listens for it, stops the polling
+         intervals and shows the single sign-in affordance.
+
+         Once the latch is set, further guarded /api calls are answered with
+         the same synthetic 401 WITHOUT touching the network, so the pollers
+         (registered intervals, chat's timeout chain, raw setIntervals) stop
+         generating failures the moment the expired session is known. The
+         login machinery is exempt: the device flow is how a self-hosted hive
+         signs back in, and /status is how the session funnel classifies the
+         failure, so a sign-in started from the expired state can complete. */
+      let _sessionExpired = false;
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      function _sessionExpiredResponse() {
+        return new Response(SESSION_EXPIRED_BODY, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      function _markSessionExpired() {
+        if (_sessionExpired) return;
+        _sessionExpired = true;
+        try { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT)); } catch (e) {}
+      }
+      function _isSessionRecoveryRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return u.pathname.indexOf(SESSION_RECOVERY_PATH_PREFIX) === 0;
+      }
       function _isGuardedApiRequest(url) {
         let href = '';
         if (typeof url === 'string') href = url;
@@ -11866,13 +11907,13 @@ html[data-ff="phone"] .hive-row-menu {
       }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
+        // Known-expired session: answer locally instead of re-asking the
+        // gate. Recovery requests (login machinery) stay on the network.
+        if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
-        return new Response(SESSION_EXPIRED_BODY, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: { 'Content-Type': 'application/json' }
-        });
+        _markSessionExpired();
+        return _sessionExpiredResponse();
       }
 
       function _attachAuthHeader(opts) {
@@ -11927,7 +11968,13 @@ html[data-ff="phone"] .hive-row-menu {
         // there a 401/403 is a real session/authorization denial), and the
         // retry carries the entered token. A stored-but-stale token is dropped
         // and re-prompted exactly as before.
-        if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&
+        //
+        // A latched session expiry is NEITHER of those: the gate turned the
+        // request into the synthetic session_expired 401, and no dashboard
+        // token can fix that. Taking this branch anyway would drop a stored
+        // token that is still perfectly valid and prompt for a new one, so
+        // skip it while _sessionExpired is set.
+        if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&
             (res.status === 401 || res.status === 403)) {
           if (_authToken) {
             try { localStorage.removeItem('hive-token'); } catch {}
@@ -11991,6 +12038,117 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // The dashboard's single session-expired state.
+    //
+    // core.js already turns the auth gate's 302 into a readable synthetic 401
+    // per call (#7433), but with an expired session every one of the dozens
+    // of fetches a dashboard load makes still failed on its own: the shell
+    // rendered, every panel stayed data-dead, and nothing visible said why.
+    // core.js now latches the FIRST opaqueredirect, emits one
+    // 'hive:session-expired' event and answers further guarded /api calls
+    // locally. This module is that event's single listener:
+    //
+    //   - it stops the dashboard's polling interval registry, so pollers that
+    //     go through dashboardSetInterval stop ticking at all (the ones that
+    //     manage their own timers are gated at the fetch layer instead);
+    //   - it shows ONE persistent sign-in affordance, in the toast container
+    //     so it looks like every other dashboard notice.
+    //
+    // Sign-in is a full-page navigation to the current URL, never an XHR:
+    // fetch cannot follow the gate's cross-origin 302 to the login host, a
+    // navigation can, and both recovery paths carry the current page as the
+    // return target - the hosted gate as its redirect parameter, the spoke's
+    // own sign-in page as its post-login return path (data-next, #21120).
+    // The hop is rate-limited here (sessionStorage) and counted server-side
+    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    (function () {
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const BANNER_ID = 'hive-session-expired-banner';
+      const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
+      const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
+      // A failed hop can bounce the browser straight back onto this page;
+      // one attempt per window is enough. The affordance stays clickable
+      // afterwards, and the SSO handoff's own hop counter is the backstop.
+      const HOP_RATE_LIMIT_MS = 15000;
+      const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
+
+      // stopDashboardPollers clears the shared interval registry
+      // (window.__dashboardIntervals, js/history-sparklines.js): every
+      // dashboardSetInterval poller stops ticking and is removed so a later
+      // re-registration after sign-in starts from a clean slate.
+      function stopDashboardPollers() {
+        const intervals = window.__dashboardIntervals;
+        if (!intervals) return 0;
+        const keys = Object.keys(intervals);
+        keys.forEach(function (key) {
+          const entry = intervals[key];
+          delete intervals[key];
+          if (entry && entry.timer) clearInterval(entry.timer);
+        });
+        return keys.length;
+      }
+
+      // hopAllowed records and rate-limits sign-in navigations. The timestamp
+      // lives in sessionStorage so a bounce-back within the window (a failed
+      // SSO handoff that returns to the dashboard) cannot immediately hop
+      // again; the affordance remains for a deliberate retry after it.
+      function hopAllowed() {
+        let last = 0;
+        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
+        const now = Date.now();
+        if (now - last < HOP_RATE_LIMIT_MS) return false;
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
+        return true;
+      }
+
+      // Full navigation, not fetch: the browser follows the gate's 302 to the
+      // login host with the current page as the redirect target, or the spoke
+      // answers with its own sign-in page carrying the current path back.
+      function signIn() {
+        if (!hopAllowed()) return false;
+        if (typeof window.location.reload === 'function') window.location.reload();
+        else window.location.href = window.location.href;
+        return true;
+      }
+
+      // One banner for the whole page. It deliberately does NOT go through
+      // showToast: no dismissal path (the x button, a rewrite, the progress
+      // timer) may remove the page's only sign-in affordance while the
+      // session is expired.
+      function showSignInAffordance() {
+        if (document.getElementById(BANNER_ID)) return;
+        let container = document.getElementById('toast-container');
+        if (!container) container = document.body;
+        if (!container) return;
+        const el = document.createElement('div');
+        el.id = BANNER_ID;
+        el.className = 'toast error';
+        el.setAttribute('role', 'alert');
+        el.textContent = SESSION_EXPIRED_MESSAGE;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = SIGN_IN_BUTTON_ID;
+        btn.className = 'nav-chip nav-chip--action toast-action';
+        btn.textContent = 'Sign in';
+        btn.addEventListener('click', function (ev) { ev.stopPropagation(); signIn(); });
+        el.appendChild(btn);
+        container.appendChild(el);
+      }
+
+      function onSessionExpired() {
+        stopDashboardPollers();
+        showSignInAffordance();
+      }
+
+      window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      // Surface for tests and for other modules (the session funnel in
+      // js/tooltips-dialogs.js) to ask or re-run the state transition.
+      window.hiveSessionExpired = {
+        event: SESSION_EXPIRED_EVENT,
+        signIn: signIn,
+        refresh: onSessionExpired
+      };
+    })();
     // ── Shared ACMM evaluation state ─────────────────────────────────────
     // These mutable bindings are read by js/sections.js (collapsed advisory
     // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
