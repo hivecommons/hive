@@ -7516,7 +7516,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields() };
 }
 
 function taskDisplay(task) {
