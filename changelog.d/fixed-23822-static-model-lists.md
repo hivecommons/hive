@@ -1,0 +1,1 @@
+- The dashboard's static Codex fallback now offers GPT-6.3 Astra (priority 1 in the Codex 0.177.4 catalog), and the static Copilot fallback no longer offers `o3`, which GitHub deprecated in Copilot on 2025-10-23 ([#23822](https://github.com/hivecommons/hive/issues/23822)).
