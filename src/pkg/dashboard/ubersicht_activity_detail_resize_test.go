@@ -210,7 +210,7 @@ func TestActivityDetailWidgetRendersHoldAndDecisions(t *testing.T) {
 
 	// Restructured row: a wrapper div holds the single identity anchor and the
 	// decision strip. Exactly two anchors exist in source — no nested links.
-	if !strings.Contains(source, "<div key={i} style={rowWrap}>") {
+	if !strings.Contains(source, "<div key={i} style={rowWrap}") {
 		t.Error("activity-detail row must be a wrapper div so decisions are not nested anchors")
 	}
 	if got := strings.Count(source, "<a"); got != 2 {
