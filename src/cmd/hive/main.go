@@ -7432,7 +7432,9 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			}
 			b.logger.Info("continuous re-kick wake: running an early eval cycle",
 				"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "idle_for", idleFor.String(),
+				"due_for", now.Sub(next).Round(time.Second).String(),
 				"was_armed_for", wakeArmedFor.UTC().Format(time.RFC3339))
+			wakeEvalStarted := wakeNow()
 			lastWake = now
 			if reconcileOverdue(now) {
 				// The reconcile pass is owed; run the full tick instead of
@@ -7446,10 +7448,13 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 				b.persistCycleLocked(deps.persist)
 				b.unlockCfg()
 			}
+			b.logger.Info("continuous re-kick wake: eval cycle complete",
+				"agent", who, "eval_s", wakeNow().Sub(wakeEvalStarted).Round(time.Second).String(),
+				"due_for", now.Sub(next).Round(time.Second).String())
 			after, afterWho := b.gov.NextContinuousKickAt()
 			if backoff, stalled := wakeHold.observe(next, after, who, afterWho, wakeNow()); stalled {
-				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor); backing off",
-					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String())
+				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor; the specific gate — pause, first-scan, provider budget/backoff, upgrade drain, freshness — is logged by that gate this cycle); backing off",
+					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String(), "due_for", now.Sub(next).Round(time.Second).String())
 			}
 		}
 	}

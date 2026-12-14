@@ -215,6 +215,50 @@ func TestWaitForgeStateReady(t *testing.T) {
 	}
 }
 
+// #23732: stale refs are re-read concurrently (bounded) and a ref shared by
+// two messages is checked once; the assembled output keeps the original
+// order and drops only the refused ref.
+func TestFreshenKickMessages_ConcurrentDedupedGuard(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var calls, cur, maxCur atomic.Int64
+	guard := github.IrreversibleGuard(func(_ context.Context, _ string, number int, _ bool) error {
+		calls.Add(1)
+		c := cur.Add(1)
+		for {
+			m := maxCur.Load()
+			if c <= m || maxCur.CompareAndSwap(m, c) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		cur.Add(-1)
+		if number == 99 {
+			return fmt.Errorf("acme/web#99: %w", github.ErrItemNotOpen)
+		}
+		return nil
+	})
+	in := freshKickMsgs(
+		[]string{"acme/web#1", "acme/web#99", "acme/web#2"},
+		[]string{"acme/web#99", "acme/web#3", "acme/web#4", "acme/web#5", "acme/web#6"},
+	)
+	out := freshenKickMessages(context.Background(), guard, nil, in, logger)
+	if got := calls.Load(); got != 6 {
+		t.Fatalf("guard calls = %d, want 6 unique refs", got)
+	}
+	if got := maxCur.Load(); got < 2 {
+		t.Fatalf("guard max concurrency = %d, want >1 (checks must overlap)", got)
+	}
+	if len(out) != 2 {
+		t.Fatalf("got %d messages, want 2: %+v", len(out), out)
+	}
+	if got := out[0].IssueRefs; len(got) != 2 || got[0] != "acme/web#1" || got[1] != "acme/web#2" {
+		t.Fatalf("message 0 refs = %v, want closed #99 dropped, order kept", got)
+	}
+	if got := out[1].IssueRefs; len(got) != 4 || got[0] != "acme/web#3" {
+		t.Fatalf("message 1 refs = %v, want closed #99 dropped, order kept", got)
+	}
+}
+
 type gateFetcher struct{}
 
 func (gateFetcher) List(context.Context, string, string) (forgestate.ListResult, error) {
