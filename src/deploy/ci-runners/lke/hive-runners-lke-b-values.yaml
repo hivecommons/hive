@@ -9,7 +9,10 @@
 # the split needs differ:
 #
 #   * runnerScaleSetName `hive-runners-lke-b`, also the runner label jobs
-#     target with `runs-on: hive-runners-lke-b`;
+#     target with `runs-on: hive-runners-lke-b`. It gets its own repository
+#     variable, `HIVE_HEAVY_RUNNER_LABELS`, and is never combined with
+#     `HIVE_RUNNER_LABELS` in one array: a `runs-on` array is an AND, so a job
+#     listing both scale-set names matches no runner;
 #   * nodeSelector `hive-ci-runner-b: "true"`, the second node pool, so one
 #     pool's bad node or exhausted disk cannot take both scale sets down;
 #   * minRunners 2 / maxRunners 60.

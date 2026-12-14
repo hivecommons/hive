@@ -221,18 +221,29 @@ expected steady state.
 
 Two scale sets share this cluster, one per node pool:
 
-| Scale set | Node pool label | Floor / ceiling | Lanes |
-| --- | --- | --- | --- |
-| `hive-runners-lke` | `hive-ci-runner=true` | 4 / 140 | default lane |
-| `hive-runners-lke-b` | `hive-ci-runner-b=true` | 2 / 60 | heavyweight lanes |
+| Scale set | Node pool label | Floor / ceiling | Repository variable | Lanes |
+| --- | --- | --- | --- | --- |
+| `hive-runners-lke` | `hive-ci-runner=true` | 4 / 140 | `HIVE_RUNNER_LABELS` | default lane |
+| `hive-runners-lke-b` | `hive-ci-runner-b=true` | 2 / 60 | `HIVE_HEAVY_RUNNER_LABELS` | heavyweight lanes |
+
+**One variable per pool.** An ARC runner carries one label, its scale-set name.
+`runs-on` also accepts an array, but that array is an AND: a job listing two
+scale-set names matches no runner, because no runner carries both labels. So
+never put both pools into one variable. Keep `HIVE_RUNNER_LABELS` at
+`["hive-runners-lke"]` for the default lane and give the second pool its own
+variable, `HIVE_HEAVY_RUNNER_LABELS` at `["hive-runners-lke-b"]`.
 
 **Split rule.** The heavy lanes go to `hive-runners-lke-b`: the `docker` image
 builds (including the qemu/arm64 matrix), the integration-candidate and
 integration-technical suites, and the `-race` and golangci-lint shards. Fast
 gate lanes (`required-context-scope`, `build-go`, contract/runtime tests,
 security analysis) stay on `hive-runners-lke`. A lane lands on a pool by naming
-that pool's label (its `runnerScaleSetName`) in `runs-on`; a job that reads
-`HIVE_RUNNER_LABELS` follows the repository variable.
+that pool's label (its `runnerScaleSetName`) in `runs-on`, or by reading that
+pool's own variable:
+`fromJSON(vars.HIVE_HEAVY_RUNNER_LABELS || '["ubuntu-latest"]')`. Moving the
+heavy lanes onto the second scale set is a follow-up workflow change that
+switches those jobs from `HIVE_RUNNER_LABELS` to `HIVE_HEAVY_RUNNER_LABELS`;
+this change only adds the pool, the scale set and the variable names.
 
 **Same image, same caches.** `hive-runners-lke-b-values.yaml` uses the same
 toolchain image and the same per-node `hostPath` caches
@@ -251,14 +262,18 @@ the `hive-runners-lke-b-values.yaml` header, confirm its runners are `Idle`,
 then do the last step below.
 
 **Operator step, last.** Only after the `hive-runners-lke-b` scale set is
-online and its runners report `Idle` (section 5), add it to the default lane:
+online and its runners report `Idle` (section 5), create the heavy-lane
+variable:
 
 ```sh
-unset GITHUB_TOKEN && gh variable set HIVE_RUNNER_LABELS --repo hivecommons/hive --body '["hive-runners-lke","hive-runners-lke-b"]'
+unset GITHUB_TOKEN && gh variable set HIVE_HEAVY_RUNNER_LABELS --repo hivecommons/hive --body '["hive-runners-lke-b"]'
+unset GITHUB_TOKEN && gh variable get HIVE_RUNNER_LABELS --repo hivecommons/hive
 ```
 
-Set it earlier and jobs queue on a label with no runner behind it. To roll
-back, set the variable back to `["hive-runners-lke"]` and
+`HIVE_RUNNER_LABELS` must stay `["hive-runners-lke"]`; the two pools are never
+combined into one array. Until a workflow reads `HIVE_HEAVY_RUNNER_LABELS` the
+second pool serves no jobs, which is the safe state. To roll back, delete the
+variable (`gh variable delete HIVE_HEAVY_RUNNER_LABELS`) and
 `helm --kube-context hive-ci uninstall hive-runners-lke-b -n arc-hive`.
 
 ## 6. Cut-over
