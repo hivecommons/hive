@@ -191,6 +191,11 @@
       if (r.status === 404 || r.status === 403) { searchPaneSetAvailable(false); return null; }
       let body = null;
       try { body = await r.json(); } catch (e) { body = null; }
+      // The availability probe answers {available:false} when the search
+      // index is disabled — the normal unconfigured case, which the server
+      // now reports quietly (200) instead of the 404 the browser logged as a
+      // console error on every dashboard load.
+      if (body && body.available === false) { searchPaneSetAvailable(false); return null; }
       searchPaneSetAvailable(true);
       if (!r.ok) return { error: (body && body.error) || ('Search failed: HTTP ' + r.status) };
       return { dto: body || {} };

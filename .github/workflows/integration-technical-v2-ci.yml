@@ -18,12 +18,21 @@ jobs:
     timeout-minutes: 10
     outputs:
       run-ci: ${{ steps.scope.outputs.run-ci }}
+      non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
     steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: github.event_name == 'pull_request'
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          .github/scripts/non-code-diff.sh
+        fetch-depth: 1
     - name: Decide whether build-and-test needs the real CI lane
       id: scope
       env:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        SELECTION_SWITCH: ${{ 'false' }}
       run: |
         set -euo pipefail
         if [ "${{ true }}" = true ] &&
@@ -33,6 +42,7 @@ jobs:
         fi
         if [ "${{ github.event_name }}" != "pull_request" ]; then
           echo "run-ci=true" >> "$GITHUB_OUTPUT"
+          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         : > changed-files.txt
@@ -65,8 +75,21 @@ jobs:
           esac
         done < changed-files.txt
         echo "run-ci=${run}" >> "$GITHUB_OUTPUT"
+        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
+        # the same kill switch the affected-package selection honors: it
+        # forces the full suite, so it also disables this narrowing.
+        non_code=false
+        if [ "${SELECTION_SWITCH:-}" != off ] &&
+           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
+          non_code=true
+        fi
+        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
         if [ "$run" = true ]; then
-          echo "v2 build-and-test will run."
+          if [ "$non_code" = true ]; then
+            echo "Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Push and scheduled runs test it in full."
+          else
+            echo "v2 build-and-test will run."
+          fi
         else
           echo "No v2 CI paths changed; build-and-test will be reported as skipped/success."
         fi
@@ -79,10 +102,24 @@ jobs:
       run:
         working-directory: src
     steps:
+    - name: Non-code diff selection
+      id: select
+      working-directory: .
+      env:
+        NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+      run: |
+        if [ "$NON_CODE" = true ]; then
+          echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push and scheduled runs test it in full."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
     - name: Ensure PyYAML on self-hosted runners
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: |
         python3 -c "import yaml" 2>/dev/null && exit 0
@@ -93,22 +130,27 @@ jobs:
         python3 -m pip install --user -q --break-system-packages pyyaml \
           || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
     - name: Check readonly candidate CI generation
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: |
         python3 .github/scripts/generate-integration-ci.py --check
         python3 .github/scripts/test-generate-integration-ci.py
     - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      if: steps.select.outputs.run == 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
+      if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
     - name: Download Go modules (retry transient proxy resets)
+      if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
     - name: Restore warm Go build cache
-      if: ${{ !contains('["ubuntu-latest"]', 'hive-runners') }}
+      if: ${{ steps.select.outputs.run == 'true' && (!contains('["ubuntu-latest"]', 'hive-runners')) }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.cache/go-build
@@ -116,42 +158,59 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - name: Build
+      if: steps.select.outputs.run == 'true'
       run: go build ./cmd/hive/
     - name: Build crux (root host and standalone module)
+      if: steps.select.outputs.run == 'true'
       run: |
         go build -o /dev/null ./cmd/crux
         (cd crux && GOWORK=off go build -o /dev/null ./cmd/crux)
     - name: Durable Crux lane and Hive participant integration
+      if: steps.select.outputs.run == 'true'
       run: |
         (cd crux && GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve)
         GOWORK=off go test -race -timeout 3m ./pkg/laneparticipant
     - name: Crux module smoke (crux serve over a unix socket)
+      if: steps.select.outputs.run == 'true'
       working-directory: src/crux
       run: GOWORK=off bash scripts/smoke.sh
     - name: CI install tool apt cache tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: bash .github/scripts/test-ci-install-tool-apt-cache.sh
     - name: Go cache guard tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: bash .github/scripts/test-go-cache-guard.sh
     - name: Go tool cache guard tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: bash .github/scripts/test-go-toolcache-guard.sh
     - name: Runner cache prune tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-runner-cache-prune.py
     - name: Patch coverage script tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: bash .github/scripts/test-patch-coverage.sh
     - name: CI infra classifier tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-infra.py
     - name: Docker base registry retry tests
+      if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-docker-base-registry-retry.py
+    - name: Test selection script tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: bash .github/scripts/test-rest-selector.sh
     - name: Vet
+      if: steps.select.outputs.run == 'true'
       run: go vet ./... ./crux/...
     - name: Price table staleness guard
+      if: steps.select.outputs.run == 'true'
       run: go run ./internal/tools/pricetable --check-age 60
   contract-tests:
     needs: required-context-scope
@@ -445,6 +504,9 @@ jobs:
     - name: ttyd finds the default tmux socket under an arbitrary container UID
       working-directory: .
       run: bash src/deploy/test_ttyd_default_socket_uid.sh
+    - name: ttyd refuses a tmux socket another agent planted
+      working-directory: .
+      run: bash src/deploy/test_ttyd_socket_owner_trust.sh
     - name: ttyd refuses a user-session attach without its per-session token
       working-directory: .
       run: bash src/deploy/test_ttyd_session_attach_token.sh
@@ -602,7 +664,19 @@ jobs:
           file: src/Dockerfile.mx
           smoke: 'false'
     steps:
+    - name: Non-code diff selection
+      id: select
+      env:
+        NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+      run: |
+        if [ "$NON_CODE" = true ]; then
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
         fetch-depth: ${{ matrix.name == 'hub' && 0 || 1 }}
@@ -610,18 +684,18 @@ jobs:
       if: '!true && github.event_name != ''pull_request'' && matrix.name != ''hive'''
       run: echo "skip=true" >> "$GITHUB_ENV"
     - name: Set up Docker Buildx
-      if: env.skip != 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       with:
         driver-opts: network=host
     - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
-      if: env.skip != 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       uses: ./.github/actions/docker-base-registry
     - name: Build Docker image
-      if: env.skip != 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true'
       run: python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
     - name: Smoke test
-      if: env.skip != 'true' && matrix.smoke == 'true'
+      if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.smoke == 'true'
       shell: bash
       run: "set -euo pipefail\nname=\"hive-v2-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"\ncleanup() {\n  docker rm -f -v \"$name\" >/dev/null 2>&1 || true\n}\ntrap cleanup EXIT\n# #3760: the binary carries NO file capability anymore, so it must exec\n# under docker's DEFAULT cap set (no --cap-add) \u2014 a self-hosted spoke\n# has exactly that bounding set. NET_ADMIN, when present, is raised by\n# the entrypoint as an ambient cap; the raw `--version` here needs none.\n# The old `--help || true` form could not fail and asserted nothing.\ntimeout --signal=TERM --kill-after=10s 60s \\\n  docker run --rm --name \"$name\" --network none hive-ci-hive:test --version\n"
   overlayfs-exec-guard:
@@ -630,23 +704,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+    - name: Non-code diff selection
+      id: select
+      env:
+        NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+      run: |
+        if [ "$NON_CODE" = true ]; then
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "run=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "run=true" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
     - name: Set up Docker Buildx
+      if: steps.select.outputs.run == 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       with:
         cleanup: false
     - name: Resolve runner ref name
       id: ref_name
+      if: steps.select.outputs.run == 'true'
       run: |
         set -euo pipefail
         : "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
         echo "value=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
     - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+      if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/docker-base-registry
     - name: Build image via buildx (OCI archive, no attestations)
       id: build
+      if: steps.select.outputs.run == 'true'
       continue-on-error: true
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
       with:
@@ -686,5 +776,6 @@ jobs:
           GIT_HASH=${{ github.sha }}
           GIT_BRANCH=${{ steps.ref_name.outputs.value }}
     - name: Run under containerd/overlayfs and assert in-place exec
+      if: steps.select.outputs.run == 'true'
       shell: bash
       run: "set -euo pipefail\n# containerd ships on GitHub ubuntu runners; ensure it is up and using\n# the overlayfs snapshotter (its default) \u2014 that is what makes the\n# metacopy redirect observable.\nsudo systemctl start containerd 2>/dev/null || sudo containerd >/tmp/containerd.log 2>&1 &\nfor i in $(seq 1 30); do\n  if sudo ctr version >/dev/null 2>&1; then break; fi\n  sleep 1\ndone\nsudo ctr version\n# Confirm the overlayfs snapshotter is present (the failing runtime).\nsudo ctr plugins ls | grep -i overlayfs || {\n  echo \"overlayfs snapshotter not available on this runner\" >&2; exit 1; }\n\nIMG=\"hive-3760-guard:test\"\n# Import the OCI archive BuildKit produced into containerd. Resolve\n# the linux/amd64 platform (the archive is single-arch, but pin it so\n# the run below has a concrete manifest to unpack).\nsudo ctr images import --platform linux/amd64 --index-name \"$IMG\" /tmp/hive-oci.tar \\\n  || sudo ctr images import --index-name \"$IMG\" /tmp/hive-oci.tar\nsudo ctr images ls | grep \"$IMG\"\n\n# The assertion: exec /usr/local/bin/hive AT ITS IMAGE PATH, no copy,\n# under containerd's overlayfs snapshotter. --net-host keeps the run\n# simple; we deliberately do NOT add NET_ADMIN \u2014 a self-hosted spoke\n# has the docker/containerd default bounding set. Override the\n# entrypoint so we test the raw binary exec (the #3760 symptom is a\n# bare EPERM at execve of the binary, not an entrypoint failure).\nset +e\nout=$(sudo timeout 90s ctr run --rm --snapshotter overlayfs \\\n        --net-host \\\n        \"$IMG\" hive-3760-inplace \\\n        /usr/local/bin/hive --version 2>&1)\nrc=$?\nset -e\necho \"----- hive --version (in-place, containerd/overlayfs) -----\"\necho \"$out\"\necho \"exit=$rc\"\nif [ $rc -ne 0 ]; then\n  echo \"::error::#3760 regression: /usr/local/bin/hive failed to exec IN PLACE under containerd/overlayfs (rc=$rc). This is the BuildKit metacopy-redirect crash-loop \u2014 a plain build-side attestation/OCI-index change or a removed in-stage binary rewrite has reintroduced it.\" >&2\n  exit 1\nfi\ncase \"$out\" in\n  *\"Operation not permitted\"*|*EPERM*)\n    echo \"::error::#3760 regression: hive execve returned Operation not permitted at its image path under containerd/overlayfs.\" >&2\n    exit 1 ;;\nesac\n\n# STALE-BINARY GUARD. The exec check above passes even for an OLD hive\n# binary \u2014 a stale binary works fine, it just reports the WRONG commit.\n# A branch-persistent GHA cache once let BuildKit serve a cached\n# final-stage `COPY --from=builder /hive` layer, so the manifest digest\n# advanced but /usr/local/bin/hive was an old build (reported commit\n# 4d9c11c while HEAD had the #3760 fix). Assert the built binary's\n# embedded commit matches THIS build's commit so a stale-layer cache hit\n# is caught directly, not just an exec failure. `hive --version` prints\n# `hive 3.0.0 (commit <short7>, branch <branch>)`; main.gitShort is the\n# 7-char short SHA stamped from GIT_HASH=${{ github.sha }} at build.\nEXPECTED_SHORT=\"${GITHUB_SHA::7}\"\nREPORTED_COMMIT=$(printf '%s\\n' \"$out\" | sed -n 's/.*commit \\([0-9a-f][0-9a-f]*\\).*/\\1/p' | head -n1)\necho \"expected commit=$EXPECTED_SHORT reported commit=$REPORTED_COMMIT\"\nif [ -z \"$REPORTED_COMMIT\" ]; then\n  echo \"::error::stale-binary guard: could not parse commit from 'hive --version' output \u2014 version stamping is broken or the output format changed.\" >&2\n  exit 1\nfi\nif [ \"$REPORTED_COMMIT\" != \"$EXPECTED_SHORT\" ]; then\n  echo \"::error::stale-binary guard: shipped hive reports commit '$REPORTED_COMMIT' but this build is '$EXPECTED_SHORT'. The binary is STALE \u2014 a cached final-stage COPY --from=builder layer shipped an old /usr/local/bin/hive (the bug that let #3760's fix miss the published image). Check no-cache-filters covers the runtime stage in docker.yml.\" >&2\n  exit 1\nfi\necho \"OK: hive execs in-place under containerd/overlayfs (no copy, no NET_ADMIN) AND reports the current commit ($REPORTED_COMMIT).\"\n"

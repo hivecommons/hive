@@ -1,0 +1,1 @@
+- fix(relay): an omp router alias now resolves from the `upstreamModel` field omp persists on assistant records (the relay read only `responseModel`/`response_model`), so routed aliases stop reading "upstream unknown" whenever omp records the served model there.

@@ -52,7 +52,10 @@ dashboard's **Linux widgets** dialog, which creates a new key.
    (owners only; the export shows a new key's value).
 2. Pick the desktop (**KDE Plasma** or **GNOME**), the widgets (one, several or
    all seven), the skin mode (follow the hive's look, or pin the current skin)
-   and, optionally, a key name.
+   and, optionally, a key name and a hive label. The label (default: the
+   hive's name, shortened) is shown small in each card header, in the tooltip,
+   in the Plasma widget title and in the GNOME indicator name, so widgets from
+   several hives are easy to tell apart.
 3. Choose **Create keys + commands**. Each widget gets its own key and one
    install command. **Copy install command** copies it; **Show command** opens
    it in the in-app viewer; **Files** shows the package files for review.
@@ -94,6 +97,18 @@ newly installed extension only at the next session on Wayland, so if the
 command says so, **log out and back in**, then run the printed
 `gnome-extensions enable …` line (or enable it in the *Extensions* app). On
 X11 you can instead restart the Shell with Alt+F2, `r`, Enter.
+
+**Card opacity (GNOME).** Each GNOME widget has its own preferences page
+(*Extensions* app → the widget → *Settings*, or
+`gnome-extensions prefs hive-<widget>@hivecommons.org`) with a **Card
+opacity** choice from 100% (solid, the default) down to 40% in steps of 10,
+the same steps as the KDE card. Below 100% the card background becomes
+translucent and the widget's own dropdown drops the Shell's opaque menu
+background, border and padding, so the desktop shows through; no other Shell
+menu changes. 40% is the readability floor, and below 80% the card's text gets
+a soft shadow. The setting is stored per widget in GSettings
+(`org.gnome.shell.extensions.hive-<widget>`, key `card-opacity`) and applies
+at once, without exporting the widget again.
 
 To remove a GNOME widget:
 

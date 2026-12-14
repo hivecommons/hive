@@ -14,7 +14,8 @@ import (
 )
 
 const contributeDashboardAssetLinksHTML = `<link rel="stylesheet" href="/tokens.css">
-  <link rel="stylesheet" href="/components.css">`
+  <link rel="stylesheet" href="/components.css">
+  <link rel="manifest" href="/manifest.webmanifest">`
 
 // contributeDefaultThemeID is the contributor theme a viewer with no stored
 // preference ends on; it MUST stay equal to ME_LEGACY_THEME_IDS[0] in the page
@@ -470,7 +471,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
-.clanker-idle-rework,.clanker-rework-pending{color:var(--status-error);font-weight:600}
+.clanker-rework-pending{color:var(--status-error);font-weight:600}
 .clanker-rework-pending .cc-issue-link{color:var(--status-error)}
 .clanker-rework-pending .clanker-rework-why{font-weight:400;color:var(--text-muted)}
 .clanker-rework-more{display:inline;font-weight:400}
@@ -1750,7 +1751,7 @@ select.admin-act{min-width:0;max-width:100%%}
      regardless of the selected mode, so the constraint is visible before a
      contributor picks Local and hits the refusal. -->
 <div id="agy-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
-<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container (or on the host first &mdash; <code>just contribute-hive agy</code> stages a signed-in <code>~/.gemini</code> into the container, though whether a staged credential re-authenticates an unattended agy has not been confirmed end-to-end). <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
+<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container. A host sign-in transfers only when agy wrote a credential file under <code>~/.gemini</code>; a host login backed by the OS keyring (no such file; agy logs &ldquo;authenticated via keyring&rdquo;) does not carry into the container &mdash; the host keyring is deliberately never mounted (#23921) &mdash; and an in-container sign-in lasts only for that container run, so expect to sign in again on the next run. <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
 </div>
 <div id="omp-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
 <strong style="color:var(--text)">Oh My Pi (omp) has no verified local sandbox.</strong> <strong>Container</strong> mode (the default) is the supported boundary and runs the pinned <code>omp</code> binary from the contributor image. <strong>Host</strong> mode launches the CLI directly on your machine and refuses to run unless you intentionally opt out with <code>HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1</code>; use it only if you understand that trade-off.
@@ -4420,7 +4421,7 @@ function meCollaborators(p){
     var how=ME_COLLAB_HOW[c.how]||'worked together';
     var occ=(c.occasions>1)?(' · '+c.occasions+' occasions'):'';
     out+='<a class="dz-collab" href="/contribute/dossier/'+encodeURIComponent(c.username)+'">'
-      +'<img class="dz-collab__av" src="https://github.com/'+encodeURIComponent(c.username)+'.png" alt="" '
+      +'<img class="dz-collab__av" src="https://avatars.githubusercontent.com/'+encodeURIComponent(c.username)+'" alt="" '
         +'data-hide-on-error="1">'
       +'<span class="dz-collab__body"><span class="dz-collab__name">'+esc(c.username)+'</span>'
       +'<span class="dz-collab__how">'+esc(how)+esc(occ)+'</span></span></a>';
@@ -4574,7 +4575,7 @@ function meLoadFieldLog(username){
 
 function renderMeCard(mount,p){
   var tier=p.trust_tier||'newcomer';
-  var avatar=p.avatar_url||('https://github.com/'+encodeURIComponent(p.github_username)+'.png');
+  var avatar=p.avatar_url||('https://avatars.githubusercontent.com/'+encodeURIComponent(p.github_username));
   var themeID=meThemeID();
   var rankMeta=ME_RANK_META[tier]||ME_RANK_META.newcomer;
   var em=meEmblemProps(p.emblem_seed||p.github_username||'');
@@ -6111,7 +6112,7 @@ function renderClankers(list){
     // first because the pane block below reads it; a later var left it undefined
     // there, so an open pane closed on every 4-second poll.
     var key=(c.github_username||c.contributor_id||'').toLowerCase();
-    var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
+    var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
     // Trust tier is now surfaced as a compact medallion beside the identity (below),
     // so drop it from the middot sub-line to avoid duplicating the same string.
     // #21934: with prewalk, the running model (and its phase) and the whole
@@ -6128,8 +6129,8 @@ function renderClankers(list){
     // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
     // contributor's returned PRs that have not been dispatched to them. The
     // in-flight list supersedes the single "on repo#N" line; the idle line
-    // reads "idle · N PRs awaiting rework" when rework is waiting, else
-    // "idle: <reason>" as before (#2546).
+    // is suppressed while rework is waiting (the pending-rework line right
+    // after it carries the count); otherwise it reads "idle: ..." as before.
     var task=clankerCapacityLine(c)+clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
     // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
     // exactly like cli_backend/model/role above. It is a self-report and is NEVER
@@ -6242,7 +6243,11 @@ function clankerInFlightLines(c){
 function clankerIdleLine(c){
   if(c.current_task||(c.in_flight&&c.in_flight.length))return '';
   var pend=c.pending_rework|0;
-  if(pend>0)return '<div class="clanker-sub clanker-idle-rework">idle &middot; '+pend+' PR'+(pend===1?'':'s')+' awaiting rework</div>';
+  // Rework waiting: clankerPendingReworkLine, rendered right after this
+  // line, carries the count, why it is held and the PR links. Repeating
+  // the count here put "N PRs awaiting rework" on the card twice; the
+  // status pill already reads "idle", so this line adds nothing.
+  if(pend>0)return '';
   return c.idle_reason?('<div class="clanker-sub">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
 // At most this many pending PRs are linked inline; the rest sit behind a

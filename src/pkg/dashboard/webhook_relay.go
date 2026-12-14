@@ -30,8 +30,9 @@ import (
 // Non-GitHub relays (hive-mx mail, hivecommons/hive#18395) carry their
 // delivery ID in X-Hive-Relay-Delivery instead of X-GitHub-Delivery; when
 // that header is present it is the ID the signature is bound to and the one
-// remembered for replay, in its own namespace so the two kinds of ID never
-// collide.
+// remembered for replay. The replay memory is shared between the two headers:
+// the signature covers the bare ID either way, so one delivery ID must be one
+// replay entry whichever header carries it.
 const (
 	webhookRelaySignatureHeader = "X-Hive-Relay-Signature-256"
 	webhookRelayTimestampHeader = "X-Hive-Relay-Timestamp"
@@ -107,13 +108,16 @@ func (c *webhookRelayReplayCache) firstSeen(id string, now time.Time) bool {
 // fill the replay cache.
 func (s *Server) verifyWebhookRelay(h http.Header, body []byte, key string, now time.Time) string {
 	ts := h.Get(webhookRelayTimestampHeader)
-	delivery, replayKey := h.Get("X-GitHub-Delivery"), ""
+	delivery := h.Get("X-GitHub-Delivery")
 	if relayed := h.Get(webhookRelayDeliveryHeader); relayed != "" {
-		delivery, replayKey = relayed, "relay:"+relayed
+		delivery = relayed
 	}
-	if replayKey == "" {
-		replayKey = "github:" + delivery
-	}
+	// The replay key is the bare delivery ID, with no per-header namespace:
+	// the signature binds timestamp.ID.body whichever header carried the ID,
+	// so the same signed delivery must map to ONE remembered key. Namespacing
+	// by header kind let a captured signed relay verify a second time inside
+	// the window by moving its ID to the other header.
+	replayKey := delivery
 	if !verifyWebhookRelaySignature(body, ts, delivery, h.Get(webhookRelaySignatureHeader), key) {
 		return github.WebhookReasonRelaySignatureFailed
 	}

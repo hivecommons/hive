@@ -5948,15 +5948,20 @@ function ompSessionRecordModel(obj) {
 
 // ompSessionRecordUpstream returns the upstream model an omp assistant
 // record says served the turn (#23358): the response metadata omp stores
-// beside the requested model (`responseModel`, or `response_model`), when the
-// omp version records it. It is the endpoint's own answer, never derived from
-// the alias string, and '' for every other record (a model_change names what
-// was requested, not what answered).
+// beside the requested model. The field omp persists on the record is
+// `upstreamModel` (its Responses paths set it from the served item; older
+// builds and transcripts in the wild also carry `responseModel` /
+// `response_model`, kept readable here). When the omp version records
+// none of them this is '', and the opt-in router request-log adapter below
+// is the only other source. It is the endpoint's own answer, never derived
+// from the alias string, and '' for every other record (a model_change
+// names what was requested, not what answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
+  const up = rec.upstreamModel !== undefined ? rec.upstreamModel
+    : (rec.responseModel !== undefined ? rec.responseModel : rec.response_model);
   return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
 }
 
@@ -6725,6 +6730,16 @@ function modelStateFields(model) {
   return BACKEND === 'agy' && !model ? { model_state: 'unknown' } : {};
 }
 
+// fusionTierFields reports the Copilot Fusion tier the operator declared in
+// AGENT_COPILOT_FUSION_TIER (#23915), only for a copilot relay. Additive: an
+// unset or malformed value omits the field, so existing signatures are
+// unchanged and an older hub ignores it. The tier is never an effort.
+function fusionTierFields() {
+  if (BACKEND !== 'copilot') return {};
+  const tier = String(process.env.AGENT_COPILOT_FUSION_TIER || '').trim().toLowerCase();
+  return /^[a-z0-9_-]{1,32}$/.test(tier) ? { fusion_tier: tier } : {};
+}
+
 // reportedReasoningEffort is the effort sent to the hub (auth_response and
 // task_progress), as distinct from the effort put on the command line. It is
 // effectiveReasoningEffort() when that names one (the env var, agy's paired
@@ -7337,6 +7352,7 @@ function progressModelFields() {
   if (model) out.model = model;
   Object.assign(out, modelStateFields(model));
   out.reasoning_effort = reportedReasoningEffort();
+  Object.assign(out, fusionTierFields());
   // #22390: the provenance travels beside the value; an older hub ignores
   // it, and an older relay omitting it reads as unknown hub-side.
   out.reasoning_effort_source = reportedEffortSource();
@@ -9167,12 +9183,26 @@ const BACKEND_LOGIN_HELP = {
   },
   agy: {
     product: 'Antigravity (agy)',
+    // #23921: a host agy signed in through the OS keyring ("ChainedAuth:
+    // authenticated via keyring", no credential file under ~/.gemini) works
+    // standalone on the host but cannot be reused here — the contributor
+    // container deliberately never mounts the host keyring or its socket.
+    // Say so at the banner instead of leaving a working host login looking
+    // like a broken one, and say the in-container sign-in is disposable:
+    // it lives in the staged home and dies with the container, so
+    // re-authentication next run is expected, not a silent loss.
     steps: (attach) => [
       'In another terminal, run:',
       `  ${attach}`,
       'Then complete the Antigravity sign-in the CLI prompts for.',
+      'A host agy login backed by the OS keyring does not carry into this',
+      'container: the host keyring/socket is deliberately never mounted, so',
+      'copying ~/.gemini cannot transfer a keyring-backed sign-in (#23921).',
+      'The sign-in completed here lasts only for this container run; expect',
+      'to sign in again when the next container starts.',
       'When it is done, press Ctrl-B D to detach.',
     ],
+    waiting: `Waiting for login to complete — this wait expires after ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes (failing any assigned task), then the relay waits again; finishing sign-in in the pane is what brings the relay up.`,
   },
   omp: {
     product: 'Oh My Pi',
@@ -9333,6 +9363,36 @@ let claudeConsentGaveUp = false;
 let claudeConsentRelaunches = 0;
 function cliNotReadySuffix() {
   return cliNotReadyReason ? ` [${cliNotReadyReason}]` : '';
+}
+
+// needsLoginTimeoutApplies gates the needs-login readiness timeout: only
+// agy expires. Every other backend's needs-login is an operator-interactive
+// login (claude/codex/copilot/omp/...) that a human may legitimately take
+// longer than CLI_READY_TIMEOUT_MS to complete; expiring it would turn
+// armCLIReadyWait()'s catch into failCurrentTask(... environment ...) for
+// a working operator. Agy is different: its pane blocks on a sign-in the
+// container can never receive from a keyring-backed host login (#23921),
+// so one wait sitting forever says nothing new — expiring each wait at
+// least names the limitation and fails any assigned task promptly. The
+// catch in armCLIReadyWait() re-arms a fresh wait either way, so the
+// relay-level wait is still unbounded; only the per-cycle wait expires.
+function needsLoginTimeoutApplies(backend) {
+  return backend === 'agy';
+}
+
+// needsLoginTimeoutMessage is the rejection reason when an agy pane stays
+// at needs-login past CLI_READY_TIMEOUT_MS (#23921). Agy gets the keyring
+// explanation in the message itself, because the operator who needs it is
+// the one reading this log line after the wait.
+function needsLoginTimeoutMessage(backend) {
+  if (backend === 'agy') {
+    return `Antigravity (agy) needs authentication: no sign-in completed within ${Math.round(CLI_READY_TIMEOUT_MS / 60000)} minutes. ` +
+      'A host agy sign-in backed by the OS keyring is not available inside the contributor container ' +
+      '(the host keyring/socket is deliberately never mounted, #23921), so a working host login does not transfer. ' +
+      'Sign in inside the container by attaching to the pane; that sign-in lasts only for this container run, ' +
+      'and re-authentication is expected on the next run.';
+  }
+  return `CLI did not become ready within timeout${cliNotReadySuffix()}`;
 }
 
 function setCLINotReadyReason(reason) {
@@ -9509,6 +9569,17 @@ function waitForCLI() {
             console.log(line);
           }
           console.log('');
+        }
+        // #23921: needs-login bypassed CLI_READY_TIMEOUT_MS, so a pane no
+        // sign-in could clear (agy with a keyring-backed host login) waited
+        // forever in a single wait. Expire this wait for agy only (see
+        // needsLoginTimeoutApplies): the catch in armCLIReadyWait() fails
+        // any assigned task and re-arms a fresh wait, so the relay keeps
+        // waiting across cycles and a sign-in completed later still
+        // brings the relay up on a subsequent cycle.
+        if (needsLoginTimeoutApplies(BACKEND) && Date.now() - start > CLI_READY_TIMEOUT_MS) {
+          reject(new Error(needsLoginTimeoutMessage(BACKEND)));
+          return;
         }
         setTimeout(check, CLI_READY_POLL_MS);
       } else if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
@@ -12470,8 +12541,16 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
     author = '@me';
   }
 
+  // No env-assignment prefix. gh already reads GH_TOKEN from the environment,
+  // so `GH_TOKEN=$GH_TOKEN gh pr list ...` added nothing functionally — but
+  // the prompt tells the agent to run these lines verbatim, and at least one
+  // backend renders an env-prefixed command as a tool call whose header prints
+  // the EXPANDED value. The prefix therefore put the contributor's personal
+  // token on screen (tmux scrollback, `just contribute-watch`, any screen
+  // share) in clear text, once per authorized repository, while the
+  // unprefixed form authenticates identically and prints nothing.
   const commands = ordered
-    .map(repo => `GH_TOKEN=$GH_TOKEN gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
+    .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
@@ -14338,6 +14417,7 @@ function handleMessage(data, hub) {
         model: refreshDetectedModel(),
         // #21723: `default` when no effort is set or recorded by the CLI.
         reasoning_effort: reportedReasoningEffort(),
+        ...fusionTierFields(),
         // #22390: where that effort came from. Additive and optional; an
         // older hub ignores it, an older relay omits it (read as unknown).
         reasoning_effort_source: reportedEffortSource(),
@@ -15614,6 +15694,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     effectiveReasoningEffort,
     // Reported effort with the `default` fallback (hivecommons/hive#21723).
     reportedReasoningEffort,
+    fusionTierFields,
     // #22390 observed-effort surface: the per-backend readers, the
     // provenance reporter and the refresh, exported so the precedence and
     // the transcript shapes are tested behaviourally.
@@ -15804,6 +15885,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // needs-authentication banner tells a human to paste.
     ATTACH_COMMAND,
     loginBannerLines,
+    needsLoginTimeoutApplies,
+    needsLoginTimeoutMessage,
+    CLI_READY_TIMEOUT_MS,
     renderBoxedBanner,
     NEEDS_LOGIN_CONFIRM_TICKS,
     CONTAINER_NAME,

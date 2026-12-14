@@ -689,6 +689,14 @@
   window.hiveSkinGalleryPreview = galleryPreview;
   window.hiveSkinGalleryPreviewClear = galleryPreviewClear;
 
+  // The dashboard main script is served with `defer` (webstatic
+  // ExternalizeDashboardScript), so readyState is 'interactive' while it
+  // evaluates, not 'loading'. Calling init() inline here would run the
+  // dashboard pipeline before later files in the same concatenated script have
+  // evaluated their top-level declarations (nav-group order, modal-scroll
+  // epsilon, ACMM state), producing a "Cannot access … before initialization"
+  // TDZ boot failure. A microtask runs after the whole script has evaluated,
+  // matching the DOMContentLoaded branch, and still before first paint.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  else queueMicrotask(init);
 })();

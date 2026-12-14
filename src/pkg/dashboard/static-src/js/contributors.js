@@ -15,6 +15,21 @@
       return `https://github.com/${encodeURIComponent(String(username || ''))}`;
     }
 
+    /* Canonical avatar IMAGE url for a github.com login. The old form,
+       github.com/<login>.png, answered with a 302 to
+       avatars.githubusercontent.com — a cross-origin redirect Safari and
+       Chrome refuse for image loads ("Origin ... is not allowed by
+       Access-Control-Allow-Origin"), which broke every avatar — and for a
+       login with no github.com account (probe or synthetic hive identities)
+       it 404ed on every load. The CDN form serves the image directly, and
+       serves a generated identicon rather than 404 for an unknown login.
+       px, when given, requests a square render of that size (?s=). */
+    function ghAvatarURL(username, px) {
+      let u = `https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}`;
+      if (px) u += `?s=${px}`;
+      return u;
+    }
+
     /* Wrap avatar markup in a profile anchor.
 
        display:inline-block with line-height:0 stops the anchor contributing a
@@ -34,9 +49,10 @@
 
     /* Round avatar <img>, at the given rendered size in CSS pixels. src may be
        an explicit avatar_url from the API (GitHub's CDN URL, not derivable from
-       the login) or, when that is absent, github.com/<login>.png. onerror hides
-       a 404 rather than leaving a broken-image glyph — which would read as a
-       dead control now that the image is inside a link. */
+       the login) or, when that is absent, the canonical avatar CDN url
+       (ghAvatarURL). onerror hides a failed load rather than leaving a
+       broken-image glyph — which would read as a dead control now that the
+       image is inside a link. */
     function avatarImg(src, px, extraStyle) {
       return `<img src="${esc(src)}" alt="" width="${px}" height="${px}" ` +
         `style="width:${px}px;height:${px}px;border-radius:50%;vertical-align:middle;` +
@@ -46,7 +62,7 @@
     /* The common case: a linked, round avatar for a github.com login. avatarURL
        is optional and wins when present. */
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
-      const src = avatarURL || `${ghProfileURL(username)}.png`;
+      const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
@@ -535,10 +551,10 @@
       const rows = entries.map(e => {
         /* The face links to the profile; the @username beside it is plain text
            now that the avatar carries the same destination. An entry with no
-           avatar_url still falls back to github.com/<login>.png, so the grey
-           circle is only for entries with no username at all — and that one is
-           deliberately NOT wrapped in an anchor, since there is no profile to
-           point at. */
+           avatar_url still falls back to the canonical avatar CDN url, so the
+           grey circle is only for entries with no username at all — and that
+           one is deliberately NOT wrapped in an anchor, since there is no
+           profile to point at. */
         const avatarHtml = e.github_username
           ? linkedAvatar(e.github_username, CONTRIBUTOR_AVATAR_PX, `@${e.github_username}`, e.avatar_url)
           : `<span style="display:inline-block;width:${CONTRIBUTOR_AVATAR_PX}px;height:${CONTRIBUTOR_AVATAR_PX}px;border-radius:50%;background:var(--border)"></span>`;

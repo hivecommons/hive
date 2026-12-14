@@ -110,6 +110,10 @@ type ContributorConnection struct {
 	session         string
 	model           string
 	reasoningEffort string
+	// fusionTier is the Copilot Fusion tier the relay reported (#23915),
+	// sanitized at auth and refreshed on task_progress. It signs the
+	// attribution trailer; empty when unreported. Display metadata only.
+	fusionTier string
 	// reasoningEffortSource is the provenance of reasoningEffort (#22390,
 	// #22397): explicit_override, observed, inferred_default or unknown,
 	// sanitized at auth and refreshed on task_progress so a mid-session
@@ -711,6 +715,11 @@ type WSMessage struct {
 	// exactly the previous single-session behavior. Sanitized/bounded before use.
 	Session         string `json:"session,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// FusionTier is the effective Copilot Fusion tier (high, max, ...) a
+	// relay running model=auto reports (#23915). Optional and additive on
+	// auth_response and task_progress; an older relay omits it and an older
+	// hub ignores it. Never a reasoning effort.
+	FusionTier string `json:"fusion_tier,omitempty"`
 	// ReasoningEffortSource is the PROVENANCE of ReasoningEffort
 	// (hivecommons/hive#22390, hub child #22397): explicit_override,
 	// observed, inferred_default, or unknown. Optional and additive on
@@ -1603,6 +1612,13 @@ type ContributeWSHub struct {
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
+	// reworkPRCache caches bounded live PR open/closed checks when neither
+	// openPRIndex nor the forge cache knows whether a stage-072 PR is still
+	// open (hivecommons/hive#23893). Guarded by reworkPRCacheMu.
+	reworkPRCacheMu sync.Mutex
+	reworkPRCache   map[string]reworkPRCacheEntry
+	// prLookupFn overrides the live GitHub PR open-state lookup; a test hook.
+	prLookupFn func(ctx context.Context, repo string, number int) (open, known bool)
 	// fixFailedSig is closed (and replaced) whenever a relay reports a
 	// fix-pr task failed, waking a Nudge that is waiting to learn whether its
 	// dispatch was refused (hivecommons/hive#14668). fixAckGrace overrides
@@ -2552,6 +2568,7 @@ func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *Cont
 		Backend:       contributor.cliBackend,
 		Model:         ghpkg.RequestedModel(contributor.cliBackend, contributor.model),
 		Effort:        contributor.reasoningEffort,
+		FusionTier:    contributor.fusionTier,
 		AdvisorModel:  contributor.advisorModel,
 		AdvisorEffort: contributor.advisorEffort,
 	}
@@ -3904,7 +3921,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		profile.Team = nil
 	}
 	if profile.AvatarURL == "" {
-		profile.AvatarURL = fmt.Sprintf("https://github.com/%s.png", profile.GitHubUsername)
+		profile.AvatarURL = githubAvatarURL(profile.GitHubUsername)
 	}
 	if clientRole != "" {
 		profile.PreferredRole = clientRole
@@ -3966,6 +3983,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		session:               sanitizeSessionLabel(msg.Session),
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
+		fusionTier:            sanitizeCapabilityField(sanitizeString(msg.FusionTier)),
 		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
 		modelSource:           profile.ModelSource,
 		resolvedModel:         profile.ResolvedModel,
@@ -4736,7 +4754,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
 		s.contributor.mu.Unlock()
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send task_unavailable", "error", err)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496):
+			// the heartbeat loop closed this socket while selection ran, and
+			// a flapping relay's repeated ready answers then fail here.
+			// At Warn the slog feed filed each flap fleet-wide as
+			// unclassified_error_repeated (#23916: 30 in 10m on one hive).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send task_unavailable", "error", err)
 			return true
 		}
 		// hivecommons/hive#23616: name the filters that dropped listed
@@ -4752,12 +4779,22 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// holds no claim, lease or credential, so there is nothing to roll
 		// back if the send fails beyond the slot it took in the eval queue.
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
 			return true
 		}
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
 			h.rollbackAssignment(s.contributor, task.TaskID)
 			return true
 		}
@@ -5461,6 +5498,9 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// it, so the live record and profile never hold an effort whose
 		// source is a stale earlier report. Absent or unrecognized is
 		// unknown, the same rule as auth.
+		if tier := sanitizeCapabilityField(sanitizeString(msg.FusionTier)); tier != "" {
+			s.contributor.fusionTier = tier
+		}
 		reportedEffortSource := sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
 		s.contributor.reasoningEffortSource = reportedEffortSource
 		if s.contributor.profile != nil {

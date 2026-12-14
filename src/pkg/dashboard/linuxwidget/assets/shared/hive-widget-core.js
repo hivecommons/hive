@@ -80,6 +80,15 @@ var HiveWidgetCore = (function () {
   var PLAIN_FONT_SIZE = 11;
   var TRACK = "rgba(255, 255, 255, 0.08)";
 
+  // Card opacity (#23879, GNOME counterpart #23885): the steps a settings page
+  // offers, in percent. 100 keeps the skin's own background alpha; a lower
+  // step scales that alpha, never below the readability floor. Under
+  // SHADOW_BELOW the text gets a shadow so it stays legible on a busy
+  // wallpaper.
+  var OPACITY_STEPS = [100, 90, 80, 70, 60, 50, 40];
+  var OPACITY_MIN = 40;
+  var SHADOW_BELOW = 80;
+
   var NAMED = {
     black: [0, 0, 0, 1], white: [255, 255, 255, 1], transparent: [0, 0, 0, 0],
     red: [255, 0, 0, 1], green: [0, 128, 0, 1], blue: [0, 0, 255, 1],
@@ -159,12 +168,37 @@ var HiveWidgetCore = (function () {
     return first || PLAIN_FONT;
   }
 
+  // normalizeOpacity turns a configured percent into the nearest offered
+  // step, never below the floor. Anything unusable is fully opaque (100).
+  function normalizeOpacity(pct) {
+    if (pct === null || pct === undefined || pct === "") return 100;
+    var n = Number(pct);
+    if (!isFinite(n)) return 100;
+    n = clamp(n, OPACITY_MIN, 100);
+    var best = OPACITY_STEPS[0];
+    for (var i = 0; i < OPACITY_STEPS.length; i++) {
+      if (Math.abs(OPACITY_STEPS[i] - n) < Math.abs(best - n)) best = OPACITY_STEPS[i];
+    }
+    return best;
+  }
+
+  // withOpacity scales a colour's alpha by pct (a normalised percent) and
+  // writes it in the dialect: #aarrggbb for QML, rgba() for CSS.
+  function withOpacity(css, pct, dialect) {
+    var c = parseColor(css);
+    if (!c) return null;
+    c.a = clamp(c.a * pct / 100, 0, 1);
+    return dialect === "qml" ? qmlColor(c) : cssColor(c);
+  }
+
   // palette resolves a /api/widget/skin response into the widget's colours:
   // the dark or light block by preferDark, each slot checked and normalised,
   // with the plain value for a missing or unusable slot. A null spec (the
   // hive is unreachable, the key was refused, no skin read yet) is the plain
   // palette. dialect "qml" writes #aarrggbb; anything else writes CSS.
-  function palette(spec, preferDark, dialect) {
+  // opacityPct (optional, see normalizeOpacity) scales the card background.
+  function palette(spec, preferDark, dialect, opacityPct) {
+    var opacity = normalizeOpacity(opacityPct);
     var hasSpec = !!(spec && typeof spec === "object");
     var block = null;
     if (hasSpec) block = preferDark ? spec.dark : spec.light;
@@ -176,7 +210,14 @@ var HiveWidgetCore = (function () {
       var resolved = null;
       if (typeof value === "string" && value.indexOf("var(") === -1) resolved = dialectColor(value, dialect);
       out[slot] = resolved || dialectColor(PLAIN[slot], dialect);
+      if (slot === "background" && opacity < 100) {
+        // Scale the alpha of the source colour (CSS), not the dialect form.
+        var srcCss = (typeof value === "string" && value.indexOf("var(") === -1 && parseColor(value)) ? value : PLAIN[slot];
+        out[slot] = withOpacity(srcCss, opacity, dialect);
+      }
     }
+    out.opacity = opacity;
+    out.textShadow = opacity < SHADOW_BELOW;
     out.track = dialectColor(TRACK, dialect);
     out.radius = (hasSpec && typeof spec.radius === "number" && spec.radius > 0) ? spec.radius : PLAIN_RADIUS;
     out.font = (hasSpec && spec.fonts && spec.fonts.mono) ? firstFamily(spec.fonts.mono) : PLAIN_FONT;
@@ -504,24 +545,26 @@ var HiveWidgetCore = (function () {
 
   // ---- card ----
   // card turns the poll results into everything a desktop file draws: the
-  // palette, the title, the live/offline marker, the compact panel text and
+  // palette, the title (and heading, the title with the hive label), the live/offline marker, the compact panel text and
   // the ordered blocks of the full card. results maps each polled path to
   // {code, data}; code 0 means the request failed. Colours are already in
   // the requested dialect, so the desktop file only assigns them.
 
   function block(type, fields) { fields.type = type; return fields; }
 
-  function cardFor(widget, results, skinSpec, preferDark, dialect) {
+  function cardFor(widget, results, skinSpec, preferDark, dialect, hiveLabel, opacityPct) {
     var def = WIDGETS[widget];
     if (!def) throw new Error("unknown widget " + widget);
     var res = results || {};
     // The first polled path decides the fetch state: hive status needs its
     // summary; the governor half of it is optional.
     var primary = fetchState(res[def.paths[0]]);
-    var C = palette(primary.state === "ok" ? skinSpec : null, preferDark, dialect);
+    var C = palette(primary.state === "ok" ? skinSpec : null, preferDark, dialect, opacityPct);
     var color = function (slot) { return C[slot] || C.muted; };
+    var label = str(hiveLabel).trim();
     var out = {
-      widget: widget, title: def.title, state: primary.state, code: primary.code,
+      widget: widget, title: def.title, label: label,
+      heading: label ? def.title + " \u00b7 " + label : def.title, state: primary.state, code: primary.code,
       palette: C, online: false,
       live: { text: "○ offline", color: C.error },
       compact: { text: "no data", color: C.muted },
@@ -718,6 +761,9 @@ var HiveWidgetCore = (function () {
     WIDGET_IDS: WIDGET_IDS.slice(),
     widgets: WIDGETS,
     plain: PLAIN,
+    OPACITY_STEPS: OPACITY_STEPS.slice(),
+    OPACITY_MIN: OPACITY_MIN,
+    normalizeOpacity: normalizeOpacity,
     slots: SLOTS.slice(),
     parseColor: parseColor,
     palette: palette,

@@ -16,7 +16,7 @@ import (
 
 func render(t *testing.T, target, widget string) Package {
 	t.Helper()
-	pkg, err := Render(Config{Target: target, Widget: widget, HiveURL: "https://hive.example.test", Key: "hwk_testkey", SkinMode: "hive/nord@1.0.0"})
+	pkg, err := Render(Config{Target: target, Widget: widget, HiveURL: "https://hive.example.test", Key: "hwk_testkey", SkinMode: "hive/nord@1.0.0", HiveLabel: "knuckle"})
 	if err != nil {
 		t.Fatalf("Render(%s, %s): %v", target, widget, err)
 	}
@@ -122,6 +122,7 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 			`var HIVE_URL = "https://hive.example.test";`,
 			`var WIDGET_KEY = "hwk_testkey";`,
 			`var SKIN_MODE = "hive/nord@1.0.0";`,
+			`var HIVE_LABEL = "knuckle";`,
 			`var WIDGET_ID = "` + id + `";`,
 			`var TARGET = "kde";`,
 			"var REFRESH_MS = ",
@@ -146,7 +147,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		if pkg.Name != uuid || pkg.ID != uuid || pkg.Extension() != ".zip" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
-		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "stylesheet.css"}
+		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + id + ".gschema.xml", "stylesheet.css"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
 			t.Errorf("%s: files = %v, want %v", id, got, want)
 		}
@@ -180,6 +181,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		for _, want := range []string{
 			`export const HIVE_URL = "https://hive.example.test";`,
 			`export const WIDGET_KEY = "hwk_testkey";`,
+			`export const HIVE_LABEL = "knuckle";`,
 			`export const SKIN_MODE = "hive/nord@1.0.0";`,
 			`export const WIDGET_ID = "` + id + `";`,
 			`export const TARGET = "gnome";`,

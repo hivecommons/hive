@@ -265,9 +265,15 @@ func TestHandleBackends_SurfacesCopilotNotice(t *testing.T) {
 		}
 		// Every other backend answers from its own probe. None of them was
 		// rejected here, so none may carry a notice — a notice that leaked
-		// across backends would mislabel a healthy dropdown.
-		if b.Notice != nil {
+		// across backends would mislabel a healthy dropdown. Cline is the one
+		// exception: its "no CLI catalog" notice is a property of the backend
+		// (there is no catalog command to probe), expected on every hive, not
+		// a leaked rejection.
+		if b.Notice != nil && b.ID != "cline" {
 			t.Errorf("%s: unexpected notice %+v", b.ID, b.Notice)
+		}
+		if b.ID == "cline" && (b.Notice == nil || b.Notice.Class != "nocatalog") {
+			t.Errorf("cline: notice = %+v, want the expected nocatalog notice", b.Notice)
 		}
 	}
 	if !sawCopilot {

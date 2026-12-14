@@ -103,7 +103,7 @@ func TestHandlePresenceSnapshotAuthenticated(t *testing.T) {
 	if !byUser["bob"].Idle || byUser["bob"].Active || byUser["bob"].LastAction == "" {
 		t.Errorf("bob presence = %+v, want idle with last action", byUser["bob"])
 	}
-	if byUser["alice"].AvatarURL != "https://github.com/alice.png" {
+	if byUser["alice"].AvatarURL != "https://avatars.githubusercontent.com/alice" {
 		t.Errorf("avatar_url = %q, want GitHub avatar URL", byUser["alice"].AvatarURL)
 	}
 }

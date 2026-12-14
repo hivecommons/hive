@@ -10,7 +10,7 @@
 // The sources are never patched. Each package is the target's common files,
 // the widget's own metadata, the shared logic core wrapped for the target's
 // script dialect, and one generated config.js holding the hive address, the
-// widget key, the skin mode and the refresh interval as JSON literals. A
+// widget key, the hive label, the skin mode and the refresh interval as JSON literals. A
 // reviewer can therefore see that a package's only per-hive content is that
 // one file.
 package linuxwidget
@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -134,6 +135,16 @@ func Available(target string) bool {
 
 const corePath = "shared/hive-widget-core.js"
 
+// gnomeSchemaTemplate is the GSettings schema every GNOME widget ships (card
+// opacity, #23885). Render writes it as schemas/<settings-schema>.gschema.xml,
+// the id and dconf path taken from the widget's metadata.json, so each Hive
+// widget keeps its own values and getSettings() finds the schema it names.
+const gnomeSchemaTemplate = "schemas/hive-widget.gschema.xml.in"
+
+// gsettingsSchemaID admits a dotted lowercase GSettings schema id, which also
+// maps to a valid dconf path (/a/b-c/).
+var gsettingsSchemaID = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
+
 // Config is what an export puts into one package.
 type Config struct {
 	Target   string
@@ -141,6 +152,9 @@ type Config struct {
 	HiveURL  string
 	Key      string
 	SkinMode string
+	// HiveLabel is the short hive name shown on the card, the tooltip, the
+	// Plasma title and the GNOME indicator name; empty shows no label.
+	HiveLabel string
 	// RefreshMs overrides the widget's default refresh; 0 keeps the default.
 	RefreshMs int
 }
@@ -236,6 +250,7 @@ func Render(cfg Config) (Package, error) {
 		{"HIVE_URL", jsString(cfg.HiveURL)},
 		{"WIDGET_KEY", jsString(cfg.Key)},
 		{"SKIN_MODE", jsString(skinMode)},
+		{"HIVE_LABEL", jsString(strings.TrimSpace(cfg.HiveLabel))},
 		{"REFRESH_MS", fmt.Sprintf("%d", refresh)},
 		{"WIDGET_ID", jsString(w.ID)},
 		{"TARGET", jsString(cfg.Target)},
@@ -259,14 +274,27 @@ func Render(cfg Config) (Package, error) {
 		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", values)
 	case TargetGNOME:
 		var m struct {
-			UUID string `json:"uuid"`
+			UUID   string `json:"uuid"`
+			Schema string `json:"settings-schema"`
 		}
 		if err := json.Unmarshal([]byte(meta), &m); err != nil || m.UUID == "" {
 			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no uuid", dir, w.ID)
 		}
+		if !gsettingsSchemaID.MatchString(m.Schema) {
+			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no valid settings-schema", dir, w.ID)
+		}
 		if _, ok := files["extension.js"]; !ok {
 			return Package{}, fmt.Errorf("linuxwidget: %s has no extension.js", dir)
 		}
+		schema, ok := files[gnomeSchemaTemplate]
+		if !ok {
+			return Package{}, fmt.Errorf("linuxwidget: %s has no %s", dir, gnomeSchemaTemplate)
+		}
+		delete(files, gnomeSchemaTemplate)
+		files["schemas/"+m.Schema+".gschema.xml"] = strings.NewReplacer(
+			"@SCHEMA_ID@", m.Schema,
+			"@SCHEMA_PATH@", "/"+strings.ReplaceAll(m.Schema, ".", "/")+"/",
+		).Replace(schema)
 		pkg.ID = m.UUID
 		pkg.Name = m.UUID
 		files["hive-widget-core.js"] = string(core) + "\nexport default HiveWidgetCore;\n"
