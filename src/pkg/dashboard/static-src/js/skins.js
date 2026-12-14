@@ -209,6 +209,13 @@
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');

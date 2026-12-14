@@ -9419,6 +9419,19 @@ html[data-ff="phone"] .hive-row-menu {
     window.__hiveSkinBoot = null;
   }
 
+  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
+  // is a first-paint stand-in, so once an authoritative sheet is on the
+  // document (the engine's link or the server-resolved style js/skins.js
+  // writes) the cached copy must go: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat, e.g. a previous
+  // light-only skin's literal body background painting over a dark canvas.
+  // The data-skin-active/data-skin-id flags stay: the applied skin still
+  // owns them.
+  window.hiveSkinDropBootStyle = function () {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  };
+
   try {
     var safe = false;
     try { safe = new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) {}
@@ -10281,7 +10294,13 @@ html[data-ff="phone"] .hive-row-menu {
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
       // First moment the computed body background reflects the new look.
-      link.onload = window.hiveSkinSyncThemeColor;
+      // The pre-paint sheet has served its purpose once this one parses:
+      // leaving it would let an earlier skin's rules (a literal body
+      // background, a body.light-mode token block) outrank the new look.
+      link.onload = function(){
+        window.hiveSkinSyncThemeColor();
+        if (typeof window.hiveSkinDropBootStyle === 'function') window.hiveSkinDropBootStyle();
+      };
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);
@@ -16056,6 +16075,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');
