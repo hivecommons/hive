@@ -19,13 +19,16 @@ import (
 // resolves the model at boot, so a saved change applies after a restart.
 
 // meetingsModelEnv are the env overrides that win over a saved choice.
-var meetingsModelEnv = []string{config.MeetingsLLMModeEnv, config.MeetingsLLMBackendEnv, config.MeetingsLLMModelEnv}
+var meetingsModelEnv = []string{config.MeetingsLLMModeEnv, config.MeetingsLLMBackendEnv, config.MeetingsLLMModelEnv, config.MeetingsLLMReasoningEffortEnv}
 
 // MeetingsModelView is GET and PUT /api/meetings/model.
 type MeetingsModelView struct {
 	Mode    string `json:"mode"`
 	Backend string `json:"backend"`
 	Model   string `json:"model"`
+	// ReasoningEffort is meetings.llm.reasoning_effort; empty is the
+	// model's own default (the picker's "default" choice).
+	ReasoningEffort string `json:"reasoning_effort"`
 	// Label is what the meeting panel shows for the resolved model.
 	Label string `json:"label"`
 	// Modes are the selectable meetings.llm.mode values.
@@ -54,9 +57,10 @@ type MeetingsModelView struct {
 // MeetingsModelRequest is PUT /api/meetings/model; absent fields keep
 // their value.
 type MeetingsModelRequest struct {
-	Mode    *string `json:"mode"`
-	Backend *string `json:"backend"`
-	Model   *string `json:"model"`
+	Mode            *string `json:"mode"`
+	Backend         *string `json:"backend"`
+	Model           *string `json:"model"`
+	ReasoningEffort *string `json:"reasoning_effort"`
 }
 
 func (s *Server) registerMeetingsModelRoutes() {
@@ -69,6 +73,7 @@ func meetingsModelView(r *http.Request, cfg *config.Config, getenv func(string) 
 	defBackend, _ := cfg.MeetingsAgentDefault()
 	v := MeetingsModelView{
 		Mode: l.Mode, Backend: l.Backend, Model: l.Model,
+		ReasoningEffort:   strings.ToLower(strings.TrimSpace(l.ReasoningEffort)),
 		Label:             cfg.ResolveMeetingsLLM(r.Context()).Label(),
 		Modes:             append([]string{}, config.MeetingsLLMModes...),
 		SupportedBackends: cfg.MeetingsLLMSupportedBackendsFor(),
@@ -144,12 +149,32 @@ func (s *Server) handleMeetingsModelPut(w http.ResponseWriter, r *http.Request) 
 	if req.Model != nil {
 		next.Model = strings.TrimSpace(*req.Model)
 	}
+	if req.ReasoningEffort != nil {
+		next.ReasoningEffort = strings.ToLower(strings.TrimSpace(*req.ReasoningEffort))
+	}
 	if err := s.deps.Config.ValidateMeetingsLLMSelection(next.Mode, next.Backend); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if next.ReasoningEffort != "" && (next.Mode == config.MeetingsLLMModeAgentBackend || next.Mode == config.MeetingsLLMModeClaudeCLI || next.Mode == "") {
+		effBackend := strings.ToLower(strings.TrimSpace(next.Backend))
+		if next.Mode == config.MeetingsLLMModeClaudeCLI {
+			effBackend = config.MeetingsCLIBackendClaude
+		}
+		if effBackend == "" {
+			effBackend, _ = s.deps.Config.MeetingsAgentDefault()
+		}
+		effModel := strings.TrimSpace(next.Model)
+		if effModel == "" {
+			effModel = s.deps.Config.MeetingsDefaultModelFor(effBackend)
+		}
+		if err := s.validateSpekReasoningEffort(effBackend, effModel, next.ReasoningEffort); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	prev := s.deps.Config.Meetings.LLM
-	changed := prev.Mode != next.Mode || prev.Backend != next.Backend || prev.Model != next.Model
+	changed := prev.Mode != next.Mode || prev.Backend != next.Backend || prev.Model != next.Model || prev.ReasoningEffort != next.ReasoningEffort
 	s.deps.Config.Meetings.LLM = next
 	if err := s.saveConfig(); err != nil {
 		s.deps.Config.Meetings.LLM = prev
@@ -158,6 +183,6 @@ func (s *Server) handleMeetingsModelPut(w http.ResponseWriter, r *http.Request) 
 	}
 	view := meetingsModelView(r, s.deps.Config, os.Getenv)
 	view.RestartRequired = changed
-	s.auditFromRequest(r, "meetings_model_settings", auditDetail("mode", next.Mode, "backend", next.Backend, "model", next.Model), "")
+	s.auditFromRequest(r, "meetings_model_settings", auditDetail("mode", next.Mode, "backend", next.Backend, "model", next.Model, "reasoning_effort", next.ReasoningEffort), "")
 	jsonResponse(w, view)
 }

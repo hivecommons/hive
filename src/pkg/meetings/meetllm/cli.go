@@ -140,6 +140,11 @@ type completionProfile struct {
 	// usageFlag, when set, asks the CLI to write its usage report to
 	// <state>/usage.json.
 	usageFlag string
+	// effortArg is the flag a configured reasoning effort rides on
+	// (--effort for claude, --reasoning-effort for copilot, --thinking
+	// for omp), the same spellings agent sessions use; "" means the
+	// profile takes no effort.
+	effortArg string
 	// parse reads a one-shot call's stdout (and the state dir); it fails
 	// when the output holds no result at all.
 	parse func(stdout []byte, stateDir string) (cliOutcome, error)
@@ -166,6 +171,7 @@ var completionProfiles = map[string]completionProfile{
 		fixed:         []string{"DISABLE_AUTOUPDATER=1"},
 		requiresModel: true,
 		parse:         parseClaudeOutput,
+		effortArg:     "--effort",
 	},
 	BackendCopilot: {
 		// The prompt is piped on stdin (a piped prompt is a non-interactive
@@ -189,6 +195,7 @@ var completionProfiles = map[string]completionProfile{
 		requiredEnv:  EnvCopilotToken,
 		usageFlag:    "--usage-output-file",
 		parse:        parseCopilotOutput,
+		effortArg:    "--reasoning-effort",
 	},
 	BackendOMP: {
 		// --no-tools removes every built-in tool and --no-lsp the LSP
@@ -205,6 +212,7 @@ var completionProfiles = map[string]completionProfile{
 		env:           []string{"OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"},
 		requiresModel: true,
 		parse:         parseOMPOutput,
+		effortArg:     "--thinking",
 	},
 }
 
@@ -254,6 +262,13 @@ func profileFor(backend string) (completionProfile, error) {
 }
 
 func (p completionProfile) argv(model string, streaming bool) []string {
+	return p.argvWithEffort(model, "", streaming)
+}
+
+// argvWithEffort is argv plus a configured reasoning effort, passed the
+// same way agent sessions pass theirs and dropped when the backend or
+// model does not accept it, so a stale value can never break the launch.
+func (p completionProfile) argvWithEffort(model, effort string, streaming bool) []string {
 	out := append([]string{}, p.args...)
 	if streaming {
 		out = append(out, p.warm...)
@@ -263,7 +278,45 @@ func (p completionProfile) argv(model string, streaming bool) []string {
 	if m := strings.TrimSpace(model); m != "" {
 		out = append(out, "--model", m)
 	}
+	if e := completionEffort(p.effortArg, model, effort); e != "" {
+		out = append(out, p.effortArg, e)
+	}
 	return out
+}
+
+// completionEffort returns the effort value completionProfile's effortArg
+// accepts for model, or "" when it takes none. The vocabularies mirror
+// the agent launch paths (config.ReasoningEffortsByBackend["claude"],
+// config.CopilotLaunchEffort, omp's thinking levels).
+func completionEffort(arg, model, effort string) string {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "" || arg == "" {
+		return ""
+	}
+	switch arg {
+	case "--effort":
+		for _, v := range []string{"low", "medium", "high", "xhigh", "max"} {
+			if v == effort {
+				return effort
+			}
+		}
+	case "--reasoning-effort":
+		if strings.TrimSpace(model) == "" || strings.EqualFold(strings.TrimSpace(model), "auto") {
+			return ""
+		}
+		for _, v := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+			if v == effort {
+				return effort
+			}
+		}
+	case "--thinking":
+		for _, v := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"} {
+			if v == effort {
+				return effort
+			}
+		}
+	}
+	return ""
 }
 
 func (p completionProfile) environ(getenv func(string) string, home string) []string {
@@ -429,7 +482,7 @@ func startCLI(c Config, p completionProfile) (*cliProc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("meeting-llm: CLI workdir: %w", err)
 	}
-	cmd := exec.Command(cliBinary(c), p.argv(c.Model, true)...)
+	cmd := exec.Command(cliBinary(c), p.argvWithEffort(c.Model, c.ReasoningEffort, true)...)
 	cmd.Dir = dir
 	cmd.Env = p.environ(c.Getenv, c.CLIHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -658,7 +711,7 @@ func completeCLIOnce(ctx context.Context, c Config, prompt string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	argv := p.argv(c.Model, false)
+	argv := p.argvWithEffort(c.Model, c.ReasoningEffort, false)
 	if p.usageFlag != "" {
 		argv = append(argv, p.usageFlag, filepath.Join(state, cliUsageFile))
 	}

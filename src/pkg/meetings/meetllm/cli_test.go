@@ -508,6 +508,32 @@ func TestCLIHelpers(t *testing.T) {
 	if argv := p.argv("", false); containsSeq(argv, []string{"--model"}) {
 		t.Fatalf("empty model passed: %q", argv)
 	}
+	// A configured effort rides the profile's flag; one the backend or
+	// model does not accept is dropped (#23861).
+	if argv := p.argvWithEffort("claude-sonnet-5-5", "high", false); !containsSeq(argv, []string{"--effort", "high"}) {
+		t.Fatalf("claude effort missing: %q", argv)
+	}
+	if argv := p.argvWithEffort("claude-sonnet-5-5", "minimal", false); containsSeq(argv, []string{"--effort"}) {
+		t.Fatalf("claude minimal must drop: %q", argv)
+	}
+	cp := completionProfiles[BackendCopilot]
+	if argv := cp.argvWithEffort("gpt-5.6-sol", "high", false); !containsSeq(argv, []string{"--reasoning-effort", "high"}) {
+		t.Fatalf("copilot effort missing: %q", argv)
+	}
+	if argv := cp.argvWithEffort("auto", "high", false); containsSeq(argv, []string{"--reasoning-effort"}) {
+		t.Fatalf("copilot auto must not carry an effort: %q", argv)
+	}
+	op := completionProfiles[BackendOMP]
+	if argv := op.argvWithEffort("m", "xhigh", false); !containsSeq(argv, []string{"--thinking", "xhigh"}) {
+		t.Fatalf("omp effort missing: %q", argv)
+	}
+	// FromEnv reads the effort env var the Spek child gets.
+	c, err := FromEnv(func(k string) string {
+		return map[string]string{EnvBackend: "claude", EnvModel: "m", EnvReasoningEffort: "High"}[k]
+	})
+	if err != nil || c.ReasoningEffort != "high" {
+		t.Fatalf("FromEnv effort = %q, %v", c.ReasoningEffort, err)
+	}
 	t.Setenv("HOME", "/inherited")
 	env := strings.Join(p.environ(nil, ""), "\n")
 	if !strings.Contains(env, "HOME=/inherited") {

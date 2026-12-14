@@ -98,6 +98,8 @@ type SandboxKickSpec struct {
 	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
 	// disables the shared cache for this kick (the runtime cannot mount it).
 	VenvCacheDir string
+	// VenvExtraKeyFiles are workspace-relative runtime dependency files.
+	VenvExtraKeyFiles []string
 	// venvDir is the cache entry this kick's .venv links to, set by workspace
 	// prep. Unexported: it is derived, never configured.
 	venvDir string
@@ -379,9 +381,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		// The cache is bind-mounted at the same absolute path in the sandbox
-		// so the workspace's .venv symlink resolves there.
-		VenvCacheDir:  spec.VenvCacheDir,
+		// Only this kick's cache entry is mounted, at the same absolute path
+		// in the sandbox, so the workspace's .venv symlink resolves there.
+		VenvEntryDir:  spec.venvDir,
 		WorkDir:       sandbox.DefaultWorkspaceMount,
 		Command:       command,
 		Env:           launchEnv,
@@ -589,77 +591,6 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	return res, nil
 }
 
-func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
-	cmd, err := sandboxCLICommand(cfg, false)
-	if err != nil {
-		return nil, err
-	}
-	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
-}
-
-// sandboxCLICommand is the shell command line that runs the agent CLI, before
-// its stdin redirect. stream asks a claude CLI for stream-json output, which
-// the Job runtime tees to the agent log while it runs (#22527).
-func sandboxCLICommand(cfg configSnapshot, stream bool) (string, error) {
-	if cfg.Backend == "cline" {
-		return "", fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
-	}
-	if strings.TrimSpace(cfg.LaunchCmd) != "" {
-		return cfg.LaunchCmd, nil
-	}
-	backend := cfg.Backend
-	if backend == "" {
-		backend = "claude"
-	}
-	binary, err := sandboxBackendBinary(backend)
-	if err != nil {
-		return "", err
-	}
-	var cmd string
-	switch backend {
-	case "goose":
-		cmd = binary + " run -s"
-		if cfg.Model != "" {
-			cmd += " --model " + shellQuote(cfg.Model)
-		}
-	case "copilot":
-		cmd = binary + " --no-auto-update --allow-all"
-		if cfg.Model != "" {
-			// Canonicalize separator drift (claude-fable.5 -> claude-fable-5)
-			// so a stored bad id never reaches --model (#4262).
-			cmd += " --model " + shellQuote(CopilotLaunchModel(cfg.Model))
-		}
-		// Same denylist the tmux launch path applies (#10054): this launch
-		// pre-approves every tool, so the GitHub MCP write denies must come
-		// with it — an unattended CLI must author through the App-gated gh
-		// wrapper, never as the logged-in user via the MCP.
-		cmd += copilotGitHubWriteDenyFlags
-	case codexBackend:
-		// The interactive codex TUI refuses a non-terminal stdin; `exec` is
-		// its non-interactive mode and reads the prompt from stdin.
-		cmd = codexUnattendedLaunchCmd(binary + " exec")
-		if cfg.Model != "" {
-			cmd += " --model " + shellQuote(cfg.Model)
-		}
-	default:
-		cmd = binary
-		if cfg.Model != "" {
-			cmd += " --model " + shellQuote(cfg.Model)
-		}
-		if backend == "claude" || IsInferenceBackend(backend) {
-			// The same denies backendLaunchCmd applies: permissions are
-			// skipped wholesale here, so the GitHub MCP write tools and the
-			// host-state commands stay denied (#10054). Denials still apply
-			// under --dangerously-skip-permissions.
-			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON) + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
-			if stream {
-				cmd += sandboxClaudeStreamFlags
-			}
-		}
-	}
-	return cmd, nil
-}
-
 // HeadlessPromptCommand returns the same backend-specific unattended launch
 // command the sandbox executor uses, reading its prompt from promptRel.
 //
@@ -668,10 +599,20 @@ func sandboxCLICommand(cfg configSnapshot, stream bool) (string, error) {
 // launch outside the agent manager does not have, so the claude CLI would
 // otherwise silently talk to the wrong endpoint.
 func HeadlessPromptCommand(backend, model, promptRel string) ([]string, error) {
+	return HeadlessPromptCommandWithEffort(backend, model, "", promptRel)
+}
+
+// HeadlessPromptCommandWithEffort is HeadlessPromptCommand with a
+// configured reasoning effort, passed to the CLI the same way agent
+// sessions pass theirs (codex -c model_reasoning_effort, claude/agy
+// --effort, copilot --reasoning-effort, omp --thinking). An effort the
+// backend does not accept is dropped, never passed through to break the
+// launch; "" is the model's own default.
+func HeadlessPromptCommandWithEffort(backend, model, effort, promptRel string) ([]string, error) {
 	if IsInferenceBackend(backend) {
 		return nil, fmt.Errorf("backend %s requires hive inference routing, which headless launches do not provide", backend)
 	}
-	return sandboxCommand(configSnapshot{Backend: backend, Model: model}, promptRel)
+	return sandboxCommand(configSnapshot{Backend: backend, Model: model, ReasoningEffort: strings.TrimSpace(effort)}, promptRel)
 }
 
 // HeadlessBackendBinary returns the CLI binary name a headless launch of
