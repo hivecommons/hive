@@ -84,7 +84,11 @@ func TestModelForBackend(t *testing.T) {
 		{"unknown dotted claude dropped", "claude-sonnet-9.9", "claude", "", false},
 		{"copilot gpt dropped on claude", "gpt-5.5", "claude", "", false},
 		{"copilot gemini dropped on claude", "gemini-2.5-pro", "claude", "", false},
-		{"unknown id kept on claude", "my-custom-model", "claude", "my-custom-model", true},
+		{"unknown id dropped on claude", "my-custom-model", "claude", "", false},
+		{"gateway id dropped on claude", "opencode/hy4-flash-free", "claude", "", false},
+		{"contributor id dropped on claude", "muse-spark-1.3-contributor", "claude", "", false},
+		{"long-context alias kept on claude", "sonnet[1m]", "claude", "sonnet[1m]", true},
+		{"opusplan alias kept on claude", "opusplan", "claude", "opusplan", true},
 
 		// claude -> copilot.
 		{"dashed to copilot", "claude-sonnet-5-5", "copilot", "claude-sonnet-5.5", true},

@@ -43,6 +43,9 @@
         // Health tab loads it from its own endpoint.
         if (tabId === 'Health') { loadEscalationConfig(); loadWatchdogActivity(); }
         if (tabId === 'Channels') loadChannelsConfig();
+        // Settings → Skills renders a shell synchronously, then lists the
+        // server's /data/skills registry (hosted users cannot read it themselves).
+        if (tabId === 'Skills') loadSkillsPanel();
         // Opening the Model Gateways tab loads the live gateway list and
         // renders the manager into its container.
         if (tabId === 'Model Gateways') {
@@ -70,6 +73,10 @@
         // are derived from the rendered rows and the fan-out/combined switches.
         if (tabId === 'Features') refreshReviewerAgentSummary();
         if (tabId === 'Appearance') loadThemeConfig();
+        // Settings → Skins renders a shell synchronously, then loads the
+        // catalogue (/api/skins through js/skins.js) and, for the owner, the
+        // dashboard.skins policy block.
+        if (tabId === 'Skins') loadSkinsTab();
         if (tabId === 'Knowledge') { renderPublicKnowledgeControls(); loadKnowledgeConnectors(); loadKnowledgePipeline(); }
         if (tabId === 'Compliance') loadComplianceStatus();
         // The workflow editor's canvas needs real pointer listeners and a
@@ -330,6 +337,7 @@
       switch (tab) {
         case 'General': return renderGovGeneral();
         case 'Appearance': return renderGovAppearance();
+        case 'Skins': return renderGovSkins();
         case 'Dashboard': return renderGovDashboard(d.dashboard || {});
         case 'Agents': return renderGovAgents(d.agents || []);
         case 'Thresholds': return renderGovThresholds(d) + renderGovSLATargets(d);
@@ -347,6 +355,7 @@
         case 'Features': return renderGovFeatures(d.features || {}, d.auto_merge || {}, d.review || {});
         case 'Extensions': return renderGovExtensions(d.features || {});
         case 'Knowledge': return renderGovKnowledgeSharing();
+        case 'Skills': return renderGovSkills();
         case 'Inbox': return renderGovInbox();
         case 'Meetings': return renderGovMeetings();
         case 'Meeting attendee': return renderGovMeetingAttendee();
@@ -374,8 +383,239 @@
         renderKnowledgeConnectorsSection();
     }
 
+    // ---- Settings → Skills ----
+    // The registry lives at /data/skills on the hive host. A hosted user has no
+    // PVC access, so this tab reads and writes it through /api/config/skills.
+    // The scheduler re-reads the directory on every kick, so a saved skill takes
+    // effect on the next kick — no restart.
+    const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+    let _skillsState = { data: null, editing: null };
+
+    function renderGovSkills() {
+      return '<div id="skills-panel" class="config-section"><h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Loading the skills registry…</p></div>';
+    }
+
+    async function loadSkillsPanel() {
+      const panel = document.getElementById('skills-panel');
+      if (!panel) return;
+      try {
+        const res = await fetch('/api/config/skills', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        _skillsState.data = data;
+        panel.innerHTML = renderSkillsPanel(data);
+      } catch (e) {
+        panel.innerHTML = '<h3>Skills</h3><p class="text-muted fs-base">Could not load the skills registry: ' + esc(e.message || String(e)) + '</p>';
+      }
+    }
+
+    function skillsRefs(name) {
+      const d = _skillsState.data || {};
+      const agents = (d.agents || []).filter(a => (a.skills || []).includes(name)).map(a => a.name);
+      return { agents, inDefault: (d.default || []).includes(name) };
+    }
+
+    function renderSkillsPanel(data) {
+      const skills = data.skills || [];
+      const cap = data.capBytes || 8192;
+      const rows = skills.length ? skills.map(s => {
+        const name = s.name || '';
+        const status = s.loaded
+          ? '<span class="skills-badge ok">loaded</span>'
+          : '<span class="skills-badge warn">skipped</span><div class="text-muted fs-sm">' + esc(s.skipReason || '') + '</div>';
+        const edit = SKILL_NAME_RE.test(name)
+          ? '<button class="hv-btn btn-secondary btn-sm" data-action="skillsEditSkill" data-arg0="' + esc(name) + '">Edit</button>'
+          : '';
+        return '<tr>' +
+          '<td><code>' + esc(name || s.file) + '</code><div class="text-muted fs-sm">' + esc(s.file) + '</div></td>' +
+          '<td>' + esc(s.version || '') + '</td>' +
+          '<td>' + esc(s.description || '') + '</td>' +
+          '<td>' + esc((s.tags || []).join(', ')) + '</td>' +
+          '<td>' + (s.size || 0) + ' B</td>' +
+          '<td>' + status + '</td>' +
+          '<td>' + edit + ' ' + (SKILL_NAME_RE.test(name)
+            ? '<button class="hv-btn btn-danger btn-sm" data-action="skillsDeleteSkill" data-arg0="' + esc(name) + '">Delete</button>'
+            : '') + '</td>' +
+        '</tr>';
+      }).join('') : '<tr><td colspan="7" class="text-muted">No skill files yet. Create one below.</td></tr>';
+
+      const agentRows = (data.agents || []).map(a =>
+        '<div class="config-field"><label><code>' + esc(a.name) + '</code> skills</label>' +
+        '<input data-skills-agent="' + esc(a.name) + '" placeholder="skill-a, skill-b" value="' + esc((a.skills || []).join(', ')) + '"></div>'
+      ).join('');
+
+      return '<h3>Skills</h3>' +
+        '<p class="text-muted fs-base">Skills are named instruction snippets injected into an agent\'s kick when the agent (or <code>skills.default</code>) names them. Saved files take effect on the <strong>next agent kick — no restart</strong>. Each skill body may be at most ' + cap + ' bytes (8 KiB, the same cap the injector enforces).</p>' +
+        '<p class="text-muted fs-sm">These files live in <code>' + esc(data.dir || '/data/skills') + '</code>. Skills can also come from a repository\'s <code>skills/&lt;name&gt;.md</code> next to its <code>AGENTS.md</code>; those repo-local skills are resolved by name but are not listed here.</p>' +
+        '<div class="config-subgroup">Registry files</div>' +
+        '<table class="gov-table"><thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Tags</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        (skills.some(s => !s.loaded)
+          ? '<p class="text-muted fs-sm">A skipped file is present in the directory but the loader will not inject it — the reason is shown in its row. Fix it here or remove it.</p>'
+          : '') +
+        '<div class="config-subgroup">Create or edit a skill</div>' +
+        '<div class="config-field-row">' +
+          '<div class="config-field"><label>Name</label><input id="skills-name" placeholder="go-testing" value="' + esc(_skillsState.editing || '') + '"></div>' +
+          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0" aria-describedby="skills-version-help">' +
+            '<div class="config-help" id="skills-version-help">Optional; dotted numeric (1, 1.2 or 1.2.3). Defaults to 0.0.0.</div>' +
+            '<div class="field-error" id="skills-version-error" hidden></div></div>' +
+        '</div>' +
+        '<div class="config-field"><label>Description</label><input id="skills-description" placeholder="One-line summary"></div>' +
+        '<div class="config-field"><label>Tags (comma separated)</label><input id="skills-tags" placeholder="go, testing"></div>' +
+        '<div class="config-field"><label>Body</label>' +
+          '<textarea id="skills-body" rows="12" data-input-action="skillsCountBytes" data-arg-types="t" placeholder="Instructions the agent should follow."></textarea>' +
+          '<div class="config-help"><span id="skills-byte-count">0 / ' + cap + ' bytes</span> — the body only; front matter is not counted.</div>' +
+        '</div>' +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveSkill">Save skill</button> ' +
+        '<button class="hv-btn btn-secondary btn-sm" data-action="skillsNewSkill">New skill</button></div>' +
+        '<div class="config-subgroup">Default skills for every agent ' + yamlHint('skills.default[]') + '</div>' +
+        '<div class="config-field"><label>One name per line</label>' +
+          '<textarea id="skills-default" rows="4" placeholder="company-context">' + esc((data.default || []).join('\n')) + '</textarea>' +
+          '<div class="config-help">Defaults apply first, so an agent gets them even when added later by a level pack. Names may refer to a repo-local skill.</div>' +
+        '</div>' +
+        '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
+        (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
+        '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveDeclarations">Save assignments</button></div>';
+    }
+
+    function skillsCountBytes(el) {
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      const bytes = new TextEncoder().encode(el.value).length;
+      const out = document.getElementById('skills-byte-count');
+      if (!out) return;
+      out.textContent = bytes + ' / ' + cap + ' bytes';
+      out.style.color = bytes > cap ? 'var(--red)' : '';
+    }
+
+    function skillsNewSkill() {
+      _skillsState.editing = '';
+      ['skills-name', 'skills-version', 'skills-description', 'skills-tags', 'skills-body'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      skillsClearVersionError();
+      skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+    }
+
+    function skillsClearVersionError() {
+      const el = document.getElementById('skills-version-error');
+      if (el) { el.hidden = true; el.textContent = ''; }
+    }
+
+    async function skillsEditSkill(name) {
+      _skillsState.editing = name;
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), { headers: _inceptionAuthHeaders() });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+        const s = d.skill || {};
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+        set('skills-name', s.name || name);
+        set('skills-version', s.version || '');
+        set('skills-description', s.description || '');
+        set('skills-tags', (s.tags || []).join(', '));
+        set('skills-body', d.body || '');
+        skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+        const body = document.getElementById('skills-body');
+        if (body && body.scrollIntoView) body.scrollIntoView({ block: 'center' });
+      } catch (e) {
+        showToast('Could not load skill: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveSkill() {
+      const name = (document.getElementById('skills-name').value || '').trim().toLowerCase();
+      if (!SKILL_NAME_RE.test(name)) {
+        showToast('Skill name must be lowercase letters, numbers, and hyphens (1–64 chars, starting with a letter or number).', 'error');
+        return;
+      }
+      const body = {
+        version: (document.getElementById('skills-version').value || '').trim(),
+        description: (document.getElementById('skills-description').value || '').trim(),
+        tags: splitConfigLines(document.getElementById('skills-tags').value || ''),
+        body: document.getElementById('skills-body').value || '',
+      };
+      const cap = (_skillsState.data || {}).capBytes || 8192;
+      if (new TextEncoder().encode(body.body).length > cap) {
+        showToast('Skill body is larger than the ' + cap + '-byte cap and would be dropped from every kick.', 'error');
+        return;
+      }
+      skillsClearVersionError();
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          // A bad version is a field error, so it is shown beside the field
+          // rather than only as a transient toast.
+          if (res.status === 422) {
+            const verErr = document.getElementById('skills-version-error');
+            if (verErr) { verErr.textContent = d.error || 'Invalid version.'; verErr.hidden = false; }
+            return;
+          }
+          showToast(d.error || 'Save failed', 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" saved — applies on the next kick, no restart.', 'success');
+        _skillsState.editing = name;
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsDeleteSkill(name) {
+      const refs = skillsRefs(name);
+      let warning = 'Delete skill "' + name + '"? This removes ' + name + '.md from the registry.';
+      if (refs.agents.length || refs.inDefault) {
+        warning += '\n\nIt is still declared' +
+          (refs.agents.length ? ' by: ' + refs.agents.join(', ') : '') +
+          (refs.inDefault ? ' and in skills.default' : '') +
+          '. The server refuses to delete a declared skill; clear the declaration first.';
+      }
+      const ok = await hiveConfirm({ title: 'Delete skill', message: warning, confirmLabel: 'Delete' });
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
+          method: 'DELETE', headers: _inceptionAuthHeaders(),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const list = (d.referencingAgents || []).join(', ');
+          showToast((d.error || 'Delete failed') + (list ? ' (' + list + ')' : ''), 'error');
+          return;
+        }
+        showToast('Skill "' + name + '" deleted.', 'success');
+        if (_skillsState.editing === name) _skillsState.editing = '';
+        await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
+    async function skillsSaveDeclarations() {
+      const payload = { default: splitConfigLines(document.getElementById('skills-default').value || ''), agents: {} };
+      document.querySelectorAll('[data-skills-agent]').forEach(el => {
+        payload.agents[el.dataset.skillsAgent] = splitConfigLines(el.value || '');
+      });
+      try {
+        const res = await fetch('/api/config/skills', {
+          method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { showToast(d.error || 'Save failed', 'error'); return; }
+        showToast('Skill assignments saved — applies on the next kick, no restart.', 'success');
+        if (d && d.skills) { _skillsState.data = d; document.getElementById('skills-panel').innerHTML = renderSkillsPanel(d); }
+        else await loadSkillsPanel();
+      } catch (e) {
+        showToast('Network error: ' + (e.message || e), 'error');
+      }
+    }
+
     // ---- Settings → Knowledge → Connectors (#11075) ----
-    const KB_CONNECTOR_TYPE_ORDER = ['confluence', 'context7', 'discord', 'document', 'fathom', 'fireflies', 'git', 'github-wiki', 'google-drive', 'google-meet', 'granola', 'limitless', 'notion', 'otter', 'plaud', 'repo-wiki', 'sharepoint', 'slack-huddles', 'teams', 'webex', 'wisprflow', 'zoom'];
+    const KB_CONNECTOR_TYPE_ORDER = ['confluence', 'context7', 'discord', 'document', 'fathom', 'fireflies', 'git', 'github-wiki', 'google-drive', 'google-meet', 'granola', 'limitless', 'notion', 'openviking', 'otter', 'plaud', 'repo-wiki', 'sharepoint', 'slack-huddles', 'teams', 'webex', 'wisprflow', 'zoom'];
     const KC_TYPE_INFO = {
       'confluence': { label: 'Confluence', description: 'Sync Confluence Cloud or Data Center pages into knowledge facts.' },
       'context7': { label: 'Context7', description: 'Sync documentation for default Context7 libraries. The API key is a reference to an environment variable or secret file; the value is never shown.' },
@@ -384,6 +624,7 @@
       'github-wiki': { label: 'GitHub Wiki', description: 'Clone and index one or more GitHub wiki repositories.' },
       'google-drive': { label: 'Google Drive', description: 'Sync Google Docs, Sheets, markdown, and text files from Drive folders or shared drives.' },
       'notion': { label: 'Notion', description: 'Sync Notion pages and database rows visible to an internal integration.' },
+      'openviking': { label: 'OpenViking', description: 'Sync files under the viking:// roots you select from an OpenViking server (self-hosted or in-cluster) with a user or admin API key. Memories and roots you do not list stay out; agents read the facts through hive knowledge, so workers need no access to OpenViking.' },
       'discord': { label: 'Discord meetings', description: 'Sync Discord meetings with a bot token: finished recordings posted to a channel (audio uploads or recording-bot links) and scheduled events with their channel chat. One fact per recording or event; items land in the Inbox.' },
       'plaud': { label: 'Plaud voice notes', description: 'Sync Plaud Note recordings (Plaud summary + transcript) through the free official Plaud MCP server. Sign-in is Plaud OAuth in your browser; hive never stores the token.' },
       'repo-wiki': { label: 'Repo wiki', description: 'Sync .hive/wiki (or another directory) from one or more GitHub repositories.' },
@@ -426,7 +667,9 @@
       'fathom': 'M3 14c2-3 4-3 6 0s4 3 6 0 4-3 6 0v2c-2-3-4-3-6 0s-4 3-6 0-4-3-6 0zm0-6c2-3 4-3 6 0s4 3 6 0 4-3 6 0v2c-2-3-4-3-6 0s-4 3-6 0-4-3-6 0z',
       'fireflies': 'M12 2a3 3 0 0 1 3 3v1.2a5 5 0 0 1 2 4V16a5 5 0 0 1-10 0v-5.8a5 5 0 0 1 2-4V5a3 3 0 0 1 3-3zm-1 9v6h2v-6zM4 8l3 2-1 1.6-3-2zm16 0l1 1.6-3 2-1-1.6z',
       'teams': 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 19a6 6 0 0 1 12 0v1H3zm13.5 1v-1c0-1.6-.5-3-1.3-4.2.5-.2 1.1-.3 1.8-.3a4 4 0 0 1 4 4v1.5z',
-      'repo-wiki': 'M4 3h7.2c1.1 0 2 .55 2.8 1.3.8-.75 1.7-1.3 2.8-1.3H20v16h-3.2c-1 0-1.95.4-2.8 1.1V22h-4v-1.9c-.85-.7-1.8-1.1-2.8-1.1H4zm2 2v12h1.2c1.3 0 2.5.4 3.6 1.1V6.2C10.4 5.55 9.6 5 8.8 5zm12 0h-1.2c-.8 0-1.6.55-2 1.2v12.1c1.1-.7 2.3-1.1 3.6-1.1H18z'
+      'repo-wiki': 'M4 3h7.2c1.1 0 2 .55 2.8 1.3.8-.75 1.7-1.3 2.8-1.3H20v16h-3.2c-1 0-1.95.4-2.8 1.1V22h-4v-1.9c-.85-.7-1.8-1.1-2.8-1.1H4zm2 2v12h1.2c1.3 0 2.5.4 3.6 1.1V6.2C10.4 5.55 9.6 5 8.8 5zm12 0h-1.2c-.8 0-1.6.55-2 1.2v12.1c1.1-.7 2.3-1.1 3.6-1.1H18z',
+      // Generic glyph (no vendor mark): stacked layers for OpenViking's context store.
+      'openviking': 'M12 2 2 7l10 5 10-5zm-8.2 8.1L2 11l10 5 10-5-1.8-.9L12 14zm0 5L2 16l10 5 10-5-1.8-.9L12 19z',
     };
     function kbIntegrationIcon(type) {
       const d = KC_TYPE_ICONS[type];
@@ -440,6 +683,7 @@
       'git': [['url', 'Repository URL', 'https://github.com/org/repo'], ['branch', 'Branch', 'main'], ['subpath', 'Subpath', 'docs/']],
       'github-wiki': [['repos', 'Repositories (comma-separated)', 'org/repo-a, org/repo-b'], ['branch', 'Branch', 'master']],
       'google-drive': [['folder_ids', 'Folder IDs', 'folder123, folder456'], ['shared_drive_ids', 'Shared drive IDs', 'drive123'], ['include_mime', 'Include MIME groups', 'docs,md,txt']],
+      'openviking': [['base_url', 'Server URL', 'http://openviking.openviking.svc:1933'], ['roots', 'viking:// roots (comma-separated)', 'viking://resources/acme/runbooks/'], ['allow_private', 'Allow a private / in-cluster server URL', 'false'], ['account', 'Account header (trusted auth mode only)', ''], ['user', 'User header (trusted auth mode only)', ''], ['max_pages', 'Max pages', '2000'], ['full_sync_every', 'Full sync every', '10']],
       'notion': [['root_page_ids', 'Root page IDs', '1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6'], ['database_ids', 'Database IDs', '0f1e2d3c-4b5a-4968-8776-655443322110'], ['include_archived', 'Include archived', 'false'], ['max_pages', 'Max pages', '2000'], ['full_sync_every', 'Full sync every', '10']],
       'plaud': [['command', 'MCP command', 'npx -y @plaud-ai/mcp@0.3.14'], ['since_days', 'Days back on first sync', '30'], ['max_files', 'Max recordings per sync', '200'], ['include_audio', 'Also store 24h audio link in the fact (Inbox playback never needs it)', 'false'], ['query', 'Name filter (optional)', 'standup'], ['tags', 'Extra tags (comma-separated)', 'voice, ideas'], ['home', 'Token store HOME (optional)', '/data/knowledge/connector-state/plaud/home']],
       'repo-wiki': [['repos', 'Repositories (comma-separated)', 'org/repo-a, org/repo-b'], ['branch', 'Branch', 'v5'], ['dir', 'Wiki directory', '.hive/wiki']],
@@ -1001,7 +1245,7 @@
     function markDashboardSessions(key, value) {
       const d = _configState.data.dashboard = _configState.data.dashboard || {};
       const sessions = d.sessions = Object.assign({}, d.sessions || {});
-      sessions[key] = (key === 'enabled' || key === 'autostart') ? !!value : Math.max(0, parseInt(value || '0', 10) || 0);
+      sessions[key] = (key === 'enabled' || key === 'autostart' || key === 'publish') ? !!value : Math.max(0, parseInt(value || '0', 10) || 0);
       markDirty('dashboard', 'sessions', sessions);
     }
 
@@ -1082,7 +1326,42 @@
           limit('max_per_user', 'Max per user', 'Live sessions one person may create. 0 uses the default (4); HIVE_SESSIONS_MAX_PER_USER overrides.') +
           limit('idle_ttl_hours', 'Idle close (hours)', 'A session with no input and nobody attached ends after this long. 0 uses the default (72); HIVE_SESSIONS_IDLE_TTL_HOURS overrides.') +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>';
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>' +
+        renderGovDashboardSessionsPublish(sessions);
+    }
+
+    // dashboard.sessions.publish (#23355): owner opt-in for the hive-side
+    // Publish spec… action. The switch shows the SAVED value; the note always
+    // states the effective value and, when HIVE_SESSIONS_PUBLISH decides, says
+    // the saved value is not what the hive enforces.
+    function renderGovDashboardSessionsPublish(sessions) {
+      const effective = sessions.publish_effective === true ? 'on' : 'off';
+      const note = sessions.publish_source === 'env'
+        ? 'Effective: <strong>' + effective + '</strong>, set by <code>HIVE_SESSIONS_PUBLISH</code> on this hive. The switch shows the saved value, which takes effect only once that variable is unset.'
+        : 'Effective: <strong>' + effective + '</strong>' + (sessions.publish_source === 'config' ? ' (saved setting).' : ' (default).');
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.publish === true ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="publish"></div><span class="config-toggle-label">Publish specs from sessions ' + yamlHint('dashboard.sessions.publish') + ' ' + settingHelpMark('settings', 'dashboard', 'Session publishing', 'Lets the creator of an Inception (spek) session use Publish spec… to have the hive file that session\'s RFC and child issues in the session\'s own workspace repository, and push only the session\'s own hive-session/&lt;id&gt; branch, with the hive\'s GitHub credential. The session itself never receives a credential. Off by default; applies to the next publish without a restart. The HIVE_SESSIONS_PUBLISH environment variable, when set, overrides this switch.') + ' <span class="text-muted" data-testid="sessions-publish-effective">' + note + '</span></span></div>';
+    }
+
+    // dashboard.effective_models.* (#21606): the minimum sample before the
+    // model effectiveness rank ranks a row. Saved as one nested block; 0 means
+    // "use the environment variable or the default".
+    function markDashboardEffectiveModels(key, value) {
+      const d = _configState.data.dashboard = _configState.data.dashboard || {};
+      const em = d.effective_models = Object.assign({}, d.effective_models || {});
+      em[key] = Math.max(0, parseInt(value || '0', 10) || 0);
+      markDirty('dashboard', 'effective_models', em);
+    }
+
+    function renderGovDashboardEffectiveModels(dash) {
+      const em = dash.effective_models || {};
+      const field = (key, label, help, max) =>
+        '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="' + (max || 1000) + '" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
+      return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Governor > PRs by model and Operations > Most effective models rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
+        '<div class="config-field-row">' +
+          field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
+          field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
+          field('half_life_days', 'Recency half-life (days)', '0 keeps recency weighting off and every score unchanged; else each merged PR and run contributes 0.5^(age/half-life) to the counts behind the score. The Operations and governor views can override it per request.', 365) +
+        '</div>';
     }
 
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note
@@ -1117,6 +1396,7 @@
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
+        renderGovDashboardEffectiveModels(dash) +
         '<div class="config-field"><label>Dashboard auth token ' + yamlHint('dashboard.auth_token') + '</label><input type="password" autocomplete="new-password" placeholder="' + esc(authTokenText) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="auth_token" data-arg-types="s,s,v"><div class="config-help">Write-only; the current token is never echoed.</div></div>' +
         '<h3>Access allowlist</h3>' +
         '<div class="config-field"><label>Authorized users ' + yamlHint('dashboard.authorized_users[]') + '</label><textarea rows="5" data-change-action="markDashboardList" data-arg0="authorized_users" data-arg-types="s,v">' + esc((dash.authorized_users || []).join('\n')) + '</textarea><div class="config-help">One user per line; append <code>:read</code>, <code>:read-write</code>, or <code>:owner</code> for explicit roles.</div></div>' +
@@ -1227,7 +1507,8 @@
         + '<div class="config-field"><label>CSS token overrides ' + yamlHint('dashboard.theme_overrides.tokens.<key>') + '</label><textarea id="theme-token-overrides" rows="5" placeholder="--accent=#e0a33a">' + esc(settingsMapText(tokens)) + '</textarea><div class="config-help">One allowlisted CSS token per line as <code>--token=value</code>.</div></div>'
         + '<div class="config-field"><label>Light-mode token overrides ' + yamlHint('dashboard.theme_overrides.light_tokens.<key>') + '</label><textarea id="theme-light-token-overrides" rows="5" placeholder="--surface-0=#fdfaf3">' + esc(settingsMapText(lightTokens)) + '</textarea><div class="config-help">Applied in light mode only, on top of the light palette of the selected preset. Dark presets derive light-mode surfaces, lines and text, so set those here.</div></div>'
         + '<div class="config-field"><label>Custom CSS ' + yamlHint('dashboard.theme_overrides.custom_css') + '</label><textarea id="theme-custom-css" rows="10" data-input-action="updateThemeByteCount" placeholder=".panel { border-radius: 2px; }">' + esc(customCSS) + '</textarea><div class="theme-byte-count"><span id="theme-css-bytes">' + utf8Bytes(customCSS) + '</span> / 32768 bytes</div></div>'
-        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div></div>';
+        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div>'
+        + '</div>';
     }
 
     async function loadThemeConfig() {
@@ -1276,7 +1557,9 @@
         _themeBaseHref = '/api/theme.css?v=' + Date.now();
         link.href = _themeBaseHref;
       }
-      if (_configState.tab === 'Appearance') document.getElementById('config-body').innerHTML = renderGovAppearance();
+      if (_configState.tab === 'Appearance') {
+        document.getElementById('config-body').innerHTML = renderGovAppearance();
+      }
       return data;
     }
     async function applyThemePreset(event) { const id=(this && this.dataset && this.dataset.themeId) || (event && event.currentTarget && event.currentTarget.dataset.themeId); try { await putTheme(id, _themeState.theme_overrides || {}); showToast('Theme applied', 'success'); } catch(e) { showToast(e.message, 'error'); } }
@@ -1300,8 +1583,354 @@
       if (current.pathname === next.pathname && current.search === next.search) return;
       link.href = href;
     }
-    function themePreview() { const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
-    function themePreviewClear() { document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
+    // Hover previews are a pointer affordance: on the touch form factors
+    // (phone, tablet — RFC #22969 S-20 "no hover previews") a hover is a
+    // tap about to happen, and swapping the stylesheet on it would flash a
+    // look the viewer never chose. The card's own click still applies.
+    function themePreviewTouchBlocked() {
+      const ff = typeof window.hiveFormFactorCurrent === 'function' ? window.hiveFormFactorCurrent() : '';
+      return ff === 'phone' || ff === 'tablet';
+    }
+    function themePreview() { if (themePreviewTouchBlocked()) return; const id=this && this.dataset && this.dataset.themeId; document.querySelectorAll('.theme-card').forEach(c => c.classList.toggle('preview', c.dataset.themeId === id)); if(id) setThemeStylesheet(id); }
+    function themePreviewClear() { if (themePreviewTouchBlocked()) return; document.querySelectorAll('.theme-card.preview').forEach(c => c.classList.remove('preview')); setThemeStylesheet(''); }
+
+    // ---- Settings → Skins (RFC #22969 S-11, issue #23021) ----
+    // One tab for the whole look layer. Gallery renders the catalogue
+    // GET /api/skins already returns (built-ins, installed library skins and
+    // saved documents) with hover preview and one-click apply. Layouts,
+    // Policy and Advanced are owner-only: a non-owner sees the Gallery alone.
+    // The Skin Studio mount moved here from Appearance.
+    const SKIN_FORM_FACTORS = ['phone', 'tablet', 'desktop', 'wide', 'tv'];
+    const SKIN_TIERS = ['community', 'curated', 'featured', 'built-in'];
+    const SKIN_CHANNELS = ['stable', 'candidate', 'edge'];
+    const SKIN_AUTO_UPDATES = ['none', 'patch', 'minor'];
+    const SKIN_SOURCES = ['built-in', 'installed', 'marketplace'];
+    let _skinsTab = { owner: false, policy: null, policyError: '' };
+
+    function renderGovSkins() {
+      return '<div id="skins-tab-root" class="config-section"><h3>Skins</h3><p class="text-muted fs-base">Loading skins…</p></div>';
+    }
+
+    function skinsTabPayload() { return (window.hiveSkinState && window.hiveSkinState.payload) || {}; }
+    function skinsTabEsc(v) { return window.hiveSkinEsc ? window.hiveSkinEsc(v) : escapeHtml(v); }
+
+    async function loadSkinsTab() {
+      const root = document.getElementById('skins-tab-root');
+      if (!root) return;
+      _skinsTab.owner = typeof dashboardRoleAtLeast === 'function'
+        ? dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')
+        : window._hiveRole === 'owner';
+      if (window.hiveSkinRefresh) {
+        try { await window.hiveSkinRefresh(); } catch (e) { /* the shell renders the error state */ }
+      }
+      if (_skinsTab.owner) await loadSkinsPolicy();
+      renderSkinsTab();
+    }
+
+    // loadSkinsPolicy reads the owner-only dashboard.skins policy block
+    // through /api/config/dashboard. A 403 (or any failure) hides the Policy
+    // section rather than the tab.
+    async function loadSkinsPolicy() {
+      _skinsTab.policy = null;
+      _skinsTab.policyError = '';
+      try {
+        const res = await fetch('/api/config/dashboard', { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        _skinsTab.policy = data.skins_policy || {};
+      } catch (e) {
+        _skinsTab.policyError = e.message || String(e);
+      }
+    }
+
+    function skinsGalleryCardHTML(s, selected) {
+      const esc = skinsTabEsc;
+      const swatches = (s.swatches || []).map(c => '<span class="skin-swatch" data-skin-swatch="' + esc(c) + '"></span>').join('');
+      return '<div class="skin-card skin-gallery-card' + (selected ? ' is-selected' : '') + '" data-skin-id="' + esc(s.id) + '"'
+        + ' data-mouseover-action="hiveSkinGalleryPreview" data-mouseout-action="hiveSkinGalleryPreviewClear">'
+        + '<div class="skin-card-head"><span class="skin-card-swatches">' + swatches + '</span><span class="skin-card-name">' + esc(s.name || s.id) + '</span></div>'
+        + '<div class="skin-card-version">' + esc(s.id) + ' · v' + esc(s.version || '') + ' · ' + esc(s.source || '') + '</div>'
+        + '<div class="skin-card-desc">' + esc(s.description || '') + '</div>'
+        + '<div class="skin-card-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabApply" data-skin-id="' + esc(s.id) + '">' + (selected ? 'Reapply' : 'Apply') + '</button></div>'
+        + '</div>';
+    }
+
+    function skinsGalleryHTML(payload) {
+      const selected = (payload.selection && payload.selection.id) || '';
+      const skins = (payload.skins || []).filter(s => s.valid !== false);
+      const cards = skins.map(s => skinsGalleryCardHTML(s, s.id === selected)).join('');
+      const defaultCard = '<div class="skin-card skin-gallery-card' + (selected ? '' : ' is-selected') + '" data-skin-id=""'
+        + ' data-mouseover-action="hiveSkinGalleryPreview" data-mouseout-action="hiveSkinGalleryPreviewClear">'
+        + '<div class="skin-card-head"><span class="skin-card-name">Hive default</span></div>'
+        + '<div class="skin-card-version">the owner’s look for this hive</div>'
+        + '<div class="skin-card-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabApply" data-skin-id="">' + (selected ? 'Use default' : 'Current') + '</button></div>'
+        + '</div>';
+      return '<div class="config-section"><h3>Gallery</h3>'
+        + '<p class="text-muted fs-base">Every skin this hive offers: the built-in presets, installed library skins and saved documents. Hover a card to preview it; Apply makes it your look on this device.'
+        + (payload.viewer_choice === false ? ' This hive pins every viewer to its default skin, so only the owner can change the look.' : '') + '</p>'
+        + '<div class="skin-deck">' + defaultCard + cards + '</div></div>';
+    }
+
+    function skinsLayoutSummary(layout) {
+      if (!layout) return 'no layout of its own';
+      const order = Array.isArray(layout.order) ? layout.order.length : 0;
+      const hide = Array.isArray(layout.hide) ? layout.hide.length : 0;
+      const collapse = Array.isArray(layout.collapse) ? layout.collapse.length : 0;
+      const bits = [order + ' section' + (order === 1 ? '' : 's') + ' ordered'];
+      if (hide) bits.push(hide + ' hidden');
+      if (collapse) bits.push(collapse + ' collapsed');
+      if (layout.only) bits.push('only these shown');
+      return bits.join(', ');
+    }
+
+    function skinsLayoutsHTML(payload) {
+      const esc = skinsTabEsc;
+      const byDevice = payload.by_device || {};
+      const layouts = (payload.effective && payload.effective.layouts) || {};
+      const lock = payload.lock_layout === true;
+      const options = (selected) => '<option value=""' + (!selected ? ' selected' : '') + '>Hive default</option>'
+        + (payload.skins || []).filter(s => s.valid !== false).map(s =>
+          '<option value="' + esc(s.id) + '"' + (s.id === selected ? ' selected' : '') + '>' + esc(s.name || s.id) + ' (' + esc(s.source || '') + ')</option>').join('');
+      const rows = SKIN_FORM_FACTORS.map(device => {
+        const current = byDevice[device] || '';
+        const layout = layouts[device] || layouts.base;
+        return '<tr><td class="py-2-px-4"><strong>' + esc(device) + '</strong></td>'
+          + '<td class="py-2-px-4"><select class="skin-tab-select" data-ux-tier="beginner" data-change-action="hiveSkinTabDeviceSkin" data-arg0="' + esc(device) + '" data-arg-types="sv"' + (lock ? ' disabled' : '') + '>'
+          + options(current) + '</select></td>'
+          + '<td class="py-2-px-4 text-muted">' + esc(skinsLayoutSummary(layout)) + '</td></tr>';
+      }).join('');
+      return '<div class="config-section"><h3>Layouts</h3>'
+        + '<p class="text-muted fs-base">Which skin each form factor falls back to, for viewers with no personal pick. ' + yamlHint('dashboard.skins.by_device.<device>')
+        + ' The summary column is the effective skin’s layout on that device.</p>'
+        + (lock ? '<p class="fs-base text-muted">The owner locked layout, so per-device picks are disabled here.</p>' : '')
+        + '<table class="skin-tab-table"><thead><tr><th class="skin-tab-th">Device</th><th class="skin-tab-th">Skin</th><th class="skin-tab-th">Effective layout</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    }
+
+    function skinsPolicyHTML() {
+      const esc = skinsTabEsc;
+      if (_skinsTab.policyError) return '<div class="config-section"><h3>Policy</h3><p class="fs-base text-muted">Could not load the skins policy: ' + esc(_skinsTab.policyError) + '</p></div>';
+      const p = _skinsTab.policy || {};
+      const viewerChoice = p.viewer_choice !== false;
+      const sources = p.allowed_sources && p.allowed_sources.length ? p.allowed_sources : SKIN_SOURCES.slice();
+      const sourcesRow = SKIN_SOURCES.map(src =>
+        '<label class="skin-policy-source"><input type="checkbox" id="skins-policy-source-' + esc(src) + '"' + (sources.indexOf(src) >= 0 ? ' checked' : '') + '> ' + esc(src) + '</label>').join('');
+      const select = (id, values, current) => '<select id="' + id + '">'
+        + values.map(v => '<option value="' + esc(v) + '"' + (v === (current || values[0]) ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select>';
+      return '<div class="config-section"><h3>Policy</h3>'
+        + '<p class="text-muted fs-base">The owner-facing rules of dashboard.skins — who may pick a skin and where skins may come from.</p>'
+        + '<div class="config-field"><label class="config-toggle"><input type="checkbox" id="skins-policy-viewer-choice"' + (viewerChoice ? ' checked' : '') + '> Let each viewer pick their own skin (viewer_choice)</label>'
+        + '<div class="config-help">Off pins every viewer to the hive default skin.</div></div>'
+        + '<div class="config-field"><label>Where viewers may pick skins from ' + yamlHint('dashboard.skins.allowed_sources[]') + '</label>'
+        + '<div>' + sourcesRow + '</div><div class="config-help">An empty selection restores the default: every source.</div></div>'
+        + '<div class="config-field-row">'
+        + '<div class="config-field"><label>Lowest allowed tier ' + yamlHint('dashboard.skins.min_tier') + '</label>' + select('skins-policy-min-tier', SKIN_TIERS, p.min_tier) + '</div>'
+        + '<div class="config-field"><label>Release channel ' + yamlHint('dashboard.skins.channel') + '</label>' + select('skins-policy-channel', SKIN_CHANNELS, p.channel) + '</div>'
+        + '<div class="config-field"><label>Auto-update ' + yamlHint('dashboard.skins.auto_update') + '</label>' + select('skins-policy-auto-update', SKIN_AUTO_UPDATES, p.auto_update) + '</div>'
+        + '</div>'
+        + '<div class="mt-6"><button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveSkinsPolicy">Save policy</button></div></div>';
+    }
+
+    function skinsAdvancedHTML(payload) {
+      const esc = skinsTabEsc;
+      const saved = (payload.skins || []).filter(s => s.source === 'saved');
+      const rows = saved.map(s => {
+        const problems = (s.problems || []).length;
+        return '<tr><td class="py-2-px-4"><code>' + esc(s.id) + '</code> v' + esc(s.version || '') + '</td>'
+          + '<td class="py-2-px-4 text-muted">' + esc(String(s.digest || '').slice(0, 19) || '—') + '</td>'
+          + '<td class="py-2-px-4">' + (s.valid === false ? '<span class="skin-doc-bad">invalid (' + problems + ' problem' + (problems === 1 ? '' : 's') + ')</span>' : '<span class="skin-doc-ok">valid</span>') + '</td>'
+          + '<td class="py-2-px-4"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabExport" data-skin-id="' + esc(s.id) + '">Export</button> '
+          + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabDelete" data-skin-id="' + esc(s.id) + '">Delete</button></td></tr>';
+      }).join('');
+      return '<div class="config-section"><h3>Advanced</h3>'
+        + '<div class="config-field"><label>Import a skin document into the library ' + yamlHint('/api/skins/import') + '</label>'
+        + '<div class="skin-import-row"><input type="text" id="skins-import-url" class="skin-import-url" placeholder="owner/slug@1.0.0 or paste JSON below"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabImportUrl">Install from hub</button></div>'
+        + '<textarea id="skins-import-json" rows="6" placeholder=\'{ "apiVersion": "skins.hivecommons.dev/v1", "kind": "Skin", ... }\'></textarea>'
+        + '<div class="config-help">Pastes or loads are validated server side before anything is stored.</div>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabImport">Import JSON</button></div>'
+        + '<div class="config-field"><label>Saved skin documents</label>'
+        + (saved.length
+          ? '<table class="skin-tab-table"><thead><tr><th class="skin-tab-th">Skin</th><th class="skin-tab-th">Digest</th><th class="skin-tab-th">Status</th><th class="skin-tab-th">Actions</th></tr></thead><tbody>' + rows + '</tbody></table>'
+          : '<p class="fs-base text-muted">No saved documents yet. Make one in Skin Studio below.</p>')
+        + '</div>'
+        + '<div class="config-field"><label>Authoring contract</label>'
+        + '<div class="config-help">The JSON Schema and the bounded prompt a person hands their own agent live at <a class="text-accent" href="/api/skins/authoring" target="_blank" rel="noopener">/api/skins/authoring</a>.</div>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinTabCopyPrompt">Copy authoring prompt</button></div>'
+        + '</div>';
+    }
+
+    function renderSkinsTab() {
+      const root = document.getElementById('skins-tab-root');
+      if (!root) return;
+      const payload = skinsTabPayload();
+      let html = '';
+      if ((window.hiveSkinState && window.hiveSkinState.error) && !payload.skins) {
+        html += '<div class="config-section"><h3>Gallery</h3><p class="fs-base skin-doc-bad">Could not load the skin catalogue: ' + skinsTabEsc(window.hiveSkinState.error) + '</p></div>';
+      } else {
+        html += skinsGalleryHTML(payload);
+      }
+      if (_skinsTab.owner) {
+        html += skinsLayoutsHTML(payload)
+          + skinsPolicyHTML()
+          + skinsAdvancedHTML(payload);
+      }
+      // The Skin Studio mount (moved from the Appearance tab in #23021): the
+      // same editor, one tab over from the gallery it saves into.
+      html += '<div class="config-section"><h3>Skin Studio</h3>'
+        + '<p class="text-muted fs-base">The no-code editor: colours, fonts, density, per-device layout, widgets and charts, with live preview.</p>'
+        + '<div id="skin-studio-root" class="skin-studio-root"></div></div>';
+      root.innerHTML = html;
+      if (window.hiveSkinPaintSwatches) window.hiveSkinPaintSwatches(root);
+      if (typeof hiveSkinStudioMount === 'function') hiveSkinStudioMount();
+    }
+
+    // hiveSkinTabApply is the Gallery's one-click apply: the same selection
+    // API the topbar switcher uses, then the tab re-renders with the new pick.
+    async function hiveSkinTabApply() {
+      const id = (this && this.dataset && this.dataset.skinId) || '';
+      try {
+        if (window.hiveSkinChooseSkin) await window.hiveSkinChooseSkin(id, 'person');
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    async function hiveSkinTabDeviceSkin(device, skinId) {
+      try {
+        const res = await fetch('/api/skins/selection', {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, _inceptionAuthHeaders()),
+          body: JSON.stringify({ skin_id: skinId || '', scope: 'device', device: device })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+        showToast(skinId ? 'Skin applied to ' + device : 'Default look restored on ' + device, 'success');
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); renderSkinsTab(); }
+    }
+
+    async function saveSkinsPolicy() {
+      const viewerChoice = document.getElementById('skins-policy-viewer-choice');
+      const allowed = SKIN_SOURCES.filter(src => {
+        const box = document.getElementById('skins-policy-source-' + src);
+        return box && box.checked;
+      });
+      const tier = document.getElementById('skins-policy-min-tier');
+      const channel = document.getElementById('skins-policy-channel');
+      const auto = document.getElementById('skins-policy-auto-update');
+      try {
+        const res = await fetch('/api/config/dashboard', {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, _inceptionAuthHeaders()),
+          body: JSON.stringify({
+            skins_policy: {
+              viewer_choice: viewerChoice ? viewerChoice.checked : true,
+              allowed_sources: allowed,
+              min_tier: tier ? tier.value : '',
+              channel: channel ? channel.value : '',
+              auto_update: auto ? auto.value : ''
+            }
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Skins policy saved', 'success');
+        await loadSkinsPolicy();
+        if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    async function hiveSkinTabImport() {
+      const box = document.getElementById('skins-import-json');
+      const raw = box ? box.value.trim() : '';
+      if (!raw) { showToast('Paste a skin document first', 'error'); return; }
+      let doc;
+      try { doc = JSON.parse(raw); } catch (e) { showToast('The pasted JSON is not valid: ' + e.message, 'error'); return; }
+      try {
+        const res = await fetch('/api/skins/import', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, _inceptionAuthHeaders()),
+          body: JSON.stringify(doc)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const problems = (data.problems || []).map(p => (p.code || '') + ' ' + (p.message || '')).join('; ');
+          throw new Error(data.error + (problems ? ' — ' + problems : ''));
+        }
+        showToast('Skin imported into the library', 'success');
+        if (box) box.value = '';
+        if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    async function hiveSkinTabImportUrl() {
+      const input = document.getElementById('skins-import-url');
+      const ref = input ? input.value.trim() : '';
+      if (!ref) { showToast('Name a skin to install, as owner/slug@version', 'error'); return; }
+      const parts = ref.split('@');
+      const id = parts[0];
+      const version = parts[1] || '';
+      const ownerSlug = id.split('/');
+      if (ownerSlug.length !== 2 || !version) { showToast('Use owner/slug@version', 'error'); return; }
+      try {
+        const res = await fetch('/api/marketplace/skins/' + encodeURIComponent(ownerSlug[0]) + '/' + encodeURIComponent(ownerSlug[1]) + '/' + encodeURIComponent(version) + '/install', {
+          method: 'POST',
+          headers: _inceptionAuthHeaders()
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Skin installed from the hub', 'success');
+        if (input) input.value = '';
+        if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    // Export copies the canonical document JSON to the clipboard — the same
+    // in-app affordance Skin Studio's export uses; served UI never forces a
+    // browser download (no_native_dialogs_test.go ratchet).
+    async function hiveSkinTabExport() {
+      const id = (this && this.dataset && this.dataset.skinId) || '';
+      if (!id) return;
+      try {
+        const res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.document) throw new Error(data.error || ('HTTP ' + res.status));
+        const body = JSON.stringify(data.document, null, 2);
+        const done = ok => showToast(ok ? 'Skin JSON copied — paste it anywhere, or into Advanced → Import' : 'Could not copy the skin JSON', ok ? 'success' : 'error');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(body).then(() => done(true), () => done(false));
+        } else done(false);
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    async function hiveSkinTabDelete() {
+      const id = (this && this.dataset && this.dataset.skinId) || '';
+      if (!id) return;
+      if (!(await hiveConfirm('Delete the skin "' + id + '"?\n\nEvery selection that names it falls back to the default look.'))) return;
+      try {
+        const res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { method: 'DELETE', headers: _inceptionAuthHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        showToast('Skin deleted', 'success');
+        if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+        renderSkinsTab();
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
+
+    async function hiveSkinTabCopyPrompt() {
+      try {
+        const res = await fetch('/api/skins/authoring', { headers: _inceptionAuthHeaders() });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'could not load the authoring contract');
+        const prompt = data.prompt || '';
+        const done = ok => showToast(ok ? 'Authoring prompt copied' : 'Could not copy the prompt', ok ? 'success' : 'error');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(prompt).then(() => done(true), () => done(false));
+        } else done(false);
+      } catch (e) { showToast(e.message || String(e), 'error'); }
+    }
 
     // looksLikeApiKeyValue mirrors the server-side guardrail: env var
     // NAMES are short with underscores; key values start with sk- or run
@@ -1558,12 +2187,26 @@
       loadAuthorizedUsers();
       return `
         <div class="var-intro">
-          Users permitted to sign in to this hive, and their roles. Access is managed
-          on the hub's <b>Manage Access</b> screen and syncs here automatically — this
-          view is read-only.
+          Users permitted to sign in to this hive, and their roles. This view is
+          read-only.
         </div>
+        <div id="access-hub-note" class="fs-sm mb-4" hidden></div>
         <div id="access-users-status" style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)"></div>
         <div id="access-users-list" tabindex="-1"><div class="var-empty">Loading…</div></div>`;
+    }
+
+    // renderAccessHubNote says where a hub-linked hive's access is changed. Only
+    // an owner can use the hub's Manage Access, so only an owner gets the link.
+    // A standalone hive sends no managed_note and shows nothing.
+    function renderAccessHubNote(el, d, role) {
+      if (!el) return;
+      const note = String((d && d.managed_note) || '');
+      const url = String((d && d.manage_access_url) || '');
+      const link = role === 'owner' && /^https?:\/\//i.test(url)
+        ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Manage access on the hub ↗</a>'
+        : '';
+      el.innerHTML = note ? esc(note) + link : '';
+      el.hidden = !note;
     }
 
     async function loadAuthorizedUsers() {
@@ -1580,6 +2223,7 @@
         statusEl = document.getElementById('access-users-status');
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
+        renderAccessHubNote(document.getElementById('access-hub-note'), d, window._hiveRole);
         if (statusEl) {
           statusEl.innerHTML = d.enforced
             ? 'This hive enforces the allowlist below on sign-in.'
@@ -1945,6 +2589,7 @@
     // Human-facing badge label + accent color per kind.
     const GATEWAY_KIND_META = {
       openrouter: { label: 'OpenRouter', color: 'var(--cyan)' },
+      groq:       { label: 'Groq',       color: 'var(--orange, #fb923c)' },
       litellm:    { label: 'LiteLLM',    color: 'var(--accent)' },
       vllm:       { label: 'vLLM',       color: 'var(--green)' },
       'llm-d':    { label: 'llm-d',      color: 'var(--purple, #a78bfa)' },

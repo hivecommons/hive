@@ -789,6 +789,36 @@ func TestDependencyBotRedPersonIssue(t *testing.T) {
 	}
 }
 
+// Only an issue closed as completed counts as the repository fix landed:
+// not an open one, one closed as not planned, nor one that is gone.
+func TestDependencyBotRedIssueClosedCompleted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/widgets/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"closed","state_reason":"completed"}`)
+		case "/repos/acme/widgets/issues/8":
+			_, _ = io.WriteString(w, `{"number":8,"state":"closed","state_reason":"not_planned"}`)
+		case "/repos/acme/widgets/issues/9":
+			_, _ = io.WriteString(w, `{"number":9,"state":"open"}`)
+		case "/repos/acme/widgets/issues/10":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	ctx := context.Background()
+	for n, want := range map[int]bool{7: true, 8: false, 9: false, 11: false} {
+		if done, err := c.DependencyBotRedIssueClosedCompleted(ctx, "acme/widgets", n); err != nil || done != want {
+			t.Fatalf("issue %d closed completed = %v, %v, want %v", n, done, err, want)
+		}
+	}
+	if _, err := c.DependencyBotRedIssueClosedCompleted(ctx, "acme/widgets", 10); err == nil {
+		t.Fatal("a 500 reading the issue gave no error")
+	}
+}
+
 // The snapshot's failure-level excerpt keeps failure annotations only: no
 // warning, no bare exit code, each check its own messages.
 func TestFetchFailureExcerptsFailureLevel(t *testing.T) {

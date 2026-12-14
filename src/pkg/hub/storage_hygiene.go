@@ -112,11 +112,31 @@ func dataVolumeAlerts(isPlaceholder bool, dv *spoke.DataVolumeReport) []dataVolu
 	}
 	var out []dataVolumeAlert
 	if dv.GuardTripped {
+		reason := fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
+			dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes))
+		if dv.GuardReason == "files" {
+			// An older spoke does not say, so it keeps the relabel wording.
+			impact := "pod starts relabel every file"
+			if dv.RelabelApplies != nil && !*dv.RelabelApplies {
+				impact = "a large tree slows backups and scans"
+			}
+			reason = fmt.Sprintf("/data holds %d files, over its %d-file guard (%s); the janitor's last run freed %d files",
+				dv.Files, dv.GuardFiles, impact, dv.LastRunFreedFiles)
+		}
+		if dv.GuardStuck {
+			reason += "; the file guard is stuck"
+			for _, dir := range dv.GuardTopDirs {
+				partial := ""
+				if dir.Partial {
+					partial = ", partial count"
+				}
+				reason += fmt.Sprintf("; %s: %d files (rule: %s%s)", dir.Path, dir.Files, dir.Rule, partial)
+			}
+		}
 		out = append(out, dataVolumeAlert{
 			Type:     AlertTypeDataVolumeFull,
 			Severity: AlertSeverityWarning,
-			Reason: fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
-				dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes)),
+			Reason:   reason,
 		})
 	}
 	if isPlaceholder && dv.Bytes > slotDataStaleBytes() {

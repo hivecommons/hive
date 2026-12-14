@@ -10,7 +10,7 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # bin/** is in scope because the gh wrapper is a SECURITY boundary (it is the
     # merge gate behind the proxy hard-deny) and previously matched no path
     # filter at all — a change to it triggered no CI whatsoever.
@@ -25,7 +25,7 @@ on:
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'bin/**', 'config/**', 'README.md', 'docs/**', '.github/scripts/**', '.github/workflows/**', '.github/integration-candidate.template.yml']
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip the
     # expensive build for out-of-scope diffs.
@@ -357,6 +357,8 @@ jobs:
       # private token group and readable token cache.
       - name: Entrypoint replica agent names (#13166)
         run: bash deploy/test_entrypoint_replica_names.sh
+      - name: Entrypoint reserved agent names (#21648)
+        run: bash deploy/test_entrypoint_reserved_agent_names.sh
 
       # #6287: the token-access audit log (GET /api/token-access) was
       # dev:node 0664 while every agent UID is in group node, so the audited
@@ -378,15 +380,12 @@ jobs:
       - name: arm64 lane probes PR code, not the published image (#5370)
         run: bash deploy/test_arm64_lane_probes_pr_code.sh
 
-      # PR Verifier treated the VERIFICATION as advisory but the GHCR login and
-      # image pull as fatal, so a registry-side change failed the check on every
-      # open PR at once, before any PR content was examined (#6085: 11
-      # consecutive runs red on `manifest unknown` after the org move). This
-      # pins the relative invariant -- registry access is never treated more
-      # harshly than the verification it enables -- and it is a static check
-      # because pr-verifier.yml runs on pull_request_target, so a PR that fixes
-      # it executes the BASE branch's copy and cannot show itself passing.
-      - name: PR Verifier reports on the PR, not on registry reachability (#6085)
+      # The hive posts `verify PR contents`, `PR Type` and `PR Issue` as commit
+      # statuses; pr-verifier.yml (a pull_request_target workflow, blocked by
+      # default on public repositories from 2026-12-02) is retired (#19040).
+      # This pins that no workflow comes back as a second source of those
+      # required names, and that the verdict code the Go port replays stays.
+      - name: The hive is the only source of the PR-contents gate (#19040)
         run: bash deploy/test_pr_verifier_advisory.sh
 
       # Supply-chain pins regress SILENTLY. The PI_VERSION pin (#3443) landed on
@@ -947,7 +946,7 @@ jobs:
           sudo apt-get install -y -qq python3-yaml && exit 0
           python3 -m pip install --user -q --break-system-packages pyyaml \
             || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Guard shared node tool cache (repair a half-written entry)
@@ -1006,6 +1005,7 @@ jobs:
           bash -n bin/contributor-relay.sh
           node bin/contributor-relay.test.js
           node --test bin/mlx-backend.test.js
+          node --test bin/model-rotation.test.js
 
       # bin/vibe-kanban-mirror.js (#10641): report-only hive → vibe-kanban
       # mirror, exercised against a fake MCP stdio server.
@@ -1140,6 +1140,10 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_session_readonly_attach.sh
 
+      - name: ttyd-tmux.sh keeps terminal options while any viewer remains (#23428)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_multi_viewer_options.sh
+
       # #5435: hive-discord.service ran `node bot.js` with
       # WorkingDirectory=/tmp/hive/discord, resolving the executed code out of a
       # world-writable parent that is cleared on every reboot — a local user who
@@ -1234,6 +1238,12 @@ jobs:
           fi
           "$PY" src/deploy/test_isolated_contributor_compose.py
 
+      # #20927: the CephFS usage report maps subvolumes to PV claimRefs and
+      # gates orphan deletion; its pure logic is unit-tested here.
+      - name: Ceph usage report logic (#20927)
+        working-directory: .
+        run: python3 -m unittest discover -s src/deploy/vllm-d/ceph-usage-report -p 'test_*.py' -v
+
       # #6485: the default contributor container had no resource ceiling, so a
       # healthy coding task could consume enough RAM and zram for systemd-oomd
       # to kill it (or another process in the contributor's desktop session).
@@ -1252,6 +1262,19 @@ jobs:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_runtime_selection.sh
 
+      # #22606: the launcher's own failure diagnostics (a container that died
+      # during startup, or exited non-zero after running) printed to the
+      # terminal only — an opted-in hive's console-diagnostics spool stayed
+      # silent on exactly the runs most worth diagnosing. Run the real recipe
+      # against a stub Docker so both reports are piped through
+      # bin/lib/contributor-console.js, and pin that a secret in the
+      # container's logs is sanitized before it reaches the spool.
+      - name: Launcher failure diagnostics reach the console-diagnostics spool (#22606)
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_console_launcher_capture.sh
+
       # #7836: container mode staged the contributor's ENTIRE ~/.claude — every
       # transcript on the machine, the prompt history, paste cache, memory and
       # CLAUDE.md — into the sandbox where third-party test suites run for
@@ -1264,6 +1287,11 @@ jobs:
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_claude_staging.sh
+      - name: Contributor containers do not stage the Copilot MCP writer lock (#21895)
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_copilot_staging.sh
 
       # #5388 item 3: the guard on the skip discipline itself.
       #

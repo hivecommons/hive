@@ -17,7 +17,11 @@ import (
 // prefilter path too, every sweep.
 func TestContributorLanePrefilteredPRNotesCurrentRegistryTierEachSweep(t *testing.T) {
 	fx := validContributorFixture()
+	// A needs-rebase label parks a PR only while GitHub still reads the head
+	// as conflicting; on a mergeable head the label is stale (hive#21903) and
+	// the lane evaluates the PR instead of short-cutting it.
 	fx.labels = []string{"needs-rebase", "role/contributor"}
+	fx.mergeableState = "dirty"
 	api := newContributorLaneAPI(t, &fx)
 	defer api.Close()
 	policy := defaultContributorLanePolicy()

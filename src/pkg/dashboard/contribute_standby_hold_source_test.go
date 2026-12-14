@@ -43,6 +43,13 @@ func TestApplyDonatedHold_RecordsStandbyDonationSource(t *testing.T) {
 
 	fail := false
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/7" {
+			// A 5xx label write is settled by reading the labels back
+			// (hivecommons/hive#22817); the failed write left none.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"number":7,"labels":[]}`))
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/repos/acme/widgets/issues/7/labels" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}

@@ -50,20 +50,33 @@ github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory
 github.com/hivecommons/hive/pkg/agentaudit
+# apphealth: the App permission preflight (#22441) uses the same table-driven requirement set and settings-URL builder the App health classifiers use, so the banner and the 412 remedy cannot drift; a leaf importing only config and github.
+github.com/hivecommons/hive/pkg/apphealth
 github.com/hivecommons/hive/pkg/askai
 # atomicfile: the merged ledger persists through the one shared stdlib-only temp-file + fsync + rename write instead of its own drifted copy (hivecommons/hive#20136).
 github.com/hivecommons/hive/pkg/atomicfile
 # auditchain: the dependency-free RFC 8785 hash-chain leaf the /data/audit.jsonl writer seals each row with, shared with `hive audit-verify` so writer and verifier hash identically (hivecommons/hive#19439).
 github.com/hivecommons/hive/pkg/auditchain
+# pkg/autobalance: queue-effect classes, Drain mode state and the deterministic
+# suggestion pass the /api/producers/hold and /api/flow-balance handlers use
+# (hivecommons/hive#22459); same justification as the count ratchet bump.
+github.com/hivecommons/hive/pkg/autobalance
 github.com/hivecommons/hive/pkg/beads
 github.com/hivecommons/hive/pkg/blocker
 github.com/hivecommons/hive/pkg/buildcontains
 github.com/hivecommons/hive/pkg/celtrigger
+# cipressure: the contribute hub's fix queue ranks a saturated repo's work by
+# the closeness facts the eval cycle publishes, through a leaf package that
+# reads no config and calls no API (hivecommons/hive#22651); same justification
+# as the count ratchet bump.
+github.com/hivecommons/hive/pkg/cipressure
 github.com/hivecommons/hive/pkg/claims
 github.com/hivecommons/hive/pkg/classify
 github.com/hivecommons/hive/pkg/codescanning
 github.com/hivecommons/hive/pkg/compliance
 github.com/hivecommons/hive/pkg/config
+# consolediag: GET /api/logs/read?source=contributor-console serves the dashboard view, the dashboard download and the admin MCP log_read from the one bounded contributor console diagnostics store, so the three cannot drift (hivecommons/hive#22612).
+github.com/hivecommons/hive/pkg/consolediag
 github.com/hivecommons/hive/pkg/convergence
 github.com/hivecommons/hive/pkg/dashboard
 github.com/hivecommons/hive/pkg/decisionpolicy
@@ -129,6 +142,19 @@ github.com/hivecommons/hive/pkg/rotation
 github.com/hivecommons/hive/pkg/runtimeobs
 github.com/hivecommons/hive/pkg/scheduler
 github.com/hivecommons/hive/pkg/search
+# skinlib: the verified-install store behind the marketplace install, rollback
+# and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
+# document package and pkg/spoke, wired through Dependencies.SkinLibrary.
+github.com/hivecommons/hive/pkg/skinlib
+# spekmarker: Publish spec keeps the first well-formed spek:publish marker by
+# re-rendering it with the same Parse/Format the claim and stage paths read, so
+# the published RFC stays recognisable as spek output; a leaf with no hive
+# imports (hivecommons/hive#23558).
+github.com/hivecommons/hive/pkg/spekmarker
+# spoke: the skin-signature contract (pkg/spoke) verified-install checks
+# bundle signatures against, shared with the hub so both sides cannot drift
+# (RFC #22969 S-33).
+github.com/hivecommons/hive/pkg/spoke
 github.com/hivecommons/hive/pkg/spokebackup
 github.com/hivecommons/hive/pkg/stageengine
 github.com/hivecommons/hive/pkg/stagelabels

@@ -95,6 +95,9 @@ type unparkServer struct {
 	timelineStatus int
 	// removeStatus, when non-zero, fails every label DELETE with that status.
 	removeStatus int
+	// removeFailures fails the next N label DELETEs with a 500 and lets the
+	// rest through, so a retry after one transient failure can be tested.
+	removeFailures int
 	// closedIssues is what GET /issues?state=closed answers; the plain
 	// listing answers the open issues the server was built with.
 	closedIssues []unparkWireIssue
@@ -310,6 +313,11 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			_ = json.NewEncoder(w).Encode([]wireLabel{})
 
 		case strings.Contains(path, "/labels/") && r.Method == http.MethodDelete:
+			if rec.removeFailures > 0 {
+				rec.removeFailures--
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			if rec.removeStatus != 0 {
 				w.WriteHeader(rec.removeStatus)
 				return
@@ -989,6 +997,7 @@ func TestParseUnparkCommand(t *testing.T) {
 	}{
 		{"/hive approve", unparkCommandApprove, "", true},
 		{"/HIVE Approve\nthanks", unparkCommandApprove, "", true},
+		{"/hive approve use the Koji fallback", unparkCommandApprove, "use the Koji fallback", true},
 		{"/hive decision B", unparkCommandDecision, "B", true},
 		{"/hive decision keep 10 stable tags", unparkCommandDecision, "keep 10 stable tags", true},
 		{"/hive help", unparkCommandHelp, "", true},
@@ -1618,6 +1627,10 @@ func TestParseUnparkCommandKeepsDecisionTextAfterFirstLine(t *testing.T) {
 	single, _ := parseUnparkCommand("/hive decision keep 10 stable tags")
 	if single.DecisionText() != "keep 10 stable tags" || single.Approval() {
 		t.Fatalf("single-line decision = %+v", single)
+	}
+	approveWithBody, ok := parseUnparkCommand("/hive approve use Koji fallback\n\nKeep the GPG check.")
+	if !ok || approveWithBody.Kind != unparkCommandApprove || approveWithBody.Decision != "use Koji fallback" || approveWithBody.Text != "use Koji fallback\n\nKeep the GPG check." {
+		t.Fatalf("approve with body = %+v, %v", approveWithBody, ok)
 	}
 }
 

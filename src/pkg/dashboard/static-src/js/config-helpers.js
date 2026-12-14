@@ -80,6 +80,25 @@
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
     }
 
+    // review.spare_ci_pending (#21829): always (stored as unset), never, or
+    // when_headroom_above:<pct>.
+    function reviewSpareCIPendingParts(value) {
+      const raw = String(value || '').trim().toLowerCase();
+      const m = raw.match(/^when_headroom_above\s*:\s*([0-9.]+)$/);
+      if (m) return { mode: 'when_headroom_above', pct: m[1] };
+      return { mode: raw === 'never' ? 'never' : 'always', pct: '' };
+    }
+    function markDirtyReviewSpareCIPending() {
+      const modeEl = document.getElementById('rv-spare-ci-pending-mode');
+      const pctEl = document.getElementById('rv-spare-ci-pending-pct');
+      const field = document.getElementById('rv-spare-ci-pending-pct-field');
+      const mode = modeEl ? modeEl.value : 'always';
+      const threshold = mode === 'when_headroom_above';
+      if (field) field.hidden = !threshold;
+      if (threshold && pctEl && pctEl.value === '') pctEl.value = '20';
+      markDirty('review', 'spare_ci_pending', threshold ? 'when_headroom_above:' + Number(pctEl ? pctEl.value : 20) : mode);
+    }
+
     // Reviewer agents pick-list (Settings → Features → Review Gate →
     // Reviewers, #13460). The checked rows become review.reviewer_agents; an
     // empty selection means "keyword scan", mirroring the server.
@@ -158,6 +177,14 @@
       const isOn = el.classList.toggle('on');
       markSentinelDirty('trustedAuthorsBlock', isOn);
     }
+    /* sentinel.auto_refine.enabled (#22248): opt-in, default off. Re-renders
+       so the N and cap inputs follow the toggle. */
+    function toggleSentinelAutoRefine(el) {
+      if (!el || el.classList.contains('disabled')) return;
+      const isOn = el.classList.toggle('on');
+      markSentinelDirty('autoRefineEnabled', isOn);
+      renderConfigTab('Security');
+    }
     function resetSentinelPaths() {
       const sn = sentinelState();
       sn.sensitivePaths = (sn.defaultSensitivePaths || []).slice();
@@ -194,6 +221,12 @@
       if (!el || el.classList.contains('disabled') || el.dataset.disabled === 'true') return;
       const isOn = el.classList.toggle('on');
       markDirty('review', 'contributor_prs', { base_sync: isOn });
+    }
+
+    function toggleOwnThreadsResolveFixedBlocking(el) {
+      if (!el || el.classList.contains('disabled') || el.dataset.disabled === 'true') return;
+      const isOn = el.classList.toggle('on');
+      markDirty('review', 'own_threads', { resolve_fixed_blocking: isOn });
     }
 
     // markDirtyRecommendations reads the three Recommendations controls and
@@ -415,6 +448,76 @@
       return `${d.from}→${d.to} ${d.action} (${d.reason})${when}`;
     }
 
+    // scanner.autoscale (hivecommons/hive#21236, surfaced by #21296) is the
+    // scanner-lane twin of review.reviewers.autoscale. It is a sub-object on
+    // the owner-only PUT /api/config/scanner, sent with only the edited keys so
+    // an absent key leaves the file's value alone.
+    const SCANNER_AUTOSCALE_DEFAULTS = { min: 1, max: 4, target_backlog_per_scanner: 2, scale_up_cycles: 2, scale_down_cycles: 5, cooldown: '5m', cpu_per_scanner: 1, mem_per_scanner_mb: 2048 };
+    function scannerAutoscaleState() {
+      const d = _configState.data || (_configState.data = {});
+      d.scanner = d.scanner || {};
+      d.scanner.autoscale = d.scanner.autoscale || {};
+      return d.scanner.autoscale;
+    }
+    function markDirtyScannerAutoscale(key, value) {
+      const a = scannerAutoscaleState();
+      if (['min', 'max', 'target_backlog_per_scanner', 'scale_up_cycles', 'scale_down_cycles', 'mem_per_scanner_mb'].includes(key)) {
+        value = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+      } else if (key === 'cpu_per_scanner') {
+        value = Number.isFinite(value) && value > 0 ? value : 0;
+      }
+      a[key] = value;
+      markDirty('scanner', 'autoscale', Object.assign({}, (_configState.dirty.scanner || {}).autoscale, { [key]: value }));
+    }
+    function toggleScannerAutoscaleEnabled() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      const a = scannerAutoscaleState();
+      markDirtyScannerAutoscale('enabled', !a.enabled);
+      const host = document.getElementById('scanner-autoscale');
+      if (host) host.outerHTML = renderScannerAutoscale((_configState.data || {}).scanner);
+    }
+    function renderScannerAutoscale(sc) {
+      const a = (sc && sc.autoscale) || {};
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      const dis = canEdit ? '' : ' disabled';
+      const live = (window._lastStatus || {}).scannerAutoscale;
+      const liveLine = live && live.enabled
+        ? `<p class="am-trusted-authors-note">Now: <strong>${live.current}</strong> scanner${live.current === 1 ? '' : 's'} (target ${live.target}, band ${live.min}–${live.max})${live.draining && live.draining.length ? ', draining ' + live.draining.map(esc).join(', ') : ''}; backlog ${live.backlog}${live.oldestWait ? ', oldest ' + esc(live.oldestWait) : ''}${live.lastDecision ? ' — last: ' + esc(scannerAutoscaleDecisionText(live.lastDecision)) : ''}</p>`
+        : '';
+      const num = (key, yamlPath, label, help, step) => `<div class="config-field"><label>${label} ${yamlHint(yamlPath)} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', label, help)}</label>
+              <input type="number" min="0"${step ? ' step="' + step + '"' : ''} value="${esc(String(a[key] || ''))}" placeholder="${esc(String(SCANNER_AUTOSCALE_DEFAULTS[key]))}" data-change-action="markDirtyScannerAutoscale" data-arg0="${key}" data-arg-types="s,N"${dis}></div>`;
+      const fields = a.enabled ? `
+            <div class="config-field-row mt-3">
+              ${num('min', 'scanner.autoscale.min', 'Min scanners', 'The floor of active scanner replicas. The base scanner agent is never retired.')}
+              ${num('max', 'scanner.autoscale.max', 'Max scanners', 'The ceiling of active scanner replicas; capped at the fleet replica limit (5). Each replica is an ordinary scanner-N agent with its own pane, token and cadence.')}
+              ${num('target_backlog_per_scanner', 'scanner.autoscale.target_backlog_per_scanner', 'Target backlog per scanner', 'How many unclaimed stage/010-actionable issues may wait per active scanner before the lane is behind.')}
+            </div>
+            <div class="config-field-row mt-3">
+              ${num('scale_up_cycles', 'scanner.autoscale.scale_up_cycles', 'Scale-up cycles', 'Consecutive governor cycles the lane must be behind (backlog over target, or the oldest wait past the actionable stage dwell) before a scanner is added.')}
+              ${num('scale_down_cycles', 'scanner.autoscale.scale_down_cycles', 'Scale-down cycles', 'Consecutive idle cycles (nothing waiting and at least one scanner free) before the highest replica is drained. A draining scanner gets no new work and is retired only once its turn ends.')}
+              <div class="config-field"><label>Cooldown ${yamlHint('scanner.autoscale.cooldown')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Cooldown', 'Minimum gap between two scaling actions in either direction, e.g. 5m.')}</label>
+                <input type="text" value="${esc(a.cooldown || '')}" placeholder="5m" data-change-action="markDirtyScannerAutoscale" data-arg0="cooldown" data-arg-types="s,w"${dis}></div>
+            </div>
+            <div class="config-field-row mt-3">
+              ${num('cpu_per_scanner', 'scanner.autoscale.cpu_per_scanner', 'CPU per scanner (cores)', 'The CPU one scanner is assumed to need. A scale-up is refused when the pod cgroup has less than this free; unknown limits (no cgroup) never block.', '0.1')}
+              ${num('mem_per_scanner_mb', 'scanner.autoscale.mem_per_scanner_mb', 'Memory per scanner (MiB)', 'The memory one scanner is assumed to need. A scale-up is refused when the pod cgroup has less than this free.')}
+            </div>` : '';
+      return `<div id="scanner-autoscale" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${a.enabled ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleScannerAutoscaleEnabled" role="switch" aria-checked="${a.enabled ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Scale scanners with the backlog ${yamlHint('scanner.autoscale.enabled')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scale scanners with the backlog', `Off by default. On, the scanner lane grows from Min to Max replicas while actionable issues wait for a free scanner, and drains back when idle. Replicas added this way are ordinary scanner-N agents (same role, prompt, scoped token, pane and cadence as a configured replica). Scale-ups are refused when the pod cgroup lacks CPU or memory for another scanner, when the provider budget latch is on or provider headroom is under 10%, or when scanner kicks are failing to reach the CLI input prompt. Each decision is logged as &quot;scanner autoscale: 2→3 reason=…&quot;. Owner only.`)}</span>
+            </div>
+            ${liveLine}${fields}
+          </div>`;
+    }
+    function scannerAutoscaleDecisionText(d) {
+      if (!d) return '';
+      const when = d.at ? ' at ' + formatDashboardTime(d.at, { hour:'2-digit', minute:'2-digit', timeZoneName:'short' }) : '';
+      if (d.action === 'blocked') return `${d.from}→${d.to} blocked by ${d.reason}${when}`;
+      if (d.agent) return `${d.from}→${d.to} ${d.action} ${d.agent} (${d.reason})${when}`;
+      return `${d.from}→${d.to} ${d.action} (${d.reason})${when}`;
+    }
+
     // review_bots is a sub-object on PUT /api/config/review; only
     // min_priority is editable from the dashboard (logins stay config-only).
     function markDirtyReviewBotsMinPriority(value) {
@@ -427,6 +530,98 @@
         .map(r => r.dataset.botLogin)
         .filter(Boolean);
       markDirty('auto-merge', 'trusted_bot_authors', list);
+    }
+
+    // Per-repo required CI checks (auto_merge.repos.<repo>.required_checks).
+    // Staged edits travel as a repo -> list|null patch under
+    // dirty['auto-merge'].repo_required_checks; null means "use the global list".
+    function amRepoChecksStaged() {
+      return ((_configState.dirty || {})['auto-merge'] || {}).repo_required_checks || {};
+    }
+
+    function amRepoChecksEffective() {
+      const am = (_configState.data || {}).auto_merge || {};
+      const out = {};
+      Object.entries(am.repo_required_checks || {}).forEach(([repo, list]) => { out[repo] = list.slice(); });
+      Object.entries(amRepoChecksStaged()).forEach(([repo, list]) => {
+        Object.keys(out).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete out[k]; });
+        if (Array.isArray(list)) out[repo] = list.slice();
+      });
+      return out;
+    }
+
+    function amRepoChecksStage(repo, list) {
+      const staged = Object.assign({}, amRepoChecksStaged());
+      Object.keys(staged).filter(k => k.toLowerCase() === repo.toLowerCase()).forEach(k => { delete staged[k]; });
+      staged[repo] = list;
+      markDirty('auto-merge', 'repo_required_checks', staged);
+      amRepoChecksRefresh();
+    }
+
+    function amRepoChecksParse(text) {
+      return Array.from(new Set(String(text || '').split(',').map(s => s.trim()).filter(Boolean)));
+    }
+
+    function amRepoChecksHtml() {
+      const data = _configState.data || {};
+      const am = data.auto_merge || {};
+      const staged = amRepoChecksStaged();
+      const stagedKeys = new Set(Object.keys(staged).map(k => k.toLowerCase()));
+      const effective = amRepoChecksEffective();
+      const globalChecks = Array.isArray((((_configState.dirty || {})['auto-merge'] || {}).required_checks))
+        ? _configState.dirty['auto-merge'].required_checks
+        : (Array.isArray(am.required_checks) ? am.required_checks : []);
+      const globalLabel = globalChecks.length ? globalChecks.map(c => `<code>${esc(c)}</code>`).join(', ') : '<em>none (merge lanes treat required checks as unknown)</em>';
+      const repos = Object.keys(effective).sort();
+      const rows = repos.map(repo => {
+        const pending = stagedKeys.has(repo.toLowerCase()) ? ' <span class="config-help">(unsaved)</span>' : '';
+        const chips = effective[repo].map(c => `<span class="am-rc-chip"><code>${esc(c)}</code> <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksRemoveCheck" data-arg0="${esc(repo)}" data-arg1="${esc(c)}" data-arg-types="s,s" title="Remove ${esc(c)}">&times;</button></span>`).join(' ');
+        return `<div class="am-rc-row" style="margin-top:6px"><code>${esc(repo)}</code>${pending} override: ${chips}
+          <input type="text" placeholder="add check" size="18" data-change-action="amRepoChecksAddCheck" data-arg0="${esc(repo)}" data-arg-types="s">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksClear" data-arg0="${esc(repo)}" data-arg-types="s">use global</button></div>`;
+      }).join('');
+      const watched = (Array.isArray(data.repos) ? data.repos : []).filter(r => !repos.some(k => k.toLowerCase() === String(r).toLowerCase()));
+      const options = watched.map(r => `<option value="${esc(r)}"></option>`).join('');
+      return `<p class="config-help">Effective checks: repos without an override use the global list (${globalLabel}). A repo with an override uses only its own list.</p>
+        ${rows || '<p class="config-help">No per-repo overrides.</p>'}
+        <div class="am-rc-add" style="margin-top:8px">
+          <input type="text" id="am-rc-repo" list="am-rc-repo-options" placeholder="owner/repo" spellcheck="false">
+          <datalist id="am-rc-repo-options">${options}</datalist>
+          <input type="text" id="am-rc-checks" placeholder="Validate wiki, build-gate" spellcheck="false">
+          <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-action="amRepoChecksSet">set override</button>
+        </div>`;
+    }
+
+    function amRepoChecksRefresh() {
+      const el = document.getElementById('am-repo-checks');
+      if (el) el.innerHTML = amRepoChecksHtml();
+    }
+
+    function amRepoChecksSet() {
+      const repoEl = document.getElementById('am-rc-repo');
+      const checksEl = document.getElementById('am-rc-checks');
+      const repo = repoEl ? repoEl.value.trim() : '';
+      const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      amRepoChecksStage(repo, checks);
+    }
+
+    function amRepoChecksAddCheck(repo) {
+      const extra = amRepoChecksParse(this.value);
+      if (!extra.length) return;
+      const current = amRepoChecksEffective()[repo] || [];
+      amRepoChecksStage(repo, Array.from(new Set(current.concat(extra))));
+    }
+
+    function amRepoChecksRemoveCheck(repo, check) {
+      const next = (amRepoChecksEffective()[repo] || []).filter(c => c !== check);
+      // An override cannot be empty; dropping the last check reverts to the global list.
+      amRepoChecksStage(repo, next.length ? next : null);
+    }
+
+    function amRepoChecksClear(repo) {
+      amRepoChecksStage(repo, null);
     }
 
     function markDirtyTrustedAuthors() {
@@ -818,8 +1013,10 @@
     // /api/upstream-watch: upstream followed, watermark and last run,
     // surfaced/ported/dismissed counts, and the recent upstream refs with their
     // fork issue. Each recent PR row offers "port this" — the upstream patch
-    // the fixer agent is handed when it picks the issue up. Edits go to the
-    // owner-only PUT /api/config/upstream-watch.
+    // the fixer agent is handed when it picks the issue up. A fork with
+    // upstream candidates on also lists the merged hive fix PRs the upstream
+    // still lacks (#23142). Edits go to the owner-only PUT
+    // /api/config/upstream-watch.
     async function loadUpstreamWatch() {
       const out = document.getElementById('upstream-watch-panel');
       if (!out) return;
@@ -843,6 +1040,7 @@
           rows.push(`<div class="mt-2"><strong>${esc(repo.repo)}</strong> follows ${repo.upstream ? `<code>${esc(repo.upstream)}</code>` : '<span class="text-warn">an unresolved upstream</span>'}</div>`);
           rows.push(upstreamWatchRepoEditor(repo));
           rows.push(`<div>Watermark ${esc(when(repo.watermark))} · last run ${esc(when(repo.last_run_at))} · surfaced ${repo.surfaced || 0} · ported ${repo.ported || 0} · dismissed ${repo.dismissed || 0} · skipped ${repo.skipped || 0}</div>`);
+          rows.push(upstreamCandidatesView(repo, when));
           const recent = Array.isArray(repo.recent) ? repo.recent : [];
           if (!recent.length) {
             rows.push('<div>No upstream items recorded yet.</div>');
@@ -860,6 +1058,32 @@
       } catch (err) {
         out.textContent = `Failed to load upstream watch: ${err.message}`;
       }
+    }
+
+    // upstreamCandidatesView renders a fork's upstream candidates (#23142):
+    // the labelled merged hive fix PRs the upstream still lacks, newest merge
+    // first, then the latest checks of every other outcome with the reason.
+    function upstreamCandidatesView(repo, when) {
+      const cand = repo.candidates;
+      if (!cand) return '';
+      const counts = cand.counts || {};
+      const mode = cand.enabled ? (cand.backfilling ? 'on, backfilling' : 'on') : 'off';
+      const link = (url, text) => url ? `<a class="text-accent" href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+      const row = it => {
+        const issue = it.issue ? link(it.issue_url, `#${it.issue}`) : '—';
+        const via = it.upstream_pr ? ` (${link(it.upstream_pr_url, it.upstream_pr)})` : '';
+        const at = it.upstream_sha ? `<code>${esc(it.upstream_branch || '')}@${esc(String(it.upstream_sha).slice(0, 12))}</code>` : '—';
+        return `<tr><td>${link(it.pr_url, `#${it.pr}`)} ${esc(it.title || '')}</td><td>${issue}</td><td>${esc(when(it.merged_at))}${it.backfill ? ' (backfill)' : ''}</td><td>${esc(it.status || '')}</td><td>${esc(it.reason || '')}${via}</td><td>${at}</td><td>${esc(when(it.checked_at))}</td></tr>`;
+      };
+      const head = '<thead><tr><th>Fork PR</th><th>Issue</th><th>Merged</th><th>Status</th><th>Result</th><th>Checked against</th><th>Checked</th></tr></thead>';
+      const parts = [`<div class="mt-2"><strong>Upstream candidates</strong> (${esc(mode)}) · label <code>${esc(cand.label || 'upstream-candidate')}</code> · scanned through ${esc(when(cand.cursor))} · last run ${esc(when(cand.last_run_at))} · candidates ${counts.candidate || 0} · already upstream ${counts.upstream || 0} · sent ${counts.sent || 0} · does not apply ${counts.does_not_apply || 0} · no code ${counts.no_code || 0}</div>`];
+      const open = Array.isArray(cand.open) ? cand.open : [];
+      parts.push(open.length
+        ? `<table class="hv-upstream-watch-table">${head}<tbody>${open.map(row).join('')}</tbody></table>`
+        : `<div>${cand.last_run_at ? 'No open upstream candidates.' : 'Not checked yet — the next watch pass scans the merged fix PRs.'}</div>`);
+      const recent = (Array.isArray(cand.recent) ? cand.recent : []).filter(it => !(it.status === 'candidate' && it.labeled));
+      if (recent.length) parts.push(`<details><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
+      return parts.join('');
     }
 
     // upstreamWatchBare drops an org prefix so a YAML key spelled "org/repo"
@@ -901,13 +1125,18 @@
       const c = repo.config || {};
       const sources = Array.isArray(c.sources) && c.sources.length ? c.sources : ['releases', 'prs'];
       const labels = Array.isArray(c.pr_labels) ? c.pr_labels.join(', ') : '';
+      const excludes = Array.isArray(c.exclude_paths) ? c.exclude_paths.join(', ') : '';
       const box = (v, label) => `<label><input type="checkbox" data-uw-field="source" value="${v}" ${sources.includes(v) ? 'checked' : ''}> ${label}</label>`;
       return `<div class="hv-upstream-watch-edit config-field" data-repo="${esc(repo.repo)}">
           <label>Upstream <input type="text" data-uw-field="upstream" value="${esc(c.upstream || '')}" placeholder="fork parent" title="owner/repo this fork follows. Blank = the GitHub fork parent."></label>
-          ${box('releases', 'Releases')} ${box('prs', 'Merged PRs')}
+          ${box('releases', 'Releases')} ${box('prs', 'Merged PRs')} ${box('commits', 'Direct commits')}
+          <label>Branch <input type="text" data-uw-field="branch" value="${esc(c.branch || '')}" placeholder="upstream default branch" title="Branch the Direct commits source watches. Blank = the upstream's default branch."></label>
           <label>PR labels <input type="text" data-uw-field="pr_labels" value="${esc(labels)}" placeholder="all merged PRs" title="Comma-separated. Only merged PRs carrying one of these labels are surfaced. Blank = all."></label>
+          <label>Exclude paths <input type="text" data-uw-field="exclude_paths" value="${esc(excludes)}" placeholder="none" title="Comma-separated path globs (macos/** for a whole directory) for upstream files this fork keeps but does not support. Matching files do not count toward applicability, so an upstream PR touching only them is skipped. Blank = none."></label>
           <label>Max issues per run <input type="number" min="0" data-uw-field="max_issues_per_run" value="${c.max_issues_per_run || 0}" title="0 = no cap"></label>
           <label>Issue label <input type="text" data-uw-field="label" value="${esc(c.label || '')}" placeholder="upstream/port"></label>
+          <label title="Label merged hive fix PRs in this fork whose code-only diff still applies cleanly to the upstream default branch as upstream-candidate. Nothing is sent upstream."><input type="checkbox" data-uw-field="candidates" ${c.candidates ? 'checked' : ''}> Upstream candidates</label>
+          <label>Candidates since <input type="date" data-uw-field="candidates_since" value="${esc(c.candidates_since || '')}" title="Merge date the candidates backfill starts from. Blank = start_from, else the fork point. Changing it restarts the scan from the new date."></label>
           <button class="hv-btn btn-secondary btn" data-action="upstreamWatchSaveRepo" data-repo="${esc(repo.repo)}">Save</button>
           <button class="hv-btn btn-secondary btn" data-action="upstreamWatchRemoveRepo" data-repo="${esc(repo.repo)}">Remove</button>
         </div>`;
@@ -956,16 +1185,20 @@
       const field = name => row.querySelector(`[data-uw-field="${name}"]`);
       const sources = Array.from(row.querySelectorAll('[data-uw-field="source"]')).filter(b => b.checked).map(b => b.value);
       if (!sources.length) {
-        showToast('Pick at least one source (releases or merged PRs)', 'error');
+        showToast('Pick at least one source (releases, merged PRs or direct commits)', 'error');
         return;
       }
       const cap = parseInt(field('max_issues_per_run').value, 10);
       putUpstreamWatch({ repos: { [repo]: {
         upstream: field('upstream').value.trim(),
         sources,
+        branch: field('branch').value.trim(),
         pr_labels: field('pr_labels').value.split(',').map(v => v.trim()).filter(Boolean),
+        exclude_paths: field('exclude_paths').value.split(',').map(v => v.trim()).filter(Boolean),
         max_issues_per_run: Number.isFinite(cap) ? cap : 0,
         label: field('label').value.trim(),
+        candidates: field('candidates').checked,
+        candidates_since: field('candidates_since').value.trim(),
       } } }, `Saved upstream watch for ${repo}`);
     }
 

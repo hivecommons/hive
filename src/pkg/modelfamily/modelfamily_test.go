@@ -39,7 +39,14 @@ func TestCanonicalFoldsSpellings(t *testing.T) {
 		"":                              Unknown,
 		"auto":                          Unknown,
 		"-":                             Unknown,
-		"gemini-3.8-flash-low":          "gemini-3.8-flash-low",
+		"gemini-3.8-flash-low":          "gemini-3.8-flash",
+		"gemini-4-neon-medium":          "gemini-4-neon",
+		"agy/Gemini-4-Neon-XHIGH":       "gemini-4-neon",
+		"gemini-pro-high":               "gemini-pro",
+		"gpt-oss-120b-medium":           "gpt-oss-120b",
+		"mistral-medium":                "mistral-medium",
+		"qwen4-max":                     "qwen4-max",
+		"gpt-5.1-codex-max":             "gpt-5.1-codex-max",
 	}
 	for in, want := range cases {
 		if got := Canonical(in); got != want {
@@ -226,6 +233,124 @@ func TestResolveCLIAliasVendor(t *testing.T) {
 	for _, c := range cases {
 		if got := Resolve(c.in, ""); got != c.want {
 			t.Errorf("Resolve(%q)=%+v want %+v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestFamilyOrchestratorIsUnknown(t *testing.T) {
+	for _, in := range []string{
+		"gemini-pro-orchestrator",
+		"gemini-pro-orchestrator-neon",
+		"gemini-pro-orchestrator-argon",
+		"gemini-pro-orchestrator-neon-high",
+		"google/gemini-pro-orchestrator-neon",
+		"Gemini-Pro-Orchestrator",
+	} {
+		if got := Family(in); got != Unknown {
+			t.Errorf("Family(%q)=%q want %q", in, got, Unknown)
+		}
+		if got := Bucket(in); got != Unknown {
+			t.Errorf("Bucket(%q)=%q want %q", in, got, Unknown)
+		}
+		for _, other := range []string{"claude-opus-5.5", "gemini-4-neon-high"} {
+			if _, known := SameFamily(in, other); known {
+				t.Errorf("SameFamily(%q, %q) known=true want false", in, other)
+			}
+		}
+		if got := Canonical(in); got == Unknown {
+			t.Errorf("Canonical(%q)=%q want the Orchestrator id kept for stats", in, got)
+		}
+	}
+	if got := Family("gemini-4-neon-high"); got != BucketGemini {
+		t.Errorf("Family(gemini-4-neon-high)=%q want %q", got, BucketGemini)
+	}
+}
+
+func TestRunFamiliesOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	cases := []struct {
+		name     string
+		planner  string
+		executor string
+		want     []string
+	}{
+		{"both gemini", "gemini-4-neon-high", "gemini-4-hydrogen-low", []string{"gemini"}},
+		{"mixed claude planner", "claude-opus-5-5", "gemini-4-hydrogen", []string{"claude", "gemini"}},
+		{"both claude", "claude-opus-5-5-high", "claude-sonnet-5-5", []string{"claude"}},
+		{"unknown pair", "unknown", "unknown", nil},
+		{"half recorded", "gemini-4-neon", "", nil},
+		{"no pair recorded", "", "", nil},
+	}
+	for _, c := range cases {
+		if got := RunFamilies(orch, c.planner, c.executor); !slicesEqual(got, c.want) {
+			t.Errorf("%s: RunFamilies(orchestrator, %q, %q)=%v want %v", c.name, c.planner, c.executor, got, c.want)
+		}
+	}
+	// A plain model contributes only its own family; the pair is ignored.
+	if got := RunFamilies("claude-opus-5-5", "gemini-4-neon", "gemini-4-hydrogen"); !slicesEqual(got, []string{"claude"}) {
+		t.Errorf("RunFamilies(plain claude)=%v want [claude]", got)
+	}
+	if got := RunFamilies("unknown", "", ""); got != nil {
+		t.Errorf("RunFamilies(unknown)=%v want nil", got)
+	}
+	// RunFamily collapses only a sole family.
+	if got := RunFamily(orch, "gemini-4-neon", "gemini-4-hydrogen"); got != BucketGemini {
+		t.Errorf("RunFamily(both gemini)=%q want gemini", got)
+	}
+	if got := RunFamily(orch, "claude-opus-5-5", "gemini-4-hydrogen"); got != Unknown {
+		t.Errorf("RunFamily(mixed)=%q want unknown", got)
+	}
+}
+
+func TestSameFamilyRunOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	cases := []struct {
+		name              string
+		planner, executor string
+		other             string
+		same, known       bool
+	}{
+		{"claude reviewer, claude planner", "claude-opus-5-5", "gemini-4-hydrogen", "claude-sonnet-5-5", true, true},
+		{"claude reviewer, claude executor", "gemini-4-neon", "claude-sonnet-5-5", "claude-opus-5-5", true, true},
+		{"gemini reviewer, both gemini", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon-high", true, true},
+		{"gpt reviewer, mixed pair", "claude-opus-5-5", "gemini-4-hydrogen", "gpt-6.1-sol", false, true},
+		{"claude reviewer, unknown pair", "unknown", "unknown", "claude-sonnet-5-5", false, false},
+		{"gemini reviewer, unrecorded pair", "", "", "gemini-4-neon", false, false},
+		{"unknown reviewer, known pair", "gemini-4-neon", "gemini-4-hydrogen", "unknown", false, false},
+	}
+	for _, c := range cases {
+		same, known := SameFamilyRun(orch, c.planner, c.executor, c.other)
+		if same != c.same || known != c.known {
+			t.Errorf("%s: SameFamilyRun=%v,%v want %v,%v", c.name, same, known, c.same, c.known)
+		}
+	}
+	// Non-Orchestrator runs behave exactly like SameFamily.
+	if same, known := SameFamilyRun("claude-opus-5-5", "", "", "anthropic/claude-sonnet-5-5"); !same || !known {
+		t.Errorf("SameFamilyRun(plain claude, claude)=%v,%v want true,true", same, known)
+	}
+}
+
+func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestIsOrchestrator(t *testing.T) {
+	for _, in := range []string{"gemini-pro-orchestrator", "Gemini-Pro-Orchestrator-Neon", "google/gemini-pro-orchestrator-argon"} {
+		if !IsOrchestrator(in) {
+			t.Errorf("IsOrchestrator(%q)=false want true", in)
+		}
+	}
+	for _, in := range []string{"", "gemini-4-neon-high", "claude-opus-5-5", "gemini-3.7-flash"} {
+		if IsOrchestrator(in) {
+			t.Errorf("IsOrchestrator(%q)=true want false", in)
 		}
 	}
 }

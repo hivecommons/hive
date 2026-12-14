@@ -2,8 +2,8 @@ package dashboard
 
 import (
 	"encoding/json"
-	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +25,7 @@ const (
 type governorPRModelsResponse struct {
 	Window       string                               `json:"window"`
 	MinMergedPRs int                                  `json:"min_merged_prs"`
+	MinRuns      int                                  `json:"min_runs"`
 	Total        int                                  `json:"total"`
 	Buckets      []governorPRModelBucket              `json:"buckets"`
 	Unknown      int                                  `json:"unknown"`
@@ -39,6 +40,49 @@ type governorPRModelsResponse struct {
 	// bucket's hive_cost (#18717). Always present; Ready=false means no
 	// bucket carries hive_cost.
 	HiveCostCoverage governorPRModelsHiveCostCoverage `json:"hive_cost_coverage"`
+	// ModelRollup labels Buckets as the model-only rollup ("model_only"):
+	// each bucket mixes every run configuration of its model. Each bucket's
+	// Configurations is the per-configuration split (#21933).
+	ModelRollup string `json:"model_rollup,omitempty"`
+	// The applied sample rule (#22317), as the model-level rank
+	// (rankEffectiveModels) resolved it from the request.
+	effectiveModelsSampleReport
+	// Sort is the order each bucket's effectiveness rank and tier follow
+	// ("raw" or "adjusted", ?sort=); ConcentrationThreshold is the share
+	// above which a row is flagged as one setup (#22314).
+	Sort                   string  `json:"sort,omitempty"`
+	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
+	// FailureAttribution echoes the resolved ?failures= mode behind the
+	// effectiveness scores (#22323, part of #22313): "model" (default) or
+	// "all". Same field and values as /api/contribute/effective-models.
+	FailureAttribution string `json:"failure_attribution,omitempty"`
+	// EffortSource echoes the resolved ?effort_source= filter behind the
+	// per-effort effectiveness ranking (#22398): "measured" (default),
+	// "all", or one stored provenance (observed, explicit_override,
+	// inferred_default, unknown).
+	EffortSource string `json:"effort_source,omitempty"`
+	// RankBy / HalfLife / GroupBy echo the resolved ?rank_by=, ?half_life=
+	// and ?group_by= knobs behind the effectiveness scores (#22335/#22346/
+	// #22318), the same values and defaults as
+	// /api/contribute/effective-models.
+	RankBy   string `json:"rank_by,omitempty"`
+	HalfLife string `json:"half_life,omitempty"`
+	GroupBy  string `json:"group_by,omitempty"`
+	// ConfigComparison is each executor model's run configurations side by
+	// side with the delta against its solo configuration (#22356): the same
+	// rows /api/contribute/effective-models serves as executor_comparison.
+	ConfigComparison []effectiveModelsExecutorComparison `json:"config_comparison,omitempty"`
+	// SplitRows is the model x effort x run configuration view (#22318),
+	// present only when ?group_by=model_effort_config.
+	SplitRows *governorPRModelSplitRows `json:"split_rows,omitempty"`
+}
+
+// governorPRModelSplitRows is the split view of the PRs-by-model
+// effectiveness ranking (#22318): the same rows
+// /api/contribute/effective-models ranks in that mode.
+type governorPRModelSplitRows struct {
+	Ranked       []contributeEffectiveModelRow `json:"ranked"`
+	Insufficient []contributeEffectiveModelRow `json:"insufficient"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -58,9 +102,15 @@ type governorPRModelBucket struct {
 	Rework         governorPRModelRework        `json:"rework"`
 	Effectiveness  governorPRModelEffectiveness `json:"effectiveness"`
 	Agents         []governorPRModelAgentBucket `json:"agents,omitempty"`
+	// Quality is the first-push CI and maintainer-edit split (#22347).
+	Quality governorPRModelQuality `json:"quality"`
 	// Efforts splits the bucket by the trailer's effort= value ("unknown"
 	// when absent), sorted by PRs descending (hivecommons/hive#18715).
 	Efforts []governorPRModelEffort `json:"efforts,omitempty"`
+	// Configurations splits the bucket by run configuration identity (solo,
+	// prewalk, advisor, prewalk+advisor, or legacy/unknown), each PR in
+	// exactly one, PRs descending (#21933).
+	Configurations []governorPRModelConfiguration `json:"configurations,omitempty"`
 	// HiveCost is what this model's PRs cost the hive to review and repair
 	// (#18717); omitted when the launch-cost snapshot is not ready.
 	HiveCost *governorPRModelHiveCost `json:"hive_cost,omitempty"`
@@ -155,12 +205,23 @@ type governorPRModelSource struct {
 	governorPRModelSliceStats
 }
 
-// governorPRModelEffort is one effort= value within a bucket.
+// governorPRModelEffort is one effort= value within a bucket. Effectiveness
+// ranks the (model, effort) pair on its own, with run stats from run records
+// at that effort, under the same sample rule as the bucket (#21605).
 type governorPRModelEffort struct {
-	Effort string `json:"effort"`
-	PRs    int    `json:"prs"`
-	Merged int    `json:"merged"`
+	Effort      string `json:"effort"`
+	EffortLabel string `json:"effort_label"`
+	PRs         int    `json:"prs"`
+	Merged      int    `json:"merged"`
 	governorPRModelSliceStats
+	Rework        governorPRModelRework         `json:"rework"`
+	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
+	// InferredRuns / UnknownRuns (#22398) count this row's run records
+	// whose effort provenance is inferred_default or unknown. Filled only
+	// in the combined view (?effort_source=all), where such runs are shown
+	// alongside measured ones; a measured ranking counts neither.
+	InferredRuns int `json:"inferred_runs,omitempty"`
+	UnknownRuns  int `json:"unknown_runs,omitempty"`
 }
 
 // governorPRModelSliceStats are the outcome and rework figures shared by a
@@ -215,6 +276,9 @@ type governorPRModelRework struct {
 	AvgFollowUpCommits   float64   `json:"avg_follow_up_commits"`
 	HumanChangeRequests  int       `json:"human_change_requests"`
 	MedianTimeToMergeMin int       `json:"median_time_to_merge_minutes"`
+	// TimeToMergeSamples is how many merged PRs had a time to merge, the
+	// sample behind MedianTimeToMergeMin (#22347).
+	TimeToMergeSamples int `json:"time_to_merge_samples"`
 }
 
 type governorPRModelEffectiveness struct {
@@ -229,12 +293,50 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRate  float64 `json:"verified_pr_run_rate"`
 	FailureRate        float64 `json:"failure_rate"`
 	NothingToShipRate  float64 `json:"nothing_to_ship_rate"`
+	// Failure attribution (#22323, part of #22313): the failed-run split and
+	// setup reliability behind the rates, so the governor view shows the
+	// same columns as the contributor Operations card (#22325).
+	TaskFailedRuns        int     `json:"task_failed_runs"`
+	UnspecifiedFailedRuns int     `json:"unspecified_failed_runs"`
+	EnvironmentFailedRuns int     `json:"environment_failed_runs"`
+	SetupFailedRuns       int     `json:"setup_failed_runs"`
+	SetupReliability      float64 `json:"setup_reliability"`
 	// Wilson 95% intervals [low, high]; omitted when the denominator is 0
 	// (merged PRs for the first-pass rate, runs for the three run rates).
 	FirstPassMergeRateCI []float64 `json:"first_pass_merge_rate_ci,omitempty"`
 	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
 	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
 	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
+	// Sample size (n) behind each interval above (#22319).
+	FirstPassMergeRateN int `json:"first_pass_merge_rate_n"`
+	VerifiedPRRunRateN  int `json:"verified_pr_run_rate_n"`
+	FailureRateN        int `json:"failure_rate_n"`
+	NothingToShipRateN  int `json:"nothing_to_ship_rate_n"`
+
+	// Evidence breadth, difficulty, adjusted score and tier: the same values
+	// as the contributeEffectiveModelRow fields of the same names (#22314).
+	DistinctContributors   int                     `json:"distinct_contributors,omitempty"`
+	DistinctRepos          int                     `json:"distinct_repos,omitempty"`
+	DistinctConfigurations int                     `json:"distinct_configurations,omitempty"`
+	TopContributorShare    float64                 `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare  float64                 `json:"top_configuration_share,omitempty"`
+	Concentrated           bool                    `json:"concentrated,omitempty"`
+	DifficultyMix          *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	AdjustedScore          float64                 `json:"adjusted_score,omitempty"`
+	DifficultyFactor       float64                 `json:"difficulty_factor,omitempty"`
+	AdjustedFallback       bool                    `json:"adjusted_fallback,omitempty"`
+	Tier                   int                     `json:"tier,omitempty"`
+	ScoreInterval          []float64               `json:"score_interval,omitempty"`
+	// Quality and timing columns, the same values as the effective-models
+	// row (#22347).
+	effectiveModelQualityColumns
+	// Per-role token totals and tokens per merged PR (#22335), the same
+	// values as the effective-models row.
+	TokenUsage        *RunTokenUsage `json:"token_usage,omitempty"`
+	TokensPerMergedPR *float64       `json:"tokens_per_merged_pr,omitempty"`
+	// Detailed per-role token and cost columns, the same values as the
+	// effective-models row (#22331 family: #22334, #22353).
+	effectiveModelUsageColumns
 }
 
 type governorPRMostReworkedItem struct {
@@ -261,30 +363,74 @@ type governorPRModelAgentBucket struct {
 }
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
-	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
-	minMergedPRs := effectiveModelsMinMergedPRs()
+	w.Header().Set("Content-Type", "application/json")
+	// The verdict summary (#22628): the window alone decides it, so the
+	// dashboard, Operations and MCP read the same verdicts.
+	if prModelsSummaryRequested(r.URL.Query()) {
+		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query().Get("window")))
+		return
+	}
+	resp, attributed, runs := s.buildGovernorPRModels(r.URL.Query())
+	if model, ok := governorPRModelsQueryModel(r); ok {
+		withPRs := withGovernorPRModelPRs(resp, attributed, model, time.Now())
+		if withPRs.PRs != nil {
+			applyGovernorPRModelPRConfigurations(*withPRs.PRs, attributed, runs)
+		}
+		_ = json.NewEncoder(w).Encode(withPRs)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// buildGovernorPRModels computes the PRs-by-model response for query q, with
+// the attributed PRs and scored runs behind it.
+func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, []ghpkg.PullRequest, []TaskRunRecord) {
+	window := normalizeGovernorPRModelsWindow(q.Get("window"))
+	attribution := normalizeEffectiveModelsFailureAttribution(q.Get("failures"))
+	sample := s.effectiveModelsSample().withQuery(q)
+	opts := s.effectiveModelsOptions(q)
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
 	attributed, history := s.prModelsAttributedPRs(actionable)
-	resp := aggregateGovernorPRModels(attributed, window, time.Now())
-	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), time.Now())
-	resp.FixerQueue = s.governorFixerQueue()
-	now := time.Now()
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
-	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
-	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
-	effective := aggregateEffectiveModelsFromPRAggregation(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, minMergedPRs)
-	applyGovernorPRModelEffectiveness(&resp, effective, minMergedPRs)
+	now := time.Now()
+	opts.Now = now
+	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
+	applyAttributedPRHistoryCoverage(&cov, history, attributed, windowDur, now)
+	// #22324: the same PR-history window clamp as
+	// /api/contribute/effective-models, so both endpoints score the same
+	// runs and never rank a row on runs older than its PR history.
+	runs = clampRunsToPRHistory(runs, &cov, now)
+	attributed, runs = s.modelStatsEfforts(attributed, runs)
+	resp := aggregateGovernorPRModels(attributed, window, now)
+	resp.Coverage = cov
+	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), now)
+	resp.FixerQueue = s.governorFixerQueue()
+	resp.FailureAttribution = attribution
+	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
+	order := normalizeEffectiveModelsSort(q.Get("sort"))
+	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
+	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
+	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
+	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
+	effortSource := normalizeEffortSourceFilter(q.Get("effort_source"))
+	resp.EffortSource = effortSource
+	applyGovernorPRModelEffortEffectiveness(&resp, runs, sample, attribution, effortSource)
+	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now, attribution)
+	// The per-executor configuration comparison (#22356): the same rows
+	// /api/contribute/effective-models serves as executor_comparison, and
+	// the split view when ?group_by=model_effort_config (#22318).
+	resp.RankBy, resp.HalfLife, resp.GroupBy = opts.RankBy, effectiveModelsHalfLifeString(opts.HalfLife), opts.GroupBy
+	resp.ConfigComparison = effectiveModelsConfigCompare(aggregateEffectiveConfigurations(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution), sample)
+	if opts.GroupBy == effectiveModelsGroupModelEffortConfig {
+		ranked, insufficient := effectiveModelsSplitRows(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution, opts)
+		resp.SplitRows = &governorPRModelSplitRows{Ranked: ranked, Insufficient: insufficient}
+	}
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
-	w.Header().Set("Content-Type", "application/json")
-	if model, ok := governorPRModelsQueryModel(r); ok {
-		_ = json.NewEncoder(w).Encode(withGovernorPRModelPRs(resp, attributed, model, now))
-		return
-	}
-	_ = json.NewEncoder(w).Encode(resp)
+	return resp, attributed, runs
 }
 
 func (s *Server) lastActionableForPRModels() *ghpkg.ActionableResult {
@@ -311,6 +457,9 @@ func normalizeGovernorPRModelsWindow(window string) string {
 func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.Time) governorPRModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	cutoff := governorPRModelsCutoff(window, now)
+	// Which merged PRs were reverted, and when (#22348): computed once from
+	// the same list so every bucket (and both endpoints) counts identically.
+	reverted := revertedPRKeys(prs, effectiveModelsRevertWindow)
 
 	type bucketState struct {
 		governorPRModelBucket
@@ -318,6 +467,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		sources  map[string]*governorPRModelSource
 		backends map[string]bool
 		rework   reworkAccumulator
+		quality  prQualityAccumulator
 		// Per-source and per-effort slice accumulators (#18715).
 		sourceStats map[string]*governorPRModelSliceState
 		efforts     map[string]*governorPRModelSliceState
@@ -375,6 +525,10 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		if outcome == "merged" {
 			b.rework.add(pr.Rework)
 		}
+		b.quality.add(outcome, pr.Rework)
+		if outcome == "merged" {
+			b.quality.addRevert(pr, reverted[effectivePRKey(effectivePRRepo(pr), pr.Number)], now)
+		}
 		governorPRModelSlice(b.sourceStats, srcKey).add(outcome, pr.Rework)
 		governorPRModelSlice(b.efforts, governorPRModelEffortKey(pr.HiveEffort)).add(outcome, pr.Rework)
 		repoName := strings.TrimSpace(effectivePRRepo(pr))
@@ -422,6 +576,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 	resp.Buckets = make([]governorPRModelBucket, 0, len(buckets))
 	for _, b := range buckets {
 		b.Rework = b.rework.finish()
+		b.Quality = b.quality.finish()
 		b.Repos = governorPRModelRepoSlices(b.repos, b.repoNames)
 		if withWeeks && len(b.weeks) > 0 {
 			b.Weeks = governorPRModelWeekSlices(b.weeks)
@@ -500,7 +655,7 @@ func governorPRModelEffortKey(effort string) string {
 func finishGovernorPRModelEfforts(m map[string]*governorPRModelSliceState) []governorPRModelEffort {
 	out := make([]governorPRModelEffort, 0, len(m))
 	for effort, st := range m {
-		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish()})
+		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish(), Rework: st.rework.finish()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PRs != out[j].PRs {
@@ -539,30 +694,66 @@ func applyGovernorPRModelEffectiveness(resp *governorPRModelsResponse, effective
 		if !ok {
 			continue
 		}
-		resp.Buckets[i].Effectiveness = governorPRModelEffectiveness{
-			Rank:               row.EffectivenessRank,
-			Eligible:           row.EffectivenessRank > 0,
-			Unattributed:       row.Unattributed,
-			Score:              row.Score,
-			MergedPRs:          row.MergedPRs,
-			FirstPassMerged:    row.FirstPassMerged,
-			FirstPassMergeRate: row.FirstPassMergeRate,
-			RunCount:           row.RunCount,
-			VerifiedPRRunRate:  row.VerifiedPRRunRate,
-			FailureRate:        row.FailureRate,
-			NothingToShipRate:  row.NothingToShipRate,
-
-			FirstPassMergeRateCI: wilsonCI(row.FirstPassMerged, row.MergedPRs),
-			VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
-			FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
-			NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
-		}
+		resp.Buckets[i].Effectiveness = governorPRModelEffectivenessFor(row)
 	}
 }
 
-// rateCount recovers the integer numerator behind rate = k/n.
-func rateCount(rate float64, n int) int {
-	return int(math.Round(rate * float64(n)))
+// governorPRModelEffectivenessFor renders one ranked or unranked row.
+func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPRModelEffectiveness {
+	// The run-rate intervals follow the row's failure attribution (#22323):
+	// in model mode the denominators leave the unspecified failures out, the
+	// same way setRateIntervals computes them, so the interval brackets the
+	// rate the row displays.
+	runs, failed := row.RunCount, row.FailedRuns
+	if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
+		runs -= row.UnspecifiedFailedRuns
+		failed = row.TaskFailedRuns
+	}
+	return governorPRModelEffectiveness{
+		Rank:               row.EffectivenessRank,
+		Eligible:           row.EffectivenessRank > 0,
+		Unattributed:       row.Unattributed,
+		Score:              row.Score,
+		MergedPRs:          row.MergedPRs,
+		FirstPassMerged:    row.FirstPassMerged,
+		FirstPassMergeRate: row.FirstPassMergeRate,
+		RunCount:           row.RunCount,
+		VerifiedPRRunRate:  row.VerifiedPRRunRate,
+		FailureRate:        row.FailureRate,
+		NothingToShipRate:  row.NothingToShipRate,
+
+		TaskFailedRuns:        row.TaskFailedRuns,
+		UnspecifiedFailedRuns: row.UnspecifiedFailedRuns,
+		EnvironmentFailedRuns: row.EnvironmentFailedRuns,
+		SetupFailedRuns:       row.SetupFailedRuns,
+		SetupReliability:      row.SetupReliability,
+
+		FirstPassMergeRateCI: wilsonCI(row.FirstPassMerged, row.MergedPRs),
+		VerifiedPRRunRateCI:  wilsonCI(row.VerifiedPRRuns, runs),
+		FailureRateCI:        wilsonCI(failed, runs),
+		NothingToShipRateCI:  wilsonCI(row.NothingToShipRuns, runs),
+
+		FirstPassMergeRateN:          row.MergedPRs,
+		VerifiedPRRunRateN:           runs,
+		FailureRateN:                 runs,
+		NothingToShipRateN:           runs,
+		DistinctContributors:         row.DistinctContributors,
+		DistinctRepos:                row.DistinctRepos,
+		DistinctConfigurations:       row.DistinctConfigurations,
+		TopContributorShare:          row.TopContributorShare,
+		TopConfigurationShare:        row.TopConfigurationShare,
+		Concentrated:                 row.Concentrated,
+		DifficultyMix:                row.DifficultyMix,
+		AdjustedScore:                row.AdjustedScore,
+		DifficultyFactor:             row.DifficultyFactor,
+		AdjustedFallback:             row.AdjustedFallback,
+		Tier:                         row.Tier,
+		ScoreInterval:                row.ScoreInterval,
+		effectiveModelQualityColumns: row.effectiveModelQualityColumns,
+		TokenUsage:                   row.TokenUsage,
+		TokensPerMergedPR:            row.TokensPerMergedPR,
+		effectiveModelUsageColumns:   row.effectiveModelUsageColumns,
+	}
 }
 
 type reworkAccumulator struct {
@@ -606,6 +797,7 @@ func (a reworkAccumulator) finish() governorPRModelRework {
 		WorstFixAttempts:     a.worstFixAttempts,
 		HumanChangeRequests:  a.humanChanges,
 		MedianTimeToMergeMin: medianInt(a.timeToMergeMinutes),
+		TimeToMergeSamples:   len(a.timeToMergeMinutes),
 	}
 	if a.sample > 0 {
 		out.FirstPassMergeRate = float64(a.firstPass) / float64(a.sample)

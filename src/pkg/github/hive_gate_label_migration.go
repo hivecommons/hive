@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,9 +38,18 @@ type HiveGateLabelMigrationResult struct {
 	Relabeled int `json:"relabeled"`
 	// Skipped counts `hold` labels left alone: a person applied them, or
 	// nothing on the thread proves which hive gate applied them.
-	Skipped int      `json:"skipped"`
+	Skipped int `json:"skipped"`
+	// Refused counts hive-applied `hold` labels the write-back gate kept
+	// in place (a paused, off or write-restricted repo). They still block
+	// and the next boot retries; they are not a person's `hold`, so they
+	// are counted apart from Skipped (hivecommons/hive#22879).
+	Refused int      `json:"refused"`
 	Errors  []string `json:"errors,omitempty"`
 }
+
+// errHiveHoldSwapRefused reports that the write-back gate refused a swap the
+// migration had proven was the hive's own to make.
+var errHiveHoldSwapRefused = errors.New("write-back gate refused the hold swap")
 
 // MigrateHiveAppliedHolds swaps the literal `hold` the hive's own gates
 // applied before hivecommons/hive#18468 for the gate label that says who acts
@@ -103,6 +113,10 @@ func (c *Client) migrateRepoHiveHolds(ctx context.Context, repoRef string, res *
 				return
 			}
 			migrated, err := c.migrateOneHiveHold(ctx, owner, repo, item)
+			if errors.Is(err, errHiveHoldSwapRefused) {
+				res.Refused++
+				continue
+			}
 			if err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s#%d: %v", repoRef, item.GetNumber(), err))
 				continue
@@ -143,9 +157,20 @@ func (c *Client) migrateOneHiveHold(ctx context.Context, owner, repo string, ite
 	// The relabel goes through the one write-back gate like every other
 	// unsolicited write (a paused or write-restricted repo keeps its `hold`,
 	// which still blocks; the next boot retries).
-	wbItem := writeback.Item{Number: number, IsPR: item.IsPullRequest(), Author: safeGetLogin(item.GetUser()), Labels: extractLabels(item.Labels)}
+	// KindHoldGateNotice is own-only: without HiveAuthored the default gate
+	// refuses every App-opened PR, the very PRs the level gate held before
+	// #18468 (hivecommons/hive#22879). Same rule as the status card and the
+	// attention queue.
+	author := safeGetLogin(item.GetUser())
+	wbItem := writeback.Item{
+		Number: number, IsPR: item.IsPullRequest(), Author: author, Labels: extractLabels(item.Labels),
+		HiveAuthored: item.GetUser().GetType() == "Bot" && c.IsHiveAuthorLogin(author),
+	}
 	if d := c.WritebackAllowed(repoRef, wbItem, writeback.KindHoldGateNotice, hiveGateRelabelComment(label)); !d.Allowed {
-		return false, nil
+		if c.logger != nil {
+			c.logger.Info("hive gate label migration: hive-applied hold kept; the write-back gate refused the swap", "repo", repoRef, "number", number, "label", label, "reason", d.Reason, "detail", d.Detail)
+		}
+		return false, errHiveHoldSwapRefused
 	}
 	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{label}); err != nil { // writeback:gated
 		return false, fmt.Errorf("adding %s: %w", label, err)
@@ -282,7 +307,7 @@ func (c *Client) migrateHumanMergePathHold(ctx context.Context, owner, repo stri
 		if c.logger != nil {
 			c.logger.Info("hive gate label migration: human-merge-path hold kept; the write-back gate refused the swap", "repo", repoRef, "number", number, "reason", d.Reason)
 		}
-		return false, nil
+		return false, errHiveHoldSwapRefused
 	}
 	if stale {
 		// The files endpoint is not SHA-addressable: the head must still be

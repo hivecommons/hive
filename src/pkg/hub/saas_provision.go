@@ -669,13 +669,27 @@ type SaaSHive struct {
 	PendingBreaker   string `json:"pending_breaker,omitempty"`
 	PendingBreakerBy string `json:"pending_breaker_by,omitempty"`
 
-	Error           string                 `json:"error,omitempty"`
-	AutoUpgrade     bool                   `json:"auto_upgrade"`
-	IsPublic        bool                   `json:"is_public"`
-	PendingRequests []PendingAccessRequest `json:"pending_requests,omitempty"`
-	OCIFileSystemID string                 `json:"oci_file_system_id,omitempty"`
-	OCIExportID     string                 `json:"oci_export_id,omitempty"`
-	ClusterID       string                 `json:"cluster_id,omitempty"`
+	Error string `json:"error,omitempty"`
+	// ProvisionAttemptAt is when a queued provision job actually STARTED for
+	// this hive, recorded in RFC3339 form. It is the durable distinction the
+	// provision watcher needs between "queued but never ran" (an in-memory job
+	// lost to a hub restart) and "ran and is still converging" (the 5-minute
+	// timeout applies). Empty means no attempt has run; such a record is
+	// requeued rather than timed out. See provision_recovery.go.
+	ProvisionAttemptAt string `json:"provision_attempt_at,omitempty"`
+	// ProvisionRequeues counts how many times a provisioning record whose job
+	// never started has been requeued (at startup or by the watcher). Bounded
+	// by maxProvisionRequeues so a record that can never be applied — an
+	// unknown cluster, or an apply that keeps failing before the attempt marker
+	// is written — is not requeued forever. The last requeue attempt records a
+	// "requeue failed: ..." error instead.
+	ProvisionRequeues int                    `json:"provision_requeues,omitempty"`
+	AutoUpgrade       bool                   `json:"auto_upgrade"`
+	IsPublic          bool                   `json:"is_public"`
+	PendingRequests   []PendingAccessRequest `json:"pending_requests,omitempty"`
+	OCIFileSystemID   string                 `json:"oci_file_system_id,omitempty"`
+	OCIExportID       string                 `json:"oci_export_id,omitempty"`
+	ClusterID         string                 `json:"cluster_id,omitempty"`
 
 	// AutoUpgradeMode gates WHEN an enabled auto-upgrade may fire:
 	// AutoUpgradeModeInstant (or empty) upgrades as soon as the hive is seen
@@ -2345,6 +2359,21 @@ func provisionTemplateUseApp(req *CreateHiveRequest, cluster *ClusterConfig) boo
 // app_id, so a freshly provisioned spoke starts life holding ALL of them rather
 // than waiting for the heartbeat's additional-key delivery to catch up. Pass nil
 // to provision with only the primary key (the pre-existing behaviour).
+// firstRunSince is the RFC3339 instant a hub-provisioned hive's first-run
+// window starts: the last claim time when the hive has one, else its creation
+// time. Empty for a record with neither, so the spoke renders no countdown
+// rather than inventing one. Pure so the derivation is testable without a
+// cluster.
+func firstRunSince(h *SaaSHive) string {
+	if h == nil {
+		return ""
+	}
+	if claimedAt := strings.TrimSpace(h.AssignedAt); claimedAt != "" {
+		return claimedAt
+	}
+	return strings.TrimSpace(h.CreatedAt)
+}
+
 func provisionHive(h *SaaSHive, req *CreateHiveRequest, cluster *ClusterConfig, fleetKeys map[int64]fleetAppKey, logger *slog.Logger) error {
 	dir := filepath.Join(saasHivesDir, h.ID, "manifests")
 	// Best-effort: a failed mkdir surfaces via the os.Create error below.
@@ -2519,8 +2548,15 @@ func provisionHive(h *SaaSHive, req *CreateHiveRequest, cluster *ClusterConfig, 
 		// Per-hive customers hub import match key (HIVE_CUSTOMER_MATCH_KEY).
 		"CustomerMatchKey": provisionCustomerMatchKey(h.ID),
 		// Cluster-aware fields.
-		"HubPublicURL":       hubPublicURL(),
-		"ClusterID":          cluster.ID,
+		"HubPublicURL": hubPublicURL(),
+		"ClusterID":    cluster.ID,
+		// ProvisionedAt starts the spoke's first-run reclaim countdown. It is
+		// the claim time when the hive has one, else its creation time: a pool
+		// placeholder may sit unclaimed for days, and the owner's 24 hours must
+		// begin when the hive is handed to them, not when the slot was made.
+		// Read-only on the spoke (HIVE_PROVISIONED_AT); a hand-seeded record
+		// with no timestamp simply renders no countdown.
+		"ProvisionedAt":      firstRunSince(h),
 		"DashboardHost":      dashboardHost,
 		"DashboardURL":       dashboardURL,
 		"DashboardPort":      dashboardPort,
@@ -2850,8 +2886,35 @@ func (s *HubServer) startProvisionWatcher(ctx context.Context) {
 			if h.Status != "provisioning" {
 				continue
 			}
-			created, _ := time.Parse(time.RFC3339, h.CreatedAt)
-			if time.Since(created) > provisionTimeout {
+			h := h
+			cluster := s.clusterForHive(&h)
+			attempt, attempted := s.provisionAttemptFor(&h)
+			if !attempted && h.DashboardTokenHash != "" {
+				// Legacy record: the apply ran before attempt markers existed.
+				// Its creation time is the best available attempt baseline.
+				if created, err := time.Parse(time.RFC3339, h.CreatedAt); err == nil {
+					attempt, attempted = created, true
+				}
+			}
+			if !attempted {
+				// The job never started. The in-memory queue lost it (hub
+				// restart), so requeue it instead of stamping a timeout the
+				// hive never caused. A deployment that is already serving means
+				// the apply actually completed: mark it ready, never re-apply.
+				if provisionedHiveReady(cluster, h.ID) {
+					h.Status = "running"
+					h.Error = ""
+					if err := saveSaaSHive(&h); err != nil {
+						s.logger.Warn("failed to persist hive running status", "hive_id", h.ID, "error", err)
+						continue
+					}
+					s.logger.Info("audit: saas hive running", "hive_id", h.ID, "cluster", cluster.ID)
+					continue
+				}
+				s.requeueLostProvision(&h, cluster)
+				continue
+			}
+			if time.Since(attempt) > provisionTimeout {
 				h.Status = "error"
 				h.Error = "provisioning timed out"
 				if err := saveSaaSHive(&h); err != nil {
@@ -2861,18 +2924,11 @@ func (s *HubServer) startProvisionWatcher(ctx context.Context) {
 				continue
 			}
 
-			cluster := s.clusterForHive(&h)
 			if cluster == nil {
 				s.logger.Warn("no cluster config for hive", "hive_id", h.ID, "cluster_id", h.ClusterID)
 				continue
 			}
-			ns := "hive-hosted-" + h.ID
-			cmd := kubectlForCluster(cluster, "get", "deployment", "hive", "-n", ns, "-o", "jsonpath={.status.availableReplicas}")
-			out, err := cmd.Output()
-			if err != nil {
-				continue
-			}
-			if strings.TrimSpace(string(out)) == "1" {
+			if provisionedHiveReady(cluster, h.ID) {
 				h.Status = "running"
 				if err := saveSaaSHive(&h); err != nil {
 					s.logger.Warn("failed to persist hive running status", "hive_id", h.ID, "error", err)
@@ -2928,6 +2984,15 @@ metadata:
 rules:
 - apiGroups: ["apps"]
   resources: ["deployments"]
+  resourceNames: ["hive"]
+  verbs: ["get", "patch"]
+# The scale subresource is a SEPARATE resource in RBAC: a grant on
+# "deployments" does not cover /scale. Break-glass config surgery
+# ('hive config-surgery') and its watchdog patch deployments/scale to drain and
+# restore the hive (#21167); without this rule every restore on a
+# hub-provisioned spoke returns 403.
+- apiGroups: ["apps"]
+  resources: ["deployments/scale"]
   resourceNames: ["hive"]
   verbs: ["get", "patch"]
 ---
@@ -2987,6 +3052,9 @@ rules:
   verbs: ["create", "get", "list", "delete"]
 - apiGroups: [""]
   resources: ["pods", "pods/log"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["events"]
   verbs: ["get", "list"]
 - apiGroups: [""]
   resources: ["serviceaccounts"]
@@ -3489,8 +3557,15 @@ spec:
             add:
             - NET_ADMIN
         readinessProbe:
+          # /api/readyz, NOT /api/health: health answers as soon as the Go
+          # server is wired, which is mid-boot (the remaining boot phases and
+          # the governor start still have to run). With maxSurge=1/
+          # maxUnavailable=0 that early 200 retires the old pod for one that
+          # cannot serve yet, and the route answers 503. /api/readyz gates on
+          # boot completion plus a bound listener. See
+          # pkg/dashboard/readiness.go.
           httpGet:
-            path: /api/health
+            path: /api/readyz
             port: {{.DashboardPort}}
           initialDelaySeconds: 5
           periodSeconds: 5
@@ -3554,6 +3629,14 @@ spec:
               fieldPath: metadata.namespace
         - name: HIVE_LEVEL
           value: "{{.ACMMLevel}}"
+        # First-run window start (RFC #22969 first-time skin). The spoke derives
+        # its countdown deadline as this plus its own 24h TTL — the browser
+        # never guesses. Emitted only when the hub has a timestamp, so an
+        # unclaimed or hand-seeded slot shows no timer.
+        {{- if .ProvisionedAt}}
+        - name: HIVE_PROVISIONED_AT
+          value: "{{.ProvisionedAt}}"
+        {{- end}}
         - name: HIVE_HUB_URL
           value: {{.HubPublicURL}}
         # The spoke must know the hub registry cluster it belongs to before it
@@ -3714,6 +3797,49 @@ spec:
     port: {{.DashboardPort}}
     targetPort: {{.DashboardPort}}
   type: ClusterIP
+---
+# Surgery watchdog (#21167). Break-glass config surgery drains the hive
+# Deployment to 0 replicas; the process that drained it (a temporary pod or the
+# hub itself) cannot be trusted to scale it back -- a defer dies with its pod,
+# and a hive at 0 replicas has no process to recover. This CronJob is NOT part
+# of the Deployment: it survives the hive being down, reads the restore target
+# from the Deployment annotations that 'hive config-surgery begin' writes before
+# the drain, and scales back only after the recorded surgery window. It needs
+# no data volume, so it runs alongside the hive on any storage class. The
+# hive-self-upgrade Role (same ServiceAccount) carries the deployments/scale
+# grant. A non-zero exit (a hive at 0 replicas with no restore target) fails the
+# Job, which is the alert.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hive-surgery-watchdog
+  namespace: {{.Namespace}}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+{{- if .RequiresSCC}}
+          serviceAccountName: hive-sa
+{{- end}}
+          containers:
+          - name: watchdog
+            image: ghcr.io/hivecommons/hive:{{.ImageTag}}
+            imagePullPolicy: {{.ImagePullPolicy}}
+            command: ["hive", "config-surgery", "watch", "-once"]
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 256Mi
 {{- if .IsNginxIngress}}
 ---
 apiVersion: networking.k8s.io/v1

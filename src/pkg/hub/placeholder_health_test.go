@@ -616,3 +616,236 @@ func TestDashboardPlaceholderRowsRenderGreen(t *testing.T) {
 		t.Errorf("healthBadge no longer short-circuits the GitHub-App degraded rules for placeholders")
 	}
 }
+
+func TestMyHivesAvailablePlaceholderSuppressesGHEAppCheck(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+
+	const owner = "vllmd-test-owner"
+	const token = "ghp_vllmd_test_token"
+	authCleanup := helperSetupAuthUser(t, token, owner)
+	defer authCleanup()
+
+	if err := saveSaaSHive(&SaaSHive{
+		ID:          "hosted-available-vllmd-260806-6vax",
+		Owner:       owner,
+		ProjectName: "Available slot (private) 260806-6vax",
+		Org:         placeholderOrgPrefix + "vllmd-260806-6vax",
+		ClusterID:   "vllm-d",
+		GitHubHost:  "github.ibm.com",
+		ACMMLevel:   2,
+		Status:      statusAvailable,
+	}); err != nil {
+		t.Fatalf("save available placeholder: %v", err)
+	}
+	if err := saveSaaSHive(&SaaSHive{
+		ID:          "hosted-available-vllmd-assigned",
+		Owner:       owner,
+		ProjectName: "ibm-org/model-svc",
+		Org:         "ibm-org",
+		Repos:       []string{"model-svc"},
+		PrimaryRepo: "model-svc",
+		ClusterID:   "vllm-d",
+		GitHubHost:  "github.ibm.com",
+		ACMMLevel:   2,
+		Status:      statusAssigned,
+	}); err != nil {
+		t.Fatalf("save assigned hive: %v", err)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	s := newHubServerForTest(t)
+	s.mu.Lock()
+	s.registry.Hives = []RegistryEntry{
+		{
+			ID:                   "hosted-available-vllmd-260806-6vax",
+			Org:                  placeholderOrgPrefix + "vllmd-260806-6vax",
+			Owner:                owner,
+			ClusterID:            "vllm-d",
+			GitHubHost:           "github.ibm.com",
+			Online:               true,
+			LastHeartbeat:        now,
+			RegisteredAt:         time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			ACMMLevel:            2,
+			ForgeUnreachable:     true,
+			GitHubAppRequired:    true,
+			GitHubAppState:       "not-installed",
+			GitHubAppPermIssue:   "GitHub App not installed — no installation for this org",
+			GitHubAppTokenStatus: GitHubAppTokenStatusError,
+			Agents: []AgentSummary{{
+				Name: "advisor", State: agentStateRunning, Enabled: true, ExpectedActive: true, CanOpenIssue: true,
+			}},
+			Health: authFailingHealth(),
+		},
+		{
+			ID:                   "hosted-available-vllmd-assigned",
+			Name:                 "ibm-org/model-svc",
+			Org:                  "ibm-org",
+			Repos:                []string{"model-svc"},
+			PrimaryRepo:          "model-svc",
+			Owner:                owner,
+			ClusterID:            "vllm-d",
+			GitHubHost:           "github.ibm.com",
+			Online:               true,
+			LastHeartbeat:        now,
+			RegisteredAt:         time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			ACMMLevel:            2,
+			GitHubAppRequired:    true,
+			GitHubAppState:       "not-installed",
+			GitHubAppPermIssue:   "GitHub App not installed — no installation for this org",
+			GitHubAppTokenStatus: GitHubAppTokenStatusError,
+			Agents: []AgentSummary{{
+				Name: "advisor", State: agentStateRunning, Enabled: true, ExpectedActive: true, CanOpenIssue: true,
+			}},
+			Health: authFailingHealth(),
+		},
+	}
+	s.mu.Unlock()
+
+	req := httptest.NewRequest("GET", "/api/saas/my-hives", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	s.handleMyHives(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("handleMyHives = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Hives   []MyHiveEntry  `json:"hives"`
+		Summary map[string]int `json:"hives_summary"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byID := map[string]MyHiveEntry{}
+	for _, h := range resp.Hives {
+		byID[h.ID] = h
+	}
+
+	avail := byID["hosted-available-vllmd-260806-6vax"]
+	if avail.GitHubAppHealth.Bucket != ghAppBucketUnknown {
+		t.Errorf("available placeholder githubAppHealth.bucket = %q, want %q", avail.GitHubAppHealth.Bucket, ghAppBucketUnknown)
+	}
+	if avail.ForgeUnreachableLabel != "forge unreachable (github.ibm.com)" {
+		t.Errorf("available placeholder forgeUnreachableLabel = %q, want %q", avail.ForgeUnreachableLabel, "forge unreachable (github.ibm.com)")
+	}
+	if avail.Journey == nil || avail.Journey.Stage != StageNone.String() {
+		t.Errorf("available placeholder journey = %+v, want stage %q", avail.Journey, StageNone.String())
+	}
+	if st := healthStatusOf(avail.Health); st != healthStatusOK {
+		t.Errorf("available placeholder health.status = %q, want %q", st, healthStatusOK)
+	}
+
+	assigned := byID["hosted-available-vllmd-assigned"]
+	if assigned.GitHubAppHealth.Bucket != ghAppBucketBroken {
+		t.Errorf("assigned hive githubAppHealth.bucket = %q, want %q", assigned.GitHubAppHealth.Bucket, ghAppBucketBroken)
+	}
+	if assigned.HealthVerdict == nil || assigned.HealthVerdict.State != HealthStateRed {
+		t.Errorf("assigned hive healthVerdict = %+v, want red", assigned.HealthVerdict)
+	}
+	if resp.Summary["github_app_broken"] != 1 || resp.Summary["github_app_unknown"] != 1 {
+		t.Errorf("summary = %#v, want github_app_broken=1 and github_app_unknown=1", resp.Summary)
+	}
+}
+
+// vllmdSlotHealth is the live shape of an UNCLAIMED vllm-d pool slot: the
+// slot is seeded with the literal placeholder org/repo, so the spoke's
+// project_org setup check fails alongside the designed auth/login/tokens
+// checks. The lke slots are seeded with an empty repo instead, which is why
+// they never emit project_org — the difference that made every vllm-d
+// placeholder read red while every lke placeholder read green.
+func vllmdSlotHealth() map[string]any {
+	return map[string]any{
+		"status": "critical",
+		"fails":  3,
+		"warns":  1,
+		"checks": []any{
+			map[string]any{"name": "ready", "status": "pass"},
+			map[string]any{"name": "github_auth", "status": "fail", "detail": "GitHub App not installed — no installation for this org"},
+			map[string]any{"name": healthCheckAgents, "status": "fail", "detail": "0 running, 1 paused, 5 need login: guide, quality, reviewer, scanner, supervisor"},
+			map[string]any{"name": healthCheckTokens, "status": "warn", "detail": "zero consumed — no model calls recorded"},
+			map[string]any{"name": healthCheckProjectOrg, "status": "fail", "detail": "project.org placeholder is a slot placeholder — enter Owner/repo (e.g. PUT /api/config/governor/repos) so GitHub App discovery can find the installation; until then every GitHub call fails and the governor never kicks"},
+		},
+	}
+}
+
+// An AVAILABLE (unclaimed) vllm-d slot whose project_org check fails only
+// because the slot is still seeded with a placeholder org/bare repo must ship
+// GREEN: the repo/org are set on claim, exactly like the auth checks. Before
+// this, the surviving project_org fail kept status "critical" and every
+// vllm-d placeholder showed a red dot while its HTTPS endpoint answered 401
+// (serving) and its heartbeat was fresh.
+func TestPlaceholderRowGreenWhenProjectOrgIsSlotSeed(t *testing.T) {
+	e := placeholderEntryWithHealth(vllmdSlotHealth())
+	e.ProvStatus = statusAvailable
+
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusOK {
+		t.Fatalf("available vllm-d slot with project_org slot seed: status = %q, want %q", st, healthStatusOK)
+	}
+	if fails, _ := got["fails"].(int); fails != 0 {
+		t.Errorf("fails = %v, want 0 — designed-state checks must not render a failing pill", got["fails"])
+	}
+	st, detail := checkStatusByName(t, got, healthCheckProjectOrg)
+	if st != healthCheckStatusSkip {
+		t.Errorf("project_org status = %q, want %q", st, healthCheckStatusSkip)
+	}
+	if detail != placeholderProjectOrgNote {
+		t.Errorf("project_org detail = %q, want %q", detail, placeholderProjectOrgNote)
+	}
+}
+
+// The project_org exemption is gated on a genuinely AVAILABLE slot: a claimed
+// hive that still carries the "available-" org prefix (spoke has not adopted
+// the pushed config yet) must keep the failing check, matching the alert
+// layer's withoutAuthClassChecks(available) rule.
+func TestPlaceholderProjectOrgExemptOnlyWhenAvailable(t *testing.T) {
+	e := placeholderEntryWithHealth(vllmdSlotHealth()) // ProvStatus "" + org prefix
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusDegraded {
+		t.Fatalf("not-yet-available placeholder: status = %q, want %q — project_org must stay a fault", st, healthStatusDegraded)
+	}
+	if st, _ := checkStatusByName(t, got, healthCheckProjectOrg); st != healthCheckStatusFail {
+		t.Errorf("project_org = %q, want fail on a non-available slot", st)
+	}
+}
+
+// Exempting project_org must not blanket-green a slot: a genuine ready failure
+// alongside it still owns the row colour.
+func TestPlaceholderProjectOrgDoesNotMaskGenuineFailure(t *testing.T) {
+	health := vllmdSlotHealth()
+	// Flip the fixture's existing ready check rather than appending a second
+	// one: the sanitizer counts duplicate names as separate checks, and
+	// checkStatusByName reads the first match, so an appended pair would show
+	// the fixture's "pass" (this test read "pass", want fail).
+	for _, v := range health["checks"].([]any) {
+		ck, ok := v.(map[string]any)
+		if ok && ck["name"] == "ready" {
+			ck["status"] = "fail"
+			ck["detail"] = "not ready"
+		}
+	}
+
+	e := placeholderEntryWithHealth(health)
+	e.ProvStatus = statusAvailable
+
+	rows := []MyHiveEntry{e}
+	sanitizePlaceholderRows(rows)
+	got := rows[0].Health
+
+	if st := healthStatusOf(got); st != healthStatusDegraded {
+		t.Fatalf("status = %q, want %q — a genuine ready failure must survive", st, healthStatusDegraded)
+	}
+	if st, _ := checkStatusByName(t, got, "ready"); st != healthCheckStatusFail {
+		t.Errorf("ready = %q, want fail", st)
+	}
+	if fails, _ := got["fails"].(int); fails != 1 {
+		t.Errorf("fails = %v, want 1 — only the genuine failure counts", got["fails"])
+	}
+}

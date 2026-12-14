@@ -343,7 +343,7 @@ func TestAttachFailureStatusClassification(t *testing.T) {
 func TestRemoteAttachReadySuspendsViaExec(t *testing.T) {
 	m := modelWithAgent(false)
 	m.attachPending = true
-	next, cmd := m.Update(attachReadyMsg{remote: &remoteAttach{agent: "scanner"}})
+	next, cmd := m.Update(attachReadyMsg{remote: &remoteAttach{tmuxName: "hive-scanner"}})
 	if cmd == nil {
 		t.Fatal("remote attachReadyMsg produced no exec command")
 	}

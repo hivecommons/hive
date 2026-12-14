@@ -24,6 +24,12 @@ const matrixIngestInterval = 2 * time.Minute
 // buffers remain memory-only; restarting never restores captured code.
 const sentinelHeadsStatePath = "/data/sentinel-heads.json"
 
+// sentinelReleasesStatePath keeps the maintainer-release corpus behind the
+// Security tab's sentinel refinement proposals across restarts
+// (hivecommons/hive#22246): the (path, shape) pairs recorded when a
+// maintainer releases a hold, and the proposals a maintainer dismissed.
+const sentinelReleasesStatePath = "/data/sentinel-releases.json"
+
 // matrixIngestState serializes incremental passes so concurrent callers must
 // not read the same new head twice.
 type matrixIngestState struct {

@@ -96,11 +96,11 @@ func (u *unownableTally) flush(logger *slog.Logger) bool {
 		"hint", unownableHint,
 	}
 	if warn {
-		logger.Warn("permissions watcher: entries owned by another uid need a chown this process cannot perform; skipped without retrying",
+		logger.Warn("permissions watcher: entries need a chown this process cannot perform (owned by another uid, or regroup not permitted); skipped without retrying",
 			append(attrs, "note", "one summary per tick; logged at debug until the count doubles or the condition clears")...)
 		return true
 	}
-	logger.Debug("permissions watcher: entries owned by another uid skipped (unchanged)", attrs...)
+	logger.Debug("permissions watcher: entries needing an unperformable chown skipped (unchanged)", attrs...)
 	return false
 }
 
@@ -110,3 +110,72 @@ var permUnownable = &unownableTally{}
 
 // resetPermUnownable restores pristine tally state. Tests only.
 func resetPermUnownable() { permUnownable = &unownableTally{} }
+
+// maxPerPathChownEPERM is how many distinct paths may log an individual chown
+// EPERM failure before further ones are folded into the per-tick summary and
+// never retried. An entry the watcher owns but cannot regroup (or any EPERM
+// cannotChown could not predict) used to log one WARN per path until the
+// deduper saturated at maxDedupedWarnKeys: 4087 lines in ten minutes under
+// ~/.gemini/antigravity-cli/log (hivecommons/hive#21429).
+const maxPerPathChownEPERM = 32
+
+// chownGaveUp remembers paths whose chown failed with EPERM after the per-path
+// budget was spent, keyed to the uid/gid seen then, so later ticks skip the
+// syscall until the entry's ownership actually changes.
+type chownGaveUp struct {
+	mu     sync.Mutex
+	paths  map[string][2]uint32
+	warned map[string]struct{}
+}
+
+// spend reports whether a failing path may still log individually. A path
+// already inside the budget keeps its slot (the deduper demotes repeats); a
+// new one past maxPerPathChownEPERM is recorded as given up and folds into
+// the summary. The budget is counted here, not off the deduper, so unrelated
+// deduper clears cannot hand the slots back.
+func (g *chownGaveUp) spend(path string, uid, gid uint32) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, ok := g.warned[path]; ok {
+		return true
+	}
+	if len(g.warned) < maxPerPathChownEPERM {
+		if g.warned == nil {
+			g.warned = make(map[string]struct{})
+		}
+		g.warned[path] = struct{}{}
+		return true
+	}
+	if g.paths == nil {
+		g.paths = make(map[string][2]uint32)
+	}
+	if _, ok := g.paths[path]; !ok && len(g.paths) >= maxDedupedWarnKeys {
+		return true
+	}
+	g.paths[path] = [2]uint32{uid, gid}
+	return false
+}
+
+// skip reports whether the chown for this path should not be retried.
+func (g *chownGaveUp) skip(path string, uid, gid uint32) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	got, ok := g.paths[path]
+	if ok && got != [2]uint32{uid, gid} {
+		delete(g.paths, path)
+		return false
+	}
+	return ok
+}
+
+func (g *chownGaveUp) forget(path string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.paths, path)
+	delete(g.warned, path)
+}
+
+var permChownGaveUp = &chownGaveUp{}
+
+// resetPermChownGaveUp restores pristine state. Tests only.
+func resetPermChownGaveUp() { permChownGaveUp = &chownGaveUp{} }

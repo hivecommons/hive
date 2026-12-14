@@ -38,6 +38,7 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge/connector"
 	"github.com/hivecommons/hive/pkg/mailallow"
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/live"
 	"github.com/hivecommons/hive/pkg/meetings/schedule"
 	"github.com/hivecommons/hive/pkg/mention"
@@ -191,6 +192,9 @@ type boot struct {
 	dashChat                *dashchat.Bot
 	issueClaims             *claims.Ledger
 	dashSrv                 *dashboard.Server
+	// agentActivityCh receives activity-driven agent-status broadcast requests
+	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
+	agentActivityCh chan struct{}
 	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
@@ -217,6 +221,7 @@ type boot struct {
 	wd                            *watchdog.Reconciler
 	onDemandFromPack              map[string]bool
 	mentionWebhook                http.Handler
+	mentionEvents                 atomic.Pointer[mention.WebhookReceiver]
 	mentionStore                  *mention.Store
 	mentionPollerCancel           context.CancelFunc
 	refreshDashboard              func()
@@ -391,13 +396,18 @@ type boot struct {
 	// opened. The customers sweep reads proven emails from it (#18742).
 	mailAllow *mailallow.Store
 	// customers is the people store behind the Customers section
-	// (hivecommons/hive#18742); nil when customers are off.
-	customers *customersDashboard
+	// (hivecommons/hive#18742); nil when customers are off. Atomic because
+	// a colony.db another process held at boot is attached later, from a
+	// background retry (#22690), while the sweeps read it.
+	customers atomic.Pointer[customersDashboard]
 	// customersEnricher holds the colony providers across enrichment
 	// passes (customers.enrichment); built on first use.
 	customersEnricher *customersEnricher
 	// meetingsLive is the Spektacular live loop (hivecommons/hive#18291).
 	meetingsLive *live.Runner
+	// meetingsGaps is the unanswered-question gap store, shared by the
+	// persona and the dashboard panel (meetings.persona.gaps).
+	meetingsGaps *betty.GapStore
 	// meetingsInboxSrc lists ended meetings in the inbox (#18293).
 	meetingsInboxSrc inbox.Source
 }

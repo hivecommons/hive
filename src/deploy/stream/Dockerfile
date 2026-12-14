@@ -11,7 +11,7 @@
 # uses, so a refresh of either is a one-line bump in lockstep with them.
 ARG BASE_REGISTRY=docker.io/library
 
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd AS authproxy
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS authproxy
 ARG TARGETOS TARGETARCH
 WORKDIR /build
 COPY src/deploy/stream/authproxy/*.go ./

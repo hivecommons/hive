@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/netip"
 	"strings"
@@ -40,17 +41,29 @@ func redactedProxyURL(sel *upstreamproxy.Selector) string {
 // connect (+ CONNECT exchange) + TLS handshake together, as
 // tls.DialWithDialer did.
 func (p *GitHubProxy) dialUpstreamTLS(hostport, serverName string, timeout time.Duration) (net.Conn, error) {
-	proxyURL := p.upstream.ProxyFor(hostport)
-	if proxyURL == nil {
-		return tls.DialWithDialer(markDialer(timeout), "tcp", hostport, &tls.Config{ServerName: serverName})
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return p.dialUpstreamTLSWithRoots(hostport, serverName, timeout, p.gheRootForHost(serverName))
+}
+
+func (p *GitHubProxy) dialUpstreamTLSWithRoots(hostport, serverName string, timeout time.Duration, roots *x509.CertPool) (net.Conn, error) {
+	return p.dialUpstreamTLSContext(context.Background(), hostport, serverName, timeout, roots)
+}
+
+func (p *GitHubProxy) dialUpstreamTLSContext(parent context.Context, hostport, serverName string, timeout time.Duration, roots *x509.CertPool) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	raw, err := upstreamproxy.Dial(ctx, markDialer(timeout).DialContext, proxyURL, hostport)
+	proxyURL := p.upstream.ProxyFor(hostport)
+	dial := markDialer(timeout).DialContext
+	var raw net.Conn
+	var err error
+	if proxyURL == nil {
+		raw, err = dial(ctx, "tcp", hostport)
+	} else {
+		raw, err = upstreamproxy.Dial(ctx, dial, proxyURL, hostport)
+	}
 	if err != nil {
 		return nil, err
 	}
-	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName})
+	tlsConn := tls.Client(raw, &tls.Config{ServerName: serverName, RootCAs: roots})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err
@@ -63,11 +76,19 @@ func (p *GitHubProxy) dialUpstreamTLS(hostport, serverName string, timeout time.
 // upstream proxy when the selector names the host, otherwise with the
 // destination-guarded direct dialer. On the chained path the proxy resolves
 // the name, so the guard can only classify a literal IP destination; it does
-// so before handing the target to the proxy.
+// so before handing the target to the proxy. The opt-in operator policy
+// (tunnel_egress_policy.go) is judged the same way: on the resolved address
+// and the named host when dialling directly, on the named host alone when
+// chained.
 func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (net.Conn, error) {
+	pol := p.tunnelPolicy.Load()
 	proxyURL := p.upstream.ProxyFor(hostport)
 	if proxyURL == nil {
-		return p.tunnelDialer(timeout).Dial("tcp", hostport)
+		dialer := p.tunnelDialer(timeout)
+		if pol != nil {
+			dialer = pol.wrapDialer(dialer, hostport)
+		}
+		return dialer.Dial("tcp", hostport)
 	}
 	if !p.allowPrivateForward {
 		if host, _, err := net.SplitHostPort(hostport); err == nil {
@@ -76,6 +97,11 @@ func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (n
 					return nil, &plainForwardDenied{target: hostport, reason: reason}
 				}
 			}
+		}
+	}
+	if pol != nil {
+		if denied := pol.check(hostport, ""); denied != nil {
+			return nil, denied
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

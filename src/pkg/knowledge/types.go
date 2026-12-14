@@ -203,6 +203,10 @@ type PrimerConfig struct {
 	// dropped whole, in priority order, and the render ends with a visible
 	// "omitted" marker. Zero means DefaultPrimerMaxBytes.
 	MaxBytes int `yaml:"max_bytes" json:"max_bytes,omitempty"`
+	// MMRLambda is λ in the maximal-marginal-relevance selection that picks
+	// the primed facts (#22340): 1 is pure relevance, 0 is pure diversity.
+	// Values outside (0, 1] fall back to DefaultPrimerMMRLambda.
+	MMRLambda float64 `yaml:"mmr_lambda" json:"mmr_lambda,omitempty"`
 }
 
 // FactType categorizes knowledge entries.
@@ -328,6 +332,10 @@ type PrimedKnowledge struct {
 	// ScopedOut counts relevant facts the kick context excluded because their
 	// scope (paths, labels, lanes) did not match (#17045).
 	ScopedOut int `json:"-"`
+	// Collapsed counts near-duplicate facts the primer folded into a
+	// higher-ranked representative before spending the budget (#22340). Render
+	// reports it in the omission marker.
+	Collapsed int `json:"collapsed,omitempty"`
 }
 
 // RenderedSlugs returns the slugs of the facts the last Render kept — the

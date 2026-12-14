@@ -81,3 +81,30 @@ assert.match(future, /debug-quota-chip bad/);
 		}
 	}
 }
+
+func TestDiagnosticsQuotaPillsKeepFullLabelsAndFractions(t *testing.T) {
+	html := indexHTML(t)
+	rule := func(sel string) string {
+		i := strings.Index(html, "\n    "+sel+" {")
+		if i < 0 {
+			t.Fatalf("missing base rule %q", sel)
+		}
+		rest := html[i:]
+		return rest[:strings.Index(rest, "}")]
+	}
+	label := rule(".debug-quota-label")
+	for _, bad := range []string{"text-overflow", "max-width", "overflow: hidden"} {
+		if strings.Contains(label, bad) {
+			t.Fatalf(".debug-quota-label must not clip the label (%s): %s", bad, label)
+		}
+	}
+	if !strings.Contains(rule(".debug-quota-frac"), "white-space: nowrap") {
+		t.Fatal(".debug-quota-frac must keep the fraction on one line")
+	}
+	strip := rule(".debug-quota-strip")
+	for _, want := range []string{"flex-wrap: wrap", "max-width: none", "overflow: visible"} {
+		if !strings.Contains(strip, want) {
+			t.Fatalf(".debug-quota-strip must let whole pills wrap (%s): %s", want, strip)
+		}
+	}
+}

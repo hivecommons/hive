@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -63,10 +65,11 @@ func TestTasksCompleted7d_SumsRing(t *testing.T) {
 	}
 }
 
-// TestTasksCompleted7d_RestoredHistoryIsReportable covers the restart path:
-// load() leaves seededTotals false, but buckets restored from the PVC are real
-// past measurements, so the spoke must keep reporting them rather than going
-// dark for the first hour after every restart.
+// TestTasksCompleted7d_RestoredHistoryIsReportable covers the restart path for a
+// metrics file written before baselines were persisted: load() leaves
+// seededTotals false, but buckets restored from the PVC are real past
+// measurements, so the spoke must keep reporting them rather than going dark
+// for the first hour after every restart.
 func TestTasksCompleted7d_RestoredHistoryIsReportable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
 
@@ -74,6 +77,24 @@ func TestTasksCompleted7d_RestoredHistoryIsReportable(t *testing.T) {
 	src.rollup(rollupSample{userTotals: map[string]int{"ada": 0}, now: time.Now()})
 	// rollup persists to path on every tick, so the file is already on disk.
 	src.rollup(rollupSample{userTotals: map[string]int{"ada": 4}, now: time.Now()})
+
+	// Strip the persisted baselines so the file matches the pre-baseline format.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "baseline_totals")
+	delete(doc, "baseline_pr_totals")
+	if raw, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	restored := newMetricsStore(path, slog.Default())
 	restored.load()

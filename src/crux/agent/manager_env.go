@@ -212,12 +212,33 @@ func (m *Manager) applySecretEnv(agent *AgentProcess) {
 	if agent == nil || agent.tmuxSession == "" {
 		return
 	}
+	for _, args := range m.secretEnvTmuxArgs(agent) {
+		_ = m.tmuxCmd(agent, args...).Run()
+	}
+}
+
+// secretEnvTmuxArgs returns the tmux set-environment commands applySecretEnv
+// runs: one push per Secret pair, plus a removal of KIRO_API_KEY when the
+// agent no longer receives it. Session env persists across relaunches, so a
+// pi agent moved off a kiro-api-key/* model (ModelOverride, backend or config
+// change) would otherwise keep the key pushed on an earlier launch. -r, not
+// -u, for the reason linearRefreshTmuxArgs gives.
+func (m *Manager) secretEnvTmuxArgs(agent *AgentProcess) [][]string {
+	var out [][]string
+	kiroPushed := false
 	for _, p := range m.agentEnvPairs(agent) {
 		if !p.Secret {
 			continue
 		}
-		_ = m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, p.Key, p.Value).Run()
+		if p.Key == config.KiroAPIKeyEnvVar {
+			kiroPushed = true
+		}
+		out = append(out, []string{"set-environment", "-t", agent.tmuxSession, p.Key, p.Value})
 	}
+	if !kiroPushed {
+		out = append(out, []string{"set-environment", "-t", agent.tmuxSession, "-r", config.KiroAPIKeyEnvVar})
+	}
+	return out
 }
 
 func (m *Manager) buildEnvPrefix(agent *AgentProcess) string {
@@ -368,11 +389,13 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	if displayName == "" {
 		displayName = agent.Name
 	}
+	plainFooter := m.project.PlainTextAgentFooter != nil && m.project.PlainTextAgentFooter()
 	vars := []agentEnvPair{
 		{"HIVE_AGENT", agent.Name, false},
 		{"HIVE_AGENT_DISPLAY_NAME", displayName, false},
 		{"HIVE_BACKEND", backend, false},
 		{"HIVE_MODEL", model, false},
+		{"HIVE_PLAIN_TEXT_AGENT_FOOTER", strconv.FormatBool(plainFooter), false},
 	}
 	if backend == "opencode" && strings.TrimSpace(model) != "" {
 		// The opencode TUI has no --model flag; inline config selects it.
@@ -608,6 +631,9 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		}
 		vars = append(vars, agentEnvPair{"HIVE_BOB_DISPLAY_NAME", bobDisplayName(agent, m.project.BobSessionPrefix), false})
 	}
+	// pi on a kiro-api-key/* model reads KIRO_API_KEY (hivecommons/hive#22037);
+	// see kiroAPIKeyEnvPairs. No other backend or model receives it.
+	vars = append(vars, kiroAPIKeyEnvPairs(agent, backend)...)
 	// BD_DIR tells the `bd` CLI where to read/write beads. Without this,
 	// bd falls back to cwd (/data/agents/<name>) instead of the configured
 	// beads_dir (/data/beads/<name>), causing a path mismatch with the
@@ -724,6 +750,16 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	}
 
 	for _, conn := range agent.Config.Connections {
+		// An mcp connection's token reaches the CLI only as ${VAR} in its
+		// --mcp-config header (connectionMCPFlags), so export it as a secret.
+		if conn.Type == "mcp" {
+			if conn.Auth != nil && conn.Auth.Type == "env" && conn.Auth.EnvVar != "" {
+				if tokenVal := os.Getenv(conn.Auth.EnvVar); tokenVal != "" {
+					vars = append(vars, agentEnvPair{conn.Auth.EnvVar, tokenVal, true})
+				}
+			}
+			continue
+		}
 		if conn.Type != "api" {
 			continue
 		}

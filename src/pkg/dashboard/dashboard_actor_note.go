@@ -23,6 +23,10 @@ const (
 	dashboardActorKindHold     = "hold"
 	dashboardActorKindTriage   = "triage"
 	dashboardActorKindApproval = "approval"
+	// dashboardActorKindPublish marks the note on an issue the hive filed
+	// for a person from their Inception (spek) session
+	// (api_sessions_publish.go, hivecommons/hive#21727).
+	dashboardActorKindPublish = "publish"
 
 	// dashboardActorNoteMaxEntries bounds the entries one note keeps,
 	// newest first.
@@ -31,6 +35,8 @@ const (
 	// does not hold the action's response.
 	dashboardActorNoteTimeout = 10 * time.Second
 	dashboardActorNoteHeader  = "The Hive App changed labels on this item for a person who acted from the Hive dashboard, so GitHub shows the App as the actor. Who asked (newest first):"
+	// dashboardActorPublishHeader is the header of a kind=publish note.
+	dashboardActorPublishHeader = "The Hive App filed this issue for a person who asked from the Hive dashboard, so GitHub shows the App as the author. Who asked (newest first):"
 )
 
 // dashboardActorLoginRe is a GitHub login: alphanumerics and hyphens, not
@@ -122,6 +128,13 @@ func dashboardActorLabelChange(added, removed []string) string {
 // header, entry and then the entries previous already listed, capped at
 // dashboardActorNoteMaxEntries.
 func renderDashboardActorNote(marker, previous, entry string) string {
+	return renderDashboardActorNoteWithHeader(marker, dashboardActorNoteHeader, previous, entry)
+}
+
+// renderDashboardActorNoteWithHeader is renderDashboardActorNote under a
+// header of the caller's choosing (a publish note says the App filed the
+// issue rather than changed its labels).
+func renderDashboardActorNoteWithHeader(marker, header, previous, entry string) string {
 	lines := []string{"- " + entry}
 	for _, line := range strings.Split(previous, "\n") {
 		if len(lines) >= dashboardActorNoteMaxEntries {
@@ -131,7 +144,7 @@ func renderDashboardActorNote(marker, previous, entry string) string {
 			lines = append(lines, line)
 		}
 	}
-	return marker + "\n" + dashboardActorNoteHeader + "\n\n" + strings.Join(lines, "\n")
+	return marker + "\n" + header + "\n\n" + strings.Join(lines, "\n")
 }
 
 // dashboardActorNotesEnabled reads dashboard.attribute_label_actions.

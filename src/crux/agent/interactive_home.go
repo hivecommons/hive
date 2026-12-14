@@ -166,21 +166,30 @@ const (
 	xdgStateHomeRel = ".local/state"
 )
 
-// xdgDataSharedBridges are the children of the per-agent $XDG_DATA_HOME that
-// are symlinked back to the shared /data/home/.local/share. This is the
-// credential allowlist the issue asks for — sharing stays deliberate and
-// named, never the default:
+// xdgDataSharedBridges are the files, relative to the per-agent
+// $XDG_DATA_HOME, that are symlinked back to the shared /data/home/.local/share.
+// This is the credential allowlist: sharing stays deliberate and named, never
+// the default, and only the login is shared, never the CLI's state:
 //
-//   - opencode — `opencode auth login` writes its credential to
-//     $XDG_DATA_HOME/opencode/auth.json; one login must reach every agent,
-//     the same contract as ~/.claude/.credentials.json.
-var xdgDataSharedBridges = []string{"opencode"}
+//   - opencode/auth.json — `opencode auth login` writes its credential here;
+//     one login must reach every agent, the same contract as
+//     ~/.claude/.credentials.json. The rest of opencode/ (opencode.db, which
+//     opencode chmods at every startup, log/, snapshot/) is per agent: a shared
+//     0600 database owned by the first UID makes the chmod fail with EPERM for
+//     every other agent UID (#21372).
+var xdgDataSharedBridges = []string{filepath.Join("opencode", "auth.json")}
 
 // gooseLogsStateRel is the rolling log directory goose creates under
 // $XDG_STATE_HOME on startup. Goose panics when it is missing (the permissions
 // watcher pre-creates the shared copy for the same reason — GooseLogsDir), so
 // the per-agent one is pre-created at provisioning time too.
 const gooseLogsStateRel = "goose/logs/cli"
+
+// opencodeLogDataRel is the log directory opencode creates under
+// $XDG_DATA_HOME on startup. It does a non-recursive mkdir and exits 1 with
+// ENOENT when opencode/ is missing, so the per-agent one is pre-created at
+// provisioning time (#21872).
+const opencodeLogDataRel = "opencode/log"
 
 // agentXDGDataHome returns the per-agent $XDG_DATA_HOME for a given HOME.
 func agentXDGDataHome(home string) string {
@@ -353,11 +362,19 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		m.logger.Info("retired legacy shared .local bridge in favour of per-agent XDG dirs",
 			"agent", agentName, "home", home)
 	}
+	// Retire legacy whole-directory bridges (e.g. opencode -> the shared
+	// opencode/) BEFORE pre-creating dirs below them: mkdirAllNoFollow refuses
+	// to traverse a symlink, so creating opencode/log through the legacy link
+	// failed and returned before the bridge loop ever replaced it, leaving
+	// homes created before the auth.json-only layout sharing opencode.db
+	// across UIDs (#22032).
+	m.retireLegacyXDGDataBridges(agentName, home)
 	dirs := []string{
 		local,
 		agentXDGDataHome(home),
 		agentXDGStateHome(home),
 		filepath.Join(agentXDGStateHome(home), gooseLogsStateRel),
+		filepath.Join(agentXDGDataHome(home), opencodeLogDataRel),
 	}
 	for _, dir := range dirs {
 		if err := mkdirAllNoFollow(sharedAgentHome, dir, interactiveHomeDirMode); err != nil {
@@ -374,11 +391,30 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		m.ownAgentDir(agentName, dir, uid)
 	}
 	for _, name := range xdgDataSharedBridges {
-		shared := filepath.Join(agentXDGDataHome(sharedAgentHome), name)
-		m.ensureSharedBridgeTarget(agentName, shared)
-		m.bridgeHomeEntry(agentName,
-			filepath.Join(agentXDGDataHome(home), name),
-			shared)
+		m.bridgeXDGDataFile(agentName, home, name, uid)
+	}
+}
+
+// retireLegacyXDGDataBridges removes a legacy whole-directory symlink at the
+// parent of each xdgDataSharedBridges entry (e.g. $XDG_DATA_HOME/opencode ->
+// /data/home/.local/share/opencode), which shared the CLI's database and logs
+// across UIDs. Only the link is removed; nothing it pointed at is touched.
+// setupAgentXDGDirs then recreates the dir as a real per-agent one and bridges
+// only the named file back. Idempotent: a real directory is left alone.
+func (m *Manager) retireLegacyXDGDataBridges(agentName, home string) {
+	for _, name := range xdgDataSharedBridges {
+		agentDir := filepath.Join(agentXDGDataHome(home), filepath.Dir(name))
+		info, err := os.Lstat(agentDir)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if rerr := os.Remove(agentDir); rerr != nil {
+			m.logger.Warn("failed to retire legacy shared XDG data bridge",
+				"agent", agentName, "link", agentDir, "error", rerr)
+			continue
+		}
+		m.logger.Info("retired legacy shared XDG data bridge in favour of a per-agent dir",
+			"agent", agentName, "link", agentDir)
 	}
 }
 
@@ -494,111 +530,6 @@ func (m *Manager) warnSharedCLIMemoryOnce(spec perAgentCLIHome, shared string) {
 		})
 		return
 	}
-}
-
-// retireSharedGitConfigBridge removes the legacy ~/.gitconfig symlink that
-// pointed every per-agent home at the one shared /data/home/.gitconfig
-// (hivecommons/hive#9478).
-//
-// That bridge made the GLOBAL git config a single fleet-wide file: a
-// `git config --global user.name` by any agent (and global config outranks
-// the system /etc/gitconfig) silently re-attributed every other lane until
-// the next agent overwrote it — last-writer-wins commit identity, the bug
-// this issue reports. The commit identity itself is now pinned per lane at
-// launch via GIT_AUTHOR_*/GIT_COMMITTER_* (agentGitIdentity in
-// manager_env.go), which outranks every config layer; retiring the bridge
-// removes the shared layer that made the config files misleading in the
-// first place. Nothing is lost: /etc/gitconfig carries both the bot identity
-// and the git-credential-hive.sh helper for every UID regardless of $HOME
-// (hivecommons/hive#5343), which the entrypoint asserts at boot.
-//
-// Only a symlink pointing at the shared file is removed — a REAL per-agent
-// .gitconfig is the agent's own state and is never touched, and removing the
-// link touches nothing it pointed at.
-func (m *Manager) retireSharedGitConfigBridge(agentName, home string) {
-	link := filepath.Join(home, gitConfigFileName)
-	info, err := os.Lstat(link)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		return
-	}
-	if target, rerr := os.Readlink(link); rerr != nil || target != filepath.Join(sharedAgentHome, gitConfigFileName) {
-		return
-	}
-	if err := os.Remove(link); err != nil {
-		m.logger.Warn("failed to retire shared .gitconfig bridge; global git config stays fleet-shared for this agent",
-			"agent", agentName, "link", link, "error", err)
-		return
-	}
-	m.logger.Info("retired shared .gitconfig bridge; agent reads the system /etc/gitconfig and the pinned GIT_AUTHOR_*/GIT_COMMITTER_* identity",
-		"agent", agentName, "home", home)
-}
-
-// warnOnStrayGitIdentity logs a WARN when a global git config layer reachable
-// from the agent's HOME still declares user.name/user.email
-// (hivecommons/hive#9478, proposed fix item 4).
-//
-// The launch-pinned GIT_AUTHOR_*/GIT_COMMITTER_* env vars outrank every config
-// layer, so such a file no longer changes who commits — but it still answers
-// `git config --show-origin user.email` with a stale, fleet-shared value, which
-// is exactly what made the original investigation chase the wrong lane. Naming
-// the file at launch keeps the discrepancy visible instead of silent. The check
-// is read-only and best-effort: an unreadable candidate is not a finding.
-func (m *Manager) warnOnStrayGitIdentity(agentName, home string) {
-	for _, rel := range gitIdentityConfigCandidates {
-		path := filepath.Join(home, rel)
-		if !gitConfigDeclaresUserIdentity(path) {
-			continue
-		}
-		if !m.strayGitIdentity.shouldWarn(agentName, path) {
-			continue
-		}
-		m.logger.Warn("agent git config declares a user identity outside the system /etc/gitconfig; commits still use the pinned per-lane GIT_AUTHOR_*/GIT_COMMITTER_* identity, but `git config user.email` reads this shared value instead (hivecommons/hive#9478)",
-			"agent", agentName, "config", path)
-	}
-}
-
-// gitConfigFileName is git's global config file in $HOME; the .config/git
-// candidate is the XDG-located second global layer (~/.config is itself a
-// shared bridge, see interactiveHomeBridgeDirs), which git reads when the
-// first is absent.
-const gitConfigFileName = ".gitconfig"
-
-var gitIdentityConfigCandidates = []string{gitConfigFileName, filepath.Join(".config", "git", "config")}
-
-// gitConfigDeclaresUserIdentity reports whether a git config file sets
-// user.name or user.email. It is a deliberately small INI scan rather than a
-// `git config` shell-out: provisioning runs as the hive process, not as the
-// agent UID, so a shell-out would resolve a different HOME and a different
-// answer than the one this check is about.
-func gitConfigDeclaresUserIdentity(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	section := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		entry := strings.TrimSpace(line)
-		if strings.HasPrefix(entry, "[") {
-			end := strings.Index(entry, "]")
-			if end < 0 {
-				continue
-			}
-			section = strings.ToLower(strings.TrimSpace(entry[1:end]))
-			entry = strings.TrimSpace(entry[end+1:])
-		}
-		if entry == "" || strings.HasPrefix(entry, "#") || strings.HasPrefix(entry, ";") || section != "user" {
-			continue
-		}
-		key := entry
-		if eq := strings.Index(key, "="); eq >= 0 {
-			key = key[:eq]
-		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "name", "email":
-			return true
-		}
-	}
-	return false
 }
 
 // ownAgentDir gives one freshly created per-agent directory to the agent UID

@@ -19,6 +19,7 @@
       }).join('');
       setIfChanged(host, html);
       group.hidden = keys.length === 0;
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
     /** Open the cross-repo view for a pinned filter: activates it, shows the facet bar on top and swaps the card grid for one list grouped by repo. */
     function hfOpenCrossRepo(key) {

@@ -86,8 +86,11 @@ contribution:
   `build-and-test`, `test`, `coverage`, `golangci-lint`,
   `gosec (insecure patterns)`, `govulncheck (known vulnerabilities)`, `DCO`,
   `Sign-off survives the squash`, `changelog-fragment-guard` and
-  `verify PR contents` (the PR Verifier). If one of them is red, read its
-  log; it is reporting on your change.
+  `verify PR contents`. If one of them is red, read its log; it is
+  reporting on your change. `verify PR contents`, `PR Type` and `PR Issue`
+  are commit statuses the hive posts from your PR title (a type emoji such as
+  `✨` or `🐛`, and no issue number in the title); edit the title to re-run
+  them.
 - User-visible code changes need a changelog fragment under
   [`changelog.d/`](../changelog.d/README.md). Docs outside `src/`, `src/docs/`
   and test files are exempt.
@@ -102,3 +105,25 @@ contribution:
 - [`src/docs/documentation-map.md`](../src/docs/documentation-map.md) — the full documentation map.
 - [ClankeR contributor relay](../src/docs/contributor-relay.md) — contribute
   compute to a running hive from your own machine.
+
+## Opting your relay into evaluation tasks
+
+A hive you contribute to may occasionally hand your relay an **eval task**:
+the same issue run by several configurations in a sandbox, so the hive can
+compare models fairly. Eval tasks never open PRs, never comment, and never
+push - your relay hard-blocks all of that for the duration of the run and
+returns only the diff, test results and timings.
+
+This is strictly opt-in and default off. To participate:
+
+```sh
+export HIVE_EVAL_OPT_IN=1
+export HIVE_EVAL_MAX_PER_DAY=3   # default 3 eval tasks per UTC day
+```
+
+The daily cap is enforced locally and survives a relay restart. Eval tasks
+are only ever offered when no real work is available, so they never delay
+production tasks, and the token usage of each eval run is printed in your
+relay's local log. See
+[`docs/contribute-eval.md`](contribute-eval.md) for the full task type,
+frames and safety rules.

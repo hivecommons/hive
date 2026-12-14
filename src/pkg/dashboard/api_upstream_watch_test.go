@@ -175,6 +175,81 @@ func TestUpstreamWatchDivergenceView(t *testing.T) {
 	}
 }
 
+// The upstream-candidates list view (hivecommons/hive#23142): labelled
+// candidates newest merge first, every other outcome in recent with its
+// reason, and links into the fork and the upstream.
+func TestUpstreamWatchCandidatesView(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.UpstreamWatch = config.UpstreamWatchConfig{
+		Enabled: true,
+		Repos: map[string]config.UpstreamWatchRepo{
+			"repo1":      {Candidates: true},
+			"other/fork": {},
+		},
+	}
+	enabled := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	state := upstreamwatch.State{
+		"repo1": {
+			Upstream: "up/stream",
+			Candidates: &upstreamwatch.CandidateState{
+				Since: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Cursor: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
+				EnabledAt: enabled, LastRunAt: enabled,
+				Records: map[int]*upstreamwatch.CandidateRecord{
+					5: {PR: 5, Title: "🐛 fix: older", MergedAt: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), Status: upstreamwatch.CandidateOpen, Labeled: true, Backfill: true, UpstreamSHA: "abc", Branch: "main", CheckedAt: enabled},
+					8: {PR: 8, Title: "🐛 fix: newer", Issue: 3, MergedAt: time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC), Status: upstreamwatch.CandidateOpen, Labeled: true, CheckedAt: enabled},
+					9: {PR: 9, Title: "🐛 fix: sent", MergedAt: time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC), Status: upstreamwatch.CandidateSent, Reason: "sent upstream as up/stream#41", UpstreamPR: 41, CheckedAt: enabled.Add(time.Hour)},
+				},
+			},
+		},
+	}
+	SetUpstreamWatchStatePathForTest(t, writeUpstreamWatchState(t, state))
+
+	got := decodeUpstreamWatch(t, s)
+	if len(got.Repos) != 2 || got.Repos[1].Repo != "repo1" {
+		t.Fatalf("repos = %+v, want other/fork then repo1", got.Repos)
+	}
+	if got.Repos[0].Candidates != nil {
+		t.Errorf("other/fork candidates = %+v, want nil with the setting off and no history", got.Repos[0].Candidates)
+	}
+	c := got.Repos[1].Candidates
+	if c == nil || !c.Enabled || c.Label != config.UpstreamCandidateLabel || !c.Backfilling {
+		t.Fatalf("candidates = %+v, want enabled, the upstream-candidate label and backfilling", c)
+	}
+	if c.Counts["candidate"] != 2 || c.Counts["sent"] != 1 {
+		t.Errorf("counts = %v, want 2 candidates and 1 sent", c.Counts)
+	}
+	if len(c.Open) != 2 || c.Open[0].PR != 8 || c.Open[1].PR != 5 {
+		t.Fatalf("open = %+v, want #8 then #5 (newest merge first)", c.Open)
+	}
+	if o := c.Open[0]; o.PRURL != "https://github.com/myorg/repo1/pull/8" || o.IssueURL != "https://github.com/myorg/repo1/issues/3" {
+		t.Errorf("open[0] links = %q %q, want fork PR and issue under myorg/repo1", o.PRURL, o.IssueURL)
+	}
+	if !c.Open[1].Backfill || c.Open[1].UpstreamBranch != "main" || c.Open[1].UpstreamSHA != "abc" {
+		t.Errorf("open[1] = %+v, want backfill checked against main@abc", c.Open[1])
+	}
+	if len(c.Recent) != 3 || c.Recent[0].PR != 9 {
+		t.Fatalf("recent = %+v, want 3 with the latest check (#9) first", c.Recent)
+	}
+	if r := c.Recent[0]; r.Status != "sent" || r.UpstreamPR != "up/stream#41" || r.UpstreamPRURL != "https://github.com/up/stream/pull/41" {
+		t.Errorf("recent[0] = %+v, want sent via up/stream#41", r)
+	}
+}
+
+// With the setting on and no pass yet, the view says so instead of hiding.
+func TestUpstreamWatchCandidatesOnButNotRun(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.UpstreamWatch = config.UpstreamWatchConfig{
+		Enabled: true,
+		Repos:   map[string]config.UpstreamWatchRepo{"repo1": {Candidates: true}},
+	}
+	SetUpstreamWatchStatePathForTest(t, filepath.Join(t.TempDir(), "missing.json"))
+	got := decodeUpstreamWatch(t, s)
+	c := got.Repos[0].Candidates
+	if c == nil || !c.Enabled || c.LastRunAt != "" || len(c.Open) != 0 {
+		t.Errorf("candidates = %+v, want an enabled, never-run view", c)
+	}
+}
+
 // A corrupt state file stops the watch; the view must say so rather than
 // looking like a watch that has never run.
 func TestUpstreamWatchCorruptStateReported(t *testing.T) {

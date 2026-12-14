@@ -217,11 +217,14 @@ func cardGateBackfillHolds(p cardGatePolicy, repo string, item writeback.Item) b
 }
 
 // cardFixerExcluded copies stageTrackerApplyFixerStatus
-// (stage_tracker_fixer.go) over review.FixDispatchStatusFor: a hive PR at
+// (stage_tracker_fixer.go) over stageTrackerFixerStatus: a hive PR at
 // 070 the fix dispatcher refuses to work and no agent is on. why is the
 // dispatcher's reason in plain words.
 func cardFixerExcluded(state review.DispatchState, workers map[string]stageTrackerWorker, repoFull string, pr github.PullRequest) (string, bool) {
-	fixer := review.FixDispatchStatusFor(state, repoFull, pr.Number, pr.HeadSHA)
+	// The card reads no file, so it has no verdict artifact for the
+	// regression grant: such a head reads exhausted here until the
+	// dispatcher kicks the granted fix on its next cycle.
+	fixer := stageTrackerFixerStatus(state, nil, repoFull, pr.Number, pr.HeadSHA)
 	if !fixer.Excluded() {
 		return "", false
 	}
@@ -249,19 +252,21 @@ const (
 	cardWaitAdjudicator     = "adjudicator"
 	cardWaitAnswered        = "answered"
 	cardWaitMaintainerReply = "maintainer_reply"
+	cardWaitTriageAccepted  = "triage_accepted"
 )
 
 // cardIssueWaitingCause copies the order of the waiting returns in
 // decideIssueOwnership (ownership.go) and blockedIssueOwnership
 // (ownership_gates.go): a person's hold or the dashboard pause, an open PR
 // that covers the issue, a decision park a hive PR closes, a decision park
-// another decision blocks, an untrusted reporter's issue a maintainer
+// another decision blocks, an untrusted reporter's issue whose triage a
+// maintainer just accepted, an untrusted reporter's issue a maintainer
 // replied on last, the reporter's confirmation, an issue-filter row a PR
 // closes, and a blocked issue with an open blocked-by link. "" means none
 // of them matches.
 func cardIssueWaitingCause(row cardIssueRow, parking string, in cardInputs) string {
 	labels := labelSet(row.labels())
-	if row.held && holdSourcesHide(row.holdSources) {
+	if row.held && holdSourcesHide(row.holdSources) && !issueDecisionGateOnly(row.labels(), row.holdSources) {
 		return cardWaitHold
 	}
 	if row.bucket() == repoWorkBucketClaimedByPR || (!row.nonActionable && issueHasOpenLinkedPR(row.issue)) {
@@ -275,6 +280,9 @@ func cardIssueWaitingCause(row cardIssueRow, parking string, in cardInputs) stri
 			return cardWaitDecisionBlocker
 		}
 		return ""
+	}
+	if row.bucket() == repoWorkBucketReporterTriage && reporterTriageAccepted(row.labels(), reporterTriageAcceptLabels(in.cfg)) {
+		return cardWaitTriageAccepted
 	}
 	if row.bucket() == repoWorkBucketReporterTriage && maintainerReplyWaitReason(labels, row.work.Author, row.work.LatestPersonComment, cardStaleDays(in.cfg), in.now) != "" {
 		return cardWaitMaintainerReply

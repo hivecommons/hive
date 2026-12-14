@@ -56,6 +56,7 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 | Add a repository | Settings, **Repos** tab: type `org/repo` or a GitHub URL, click **+ Add**, then **Save & close**. See [Repos](settings.md#repos). |
 | Pause or resume one agent | Sidebar, **Agents**, **Control panel**: on the agent's card click **⏸ pause**, and **▶ resume** to lift it. Owner only. See [Resuming a paused agent](dashboard.md#resuming-a-paused-agent). |
 | Pause every agent at once | The fleet breaker chip in the top bar. Releasing it restores only the agents the breaker paused. |
+| See when the GitHub API budget runs out | The ⏳ **GitHub API** chip in the top bar: calls left, the reset and the burn, amber or red when the pace reaches conserve or critical before the reset. In the Advanced view, click it for Debug → GitHub API budget. See [Burn rate and projected run-out](operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out). |
 | Configure one agent | The ⚙ button on the agent's card opens its settings tabs (listed below). |
 | Add an agent | Sidebar, **Agents** group: **＋ Add agent**. |
 | Change the ACMM level | The level chip in the top bar, or Settings, **General**. See [ACMM levels](agent-configuration.md#acmm-levels-agent-rosters-as-packs). |
@@ -63,6 +64,7 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 | Approve or reject a proposed action | The **Approvals** section. |
 | Change the dashboard theme | Settings, **Appearance**. See [Appearance themes](dashboard.md#appearance-themes). |
 | Choose which sections show and in what order | Drag a section by its ⠿ grip, or reorder the **Dashboard** group in the sidebar. See [Reorder sections](dashboard.md#reorder-sections). |
+| Reorder or collapse sidebar groups | Drag a group heading by its ⠿ grip, use its ↑/↓ buttons or Alt+↑/↓, and click the group name to collapse or expand it. See [Arrange sidebar groups](dashboard.md#arrange-sidebar-groups). |
 | Read what a section means | The **?** mark beside its heading opens its entry in [Dashboard sections explained](dashboard-sections.md). |
 | Report a bug | Sidebar, **Help**, **Report an Issue**. |
 
@@ -117,6 +119,7 @@ Open **⚙ Settings** in the top bar. The tabs, in the order the dialog shows th
 |---|---|
 | **General** | [Settings: General](settings.md#general) |
 | **Appearance** | [Settings: Appearance](settings.md#appearance) |
+| **Skins** | [Settings: Skins](settings.md#skins) |
 | **Dashboard** | [Settings: Dashboard](settings.md#dashboard) |
 | **Agents** | [Settings: Agents](settings.md#agents) |
 | **Thresholds** | [Settings: Thresholds](settings.md#thresholds) |
@@ -131,6 +134,7 @@ Open **⚙ Settings** in the top bar. The tabs, in the order the dialog shows th
 | **Logging** | [Settings: Logging](settings.md#logging) |
 | **Features** | [Settings: Features](settings.md#features) |
 | **Extensions** | [Dashboard settings explained](settings.md) |
+| **Skills** | [Dashboard settings explained](settings.md) |
 | **Knowledge** | [Settings: Knowledge](settings.md#knowledge) |
 | **Inbox** | [Settings: Inbox](settings.md#inbox) |
 | **Project Observability** | [Settings: Project Observability](settings.md#project-observability) |

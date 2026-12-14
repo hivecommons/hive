@@ -6,7 +6,7 @@ They do not introduce a new store, CRD, DSL, or GitHub credential path.
 ## Multi-repo waves
 
 A plan may declare a repository, repository role, and wave on each child task
-using bracket annotations such as `[repo:owner/repo] [role:service] [wave:1]`.
+using bracket annotations such as `[repo:owner/repo] [role:service] [wave:1]` (and `[verify:<check>]`, the step's behaviour check).
 Hive stores those annotations as child metadata and adds a wave barrier: children
 in the next wave depend on all children in the previous wave, so the next wave is
 not offerable until the prior wave has finalized or been explicitly skipped.

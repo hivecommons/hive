@@ -213,13 +213,13 @@ func TestRunCustomersInferenceIsOffByDefault(t *testing.T) {
 	t.Setenv(config.EnvCustomersEnabled, "")
 	t.Setenv(config.EnvCustomersInferenceEnabled, "")
 	b := &boot{}
-	b.customers = wireTestCustomers(t)
+	b.customers.Store(wireTestCustomers(t))
 	cfg := &config.Config{}
 	cfg.Meetings.LLM.Mode = config.MeetingsLLMModeNone
 	// Off, nil config, nil store: none of these may call anything or panic.
 	b.runCustomersInference(context.Background(), cfg)
 	b.runCustomersInference(context.Background(), nil)
-	b.customers = nil
+	b.customers.Store(nil)
 	on := true
 	cfg.Customers.Inference.Enabled = &on
 	b.runCustomersInference(context.Background(), cfg)

@@ -63,7 +63,13 @@ func (c *Client) issueAuthorTrusted(issue *gh.Issue) bool {
 	if issue == nil {
 		return false
 	}
-	user := issue.GetUser()
+	return c.authorTrusted(issue.GetUser(), issue.GetAuthorAssociation())
+}
+
+// authorTrusted is issueAuthorTrusted's rule for any authored item (an issue
+// or a PR) given its author and GitHub's author_association for them. A
+// stack PR's `Carries:` line is believed by the same rule (stacked_prs.go).
+func (c *Client) authorTrusted(user *gh.User, association string) bool {
 	login := strings.TrimSpace(user.GetLogin())
 	if login == "" {
 		return false
@@ -71,7 +77,6 @@ func (c *Client) issueAuthorTrusted(issue *gh.Issue) bool {
 	if c.isHiveAccount(user) {
 		return true
 	}
-	association := issue.GetAuthorAssociation()
 	if !c.isHumanAuthor(user) {
 		// Another App or bot: trusted by login only.
 		association = ""

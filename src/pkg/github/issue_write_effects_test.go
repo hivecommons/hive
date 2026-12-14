@@ -183,8 +183,15 @@ func TestIssueWrite_AmbiguousFailureStaysUnknown(t *testing.T) {
 				if err := tc.write(context.Background(), c); err != nil {
 					t.Fatalf("second write after reconciliation: %v", err)
 				}
-				if got := s.gets.Load(); got != 1 {
-					t.Fatalf("reconciliation GETs = %d, want 1", got)
+				// A 5xx label write also reads the labels back at once to
+				// settle it (hivecommons/hive#22817); a deadline does not, as
+				// its context is already spent.
+				wantGets := int32(1)
+				if tc.name != "CreateIssueComment" && f.status != 0 {
+					wantGets = 2
+				}
+				if got := s.gets.Load(); got != wantGets {
+					t.Fatalf("reconciliation GETs = %d, want %d", got, wantGets)
 				}
 				if got := s.writes.Load(); got != 2 {
 					t.Fatalf("write ran %d times, want 2 (absent on GitHub, so retried)", got)
@@ -198,13 +205,14 @@ func TestIssueWrite_AmbiguousFailureStaysUnknown(t *testing.T) {
 // as already applied replays as success without writing a duplicate.
 func TestIssueWrite_ReconcilesAppliedUnknown(t *testing.T) {
 	tests := []struct {
-		name   string
-		server *issueWriteServer
-		write  func(context.Context, *Client) error
+		name    string
+		server  *issueWriteServer
+		write   func(context.Context, *Client) error
+		settled bool // a label write the immediate readback settles (hivecommons/hive#22817)
 	}{
-		{"comment present", &issueWriteServer{comments: []string{"other", "claiming this issue\r\n"}}, issueWriteCases()[0].write},
-		{"label present", &issueWriteServer{labels: []string{"Claimed"}}, issueWriteCases()[1].write},
-		{"label absent", &issueWriteServer{}, issueWriteCases()[2].write},
+		{"comment present", &issueWriteServer{comments: []string{"other", "claiming this issue\r\n"}}, issueWriteCases()[0].write, false},
+		{"label present", &issueWriteServer{labels: []string{"Claimed"}}, issueWriteCases()[1].write, true},
+		{"label absent", &issueWriteServer{}, issueWriteCases()[2].write, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -213,7 +221,11 @@ func TestIssueWrite_ReconcilesAppliedUnknown(t *testing.T) {
 			c := NewClientForTest(newIssueWriteServer(t, s).URL, "o", nil, prTestLogger())
 			c.SetMutationBoundary(replayTestBoundary(t))
 
-			if err := tt.write(context.Background(), c); err == nil {
+			err := tt.write(context.Background(), c)
+			if tt.settled && err != nil {
+				t.Fatalf("first write = %v, want the 500 settled by the label readback", err)
+			}
+			if !tt.settled && err == nil {
 				t.Fatal("first write must fail on 500")
 			}
 			if err := tt.write(context.Background(), c); err != nil {

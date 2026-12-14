@@ -176,6 +176,9 @@ func TestSweep_RetriggerCommitsShareATreeAndCountOnce(t *testing.T) {
 func TestSweep_LabeledGreenPRIsUnparked(t *testing.T) {
 	s := Load(filepath.Join(t.TempDir(), "ledger.json"))
 	s.Sweep([]Observation{{Repo: "org/repo", Number: 7, HeadSHA: "a", Red: true, Labeled: true}}, DefaultThreshold)
+	// The hive raised this escalation (its comment was posted): only such a
+	// needs-human is lifted by a green head (hivecommons/hive#23096).
+	s.MarkEscalated("org/repo", 7)
 
 	r := s.Sweep([]Observation{{Repo: "org/repo", Number: 7, HeadSHA: "a", Labeled: true}}, DefaultThreshold)[Key("org/repo", 7)]
 	if !r.Unparked || r.Escalated {

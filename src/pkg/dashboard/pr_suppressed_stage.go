@@ -27,17 +27,95 @@ func attachSuppressedStages(repos []FrontendRepo, store *stagelabels.Store) {
 		repoName := overviewRepoName(repos[ri])
 		stamp := func(items []any) {
 			for i, raw := range items {
-				fp, ok := raw.(FrontendPR)
-				if !ok {
-					continue
+				if next, ok := stampedPR(raw, store, repoName); ok {
+					items[i] = next
 				}
-				fp.SuppressedStage, fp.SuppressedStageReason = suppressedStageFor(store, nonEmpty(fp.Repo, repoName), fp.Number)
-				items[i] = fp
 			}
 		}
 		stamp(repos[ri].OpenPrs)
 		stamp(repos[ri].HeldPrs)
 	}
+}
+
+// restampSuppressedStages re-reads the held-back stage of every open and
+// held PR of repo after a webhook patch rewrote its entries. The lists are
+// replaced, never mutated, when a stamp changes: a snapshot handed out
+// earlier shares them. Without it a PR the gate held back after the last
+// full publish stayed unstamped until the next one, and a patch re-inserted
+// from a webhook read carried no stamp at all (hivecommons/hive#22488).
+func restampSuppressedStages(repo *FrontendRepo, store *stagelabels.Store) {
+	if repo == nil || store == nil {
+		return
+	}
+	repoName := overviewRepoName(*repo)
+	restamp := func(items []any) []any {
+		var out []any
+		for i, raw := range items {
+			next, ok := stampedPR(raw, store, repoName)
+			if !ok || !stampChanged(raw, next) {
+				continue
+			}
+			if out == nil {
+				out = append(make([]any, 0, len(items)), items...)
+			}
+			out[i] = next
+		}
+		if out == nil {
+			return items
+		}
+		return out
+	}
+	repo.OpenPrs = restamp(repo.OpenPrs)
+	repo.HeldPrs = restamp(repo.HeldPrs)
+}
+
+// stampedPR is a snapshot PR entry (a FrontendPR, by value or pointer)
+// carrying the stage its record holds while the gate keeps labels off it.
+// A pointer entry comes back as a new pointer; the old one is left as is.
+// The record is keyed by suppressedStageRepo, as the Overview card keys its
+// stage facts, so the stamp and the card read the same record.
+func stampedPR(raw any, store *stagelabels.Store, repoName string) (any, bool) {
+	switch v := raw.(type) {
+	case FrontendPR:
+		v.SuppressedStage, v.SuppressedStageReason = suppressedStageFor(store, suppressedStageRepo(v.Repo, repoName), v.Number)
+		return v, true
+	case *FrontendPR:
+		if v == nil {
+			return nil, false
+		}
+		cp := *v
+		cp.SuppressedStage, cp.SuppressedStageReason = suppressedStageFor(store, suppressedStageRepo(cp.Repo, repoName), cp.Number)
+		return &cp, true
+	}
+	return nil, false
+}
+
+// suppressedStageRepo is the owner/name a PR's stage record is keyed by:
+// the entry's own repo when it is a full owner/name, else the snapshot
+// repo's. It must match the Overview card's key for the same row.
+func suppressedStageRepo(rowRepo, repoName string) string {
+	if strings.Contains(rowRepo, "/") {
+		return rowRepo
+	}
+	return repoName
+}
+
+// stampChanged reports whether next carries another stamp than raw.
+func stampChanged(raw, next any) bool {
+	stampOf := func(x any) (string, string) {
+		switch v := x.(type) {
+		case FrontendPR:
+			return v.SuppressedStage, v.SuppressedStageReason
+		case *FrontendPR:
+			if v != nil {
+				return v.SuppressedStage, v.SuppressedStageReason
+			}
+		}
+		return "", ""
+	}
+	a, ar := stampOf(raw)
+	b, br := stampOf(next)
+	return a != b || ar != br
 }
 
 // suppressedStageFor is the PR stage label the record holds while the gate

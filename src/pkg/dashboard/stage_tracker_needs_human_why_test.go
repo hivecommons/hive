@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -18,12 +19,8 @@ func TestStageTrackerNeedsHumanWhy(t *testing.T) {
 		wantSource string
 		wantReason string
 	}{
-		{
-			name:       "filed-for-help issue nobody claimed",
-			item:       StageTrackerItem{Kind: "issue", Number: 9, FiledForHelp: github.ParseFiledForHelpMarker(filedForHelpBody)},
-			wantSource: needsHumanSourceFiledForHelp,
-			wantReason: "filed for help by outreach: needs a person outside the hive",
-		},
+		{name: "filed-for-help actionable issue is open to other agents", item: StageTrackerItem{Kind: "issue", Number: 9, Stage: 10, FiledForHelp: github.ParseFiledForHelpMarker(filedForHelpBody)}},
+		{name: "filed-for-help unstaged issue waits on nobody", item: StageTrackerItem{Kind: "issue", Number: 18, FiledForHelp: "outreach"}},
 		{
 			name:       "decision requested and unanswered, with the question",
 			item:       StageTrackerItem{Kind: "issue", Number: 1, Stage: stagelabels.IssueNeedsDecision.Number(), DecisionNeeded: &StageTrackerDecision{Question: "Ship it behind a flag?"}},
@@ -101,7 +98,7 @@ func TestStageTrackerNeedsHumanWhy(t *testing.T) {
 // waiting-on-you list all follow the same derivation.
 func TestStageTrackerNeedsHumanWhyFeedsFlagCountAndWaitingList(t *testing.T) {
 	items := []StageTrackerItem{
-		{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 9, FiledForHelp: "outreach"},
+		{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 9, BlockedOwnerReason: "needs an owner action: set the topics"},
 		{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 10},
 	}
 	needs, _ := stageTrackerHumanCounts(items)
@@ -115,6 +112,24 @@ func TestStageTrackerNeedsHumanWhyFeedsFlagCountAndWaitingList(t *testing.T) {
 	a := stageTrackerHumanAttention(items[0])
 	if a == nil || a.Reason != items[0].NeedsHumanWhy.Reason {
 		t.Fatalf("human attention = %+v", a)
+	}
+}
+
+// The filed-for-help marker keeps an actionable issue with the hive; the
+// tooltip says the filer will not get it back (hivecommons/hive#21571).
+func TestStageTrackerFiledForHelpStaysActionable(t *testing.T) {
+	items := []StageTrackerItem{{Repo: "hivecommons/quorum-companion", Kind: "issue", Number: 9, Stage: stagelabels.Actionable.Number(), FiledForHelp: "outreach"}}
+	needs, _ := stageTrackerHumanCounts(items)
+	if needs != 0 || items[0].NeedsHuman || items[0].NeedsHumanWhy != nil {
+		t.Fatalf("flags wrong: needs=%d %+v", needs, items[0])
+	}
+	if w := stageTrackerWaitingOnHuman(items); w.Count != 0 || items[0].WaitingOnYou || items[0].WaitKind != "" {
+		t.Fatalf("waiting list = %+v", w)
+	}
+	a := stageTrackerStageActor(items[0], nil, time.Now())
+	want := "filed by outreach, which will not be handed it back; other agents may claim it"
+	if a.Kind != StageActorHive || a.Why != want {
+		t.Fatalf("stage actor = %+v", a)
 	}
 }
 
@@ -143,19 +158,19 @@ func TestStageTrackerNeedsHumanOpenChevronAndFilter(t *testing.T) {
 		jsFunc(t, html, "stageTrackerNeedsHumanWhyOf"),
 		jsFunc(t, html, "stageTrackerOpenNeedsHuman"),
 	}, "\n")+`
-const filed = { repo: 'hivecommons/quorum-companion', kind: 'issue', number: 9, stage: 0, modifiers: [], needs_human: true,
-  needs_human_why: { source: 'filed-for-help', reason: 'filed for help by outreach: needs a person outside the hive' } };
+const waiting = { repo: 'hivecommons/quorum-companion', kind: 'issue', number: 9, stage: 0, modifiers: [], needs_human: true,
+  needs_human_why: { source: 'blocked-on-owner', reason: 'needs an owner action: set the topics' } };
 const plain = { repo: 'hivecommons/quorum-companion', kind: 'issue', number: 10, stage: 0, modifiers: [] };
-assert.strictEqual(stageTrackerOpenNeedsHuman(filed), true);
-assert.strictEqual(stageTrackerItemNeedsHuman(filed), true);
+assert.strictEqual(stageTrackerOpenNeedsHuman(waiting), true);
+assert.strictEqual(stageTrackerItemNeedsHuman(waiting), true);
 assert.strictEqual(stageTrackerOpenNeedsHuman(plain), false);
 assert.strictEqual(stageTrackerItemNeedsHuman(plain), false);
 // A hive gate hold still counts: the hive placed it, a person lifts it.
-const gated = Object.assign({}, filed, { modifiers: ['hold'] });
+const gated = Object.assign({}, waiting, { modifiers: ['hold'] });
 assert.strictEqual(stageTrackerItemNeedsHuman(gated), true);
 // An advisory never does.
-assert.strictEqual(stageTrackerOpenNeedsHuman(Object.assign({}, filed, { advisory: { kind: 'advisory' } })), false);
+assert.strictEqual(stageTrackerOpenNeedsHuman(Object.assign({}, waiting, { advisory: { kind: 'advisory' } })), false);
 // A PR keeps its real stage chevron: Needs human is the Open column only.
-assert.strictEqual(stageTrackerOpenNeedsHuman(Object.assign({}, filed, { kind: 'pr' })), false);
+assert.strictEqual(stageTrackerOpenNeedsHuman(Object.assign({}, waiting, { kind: 'pr' })), false);
 `)
 }

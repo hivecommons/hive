@@ -62,7 +62,7 @@ func kickOutcome(err error) string {
 	switch {
 	case err == nil:
 		return kickOutcomeOK
-	case errors.Is(err, errKickCancelledByRestart):
+	case errors.Is(err, errKickCancelledByRestart), errors.Is(err, errKickCancelledByOperator):
 		return kickOutcomeCancelled
 	default:
 		return kickOutcomeError

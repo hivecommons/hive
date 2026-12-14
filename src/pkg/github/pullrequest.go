@@ -239,6 +239,17 @@ type CreatePRResult = crux.PRResult
 // returned with AlreadyExisted and DuplicateTree set. Same-branch idempotency
 // cannot see this case, because the duplicate arrives on a fresh branch.
 func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body string) (CreatePRResult, error) {
+	return c.createPR(ctx, repo, head, base, title, body, false)
+}
+
+// CreateDraftPR is CreatePR opening the PR as a draft, for a repository on
+// draft-first (hivecommons/hive#22937). Every gate and dedupe of CreatePR
+// applies unchanged; a reused PR is returned as it is, draft or not.
+func (c *Client) CreateDraftPR(ctx context.Context, repo, head, base, title, body string) (CreatePRResult, error) {
+	return c.createPR(ctx, repo, head, base, title, body, true)
+}
+
+func (c *Client) createPR(ctx context.Context, repo, head, base, title, body string, draft bool) (CreatePRResult, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, ErrNoGitHubClient
 	}
@@ -319,8 +330,11 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	// tree, so also refuse when an open PR already closes the same issue, an
 	// open App-bot PR edits an overlapping file set, or a merged PR already
 	// fixed the issue. Retryable lookup failures keep the request queued;
-	// terminal ones degrade to opening the PR.
-	if found, err := c.findDuplicatePR(ctx, owner, repo, head, base, body); err != nil {
+	// terminal ones degrade to opening the PR. A blocking App-bot PR the body
+	// declares `Supersedes #N` for and that has been red for 24h is returned in
+	// superseded instead, and is closed once this PR is open (#22013).
+	found, superseded, err := c.findDuplicatePR(ctx, owner, repo, head, base, body)
+	if err != nil {
 		if isRetryableGitHubError(err) {
 			return CreatePRResult{}, fmt.Errorf("CreatePR: duplicate guard lookup failed with retryable error for %s/%s head %s: %w", owner, repo, head, err)
 		}
@@ -341,6 +355,17 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	}
 
 	var pr *gh.PullRequest
+	inputs := map[string]string{"head": head, "base": base, "title": effects.StableDigest(title), "body": effects.StableDigest(body)}
+	newPR := &gh.NewPullRequest{
+		Title: gh.Ptr(title),
+		Head:  gh.Ptr(head),
+		Base:  gh.Ptr(base),
+		Body:  gh.Ptr(body),
+	}
+	if draft {
+		inputs["draft"] = "true"
+		newPR.Draft = gh.Ptr(true)
+	}
 	// ExecuteReconciling, not Execute: an ambiguous POST failure journals the
 	// op Unknown, and without an observation every later create for the same
 	// head was refused forever (hivecommons/hive#14366).
@@ -348,17 +373,12 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 		Repo:   owner + "/" + repo,
 		Kind:   effects.KindPullRequestCreate,
 		Target: head,
-		Inputs: map[string]string{"head": head, "base": base, "title": effects.StableDigest(title), "body": effects.StableDigest(body)},
+		Inputs: inputs,
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observePullRequestCreate(ctx, owner, repo, head)
 	}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 		var apiErr error
-		pr, _, apiErr = c.client.PullRequests.Create(ctx, owner, repo, &gh.NewPullRequest{
-			Title: gh.Ptr(title),
-			Head:  gh.Ptr(head),
-			Base:  gh.Ptr(base),
-			Body:  gh.Ptr(body),
-		})
+		pr, _, apiErr = c.client.PullRequests.Create(ctx, owner, repo, newPR)
 		if apiErr != nil {
 			if isDefiniteIssueRefusal(apiErr) {
 				// The PR was not opened; recording Unknown would fence retries.
@@ -402,6 +422,7 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	// A closing keyword for a tracking/archive issue resolves nothing; say
 	// so on the PR before anyone reviews it (hivecommons/hive#14613).
 	c.NudgeTrackingIssueClosingRefs(ctx, owner+"/"+repo, pr.GetNumber(), body, c.logger)
+	c.closeSupersededAtCreate(ctx, owner, repo, pr, superseded)
 	return CreatePRResult{Number: pr.GetNumber(), URL: pr.GetHTMLURL(), Author: pr.GetUser().GetLogin()}, nil
 }
 
@@ -693,6 +714,13 @@ func IsUpdateBranchStaleHead(err error) bool {
 }
 
 func (c *Client) updateBranch(ctx context.Context, repo string, number int, expectedHeadSHA string, observedBaseSHA string) error {
+	if entry, ok := c.NativeStackEntry(repo, number); ok {
+		// A layer of a GitHub native stack is rebased by GitHub (after a
+		// lower layer merges) or by `gh stack rebase`, never one layer at a
+		// time by the hive (hivecommons/hive#22615). Reported as a
+		// deliberate deferral so no caller escalates it as a failure.
+		return fmt.Errorf("%w: %s#%d is layer %d of native stack %d", ErrBaseRefreshAwaitingAdmission, repo, number, entry.Position, entry.Stack)
+	}
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}
@@ -735,6 +763,7 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		return fmt.Errorf("updating branch for PR %s/%s#%d: %w", owner, repo, number, err)
 	}
 	c.emitBranchUpdated(owner+"/"+repo, number, expectedHeadSHA)
+	RecordStackRefreshHead(owner + "/" + repo)
 	return nil
 }
 

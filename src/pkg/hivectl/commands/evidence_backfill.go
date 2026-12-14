@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/evidence"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/spf13/cobra"
@@ -61,10 +62,6 @@ const (
 	authorRuleBot       = "bot_account"         // GitHub type Bot or "[bot]" suffix
 	authorRuleHuman     = "default_human"       // everything else
 )
-
-// hiveIdentityFooterMarker is the visible prefix of the footer
-// bin/gh-wrapper.sh appends to agent-authored bodies.
-const hiveIdentityFooterMarker = "🐝 **Hive Agent**"
 
 // Fields --refresh-fields can fill on an existing backfilled bundle. Each
 // must be derivable from the list page alone (no per-PR request) and is only
@@ -314,14 +311,14 @@ func (f *backfillFetcher) mergedBy(ctx context.Context, repo string, pr *backfil
 func backfillAuthor(pr backfillPR, agentLogins []string) (evidence.Author, string) {
 	login := strings.TrimSpace(pr.User.Login)
 	if meta, ok := ghpkg.ParseAttributionTrailer(pr.Body); ok {
-		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: meta.Agent, Backend: meta.Backend, Model: meta.Model}, authorRuleTrailer
+		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: meta.Agent, Backend: meta.Backend, Model: meta.Model, OrchestratorPlanner: meta.OrchestratorPlannerModel, OrchestratorExecutor: meta.OrchestratorExecutorModel}, authorRuleTrailer
 	}
 	for _, l := range agentLogins {
 		if strings.EqualFold(strings.TrimSpace(l), login) {
 			return evidence.Author{Login: login, Kind: evidence.AuthorAgent}, authorRuleAgentList
 		}
 	}
-	if strings.Contains(pr.Body, hiveIdentityFooterMarker) {
+	if authorkind.HasIdentityFooter(pr.Body) {
 		return evidence.Author{Login: login, Kind: evidence.AuthorAgent}, authorRuleFooter
 	}
 	if strings.EqualFold(pr.User.Type, "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]") {

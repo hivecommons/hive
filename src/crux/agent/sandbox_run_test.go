@@ -63,7 +63,7 @@ func TestBuildSandboxRun(t *testing.T) {
 		Report:      &outputschema.AgentReport{Summary: "  bumped torch to 2.9  "},
 		Sandbox:     sandbox.Result{Stdout: "line1\nline2\n"},
 	}
-	run := buildSandboxRun("job", started, ended, res, nil)
+	run := buildSandboxRun("job", "deps", "", 0, started, ended, res, nil)
 	if !run.Succeeded || run.Runtime != "job" || run.Duration() != 29*time.Minute || run.PRURL != res.PR.URL || run.CommitCount != 2 || run.Branch != res.Branch {
 		t.Fatalf("run = %+v", run)
 	}
@@ -74,20 +74,20 @@ func TestBuildSandboxRun(t *testing.T) {
 	// No report: the transcript tail is the summary, stderr only as fallback.
 	res.Report = nil
 	res.Sandbox.Stdout = strings.Repeat("x\n", 30) + "last line\n"
-	run = buildSandboxRun("podman", started, ended, res, nil)
+	run = buildSandboxRun("podman", "deps", "", 0, started, ended, res, nil)
 	if !strings.HasSuffix(run.Summary, "last line") || strings.Count(run.Summary, "\n") >= sandboxRunSummaryTailLines {
 		t.Errorf("summary must be the bounded stdout tail, got %q", run.Summary)
 	}
 	res.Sandbox.Stdout = ""
 	res.Sandbox.Stderr = "boom"
-	run = buildSandboxRun("podman", started, ended, res, errors.New("sandbox exited 1"))
+	run = buildSandboxRun("podman", "deps", "", 0, started, ended, res, errors.New("sandbox exited 1"))
 	if run.Succeeded || run.Error != "sandbox exited 1" || run.Summary != "boom" {
 		t.Errorf("failed run = %+v", run)
 	}
 
 	// Long summaries are bounded.
 	res.Report = &outputschema.AgentReport{Summary: strings.Repeat("s", sandboxRunSummaryMax*2)}
-	run = buildSandboxRun("job", started, ended, res, nil)
+	run = buildSandboxRun("job", "deps", "", 0, started, ended, res, nil)
 	if len([]rune(run.Summary)) > sandboxRunSummaryMax {
 		t.Errorf("summary not truncated: %d runes", len([]rune(run.Summary)))
 	}

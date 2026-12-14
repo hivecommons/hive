@@ -49,8 +49,8 @@ import (
 //
 // Scope: the proxy only reads a push when it decrypts github.com traffic,
 // which is when HIVE_PROXY_INJECT_GH_AUTH=true. On a hive without it, in-pod
-// pushes are tunneled unread and this guard does not run. Forgejo hosts are
-// not checked here.
+// pushes are tunneled unread and this guard does not run. Gitea and Forgejo
+// hosts are not checked here.
 
 // maxPushSignoffBody bounds the push body buffered for inspection. A larger
 // push is refused (fail closed) rather than forwarded uninspected.

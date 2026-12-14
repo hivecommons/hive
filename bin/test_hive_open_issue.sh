@@ -233,6 +233,70 @@ fi
 rm -rf "$REQ_DIR"
 mkdir -p "$REQ_DIR"
 
+# --- Section 3b2: --bundle-directive flag (decompose-time bundle stamp, #22364) ---
+echo ""
+echo "--- --bundle-directive flag ---"
+
+run_script "bundlebot" --repo "hiveorg/widgets" --title "Split child" --body "body Part of #100" \
+  --parent 100 --bundle-directive separate
+
+REQ_FILE="$(find_req bundlebot)"
+if [ -n "$REQ_FILE" ]; then
+  GOT="$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('bundle_directive'))" "$REQ_FILE")"
+  check "--bundle-directive separate produces JSON bundle_directive field" "separate" "$GOT"
+else
+  echo "  FAIL: request file not created for --bundle-directive test"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$REQ_DIR"
+mkdir -p "$REQ_DIR"
+
+# parallel is the author-facing synonym for separate; any case is accepted
+# and lowercased on the way into the request.
+run_script "parallelbot" --repo "hiveorg/widgets" --title "Parallel child" --body "body" \
+  --parent 100 --bundle-directive PARALLEL
+REQ_FILE="$(find_req parallelbot)"
+if [ -n "$REQ_FILE" ]; then
+  GOT="$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('bundle_directive'))" "$REQ_FILE")"
+  check "--bundle-directive PARALLEL lowercases into the request" "parallel" "$GOT"
+else
+  echo "  FAIL: request file not created for parallel bundle-directive test"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$REQ_DIR"
+mkdir -p "$REQ_DIR"
+
+# Omitting --bundle-directive must not add the field at all: the default
+# consolidate stamp is the watcher's decision, not a request value.
+run_script "nobundlebot" --repo "hiveorg/widgets" --title "Plain child" --body "body" \
+  --parent 100
+REQ_FILE="$(find_req nobundlebot)"
+if [ -n "$REQ_FILE" ]; then
+  GOT="$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('bundle_directive' in d)" "$REQ_FILE")"
+  check "no --bundle-directive omits JSON bundle_directive field" "False" "$GOT"
+else
+  echo "  FAIL: request file not created for no-bundle-directive test"
+  FAIL=$((FAIL + 1))
+fi
+
+# A directive without --parent, or an unknown value, is refused before
+# anything is written.
+set +e
+run_script "orphanbundlebot" --repo "hiveorg/widgets" --title "Orphan child" --body "body" \
+  --bundle-directive separate >/dev/null 2>&1
+ORPHAN_RC=$?
+run_script "badbundlebot" --repo "hiveorg/widgets" --title "Bad child" --body "body" \
+  --parent 100 --bundle-directive sideways >/dev/null 2>&1
+BAD_BUNDLE_RC=$?
+set -e
+check "--bundle-directive without --parent is refused (exit 2)" "2" "$ORPHAN_RC"
+check "--bundle-directive refusal writes no request" "" "$(find_req orphanbundlebot)"
+check "--bundle-directive refuses an unknown value (exit 2)" "2" "$BAD_BUNDLE_RC"
+check "unknown-value refusal writes no request" "" "$(find_req badbundlebot)"
+
+rm -rf "$REQ_DIR"
+mkdir -p "$REQ_DIR"
+
 # --- Section 3c: --blocked-by flag ("blocked by" dependency links, #9839) ---
 run_script "blockedbot" --repo "hiveorg/widgets" --title "Second child" --body "body; lands after #10" \
   --blocked-by 10 --blocked-by "#11,12" --blocked-by=12
@@ -871,6 +935,40 @@ NOKEY_SPOOL="$TMPDIR_ROOT/nokey/.hive/review-requests"
 env HIVE_AGENT="nokeybot" HIVE_SANDBOX_REQUEST_DIR="$NOKEY_SPOOL" bash "$MODIFIED_SCRIPT" --repo hiveorg/widgets --title t --body b >/dev/null 2>&1 || true
 check "no key: nothing written to the spool dir" "0" "$(find "$TMPDIR_ROOT/nokey" -name 'nokeybot-*.json' 2>/dev/null | wc -l | tr -d ' ')"
 check "no key: the pod-local request is plain JSON" "issue" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("kind",""))' "$(find "$REQ_DIR" -name 'nokeybot-*.json' | head -1)")"
+
+echo ""
+echo "--- close state reason ---"
+for reason in not_planned completed; do
+  agent="closereason-$reason"
+  if [ "$reason" = not_planned ]; then
+    args=(--state-reason "$reason")
+  else
+    args=("--state-reason=$reason")
+  fi
+  status=0
+  run_script "$agent" close --repo hiveorg/widgets 41 "${args[@]}" >/dev/null || status=$?
+  check "close with $reason succeeds" 0 "$status"
+  REQ_FILE="$(find_req "$agent")"
+  got=""
+  if [ -n "$REQ_FILE" ]; then
+    got="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state_reason", ""))' "$REQ_FILE")"
+  fi
+  check "close writes state_reason $reason" "$reason" "$got"
+done
+
+check_close_reason_refusal() {
+  local agent="$1" status=0 output
+  shift
+  output="$(env HIVE_AGENT="$agent" bash "$MODIFIED_SCRIPT" "$@" 2>&1)" || status=$?
+  check "$agent exits 2" 2 "$status"
+  check "$agent writes no request" "" "$(find_req "$agent")"
+  check "$agent explains that nothing was written" "nothing was written" \
+    "$(grep -o 'nothing was written' <<<"$output" || true)"
+}
+check_close_reason_refusal bogusreason close --repo hiveorg/widgets 41 --state-reason bogus
+check_close_reason_refusal emptyreason close --repo hiveorg/widgets 41 --state-reason=
+check_close_reason_refusal missingreason close --repo hiveorg/widgets 41 --state-reason
+check_close_reason_refusal commentreason comment --repo hiveorg/widgets 41 --body note --state-reason not_planned
 
 echo ""
 echo "=== $PASS passed, $FAIL failed ==="

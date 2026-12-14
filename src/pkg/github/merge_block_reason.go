@@ -192,14 +192,21 @@ func (p PullRequest) codeOwnerReviewBlockReason() (string, bool) {
 
 // requiredChecksGreen reports that no required check explains GitHub's
 // "blocked": every check passed, or the required set is known and none of it
-// is red, unreported or (as far as CIStatus tells) still running.
+// is red, unreported or (as far as CIStatus tells) still running. A pending
+// CIStatus says only that some check runs; when every required check is
+// known to have passed (RequiredChecksPassed), the one still running is not
+// required, as a check pending by design for days is
+// (hivecommons/hive#22264).
 func (p PullRequest) requiredChecksGreen() bool {
 	if p.CIStatus == "success" {
 		return true
 	}
 	f := p.Protection
-	if f == nil || !f.RequiredChecksKnown || p.CIStatus == "pending" {
+	if f == nil || !f.RequiredChecksKnown {
 		return false
+	}
+	if p.CIStatus == "pending" {
+		return f.RequiredChecksPassed && len(f.FailingRequiredChecks) == 0 && len(f.MissingRequiredChecks) == 0
 	}
 	return len(f.FailingRequiredChecks) == 0 && len(f.MissingRequiredChecks) == 0
 }

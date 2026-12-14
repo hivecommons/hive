@@ -457,10 +457,11 @@ func (s *Server) handleMeetingsWS(w http.ResponseWriter, r *http.Request) {
 // returned, only whether they are set. Settings, Meetings controls
 // meetings.enabled, meetings.vexa.url, the Vexa tenant key
 // (meetings.vexa.api_key_file), the Discord bot token
-// (meetings.discord.token_file) and the transcription service token
-// (meetings.transcribe_token_file) and the TTS service token
-// (meetings.tts_token_file); the other meetings keys are shown
-// read-only.
+// (meetings.discord.token_file), the transcription service token
+// (meetings.transcribe_token_file), the TTS service token
+// (meetings.tts_token_file) and the project-docs workspace
+// (meetings.docs_kapa: site id, integration id, url and its API key); the
+// other meetings keys are shown read-only.
 type MeetingsSettings struct {
 	Enabled            bool   `json:"enabled"`
 	EnabledEnvOverride bool   `json:"enabled_env_override,omitempty"`
@@ -470,7 +471,26 @@ type MeetingsSettings struct {
 	DiscordTokenSet    bool   `json:"discord_token_set"`
 	TranscribeTokenSet bool   `json:"transcribe_token_set"`
 	TTSTokenSet        bool   `json:"tts_token_set"`
-	RestartRequired    bool   `json:"restart_required,omitempty"`
+	// TranscribeURL, TTSURL and PersonaSearxngURL are the service endpoints
+	// Quorum and the persona reach out to. They are editable here so they are
+	// written to hive.yaml on the PVC instead of only existing as Deployment
+	// env: the PVC survives image upgrades and re-provisioning, a pod env var
+	// does not. The *_env_override flags say an HIVE_MEETINGS_*_URL variable is
+	// set and will shadow the saved value (env wins in config resolution).
+	TranscribeURL                string `json:"transcribe_url"`
+	TTSURL                       string `json:"tts_url"`
+	PersonaSearxngURL            string `json:"persona_searxng_url"`
+	TranscribeURLEnvOverride     bool   `json:"transcribe_url_env_override,omitempty"`
+	TTSURLEnvOverride            bool   `json:"tts_url_env_override,omitempty"`
+	PersonaSearxngURLEnvOverride bool   `json:"persona_searxng_url_env_override,omitempty"`
+	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL are the
+	// project-docs workspace the persona asks documentation questions
+	// (meetings.docs_kapa); none of them is a secret.
+	DocsKapaSiteID        string `json:"docs_kapa_site_id"`
+	DocsKapaIntegrationID string `json:"docs_kapa_integration_id"`
+	DocsKapaURL           string `json:"docs_kapa_url"`
+	DocsKapaKeySet        bool   `json:"docs_kapa_key_set"`
+	RestartRequired       bool   `json:"restart_required,omitempty"`
 	// SpekModel is the model Spektacular live mode would use (never a key).
 	SpekModel string            `json:"spek_model"`
 	Effective map[string]string `json:"effective"`
@@ -487,6 +507,20 @@ type meetingsSettingsRequest struct {
 	// TTSToken is the TTS service token Quorum speaks Discord replies
 	// with (QUORUM_TTS_TOKEN_FILE).
 	TTSToken *string `json:"tts_token,omitempty"`
+	// TranscribeURL, TTSURL and PersonaSearxngURL are the non-secret service
+	// endpoints. Persisted to hive.yaml (not a Deployment env var) so they
+	// survive image upgrades; an empty string clears one.
+	TranscribeURL     *string `json:"transcribe_url,omitempty"`
+	TTSURL            *string `json:"tts_url,omitempty"`
+	PersonaSearxngURL *string `json:"persona_searxng_url,omitempty"`
+	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL set the
+	// project-docs workspace (meetings.docs_kapa).
+	DocsKapaSiteID        *string `json:"docs_kapa_site_id,omitempty"`
+	DocsKapaIntegrationID *string `json:"docs_kapa_integration_id,omitempty"`
+	DocsKapaURL           *string `json:"docs_kapa_url,omitempty"`
+	// DocsKapaAPIKey is the kapa.ai API key (write-only; an empty string
+	// clears it).
+	DocsKapaAPIKey *string `json:"docs_kapa_api_key,omitempty"`
 }
 
 // meetingsSecretSet reports whether a secret resolves to a value, without
@@ -503,15 +537,25 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 	persona := m.Persona.Resolve()
 	actions := m.Persona.Actions.Resolve()
 	return MeetingsSettings{
-		Enabled:            m.IsEnabled(),
-		EnabledEnvOverride: config.MeetingsEnabledEnvSet(),
-		Running:            h != nil && h.svc != nil,
-		VexaURL:            m.VexaURL(),
-		VexaKeySet:         meetingsSecretSet(ctx, m.VexaAPIKey),
-		DiscordTokenSet:    meetingsSecretSet(ctx, m.DiscordToken),
-		TranscribeTokenSet: meetingsSecretSet(ctx, m.TranscribeToken),
-		TTSTokenSet:        meetingsSecretSet(ctx, m.TTSToken),
-		SpekModel:          s.meetingsSpekModel(ctx),
+		Enabled:                      m.IsEnabled(),
+		EnabledEnvOverride:           config.MeetingsEnabledEnvSet(),
+		Running:                      h != nil && h.svc != nil,
+		VexaURL:                      m.VexaURL(),
+		VexaKeySet:                   meetingsSecretSet(ctx, m.VexaAPIKey),
+		DiscordTokenSet:              meetingsSecretSet(ctx, m.DiscordToken),
+		TranscribeTokenSet:           meetingsSecretSet(ctx, m.TranscribeToken),
+		TTSTokenSet:                  meetingsSecretSet(ctx, m.TTSToken),
+		TranscribeURL:                m.TranscribeURLOrEmpty(),
+		TTSURL:                       m.TTSURLOrEmpty(),
+		PersonaSearxngURL:            persona.SearxngURL,
+		TranscribeURLEnvOverride:     config.MeetingsTranscribeURLEnvSet(),
+		TTSURLEnvOverride:            config.MeetingsTTSURLEnvSet(),
+		PersonaSearxngURLEnvOverride: config.MeetingsPersonaSearxngURLEnvSet(),
+		DocsKapaSiteID:               m.DocsKapaSiteID(),
+		DocsKapaIntegrationID:        m.DocsKapaIntegrationID(),
+		DocsKapaURL:                  m.DocsKapaURL(),
+		DocsKapaKeySet:               meetingsSecretSet(ctx, m.DocsKapaAPIKey),
+		SpekModel:                    s.meetingsSpekModel(ctx),
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
 			"meetings.quorum.listen":                     m.QuorumListen(),
@@ -520,6 +564,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.delivery":                          m.DeliveryOrDefault(),
 			"meetings.voice_on_address":                  boolString(m.VoiceOnAddressEnabled()),
 			"meetings.listening_tone":                    boolString(m.ListeningToneEnabled()),
+			"meetings.stream_replies":                    boolString(m.StreamRepliesEnabled()),
 			"meetings.bot_name":                          m.BotNameOrDefault(),
 			"meetings.invite_policy":                     m.InvitePolicyOrDefault(),
 			"meetings.research_pool_size":                strconv.Itoa(m.ResearchPoolSizeOrDefault()),
@@ -534,6 +579,10 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.budget.max_tokens_per_hour":        strconv.Itoa(m.Budget.MaxTokensPerHourOrDefault()),
 			"meetings.budget.max_tokens_per_day":         strconv.Itoa(m.Budget.MaxTokensPerDayOrDefault()),
 			"meetings.budget.max_intents_per_meeting":    strconv.Itoa(m.Budget.MaxIntentsPerMeetingOrDefault()),
+			"meetings.docs_kapa.site_id":                 m.DocsKapaSiteID(),
+			"meetings.docs_kapa.integration_id":          m.DocsKapaIntegrationID(),
+			"meetings.docs_kapa.url":                     m.DocsKapaURL(),
+			"meetings.docs_kapa.api_key_file":            m.DocsKapaAPIKeyFile(),
 			"meetings.llm.mode":                          m.LLM.Mode,
 			"meetings.llm.endpoint":                      m.LLM.Endpoint,
 			"meetings.llm.model":                         m.LLM.Model,
@@ -544,6 +593,8 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.llm.timeout_ms":                    strconv.Itoa(m.LLM.TimeoutMS),
 			"meetings.llm.max_in_flight":                 strconv.Itoa(m.LLM.MaxInFlight),
 			"meetings.llm.per_meeting_in_flight":         strconv.Itoa(meetingsPerMeetingInFlight(m.LLM)),
+			"meetings.llm.fast_model":                    m.LLM.FastModel,
+			"meetings.llm.voice_max_tokens":              strconv.Itoa(m.LLM.VoiceMaxTokens),
 			"meetings.persona.enabled":                   boolString(persona.Enabled),
 			"meetings.persona.preset":                    persona.Preset,
 			"meetings.persona.name":                      persona.Name,
@@ -558,6 +609,8 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.persona.accent":                    persona.Accent,
 			"meetings.persona.intro_template":            persona.IntroTemplate,
 			"meetings.persona.searxng_url":               persona.SearxngURL,
+			"meetings.persona.meeting_history":           boolString(persona.MeetingHistory),
+			"meetings.persona.one_on_one":                persona.OneOnOne,
 			"meetings.persona.unprompted.per_10m":        strconv.Itoa(persona.Unprompted.Per10m),
 			"meetings.persona.unprompted.min_gap_s":      strconv.Itoa(persona.Unprompted.MinGapS),
 			"meetings.persona.unprompted.per_meeting":    strconv.Itoa(persona.Unprompted.PerMeeting),
@@ -565,6 +618,14 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.persona.unprompted.min_confidence": strconv.FormatFloat(persona.Unprompted.MinConfidence, 'f', -1, 64),
 			"meetings.persona.unprompted.queue_depth":    strconv.Itoa(persona.Unprompted.QueueDepth),
 			"meetings.persona.unprompted.stale_s":        strconv.Itoa(persona.Unprompted.StaleS),
+			"meetings.persona.improve.interval_hours":    strconv.Itoa(int(persona.Improve.Interval / time.Hour)),
+			"meetings.persona.improve.window_days":       strconv.Itoa(int(persona.Improve.Window / (24 * time.Hour))),
+			"meetings.persona.improve.backoff_days":      strconv.Itoa(int(persona.Improve.Backoff / (24 * time.Hour))),
+			"meetings.persona.improve.max_per_pass":      strconv.Itoa(persona.Improve.MaxPerPass),
+			"meetings.persona.improve.max_per_day":       strconv.Itoa(persona.Improve.MaxPerDay),
+			"meetings.persona.improve.min_evidence":      strconv.Itoa(persona.Improve.MinEvidence),
+			"meetings.persona.improve.slow_ms":           strconv.FormatInt(persona.Improve.SlowMS, 10),
+			"meetings.persona.improve.repo":              persona.Improve.Repo,
 			// meetings.persona.actions.types[] is shown joined with ", " and
 			// meetings.persona.actions.auto_approve.<key> as the auto-approved
 			// types (#18406; edited at /api/meetings/actions/settings).
@@ -595,11 +656,18 @@ func (s *Server) handleMeetingsSettingsGet(w http.ResponseWriter, r *http.Reques
 	jsonResponse(w, s.meetingsSettings(r.Context(), s.deps.Config.Meetings))
 }
 
-// handleMeetingsSettingsPost (owner) updates meetings.enabled and
-// meetings.vexa.url in hive.yaml and writes the Vexa tenant key, the
-// Discord bot token and the transcription service token to their
-// keystore-sealed secret files (an empty string
-// clears one). The Quorum child reads them at boot, so a change reports
+// handleMeetingsSettingsPost (owner) updates meetings.enabled,
+// meetings.vexa.url, meetings.transcribe_url, meetings.tts_url,
+// meetings.persona.searxng_url and the project-docs workspace
+// (meetings.docs_kapa) in hive.yaml, and writes the Vexa tenant key, the
+// Discord bot token, the transcription service token and the docs API key to
+// their keystore-sealed secret files (an empty string clears one).
+//
+// The three service URLs are saved to hive.yaml on the /data PVC rather than
+// left as Deployment env vars: the PVC survives image upgrades and spoke
+// re-provisioning, while an out-of-band `kubectl set env` does not, and a
+// regenerated Deployment would otherwise lose the only copy. The Quorum child
+// and the meeting persona read them at boot, so a change reports
 // restart_required.
 func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -621,13 +689,32 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	if req.VexaURL != nil {
 		next.Vexa.URL = strings.TrimRight(strings.TrimSpace(*req.VexaURL), "/")
 	}
+	if req.TranscribeURL != nil {
+		next.TranscribeURL = strings.TrimRight(strings.TrimSpace(*req.TranscribeURL), "/")
+	}
+	if req.TTSURL != nil {
+		next.TTSURL = strings.TrimRight(strings.TrimSpace(*req.TTSURL), "/")
+	}
+	if req.PersonaSearxngURL != nil {
+		next.Persona.SearxngURL = strings.TrimRight(strings.TrimSpace(*req.PersonaSearxngURL), "/")
+	}
+	if req.DocsKapaSiteID != nil {
+		next.DocsKapa.SiteID = strings.TrimSpace(*req.DocsKapaSiteID)
+	}
+	if req.DocsKapaIntegrationID != nil {
+		next.DocsKapa.IntegrationID = strings.TrimSpace(*req.DocsKapaIntegrationID)
+	}
+	if req.DocsKapaURL != nil {
+		next.DocsKapa.URL = strings.TrimRight(strings.TrimSpace(*req.DocsKapaURL), "/")
+	}
 	check := next
 	check.Enabled = true
 	if err := check.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	changed := req.Enabled != nil || req.VexaURL != nil
+	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil ||
+		req.TranscribeURL != nil || req.TTSURL != nil || req.PersonaSearxngURL != nil
 	if req.VexaAPIKey != nil {
 		if err := config.WriteMeetingsSecret(r.Context(), next.VexaAPIKeyFile(), *req.VexaAPIKey); err != nil {
 			jsonError(w, "saving the Vexa key: "+err.Error(), http.StatusInternalServerError)
@@ -656,14 +743,24 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		}
 		changed = true
 	}
+	if req.DocsKapaAPIKey != nil {
+		if err := config.WriteMeetingsSecret(r.Context(), next.DocsKapaAPIKeyFile(), *req.DocsKapaAPIKey); err != nil {
+			jsonError(w, "saving the docs API key: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		changed = true
+	}
 	s.deps.Config.Meetings = next
 	if err := s.saveConfig(); err != nil {
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.auditFromRequest(r, "meetings_settings", auditDetail("enabled", boolString(next.Enabled), "vexa_url", next.Vexa.URL,
+		"transcribe_url", next.TranscribeURL, "tts_url", next.TTSURL, "persona_searxng_url", next.Persona.SearxngURL,
 		"vexa_key_changed", boolString(req.VexaAPIKey != nil), "discord_token_changed", boolString(req.DiscordToken != nil),
-		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil)), "")
+		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil),
+		"docs_kapa_site_id", next.DocsKapa.SiteID, "docs_kapa_integration_id", next.DocsKapa.IntegrationID,
+		"docs_kapa_key_changed", boolString(req.DocsKapaAPIKey != nil)), "")
 	out := s.meetingsSettings(r.Context(), next)
 	out.RestartRequired = changed
 	jsonResponse(w, out)

@@ -325,6 +325,40 @@ func TestObserveTranslatesLifecycle(t *testing.T) {
 	}
 }
 
+// A done event carries a structured truncation flag (hivecommons/hive#21358):
+// a summary at the output-signal ceiling or a turn with no [COMPLETE] line.
+func TestObserveFlagsTruncatedSummary(t *testing.T) {
+	f := newFake("research-1")
+	p, _ := NewPool(f, 1)
+	got := map[string]Event{}
+	p.Observe(func(ev Event) {
+		if ev.Kind == EventDone {
+			got[ev.KickID] = ev
+		}
+	})
+	emit := func(ev crux.KickEvent) {
+		ev.Agent = "research-1"
+		f.observer(ev)
+	}
+	full, _ := p.Dispatch(context.Background(), "full", nil)
+	short, _ := p.Dispatch(context.Background(), "short", nil)
+	none, _ := p.Dispatch(context.Background(), "none", nil)
+	emit(crux.KickEvent{Event: crux.KickEventOutputSignal, KickID: full, Signal: crux.OutputSignalComplete,
+		Text: strings.Repeat("a", crux.MaxOutputSignalTextLen)})
+	emit(crux.KickEvent{Event: crux.KickEventOutputSignal, KickID: short, Signal: crux.OutputSignalComplete, Text: "A short summary."})
+	emit(crux.KickEvent{Event: crux.KickEventCompleted, KickID: none})
+
+	if ev := got[full]; !ev.Truncated || ev.TruncatedReason != TruncatedLengthCeiling || ev.TruncatedLimit != crux.MaxOutputSignalTextLen {
+		t.Fatalf("ceiling summary = %+v", ev)
+	}
+	if ev := got[short]; ev.Truncated || ev.TruncatedReason != "" {
+		t.Fatalf("short summary flagged: %+v", ev)
+	}
+	if ev := got[none]; !ev.Truncated || ev.TruncatedReason != TruncatedNoSummary {
+		t.Fatalf("no-summary turn = %+v", ev)
+	}
+}
+
 func TestTrackBoundsMemory(t *testing.T) {
 	p, _ := NewPool(newFake("research-1"), 1)
 	for i := 0; i < maxTrackedKicks+3; i++ {

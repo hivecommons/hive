@@ -77,6 +77,10 @@ type sessionRecord struct {
 	// same repo.
 	WorkspaceRepo string `json:"workspace_repo,omitempty"`
 	Workspace     string `json:"workspace,omitempty"`
+	// Output is the kind of output the person chose for this spek session:
+	// "rfc" (the default) or "feature" (hivecommons/hive#23574). Empty on a
+	// record from before the choice existed and read as rfc.
+	Output string `json:"output,omitempty"`
 	// Message says what a `preparing` session is waiting on ("preparing
 	// workspace: cloning org/repo"); Error is why a `failed` session (or a
 	// resume that fell back to `ended`) did not start. Both are shown as-is in
@@ -95,6 +99,11 @@ type sessionRecord struct {
 	// and cleared by the next attempt.
 	DeleteFrom  string `json:"delete_from,omitempty"`
 	DeleteError string `json:"delete_error,omitempty"`
+	// ArchivedAt (RFC3339) is when the session was archived: its pill left
+	// the Inception strip and its group heading for the Archived list, and
+	// nothing of it was removed (hivecommons/hive#23858). Empty when it is
+	// not archived; Unarchive and Resume clear it.
+	ArchivedAt string `json:"archived_at,omitempty"`
 }
 
 type sessionStore struct {

@@ -12,6 +12,27 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
+// noteInaccessibleRepo logs a 404 repo skip at WARN once per streak and at
+// Info on later sweeps (#23312). A deleted repo, or one the App lost access
+// to, is a standing condition; a WARN every sweep tripped the selfreporter's
+// repeated-error class.
+func (c *Engine) noteInaccessibleRepo(msg, repo string, err error) {
+	if c.memory().markOnce(inaccessibleRepoKey(msg, repo), c.clock()) {
+		c.warn(msg, "repo", repo, "error", err)
+		return
+	}
+	c.info(msg, "repo", repo, "error", err)
+}
+
+// noteRepoAccessible re-arms the WARN once the repo answers again.
+func (c *Engine) noteRepoAccessible(msg, repo string) {
+	c.memory().forgetOnce(inaccessibleRepoKey(msg, repo))
+}
+
+func inaccessibleRepoKey(msg, repo string) string {
+	return "inaccessible-repo|" + msg + "|" + repo
+}
+
 // SweepQueuedAutoMerges consumes the configured Hive merger-queue label. It
 // only squashes open, labelled, non-draft PRs in managed repos after GitHub
 // reports them mergeable, commit statuses/check-runs are green, the latest
@@ -56,11 +77,12 @@ func (c *Engine) SweepQueuedAutoMerges(ctx context.Context, opts AutoMergeSweepO
 		issues, err := c.listQueuedPullRequestIssues(ctx, owner, repoName, label)
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) {
-				c.warn("automerge sweep skipped inaccessible repo", "repo", repo, "error", err)
+				c.noteInaccessibleRepo("automerge sweep skipped inaccessible repo", repo, err)
 				continue
 			}
 			return result, err
 		}
+		c.noteRepoAccessible("automerge sweep skipped inaccessible repo", repo)
 		for _, issue := range issues {
 			if len(result.Merged) >= maxMerges {
 				break
@@ -202,11 +224,12 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		prs, skipReason, err := c.openPullRequests(ctx, owner, repoName, opts.Targets)
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) {
-				c.warn("self-authored automerge sweep skipped inaccessible repo", "repo", repo, "error", err)
+				c.noteInaccessibleRepo("self-authored automerge sweep skipped inaccessible repo", repo, err)
 				continue
 			}
 			return result, err
 		}
+		c.noteRepoAccessible("self-authored automerge sweep skipped inaccessible repo", repo)
 		if skipReason != "" {
 			c.info("self-authored automerge sweep skipped repo", "repo", repo, "reason", skipReason)
 			continue
@@ -737,7 +760,9 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 		close(done)
 		return done
 	}
-	if !acmmAllowed && !c.currentTrustedAuthorPolicy().Enabled && !c.currentContributorLanePolicy().Enabled {
+	forkPolicy := c.currentForkPRAutomationPolicy()
+	if !acmmAllowed && !c.currentTrustedAuthorPolicy().Enabled && !c.currentContributorLanePolicy().Enabled &&
+		!forkPolicy.OKToTestEnabled {
 		level := "unset"
 		if acmmLevel != nil {
 			level = fmt.Sprintf("%d", *acmmLevel)
@@ -921,6 +946,24 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 		}
 	}
 	c.releaseGoneLaneFronts(ctx, targets)
+	// Prow merge-gate self-satisfaction (P0-1): after the lanes have recorded
+	// their holds and before the stage pass, label green, conflict-free,
+	// soaked hive-owned/trusted PRs `lgtm`+`approved` so Tide can merge them without
+	// an operator tab. It never merges. Gated on the same L6 authority that
+	// allows self-merge, so an L4/L5 hive cannot approve its way past its
+	// hold policy.
+	if acmmAllowed {
+		if selfResult, selfErr := c.SweepSelfSatisfyMergeGate(ctx, AutoMergeSweepOptions{Targets: targets}); selfErr != nil {
+			c.warn("self-satisfy merge gate failed", "error", selfErr, "cause", cause)
+		} else if selfResult.Applied > 0 {
+			c.info("self-satisfy merge gate pass complete", "applied", selfResult.Applied, "seen", selfResult.Seen, "skipped", selfResult.Skipped, "cause", cause)
+		}
+	}
+	if forkResult, forkErr := c.SweepForkPRAutomation(ctx, targets); forkErr != nil {
+		c.warn("fork-pr automation sweep failed", "error", forkErr, "cause", cause)
+	} else if forkResult.OKToTest > 0 {
+		c.info("fork-pr automation swept", "seen", forkResult.Seen, "ok_to_test", forkResult.OKToTest, "skipped", forkResult.Skipped)
+	}
 	if stageResult, stageErr := c.ApplyStageLabels(ctx); stageErr != nil {
 		c.warn("stage labels reconcile failed", "error", stageErr, "items", stageResult.Items, "writes", stageResult.Writes)
 	} else if stageResult.Writes+stageResult.Comments > 0 {

@@ -14,7 +14,7 @@ import (
 // forwardToInference sends an Anthropic Messages API request to an
 // OpenAI-compatible endpoint, translating the request and response formats.
 func forwardToInference(clientReq *http.Request, clientBody []byte, w http.ResponseWriter, route *InferenceRoute, agentName string) error {
-	openaiBody, _, err := translateAnthropicToOpenAI(clientBody, route.Model, route.MaxContextLen, resolveInferencePreamble(route, agentName))
+	openaiBody, _, err := translateInferenceRequest(clientBody, route, agentName)
 	if err != nil {
 		return fmt.Errorf("translate request: %w", err)
 	}

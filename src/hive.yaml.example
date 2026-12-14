@@ -14,6 +14,7 @@ project:
     - repo-two
   ai_author: your-bot-user               # Login agents author as. Leave unset on App-authenticated hives (the App bot is used). Never a maintainer's own login: Hive treats this account as itself and ignores its /hive commands.
   primary_repo: repo-one                 # Main repo for priority routing
+  # plain_text_agent_footer: true       # Omit emoji from agent attribution footers (default: false)
   # agent_issue_decision_policy: resolve # resolve (default) lets Hive-authored issues stay actionable for non-risk engineering choices; escalate parks every --needs-decision request
   # Optional: host-local directory holding one checkout per repo, as
   # <checkouts_dir>/<repo name>. Supplies the repo root Hive reads AGENTS.md
@@ -112,6 +113,10 @@ project:
 # authorized users, allow-listed bots) receive informational notices only.
 # sentinel:
 #   trusted_authors_block: false  # set true to block trusted authors too
+#   auto_refine:                  # opt-in, default off (#22248)
+#     enabled: false              # refine a (path, shape) after N releases at distinct heads
+#     min_releases: 3             # N; re-releases of one head count once
+#     max_shapes: 5               # hard cap on auto-refined pairs (ceiling 20)
 
 # Optional observe-only session taint recorder (docs/design/session-taint.md).
 # Default: off, and nothing is recorded. When enabled it keeps a bounded,
@@ -207,7 +212,7 @@ project:
 #   # Non-exempt reporters' SHA-less bugs get this soft label, not `hold` (#12002).
 #   # Owners/maintainers, hive accounts, issues naming repo paths and waived issues are exempt (#18866).
 #   sha_hold_trusted_label: needs-sha
-#   # Lift hive-applied hold/blocked once a referencing PR merges (#12002).
+#   # Recheck hive-applied hold/blocked; a named blocker must settle before blocked lifts.
 #   lift_hive_hard_suppress: true
 #   hard_suppress_reconcile_interval: 30m
 #   # Comment once on new RFC/feature issues with the existing settings that
@@ -274,8 +279,11 @@ project:
 #       upstream: origin-owner/thing   # optional owner/repo
 #       sources: [releases, prs]       # default: both
 #       pr_labels: [bug, security]     # empty = all merged PRs
+#       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
+#       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate
+#       candidates_since: 2026-01-01   # optional merge date to scan from; default start_from, else the fork point
 
 ioscan:
   enabled: true                           # default: true; scans untrusted text before agent kicks
@@ -285,6 +293,7 @@ ioscan:
     enabled: false                        # default: false; optional LLM judge for semantic plain-English injections
     model: ""                             # empty uses governor.litellm default_model, then gpt-4o-mini
     backend: ""                           # empty = HTTP endpoint; "claude" runs the classifier through the tool-less CLI (copilot/codex/gemini refused at boot)
+    reasoning_effort: ""                  # model endpoint only: optional OpenAI reasoning_effort (e.g. "none" to disable thinking within the 180-token cap); empty omits it
     cli_budget_per_eval: 8                # CLI backend only: classifier calls per scheduler pass
     cli_daily_quota: 500                  # CLI backend only: classifier calls per UTC day
     warn_threshold: 0.55                  # advisory bead/audit threshold
@@ -632,6 +641,33 @@ governor:
   # api_budget_pacing: true               # Off by default. Lengthen the eval and sweep intervals when the current GitHub call rate
   #                                       # would use up the budget (above github.api_reserve) before the rate-limit window resets
 
+  # Prow merge-gate self-satisfaction (P0-1). On a Prow-managed repo Tide
+  # merges only with `lgtm` + `approved`. After the soak this pass applies both
+  # labels to a green, conflict-free, non-draft PR by author/hive or
+  # role/trusted, so a
+  # human no longer has to. It never merges; Tide does. PRs carrying a hold,
+  # needs-human, 045/085 decision, conflicts-with-open-pr or WIP label, and
+  # ADOPTERS/llm-d PRs, are left alone.
+  # merge_gate_self_satisfy_enabled: true # default on; false is the kill switch
+  # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
+  # merge_gate_self_satisfy_max_per_pass: 3
+
+  # Stacked PRs (docs/stacked-prs.md, hivecommons/hive#22615). A PR another
+  # open PR carries (its head commit is one of the stack PR's commits, or the
+  # stack's body says `Carries #N`) gets no fix-pr, CI repair or re-run,
+  # automerge or stale-draft handling while the stack is open; the work view
+  # lists it as "Carried in #N". GitHub native stacks are read when GitHub
+  # offers them. On by default.
+  # stacked_prs:
+  #   enabled: true
+  #   head_containment: true
+  #   body_convention: true
+  #   on_stack_merged: off     # off | label | close the constituents a merged stack landed
+  #   per_repo:
+  #     owner/repo: { on_stack_merged: label }
+  # ci:
+  #   rerun_queue_limit: 20    # queued runs at which the hive's own CI re-runs wait; 0 = off
+
   # First-time contributor welcome (see docs/good-first-issue.md#welcoming-first-time-contributors).
   # When a human whose GitHub author_association is FIRST_TIME_CONTRIBUTOR /
   # FIRST_TIMER opens a PR, post one comment (per author per repo, marker
@@ -659,6 +695,17 @@ governor:
   # kick_limits:
   #   max_issues: 100
   #   max_prs: 50
+
+  # No-progress kick ledger (#22337). A model that answers the SAME prompt
+  # against the SAME head with the SAME non-progressing outcome (no-op or
+  # question) is re-kicked at the 30-minute backoff cap forever. After
+  # escalate_after identical outcomes in a row the agent's item is labelled
+  # needs-human with one comment, and an identical kick is withheld until the
+  # prompt or head changes. A new head, a new prompt or a progressing outcome
+  # resets the run. Default on; the ring is in memory and a restart forgets it.
+  # kick_no_progress:
+  #   enabled: true
+  #   escalate_after: 3
 
   # Agent self-healing watchdog (RFC #4665): k8s-style liveness/readiness
   # reconciliation. Observes the tmux pane (not the state echo), restarts dead
@@ -708,12 +755,34 @@ governor:
   #   agents:
   #     planner: T2                       # Capability tier: T1, T2, or T3
   #     ci-maintainer: T1
+  #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
+  #     - backend: opencode
+  #       model: ""                       # Empty clears the agent's model override
+  #   fallback_hold_s: 3600               # Minimum time on the ladder, and since the own backend was last seen exhausted, before restore
+  #                                       # A hive restart forgets the ladder move: the agent stays on the target until changed by hand
+  #   auth_failover:                      # Validated at boot; does not switch any agent yet
+  #     enabled: false
+  #     grace_s: 600
+  #     recovery_cooldown_s: 1800
+  #     agents:
+  #       planner:                        # Must be a configured agent
+  #         - backend: opencode           # Must differ from the agent's configured backend
 
   labels:
     automerge: lgtm                     # Label applied by merger queue; default is lgtm
     # exempt: [do-not-merge]             # Labels that hide issues/PRs from agent queues
     # ready_for_review: ready-for-review # Gate label the hive applies instead of `hold` when its PR waits on review (#18468)
     # decision_needed: decision-needed   # Gate label the hive applies instead of `hold` when it needs a human decision
+    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off; ignored (with a boot warning) when priority is set (#22215)
+    #   - priority/critical-urgent
+    #   - priority/important-soon
+    # priority:                         # Label-to-priority mapping on the normalised scale (urgent/high/medium/low/none) shared with Jira and Projects (#22215).
+    #   - label: priority/critical-urgent  # Mapped labels are the tier-0 membership; inside tier 0 issues rank by priority (urgent first), then table order, then oldest first
+    #     priority: urgent                 # none keeps a label in tier 0 unranked; [] turns the ranking off (membership keeps its legacy source)
+    #   - label: priority/important-soon   # Absent: seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership) and priority_order (ranking), so nothing changes unless configured
+    #     priority: high                   # Scanner beads for issues with a mapped label get the mapped priority deterministically (urgent=0 through low=3)
+    #   - label: kind/bug
+    #     priority: none
     stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
       enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
       # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)
@@ -1147,6 +1216,10 @@ governor:
 #                       # (default 30m) also yields. No turn is interrupted.
 #   pending_ttl: 45m    # re-dispatch a review whose kick posted no verdict after this long
 #                       # (Go duration; default 45m; negative disables expiry)
+#   spare_ci_pending: always # spare reviewer slots on PR heads whose CI is still running:
+#                       # always (default) | never | {when_headroom_above: 20}, which spends
+#                       # them only while the lowest provider headroom is above 20%
+#                       # (no headroom reading = withheld)
 #   pending_fix_ttl: 2h # dispatch the next bounded fix attempt when a fixer turn has
 #                       # pushed no new head after this long (Go duration; default 2h;
 #                       # negative disables expiry)
@@ -1197,6 +1270,7 @@ governor:
 #     resolve_after_fix: true      # false: reply but leave the thread open
 
 # GitHub authentication — use ONE of these methods
+# PAT scopes and GitHub App permissions per ACMM level: docs/github-app-setup.md
 github:
   # Option 1: Personal access token (simplest)
   token: ${HIVE_GITHUB_TOKEN}
@@ -1209,9 +1283,21 @@ github:
   # HIVE_GITHUB_ETAG_CACHE_MAX_MB / HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES.
   etag_cache_max_mb: 128
   etag_cache_max_entries: 8192
+  # Consecutive failed governor ticks before the dashboard reports GitHub as
+  # unreachable (egress/network problem). Override: HIVE_GITHUB_UNREACHABLE_THRESHOLD.
+  unreachable_threshold: 3
   # Batch open PR detail and CI rollups with GraphQL during scans (default true).
   graphql_pr_batch: true
   graphql_pr_batch_page_size: 50
+  # Set webhooks.polling_only: true only when this hive cannot receive
+  # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
+  # the intended mode, so the dashboard raises neither webhook banner and
+  # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
+  # keep the missing/dead-webhook warning banners (#23188). A hive that never
+  # had a delivery and whose dashboard.public_url names a private, tailnet or
+  # local host is detected without this key (not_reachable, #23269).
+  # webhooks:
+  #   polling_only: true
 
   # Option 2: GitHub App (recommended for production)
   # app_id: 12345
@@ -1298,6 +1384,7 @@ dashboard:
   #   idle_ttl_hours: 72                # close after this idle time (env HIVE_SESSIONS_IDLE_TTL_HOURS)
   #   workspace_repo: org/repo          # shared checkout sessions open in; default project.org/primary_repo (env HIVE_SESSIONS_WORKSPACE_REPO)
   #   autostart: true                   # answer the CLI's startup screens (first-run notice, folder trust) so the first request runs unattended; never permission prompts or sign-in (env HIVE_SESSIONS_AUTOSTART)
+  #   publish: false                    # let the hive publish a session's work on the person's behalf (issues in the session's own workspace repo, push of its own hive-session/<id> branch); off by default; the session never holds a hive credential (env HIVE_SESSIONS_PUBLISH)
   # stage_tracker:
   #   cache_ttl_s: 300                    # Hive activity monitor payload cache; default = governor.eval_interval_s
   # theme: hive                         # Built-in theme id from /api/themes (for example hive, hive-dark, hive-light, star-wars, dungeons-and-dragons, star-trek, cyberpunk, terminal, solarized-dark, nord, sandstone); or custom
@@ -1570,6 +1657,10 @@ knowledge:
       - pattern
       - decision
     merge_strategy: precedence               # personal > project > org > community
+    # MMR diversification weight (0 < λ <= 1; 0 means the default 0.7).
+    # 1 ranks by relevance alone; lower values prefer a different source over
+    # a restatement. Near-duplicates always collapse before selection.
+    mmr_lambda: 0.7
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and
@@ -1594,6 +1685,17 @@ knowledge:
 #     burst_window: 60s
 #     hourly_cap: 60          # comments per repo per kind per hour; merge-path kinds exempt; -1 disables
 
+# Token accounting (ADR-0027). Every block is off by default.
+# tokens:
+#   # Append one metadata-only row per inference request the proxy carries, to
+#   # <data.metrics_dir>/wire-usage/ledger.jsonl. No prompt, header, URL or
+#   # credential is recorded, no policy decision changes, and no usage total
+#   # changes: the token collector does not read this file in phase P1. A write
+#   # failure is logged and never affects the proxied request. Env override:
+#   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
+#   wire_ledger:
+#     enabled: false
+
 # Data directories — all persistent state
 data:
   metrics_dir: /data/metrics
@@ -1610,16 +1712,24 @@ data:
   #   dry_run: false                  # report what would be freed, delete nothing
   #   interval_minutes: 360
   #   worktree_retention_days: 7      # worktrees of merged or deleted branches
-  #   cache_retention_days: 14        # go-build, pip, npm and Go download caches
+  #   cache_retention_days: 14        # go-build, pip, npm, Go, uv and copilot CLI caches
   #   tmp_retention_days: 3           # /data/tmp, /data/home/tmp
   #   log_retention_days: 14          # rotated logs only; the active file is kept
   #   transcript_retention_days: 30   # CLI transcripts (*.jsonl)
   #   orphan_agent_retention_days: 14 # dirs of agents no longer configured
+  #   node_modules_retention_days: 14 # node_modules of idle projects with a lockfile
+  #   codex_session_retention_days: 30 # Codex session *.jsonl (never auth.json)
+  #   idle_clone_retention_days: 0    # opt-in: remove idle, clean, pushed per-agent clones
+  #   agent_node_modules_retention_h: 24 # deps of an idle agent (node_modules, web/.next, .cache); hours
   #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
   #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
+  #   size_guard_files: 150000        # file count that trips the guard (pod starts relabel every file); 0 disables
+  #   emergency_cache_retention_days: 1  # cache retention in a guard-triggered run
+  #   delete_batch_files: 100         # pause after this many removed files ...
+  #   delete_pause_ms: 200            # ... for this long (0 = no throttling)
   #   size_guard_check_minutes: 15
   #   size_guard_cooldown_minutes: 60
-  #   capacity_bytes: 0               # 0 reads the CephFS quota, then statfs
+  #   capacity_bytes: 0               # 0 reads CephFS quota, then statfs (not on bind-mounted subdirectories; set this to enable the byte guard)
   #   extra_cache_dirs: []
   #   extra_tmp_dirs: []
   #   extra_protected_paths: []

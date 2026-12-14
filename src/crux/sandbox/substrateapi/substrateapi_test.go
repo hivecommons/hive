@@ -28,7 +28,7 @@ import (
 func allFiles() []protoreflect.FileDescriptor {
 	return []protoreflect.FileDescriptor{
 		File_common_proto, File_actor_proto, File_actor_rpc_proto, File_container_proto,
-		File_template_proto, File_egress_proto, File_worker_proto, File_control_proto,
+		File_template_proto, File_egress_proto, File_egress_effects_proto, File_worker_proto, File_control_proto,
 	}
 }
 

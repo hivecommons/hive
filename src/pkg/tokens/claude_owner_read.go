@@ -265,6 +265,7 @@ func scanClaudeTreeAsOwner(agg *AggregateSummary, dir, defaultAgent, spec string
 			delete(ownerSessionCache.entries, path)
 		}
 	}
+	linkSubagentSessions(agg)
 	agg.SessionCount = len(agg.Sessions)
 	if firstErr != nil && agg.SessionCount == 0 {
 		return nil, firstErr

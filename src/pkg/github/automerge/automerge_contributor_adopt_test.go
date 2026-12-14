@@ -1972,17 +1972,18 @@ func TestAdoptionSupersedePersistsAtAdoptedHead(t *testing.T) {
 }
 
 // A fork PR the hive cannot push to (no "allow edits by maintainers") is
-// never moved into the base repository (hivecommons/hive#14306), so adopting
-// it only parked it at 085 on the next pass, minutes after its relay went
-// offline (projectbluefin/utah#919). It is not adopted: it stays at 072 with
-// its author's nudge and relay task, and goes to a person (085, one note)
-// only once the head has waited the 072 dwell. A new head re-arms the path.
+// never moved into the base repository (hivecommons/hive#14306). While its
+// author's relay is online it is not adopted: it stays at 072 with its
+// author's nudge and relay task, and goes to a person (085, one note) only
+// once the head has waited the 072 dwell (hivecommons/hive#15018). A new
+// head re-arms the path. An author away past the adoption clock is
+// TestAdoptionForkWithoutPushAuthorAwayGoesToDecision.
 func TestAdoptionForkWithoutPushStaysWithAuthorUntilDwell(t *testing.T) {
 	p := adoptPolicy()
 	p.AdoptInPlace = true
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
 	defer done()
-	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
 	h.adopt.allowMaintainerEdits(7, false)
 	key := stageKey("acme", "widget", 7)
 	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
@@ -1997,9 +1998,9 @@ func TestAdoptionForkWithoutPushStaysWithAuthorUntilDwell(t *testing.T) {
 
 	h.observe(forkPR(7, "aaa"), "conflicting")
 	stageIs(stagelabels.ReturnedToContributor, "nudged")
-	h.clock.advance(30 * time.Minute)
+	h.clock.advance(150 * time.Minute)
 	h.observe(forkPR(7, "aaa", returned...), "conflicting")
-	if rec := stageIs(stagelabels.ReturnedToContributor, "relay offline past after_offline"); !rec.ForkRehomeRefused("aaa") || rec.AdoptedHead != "" {
+	if rec := stageIs(stagelabels.ReturnedToContributor, "relay online past the online grace"); !rec.ForkRehomeRefused("aaa") || rec.AdoptedHead != "" {
 		t.Fatalf("decline not recorded, or recorded as an adoption: %+v", rec)
 	}
 	if len(adoptionComments(h.api)) != 0 || len(stalledComments(h.api)) != 0 || len(h.adopt.pulls) != 0 || len(h.adopt.refs) != 0 {
@@ -2007,7 +2008,7 @@ func TestAdoptionForkWithoutPushStaysWithAuthorUntilDwell(t *testing.T) {
 	}
 
 	// Short of the dwell (24h since the nudge): still the author's.
-	h.clock.advance(23 * time.Hour)
+	h.clock.advance(21 * time.Hour)
 	h.observe(forkPR(7, "aaa", returned...), "conflicting")
 	stageIs(stagelabels.ReturnedToContributor, "before the dwell")
 	if len(stalledComments(h.api)) != 0 {
@@ -2024,7 +2025,7 @@ func TestAdoptionForkWithoutPushStaysWithAuthorUntilDwell(t *testing.T) {
 	if len(notes) != 1 {
 		t.Fatalf("escalation note: %v", h.api.comments)
 	}
-	for _, s := range []string{"reason=" + want, "waited on its author at `stage/072-returned-to-contributor` for 24h", "lane reason `conflicting`", "comes from a fork (`mallory/widget`)", "**Ask (maintainer):**"} {
+	for _, s := range []string{"reason=" + want, "waited on its author at `stage/072-returned-to-contributor` for 24h", "lane reason `conflicting`", "comes from a fork (`mallory/widget`)", "**Ask (maintainer):**", "**Question (maintainer):**", "`/hive decision reroute`"} {
 		if !strings.Contains(notes[0], s) {
 			t.Fatalf("note missing %q:\n%s", s, notes[0])
 		}
@@ -2044,6 +2045,92 @@ func TestAdoptionForkWithoutPushStaysWithAuthorUntilDwell(t *testing.T) {
 	// The author pushes: the new head is theirs again, not a person's.
 	h.clock.advance(time.Minute)
 	h.observe(forkPR(7, "bbb", "stage/085-needs-decision", "role/contributor", "author/clanker"), "conflicting")
+	stageIs(stagelabels.ReturnedToContributor, "new head")
+}
+
+// hivecommons/hive#23077 (projectbluefin/media-writer#407): a fork PR at
+// 072 whose author's relay is offline past the adoption clock, and which
+// the hive cannot adopt for the fork, goes to 085 on the next pass with
+// reason adoption-stalled:fork-rehome-refused and one note asking the
+// maintainer to reroute it or leave it with its author, instead of reading
+// as the author's turn on GitHub until the 072 dwell ends. The relay coming
+// back online does not move it back (no 072/085 flip on one head,
+// hivecommons/hive#21584); a new head from the author does.
+func TestAdoptionForkWithoutPushAuthorAwayGoesToDecision(t *testing.T) {
+	p := adoptPolicy()
+	p.AdoptInPlace = true
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+	defer done()
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	h.adopt.allowMaintainerEdits(7, false)
+	key := stageKey("acme", "widget", 7)
+	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+	parked := []string{"stage/085-needs-decision", "role/contributor", "author/clanker"}
+	stageIs := func(want stagelabels.Stage, when string) stagelabels.Record {
+		t.Helper()
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		if rec.Stage != want {
+			t.Fatalf("%s: stage %s, want %s (reason %q)", when, rec.Stage, want, rec.Reason)
+		}
+		return rec
+	}
+
+	h.observe(forkPR(7, "aaa"), "conflicting")
+	stageIs(stagelabels.ReturnedToContributor, "nudged")
+	h.clock.advance(30 * time.Minute)
+	h.observe(forkPR(7, "aaa", returned...), "conflicting")
+	if rec := stageIs(stagelabels.ReturnedToContributor, "adoption due"); !rec.ForkRehomeRefused("aaa") || rec.AdoptedHead != "" {
+		t.Fatalf("decline not recorded, or recorded as an adoption: %+v", rec)
+	}
+
+	h.api.reset()
+	h.clock.advance(5 * time.Minute)
+	h.observe(forkPR(7, "aaa", returned...), "conflicting")
+	want := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
+	if rec := stageIs(stagelabels.NeedsDecision, "author away, adoption refused for the fork"); rec.Reason != want {
+		t.Fatalf("reason %q, want %q", rec.Reason, want)
+	}
+	if !hasStageLabel(h.addedLabels(), stagelabels.NeedsDecision.Label()) {
+		t.Fatalf("085 not applied on GitHub: added=%v removed=%v", h.api.added, h.api.removed)
+	}
+	notes := stalledComments(h.api)
+	if len(notes) != 1 {
+		t.Fatalf("want exactly one question note: %v", h.api.comments)
+	}
+	for _, s := range []string{
+		"reason=" + want,
+		"offline past the adoption grace",
+		"**Question (maintainer):** reroute this PR's follow-up work to another contributor, or leave it with @mallory?",
+		"`/hive decision reroute`",
+		"`/hive decision reroute @login`",
+		"move the PR back to `stage/072-returned-to-contributor` by hand",
+		"`hold`",
+		"comes from a fork (`mallory/widget`)",
+	} {
+		if !strings.Contains(notes[0], s) {
+			t.Fatalf("note missing %q:\n%s", s, notes[0])
+		}
+	}
+	if len(adoptionComments(h.api)) != 0 || len(h.adopt.pulls) != 0 || len(h.adopt.refs) != 0 {
+		t.Fatalf("fork PR adopted or re-homed: comments=%v pulls=%v refs=%v", h.api.comments, h.adopt.pulls, h.adopt.refs)
+	}
+
+	// The relay comes back online on the same head: the PR stays at 085
+	// with no second note.
+	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
+	for i := 0; i < 2; i++ {
+		h.api.reset()
+		h.clock.advance(time.Hour)
+		h.observe(forkPR(7, "aaa", parked...), "conflicting")
+		stageIs(stagelabels.NeedsDecision, "relay back online, same head")
+		if len(stalledComments(h.api)) != 0 || len(h.api.added) != 0 || len(h.api.removed) != 0 {
+			t.Fatalf("same head churned: added=%v removed=%v comments=%v", h.api.added, h.api.removed, h.api.comments)
+		}
+	}
+
+	// The author pushes: the new head is theirs again (072).
+	h.clock.advance(time.Minute)
+	h.observe(forkPR(7, "bbb", parked...), "conflicting")
 	stageIs(stagelabels.ReturnedToContributor, "new head")
 }
 

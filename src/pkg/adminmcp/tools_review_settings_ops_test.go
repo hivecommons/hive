@@ -351,3 +351,31 @@ func TestReviewSettingsReportsFailedReadBack(t *testing.T) {
 		t.Fatalf("result = %#v", res)
 	}
 }
+
+// own_threads.resolve_fixed_blocking (hivecommons/hive#21666) is written
+// field by field like the other sub-objects: the body names only it, the
+// preview reads it from the review section (absent reads as off), and
+// turning it on is disclosed as widening.
+func TestReviewSettingsOwnThreadsResolveFixedBlocking(t *testing.T) {
+	p := reviewSettingsTestProvider()
+	preview, _ := reviewSettingsPreview(t, reviewSettingsHandler(p), map[string]any{"own_threads": map[string]any{"resolve_fixed_blocking": true}})
+	if got, want := compactJSON(preview.Request.Body), `{"own_threads":{"resolve_fixed_blocking":true}}`; got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+	changes := reviewSettingsChanges(t, preview)
+	if len(changes) != 1 || changes["own_threads.resolve_fixed_blocking"] != [2]string{"false", "true"} {
+		t.Fatalf("changes = %v, want only own_threads.resolve_fixed_blocking false -> true", changes)
+	}
+	if !strings.HasPrefix(preview.WideningDisclosure, "Widening:") || !strings.Contains(preview.WideningDisclosure, "own_threads.resolve_fixed_blocking turns on") {
+		t.Fatalf("turning resolve_fixed_blocking on must be disclosed: %s", preview.WideningDisclosure)
+	}
+
+	p.review["own_threads"] = map[string]any{"resolve_fixed_blocking": true}
+	off, _ := reviewSettingsPreview(t, reviewSettingsHandler(p), map[string]any{"own_threads": map[string]any{"resolve_fixed_blocking": false}})
+	if strings.Contains(off.WideningDisclosure, "own_threads") {
+		t.Fatalf("turning it off is not widening: %s", off.WideningDisclosure)
+	}
+	if len(p.requests) != 0 {
+		t.Fatalf("a preview wrote: %+v", p.requests)
+	}
+}

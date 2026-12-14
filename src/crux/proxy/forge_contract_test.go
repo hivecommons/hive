@@ -80,7 +80,10 @@ var ForgeRulesContract = []ForgeRuleContract{
 		MinMode: agent.ModeIssuesOnly,
 		GitHub:  ForgeEndpoint{Method: "DELETE", Path: "/repos/org/repo/issues/42/labels/hold"},
 		GitLab:  ForgeEndpoint{Method: "PUT", Path: "/api/v4/projects/org%2Frepo/issues/42"},
-		Gitea:   ForgeEndpoint{Method: "DELETE", Path: "/api/v1/repos/org/repo/issues/42/labels/hold"},
+		// Gitea's delete-label endpoint addresses the label by its numeric id,
+		// not its name (Forgejo accepts either); the adapter resolves the name
+		// first, so the wire path carries the id.
+		Gitea: ForgeEndpoint{Method: "DELETE", Path: "/api/v1/repos/org/repo/issues/42/labels/7"},
 	},
 	{
 		Name:     "CreateChangeRequestHardDeny",

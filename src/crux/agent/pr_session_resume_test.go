@@ -91,7 +91,7 @@ func TestSendResumeKick_DeliversWithoutClear(t *testing.T) {
 
 	// The flag must not leak: the next ordinary kick clears as configured.
 	*typed = nil
-	m.deliverKickLocked(agent, "new work", "send-kick")
+	deliverKickHeld(m, agent, "new work", "send-kick")
 	cleared := false
 	for _, s := range *typed {
 		if s == "/clear" {

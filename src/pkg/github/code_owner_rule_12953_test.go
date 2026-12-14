@@ -337,6 +337,7 @@ func TestCodeOwnerReviewBlockReason12953(t *testing.T) {
 		{name: "required check red", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "failure", Protection: rule(ProtectionFacts{RequiredChecksKnown: true, FailingRequiredChecks: []string{"build"}})}},
 		{name: "required check missing", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "failure", Protection: rule(ProtectionFacts{RequiredChecksKnown: true, MissingRequiredChecks: []string{"build"}})}},
 		{name: "CI pending", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "pending", Protection: rule(ProtectionFacts{RequiredChecksKnown: true})}},
+		{name: "CI pending only on a non-required check", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "pending", Protection: rule(ProtectionFacts{RequiredChecksKnown: true, RequiredChecksAllReported: true, RequiredChecksPassed: true})}, want: want, wantBlocks: true},
 		{name: "CI red, required set unknown", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "failure", Protection: rule(ProtectionFacts{})}},
 		{name: "not blocked", pr: PullRequest{RequestedReviewers: requested, MergeableState: "clean", CIStatus: "success", Protection: rule(ProtectionFacts{})}},
 		{name: "approved", pr: PullRequest{RequestedReviewers: requested, MergeableState: "blocked", CIStatus: "success", Protection: rule(ProtectionFacts{ReviewDecision: ReviewDecisionApproved})}},

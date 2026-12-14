@@ -708,6 +708,56 @@ func TestInstallIoscanClassifier_UsesModelGatewayAtL5(t *testing.T) {
 	}
 }
 
+// A gateway key rotated after boot (Settings → Model Gateways saves it without
+// reinstalling the classifier) is sent on the classifier's next call, so the
+// endpoint stops answering 401 without a restart (#21057). A route that now
+// resolves another endpoint never lends that endpoint's key to the installed one.
+func TestInstallIoscanClassifier_UsesRotatedGatewayKey(t *testing.T) {
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer sk-new" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{
+			"role": "assistant", "content": `{"score":0.05,"category":"benign","rationale":"ordinary bug report"}`,
+		}}}})
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	t.Setenv("IOSCAN_TEST_GATEWAY_KEY", "sk-old")
+	t.Setenv("IOSCAN_TEST_OTHER_KEY", "sk-other")
+
+	cfg := ioscanBootConfigWithAgents(t, 5)
+	cfg.Governor.Gateways = []config.GatewayConfig{{
+		Name: "litellm", Kind: config.GatewayKindLiteLLM, Endpoint: srv.URL,
+		APIKeyEnv: "IOSCAN_TEST_GATEWAY_KEY", DefaultModel: "gw-model",
+	}}
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.classifier == nil {
+		t.Fatalf("no classifier installed:\n%s", logs.String())
+	}
+
+	_, err := sink.classifier.Score(context.Background(), "the build fails on arm64")
+	if got := ioscan.ClassifierErrorReason(err); got != "http_401" {
+		t.Fatalf("stale key: Score error = %v (reason %q), want http_401", err, got)
+	}
+	t.Setenv("IOSCAN_TEST_GATEWAY_KEY", "sk-new")
+	if _, err := sink.classifier.Score(context.Background(), "the build fails on ppc64le"); err != nil {
+		t.Fatalf("rotated key not used without a reinstall: %v (auth sent %q)", err, gotAuth)
+	}
+
+	cfg.Governor.Gateways[0].Endpoint = "http://other-gateway.example:4000"
+	cfg.Governor.Gateways[0].APIKeyEnv = "IOSCAN_TEST_OTHER_KEY"
+	_, _ = sink.classifier.Score(context.Background(), "the build fails on s390x")
+	if last := gotAuth[len(gotAuth)-1]; last != "Bearer sk-old" {
+		t.Fatalf("installed endpoint sent %q after the route moved, want the install-time key", last)
+	}
+}
+
 // The gateway fallback is additive: governor.litellm still wins, a watsonx
 // default gateway is skipped for the first litellm gateway, and with no
 // usable gateway nothing is picked.
@@ -820,5 +870,55 @@ func TestInstallIoscanClassifier_ProbeKeepsFallbackUnlessSignedOut(t *testing.T)
 	installIoscanClassifier(&fakeClassifierSink{}, nil, cfg, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), ioscanBootNow)
 	if len(*probed) != 0 {
 		t.Fatalf("probed %v for an explicit backend or a resolved endpoint", *probed)
+	}
+}
+
+// ioscan.classifier.reasoning_effort reaches the endpoint request when set,
+// and is omitted when unset, while keeping the 180-token cap (#23258).
+func TestInstallIoscanClassifier_ReasoningEffort(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = map[string]any{}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`))
+	}))
+	defer srv.Close()
+
+	cfg := ioscanBootConfig(6, "", "")
+	cfg.Governor.LiteLLM.Endpoint = srv.URL
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if _, err := sink.classifier.Score(context.Background(), "plain issue text"); err != nil {
+		t.Fatalf("default Score: %v", err)
+	}
+	if _, present := got["reasoning_effort"]; present {
+		t.Fatalf("unset reasoning_effort still sent %v", got["reasoning_effort"])
+	}
+	if got["max_tokens"] != float64(180) {
+		t.Fatalf("max_tokens = %v, want 180", got["max_tokens"])
+	}
+	if !strings.Contains(logs.String(), `reasoning_effort=""`) {
+		t.Fatalf("boot log missing empty reasoning_effort:\n%s", logs.String())
+	}
+
+	cfg.Ioscan.Classifier.ReasoningEffort = " NONE "
+	sink = &fakeClassifierSink{}
+	logger, logs = ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if _, err := sink.classifier.Score(context.Background(), "plain issue text"); err != nil {
+		t.Fatalf("configured Score: %v", err)
+	}
+	if got["reasoning_effort"] != "none" {
+		t.Fatalf("reasoning_effort = %v, want %q", got["reasoning_effort"], "none")
+	}
+	if got["max_tokens"] != float64(180) {
+		t.Fatalf("max_tokens = %v, want 180", got["max_tokens"])
+	}
+	if !strings.Contains(logs.String(), "reasoning_effort=none") {
+		t.Fatalf("boot log missing reasoning_effort=none:\n%s", logs.String())
 	}
 }

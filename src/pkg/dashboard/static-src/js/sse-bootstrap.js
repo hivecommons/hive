@@ -43,6 +43,10 @@
         try {
           const data = JSON.parse(e.data);
           render(data);
+          // TV ticker (js/tv-ticker.js, RFC #22969 S-21): the same frame feeds
+          // the bottom strip on the tv form factor; every other form factor's
+          // hook drops it.
+          if (typeof window.hiveTVTickerFrame === 'function') window.hiveTVTickerFrame(data);
           if (conn) {
             conn.className = 'connection live';
             conn.innerHTML = '<span class="dot-live">●</span> live';

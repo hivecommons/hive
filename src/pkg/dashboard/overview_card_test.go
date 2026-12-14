@@ -74,6 +74,7 @@ func TestDecideIssueCardPrecedence(t *testing.T) {
 		{"waiting: reporter", cardIssueRow{repoFull: cardTestRepo, work: cardWork(8, repoWorkBucketFiltered, ownershipLabelReporterConfirmation, ownershipLabelReporterConfirmation), nonActionable: true, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandReporterConfirm, "wait:reporter"},
 		{"waiting: a PR closes the filtered issue", cardIssueRow{repoFull: cardTestRepo, work: cardWork(9, repoWorkBucketFiltered, github.IssueFilterReason), nonActionable: true, closingPR: 90, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandCoveredByPR, "wait:closing_pr"},
 		{"waiting: open blocked-by link", cardIssueRow{repoFull: cardTestRepo, issue: blockedBy, ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandWaitingOnItem, "wait:blocked_by"},
+		{"named block wins over merged PR churn", cardIssueRow{repoFull: cardTestRepo, work: cardWork(10, repoWorkBucketFiltered, "blocked on o/r#2", blockedWorkflowLabel), nonActionable: true}, cardTestInputs(cardTestStash(10, AdmissionWithheldItem{Reason: contributorAdmissionReasonIssueChurn, ChurnMerged: 2})), cardBandWaitingOnItem, "bucket:filtered:blocked"},
 		{"waiting: no cause matches (the row changed since the decision)", cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(11), ownership: cardTestWaiting()}, cardTestInputs(nil), cardBandWaitingOnItem, "wait:unmatched"},
 		{"held, no earlier match", cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(12, "hold"), held: true, holdSources: []string{github.HoldSourceLevelGate}}, cardTestInputs(nil), cardBandHeld, "held:level_gate"},
 		{"held with no recorded source", cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(13, "hold"), held: true}, cardTestInputs(nil), cardBandHeld, "held:unknown"},
@@ -134,6 +135,7 @@ var cardTestBucketTable = []struct {
 	{repoWorkBucketClaimedByPR, "Open external PR #7 covers this issue", cardBandCoveredByPR},
 	{repoWorkBucketReporterTriage, "Awaiting maintainer triage label", cardBandAdmit},
 	{cardBucketPendingRelease, "Unanswered release owner step is parked for the owner", cardBandDecide},
+	{github.ClosesOnNextRunBucket, github.ClosesOnNextRunReason, cardBandWaitingOnItem},
 	{cardBucketActionable, "Contributor claim is advisory", cardBandQueued},
 	{cardBucketOther, forgeUnclassifiedReason, ""},
 	{cardBucketOther, webhookUnclassifiedReason, ""},
@@ -237,6 +239,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		contributorAdmissionReasonIssueClaim:        cardBandWorking,
 		contributorAdmissionReasonMergedClaimStale:  cardBandToClose,
 		contributorAdmissionReasonMergedPRClaim:     cardBandCoveredByPR,
+		contributorAdmissionReasonClosesOnNextRun:   cardBandWaitingOnItem,
 		contributorAdmissionReasonIssueChurn:        cardBandCheckFinished,
 		contributorAdmissionReasonWorkflowBlocked:   cardBandWaitingOnItem,
 		contributorAdmissionReasonLabelSkipped:      cardBandNotWork,
@@ -256,6 +259,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonInFlight:                      cardBandWorking,
 		withheldReasonContributorFilter:             cardBandNotWork,
 		withheldReasonAssignedToOther:               cardBandWorking,
+		withheldReasonLiveGate:                      cardBandQueued,
 		contributorAdmissionReasonHeld:              cardBandHumanHold,
 		contributorAdmissionReasonAwaitingTriage:    cardBandWaitingOnItem,
 		filterUnsupportedForge:                      cardBandNotWork,
@@ -453,7 +457,13 @@ func TestDecidePRCardPrecedence(t *testing.T) {
 			return p
 		}()}, cardBandAuthorUpdate, "stage:072:author"},
 		{"085 not your turn", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice", "stage/085-needs-decision")}, cardBandUnexplained, "unexplained:stage_085_not_your_turn"},
-		{"090 with no your-turn decision", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice", "stage/090-ready-for-human-merge")}, cardBandUnexplained, "unexplained:stage_090_not_your_turn"},
+		// The merge state was read (hivecommons/hive#22405: an unread one is
+		// stage:090:merge_state_unread), and nothing made it your turn.
+		{"090 with no your-turn decision", cardPRRow{repoFull: cardTestRepo, pr: func() github.PullRequest {
+			p := cardPR(1, "alice", "stage/090-ready-for-human-merge")
+			p.Mergeable = github.MergeableYes
+			return p
+		}(), verdict: &github.MergeVerdict{State: github.MergeVerdictOutstanding, Reason: "awaiting review approval"}}, cardBandUnexplained, "unexplained:stage_090_not_your_turn"},
 		// A trust refusal of the merge relay in an auto-merge-on repo: the
 		// classifier marks it a hand merge, so the stored decision is
 		// hand_merge_required and the row is Merge by hand, not Unexplained.
@@ -867,7 +877,7 @@ func TestCardBucketTableCoversEveryRecordedBucket(t *testing.T) {
 		t.Fatal("the scan found no bucket; the patterns no longer match the source")
 	}
 	// The buckets pkg/github names by constant.
-	for _, b := range []string{cardBucketInProgress, cardBucketClaimed, repoWorkBucketClaimedByPR, repoWorkBucketReporterTriage} {
+	for _, b := range []string{cardBucketInProgress, cardBucketClaimed, repoWorkBucketClaimedByPR, repoWorkBucketReporterTriage, github.ClosesOnNextRunBucket} {
 		if !known[b] {
 			t.Errorf("bucket %q has no row in cardTestBucketTable", b)
 		}
@@ -900,7 +910,7 @@ func TestCardIssueWaitingReturnsAreCounted(t *testing.T) {
 		file, fn string
 		want     int
 	}{
-		{"ownership.go", "decideIssueOwnership", 7},
+		{"ownership.go", "decideIssueOwnership", 8},
 		{"ownership_gates.go", "blockedIssueOwnership", 1},
 	} {
 		data, err := os.ReadFile(tc.file)
@@ -923,7 +933,8 @@ func TestCardIssueWaitingReturnsAreCounted(t *testing.T) {
 // The buckets pkg/github writes through constants keep the values the card
 // knows: a rename there would otherwise send rows to Unexplained.
 func TestCardBucketConstantsMatchPkgGithub(t *testing.T) {
-	known := map[string]bool{"draft": true}
+	// draft and carried are PR-only buckets, placed by decidePRCard.
+	known := map[string]bool{"draft": true, repoWorkBucketCarried: true}
 	for _, tc := range cardTestBucketTable {
 		known[tc.bucket] = true
 	}

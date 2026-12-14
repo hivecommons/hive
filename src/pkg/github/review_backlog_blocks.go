@@ -18,11 +18,16 @@ import (
 // the block. ReconcileReviewBacklogBlocks resolves parked items in their own
 // destination (GitHub issue, Linear, Jira, GitHub Projects):
 //
-//   - the PR merged: the hive checks the finding itself first
+//   - the PR merged: an item a re-review of the PR reported fixed at some
+//     head (FixedAtHead, review_backlog_recheck.go, hivecommons/hive#23071)
+//     is closed as completed. Otherwise the hive checks the finding itself
 //     (reviewBacklogSelfVerify): if its file is gone from the base, or none
 //     of the symbols its title names is in that file any more, the item is
 //     closed as completed with a one-line note; otherwise the block is
-//     lifted with a note that the item is actionable now;
+//     lifted with a note that the item is actionable now. Neither close
+//     happens when a person's recorded `/hive decision` on the PR names the
+//     item: the block is lifted with a note quoting it
+//     (reviewBacklogOwnerKeepsOpen, hivecommons/hive#23655);
 //   - the PR closed without merging: the block is dropped and a note asks for
 //     re-triage against the current base. The item is never closed or
 //     cancelled automatically: a closed PR is often superseded by one that
@@ -69,8 +74,63 @@ type ReviewBacklogBlockResolver interface {
 func blockedOnReviewedPRNote(repo string, pr int) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
-	fmt.Fprintf(&b, "\n**Blocked on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive checks whether the finding is still on the base branch — closing this item as completed if its file or symbol is gone, lifting the block otherwise — and unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive closes this item as completed if the PR's review reported it fixed or its file or symbol is gone from the base branch, and lifts the block otherwise; it unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
 	return b.String()
+}
+
+// blockedOnTwinPRNote parks a review-backlog item filed beside a same-file
+// twin (#13906) on the open PR that closes the twin and changes the cited
+// file (hivecommons/hive#21651). It is posted as a comment, which the blocked
+// sweep reads the blocked-on marker from.
+func blockedOnTwinPRNote(repo string, pr, twin int, file string, filesKnown bool) string {
+	var b strings.Builder
+	b.WriteString(BlockedOnMarker(repo, pr))
+	how := "changes that file"
+	if !filesKnown {
+		how = "may change that file (its changed files could not be read)"
+	}
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** Open PR #%d closes #%d, which cites the same file (`%s`), and %s, so this finding is probably being fixed there. Do not start a second fix: when the PR merges the hive checks whether the finding is still on the base branch, closing this item as completed if its file or symbol is gone and lifting the block otherwise, and if the PR is closed without merging this item is unblocked for re-triage.", pr, pr, twin, strings.TrimSpace(file), how)
+	return b.String()
+}
+
+// reviewBacklogTwinFixPR reports the open PR that closes sameFileAs (the
+// same-file twin a new review-backlog item was filed beside) when that PR
+// changes the finding's file, or its changed files cannot be read, so the new
+// item must not be actionable while that fix is in flight
+// (hivecommons/hive#21651). The PR comes from the open-PR link index the
+// pre-dispatch guard already keeps per repo; a listing failure fails open,
+// as the guard does, because there is no PR to park the item on. The
+// reviewed PR itself is never returned: the caller parks items on it before
+// the item is filed.
+func (c *Client) reviewBacklogTwinFixPR(ctx context.Context, repo string, sameFileAs int, file string, reviewed int) (pr int, filesKnown bool, ok bool) {
+	if sameFileAs <= 0 || strings.TrimSpace(file) == "" {
+		return 0, false, false
+	}
+	link, found, err := c.OpenPRLinkingIssue(ctx, repo, sameFileAs)
+	if err != nil {
+		c.logger.Info("review backlog: open-PR lookup for same-file twin failed; item left as filed",
+			slog.String("repo", repo), slog.Int("twin", sameFileAs), slog.String("error", err.Error()))
+		return 0, false, false
+	}
+	if !found || link.PRNumber <= 0 || link.PRNumber == reviewed {
+		return 0, false, false
+	}
+	touched, known := c.newReviewBacklogChangedFilesProbe(repo, link.PRNumber)(ctx, file)
+	if known && !touched {
+		return 0, false, false
+	}
+	return link.PRNumber, known, true
+}
+
+// blockReviewBacklogOnTwinPR posts the blocked-on-twin note on a filed
+// GitHub item and adds `blocked`. The
+// note goes first: a hive-applied `blocked` with no marker is lifted as a
+// defect, while a marker with no label is inert.
+func (c *Client) blockReviewBacklogOnTwinPR(ctx context.Context, sink ReviewBacklogSink, repo string, ref ReviewBacklogRef, pr, twin int, file string, filesKnown bool) error {
+	if err := sink.AppendToItem(ctx, repo, ref, blockedOnTwinPRNote(repo, pr, twin, file, filesKnown)); err != nil {
+		return err
+	}
+	return c.ensureReviewBacklogLabels(ctx, repo, ref.Number, []string{BlockedLabel})
 }
 
 // reviewBacklogLiftNote is the note on an item whose PR merged with the
@@ -147,13 +207,13 @@ const (
 
 // reviewBacklogPROutcomeBase reads a tracked PR's outcome plus its base
 // branch, which the self-check reads the finding's file from.
-func (c *Client) reviewBacklogPROutcomeBase(ctx context.Context, repo string, number int) (reviewBacklogPROutcome, string, error) {
+func (c *Client) reviewBacklogPROutcomeBase(ctx context.Context, repo string, number int) (reviewBacklogPROutcome, string, string, error) {
 	owner, name := c.splitRepo(repo)
 	pr, _, err := c.client.PullRequests.Get(ctx, owner, name, number)
 	if err != nil {
-		return reviewBacklogPROpen, "", err
+		return reviewBacklogPROpen, "", "", err
 	}
-	return prOutcome(pr), strings.TrimSpace(pr.GetBase().GetRef()), nil
+	return prOutcome(pr), strings.TrimSpace(pr.GetBase().GetRef()), strings.TrimSpace(pr.GetHead().GetSHA()), nil
 }
 
 func prOutcome(pr *gh.PullRequest) reviewBacklogPROutcome {
@@ -197,6 +257,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 	sort.Strings(repos)
 	outcomes := map[string]reviewBacklogPROutcome{}
 	bases := map[string]string{}
+	heads := map[string]string{}
 	lookups := 0
 	changed := false
 	for _, repo := range repos {
@@ -221,7 +282,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 					continue
 				}
 				lookups++
-				o, base, err := c.reviewBacklogPROutcomeBase(ctx, repo, rec.BlockedOnPR)
+				o, base, head, err := c.reviewBacklogPROutcomeBase(ctx, repo, rec.BlockedOnPR)
 				if err != nil {
 					res.Errors++
 					logger.Warn("review backlog block sweep: PR lookup failed", "pr", prKey, "error", err)
@@ -229,6 +290,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				}
 				outcomes[prKey] = o
 				bases[prKey] = base
+				heads[prKey] = head
 				outcome = o
 			}
 			if outcome == reviewBacklogPROpen {
@@ -245,7 +307,16 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 			switch outcome {
 			case reviewBacklogPRMerged:
 				var closed bool
-				closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
+				var kept *reviewBacklogOwnerDecision
+				// A finding the PR's own review reported fixed at the
+				// head that merged closes whatever the file-or-symbol
+				// check would say (hivecommons/hive#23071), unless a
+				// person's recorded decision names the item
+				// (hivecommons/hive#23655).
+				closed, kept, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
+				if actErr == nil && !closed && kept == nil {
+					closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
+				}
 				if actErr == nil && closed {
 					rec.BlockState = reviewBacklogBlockClosed
 					res.Closed++
@@ -254,7 +325,16 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				if actErr != nil {
 					break
 				}
-				note := reviewBacklogLiftNote(repo, rec.BlockedOnPR, c.reviewBacklogAdmission(ctx, sink, repo, ref))
+				admission := c.reviewBacklogAdmission(ctx, sink, repo, ref)
+				note := reviewBacklogLiftNote(repo, rec.BlockedOnPR, admission)
+				if kept != nil {
+					fixedHead := ""
+					if strings.EqualFold(strings.TrimSpace(rec.FixedAtHead), strings.TrimSpace(heads[prKey])) {
+						fixedHead = rec.FixedAtHead
+					}
+					note = reviewBacklogKeptOpenNote(repo, rec.BlockedOnPR, *kept, fixedHead, admission)
+					logger.Info("review backlog block sweep: a recorded decision names the item, kept open", "item", rec.ItemKey, "pr", prKey, "decision", kept.URL)
+				}
 				if canResolve {
 					actErr = resolver.LiftBlock(ctx, repo, ref, note)
 				} else {
@@ -266,13 +346,17 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				}
 			case reviewBacklogPRClosed:
 				if supersededBy, isSuperseded := c.pullRequestSupersededBy(ctx, repo, rec.BlockedOnPR); isSuperseded && supersededBy > 0 && supersededBy != rec.BlockedOnPR {
-					yOutcome, yBase, yErr := c.reviewBacklogPROutcomeBase(ctx, repo, supersededBy)
+					yOutcome, yBase, _, yErr := c.reviewBacklogPROutcomeBase(ctx, repo, supersededBy)
 					if yErr == nil {
 						switch yOutcome {
 						case reviewBacklogPRMerged:
+							// A fix reported on the closed PR is not
+							// evidence about the PR that merged.
 							rec.BlockedOnPR = supersededBy
+							rec.FixedAtHead, rec.FixedNote = "", ""
 							var closed bool
-							closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
+							var kept *reviewBacklogOwnerDecision
+							closed, kept, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
 							if actErr == nil && closed {
 								rec.BlockState = reviewBacklogBlockClosed
 								res.Closed++
@@ -281,7 +365,11 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 							if actErr != nil {
 								break
 							}
-							note := reviewBacklogLiftNote(repo, supersededBy, c.reviewBacklogAdmission(ctx, sink, repo, ref))
+							admission := c.reviewBacklogAdmission(ctx, sink, repo, ref)
+							note := reviewBacklogLiftNote(repo, supersededBy, admission)
+							if kept != nil {
+								note = reviewBacklogKeptOpenNote(repo, supersededBy, *kept, "", admission)
+							}
 							if canResolve {
 								actErr = resolver.LiftBlock(ctx, repo, ref, note)
 							} else {
@@ -306,6 +394,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 						case reviewBacklogPROpen:
 							oldPR := rec.BlockedOnPR
 							rec.BlockedOnPR = supersededBy
+							rec.FixedAtHead, rec.FixedNote = "", ""
 							retargetNote := fmt.Sprintf("%s\nRe-targeted: blocker #%d was superseded by #%d.", BlockedOnMarker(repo, supersededBy), oldPR, supersededBy)
 							actErr = sink.AppendToItem(ctx, repo, ref, retargetNote)
 						}

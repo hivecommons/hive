@@ -51,6 +51,12 @@ func MirrorChecklist(tree *PlanTree, dashboardURL string) string {
 		if c.PRURL != "" {
 			tail = append(tail, c.PRURL)
 		}
+		switch c.LandingGap {
+		case LandingGapNoPR:
+			tail = append(tail, "⚠️ closed with no carrying PR")
+		case LandingGapNoVerify:
+			tail = append(tail, "⚠️ no behaviour check shows it landed")
+		}
 		if len(tail) > 0 {
 			b.WriteString(" — " + strings.Join(tail, " · "))
 		}

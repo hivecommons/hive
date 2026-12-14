@@ -325,6 +325,18 @@ variable names. The dashboard never returns a key value. Agents using cloud
 CLI backends (Claude, Copilot, Codex, Goose) run with the provider credential
 you connected, because the CLI needs it.
 
+**GitHub webhook secret.** The HMAC secret a self-hosted hive uses to
+verify `X-Hub-Signature-256` on GitHub deliveries is per hive, never
+fleet-shared. The hive generates it itself (Settings, Generate secret) and
+stores it only at `/data/github-webhook-secret.key` (0600) on its own data
+volume; no hive reads another hive's file, and no `hive.yaml` field carries
+the value (configuration only names env vars, and a `github.webhook_secret`
+key is ignored). `GITHUB_WEBHOOK_SECRET` overrides the file and must not be
+shared across hives: one leaked value would let an attacker sign deliveries
+for every hive that uses it. Tests in `src/pkg/github/webhook_secret_test.go`
+pin both properties
+([#22449](https://github.com/hivecommons/hive/issues/22449)).
+
 **Secrets at rest.** The secret values a spoke stores on its data volume
 (the owner-only key files under `/data/secrets`, the Copilot device-flow
 token, and the `github.token` value in the persisted runtime config) are
@@ -411,6 +423,60 @@ on the same evidence as a literal IP. Set
 `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` only where a private-network
 destination is intended; it lifts the guard for all three legs at once, and the
 proxy warns at boot when it is set.
+
+**Tunnel egress audit (observation only).** Every uninspected egress connection
+the proxy opens is recorded in the hash-chained audit log
+([#21080](https://github.com/hivecommons/hive/issues/21080)): one row per
+tunnelled CONNECT and per plain-HTTP forward, with the calling agent, the host
+and port the agent named, the address the proxy actually dialled, payload bytes
+up and down, start and end times, and whether the destination was allowed or
+refused. No URL path or query string, header, body or credential is recorded.
+The audit is always on; there is no flag to enable it. It is strictly
+observation: it never refuses, delays or changes a connection, and a failed or
+slow audit write is logged locally and otherwise ignored. The audit itself adds
+no policy: without the opt-in operator policy below, the destination guard
+above is the only thing on these paths that can refuse traffic. See
+[audit-log.md](audit-log.md#tunnel-egress-rows).
+
+**Operator egress policy for uninspected tunnels (opt-in).** An operator can
+restrict where those uninspected legs may go with allow and deny patterns in
+`hive.yaml` ([#21081](https://github.com/hivecommons/hive/issues/21081)):
+
+```yaml
+network:
+  tunnel_egress:
+    allow: [".pypi.org", "files.pythonhosted.org", "registry.npmjs.org"]
+    deny: ["203.0.113.0/24"]
+```
+
+It is off by default: with no `tunnel_egress` block (or both lists empty) the
+proxy runs exactly the code it runs without the feature, so a default install
+refuses nothing it allows today. Patterns use the
+[`upstream_proxy.hosts` grammar](network-requirements.md#egress-through-a-corporate-forward-proxy):
+exact host, `*.domain` (subdomains only), `.domain` (domain and subdomains), IP
+literal, CIDR, or `*`. Each list matches when either the host the agent named
+or the address it resolved to matches a pattern. `deny` is checked first and
+always wins; a non-empty `allow` then refuses every destination it does not
+match. The check runs in the dialer after name resolution, so the address
+judged is the address the proxy is about to connect to, and a refused
+destination is never connected to. It applies to the CONNECT passthrough, the
+transparent-TLS passthrough (the path redirected `:443` traffic takes) and
+plain-HTTP forwards, for every caller, after the destination guard above; it
+does not apply to inspected hosts (the GitHub API, intercepted inference and
+Linear hosts). With an `allow` list, list every other host your agents need to
+reach through a tunnel, such as package registries and any model endpoint the
+proxy does not intercept. When the upstream leg is chained through
+`network.upstream_proxy`, the corporate proxy resolves the name, so only the
+host the agent named is matched there.
+
+A refused CONNECT or plain-HTTP request is answered `403` with a body naming
+the destination and the reason (the matching `deny` pattern, or "not on the
+allowlist"); a refused transparent passthrough is closed, since no HTTP
+exchange exists to answer on. Every refusal is logged at WARN, counted as a
+violation against the caller, and written as a `refused` tunnel egress audit
+row whose `policy` key names the list (`denylist` or `not_allowlisted`). A
+malformed pattern fails config validation, so a config carrying one is
+rejected rather than run with part of the policy. The policy is read at boot.
 
 **HTTP relay header boundary.** Plain HTTP, inspected agent HTTP, and the
 sandbox read relay remove `Proxy-Authorization`, `X-Forwarded-*`,
@@ -640,6 +706,19 @@ starts every session clean. It is a measurement step toward the design in
 it adds no protection yet and must not be read as a control. Reads Hive cannot
 see (local files, shell output, direct provider traffic) produce no label.
 
+**Wire usage ledger (observe only, off by default, ADR-0027 phase P1).**
+An operator can set `tokens.wire_ledger.enabled` to turn on a usage ledger.
+The proxy then appends one row per inference request it carries. The file is
+`<metrics dir>/wire-usage/ledger.jsonl`. A **ledger** is an append-only list of
+rows. Wire usage rows are **metadata-only and observation-only**. A row holds
+the agent, backend, provider, model, token counts, start and end time, outcome,
+attempt count and a request id. It never holds a prompt, a completion, a
+header, a URL or a credential. The ledger only observes. It cannot allow or
+deny a request. A cancelled request still writes one row, marked error. A
+failed write never changes the response. The collector does not read this file
+yet, so usage totals do not change. Shell access to the data directory can
+therefore show per-request metadata, but not message content.
+
 **Audit trails.** The dashboard audit log records every dashboard and API
 mutation, merge decision, sentinel finding and watchdog action to
 `/data/audit.jsonl`, rotated at 5 MB with three backups and a 90-day
@@ -803,8 +882,10 @@ importance:
   are kept for a retry. The periodic sweep removes the worktrees of sessions
   whose record is gone. It does not run while the sessions store has failed
   to load, or while an unreadable copy is set aside for recovery, so an
-  empty-looking store can't remove every worktree. Pushing from a session
-  uses the person's own login; the hive's token never enters a session.
+  empty-looking store can't remove every worktree. Pushing from inside a
+  session uses the person's own login; the hive's token never enters a
+  session (the opt-in publish action below can push the session's own
+  branch hive-side).
 - **Environment.** Built from an allowlist: no dashboard token, terminal, hub,
   heartbeat, ttyd or attach-key secret and no GitHub token reaches it.
 - **Logins are read-only copies, not links.** A fixed allowlist of bare login
@@ -961,6 +1042,31 @@ importance:
   `session_autostart`. `dashboard.sessions.autostart: false` or
   `HIVE_SESSIONS_AUTOSTART=false` turns it off. See
   [Startup auto-answer](api-reference/sessions.md#startup-auto-answer).
+- **Publishing stays hive-side.** With `dashboard.sessions.publish: true`
+  (off by default; an owner sets it in Settings → Dashboard or with the
+  admin MCP `sessions.publish`; `HIVE_SESSIONS_PUBLISH` overrides it), the session's creator can ask
+  the hive to file the session's RFC issue and child issues
+  (`POST /api/sessions/{id}/publish`). The hive writes them with its own
+  GitHub credential in the dashboard process; no credential is ever placed
+  in the session, so the rule that no session holds a hive credential still
+  holds. The issues go only to the session record's own workspace
+  repository (a request naming another one is refused), only for the
+  session's creator (not a hive owner acting on someone else's session, not
+  another user of a shared session), never without a signed-in identity,
+  never cross-site, with a bounded body and at most 20 children. Each issue
+  names the person who asked in a `hive:dashboard-actor kind=publish` note,
+  hidden `<!--` markers in the session's text are escaped, and every publish
+  is audited as `session_publish`. With `"push": true` the hive also pushes
+  the session's own `hive-session/<id>` branch to that repository with one
+  fixed, non-force refspec. The session's uid only writes a bundle of that
+  branch to a pipe; the hive fetches it into a fresh private repository of
+  its own and mints the token only after that, keeping it in a `0600` file
+  in a `0700` hive directory for a one-shot credential helper, never in
+  argv, the environment, the clone's config or remotes, or anywhere a session
+  uid can read. No authenticated git ever runs in the session-writable clone
+  or worktree, so a planted hook, config entry, URL rewrite, credential
+  helper or symlink cannot capture the token or redirect the push. See
+  [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
   transcript name cannot add `--dangerously-skip-permissions`.
@@ -984,8 +1090,11 @@ found in a session home was adopted into the shared login; session id,
 trigger, the preserved file's path and, for Codex and OpenCode, the vendor and
 file, never token material), `session_created`, `session_started` (the
 outcome of the background start), `session_autostart` (how the startup auto-answer ended and which
-screens it answered), `session_closed`, `session_renamed`, `session_input` and
+screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
+finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
+`session_publish` records the user, session id, repository, the branch and
+commit pushed, the issues filed and the outcome (or the refused repository).
 `session_input` is written when a queued Send is actually typed into the pane,
 as the user who queued it, so attribution follows the sender, not the moment
 of delivery. `session_keyboard` records every keyboard hand-over (`from`,

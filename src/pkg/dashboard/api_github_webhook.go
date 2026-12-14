@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,7 +44,8 @@ func (s *Server) registerGitHubWebhookRoutes() {
 // duplicate-PR claim ledger on the event (hivecommons/hive#14814), so the
 // contribute lane stops offering them without waiting for the reconcile
 // pass; opened/synchronize/reopened also hands the PR to the sentinel
-// (#13379), and the
+// (#13379), mention-bearing events feed the mention pipeline when
+// github.mentions.enabled (#21459), and the
 // organization-scoped `projects_v2_item` delivery patches the GitHub
 // Projects work source cache. Deliveries for repositories this hive does not
 // manage are ignored.
@@ -85,7 +87,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if secret == "" || !verifyGitHubWebhookSignature(body, r.Header.Get("X-Hub-Signature-256"), secret) {
 		if relayKey == "" || r.Header.Get(webhookRelaySignatureHeader) == "" {
-			s.webhookLogger().Warn("github webhook signature verification failed", "event", event)
+			s.warnWebhookSignatureFailed(event, time.Now())
 			github.RecordWebhookDeliveryFailure(github.WebhookReasonSignatureFailed)
 			jsonError(w, "invalid signature", http.StatusUnauthorized)
 			return
@@ -97,6 +99,19 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, "relay rejected: "+reason, http.StatusUnauthorized)
 			return
 		}
+	}
+	// hivecommons/hive#22836: a validly signed delivery from an installation
+	// on an account off github.allowed_installation_accounts reaches no
+	// handler; its own installation event also rejects it (and removes it
+	// when github.remove_off_list_installations opts in).
+	if verdict := github.CheckWebhookInstallation(event, body); !verdict.Allowed {
+		s.rejectWebhookInstallation(r.Context(), event, verdict)
+		resp := map[string]any{"status": "ignored", "reason": verdict.Reason, "event": event}
+		if verdict.RejectInstall {
+			resp["installation_rejected"] = verdict.InstallationID
+		}
+		jsonResponse(w, resp)
+		return
 	}
 	if event == githubWebhookEventProjectsV2Item {
 		// Organization-scoped: no repository to resolve, so it never reaches
@@ -169,10 +184,34 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		s.deps.SentinelPREvent(res.ConfiguredRepo, n)
 		resp["sentinel"] = n
 	}
+	// The delivery passed the signature (or hub relay) check above; the
+	// mention pipeline gets nothing unverified (hivecommons/hive#21459).
+	if s.deps.MentionEvent != nil && s.deps.MentionEvent(event, body) {
+		resp["mention_poll"] = true
+	}
 	if s.deps.WebhookDelivery != nil {
 		s.deps.WebhookDelivery(event, r.Header.Get("X-GitHub-Delivery"), body, res)
 	}
 	jsonResponse(w, resp)
+}
+
+// rejectWebhookInstallation logs a delivery the installation allowlist
+// dropped and, when the delivery announces the off-list installation itself,
+// rejects it before answering GitHub. With
+// github.remove_off_list_installations on, that removes it with the App JWT,
+// so the installation is gone within that one delivery.
+func (s *Server) rejectWebhookInstallation(ctx context.Context, event string, v github.WebhookInstallationVerdict) {
+	s.webhookLogger().Warn("github webhook dropped by installation allowlist",
+		"event", event, "installation_id", v.InstallationID, "account", v.AccountLogin,
+		"account_id", v.AccountID, "reason", v.Reason)
+	if !v.RejectInstall {
+		return
+	}
+	var auth *github.AppAuth
+	if s.deps != nil {
+		auth = s.deps.GHAppAuth
+	}
+	auth.RejectInstallation(context.WithoutCancel(ctx), v.InstallationID, v.AccountID, v.AccountLogin, "webhook")
 }
 
 // githubWebhookEventProjectsV2Item is the organization-scoped Projects v2
@@ -272,4 +311,26 @@ func verifyGitHubWebhookSignature(payload []byte, signature, secret string) bool
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)
 	return hmac.Equal(sig, mac.Sum(nil))
+}
+
+// githubWebhookSigWarnWindow bounds how often a bad-signature delivery logs
+// at WARN. A mismatched secret fails every delivery, and the fleet self-report
+// files each repeated WARN as unclassified_error_repeated (hivecommons/hive#22759).
+const githubWebhookSigWarnWindow = 10 * time.Minute
+
+// warnWebhookSignatureFailed logs the first signature failure in each window
+// at WARN and the rest at DEBUG. The failure is still counted by
+// RecordWebhookDeliveryFailure, so /api/status.webhooks reports every one.
+func (s *Server) warnWebhookSignatureFailed(event string, now time.Time) {
+	s.webhookSigWarnMu.Lock()
+	warn := s.webhookSigWarnAt.IsZero() || now.Sub(s.webhookSigWarnAt) >= githubWebhookSigWarnWindow
+	if warn {
+		s.webhookSigWarnAt = now
+	}
+	s.webhookSigWarnMu.Unlock()
+	if warn {
+		s.webhookLogger().Warn("github webhook signature verification failed", "event", event)
+		return
+	}
+	s.webhookLogger().Debug("github webhook signature verification failed", "event", event)
 }

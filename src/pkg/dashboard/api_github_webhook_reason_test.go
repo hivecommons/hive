@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -213,5 +214,46 @@ func TestWebhookReasonClearsAfterVerifiedDelivery(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("webhook secret leaked into output: %s", out)
 		}
+	}
+}
+
+// A polling-only hive (#23188) reports the owner's choice instead of the
+// no_secret/no_deliveries causes, and the health checks pass with the choice
+// in the detail: polling stays visible, just not as a warning to fix.
+func TestWebhookPollingOnlyStatusAndHealth(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	isolateWebhookStateForDashboard(t, func() time.Time { return now })
+	s := newGitHubWebhookTestServer(t)
+	s.deps.Config = &config.Config{
+		Project: config.ProjectConfig{Org: "webhookorg", Repos: []string{"webhookrepo"}},
+	}
+	s.deps.Config.GitHub.Webhooks.PollingOnly = true
+	s.statusMu.Lock()
+	s.status = &StatusPayload{HiveID: "webhook-polling-only-test"}
+	s.ready = true
+	s.statusMu.Unlock()
+
+	got := readStatusWebhooks(t, s)
+	if got["mode"] != string(github.WebhookModePolling) || got["mode_reason_code"] != github.WebhookReasonOwnerChosePolling {
+		t.Fatalf("webhooks = %v, want polling with mode_reason_code %q", got, github.WebhookReasonOwnerChosePolling)
+	}
+	if reason, _ := got["mode_reason"].(string); !strings.Contains(reason, "owner chose polling") {
+		t.Fatalf("mode_reason = %q, want the owner-chose-polling cause", reason)
+	}
+
+	_, check := readDeepWebhookCheck(t, s)
+	detail, _ := check["detail"].(string)
+	if check["status"] != "pass" || check["mode_reason_code"] != github.WebhookReasonOwnerChosePolling ||
+		!strings.Contains(detail, "owner chose polling") {
+		t.Fatalf("webhooks check = %v, want a passing owner-chose-polling check", check)
+	}
+	if st, d := summaryWebhookCheck(t, s); st != "pass" || !strings.Contains(d, "owner chose polling") {
+		t.Fatalf("health summary webhooks = %s %q, want pass naming the owner's choice", st, d)
+	}
+
+	// The pure grading carries the same cause for a hand-built snapshot.
+	snap := github.WebhookHealth{WebhookModeStatus: github.WebhookModeStatus{Mode: github.WebhookModePolling, ReasonCode: github.WebhookReasonOwnerChosePolling}}
+	if st, d := webhookHealth(snap); st != "pass" || !strings.Contains(d, "owner chose polling") {
+		t.Fatalf("webhookHealth(owner_chose_polling) = %s %q, want pass", st, d)
 	}
 }

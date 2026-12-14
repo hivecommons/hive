@@ -19,7 +19,9 @@ func TestReviewEventDrivenEnabled(t *testing.T) {
 		{"explicit off wins", ReviewConfig{RequireApproval: true, FanOut: true, EventDriven: &off}, true, false},
 		{"explicit on without webhooks", ReviewConfig{RequireApproval: true, FanOut: true, EventDriven: &on}, false, true},
 		{"swarm off: no approval gate", ReviewConfig{FanOut: true, EventDriven: &on}, true, false},
-		{"swarm off: no fan-out", ReviewConfig{RequireApproval: true, EventDriven: &on}, true, false},
+		// require_approval implies fan-out (ADR-0029): this is no longer the
+		// "swarm off" combination, so event-driven follows the explicit on.
+		{"enforcing implies fan-out", ReviewConfig{RequireApproval: true, EventDriven: &on}, true, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

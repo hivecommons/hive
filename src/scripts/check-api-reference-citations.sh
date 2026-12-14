@@ -42,6 +42,15 @@
 # moved to a different file, string appears more than once, or the
 # concatenated-constant shape does not resolve) are left as-is and reported;
 # --fix still exits non-zero if anything remains unresolved.
+#
+# Every page is also checked for a route listed twice: two table rows in one
+# `## ` section of a page with the same backticked Method cell and Path
+# (hivecommons/hive#22720). A forward-merge that keeps both sides of a docs
+# conflict leaves such pairs behind and the copies drift apart, so each repeat
+# is reported as DUPLICATE and fails the run, with or without --fix; delete
+# the stale copy by hand. The same route documented on two pages, or under two
+# `## ` sections of one page (as the index lists a dashboard route and its hub
+# counterpart), is allowed.
 set -u -o pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,7 +62,7 @@ for arg in "$@"; do
   case "$arg" in
     --fix) FIX=1 ;;
     -h|--help)
-      sed -n '2,46p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -124,15 +133,50 @@ extract_citations() {
   ' "$DOC"
 }
 
+# Print one line per table row that repeats an earlier row's Method cell and
+# Path in the same `## ` section of the page:
+#   <doc-line-number>\t<method-cell>\t</path>\t<first-doc-line-number>
+extract_duplicates() {
+  awk -F'|' '
+    function trim(s) {
+      gsub(/^[ \t]+|[ \t]+$/, "", s)
+      return s
+    }
+    /^## / { split("", first); next }
+    {
+      if (NF < 3) next
+      method = trim($2)
+      if (method !~ /^`(GET|POST|PUT|PATCH|DELETE)`(\/`(GET|POST|PUT|PATCH|DELETE)`)*$/) next
+      gsub(/`/, "", method)
+      path = trim($3)
+      if (path !~ /^`[^`]+`$/) next
+      gsub(/`/, "", path)
+      key = method "\t" path
+      if (key in first) {
+        printf "%d\t%s\t%s\t%d\n", NR, method, path, first[key]
+      } else {
+        first[key] = NR
+      }
+    }
+  ' "$DOC"
+}
+
 drifted=0
 resolved=0
 unresolved=0
+duplicated=0
 
 check_doc() {
 DOC="$1"
 # Report pages by their path under docs/ (api-reference.md,
 # api-reference/<area>.md) so a drift message names the file to edit.
 DOC_LABEL="${DOC#*/docs/}"
+while IFS=$'\t' read -r doc_line method path first_line; do
+  [ -n "${doc_line:-}" ] || continue
+  echo "DUPLICATE ${DOC_LABEL}:${doc_line} ${method} ${path} (already listed at line ${first_line}; delete the stale copy)" >&2
+  duplicated=$((duplicated + 1))
+done < <(extract_duplicates)
+
 while IFS=$'\t' read -r doc_line method path cited_file cited_line; do
   [ -n "${doc_line:-}" ] || continue
   target="${SRC_ROOT}/${cited_file}"
@@ -220,14 +264,19 @@ done
 
 if [ "$FIX" -eq 1 ]; then
   echo "api-reference citation fix: ${resolved} rewritten, ${unresolved} left unresolved (${drifted} drifted total)."
-  [ "$unresolved" -eq 0 ]
+  [ "$unresolved" -eq 0 ] && [ "$duplicated" -eq 0 ]
   exit $?
 fi
 
+status=0
 if [ "$drifted" -eq 0 ]; then
   echo "api-reference citations: all pkg/<file>:<line> references verified."
-  exit 0
+else
+  echo "api-reference citations: ${drifted} drifted citation(s). Run with --fix to rewrite resolvable ones." >&2
+  status=1
 fi
-
-echo "api-reference citations: ${drifted} drifted citation(s). Run with --fix to rewrite resolvable ones." >&2
-exit 1
+if [ "$duplicated" -ne 0 ]; then
+  echo "api-reference routes: ${duplicated} route row(s) listed twice in one page. Delete the stale copy of each DUPLICATE row." >&2
+  status=1
+fi
+exit "$status"

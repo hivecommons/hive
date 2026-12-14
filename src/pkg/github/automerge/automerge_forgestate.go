@@ -3,6 +3,7 @@ package automerge
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ const (
 	autoMergeReasonForgeStateNotReady    = "forgestate-not-ready"
 	autoMergeReasonForgeStateStale       = "forgestate-stale"
 	autoMergeReasonForgeStateUnknownRepo = "forgestate-unknown-repo"
+	autoMergeReasonRepoNotFound          = "repo-not-found"
 	autoMergeReasonForgeStateRefresh     = "forgestate-refresh"
 	autoMergeReasonHeadChangedSinceEval  = "head-changed-since-eval"
 	autoMergeReasonGone                  = "gone"
@@ -296,6 +298,10 @@ func (c *Engine) listOpenPullRequestsForSweep(ctx context.Context, owner, repoNa
 	fullRepo := owner + "/" + repoName
 	if c.openPRs == nil {
 		prs, err := c.listOpenPullRequests(ctx, owner, repoName)
+		if isGitHubStatus(err, http.StatusNotFound) {
+			// A configured repo the App cannot see (removed, renamed, or not installed) is a skip, not a sweep failure.
+			return nil, autoMergeReasonRepoNotFound, nil
+		}
 		if err == nil {
 			c.rememberClaimants(fullRepo, prs)
 		}

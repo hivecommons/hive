@@ -2,6 +2,7 @@ package ioscan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -276,5 +277,59 @@ func TestPrepareClassifierInputTruncatesOversizedText(t *testing.T) {
 	got := prepareClassifierInput(strings.Repeat("x", DefaultClassifierMaxInputChars+500))
 	if len(got) != DefaultClassifierMaxInputChars {
 		t.Fatalf("len = %d, want %d", len(got), DefaultClassifierMaxInputChars)
+	}
+}
+
+// ioscan.classifier.reasoning_effort is sent on the chat completion body only
+// when configured, keeping the 180-token output cap intact (hivecommons/hive#23258).
+func TestLLMClassifierReasoningEffort(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		got = map[string]any{}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Errorf("request body is not JSON: %v", err)
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"score\":0.1,\"category\":\"benign\",\"rationale\":\"ok\"}"}}]}`)
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name       string
+		effort     string
+		wantEffort string
+		wantKey    bool
+	}{
+		{"unset omits reasoning_effort", "", "", false},
+		{"whitespace omits reasoning_effort", "   ", "", false},
+		{"none sends reasoning_effort", "none", "none", true},
+		{"trimmed effort sent", "  low  ", "low", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewLLMClassifier(LLMClassifierConfig{
+				Endpoint:        srv.URL,
+				Model:           "judge-1",
+				ReasoningEffort: tc.effort,
+			})
+			if err != nil {
+				t.Fatalf("NewLLMClassifier: %v", err)
+			}
+			if _, err := c.Score(context.Background(), "hello world"); err != nil {
+				t.Fatalf("Score: %v", err)
+			}
+			effort, present := got["reasoning_effort"]
+			if present != tc.wantKey {
+				t.Fatalf("reasoning_effort present = %v (%v), want %v", present, effort, tc.wantKey)
+			}
+			if tc.wantKey && effort != tc.wantEffort {
+				t.Fatalf("reasoning_effort = %v, want %q", effort, tc.wantEffort)
+			}
+			if got["max_tokens"] != float64(classifierMaxTokens) {
+				t.Fatalf("max_tokens = %v, want %d", got["max_tokens"], classifierMaxTokens)
+			}
+		})
 	}
 }

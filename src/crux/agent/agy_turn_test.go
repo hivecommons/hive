@@ -96,15 +96,22 @@ func runAgyTurnForTest(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestAgyTurnArgsDerivesEffortFromModelSuffix(t *testing.T) {
-	args := agyTurnArgs("gemini-3.8-flash-high", "", "")
-	if v, _ := argValue(args, "--effort"); v != "high" {
-		t.Fatalf("agy turn effort = %q, want high; args: %q", v, args)
+// TestAgyTurnArgsEffortOnlyForUnsuffixedModel: a suffixed id (the id is the
+// effort) and an Orchestrator id get --model alone, never --effort.
+func TestAgyTurnArgsEffortOnlyForUnsuffixedModel(t *testing.T) {
+	for _, model := range []string{"gemini-3.8-flash-high", "gemini-pro-orchestrator-neon"} {
+		args := agyTurnArgs(model, "medium", "")
+		if v, ok := argValue(args, "--effort"); ok {
+			t.Fatalf("agy turn for %s must not carry --effort, got %q; args: %q", model, v, args)
+		}
+		if v, _ := argValue(args, "--model"); v != model {
+			t.Fatalf("agy turn --model = %q, want %q; args: %q", v, model, args)
+		}
 	}
 
-	args = agyTurnArgs("gemini-3.8-flash-high", "medium", "")
+	args := agyTurnArgs("gemini-pro", "medium", "")
 	if v, _ := argValue(args, "--effort"); v != "medium" {
-		t.Fatalf("explicit agy turn effort = %q, want medium; args: %q", v, args)
+		t.Fatalf("unsuffixed agy turn effort = %q, want medium; args: %q", v, args)
 	}
 }
 
@@ -123,7 +130,7 @@ func TestRunAgyTurn_PromptOnStdinAndConversationContinuity(t *testing.T) {
 	convFile := filepath.Join(dir, "conversation")
 
 	turn := func(extra ...string) (int, string) {
-		args := append([]string{"--agy", fake.binary, "--model", "gemini-3.6-flash-low", "--effort", "low",
+		args := append([]string{"--agy", fake.binary, "--model", "gemini-3.6-flash", "--effort", "low",
 			"--prompt-file", promptFile, "--conversation-file", convFile}, extra...)
 		code, out, stderr := runAgyTurnForTest(t, args...)
 		if stderr != "" {
@@ -139,7 +146,7 @@ func TestRunAgyTurn_PromptOnStdinAndConversationContinuity(t *testing.T) {
 	if _, ok := argValue(args, "--conversation"); ok {
 		t.Fatalf("first turn after launch must start a new conversation; args: %q", args)
 	}
-	for _, want := range [][2]string{{"--model", "gemini-3.6-flash-low"}, {"--effort", "low"}, {"--input-format", "stream-json"}, {"--output-format", "stream-json"}} {
+	for _, want := range [][2]string{{"--model", "gemini-3.6-flash"}, {"--effort", "low"}, {"--input-format", "stream-json"}, {"--output-format", "stream-json"}} {
 		if v, _ := argValue(args, want[0]); v != want[1] {
 			t.Errorf("agy %s = %q, want %q; args: %q", want[0], v, want[1], args)
 		}

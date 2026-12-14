@@ -55,6 +55,8 @@ type ContributeAnnouncement struct {
 	Text      string `yaml:"text,omitempty" json:"text,omitempty"`
 	Level     string `yaml:"level,omitempty" json:"level,omitempty"`
 	ExpiresAt string `yaml:"expires_at,omitempty" json:"expires_at,omitempty"`
+	// SetBy is the GitHub login of the person who last changed the text.
+	SetBy string `yaml:"set_by,omitempty" json:"set_by,omitempty"`
 }
 
 // ContributeConfig groups operator-facing settings for contributor surfaces that
@@ -133,6 +135,24 @@ type HubConfig struct {
 	// /contribute. Default false so no deployment gets a public posting surface
 	// without an operator decision.
 	ContributeWallEnabled bool `yaml:"contribute_wall_enabled,omitempty"`
+	// ContributeEvalEnabled opts this hive into the head-to-head evaluation
+	// mode (hivecommons/hive#22316): the operator may enqueue `eval` tasks and
+	// opted-in relays may be handed them when no real work is assignable.
+	// Default false - no relay is ever handed an eval task, and no eval
+	// dispatch code path fires, until an operator turns this on.
+	ContributeEvalEnabled bool `yaml:"contribute_eval_enabled,omitempty"`
+	// EvalJudgeModel is the model the hub's own blinded pairwise LLM-judge
+	// comparison runs on (#22316 / #22359). Empty (the default) keeps the
+	// judge fully disabled - no judge call is ever made. HIVE_EVAL_JUDGE_MODEL
+	// overrides it. Resolve with EffectiveEvalJudgeModel(), never the raw
+	// field.
+	EvalJudgeModel string `yaml:"eval_judge_model,omitempty"`
+	// EvalJudgeMaxPerDay caps how many judge comparisons the hub runs per UTC
+	// day when the judge is enabled (#22359); 0 disables judging even when a
+	// model is set, so enabling the judge always takes an explicit positive
+	// cap. HIVE_EVAL_JUDGE_MAX_PER_DAY overrides it. Resolve with
+	// EffectiveEvalJudgeMaxPerDay(), never the raw field.
+	EvalJudgeMaxPerDay int `yaml:"eval_judge_max_per_day,omitempty"`
 	// ContributeWallRetentionDays bounds persisted contributor-wall posts on the
 	// hub data volume. 0/unset resolves to the dashboard's 90-day default.
 	ContributeWallRetentionDays int `yaml:"contribute_wall_retention_days,omitempty"`

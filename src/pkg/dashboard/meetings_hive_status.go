@@ -14,8 +14,9 @@ import (
 // "Betty, how many open issues are there?" is answered from the same
 // in-memory status the Overview tiles and the dashboard chat's grounded
 // answers read (s.status via chatBuildSnapshot), in-process and in
-// milliseconds, instead of going to the research agents. Nothing is
-// fetched and nothing is written.
+// milliseconds, instead of going to the research agents. Only the
+// default-branch build is fetched (meetings_hive_build.go) and nothing is
+// written.
 
 const (
 	// hiveStatusMaxListed bounds each named list (working agents, recent
@@ -34,7 +35,7 @@ const (
 var errHiveStatusUnavailable = errors.New("hive status is still initializing")
 
 // HiveStatusBrief is the hive's live state as a few plain sentences for
-// the meeting attendee: open and actionable issues and PRs, held and
+// the meeting attendee: the default-branch build, open and actionable issues and PRs, held and
 // blocked counts, items awaiting a decision, agents (working, paused,
 // blocked) and what they are doing or last finished, and the newest open
 // PRs.
@@ -50,7 +51,8 @@ func (s *Server) HiveStatusBrief(ctx context.Context) (string, error) {
 	s.cardFixDispatch(now.UTC())
 	status = hiveStatusEnriched(status, s.statusWithOverviewBands(status, now.UTC()))
 	snap := chatBuildSnapshot(status, "", now, nil)
-	return hiveStatusBrief(status, snap, now), nil
+	// The build leads, so the length bound never cuts it.
+	return chatTruncate(s.hiveStatusBuild(ctx)+hiveStatusBrief(status, snap, now), hiveStatusMaxChars), nil
 }
 
 // hiveStatusEnriched is the status as /api/status serves it: s.status is

@@ -357,6 +357,17 @@
     function complianceSparkline(points) {
       const pts = (points || []).slice(-COMPLIANCE_SPARK_MAX);
       if (!pts.length) return '<span class="cmp-note">No runs in range</span>';
+      // RFC #22969 S-15: a skin may switch the posture strip to another
+      // chart kind; the default (the status bar strip below) renders
+      // exactly as before when the skin does not override it. Statuses map
+      // to heat values so any kind can draw them: pass 0, fail 1, skip 2,
+      // error 3.
+      const RANK = { pass: 0, fail: 1, skip: 2, error: 3 };
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('compliance.trend', {
+        values: pts.map(p => RANK[String(p.status || '')] != null ? RANK[String(p.status || '')] : 3),
+        times: pts.map(p => Date.parse(p.at)).map(t => (isFinite(t) ? t : null))
+      }, { ariaLabel: 'compliance posture history: last ' + pts.length + ' results' });
+      if (skinned) return skinned;
       const bars = pts.map(p => {
         const status = String(p.status || '');
         return '<span class="cmp-spark-bar cmp-spark-' + esc(status) + '" title="' + esc(complianceTime(p.at) + ' — ' + status) + '"></span>';

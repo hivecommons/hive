@@ -44,9 +44,9 @@ func TestPromptTellsReviewerToReadBodyAndDiff(t *testing.T) {
 		t.Fatal("prompt must offer requires_human when the diff cannot be read")
 	}
 
-	// Reading instructions must not smuggle in the publish path, which stays
-	// opt-in (see TestPromptOmitsPublishByDefault).
-	if strings.Contains(got, "hive-review") {
+	// The default prompt records the verdict, but publishing remains opt-in
+	// (see TestPromptOmitsPublishByDefault).
+	if strings.Contains(got, "--comment --body-file") {
 		t.Fatal("read instruction leaked the publish relay into the default prompt")
 	}
 }

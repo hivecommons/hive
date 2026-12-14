@@ -40,6 +40,36 @@ type Retriever interface {
 	Retrieve(ctx context.Context, query string, terms []string, limit int) []Snippet
 }
 
+// Outcome is why a retriever returned no snippets (or that it did).
+type Outcome string
+
+// Retriever outcomes. A miss means the source had no knowledge for the
+// question; an unavailable source is a transport or service failure and is
+// never a knowledge gap (gaps.go).
+const (
+	OutcomeHit         Outcome = "hit"
+	OutcomeMiss        Outcome = "miss"
+	OutcomeUnavailable Outcome = "unavailable"
+	// OutcomeSkipped means the source did not apply to the question.
+	OutcomeSkipped Outcome = "skipped"
+)
+
+// SourceOutcome is one retriever's result in a retrieval:
+// how many snippets it returned and why it returned none.
+type SourceOutcome struct {
+	Source  string  `json:"source"`
+	Hits    int     `json:"hits"`
+	Outcome Outcome `json:"outcome"`
+}
+
+// OutcomeRetriever is a Retriever that can tell a knowledge miss from a
+// service outage, so a failing third party is not mistaken for a gap in the
+// hive's knowledge.
+type OutcomeRetriever interface {
+	Retriever
+	RetrieveOutcome(ctx context.Context, query string, terms []string, limit int) ([]Snippet, Outcome)
+}
+
 // PublicRetriever marks a retriever whose query leaves the hive for a
 // third party (a search engine, Wikipedia, a weather or release API).
 type PublicRetriever interface {
@@ -63,19 +93,40 @@ func withoutPublic(rs []Retriever) []Retriever {
 // Gather runs every retriever in parallel and returns what arrived before
 // the deadline, in retriever order.
 func Gather(ctx context.Context, rs []Retriever, query string, terms []string, timeout time.Duration) []Snippet {
+	snips, _ := GatherWithOutcomes(ctx, rs, query, terms, timeout)
+	return snips
+}
+
+// GatherWithOutcomes runs every retriever in parallel and returns what
+// arrived before the deadline, in retriever order, and each source's
+// outcome. A retriever that cannot report an outcome is a hit when it
+// returned snippets and a miss otherwise; only a retriever implementing
+// OutcomeRetriever can report a service outage.
+func GatherWithOutcomes(ctx context.Context, rs []Retriever, query string, terms []string, timeout time.Duration) ([]Snippet, []SourceOutcome) {
 	if len(rs) == 0 {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	results := make([][]Snippet, len(rs))
+	outcomes := make([]SourceOutcome, len(rs))
 	done := make(chan int, len(rs))
 	var mu sync.Mutex
 	for i, r := range rs {
 		go func() {
-			hits := r.Retrieve(ctx, query, terms, retrieveLimit)
+			var hits []Snippet
+			out := OutcomeMiss
+			if o, ok := r.(OutcomeRetriever); ok {
+				hits, out = o.RetrieveOutcome(ctx, query, terms, retrieveLimit)
+			} else {
+				hits = r.Retrieve(ctx, query, terms, retrieveLimit)
+				if len(hits) > 0 {
+					out = OutcomeHit
+				}
+			}
 			mu.Lock()
 			results[i] = hits
+			outcomes[i] = SourceOutcome{Source: r.Name(), Hits: len(hits), Outcome: out}
 			mu.Unlock()
 			done <- i
 		}()
@@ -99,10 +150,21 @@ func Gather(ctx context.Context, rs []Retriever, query string, terms []string, t
 	mu.Lock()
 	defer mu.Unlock()
 	var out []Snippet
-	for _, hits := range results {
-		out = append(out, hits...)
+	var outs []SourceOutcome
+	for i := range results {
+		out = append(out, results[i]...)
+		o := outcomes[i]
+		if o.Source == "" {
+			// The source had not reported before the deadline: unavailable,
+			// not a knowledge miss.
+			o.Source = rs[i].Name()
+		}
+		if o.Outcome == "" {
+			o.Outcome = OutcomeUnavailable
+		}
+		outs = append(outs, o)
 	}
-	return out
+	return out, outs
 }
 
 func clip(s string, n int) string {

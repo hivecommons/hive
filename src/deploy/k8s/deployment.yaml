@@ -234,8 +234,13 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
           readinessProbe:
+            # /api/readyz, NOT /api/health: health answers as soon as the
+            # HTTP server is wired, which is mid-boot. Readiness must report
+            # whether the hive can serve real requests, or a rolling update
+            # retires the old pod while the new one is still starting up.
+            # See pkg/dashboard/readiness.go.
             httpGet:
-              path: /api/health
+              path: /api/readyz
               port: dashboard
             initialDelaySeconds: 10
             periodSeconds: 10

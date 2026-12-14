@@ -1,0 +1,116 @@
+# Example: pre-pull the images a kubejob sandbox kick pulls, on every sandbox
+# node, so a kick pod finds them in the node's image cache instead of pulling
+# them cold under job.start_grace_s (#22511, part of #22507). See
+# src/docs/sandbox-isolation.md ("Pre-pulling the kick images on sandbox
+# nodes").
+#
+# A kick pod pulls two images: the hive image (for the hive-relays init
+# container) and the backend image the agent runs in (sandbox.image). On a
+# cold node the hive image alone (about 7 GB) takes close to two minutes, and a
+# large backend image can push the total past the 5 minute start grace, so the
+# kick fails as job_never_started.
+#
+# This is an EXAMPLE, not part of the kustomization. Copy it, then replace
+# every <placeholder>:
+#   <hive-image>         the hive image the hive Deployment runs, pinned by
+#                        digest (registry/hive@sha256:...), the same image the
+#                        hive-relays init container pulls.
+#   <backend-image>      the agent's sandbox.image, pinned by digest. Add one
+#                        init container per extra backend image.
+#   <pull-secret>        the SAME Secret names the kick pod carries: hive's own
+#                        pod imagePullSecrets, the Job service account's
+#                        imagePullSecrets, and sandbox.job.image_pull_secrets.
+#                        Without them a private pull fails `unauthorized` and
+#                        sits in ImagePullBackOff.
+#   nodeSelector / tolerations   the same values as sandbox.job.node_selector
+#                        and sandbox.job.tolerations, so the images land on the
+#                        nodes kicks are scheduled to.
+#
+# It runs in the namespace the kick Jobs run in (hive's namespace), because
+# imagePullSecrets name Secrets in the pod's own namespace.
+#
+#   kubectl -n hive apply -f hive-sandbox-image-prepull.yaml
+#   kubectl -n hive rollout status ds/hive-sandbox-image-prepull
+#
+# When a tag moves the cached image goes stale and IfNotPresent will not pull
+# it again. Pin by digest and update the digests on every hive upgrade or
+# backend image change; the DaemonSet then rolls and pulls the new images.
+# With a moving tag instead, run `kubectl rollout restart` on the DaemonSet
+# after each upgrade (IfNotPresent still keeps the old image, so a moving tag
+# needs imagePullPolicy: Always here).
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: hive-sandbox-image-prepull
+  labels:
+    app.kubernetes.io/name: hive-sandbox-image-prepull
+    app.kubernetes.io/part-of: hive
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hive-sandbox-image-prepull
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hive-sandbox-image-prepull
+        app.kubernetes.io/part-of: hive
+    spec:
+      # The same Secret names the kick pod gets (see the header).
+      imagePullSecrets:
+        - name: <pull-secret>
+      # The same placement as sandbox.job.node_selector / tolerations.
+      nodeSelector:
+        <sandbox-node-label-key>: <sandbox-node-label-value>
+      tolerations:
+        - key: <sandbox-node-taint-key>
+          operator: Exists
+          effect: NoSchedule
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      # One init container per image. Each only has to start, which makes the
+      # kubelet pull the image; the command exits at once. Use a command the
+      # image has: `true`, or `sh -c "exit 0"`. An image without either needs
+      # an entrypoint that exits on its own.
+      initContainers:
+        - name: prepull-hive
+          image: <hive-image>
+          imagePullPolicy: IfNotPresent
+          command: ["true"]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+        - name: prepull-backend
+          image: <backend-image>
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "exit 0"]
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+          securityContext: *restricted
+      # A tiny container that keeps the pod on the node after the pulls, so
+      # the pod stays Running instead of restarting the init containers, and
+      # the kubelet's image garbage collection keeps seeing the images as used.
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {cpu: 10m, memory: 16Mi}
+          securityContext: *restricted

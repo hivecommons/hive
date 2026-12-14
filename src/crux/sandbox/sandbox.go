@@ -44,11 +44,29 @@ type LaunchSpec struct {
 	NetworkNone    bool
 	ReadOnly       bool
 	// PidsLimit caps processes in the container; zero means DefaultPidsLimit.
-	PidsLimit     int
+	PidsLimit int
+	// MemoryLimit is podman --memory in bytes; zero passes no memory limit.
+	// MemorySwap is podman --memory-swap (memory plus swap) in bytes; it is
+	// only passed with MemoryLimit, and zero leaves podman's default.
+	MemoryLimit int64
+	MemorySwap  int64
+	// CPUs is podman --cpus; zero passes no CPU limit (#22206).
+	CPUs float64
+	// Mounts adds host paths beside the workspace mount. A profile's mounts
+	// arrive here unchanged.
+	Mounts        []Mount
 	ClineProvider *cline.ProviderFile
 	// OnStarted reports that the launcher accepted the run, not merely that
 	// the manager queued it. Called at most once.
 	OnStarted func()
+
+	// VenvEntryDir is this run's own entry in the shared, content-addressed
+	// venv cache (CACHE_ROOT/KEY). When set, the launcher bind-mounts only
+	// that entry read-write at the SAME absolute path inside the sandbox, so
+	// a workspace's .venv symlink resolves there (#21499) while the sibling
+	// entries stay out of reach (#23309). Empty disables the shared cache for
+	// this run.
+	VenvEntryDir string
 	// Relays asks the launcher to supply hive's sandbox relays (RelayNames)
 	// on PATH inside the sandbox (#18512). Set for agent kicks only.
 	Relays bool
@@ -56,6 +74,9 @@ type LaunchSpec struct {
 	// read-only at RelayMountPath. PodmanLauncher.Run stages it when Relays
 	// is set; PodmanArgs mounts it and wraps the command when it is non-empty.
 	RelayHostDir string
+	// Broker registers a Substrate actor with hive's phase-3 broker for the
+	// run (#17933). Only the Substrate launcher reads it; nil runs phase 2.
+	Broker *BrokerLaunch
 }
 
 type Result struct {
@@ -66,10 +87,13 @@ type Result struct {
 	// tell (the Job runtime); empty otherwise.
 	Node string
 	// FailReason is set when the run failed before the agent ran:
-	// FailReasonNodeUnhealthy or FailReasonWaitingForNode (the
-	// infrastructure's reason), or FailReasonSetupFailed (sandbox.setup).
-	// Empty for every other outcome.
+	// FailReasonNodeUnhealthy, FailReasonWaitingForNode,
+	// FailReasonJobNeverStarted or FailReasonJobStartStalled (the
+	// infrastructure's reasons), or FailReasonSetupFailed (sandbox.setup). Empty for every other outcome.
 	FailReason string
+	// FailDetail is a bounded, stable (no pod name, no elapsed time) detail
+	// for FailReason, so a caller can key a report on it. Empty otherwise.
+	FailDetail string
 }
 
 type Launcher interface {
@@ -215,12 +239,40 @@ func PodmanArgs(spec LaunchSpec) ([]string, error) {
 		pids = DefaultPidsLimit
 	}
 	args = append(args, "--pids-limit="+strconv.Itoa(pids))
+	if spec.MemoryLimit > 0 {
+		args = append(args, "--memory="+strconv.FormatInt(spec.MemoryLimit, 10))
+		if spec.MemorySwap >= spec.MemoryLimit {
+			args = append(args, "--memory-swap="+strconv.FormatInt(spec.MemorySwap, 10))
+		}
+	}
+	if spec.CPUs > 0 {
+		args = append(args, "--cpus="+strconv.FormatFloat(spec.CPUs, 'f', -1, 64))
+	}
 	if posture.RequireHardened(os.Getenv) {
 		// Not a secret, so the value may sit on the command line; the
 		// sandbox entry point fails the kick on any containment gap.
 		args = append(args, "--env", posture.RequireHardenedEnv+"=1")
 	}
 	args = append(args, "-v", filepath.Clean(spec.Workspace)+":"+mount+":Z")
+	for _, m := range spec.Mounts {
+		if err := validateMount(m); err != nil {
+			return nil, err
+		}
+		option := filepath.Clean(m.Source) + ":" + filepath.Clean(m.Target) + ":Z"
+		if m.ReadOnly {
+			option = filepath.Clean(m.Source) + ":" + filepath.Clean(m.Target) + ":ro,Z"
+		}
+		args = append(args, "-v", option)
+	}
+	if strings.TrimSpace(spec.VenvEntryDir) != "" {
+		// Same path inside and out: the task's .venv symlink is absolute.
+		// Only this kick's entry is mounted, never the cache root. The entry
+		// is shared by concurrent containers, so it takes the shared SELinux
+		// label (:z); :Z would relabel it private to the latest container
+		// and lock the earlier ones out mid-kick (#23309).
+		entry := filepath.Clean(spec.VenvEntryDir)
+		args = append(args, "-v", entry+":"+entry+":z")
+	}
 	if spec.ClineProvider != nil {
 		extra, err := clineProviderArgs(spec, mount, workdir)
 		if err != nil {

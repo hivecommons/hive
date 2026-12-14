@@ -255,19 +255,24 @@ func TestNativeObservationRequiredDoesNotRememberRateLimit(t *testing.T) {
 	}
 }
 
-// ReadBranchRules and the native-queue observation share the entry; a 403
-// that ReadBranchRules remembers does not stand in for the native read.
+// ReadBranchRules, native-queue observation, RequiredStatusCheckPolicy and
+// classicRequiresConversationResolution share one "branch not protected"
+// entry; a 403 that ReadBranchRules remembers does not stand in for the other
+// readers.
 func TestClassicNotProtectedSharedByLaneReaders(t *testing.T) {
 	t.Run("not protected", func(t *testing.T) {
+		t.Cleanup(resetRequiredChecksForbiddenCacheForTest(time.Now, time.Hour))
 		resetBranchRulesClassicCacheForTest(t, time.Now, time.Hour)
 		api := newClassicChecksAPI(t, classicAnswer(http.StatusNotFound, classicNotProtected), rulesetStrict)
 		rules := ReadBranchRules(context.Background(), api.client, "o", "r", "main", nil, false)
 		_, nativeKnown := (&Client{client: api.client}).nativeObservationRequired(context.Background(), "o", "r", "main")
+		policyReq, policyKnown, _, _, policySource, _ := RequiredStatusCheckPolicy(context.Background(), api.client, "o", "r", "main", nil, false)
+		conv := classicRequiresConversationResolution(context.Background(), api.client, "o", "r", "main")
 		if n := api.classic.Load(); n != 1 {
-			t.Fatalf("classic calls = %d, want 1 across both readers", n)
+			t.Fatalf("classic calls = %d, want 1 across all readers", n)
 		}
-		if !rules.Known || !nativeKnown {
-			t.Fatalf("answers: rules=%+v native known=%v", rules, nativeKnown)
+		if !rules.Known || !nativeKnown || !policyKnown || policySource != "rules" || !policyReq["test"] || !conv.known || conv.required {
+			t.Fatalf("answers: rules=%+v nativeKnown=%v policy=(%v,%v,%q) conv=%+v", rules, nativeKnown, policyReq, policyKnown, policySource, conv)
 		}
 	})
 	t.Run("forbidden", func(t *testing.T) {
@@ -283,40 +288,163 @@ func TestClassicNotProtectedSharedByLaneReaders(t *testing.T) {
 	})
 }
 
-// The required-check policy does not use the remembered answer. There a
-// failed rules read after "not protected" counts as known-empty, so a
-// remembered answer would turn an outage (the classic read failing too) into
-// known-empty. Every read asks the classic endpoint, and once everything
-// fails the policy falls back to config or unknown exactly as before.
-func TestRequiredStatusCheckPolicyDoesNotUseClassicNotProtectedCache(t *testing.T) {
+// RequiredStatusCheckPolicy remembers "Branch not protected" for
+// HIVE_CLASSIC_NOT_PROTECTED_TTL so ruleset-only repositories do not pay a
+// billed 404 on every pass (hivecommons/hive#23224), while still reading
+// rulesets on every call and never treating a rules-read error as
+// "nothing required" (falling back to config or unknown instead).
+func TestRequiredStatusCheckPolicyRemembersBranchNotProtectedAndFailsClosedOnRulesError(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		rulesBody   string
 		configKnown bool
+		wantInitSrc string
 		wantKnown   bool
 		wantSource  string
 	}{
-		{"no config is unknown", false, false, "none"},
-		{"config is the fallback", true, true, "config"},
+		{"unprotected, no config is unknown on outage", `[]`, false, "protection-unprotected", false, "none"},
+		{"unprotected, config is fallback on outage", `[]`, true, "protection-unprotected", true, "config"},
+		{"ruleset-only, no config is unknown on outage", rulesetStrict, false, "rules", false, "none"},
+		{"ruleset-only, config is fallback on outage", rulesetStrict, true, "rules", true, "config"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(resetRequiredChecksForbiddenCacheForTest(time.Now, time.Hour))
-			resetBranchRulesClassicCacheForTest(t, time.Now, time.Hour)
-			api := newClassicChecksAPI(t, classicAnswer(http.StatusNotFound, classicNotProtected), `[]`)
+			now := time.Unix(1_800_000_000, 0)
+			t.Cleanup(resetRequiredChecksForbiddenCacheForTest(func() time.Time { return now }, time.Hour))
+			resetBranchRulesClassicCacheForTest(t, func() time.Time { return now }, time.Hour)
+			api := newClassicChecksAPI(t, classicAnswer(http.StatusNotFound, classicNotProtected), tc.rulesBody)
 			config := map[string]bool{"ci": true}
-			for i := 0; i < 2; i++ {
-				_, known, _, _, source, _ := RequiredStatusCheckPolicy(context.Background(), api.client, "o", "r", "main", config, tc.configKnown)
-				if !known || source != "protection-unprotected" {
-					t.Fatalf("read %d = known %v source %q, want known-empty protection-unprotected", i, known, source)
+
+			for i := 0; i < 3; i++ {
+				req, known, _, _, source, _ := RequiredStatusCheckPolicy(context.Background(), api.client, "o", "r", "main", config, tc.configKnown)
+				if !known || source != tc.wantInitSrc {
+					t.Fatalf("read %d = req %v known %v source %q, want known source %q", i, req, known, source, tc.wantInitSrc)
 				}
 			}
+			if n := api.classic.Load(); n != 1 {
+				t.Fatalf("classic calls across 3 healthy reads = %d, want 1", n)
+			}
+			if n := api.rules.Load(); n != 3 {
+				t.Fatalf("rules calls across 3 healthy reads = %d, want 3", n)
+			}
+
+			// Outage: rules endpoint returns 503. Must NOT return known-empty
+			// protection-unprotected, and must not pay another classic 404.
 			api.failing.Store(true)
 			required, known, fromConfig, _, source, _ := RequiredStatusCheckPolicy(context.Background(), api.client, "o", "r", "main", config, tc.configKnown)
 			if known != tc.wantKnown || source != tc.wantSource || fromConfig != tc.configKnown {
 				t.Fatalf("read during outage = required %v known %v source %q fromConfig %v, want known %v source %q (not known-empty)", required, known, source, fromConfig, tc.wantKnown, tc.wantSource)
 			}
-			if n := api.classic.Load(); n != 3 {
-				t.Fatalf("classic calls = %d, want 3 (the policy path never replays not-protected)", n)
+			if n := api.classic.Load(); n != 1 {
+				t.Fatalf("classic calls during outage = %d, want 1", n)
+			}
+
+			// Recovery after TTL expiry re-queries classic protection once.
+			api.failing.Store(false)
+			now = now.Add(defaultClassicNotProtectedTTL + time.Second)
+			_, known, _, _, source, _ = RequiredStatusCheckPolicy(context.Background(), api.client, "o", "r", "main", config, tc.configKnown)
+			if !known || source != tc.wantInitSrc {
+				t.Fatalf("read after TTL = known %v source %q, want known source %q", known, source, tc.wantInitSrc)
+			}
+			if n := api.classic.Load(); n != 2 {
+				t.Fatalf("classic calls after TTL = %d, want 2", n)
 			}
 		})
+	}
+}
+
+// Even on a cold cache (live "Branch not protected") or a rules-only failure,
+// a non-404 rules-read error is never treated as "nothing required".
+func TestRequiredStatusCheckPolicyRulesErrorOnlyIsNeverNothingRequired(t *testing.T) {
+	t.Cleanup(resetRequiredChecksForbiddenCacheForTest(time.Now, time.Hour))
+	resetBranchRulesClassicCacheForTest(t, time.Now, time.Hour)
+
+	var classicCalls, rulesCalls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/o/r/branches/main/protection/required_status_checks":
+			classicCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(classicNotProtected))
+		case "/repos/o/r/rules/branches/main":
+			rulesCalls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"message":"unavailable"}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClientForTest(srv.URL, "o", []string{"o/r"}, nil)
+	for i := 0; i < 2; i++ {
+		req, known, fromConfig, _, source, _ := RequiredStatusCheckPolicy(context.Background(), c.client, "o", "r", "main", nil, false)
+		if known || fromConfig || source != "none" || req != nil {
+			t.Fatalf("read %d = (%v,%v,%v,%q), want (nil,false,false,\"none\")", i, req, known, fromConfig, source)
+		}
+	}
+	if got := classicCalls.Load(); got != 1 {
+		t.Fatalf("classic calls = %d, want 1", got)
+	}
+	if got := rulesCalls.Load(); got != 2 {
+		t.Fatalf("rules calls = %d, want 2", got)
+	}
+}
+
+// A branch_protection_rule webhook drops the remembered "Branch not protected"
+// entry for that repository (without touching 403 permission entries), so
+// newly added classic protection is picked up immediately.
+func TestBranchProtectionRuleWebhookDropsClassicNotProtectedCache(t *testing.T) {
+	t.Cleanup(resetRequiredChecksForbiddenCacheForTest(time.Now, time.Hour))
+	resetBranchRulesClassicCacheForTest(t, time.Now, time.Hour)
+
+	var classicCalls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/o/r/branches/main/protection/required_status_checks":
+			classicCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(classicNotProtected))
+		case "/repos/o/r/rules/branches/main":
+			_, _ = w.Write([]byte(rulesetStrict))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClientForTest(srv.URL, "o", []string{"o/r"}, nil)
+	forbiddenKey := requiredChecksForbiddenCacheKey(c.client, "o", "r", "release")
+	sharedBranchRulesClassicCache.put(forbiddenKey, &gh.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden},
+		Message:  "Resource not accessible by integration",
+	})
+
+	for i := 0; i < 2; i++ {
+		req, known, _, _, source, _ := RequiredStatusCheckPolicy(context.Background(), c.client, "o", "r", "main", nil, false)
+		if !known || source != "rules" || !req["test"] {
+			t.Fatalf("read %d = (%v,%v,%q), want rules/{test}", i, req, known, source)
+		}
+	}
+	if got := classicCalls.Load(); got != 1 {
+		t.Fatalf("classic calls before webhook = %d, want 1", got)
+	}
+
+	if _, err := c.HandleWebhookEvent("branch_protection_rule", []byte(`{"action":"created","repository":{"full_name":"o/r"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if sharedBranchRulesClassicCache.get(forbiddenKey) == nil {
+		t.Fatal("branch_protection_rule webhook dropped a remembered 403 entry, want only not-protected dropped")
+	}
+
+	_, known, _, _, source, _ := RequiredStatusCheckPolicy(context.Background(), c.client, "o", "r", "main", nil, false)
+	if !known || source != "rules" {
+		t.Fatalf("read after webhook = known %v source %q, want known rules", known, source)
+	}
+	if got := classicCalls.Load(); got != 2 {
+		t.Fatalf("classic calls after webhook = %d, want 2", got)
 	}
 }

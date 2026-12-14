@@ -252,10 +252,8 @@ func TestSeedOpenItemsFromForge(t *testing.T) {
 	}
 }
 
-// The SPA side of the same contract: the Overview sidebar pill prints the
-// tile's totals and the activity monitor's header prints the tracker's
-// open_issues/open_prs — fed from one status snapshot they are the same
-// numbers, stale or not.
+// The sidebar, tiles and Activity Monitor count the same last-good rows
+// and identify them as stale.
 func TestOpenItemsPillAndTrackerHeaderDerivation(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
@@ -290,9 +288,10 @@ const prSlices = ['waiting', 'eligible', 'blocked', 'in-review', 'open', 'draft'
 renderOverviewKPIs(status.repos, issueSlices, prSlices, { showKPIs: true });
 const pillEl = document.getElementById('overview-sidebar-badge');
 const tile = status.overviewTotals;
-assert.strictEqual(pillEl.textContent, 'BP = ' + tile.issues.forge + '/' + tile.prs.forge, 'pill mirrors the tile');
+assert.strictEqual(pillEl.textContent, 'BP = ' + tile.issues.forge + '/' + tile.prs.forge);
+assert.match(pillEl.title, /stale since .+ · serving last-good/);
 assert.strictEqual(pillEl.hidden, false);
-assert.ok(pillEl.title.includes('stale since'), 'pill title names the last-good state: ' + pillEl.title);
+assert.ok(tracker.open_counts_stale_reason, 'tracker marks the same snapshot stale');
 assert.strictEqual(tile.issues.forge, status.openItems.issues);
 assert.strictEqual(tile.prs.forge, status.openItems.prs);
 const open = stageTrackerOpenCounts(tracker);
@@ -406,5 +405,49 @@ func TestOpenItemsZeroIssuesBesideOpenPRsIsSyncingNotZero(t *testing.T) {
 	markIssuesSyncing(&r, "2026-10-22T16:23:00Z")
 	if !r.IssuesSyncing || r.CountsStaleSince != "2026-10-22T16:23:00Z" {
 		t.Fatalf("stale repo = %+v, want syncing with the supplied since", r)
+	}
+}
+
+// A PR carried by an open stack PR (hivecommons/hive#22615) is counted in
+// its own bucket, not in the safety remainder.
+func TestRebuildPRBreakdownCountsCarried(t *testing.T) {
+	got := rebuildPRBreakdown([]openItemRef{
+		{Kind: "pr", Number: 1},
+		{Kind: "pr", Number: 2, Sidelined: true, Bucket: "carried", Reason: "Carried in #9"},
+		{Kind: "pr", Number: 3, Sidelined: true, Bucket: "carried", Reason: "Held; Carried in #9"},
+		{Kind: "pr", Number: 4, Sidelined: true, Bucket: "draft"},
+	})
+	want := github.RepoPRBreakdown{Actionable: 1, Carried: 2, Draft: 1}
+	if got != want {
+		t.Fatalf("rebuildPRBreakdown = %+v, want %+v", got, want)
+	}
+}
+
+func TestBuildRepos_CIPressureOnCardAndStatusJSON(t *testing.T) {
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"hive"}}}
+	github.SetCIPressure(map[string]github.CIPressureStatus{
+		"hive": {Level: "busy", Queued: 6, InProgress: 2, OldestQueuedAgeS: 720},
+	})
+	defer github.SetCIPressure(nil)
+	repos := buildReposWithForge(cfg, &github.ActionableResult{}, governor.State{}, nil)
+	if len(repos) != 1 || repos[0].CIPressure == nil {
+		t.Fatalf("repo card missing ciPressure: %+v", repos)
+	}
+	raw, err := json.Marshal(repos[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		CIPressure struct {
+			Level            string `json:"level"`
+			Queued           int    `json:"queued"`
+			OldestQueuedAgeS int64  `json:"oldestQueuedAgeS"`
+		} `json:"ciPressure"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.CIPressure.Level != "busy" || out.CIPressure.Queued != 6 || out.CIPressure.OldestQueuedAgeS != 720 {
+		t.Fatalf("payload = %s", raw)
 	}
 }

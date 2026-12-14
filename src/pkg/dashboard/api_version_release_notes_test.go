@@ -290,6 +290,39 @@ func TestReleaseNotesUsesHubCacheForHostedSpoke(t *testing.T) {
 	}
 }
 
+// A self-hosted hive points Hub.URL at the public hub, which rejects its proof
+// with 401 (#21560); the notes must still come from the public changelog.
+func TestReleaseNotesFallsBackWhenHubRejectsSpoke(t *testing.T) {
+	f := &rnStubFetcher{files: map[string]string{
+		rnFromSHA + ":CHANGELOG.md": rnOldLog,
+		rnToSHA + ":CHANGELOG.md":   rnNewLog,
+	}}
+	s := rnSetup(t, f)
+	hubCalls := 0
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hubCalls++
+		http.Error(w, `{"error":"spoke release-notes proof rejected"}`, http.StatusUnauthorized)
+	}))
+	t.Cleanup(hub.Close)
+	s.deps.Config.Hub.URL = hub.URL
+	s.deps.Config.HiveID = "self-hosted"
+	s.authToken = "self-hosted-proof"
+
+	out := rnDecode(t, doGet(s, "/api/version/release-notes?from="+rnFromSHA+"&to="+rnToSHA))
+	if hubCalls != 1 {
+		t.Fatalf("hubCalls = %d, want 1", hubCalls)
+	}
+	if out["source"] != "changelog" {
+		t.Fatalf("source = %v, want changelog (error %v)", out["source"], out["error"])
+	}
+	if _, ok := out["error"]; ok {
+		t.Errorf("unexpected error: %v", out["error"])
+	}
+	if secs, _ := out["sections"].([]any); len(secs) != 1 {
+		t.Errorf("sections = %v, want the v5.145.0 section", out["sections"])
+	}
+}
+
 func TestReleaseNotesFailuresNotCached(t *testing.T) {
 	f := &rnStubFetcher{files: map[string]string{}}
 	s := rnSetup(t, f)

@@ -107,8 +107,38 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// so dashboard releases record the reviewed head in the same ledger used
 	// by the governor (hivecommons/hive#20164), plus pkg/taskworkflow, whose
 	// engine, store and token store the /api/task-workflows handlers answer
-	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645).
-	const maxDashboardInternalImports = 83
+	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645),
+	// plus pkg/apphealth, whose permission requirement table and App settings
+	// URL the App permission preflight banners share with the 412 remedy, so
+	// the two cannot drift (hivecommons/hive#22441), plus pkg/autobalance,
+	// whose queue-effect classes, Drain mode state and deterministic
+	// suggestion pass the /api/producers/hold and /api/flow-balance handlers
+	// answer from, so the producer policy cannot drift from the balancer
+	// (hivecommons/hive#22459), plus pkg/consolediag, the contributor console
+	// diagnostics store whose one read serves the dashboard view, the
+	// dashboard download and the admin MCP log_read, so the three cannot
+	// drift (hivecommons/hive#22612), plus pkg/cipressure, whose published
+	// closeness facts rank the contribute hub's fix queue while a repo's CI
+	// is saturated (hivecommons/hive#22651), plus pkg/dashboard/skin, whose
+	// built-in skins (the theme presets wrapped as hive/<id>) the /api/skins
+	// and /api/skin.css handlers list and compile; theme types and CSS still
+	// reach the dashboard through pkg/config (hivecommons/hive#22993), plus
+	// pkg/skinlib for the verified-install store behind the marketplace
+	// install, rollback and auto-update routes, plus pkg/spoke for the
+	// Ed25519 skin-signature contract those installs verify (RFC #22969),
+	// plus pkg/dashboard/theme, whose ModeTokens export gives /api/widget/skin
+	// the same per-mode token values theme.CSS writes so the Übersicht widget
+	// renders the look identically outside the dashboard document, plus
+	// pkg/dashboard/ubersichtwidget for the canonical widget source the
+	// /api/widget/export route bakes a minted token into (RFC #22969 S-51),
+	// plus pkg/spekmarker, whose Parse/Format let Publish spec keep the
+	// spek:publish provenance marker in the canonical form the claim and
+	// stage paths read (hivecommons/hive#23558), plus
+	// pkg/dashboard/linuxwidget for the KDE Plasma and GNOME widget packages
+	// /api/widget/export builds for a Linux desktop target, each with its own
+	// named widget key
+	// (hivecommons/hive#23679).
+	const maxDashboardInternalImports = 94
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

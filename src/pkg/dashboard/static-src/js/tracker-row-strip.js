@@ -517,7 +517,9 @@
       // holder's own kind icon stands where the actor icon would
       // (hivecommons/hive#15541).
       const holderKind = claimant ? stageTrackerClaimantIconKind(claimant) : '';
-      const holderIco = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      // The holder's clanker counts ride the icon's own hover (hivecommons/hive#22383).
+      const holderIco = holderSvg && claimant.login && typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(holderSvg, claimant.login) : holderSvg;
       // Static chevrons carry no data-motion: the CSS only animates the two
       // moving buckets. The hive-acting pulse needs an agent actually on
       // the item (tracker-cues: working); a hive stage with nobody on it is
@@ -580,7 +582,7 @@
           if (sg.blocked) tip += ' — ' + stageTrackerBlockedTip(item);
           if (sg.draft) tip += ' — ' + STAGE_TRACKER_DRAFT_TIP;
           if (sg.isNew && typeof stageTrackerNewLines === 'function') tip = (typeof stageTrackerOpenTriageNeeded === 'function' && stageTrackerOpenTriageNeeded(item) ? 'Triage needed — ' : 'New — ') + stageTrackerNewLines(item, nowMs).join(' — ');
-          if (sg.needsHuman) tip = STAGE_TRACKER_NEEDS_HUMAN_WORD + ': ' + String((item.needs_human_why && item.needs_human_why.reason) || '').trim() + '. Later stages are not applicable until a person acts.';
+          if (sg.needsHuman) tip = STAGE_TRACKER_NEEDS_HUMAN_WORD + ': ' + String((item.needs_human_why && item.needs_human_why.reason) || '').trim() + (sg.number === 0 ? '. Later stages are not applicable until a person acts.' : '.');
           if (sg.advisory) tip = (item.advisory && item.advisory.caption) || 'Advisory for maintainers · read, then close';
           if (sg.openSince) tip += ' — open since ' + new Date(sg.openSince.ms).toISOString() + (sg.openSince.fromCreated ? ' (opened)' : '');
           // The shared Merge gate word hides 080 vs 095 vs 100; the chevron tooltip carries it.
@@ -772,17 +774,18 @@
     // scrolling sideways when eight chevrons outgrow the sheet.
     function stageTrackerPillSheet(key) {
       const panel = document.getElementById('activity-monitor-panel');
-      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`:scope > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
+      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`:scope > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"], :scope > .ham-phone-state > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
       if (!row) return;
-      const stripRow = row.querySelector(':scope > .ham-strip-row');
+      const stripRow = row.querySelector(':scope > .ham-strip-row') || row.querySelector(':scope > .ham-phone-state > .ham-strip-row');
       const pill = stripRow && stripRow.querySelector(':scope > .ham-pill');
       const caption = row.querySelector(':scope > .ham-current-stage');
-      const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num');
+      const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num, .ham-phone-line .ham-ref');
       const active = stripRow && stripRow.querySelector('.ham-seg.active');
       const title = (head ? head.textContent.trim() + ' · ' : '') + (pill ? pill.querySelector('.ham-pill-label').textContent : 'Pipeline progress');
       // The phone card clamps the head to two lines and the needs-human note
       // to one (hivecommons/hive#17161); the sheet carries them in full.
-      const fullTitle = [...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean).join(' · ');
+      const fullTitle = ([...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean)
+        .concat([...row.querySelectorAll(':scope > .ham-phone-title .ham-phone-title-text')].map(n => n.textContent.trim()).filter(Boolean))).join(' · ');
       const note = row.querySelector(':scope > .ham-human-context .cue-event-text') || row.querySelector(':scope > .ham-human-context > span');
       const overlay = document.createElement('div');
       overlay.className = 'hive-dialog-overlay';

@@ -66,11 +66,14 @@ import (
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/jev"
 	"github.com/hivecommons/hive/pkg/keystore"
+	"github.com/hivecommons/hive/pkg/skinlib"
 	// Registers the "openbao" keystore provider (HIVE_KEYSTORE_PROVIDER=openbao, #18216).
 	_ "github.com/hivecommons/hive/pkg/keystore/openbao"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/maintainernotes"
 	"github.com/hivecommons/hive/pkg/matrix"
+	"github.com/hivecommons/hive/pkg/meetings/betty"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 	"github.com/hivecommons/hive/pkg/msteams"
 	"github.com/hivecommons/hive/pkg/notify"
@@ -260,6 +263,15 @@ func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.St
 	}
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
+	}
+	// Effective model: runtime override, then pinned model, then config —
+	// the precedence AgentActivityFor uses on the spoke heartbeat path.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
 	}
 	if sf, ok := mgr.StartFailureState(name); ok && strings.TrimSpace(sf.Reason) != "" && sf.Count > 0 {
 		act.StartFailureReason = sf.Reason
@@ -835,7 +847,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 			b.logger.Info("repo paused — agents will not write to it or be handed work on it", attrs...)
 		}
 	}
-	for _, warning := range config.PausedRepoWarnings(b.cfg) {
+	for _, warning := range config.NewPausedRepoWarnings(b.cfg) {
 		b.logger.Warn("per-repo pause config", "issue", warning)
 	}
 	// Per-repo custom agents (#6204). Name the scoped agents at boot: which
@@ -1054,6 +1066,15 @@ func (b *boot) wireBootClosures() {
 			if proc.BackendOverride != "" {
 				act.Backend = proc.BackendOverride
 			}
+			// Effective model, as in AgentActivityFor: runtime override,
+			// then pinned model, then config.
+			act.Model = proc.Config.Model
+			if proc.PinnedModel != "" {
+				act.Model = proc.PinnedModel
+			}
+			if proc.ModelOverride != "" {
+				act.Model = proc.ModelOverride
+			}
 			spoke.ApplyBackendAuth(&act, b.agentMgr, name, proc)
 			if proc.StartedAt != nil {
 				act.StartedAt = *proc.StartedAt
@@ -1131,6 +1152,7 @@ func (b *boot) wireBootClosures() {
 		return &dashboard.Dependencies{
 			Config:            b.cfg,
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
@@ -1158,6 +1180,7 @@ func (b *boot) wireBootClosures() {
 			NewLinearAgent:       newLinearAgentGateway(b.logger),
 			LinearStoredViewerID: linearStoredViewerID,
 			MentionWebhook:       b.mentionWebhook,
+			MentionEvent:         b.mentionEventFunc(),
 			MentionStore:         b.mentionStore,
 			DelegateDecider:      newDelegateDeciderRunner(func() *config.Config { return b.cfg }),
 			ChatGrounder:         newChatGroundingRunner(func() *config.Config { return b.cfg }),
@@ -1186,6 +1209,7 @@ func (b *boot) wireBootClosures() {
 			},
 			StageEngineStatus:       func() stageengine.Status { return stageEngineStatus(b.cfg, b.ghClient, b.logger) },
 			ReviewerAutoscaleStatus: func() autoscale.Status { return reviewerAutoscaler.Status() },
+			ScannerAutoscaleStatus:  func() autoscale.Status { return scannerAutoscaler.Status() },
 			ReviewEvents:            b.reviewEvents,
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
@@ -1560,6 +1584,10 @@ func (b *boot) bootGovernor() {
 	// Dashboard login now requests no scope and no user write-token is persisted.
 
 	b.gov = governor.New(b.cfg.Governor, b.cfg.EnabledAgents(), b.logger)
+	// #22337: a kick that repeats the same no-op outcome parks its item
+	// needs-human with one comment instead of being re-kicked at the backoff
+	// cap forever.
+	b.gov.SetKickNoProgressObserver(kickNoProgressParker(b.ctx, func() *github.Client { return b.ghClient }, b.logger))
 	// Default mode thresholds scale with how many repos the hive watches, so
 	// the mode ladder means the same thing on a 3-repo hive as on a 39-repo
 	// one (#3498). Explicit thresholds are unaffected.
@@ -1570,6 +1598,17 @@ func (b *boot) bootGovernor() {
 	// kicks ask agents to write for, from the resolver the issue relay uses.
 	b.sched.SetIssueWritingResolver(b.issueWritingResolver())
 	b.sched.SetSurgeDuration(b.gov.SurgeDuration)
+	// governor.stacked_prs.mode dependent/family (#22846) opens a stack
+	// layer only on a GitHub with native stacks; the probe is cached.
+	b.sched.SetNativeStacksAvailable(func() bool {
+		return b.ghClient != nil && b.ghClient.NativeStacksSupported(b.ctx)
+	})
+	// A same-repo, non-fork PR the relay's ownership record says the relay
+	// opened is a stack prerequisite like an App-authored one (#22907): the
+	// person's-PR base gate already trusts the same record.
+	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
+	})
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the
 	// dashboard prompt editor showed an empty box (hivecommons/hive#7390).
@@ -1717,12 +1756,14 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		Priority:      b.cfg.Knowledge.Primer.Priority,
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
+		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
 		"layers", len(b.cfg.Knowledge.Layers),
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
+		"mmr_lambda", primerCfg.MMRLambda,
 	)
 	return p
 }
@@ -1869,6 +1910,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 			b.githubAppDiag, b.githubAppState = diag, state
 			b.logger.Warn("GitHub App installation does not cover every configured repo", "state", state.String(), "detail", diag)
 		}
+		// The App is not granted Commit statuses write by default (#22015):
+		// say once at boot which status paths run degraded without it.
+		grantCtx, cancelGrant := context.WithTimeout(b.ctx, advisoryEnsureBudget)
+		deps.checkStatusesGrant(grantCtx, b.ghClient)
+		cancelGrant()
 	}
 
 	b.advisoryStore = advisory.NewStore()
@@ -1894,24 +1940,31 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		// and AgentPrimaryRepo to the ones a given agent serves (#6204) — so a
 		// pause taken or a scope edited mid-run reaches the next agent launch
 		// without rebuilding this context.
-		Repos:              b.cfg.Project.Repos,
-		RepoPaused:         b.cfg.IsRepoPaused,
-		AgentRepos:         b.cfg.ReposForAgent,
-		AgentPrimaryRepo:   b.cfg.PrimaryRepoForAgent,
-		PrimaryRepoName:    b.cfg.Project.PrimaryRepo,
-		ACMMLevel:          b.acmmLevel,
-		PRsAllowed:         b.cfg.Project.PRsAllowed(),
-		RepoPRRefusal:      b.sandboxRepoPRRefusal,
-		PolicyDir:          b.policyDirPath,
-		SharedUIDReadToken: b.cfg.GitHub.SharedUIDReadToken,
-		AppAuthoredPRs:     b.cfg.GitHub.AppAuthoredPRsEnabled(),
-		AppBotLogin:        b.cfg.GitHub.BotLogin(),
-		AppBotUserID:       b.appBotUserIDResolver(),
-		TaskMCPURL:         b.taskMCPURLForAgents(),
-		TaskMCPLaunchToken: b.taskMCPLaunchTokenForAgents,
-		BobSessionPrefix:   b.cfg.Governor.Bob.SessionPrefix,
-		ExperimentEnv:      experimentAgentEnv(b.cfg, os.Getenv),
-		NonGitHubForge:     b.nonGitHubForge,
+		Repos:            b.cfg.Project.Repos,
+		RepoPaused:       b.cfg.IsRepoPaused,
+		AgentRepos:       b.cfg.ReposForAgent,
+		AgentPrimaryRepo: b.cfg.PrimaryRepoForAgent,
+		PrimaryRepoName:  b.cfg.Project.PrimaryRepo,
+		ACMMLevel:        b.acmmLevel,
+		PRsAllowed:       b.cfg.Project.PRsAllowed(),
+		RepoPRRefusal:    b.sandboxRepoPRRefusal,
+		// Opt-in per repo (#22190): nil for every repo that has not turned
+		// sparse_checkout_ignore_paths on and for lanes that need the whole
+		// tree, so those kicks clone exactly as before.
+		SparseCheckoutPatterns: func(agent, repo string) []string {
+			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
+		},
+		PolicyDir:            b.policyDirPath,
+		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
+		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
+		AppBotLogin:          b.cfg.GitHub.BotLogin(),
+		AppBotUserID:         b.appBotUserIDResolver(),
+		TaskMCPURL:           b.taskMCPURLForAgents(),
+		TaskMCPLaunchToken:   b.taskMCPLaunchTokenForAgents,
+		BobSessionPrefix:     b.cfg.Governor.Bob.SessionPrefix,
+		ExperimentEnv:        experimentAgentEnv(b.cfg, os.Getenv),
+		NonGitHubForge:       b.nonGitHubForge,
+		PlainTextAgentFooter: func() bool { return b.cfg.Project.PlainTextAgentFooter },
 		InferenceDefaultModel: func(backend string) string {
 			return b.cfg.Governor.DefaultInferenceModel(backend)
 		},
@@ -2372,6 +2425,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		RecordReviewHoldRelease: reviewHoldReleaseRecorder(b.logger),
 		SweepTrigger:            b.sweepTrigger,
 		MergeQueueBases:         hiveMergeQueueBases,
+		SelfSatisfyAudit:        selfSatisfyAuditFunc(func() *dashboard.Server { return b.dashSrv }),
 	}
 	// The stage-label pass's inputs, shared with the governor's automerge
 	// sweep (governorAutoMergeOptions) so the two passes route a PR alike:
@@ -2579,23 +2633,34 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// way hands the queues to the right relays. It stops with b.ctx, which
 	// is all shutdown needs, so its done channel is not joined. It also
 	// serves push-branch requests with the manager's push authorizer,
-	// record_verdict review requests with the manager's review authorizer
-	// (#20292), and answers the other review events and merge requests with a
-	// reason (#19916). Clone
+	// record_verdict and the review events that post to the forge with the
+	// manager's review authorizer (#20292, #22074), claim, close and edit_pr
+	// issue requests (#22074), and merge requests through the repo's
+	// forge.Merger with the same merge-eligible binding the GitHub merge
+	// relay applies (#22074). Clone
 	// requests are served with the manager's clone authorizer when the
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
-			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
+			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
+		relay.pushAppBotIdentity = func() (int64, string) {
+			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
+		}
+		relay.reviewAction = func(a github.AgentAction) {
+			kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a)
+		}
+		relay.verdicts.SetAgentActionHook(relay.reviewAction)
 		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)
 		}
 		_ = deps.startForgeRequestRelay(b.ctx, relay)
 	}
-	// Forgejo repos (#19671): the GitHub sweeps above skip them (RepoOnGitHub),
-	// so they get their own sweeps, which need no GitHub client. A gitea config
+	// Forgejo repos (#19671) and GitLab repos (#22114): the GitHub sweeps above
+	// skip them (RepoOnGitHub), so they get their own sweeps, which need no
+	// GitHub client. A gitea config
 	// pointed at a Forgejo instance gets a one-time hint to switch (#19832).
 	if b.ctx != nil {
 		startForgejoSweeps(b.ctx, func() *config.Config { return b.cfg }, forgejoSweepDeps{
@@ -2693,6 +2758,10 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.gov.SetMode(governor.Mode(b.saved.GovernorMode))
 			b.logger.Info("governor mode restored", "mode", b.saved.GovernorMode)
 		}
+		if b.saved.Boost != nil {
+			b.gov.SeedBoost(b.saved.Boost)
+			b.logger.Info("governor boost restored", "expires_at", b.saved.Boost.ExpiresAt)
+		}
 		if len(b.saved.LastKicks) > 0 {
 			b.gov.SeedLastKicks(b.saved.LastKicks)
 			b.logger.Info("governor last kicks restored", "agents", len(b.saved.LastKicks))
@@ -2726,6 +2795,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 			b.ghClient.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 			b.ghClient.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())
 			if len(b.cfg.Governor.Labels.Exempt) > 0 {
@@ -2784,6 +2854,8 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
+	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
@@ -2842,7 +2914,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge
 	// eligibility.
-	b.startComplexityRunner(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger))
+	b.startComplexityRunner(b.withRefactorBeads(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger)))
 
 	// Wire ioscan input enforcement (opt-in via ioscan.enabled) to the dashboard
 	// audit log so a blocked/redacted issue title surfaces in the existing
@@ -2866,6 +2938,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 			}
 		}
 	})
+	b.sched.SetClassifierAdvisoryFunc(func(a scheduler.ClassifierAdvisory) {
+		if store := b.beadStoreFor(a.Agent); store != nil {
+			if err := fileClassifierAdvisory(store, a, time.Now()); err != nil {
+				b.logger.Warn("classifier advisory bead not filed", "error", err)
+			}
+		}
+	})
 	installIoscanClassifier(b.sched, b.ioscanAlerts(), b.cfg, b.logger, time.Now)
 	// Open-PRs refusals on paths without a GitHub client audit sink (the
 	// forge relay, the sidecar callback) land in the same audit log.
@@ -2880,6 +2959,21 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 				if b, err := store.Create("Sandbox push broker rejected changes", beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
 					_ = store.MarkHiveFiled(b.ID)
 					_ = store.SetMetadata(b.ID, sandboxBrokerRejectionBeadKey, detail)
+				}
+			}
+		}
+		if action == "sandbox_timeout" {
+			// One deduped inbox item per agent+repo+phase series so the next
+			// agent has a work item for a run that never reported its blocker
+			// (#21425). Upsert refreshes the open bead; a resolved series
+			// that recurs opens a new one.
+			if store, ok := b.beadStores[agentName]; ok && store != nil {
+				title := sandboxTimeoutBeadTitle(agentName, detail)
+				if bead, err := store.Upsert(title, beads.TypeAdvisory, beads.PriorityHigh, agentName, ""); err == nil {
+					_ = store.MarkHiveFiled(bead.ID)
+					_ = store.SetMetadata(bead.ID, sandboxTimeoutBeadKey, detail)
+				} else {
+					b.logger.Warn("sandbox timeout bead not filed", "name", agentName, "error", err)
 				}
 			}
 		}
@@ -3110,6 +3204,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// #20003: per-agent CODEX_HOME rollouts (/data/home/.codex-<agent>).
 	b.tokenCollector.SetCodexHomesRoot("/data/home")
 	b.tokenCollector.SetSandboxRunHistoryPath(crux.SandboxRunHistoryPath(crux.WorkDir()))
+	// ADR-0027 P2 (#21094): with the wire ledger enabled, the collector reads
+	// wire usage from the ledger instead of the cumulative sink files. The read
+	// only becomes active once the ledger file exists, so enabling the knob
+	// before any proxied traffic leaves totals unchanged.
+	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
 	b.cleanup.push(func() { close(tokenStop) })
@@ -3273,6 +3374,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 			b.dashSrv.SupersessionStatusOption(),
 			dashboard.WithMergeVerdicts(mergeVerdicts),
 			dashboard.WithMergeLaneTakesAuthor(mergeLaneTakesAuthorFunc(b.cfg, b.ghClient)),
+			dashboard.WithTrustedBotReviewAdvisory(trustedBotReviewAdvisoryFunc(b.cfg, b.ghClient)),
 		)
 		if d := b.dashSrv.GetAdvisoryDigest(); d != nil {
 			payload.AdvisoryDigest = d
@@ -3600,6 +3702,10 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 		}
 	})
 
+	// The sweep keeps a failed sandbox kick's workspace for this long
+	// (agent_sandbox.failed_workspace_retention_s); successful kicks are torn
+	// down by the executor.
+	dashboard.SetWorkspaceFailedMaxAge(b.cfg.AgentSandbox.SandboxFailedWorkspaceRetention())
 	deps.startWorkspaceCleanup(b.ctx, b.logger, b.dashSrv.GetAudit())
 
 	nousLayout := nousstore.Resolve(b.cfg.Data.NousDir, os.Getenv)
@@ -3655,6 +3761,7 @@ func (b *boot) bootSupervision() {
 	if b.cfg.Governor.Rotation.Enabled {
 		b.rotationMgr = rotation.NewManager(b.cfg.Governor.Rotation)
 		reviewerAutoscaler.SetHeadroomReporter(b.rotationMgr)
+		scannerAutoscaler.SetHeadroomReporter(b.rotationMgr)
 		// Publish normalized readings to where the contributor quota guard reads
 		// them (kubestellar/hive#6967), off the rotation manager's own probe
 		// loop and the operator's configured provider→backends map.
@@ -3676,6 +3783,10 @@ func (b *boot) bootSupervision() {
 		// relay would hold on (see rotation.NewContributorReadingPublisher).
 		b.quotaReadingPublisher = rotation.NewContributorReadingPublisher(b.quotaPoolDir, b.quotaAccount)
 		b.quotaReadingPublisher.Start(b.ctx)
+		// The provider floor (scale-ups, spare pending-CI reviews) reads the
+		// same readings the owner's usage gauge shows (hivecommons/hive#21830).
+		reviewerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
+		scannerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
 		b.logger.Info("contributor quota reading publisher enabled (publish-only; provider rotation disabled)",
 			"pool_dir", b.quotaPoolDir, "explicit_pool_dir", b.explicitQuotaPoolDir)
 	}
@@ -3807,6 +3918,26 @@ func (b *boot) bootSupervision() {
 	// kick, so agents do not recommend undoing an owner's deliberate change
 	// (pkg/scheduler/kick_merge_policy.go).
 	b.sched.SetMergePolicyHistoryLookup(b.dashSrv.MergePolicyHistory)
+	// #21425: an agent's own recent timed-out runs ride its next kick so it
+	// can investigate the blocker and raise one issue instead of repeating
+	// the same hang. Bounded to the last day and three runs.
+	b.sched.SetTimeoutLookup(func(agentName, repo string) []scheduler.TimeoutRecord {
+		runs := crux.RecentSandboxTimeouts(crux.WorkDir(), agentName, repo, time.Now(),
+			crux.SandboxTimeoutPostmortemWindow, crux.SandboxTimeoutPostmortemMax)
+		out := make([]scheduler.TimeoutRecord, 0, len(runs))
+		for _, r := range runs {
+			out = append(out, scheduler.TimeoutRecord{
+				Agent:      agentName,
+				Repo:       r.Repo,
+				Phase:      r.TimeoutPhase,
+				LastAction: r.LastAction,
+				Elapsed:    r.Duration(),
+				When:       r.StartedAt,
+				LogID:      r.LogID,
+			})
+		}
+		return out
+	})
 	// #18493: agents' durable topic claims (bd topic) ride their kicks and tag
 	// the PR rows of the FIX-BEFORE-NEW and held-PR blocks. Read b.beadStores
 	// at call time, not at wire time.
@@ -3841,7 +3972,18 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // callbacks, publishes the GitHub App banner state, installs the Re-check
 // callback, and starts the installation-discovery, banner self-heal and
 // inception watcher loops.
-func (b *boot) bootDashboardAPI() { b.bootDashboardAPIWith(defaultBootDashboardAPIDeps()) }
+func (b *boot) bootDashboardAPI() {
+	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
+		b.dashSrv.AuditBoostEvent(ev)
+		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
+		select {
+		case b.reviewWake <- struct{}{}:
+		default:
+		}
+	})
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+}
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
 // injected; see bootDashboardAPIDeps.
@@ -3893,10 +4035,58 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 			if b.dashSrv != nil {
 				hiveStatus = b.dashSrv
 			}
-			if lr := wireMeetingsLive(b.cfg, mgr, store, b.knowledgeAPI, func() map[string]*beads.Store { return b.beadStores }, researchPool, b.logger, hiveStatus); lr != nil {
+			// The unanswered-question feedback loop shares one gap store
+			// between the persona and the dashboard panel
+			// (meetings.persona.gaps).
+			b.meetingsGaps = newMeetingsGapStore(b.cfg, store, b.logger)
+			// Gap issues are opened by the hive's own GitHub client; the
+			// dashboard draft queue is the mirror when no issue can be
+			// opened (no repo or no GitHub connection).
+			var gapFiler betty.GapFiler
+			if b.meetingsGaps != nil {
+				if repo := gapIssueRepo(b.cfg); repo != "" {
+					gapFiler = &gapIssueFiler{repo: repo, gh: func() gapIssueClient {
+						if b.ghClient == nil {
+							return nil
+						}
+						return b.ghClient
+					}}
+				}
+			}
+			// Betty's continual-improvement loop: record turns, cluster the
+			// bad ones and file evidence-bearing items. It composes with
+			// the gap store (its gaps are an extra failure feed) and never
+			// edits her prompts, config or knowledge.
+			var turns improve.TurnRecorder
+			if svc := wireMeetingsImprove(b.cfg, store, func() improveIssueClient {
+				if b.ghClient == nil {
+					return nil
+				}
+				return b.ghClient
+			}, bettyGapFeed{store: b.meetingsGaps}, b.logger); svc != nil {
+				turns = svc
+				if b.dashSrv != nil {
+					b.dashSrv.SetMeetingsImproveSource(svc.MeetingsImproveView)
+					b.dashSrv.SetMeetingsImproveHeartbeat(func() *spoke.HeartbeatImprove { return improveHeartbeatSummary(svc.Summary()) })
+				}
+				go runTickLoop(b.ctx, svc.Interval(), false, func() { svc.RunPass(b.ctx) })
+			}
+			if lr := wireMeetingsLive(b.cfg, mgr, store, b.knowledgeAPI, func() map[string]*beads.Store { return b.beadStores }, researchPool, b.logger, hiveStatus,
+				meetingsPersonaExtras{Gaps: b.meetingsGaps, GapFiler: gapFiler, Turns: turns}); lr != nil {
 				b.meetingsLive = lr
 				b.cleanup.push(lr.Close)
 				b.cleanup.push(routeResearch(researchPool, lr))
+			}
+			// Resolve a gap when its filed issue closes.
+			if b.meetingsGaps != nil {
+				gctx, gcancel := context.WithCancel(context.Background())
+				b.cleanup.push(gcancel)
+				go reconcileGaps(gctx, b.meetingsGaps, func() gapIssueState {
+					if b.ghClient == nil {
+						return nil
+					}
+					return b.ghClient
+				}, b.logger)
 			}
 			// Drafts people ask Betty for, approved in the dashboard (#18406).
 			b.wireMeetingsActions(store)
@@ -3911,44 +4101,17 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 				b.meetingsSched = svc.sched
 			}
 			b.dashSrv.SetMeetingsService(md)
+			// The Meetings panel's knowledge-gap view (meetings.persona.gaps).
+			if b.meetingsGaps != nil {
+				b.dashSrv.SetMeetingsGapsService(&meetingsGaps{store: b.meetingsGaps})
+			}
 			// Ended meetings become inbox items; transcripts are purged
 			// after meetings.retention_days (#18293).
 			b.wireMeetingsInbox(mgr, store)
 		}
 	}
 	// Customers: the people store behind the Customers section (#18742).
-	if svc, stop := wireCustomers(b.cfg, b.customersResolvers(), b.logger); svc != nil {
-		b.cleanup.push(stop)
-		b.customers = svc
-		// Step E (#18884): the budgeted GitHub search on accept. Off unless
-		// customers.mention_search.enabled; never reached by the sweep.
-		svc.mentions = newCustomersMentionSearch(svc.svc, b.customersMentionConfig, b.currentGitHubClient)
-		// Phase 3 of customers-hub-consent (#19163): pull hub-consented
-		// fields for a person just accepted. Off unless
-		// customers.hub_import.enabled and a hub registration.
-		svc.hubImport = func(ctx context.Context, person string) {
-			b.runCustomersHubImport(ctx, b.customersMentionConfig(), person)
-		}
-		// #19302: fill profile fields from each customer's public forge
-		// profile (backfill, periodic refresh, on accept and on demand).
-		// Off unless customers.profile_fill.enabled.
-		svc.profileFill = newCustomersProfileFill(svc.svc.Store(), customersProfileFillDeps{
-			cfg:         b.customersMentionConfig,
-			client:      b.currentGitHubClient,
-			linearToken: b.dashSrv.LinearAgentAccessToken,
-			orgs:        newCustomersOrgNames(),
-			logger:      b.logger,
-		})
-		b.cleanup.push(svc.startCustomersProfileFill(b.ctx))
-		// Customers enrichment: public affiliation from cncf/gitdm (on by
-		// default with Customers) and devstats activity (on by default only
-		// on a CNCF-project hive); explicit switches win.
-		wireCustomersEnrichment(svc.svc, customersDataDir, b.customersMentionConfig, b.logger)
-		b.dashSrv.SetCustomersService(svc)
-		if b.sched != nil {
-			installCustomersAgentContext(svc, b.sched.SetCustomerContextLookup)
-		}
-	}
+	b.bootCustomers()
 	// #8380: chain GitHub comments/labels behind the relay yank on takeover.
 	ghClientFn := func() *github.Client { return b.ghClient }
 	b.dashSrv.InstallClaimHooks(gfiClaimHooks(b.ctx, b.cfg, b.gfiState(), ghClientFn, b.dashSrv, b.logger,
@@ -4301,6 +4464,16 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// project.filed_for_help_release_after is cached on the client for
+		// the claim gate, so a hive.yaml edit must re-install it here or the
+		// gate keeps the boot value while forge-relay readers see the new one.
+		b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
+		// governor.labels.priority (and the legacy priority_order it
+		// replaces) are process-wide ranking state, so a config file edit
+		// applies on the next reload without a restart
+		// (hivecommons/hive#22215).
+		github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+		github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 		b.gov.UpdateConfig(b.cfg.Governor)
 		if coinCfg, ok := b.cfg.Governor.Budget.CoinConfig(tokens.BackendBob); ok {
 			b.gov.SetCoinBudget(coinCfg.Budget, coinCfg.LabelOrDefault())
@@ -4601,6 +4774,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.logger.Error("failed to create github proxy", "error", err)
 	} else {
 		b.githubProxy.SetUpstreamProxy(upstreamproxy.Default())
+		// Opt-in operator destination policy for uninspected egress (#21081).
+		// An unset network.tunnel_egress block installs nothing, so the proxy
+		// behaves exactly as before; config load already rejects a malformed
+		// pattern, so an error here means the config bypassed validation.
+		if err := b.githubProxy.SetTunnelEgressPolicy(b.cfg.Network.TunnelEgress.Allow, b.cfg.Network.TunnelEgress.Deny); err != nil {
+			b.logger.Error("boot: tunnel egress policy not installed", "error", err)
+		}
 		b.inferenceSinkMu.Lock()
 		b.inferenceActivity = b.githubProxy.InferenceActivity
 		b.inferenceSinkMu.Unlock()
@@ -4636,6 +4816,15 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		b.githubProxy.SetWriteRefusedAuditFunc(func(agentName, kind, method, path, repo string) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
+		})
+		// Uninspected-egress audit (#21080), observation only: one metadata
+		// row per tunnelled CONNECT and per plain-HTTP forward, written through
+		// the same hash-chained audit log. It never refuses or delays a
+		// connection; the proxy drops a failing write after logging it.
+		b.githubProxy.SetTunnelEgressAuditFunc(func(rec proxy.TunnelEgressRecord) error {
+			b.dashSrv.AuditLogRecordAt(rec.Start.UTC().Format(time.RFC3339), "system",
+				proxy.AuditActionProxyTunnelEgress, rec.Detail(), rec.Agent, "", 0)
+			return nil
 		})
 		// In-pod push sign-off check (#19297): on App-authored hives lanes
 		// commit as the App bot's noreply address (agentGitIdentity), so the
@@ -4683,10 +4872,15 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		}
 		stopWriteCounters := b.githubProxy.StartWriteCounterPersistence(proxy.WriteCountersPath)
 		b.preShutdownHooks.add("flush-write-counters", stopWriteCounters)
-		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIHourlyCap, b.cfg.GitHubAgentReserveFloor)
+		// The cap is the shared lane bucket's: each replica adds its own
+		// allowance (hivecommons/hive#23205).
+		b.githubProxy.SetAgentGitHubBudgetConfig(b.cfg.AgentGitHubAPIBudgetCap, b.cfg.GitHubAgentReserveFloor)
 		// A review whose reads this proxy refused is no verdict, and its
 		// expiry does not spend review.max_redispatch (projectbluefin/utah-packages#959).
 		github.SetAgentGitHubRefusalFunc(b.githubProxy.AgentGitHubRefusal)
+		// A replica spends its base lane's hourly budget (hivecommons/hive#21236);
+		// AgentGitHubAPIBudgetCap sizes that bucket by the lane's replica count.
+		b.githubProxy.SetAgentGitHubBudgetIdentity(b.cfg.BaseAgentName)
 		if b.agentMgr != nil {
 			b.githubProxy.SetAgentGitHubBudgetNudgeFunc(b.agentMgr.SendGitHubAPIBudgetNudge)
 		}
@@ -4721,6 +4915,20 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// Oversized tool results on proxy-built inference requests are spilled
+		// to <workspace>/.hive/tool-results so the agent can read the full
+		// output on demand (#22342). The per-agent workspace is the agent's
+		// own directory under the work dir, the path the manager launches it
+		// in; an agent whose directory cannot be resolved falls back to
+		// truncate-only.
+		b.githubProxy.SetToolResultWorkspaceRoot(crux.WorkDir())
+		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
+		// ledger. Off by default; nothing below runs unless the operator sets
+		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
+		// to the sink above and changes no total.
+		if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
+			b.githubProxy.SetWireUsageLedger(proxy.NewFileWireUsageLedger(b.cfg.Data.MetricsDir, b.logger))
+		}
 		// Live Linear credential for agent requests — see
 		// spokeWire.linearCredentialResolver and proxy.injectLinearCredential.
 		b.githubProxy.SetLinearCredentialResolver(b.linearCredentialResolver)
@@ -4798,6 +5006,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
 						KeyResolver:  gatewayInferenceKeyResolver(b.cfg, gw, backend),
+						// Per-backend tool-result cap (#22342); 0 falls back
+						// to the hive-wide setting, then the 32 KiB default.
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}
@@ -4848,14 +5059,24 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 							caBundle = gw.CABundle
 						}
 					}
+					// A gateway literally named "litellm" carries the
+					// per-backend tool-result cap when one is set (#22342).
+					toolResultMaxBytes := 0
+					if gw := b.cfg.Governor.ResolveGateway(backend); gw != nil {
+						toolResultMaxBytes = gw.ToolResultMaxBytes
+					}
 					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
-						Backend:      backend,
-						Endpoint:     endpoint,
-						Model:        model,
-						DefaultModel: defaultModel,
-						APIKey:       apiKey,
-						CABundle:     caBundle,
-						KeyResolver:  litellmInferenceKeyResolver(b.cfg, backend),
+						Backend:            backend,
+						Endpoint:           endpoint,
+						Model:              model,
+						DefaultModel:       defaultModel,
+						APIKey:             apiKey,
+						CABundle:           caBundle,
+						KeyResolver:        litellmInferenceKeyResolver(b.cfg, backend),
+						ToolResultMaxBytes: toolResultMaxBytes,
+						// The agent's chosen effort is sent on each request;
+						// empty keeps the gateway default (#21416).
+						ReasoningEffort: agentReasoningEffort(b.cfg, agentName),
 					})
 					return
 				}
@@ -4892,6 +5113,8 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						APIKey:       apiKey,
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
+						// Per-backend tool-result cap (#22342).
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}
@@ -4930,6 +5153,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		deps.startProxy(b.githubProxy, b.logger)
 		b.wireSandboxGitHubReadRelay()
 		b.wireSandboxInferenceRelay()
+		b.wireSubstrateBroker()
 		// Jev decision endpoint (hivecommons/hive#8939). Always bound so a
 		// jev_mode toggle in the dashboard takes effect on the agent's next
 		// call; every predicate reads the LIVE config, and an agent whose
@@ -5097,6 +5321,10 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	deps.spawn("dashboard-serve", func() {
 		if err := deps.serve(b.dashSrv); err != nil {
 			b.logger.Error("dashboard server failed", "error", err)
+			// Never leave the readiness gate open behind a dead listener: a
+			// failed Start (port already bound, static FS unreadable) must not
+			// read as Ready just because MarkReady ran.
+			b.dashSrv.MarkListenerStopped("dashboard server failed: " + err.Error())
 		}
 	})
 
@@ -5206,6 +5434,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		}
 	}
 
+	b.startAskDiscord()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)
@@ -5222,20 +5451,25 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		fmt.Sprintf("build=%s version=%s; %s", gitShort, reportedVersion(),
 			pausedRestoreDetail(b.cfg.EnabledAgents(), b.onDemandFromPack, b.agentMgr.AllStatuses())), "")
 
-	// Mark the dashboard READY as soon as the HTTP server can serve requests —
-	// which is NOW: config is loaded, GitHub client/App auth are wired, the
-	// dashboard deps are set, and the listener (dashboard-serve above) is up.
-	// None of /api/*, /sso, /open, /api/livez or /api/health depend on the agent
-	// fleet being up; the frontend already handles agents appearing over time.
+	// Mark the dashboard READY as soon as its HTTP server is wired — config is
+	// loaded, GitHub client/App auth are wired, the dashboard deps are set, and
+	// the listener (dashboard-serve above) is starting. This is the /api/health
+	// and /api/livez signal: none of /api/*, /sso, /open or /api/livez depend on
+	// the agent fleet being up, and the frontend already handles agents
+	// appearing over time.
 	//
 	// This MUST precede the staggered agent-launch loop below. That loop sleeps
 	// ~15s per agent (× the whole fleet = several minutes) and previously ran
 	// BEFORE MarkReady, so /api/livez returned 503 "starting" for the entire
 	// launch window. The liveness probe (period 30s × failureThreshold 3 ≈ 90s)
-	// then SIGKILLed the container (exit 137) before readiness was ever reached
-	// on cold start, and rolling upgrades left the Service with no Ready endpoint
-	// for minutes → 503s on /open and /sso. Flipping ready here makes the pod
-	// Ready in seconds and moves the fleet spin-up entirely off the critical path.
+	// then SIGKILLed the container (exit 137) before health was ever reached on
+	// cold start.
+	//
+	// This is NOT the readiness signal. The readinessProbe targets /api/readyz,
+	// whose gate opens only after every boot phase has completed (see
+	// runBoot); /api/health answering here only proves the HTTP server is up,
+	// and reporting Ready on that basis let a rollout retire the old pod while
+	// the new one was still booting.
 	b.dashSrv.MarkReady()
 
 	// Launch the persistent (non-on-demand) agents in the BACKGROUND so the
@@ -5420,6 +5654,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			// of reach of a writer on /data. One read so seq and hash agree.
 			auditChainHead := b.dashSrv.AuditChainHead()
 			heartbeatForge := b.cfg.HeartbeatForge()
+			skinReport, skinApplies := b.dashSrv.HeartbeatSkinReport()
 
 			return &spoke.HeartbeatPayload{
 				AgentsWithModel:      &agentsWithModel,
@@ -5507,11 +5742,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					errMsg, _ := b.dashSrv.InferenceAuthState()
 					return errMsg
 				}(),
-				ProviderLimitReason:     providerLimitReason,
-				ProviderLimitRebuffs:    providerLimitRebuffs,
-				ProviderLimitHiveWide:   providerLimitHiveWide,
-				ProviderLimitAgents:     providerLimitAgents,
-				Providers:               spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				ProviderLimitReason:   providerLimitReason,
+				ProviderLimitRebuffs:  providerLimitRebuffs,
+				ProviderLimitHiveWide: providerLimitHiveWide,
+				ProviderLimitAgents:   providerLimitAgents,
+				Providers:             spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				// Installed marketplace skins and pending apply reports (RFC
+				// #22969 S-35): the hub answers skin_updates on the same beat.
+				Skins:                   skinReport,
+				SkinApplies:             skinApplies,
 				LastWriteCapableKickAt:  lastWriteKickAt,
 				LastKickDisposition:     kickDisposition,
 				LastKickSkipReason:      kickSkipReason,
@@ -5669,6 +5908,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// 90-day evidence-pipeline summary + self-authored auto-merge
 				// posture (#12114); nil when bundles are unreadable.
 				Evidence: spoke.TimedSection("evidence", b.dashSrv.EvidenceHeartbeat),
+				// Betty improvement counts, recent before/after deltas and
+				// themes for the hub's fleet rollup; nil while the loop is off.
+				Improve: spoke.TimedSection("improve", b.dashSrv.ImproveHeartbeat),
 			}
 
 		}, heartbeatSendInterval, b.logger,
@@ -6325,6 +6567,19 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// (#15788): show the upgrade animation before the kill.
 				b.dashSrv.AnnounceUpgrade(*a, time.Now())
 			}),
+			spoke.PermissionsSignalCallback(func(version int, recheck *spoke.PermissionRecheck) {
+				// The hub's permissions manifest version and, when its
+				// recorded grant is short, a recheck (#22484): re-run the
+				// App permission preflight now instead of at the next poll.
+				b.dashSrv.HandleHubPermissionSignal(version, recheck)
+			}),
+			spoke.SkinUpdatesCallback(func(updates []spoke.HeartbeatSkinUpdate) {
+				// skin_updates callback (RFC #22969 S-35): fetch, verify and
+				// apply newer skin versions. Off the beat loop — a slow hub
+				// fetch must never delay the next heartbeat.
+				copied := append([]spoke.HeartbeatSkinUpdate(nil), updates...)
+				go b.dashSrv.ApplySkinUpdates(context.Background(), copied)
+			}),
 			spoke.VisibilityCallback(func(isPublic bool) {
 				if b.cfg.Hub.IsPublic != isPublic {
 					b.logger.Info("hub overrode visibility via heartbeat",
@@ -6457,6 +6712,13 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// (mirrors AIAuthor's empty-means-keep), so the hub's every-beat
 				// echo can never blank a locally configured filter.
 				issueFilterMatched := pc.IssueFilter == nil || b.cfg.Project.IssueFilter.Equal(*pc.IssueFilter)
+				// Forge: same empty-means-keep rule. An empty pc.Forge is a
+				// GitHub claim (or a hub not speaking to the field) and never
+				// counts as a mismatch, so a GitHub hive reconciles exactly as
+				// before #22076.
+				forgeMatched := pc.Forge == "" ||
+					(b.cfg.Project.ForgeKind() == pc.Forge &&
+						(pc.ForgejoURL == "" || b.cfg.Forgejo.URL == pc.ForgejoURL))
 				if b.cfg.Project.Org == pc.Org &&
 					sameStringSlice(b.cfg.Project.Repos, pc.Repos) &&
 					b.cfg.Project.PrimaryRepo == pc.PrimaryRepo &&
@@ -6464,6 +6726,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					authorMatched &&
 					apiURLMatched &&
 					issueFilterMatched &&
+					forgeMatched &&
 					vanityMatched {
 					return // already reconciled
 				}
@@ -6495,6 +6758,24 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.logger.Info("adopting issue filter from hub heartbeat",
 						"require_labels", pc.IssueFilter.RequireLabels)
 					b.cfg.Project.IssueFilter = *pc.IssueFilter
+				}
+				// Adopt a Forgejo forge delivered with the claim (#22076): a
+				// hub-provisioned Forgejo hive gets its project.forge and
+				// forgejo.forgejo_url here, over the same heartbeat channel that
+				// delivered the org/repos. The two fields move TOGETHER on
+				// purpose: config validation requires forgejo.forgejo_url the
+				// moment project.forge is forgejo, so adopting one without the
+				// other would leave a config that cannot load. An empty pc.Forge
+				// is the hub saying nothing - a GitHub claim never touches these
+				// fields, and a locally configured forge is never overwritten.
+				if pc.Forge == config.ForgeForgejo && pc.ForgejoURL != "" {
+					if b.cfg.Project.Forge != config.ForgeForgejo || b.cfg.Forgejo.URL != pc.ForgejoURL {
+						b.logger.Info("adopting forgejo forge from hub heartbeat",
+							"was_forge", b.cfg.Project.ForgeKind(),
+							"forgejo_url", pc.ForgejoURL)
+						b.cfg.Project.Forge = config.ForgeForgejo
+						b.cfg.Forgejo.URL = pc.ForgejoURL
+					}
 				}
 				// Adopt a GitHub Enterprise API URL when the hub sends one. Empty
 				// means "leave mine alone" — the spoke's own default is already
@@ -6537,6 +6818,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
+				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
 				b.ghClient.SetSkipIssuesWithOpenPR(b.cfg.Scanner.IsSkipIssuesWithOpenPR())
 				b.ghClient.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())
 				b.ghClient.SetIssueFilter(b.cfg.Project.IssueFilter)
@@ -6893,10 +7175,10 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		go func(ghClient *github.Client) {
 			res, err := ghClient.MigrateHiveAppliedHolds(b.ctx)
 			if err != nil {
-				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped)
+				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 				return
 			}
-			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped)
+			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 		}(b.ghClient)
 		// Provenance-only migration. Retired reviewer labels map to agent/reviewer;
 		// redundant lane-origin labels are removed. Nothing reads origin/* as a gate,
@@ -7188,7 +7470,9 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			}
 			b.logger.Info("continuous re-kick wake: running an early eval cycle",
 				"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "idle_for", idleFor.String(),
+				"due_for", now.Sub(next).Round(time.Second).String(),
 				"was_armed_for", wakeArmedFor.UTC().Format(time.RFC3339))
+			wakeEvalStarted := wakeNow()
 			lastWake = now
 			if reconcileOverdue(now) {
 				// The reconcile pass is owed; run the full tick instead of
@@ -7202,10 +7486,13 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 				b.persistCycleLocked(deps.persist)
 				b.unlockCfg()
 			}
+			b.logger.Info("continuous re-kick wake: eval cycle complete",
+				"agent", who, "eval_s", wakeNow().Sub(wakeEvalStarted).Round(time.Second).String(),
+				"due_for", now.Sub(next).Round(time.Second).String())
 			after, afterWho := b.gov.NextContinuousKickAt()
 			if backoff, stalled := wakeHold.observe(next, after, who, afterWho, wakeNow()); stalled {
-				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor); backing off",
-					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String())
+				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor; the specific gate — pause, first-scan, provider budget/backoff, upgrade drain, freshness — is logged by that gate this cycle); backing off",
+					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String(), "due_for", now.Sub(next).Round(time.Second).String())
 			}
 		}
 	}
@@ -7300,6 +7587,15 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
 			b.unlockCfg()
 			b.dashSrv.BroadcastAgentStatus(payload)
+		case <-b.agentActivityCh:
+			// Activity-driven agent-status broadcast (hivecommons/hive#22386).
+			// Build and send immediately, bypassing the periodic timer.
+			b.lockCfg()
+			govState := b.gov.GetState()
+			agentStatuses := b.agentMgr.AllStatuses()
+			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
+			b.unlockCfg()
+			b.dashSrv.BroadcastAgentStatusNow(payload)
 		}
 	}
 
@@ -7493,11 +7789,17 @@ func restartEventsFromSnapshot(events []snapshot.AgentRestartEvent) []crux.Resta
 // this var cannot race a goroutine still reading it.
 var persistPathsForRuntime = defaultPersistPaths
 
+// Serialize snapshots so an older concurrent save cannot overwrite a boost
+// change after its synchronous persistence has completed.
+var persistStateMu sync.Mutex
+
 func persistState(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler) {
 	persistStateWithPaths(agentMgr, gov, cfg, path, logger, dashSrv, wd, persistPathsForRuntime())
 }
 
 func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler, paths persistPaths) {
+	persistStateMu.Lock()
+	defer persistStateMu.Unlock()
 	statuses := agentMgr.AllStatuses()
 	agents := make(map[string]snapshot.AgentState, len(statuses))
 	for name, proc := range statuses {
@@ -7567,6 +7869,7 @@ func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *c
 	state := &snapshot.PersistedState{
 		Agents:               agents,
 		GovernorMode:         string(govState.Mode),
+		Boost:                govState.Boost,
 		BudgetLimit:          budget.WeeklyLimit,
 		BudgetIgnored:        budget.IgnoredAgents,
 		BudgetIgnoreAll:      budget.IgnoreAll,
@@ -8113,6 +8416,16 @@ func resolveLiteLLMInferenceRoute(cfg *config.Config, backend, requestedModel st
 	return inference.ResolveLiteLLMRoute(&cfg.Governor.AgentRuntimeGovernorConfig, backend, requestedModel)
 }
 
+// agentReasoningEffort is the reasoning effort configured for agentName
+// ("" when unset or the agent is unknown). A litellm route carries it so the
+// proxy sends it as reasoning_effort on every request (hivecommons/hive#21416).
+func agentReasoningEffort(cfg *config.Config, agentName string) string {
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
+}
+
 func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {
 	return inference.ResolveWatsonxGateway(&cfg.Governor.AgentRuntimeGovernorConfig)
 }
@@ -8202,6 +8515,10 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 	case colonySubcommand:
 		// Offline colony store tools (#19972); see colony_cmd.go.
 		return true, runColony(args[1:], stdout, stderr)
+	case configSurgerySubcommand:
+		// Break-glass config surgery with a durable restore (#21167); see
+		// config_surgery_cmd.go.
+		return true, runConfigSurgery(args[1:], stdout, stderr)
 	case memoryDrainSubcommand:
 		// Run as the agent by the Claude Code memory hooks Hive seeds; see
 		// memory_drain_cmd.go. Always exits 0.
@@ -8223,7 +8540,7 @@ func (b *boot) chatDashboardToken() string {
 	if b != nil && b.cfg != nil && b.cfg.Dashboard.AuthToken != "" {
 		return b.cfg.Dashboard.AuthToken
 	}
-	return os.Getenv("HIVE_DASHBOARD_TOKEN")
+	return strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
 }
 
 func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {

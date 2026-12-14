@@ -1,0 +1,505 @@
+package dashboard
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/autobalance"
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// Drain mode (hivecommons/hive#22459): one control that pauses every agent
+// whose queue effect is "produces" in every governor mode, saving the cadence
+// each agent had so Resume restores it exactly. The state lives in
+// governor.producer_hold (config.ProducerHoldConfig); this file owns the
+// endpoints, the engage/release transitions, the expiry reconcile and the
+// "producer-hold" system alert.
+//
+// The toggle is idempotent and safe under concurrency: engage snapshots the
+// previous cadences only on the FIRST engage, release restores them and clears
+// the snapshot, and both return the current state so two clicks or two tabs
+// converge on the same answer instead of fighting.
+
+const (
+	producerHoldAlertID       = "producer-hold"
+	producerHoldAlertSeverity = "warning"
+
+	producerHoldActionPause = "pause"
+)
+
+// producerHoldState is the owner-only JSON shape GET/POST /api/producers/hold
+// returns. It projects governor.producer_hold.engaged,
+// governor.producer_hold.until, governor.producer_hold.reason,
+// governor.producer_hold.set_by, governor.producer_hold.set_at, and
+// governor.producer_hold.saved.<key> (as saved_count and producers).
+type producerHoldState struct {
+	Engaged    bool     `json:"engaged"`
+	Until      string   `json:"until,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+	SavedCount int      `json:"saved_count"`
+	SetBy      string   `json:"set_by,omitempty"`
+	SetAt      string   `json:"set_at,omitempty"`
+	Producers  []string `json:"producers,omitempty"`
+}
+
+// producerHoldStatus is the reduced Drain mode summary attached to non-owner
+// status endpoints (/api/status and /api/status/summary) while Drain mode is
+// engaged. Owner-only metadata (reason, set_by, set_at, producers) stays behind
+// GET /api/producers/hold (requireOwnerRole) and settings_read section
+// producer_hold.
+type producerHoldStatus struct {
+	Engaged    bool   `json:"engaged"`
+	Until      string `json:"until,omitempty"`
+	SavedCount int    `json:"saved_count"`
+}
+
+// producerHoldRequest is the POST body. Exactly one of for_s, until or neither
+// selects the duration ("until released" for neither on a new hold). When Drain
+// mode is already engaged, action="hold" is an idempotent no-op unless
+// extend=true is set explicitly; with extend=true, omitting both for_s and
+// until preserves the existing deadline (pass for_s=0 to clear it to
+// unbounded).
+type producerHoldRequest struct {
+	Action string `json:"action"`
+	ForS   *int   `json:"for_s,omitempty"`
+	Until  string `json:"until,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Via    string `json:"via,omitempty"`
+	Extend bool   `json:"extend,omitempty"`
+}
+
+func producerHoldStateOf(gov config.GovernorConfig) producerHoldState {
+	st := producerHoldState{
+		Engaged:    gov.ProducerHold.Engaged,
+		Reason:     gov.ProducerHold.Reason,
+		SavedCount: gov.ProducerHoldSavedCount(),
+		SetBy:      gov.ProducerHold.SetBy,
+		Producers:  savedProducerAgents(gov.ProducerHold.Saved),
+	}
+	if gov.ProducerHold.Until != nil && !gov.ProducerHold.Until.IsZero() {
+		st.Until = gov.ProducerHold.Until.UTC().Format(time.RFC3339)
+	}
+	if gov.ProducerHold.SetAt != nil && !gov.ProducerHold.SetAt.IsZero() {
+		st.SetAt = gov.ProducerHold.SetAt.UTC().Format(time.RFC3339)
+	}
+	return st
+}
+
+func producerHoldStateFor(cfg *config.Config) producerHoldState {
+	if cfg == nil {
+		return producerHoldState{}
+	}
+	st := producerHoldStateOf(cfg.Governor)
+	if !st.Engaged {
+		st.Producers = producerAgents(cfg)
+	}
+	return st
+}
+
+func producerAgents(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, mode := range cfg.Governor.Modes {
+		for agent := range mode.Cadences {
+			if agentQueueEffect(cfg, agent) == autobalance.Produces {
+				seen[agent] = true
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for agent := range seen {
+		out = append(out, agent)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func savedProducerAgents(saved map[string]map[string]config.Cadence) []string {
+	if len(saved) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, agents := range saved {
+		for agent := range agents {
+			seen[agent] = true
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for agent := range seen {
+		out = append(out, agent)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// liveProducerHoldState returns the reduced active Drain mode summary for
+// status payloads, or nil when Drain mode is off. It reads under agentConfigMu
+// so hive_status and fleet_status reflect the latest hold or release
+// immediately without exposing owner-only metadata (reason, set_by, set_at,
+// producers) to non-owner callers.
+func (s *Server) liveProducerHoldState() *producerHoldStatus {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	if !s.deps.Config.Governor.ProducerHoldEngaged() {
+		return nil
+	}
+	st := producerHoldStateOf(s.deps.Config.Governor)
+	return &producerHoldStatus{
+		Engaged:    st.Engaged,
+		Until:      st.Until,
+		SavedCount: st.SavedCount,
+	}
+}
+
+func producerHoldVia(r *http.Request, bodyVia string) string {
+	if strings.EqualFold(strings.TrimSpace(bodyVia), "admin-mcp") || parseStdioBuildFromUserAgent(r.Header.Get("User-Agent")) != "" {
+		return "admin-mcp"
+	}
+	return "dashboard"
+}
+
+func sameTimePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+func producerHoldMessage(h config.ProducerHoldConfig) string {
+	var until string
+	switch {
+	case h.Until == nil:
+		until = "until you resume"
+	default:
+		until = "until " + h.Until.UTC().Format("2006-01-02 15:04 MST")
+	}
+	msg := "Drain mode: every producing agent is paused " + until
+	if strings.TrimSpace(h.Reason) != "" {
+		msg += " — " + strings.TrimSpace(h.Reason)
+	}
+	msg += ". Resume restores their saved cadences."
+	return msg
+}
+
+// handleProducerHoldGet reports the current Drain mode state.
+func (s *Server) handleProducerHoldGet(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	if s.deps == nil || s.deps.Config == nil {
+		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	s.agentConfigMu.Lock()
+	st := producerHoldStateFor(s.deps.Config)
+	s.agentConfigMu.Unlock()
+	jsonResponse(w, st)
+}
+
+// handleProducerHold engages or releases Drain mode.
+func (s *Server) handleProducerHold(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	if s.deps == nil || s.deps.Config == nil {
+		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var body producerHoldRequest
+	if err := decodeBody(r, &body); err != nil {
+		jsonError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	user := requestUser(r)
+	via := producerHoldVia(r, body.Via)
+	now := time.Now().UTC()
+
+	switch strings.ToLower(strings.TrimSpace(body.Action)) {
+	case "hold":
+		forS := 0
+		if body.ForS != nil {
+			forS = *body.ForS
+		}
+		hasDeadline := body.ForS != nil || strings.TrimSpace(body.Until) != ""
+		until, err := producerHoldUntil(now, forS, body.Until)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		st, err := s.producerHoldEngage(until, hasDeadline, body.Extend, sanitizeString(body.Reason), user, via)
+		if err != nil {
+			jsonError(w, "Drain mode not engaged: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		jsonResponse(w, st)
+	case "release":
+		st, err := s.producerHoldRelease(user, via)
+		if err != nil {
+			jsonError(w, "Drain mode not released: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		jsonResponse(w, st)
+	default:
+		jsonError(w, `action must be "hold" or "release"`, http.StatusBadRequest)
+	}
+}
+
+// producerHoldUntil resolves the request's duration. Precedence: an explicit
+// RFC3339 until, then for_s seconds, then no expiry.
+func producerHoldUntil(now time.Time, forS int, until string) (*time.Time, error) {
+	if strings.TrimSpace(until) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(until))
+		if err != nil {
+			return nil, errors.New("until must be an RFC3339 timestamp")
+		}
+		if !t.After(now) {
+			return nil, errors.New("until must be in the future")
+		}
+		u := t.UTC()
+		return &u, nil
+	}
+	if forS > 0 {
+		u := now.Add(time.Duration(forS) * time.Second)
+		return &u, nil
+	}
+	if forS < 0 {
+		return nil, errors.New("for_s must not be negative")
+	}
+	return nil, nil // until released
+}
+
+// producerHoldEngage pauses every producing agent in every mode. A second
+// engage while already engaged is an idempotent no-op that returns the current
+// state and does NOT overwrite the saved originals unless extend is true. When
+// extend is true on an engaged hold, only supplied fields change: an explicit
+// deadline (hasDeadline) updates Until (with until==nil clearing the deadline
+// when the caller explicitly passed for_s=0) while omitting both for_s and
+// until preserves the existing deadline; a non-empty reason updates Reason
+// while an empty reason preserves the existing one. An identical update is a
+// no-op.
+func (s *Server) producerHoldEngage(until *time.Time, hasDeadline, extend bool, reason, user, via string) (producerHoldState, error) {
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
+	gov := &s.deps.Config.Governor
+	now := time.Now().UTC()
+	if gov.ProducerHold.Engaged {
+		if !extend {
+			return producerHoldStateFor(s.deps.Config), nil
+		}
+		prevHold := gov.ProducerHold
+		nextUntil := prevHold.Until
+		if hasDeadline {
+			nextUntil = until
+		}
+		nextReason := prevHold.Reason
+		if reason != "" {
+			nextReason = reason
+		}
+		if sameTimePtr(prevHold.Until, nextUntil) && prevHold.Reason == nextReason {
+			return producerHoldStateFor(s.deps.Config), nil
+		}
+		gov.ProducerHold.Until = nextUntil
+		gov.ProducerHold.Reason = nextReason
+		gov.ProducerHold.SetBy = user
+		gov.ProducerHold.SetAt = &now
+
+		if _, err := s.saveConfigStrict(); err != nil {
+			gov.ProducerHold = prevHold
+			if s.logger != nil {
+				s.logger.Error("failed to persist config after Drain mode update", "error", err, "via", via)
+			}
+			return producerHoldStateFor(s.deps.Config), err
+		}
+
+		s.AuditLog(user, "producer_hold", auditDetail(
+			"engaged", "true",
+			"until", producerHoldStateOf(*gov).Until,
+			"extended", "true",
+			"paused", fmt.Sprintf("%d", gov.ProducerHoldSavedCount()),
+			"modes", fmt.Sprintf("%d", len(gov.ProducerHold.Saved)),
+			"via", via,
+		), "")
+		s.refreshAndPersist()
+		return producerHoldStateFor(s.deps.Config), nil
+	}
+
+	prevHold := gov.ProducerHold
+	prevCadences := deepCopyCadences(gov)
+
+	saved := map[string]map[string]config.Cadence{}
+	paused := 0
+	for modeName, mode := range gov.Modes {
+		if mode.Cadences == nil {
+			continue
+		}
+		for agent, cad := range mode.Cadences {
+			if agentQueueEffect(s.deps.Config, agent) != autobalance.Produces {
+				continue
+			}
+			if saved[modeName] == nil {
+				saved[modeName] = map[string]config.Cadence{}
+			}
+			saved[modeName][agent] = cad
+			mode.Cadences[agent] = producerHoldActionPause
+			gov.ClaimCadenceOwnership(modeName, agent)
+			paused++
+		}
+		gov.Modes[modeName] = mode
+	}
+
+	gov.ProducerHold = config.ProducerHoldConfig{
+		Engaged: true,
+		Until:   until,
+		Reason:  reason,
+		SetBy:   user,
+		SetAt:   &now,
+		Saved:   saved,
+	}
+
+	if _, err := s.saveConfigStrict(); err != nil {
+		restoreCadences(gov, prevCadences)
+		gov.ProducerHold = prevHold
+		if s.logger != nil {
+			s.logger.Error("failed to persist config after Drain mode engage", "error", err, "via", via)
+		}
+		return producerHoldStateFor(s.deps.Config), err
+	}
+
+	s.AuditLog(user, "producer_hold", auditDetail(
+		"engaged", "true",
+		"until", producerHoldStateOf(*gov).Until,
+		"paused", fmt.Sprintf("%d", paused),
+		"modes", fmt.Sprintf("%d", len(saved)),
+		"via", via,
+	), "")
+	s.refreshAndPersist()
+	return producerHoldStateFor(s.deps.Config), nil
+}
+
+// producerHoldRelease restores every saved cadence exactly and clears the
+// snapshot. A release while not engaged is a no-op. A cadence an operator or
+// the balancer changed while the hold was engaged is still restored, and the
+// conflict is logged and counted in the audit line.
+func (s *Server) producerHoldRelease(user, via string) (producerHoldState, error) {
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
+	gov := &s.deps.Config.Governor
+	if !gov.ProducerHold.Engaged {
+		return producerHoldStateFor(s.deps.Config), nil
+	}
+
+	prevHold := gov.ProducerHold
+	prevCadences := deepCopyCadences(gov)
+
+	restored := 0
+	conflicts := 0
+	var conflictDesc []string
+	for modeName, agents := range prevHold.Saved {
+		mode, ok := gov.Modes[modeName]
+		if !ok {
+			continue
+		}
+		if mode.Cadences == nil {
+			mode.Cadences = map[string]config.Cadence{}
+		}
+		for agent, savedCadence := range agents {
+			if cur := mode.Cadences[agent]; !cur.IsPaused() && cur != savedCadence {
+				conflicts++
+				conflictDesc = append(conflictDesc, modeName+"/"+agent+"="+string(cur))
+			}
+			mode.Cadences[agent] = savedCadence
+			gov.ClaimCadenceOwnership(modeName, agent)
+			restored++
+		}
+		gov.Modes[modeName] = mode
+	}
+
+	gov.ProducerHold = config.ProducerHoldConfig{}
+
+	if _, err := s.saveConfigStrict(); err != nil {
+		restoreCadences(gov, prevCadences)
+		gov.ProducerHold = prevHold
+		if s.logger != nil {
+			s.logger.Error("failed to persist config after Drain mode release", "error", err, "via", via)
+		}
+		return producerHoldStateFor(s.deps.Config), err
+	}
+
+	sort.Strings(conflictDesc)
+	if conflicts > 0 && s.logger != nil {
+		s.logger.Warn("Drain mode release overrode cadences edited while paused",
+			"conflicts", conflicts, "conflict_cadences", strings.Join(conflictDesc, ","))
+	}
+	s.AuditLog(user, "producer_release", auditDetail(
+		"engaged", "false",
+		"restored", fmt.Sprintf("%d", restored),
+		"conflicts", fmt.Sprintf("%d", conflicts),
+		"via", via,
+	), "")
+	s.refreshAndPersist()
+	return producerHoldStateFor(s.deps.Config), nil
+}
+
+// reconcileProducerHold runs on each status assembly: it auto-releases an
+// expired hold and reasserts or clears the Drain mode alert. It does no work
+// when the hold is off.
+func (s *Server) reconcileProducerHold() {
+	if s.deps == nil || s.deps.Config == nil {
+		s.ClearSystemAlert(producerHoldAlertID)
+		return
+	}
+	now := time.Now().UTC()
+	if s.deps.Config.Governor.ProducerHoldExpired(now) {
+		if _, err := s.producerHoldRelease("system", "expired"); err != nil {
+			s.logger.Error("failed to auto-release expired Drain mode", "error", err)
+		}
+	}
+	gov := s.deps.Config.Governor
+	if !gov.ProducerHoldEngaged() {
+		s.ClearSystemAlert(producerHoldAlertID)
+		return
+	}
+	s.AddSystemAlert(producerHoldAlertID, producerHoldAlertSeverity, producerHoldMessage(gov.ProducerHold))
+}
+
+// deepCopyCadences deep-copies every mode's cadence map so a failed save can
+// roll the in-memory config back.
+func deepCopyCadences(gov *config.GovernorConfig) map[string]map[string]config.Cadence {
+	out := make(map[string]map[string]config.Cadence, len(gov.Modes))
+	for modeName, mode := range gov.Modes {
+		cpy := make(map[string]config.Cadence, len(mode.Cadences))
+		for agent, cad := range mode.Cadences {
+			cpy[agent] = cad
+		}
+		out[modeName] = cpy
+	}
+	return out
+}
+
+func restoreCadences(gov *config.GovernorConfig, snapshot map[string]map[string]config.Cadence) {
+	for modeName, cads := range snapshot {
+		mode, ok := gov.Modes[modeName]
+		if !ok {
+			continue
+		}
+		mode.Cadences = cads
+		gov.Modes[modeName] = mode
+	}
+}

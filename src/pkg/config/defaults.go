@@ -145,6 +145,8 @@ func (c *Config) applyDefaults() {
 	// path (boot, reload, dashboard save) and Save() persists the explicit
 	// value, after which this is a no-op for the life of the hive.
 	c.MigrateReviewFixHumanPRs()
+	c.ImplyReviewFanOut()
+	c.ImplyReviewDispatchForEnforcingGate()
 	c.WarnDeprecatedReviewAllAuthors()
 	c.WarnDeprecatedSpektacularRecheck()
 	c.applyUpstreamWatchDefaults()
@@ -497,6 +499,9 @@ func (c *Config) applyDefaults() {
 		}
 		if c.Knowledge.Primer.MaxBytes == 0 {
 			c.Knowledge.Primer.MaxBytes = defaultKnowledgeMaxBytes
+		}
+		if c.Knowledge.Primer.MMRLambda == 0 {
+			c.Knowledge.Primer.MMRLambda = DefaultKnowledgePrimerMMRLambda
 		}
 		if c.Knowledge.AdvisorMaxPerKick == 0 {
 			c.Knowledge.AdvisorMaxPerKick = DefaultKnowledgeAdvisorMaxPerKick

@@ -66,6 +66,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
 
   const fakeExecSync = (cmd, opts) => {
     if (commands.length < MAX_RECORDED_COMMANDS) commands.push(cmd);
+    if (/\bherdr pane get\b/.test(cmd)) {
+      if (tmuxSessionGone()) throw new Error('no such pane');
+      return '{"result":{"pane":{"pane_id":"w1:p1"}}}\n';
+    }
+    if (/\bherdr pane process-info\b/.test(cmd)) {
+      if (tmuxSessionGone()) throw new Error('no such pane');
+      return JSON.stringify({ result: { process_info: { foreground_processes: [{ name: backend }] } } });
+    }
     if (/\btmux has-session\b/.test(cmd)) {
       if (tmuxSessionGone()) throw new Error('no server running on /tmp/tmux-1000/default');
       return '';
@@ -77,6 +85,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     }
     if (tmuxSessionGone() && /\btmux (capture-pane|send-keys|display-message)\b/.test(cmd)) {
       throw new Error('no server running on /tmp/tmux-1000/default');
+    }
+    if (tmuxSessionGone() && /\bherdr pane (read|send-keys|send-text|run)\b/.test(cmd)) {
+      throw new Error('no such pane');
     }
     // Recorded BEFORE throwing: a test needs to see that the send was
     // ATTEMPTED, which is the difference between "spent the budget" and
@@ -105,7 +116,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       currentProcAlive = false;
       return '';
     }
-    if (/capture-pane/.test(cmd)) {
+    if (/capture-pane|herdr pane read/.test(cmd)) {
       // paneText, when given, is returned verbatim — for tests that need a
       // REAL pane rendering (e.g. a codex modal menu) rather than one of the
       // three synthetic states below. A function is called fresh each capture
@@ -181,6 +192,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       e.stdout = "failed to update https://github.com/foo/bar/issues/100: 'blocked' not found";
       throw e;
     }
+    if (/gh issue create/.test(cmd)) return 'https://github.com/foo/baz/issues/55\n';
     return '';
   };
 
@@ -244,6 +256,17 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'herdr') {
+      // Route through the execSync fake as a joined command string so the
+      // herdr command matchers (and __commands recording) see one shape.
+      return fakeExecSync(`herdr ${args.join(' ')}`, opts);
+    }
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
+      const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
+      const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
+      if (answer instanceof Error) throw answer;
+      return JSON.stringify(answer);
+    }
     if (bin === 'curl' && forgejoResponse) return JSON.stringify(forgejoResponse(opts.input));
     // #7790: the task-exit checkout sweep asks git for the tree's status and
     // stashes what it finds. Recorded into `commands` alongside the tmux
@@ -339,6 +362,25 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // #12200: a run inside a krun contributor inherits the launcher's isolation
   // class; pin it empty so only a test's own `env` declares one.
   process.env.HIVE_ISOLATION_CLASS = '';
+  // #23795: the router request-log adapter is opt-in; only a test's own
+  // `env` turns it on.
+  for (const k of ['AGENT_ROUTER_USAGE_URL', 'AGENT_ROUTER_USAGE_KEY', 'AGENT_ROUTER_USAGE_KIND', 'AGENT_ROUTER_PROVIDER', 'AGENT_ROUTER_USAGE_EXCLUSIVE', 'AGENT_ROUTER_USAGE_CALLER']) delete process.env[k];
+  // #22390: the model/effort detectors read the CLI's real session dirs
+  // under HOME. Pin them to an empty scratch so a developer running this
+  // suite on a machine with real CLI sessions gets the same hermetic run CI
+  // does; a test that wants a transcript passes its fixture dir via `env`
+  // (which the Object.assign below applies on top of these pins).
+  const detectScratch = path.join(__dirname, '..', '.relay-test-tmp', 'detect-home');
+  for (const [dirVar, sub] of [
+    ['HIVE_CLAUDE_PROJECTS_DIR', 'claude-projects'],
+    ['HIVE_COPILOT_SESSIONS_DIR', 'copilot-sessions'],
+    ['CODEX_HOME', 'codex-home'],
+    ['HIVE_OMP_AGENT_DIR', 'omp-agent'],
+    ['HIVE_BOB_DIR', 'bob-home'],
+  ]) {
+    fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
+    process.env[dirVar] = path.join(detectScratch, sub);
+  }
   Object.assign(process.env, env);
 
   // Keep the relay's task-file/token writes out of the real prod paths.
@@ -347,6 +389,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const tmpDir = fs.mkdtempSync(path.join(scratchRoot, 'relay-test-'));
   process.env.HIVE_TASK_FILE = path.join(tmpDir, 'contributor-task.json');
   process.env.HIVE_GH_TOKEN_CACHE = path.join(tmpDir, 'gh-token.cache');
+  process.env.HIVE_CONTRIBUTOR_FOOTER_FILE = path.join(tmpDir, 'footer');
   // Point the headless status file at the test's tmp dir so probe writes don't
   // clobber a real one and can be asserted on.
   const headlessStatusFile = statusFile || path.join(tmpDir, 'headless-status.json');
@@ -361,6 +404,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   process.env.HIVE_RELAY_AUDIT_DIR = path.join(tmpDir, 'relay-audit');
   delete process.env.HIVE_RELAY_AUDIT_LEVEL;
   process.env.HIVE_RELAY_STATUS_FILE = path.join(tmpDir, 'relay-status.json');
+  // #22316: the eval daily-cap counter persists beside the relay state; keep
+  // it in the per-test scratch dir so a test that forgets to name one cannot
+  // write the developer's real ~/.config/hive or leak budget across tests.
+  process.env.HIVE_EVAL_STATE_FILE = path.join(tmpDir, 'eval-state.json');
+  // #23658: the relay reads its container's cgroup memory files every tick.
+  // Point it at an empty per-test dir so the host's real counters never leak
+  // in; a test that wants a fake cgroup names its own dir via `env`.
+  process.env.HIVE_CGROUP_DIR = path.join(tmpDir, 'cgroup');
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -462,6 +513,131 @@ test('opencode runs headless whatever CONTRIBUTOR_MODE says: the relay has no pa
   } finally { teardown(relay); }
 });
 
+test('qwen runs headless whatever CONTRIBUTOR_MODE says, with approval-mode and model before the positional prompt', () => {
+  const relay = loadRelay({ backend: 'qwen', backendPerm: '--approval-mode yolo', mode: 'interactive', model: 'qwen-test-model' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'qwen');
+    assert.deepStrictEqual(built.args, ['--approval-mode', 'yolo', '--model', 'qwen-test-model', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('crush headless argv puts -y and --model after the run subcommand and never -yy', () => {
+  const relay = loadRelay({ backend: 'crush', backendPerm: '-y', mode: 'interactive', model: 'anthropic/claude-sonnet-4-6' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'crush');
+    assert.deepStrictEqual(built.args, ['run', '-y', '--model', 'anthropic/claude-sonnet-4-6', 'fix the thing']);
+    assert.ok(!built.args.includes('-yy'), `crush headless must never allow dangerous commands: ${JSON.stringify(built.args)}`);
+  } finally { teardown(relay); }
+});
+
+test('droid headless argv puts --auto and --model after exec and never skips permissions unsafely', () => {
+  const relay = loadRelay({ backend: 'droid', backendPerm: '--auto high', mode: 'interactive', model: 'factory-model-1' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'droid');
+    assert.deepStrictEqual(built.args, ['exec', '--auto', 'high', '--model', 'factory-model-1', 'fix the thing']);
+    assert.ok(!built.args.includes('--skip-permissions-unsafe'), `droid headless must never skip all permission checks: ${JSON.stringify(built.args)}`);
+  } finally { teardown(relay); }
+});
+
+test('codewhale headless argv puts --auto and --model after exec', () => {
+  const relay = loadRelay({ backend: 'codewhale', backendPerm: '--auto', mode: 'interactive', model: 'deepseek/deepseek-flash' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'codewhale');
+    assert.deepStrictEqual(built.args, ['exec', '--auto', '--model', 'deepseek/deepseek-flash', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('kiro headless argv pins the v3 engine, trust-all-tools and model after chat', () => {
+  const relay = loadRelay({ backend: 'kiro', backendBinary: 'kiro-cli', backendPerm: '--trust-all-tools', mode: 'interactive', model: 'kiro-test-model' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'kiro-cli');
+    assert.deepStrictEqual(built.args, ['chat', '--no-interactive', '--agent-engine', 'v3', '--trust-all-tools', '--model', 'kiro-test-model', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('grok headless argv uses -p with bypassPermissions and model before the prompt flag', () => {
+  const relay = loadRelay({ backend: 'grok', backendPerm: '--permission-mode bypassPermissions', mode: 'interactive', model: 'grok-4.6' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'grok');
+    assert.deepStrictEqual(built.args, ['--permission-mode', 'bypassPermissions', '--model', 'grok-4.6', '-p', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('hermes headless argv uses -z with yolo and model before the prompt flag', () => {
+  const relay = loadRelay({ backend: 'hermes', backendPerm: '--yolo', mode: 'interactive', model: 'test/model-1' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'hermes');
+    assert.deepStrictEqual(built.args, ['--yolo', '--model', 'test/model-1', '-z', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('herdr pane host: capture, foreground, liveness and enters go through herdr, not tmux', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'herdr');
+    assert.strictEqual(relay.capturePaneText(), 'ready screen\n');
+    assert.strictEqual(relay.paneForegroundCommand(), 'claude');
+    assert.strictEqual(relay.tmuxSessionMissing(), false);
+    relay.tmuxSendEnters();
+    assert.ok(relay.__commands.some(c => /herdr pane send-keys w1:p1 enter/.test(c)), `expected herdr send-keys, got: ${relay.__commands.join(' | ')}`);
+    assert.ok(!relay.__commands.some(c => /tmux send-keys/.test(c)), 'tmux send-keys must not be used under the herdr transport');
+    relay.paneSendText('fix the thing');
+    assert.ok(relay.__commands.some(c => /herdr pane send-text w1:p1/.test(c) && c.includes('fix the thing')), `expected herdr pane send-text for the prompt, got: ${relay.__commands.join(' | ')}`);
+    // De-vacuous: capture, foreground and liveness must have gone through
+    // herdr, and none of the tmux read paths may have been used.
+    assert.ok(relay.__commands.some(c => /herdr pane read w1:p1 --source visible/.test(c)), `expected herdr pane read, got: ${relay.__commands.join(' | ')}`);
+    assert.ok(relay.__commands.some(c => /herdr pane process-info w1:p1/.test(c)), 'expected herdr pane process-info for foreground');
+    assert.ok(relay.__commands.some(c => /herdr pane get w1:p1/.test(c)), 'expected herdr pane get for liveness');
+    assert.ok(!relay.__commands.some(c => /tmux capture-pane|tmux display-message|tmux has-session/.test(c)), `tmux read paths must not be used under herdr, got: ${relay.__commands.join(' | ')}`);
+    // Task text goes via argv with `--`, never a shell string.
+    const sendText = relay.__execFileSyncCalls.find(c => c.bin === 'herdr' && c.args[1] === 'send-text');
+    assert.deepStrictEqual(sendText && sendText.args, ['pane', 'send-text', 'w1:p1', '--', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('herdr pane host: HIVE_PANE_HOST=herdr without HERDR_PANE_ID falls back to tmux', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_PANE_HOST: 'herdr' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'tmux');
+  } finally { teardown(relay); }
+});
+
+test('orca environment is detected as pane host orca while the tmux transport still runs', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: 'ready screen\n', env: { ORCA_PANE_KEY: 'pane-1' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'orca');
+    assert.strictEqual(relay.capturePaneText(), 'ready screen\n');
+    assert.ok(relay.__commands.some(c => /tmux capture-pane/.test(c)), 'orca detection alone keeps the tmux transport in this slice');
+  } finally { teardown(relay); }
+});
+
+test('HIVE_PANE_HOST override wins over environment detection', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1', HIVE_PANE_HOST: 'tmux' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'tmux');
+  } finally { teardown(relay); }
+});
 test('Cline stdin EPIPE is a bounded task failure, not an uncaught relay error', () => {
   const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true } });
   try {
@@ -890,6 +1066,7 @@ const SELECTION_CASES = [
   ['codex', '', 'low'],
   ['agy', 'gemini-3.6-flash-high', 'medium'],
   ['agy', 'gemini-3.6-flash-high', 'xhigh'],
+  ['agy', 'gemini-3.6-flash', 'medium'],
   ['agy', '', 'high'],
   ['muse', 'muse-1', 'ultra'],
   ['muse', '', 'bogus'],
@@ -946,11 +1123,33 @@ test('#16222 a launch line without --model/--effort does not report them to the 
   try {
     assert.strictEqual(relay.effectiveModel(), '');
     assert.strictEqual(relay.effectiveReasoningEffort(), '');
-    assert.deepStrictEqual(relay.progressModelFields(), {});
+    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default', reasoning_effort_source: 'unknown', model_source: 'unknown' });
     assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' });
     relay.__setDetectedModel('claude-sonnet-5');
     assert.strictEqual(relay.effectiveModel(), 'claude-sonnet-5',
       'the transcript-detected model is what is really running');
+  } finally { teardown(relay); }
+});
+
+test('#22346 model_version is reported when the detected model id carries a provider version suffix', () => {
+  const relay = loadRelay({
+    backend: 'claude', model: 'claude-sonnet-5-5', reasoningEffort: 'medium',
+    env: { AGENT_LAUNCH_CMD: LOCAL_SANDBOXED_CLAUDE_CMD },
+  });
+  try {
+    assert.strictEqual(relay.modelVersionOf('claude-sonnet-4-5-20250929'), '20250929');
+    assert.strictEqual(relay.modelVersionOf('claude-sonnet-4-5-20250929-v2'), '20250929-v2');
+    assert.strictEqual(relay.modelVersionOf('gpt-5.1'), '');
+    assert.strictEqual(relay.modelVersionOf(''), '');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' },
+      'no model in effect yet, so no version either');
+    relay.__setDetectedModel('claude-sonnet-4-5-20250929');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(),
+      { cli_backend: 'claude', model: 'claude-sonnet-4-5-20250929', model_version: '20250929' },
+      'the version the transcript exposed rides along with the model');
+    relay.__setDetectedModel('claude-sonnet-4-5');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude', model: 'claude-sonnet-4-5' },
+      'an id without a version suffix omits the field rather than guessing');
   } finally { teardown(relay); }
 });
 
@@ -1196,6 +1395,205 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
     assert.strictEqual(complete.pr_url, 'https://github.com/foo/bar/pull/9');
     assert.strictEqual(complete.completion_signal, 'chrome_idle',
       'a completion inferred from chrome must be labelled as such');
+  } finally { teardown(relay); }
+});
+
+// --- #23090: agy's selected model and effort, read from its footer ---------
+//
+// AGY_GEMINI_IDLE_PANE and AGY_GEMINI_WORKING_PANE above are real
+// `tmux capture-pane -p` captures of agy's chrome; their footer line
+// `Gemini 3.7 Flash · high` is the only place agy shows the selection.
+
+function agyAuth(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth;
+}
+
+function agyFooterPane(footer) {
+  return [
+    '● Bash(gh pr view 9)',
+    '',
+    '────────────────────────────────────────────',
+    '>',
+    '',
+    '',
+    '────────────────────────────────────────────',
+    footer,
+  ].join('\n');
+}
+
+test('#23090 agy footer parses into the catalog model stem and a separate effort', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_IDLE_PANE), { model: 'gemini-3.7-flash', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_WORKING_PANE), { model: 'gemini-3.7-flash', effort: 'high' },
+      'the in-flight footer, prefixed with "esc to cancel", names the same selection');
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.1 Pro · low')), { model: 'gemini-3.1-pro', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.6 Flash')), { model: 'gemini-3.6-flash', effort: '' },
+      'a footer without an effort names the model only');
+  } finally { teardown(relay); }
+});
+
+test('#23585 agy 1.5.30 footers: mode prefix, Gemini 4 names and the Orchestrator planner', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Gemini 4 Neon · high')), { model: 'gemini-4-neon', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Gemini 4 Carbon · low')), { model: 'gemini-4-carbon', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Orchestrator · Gemini 4 Neon · high')),
+      { model: 'gemini-pro-orchestrator-neon', effort: 'high', orchestrator: true, plannerModel: 'Gemini 4 Neon', executorModel: 'unknown' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Orchestrator · Claude Sonnet 4.6 · high')),
+      { model: 'gemini-pro-orchestrator', effort: 'high', orchestrator: true, plannerModel: 'Claude Sonnet 4.6', executorModel: 'unknown' });
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    auto · Claude Sonnet 4.6 · high')), null);
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy footer: stale, absent or unknown chrome yields no selection', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.parseAgyFooter(''), null, 'no pane (headless, or a failed capture)');
+    assert.strictEqual(relay.parseAgyFooter(AGY_WEDGED_PANE), null, 'an older build whose footer names no model');
+    // The footer scrolled up into task output is not the current selection.
+    const stale = [
+      '────────────────────────────────────────────',
+      '                                        Gemini 3.7 Flash · high',
+      '● Read(README.md)',
+      '────────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────────',
+    ].join('\n');
+    assert.strictEqual(relay.parseAgyFooter(stale), null);
+    assert.strictEqual(relay.parseAgyFooter('  I am now on Gemini 3.7 Flash · high'), null,
+      'a sentence quoting the footer, without the box rule above it, is not the footer');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.7 Flash · turbo')), null,
+      'an effort outside agy\'s vocabulary means an unknown format, not a model');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Claude Sonnet 4.6 (Thinking)')), null,
+      'a non-Gemini display name has no known catalog id, so it stays unknown');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy reports the footer model and observed effort at auth and on progress', () => {
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.7-flash');
+    assert.strictEqual(auth.reasoning_effort, 'high');
+    assert.strictEqual(auth.reasoning_effort_source, 'observed');
+    assert.deepStrictEqual(
+      (({ model, reasoning_effort, reasoning_effort_source }) => ({ model, reasoning_effort, reasoning_effort_source }))(relay.progressModelFields()),
+      { model: 'gemini-3.7-flash', reasoning_effort: 'high', reasoning_effort_source: 'observed' });
+  } finally { teardown(relay); }
+});
+
+test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash');
+    assert.strictEqual(relay.detectRunningModel(), '', 'detection does not run when AGENT_MODEL is set');
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.6-flash');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'AGENT_MODEL is a known model');
+    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash --effort medium/,
+      'the launch line is unchanged');
+  } finally { teardown(relay); }
+});
+
+test('#23090 an agy mid-session switch is reported, and a vanished footer is unknown again', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '/ commands for help\n' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    footer = 'esc to cancel                           Gemini 3.1 Pro · low';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'the switch reaches the next refresh');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'low');
+    assert.strictEqual(relay.reportedEffortSource(), 'observed');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'a footer model needs no model_state');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'one missed capture holds the last footer');
+    now += 120000;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss on the next progress tick: the last model seen is not kept');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model, undefined);
+    assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
+    assert.strictEqual(fields.reasoning_effort, 'default');
+    assert.strictEqual(fields.reasoning_effort_source, 'unknown');
+    assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 back-to-back agy refreshes inside one transient miss keep the model', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  let now = Date.now();
+  const realNow = Date.now;
+  Date.now = () => now;
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.AGY_FOOTER_MISS_HOLD_MS, 60000, 'half of the 120s progress interval');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    // A progress tick, then task start and standby_declare a few seconds
+    // later, all while a picker covers the footer.
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a second miss 3s after the first is the same transient');
+    now += 3000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'still inside the hold');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    // The picker closes; a new streak starts its own clock.
+    footer = '                                        Gemini 3.7 Flash · high';
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    now += 1000;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    now += 59999;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'the streak is just short of the hold');
+    now += 1;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a footer still gone after the hold is unknown');
+    assert.strictEqual(relay.progressModelFields().model_state, 'unknown');
+  } finally { Date.now = realNow; teardown(relay); }
+});
+
+test('#23090 a single missed agy footer capture keeps the model and effort', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a failed capture is not a vanished footer');
+    const held = relay.progressModelFields();
+    assert.strictEqual(held.model, 'gemini-3.7-flash');
+    assert.strictEqual(held.model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(held.reasoning_effort, 'high', 'the observed effort is held with the model');
+    assert.strictEqual(held.reasoning_effort_source, 'observed');
+
+    footer = '                                        Gemini 3.7 Flash · high';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a footer in between restarts the count');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy with no footer on screen reports model and effort as unknown', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const auth = agyAuth(relay);
+    assert.ok(!auth.model, 'no model is inferred from the backend name or catalog');
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(auth.reasoning_effort_source, 'unknown');
   } finally { teardown(relay); }
 });
 
@@ -1686,10 +2084,10 @@ test('agy pairs --effort with --model, and omits it when no model is set', () =>
   // agy warns "--model <m> requires --effort (available: low, medium, high)"
   // and then IGNORES the model, so the two flags must travel together. Mirrors
   // agyDefaultEffort ("low") in the hub-side launcher.
-  const withModel = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high' });
+  const withModel = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash' });
   try {
     const cmd = withModel.buildLaunchCommand();
-    assert.match(cmd, /--model gemini-3\.6-flash-high/, `expected model flag, got: ${cmd}`);
+    assert.match(cmd, /--model gemini-3\.6-flash/, `expected model flag, got: ${cmd}`);
     assert.match(cmd, /--effort low/, `agy dropped the required --effort: ${cmd}`);
   } finally { teardown(withModel); }
 
@@ -1715,6 +2113,39 @@ test('agy effort honors AGENT_REASONING_EFFORT but rejects values agy cannot tak
     assert.match(cmd, /--effort low/, `unknown effort must fall back to low, got: ${cmd}`);
     assert.ok(!/minimal/.test(cmd), `agy must not receive codex-only effort values: ${cmd}`);
   } finally { teardown(bogus); }
+});
+
+test('agy effort rule: Orchestrator ids get no --effort and report no effort (#23603)', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-pro-orchestrator-neon', reasoningEffort: 'high' });
+  try {
+    const cmd = relay.buildLaunchCommand();
+    assert.match(cmd, /--model gemini-pro-orchestrator-neon/);
+    assert.ok(!/--effort/.test(cmd), `agy refuses --effort for Orchestrator, got: ${cmd}`);
+    assert.strictEqual(relay.effectiveReasoningEffort(), '');
+    assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+  } finally { teardown(relay); }
+});
+
+test('agy effort rule: a suffixed id is its own effort, never overridden (#23603)', () => {
+  for (const [model, want] of [['gemini-3.8-flash-high', 'high'], ['gemini-3.8-flash-xhigh', 'xhigh'], ['gemini-3.8-flash-max', 'max'], ['gemini-3.8-flash-low', 'low']]) {
+    const relay = loadRelay({ backend: 'agy', model, reasoningEffort: 'medium' });
+    try {
+      const cmd = relay.buildLaunchCommand();
+      assert.ok(!/--effort/.test(cmd), `suffixed ${model} must not get --effort, got: ${cmd}`);
+      assert.strictEqual(relay.effectiveReasoningEffort(), want);
+      assert.ok(!/--effort/.test(relay.buildHeadlessArgv('p').args.join(' ')));
+    } finally { teardown(relay); }
+  }
+});
+
+test('agy effort rule: unsuffixed ids take xhigh and max as --effort (#23603)', () => {
+  for (const e of ['xhigh', 'max']) {
+    const relay = loadRelay({ backend: 'agy', model: 'gemini-pro', reasoningEffort: e });
+    try {
+      assert.match(relay.buildLaunchCommand(), new RegExp(`--model gemini-pro --effort ${e}`));
+      assert.strictEqual(relay.effectiveReasoningEffort(), e);
+    } finally { teardown(relay); }
+  }
 });
 
 test('muse headless argv uses `muse exec` with the prompt as a trailing positional', () => {
@@ -1836,7 +2267,7 @@ test('muse reports only the effort it actually applied', () => {
 });
 
 test('agy headless argv carries the same --model/--effort pairing', () => {
-  const relay = loadRelay({ backend: 'agy', mode: 'headless', model: 'gemini-3.6-flash-high' });
+  const relay = loadRelay({ backend: 'agy', mode: 'headless', model: 'gemini-3.6-flash' });
   try {
     const a = relay.buildHeadlessArgv('review this');
     const i = a.args.indexOf('--effort');
@@ -1921,8 +2352,9 @@ test('claude reports the same effort it launched with (#8377)', () => {
   try {
     bogus.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = bogus.__sent.find(m => m.type === 'auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'a value claude rejects is dropped from argv, so it must not be reported as in effect');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'a value claude rejects is dropped from argv, so claude runs at its own default and that is what is reported (#21723)');
+    assert.doesNotMatch(bogus.buildLaunchCommand(), /--effort/, 'the reported default must never become a launch flag');
   } finally { teardown(bogus); }
 });
 
@@ -2039,6 +2471,46 @@ const OMP_CONFIG_YML = [
   '  enabled: false',
   '',
 ].join('\n');
+
+test('omp stages bounded append instructions but never replacement system prompts', () => {
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-append-'));
+  try {
+    const host = path.join(tmpDir, 'host');
+    const agent = path.join(host, 'agent');
+    fs.mkdirSync(agent, { recursive: true });
+    const append = path.join(agent, 'APPEND_SYSTEM.md');
+    const instructions = Buffer.from('Use scout for reading.\n\u00e9\n');
+    fs.writeFileSync(append, instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) fs.writeFileSync(path.join(agent, name), 'replacement');
+    let stage = path.join(tmpDir, 'present');
+    ompBackend.stageOmp(host, stage, '');
+    assert.deepStrictEqual(fs.readFileSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')), instructions);
+    for (const name of ['SYSTEM.md', 'SYSTEM_TEMPLATE.md']) {
+      assert.ok(!fs.existsSync(path.join(stage, 'agent', name)), `${name} must not be staged`);
+    }
+    let output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md: present \(staged\)/);
+
+    fs.unlinkSync(append);
+    stage = path.join(tmpDir, 'absent');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024));
+    stage = path.join(tmpDir, 'limit');
+    ompBackend.stageOmp(host, stage, '');
+    assert.strictEqual(fs.statSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')).size, 16 * 1024);
+
+    fs.writeFileSync(append, Buffer.alloc(16 * 1024 + 1));
+    stage = path.join(tmpDir, 'oversized');
+    ompBackend.stageOmp(host, stage, '');
+    assert.ok(!fs.existsSync(path.join(stage, 'agent', 'APPEND_SYSTEM.md')));
+    output = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--describe', host], { encoding: 'utf8' });
+    assert.match(output, /APPEND_SYSTEM\.md is too large.*16384 bytes.*not be staged/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 
 test('omp container staging copies only the credential/config allowlist and keeps only the selected provider', () => {
   if (ompBackend.sqliteBackend() !== 'node:sqlite') { console.log('SKIP: node:sqlite unavailable on this Node; omp staging not exercised'); return; }
@@ -2200,6 +2672,25 @@ test('omp container staging ships models.yml narrowed to the selected custom pro
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('omp container staging keeps a provider named only by the enabled prewalk target', () => {
+  if (ompBackend.sqliteBackend() !== 'node:sqlite') return;
+  const tmpDir = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'omp-stage-'));
+  try {
+    const hostOmp = path.join(tmpDir, 'host-omp');
+    const agentDir = makeFakeOmpHome(hostOmp, { providers: ['openai-codex', 'box', 'other'] });
+    fs.writeFileSync(path.join(agentDir, 'models.yml'), 'providers:\n  box:\n    baseUrl: http://127.0.0.1:8080/v1\n  other:\n    baseUrl: https://other.example/v1\n');
+    for (const enabled of [true, false]) {
+      fs.writeFileSync(path.join(agentDir, 'config.yml'), `${OMP_CONFIG_YML}prewalk:\n  enabled: ${enabled}\n  into: box/q\n`);
+      const stage = path.join(tmpDir, `stage-${enabled}`);
+      ompBackend.stageOmp(hostOmp, stage, 'openai-codex/gpt-5.6-luna');
+      const staged = fs.readFileSync(path.join(stage, 'agent', 'models.yml'), 'utf8');
+      assert.strictEqual(staged.includes('  box:'), enabled);
+      assert.ok(!staged.includes('  other:'));
+      assert.deepStrictEqual(providersIn(path.join(stage, 'agent', 'agent.db')), enabled ? ['box', 'openai-codex'] : ['openai-codex']);
+    }
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 });
 
 test('omp container staging narrows the store through the sqlite3 CLI when node:sqlite is unavailable', () => {
@@ -2681,6 +3172,81 @@ test('omp host networking: a local primary (config.yml default or AGENT_MODEL) n
   }
 });
 
+// task.agentModelOverrides routes omp's helper subagents (scout, sonic, task)
+// to other models, so a local model named there must be reachable too.
+test('omp host networking: a local model used by a subagent override needs it; hosted, unreadable and advisor-only do not', () => {
+  const roles = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\n';
+  const homes = [];
+  const home = (configYml, modelsYml) => { const r = makeOmpNetworkHome(configYml, modelsYml); homes.push(r); return r; };
+  try {
+    for (const task of ['task:\n  agentModelOverrides: {scout: "@smol"}\n', 'task:\n  agentModelOverrides:\n    scout: "@smol"\n', 'task:\n  agentModelOverrides:\n    reviewer: openai-codex/gpt-6-luna\n    scout: "@smol"\n']) {
+      const d = ompBackend.ompHostNetworkDecision(home(`${roles}${task}`), '');
+      assert.strictEqual(d.needed, true, `a local subagent model needs host networking: ${JSON.stringify(task)}`);
+      assert.strictEqual(d.role, 'subagent');
+      assert.strictEqual(d.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+      assert.match(d.reason, /scout subagent runs on it \(task\.agentModelOverrides\.scout @smol\)/);
+    }
+    let d = ompBackend.ompHostNetworkDecision(home(`${roles}task:\n  agentModelOverrides: {scout: ollama/qwen3:8b}\n`), '');
+    assert.strictEqual(d.needed, true, 'a provider/model override is checked like a primary');
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}task:\n  agentModelOverrides: {scout: openai-codex/gpt-6-luna}\n`), '').needed, false, 'a hosted override stays bridged');
+    for (const task of ['task:\n  agentModelOverrides: {scout: "@smol"\n', 'task:\n  agentModelOverrides: [scout]\n', 'task:\n  agentModelOverrides:\n    scout: "@smol"\n    bad line\n']) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}${task}`), '').needed, false, `an unreadable map proves nothing: ${JSON.stringify(task)}`);
+    }
+    const advisorOnly = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: openai-codex/gpt-6-luna:low\n  advisor: ollama/qwen3:8b\n';
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${advisorOnly}task:\n  agentModelOverrides: {scout: openai-codex/gpt-6-luna}\n`), '').needed, false);
+    const sel = ompBackend.ompProviderSelection('openai-codex/gpt-6-luna', path.join(home(`${roles}task:\n  agentModelOverrides: {scout: "@smol"}\n`), 'agent', 'config.yml'));
+    assert.ok(sel.providers.includes('ollama'), 'the subagent provider is kept');
+  } finally {
+    for (const r of homes) fs.rmSync(r, { recursive: true, force: true });
+  }
+});
+
+// With prewalk on, omp plans on the primary and hands the edits to
+// prewalk.into (default '@smol'), so that model must be reachable too: a
+// hosted primary with a local smol role got bridge networking and lost
+// Ollama at the first edit.
+test('omp host networking: a local prewalk target needs it like a local primary; a local advisor alone still does not', () => {
+  const roles = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\n';
+  const homes = [];
+  const home = (configYml, modelsYml) => { const r = makeOmpNetworkHome(configYml, modelsYml); homes.push(r); return r; };
+  try {
+    // The reported case: prewalk enabled with the default target (@smol).
+    let d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n`), '');
+    assert.strictEqual(d.needed, true, 'hosted primary + prewalk into a local smol role needs host networking');
+    assert.strictEqual(d.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(d.provider, 'ollama');
+    assert.strictEqual(d.role, 'prewalk');
+    assert.match(d.reason, /prewalk hands edits to it \(prewalk\.into @smol\)/);
+    assert.match(d.reason, /ollama is a local model provider/);
+    // An explicit prewalk.into role, quoted, with from set, as omp writes it.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  from: "@default"\n  into: "@smol"\n`), '');
+    assert.strictEqual(d.needed, true, 'prewalk.into: "@smol" resolves through modelRoles');
+    // prewalk.into spelled as provider/model, served through a loopback models.yml provider.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  into: box/qwen3\n`, 'providers:\n  box:\n    baseUrl: http://127.0.0.1:11434/v1\n'), '');
+    assert.strictEqual(d.needed, true, 'a provider/model prewalk.into is checked like a primary');
+    assert.strictEqual(d.model, 'box/qwen3');
+    // AGENT_MODEL replaces only the primary; prewalk still hands off to smol.
+    d = ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n`), 'anthropic/claude-sonnet-5');
+    assert.strictEqual(d.needed, true, 'a hosted AGENT_MODEL does not stop prewalk handing edits to a local model');
+    // Unchanged: prewalk off (or absent) and a hosted default stays bridged.
+    for (const cfg of [`${roles}prewalk:\n  enabled: false\n`, roles]) {
+      d = ompBackend.ompHostNetworkDecision(home(cfg), '');
+      assert.strictEqual(d.needed, false, `prewalk off keeps bridge networking for ${JSON.stringify(cfg)}`);
+      assert.strictEqual(d.model, 'openai-codex/gpt-6-luna:max', 'the primary decided');
+      assert.strictEqual(d.role, 'primary');
+    }
+    // Unchanged: a local advisor alone never widens the network, prewalk on or off.
+    const advisorOnly = 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: openai-codex/gpt-6-luna:low\n  advisor: ollama/qwen3:8b\n';
+    for (const cfg of [advisorOnly, `${advisorOnly}prewalk:\n  enabled: true\n`, `${advisorOnly}prewalk:\n  enabled: true\n  into: "@advisor-missing"\n`]) {
+      assert.strictEqual(ompBackend.ompHostNetworkDecision(home(cfg), '').needed, false, `a local advisor alone keeps bridge networking: ${JSON.stringify(cfg)}`);
+    }
+    // A prewalk target that names no provider proves nothing.
+    assert.strictEqual(ompBackend.ompHostNetworkDecision(home(`${roles}prewalk:\n  enabled: true\n  into: qwen3\n`), '').needed, false);
+  } finally {
+    for (const r of homes) fs.rmSync(r, { recursive: true, force: true });
+  }
+});
+
 test('omp host networking: a models.yml provider counts as local exactly when its baseUrl is on this host', () => {
   const models = [
     'providers:',
@@ -2745,20 +3311,35 @@ test('omp host networking: a models.yml provider counts as local exactly when it
   } finally { fs.rmSync(odd, { recursive: true, force: true }); }
 });
 
-test('omp host networking: --needs-host-network exits 0 with the reason for a local primary and 1, silently, otherwise', () => {
+test('omp host networking: --needs-host-network exits 0 with the reason for a local model and 1, naming the model that decided, otherwise', () => {
   const { spawnSync } = require('child_process');
   const root = makeOmpNetworkHome('modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-5.6-luna\n');
+  const prewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3.6-35b-a3b-text:64k\n  advisor: openai-codex/gpt-6-luna:max\nprewalk:\n  enabled: true\n');
   const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'omp-backend.js'), '--needs-host-network', ...args], { encoding: 'utf8' });
   try {
     let r = run(root);
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(r.stdout, 'ollama/qwen3.6-35b-a3b-text:64k is served on this host (ollama is a local model provider)\n');
+    r = run(prewalk);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(r.stdout, 'ollama/qwen3.6-35b-a3b-text:64k is served on this host (prewalk hands edits to it (prewalk.into @smol); ollama is a local model provider)\n');
     r = run(root, 'openai-codex/gpt-5.6-luna');
     assert.strictEqual(r.status, 1, 'a hosted AGENT_MODEL keeps bridge networking');
-    assert.strictEqual(r.stdout, '');
+    assert.strictEqual(r.stdout, 'openai-codex/gpt-5.6-luna (the primary model) is not served on this host\n');
+    r = run(path.join(root, 'missing'));
+    assert.strictEqual(r.status, 1, 'no config keeps bridge networking');
+    assert.strictEqual(r.stdout, 'no omp model names a provider (provider/model), so none is known to be served on this host\n');
+    const hostedPrewalk = makeOmpNetworkHome('modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  smol: ollama/qwen3:8b\nprewalk:\n  enabled: true\n  "into": openai-codex/gpt-6-luna:low\n');
+    try {
+      r = run(hostedPrewalk);
+      assert.strictEqual(r.status, 1, 'a hosted primary and a hosted prewalk target keep bridge networking');
+      assert.strictEqual(r.stdout, 'openai-codex/gpt-6-luna:max (the primary model) and openai-codex/gpt-6-luna:low (the prewalk target) are not served on this host\n');
+    } finally { fs.rmSync(hostedPrewalk, { recursive: true, force: true }); }
     r = run();
     assert.strictEqual(r.status, 2, 'usage error');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    for (const d of [root, prewalk]) fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test('omp model spellings: only provider/model names a provider; config.yml roles are read as a minimal YAML subset', () => {
@@ -2943,18 +3524,21 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   const dir = path.join(root, 'sessions', '2026', '11', '26');
   fs.mkdirSync(dir, { recursive: true });
   const rollout = (name, model) => fs.writeFileSync(path.join(dir, `rollout-${name}.jsonl`), JSON.stringify({ type: 'turn_context', payload: { model } }) + '\n');
+  // #21736: only rollouts modified after the relay started count.
+  const touch = (name) => fs.utimesSync(path.join(dir, `rollout-${name}.jsonl`), new Date(Date.now() + 60000), new Date(Date.now() + 60000));
+  const write = (name, model) => { rollout(name, model); touch(name); };
   try {
     for (const outcome of ['complete', 'failed']) {
-      rollout('01', 'gpt-old');
+      write('01', 'gpt-old');
       const relay = loadRelay({ backend: 'codex', mode: 'headless', env: { CODEX_HOME: root }, execFileResult: { defer: true } });
       try {
         const task = { task_id: `codex-${outcome}`, task_gen: 2, kind: 'issue', repo: 'x/y', number: 1 };
         relay.setCurrentTask(task);
         relay.runHeadlessTask(task);
-        rollout('02', 'gpt-progress');
+        write('02', 'gpt-progress');
         relay.headlessProgressTick(task);
         assert.strictEqual(headlessProgressFrames(relay, task.task_id).pop().model, 'gpt-progress');
-        rollout('03', 'gpt-terminal');
+        write('03', 'gpt-terminal');
         relay.__completeDeferredExecFile(outcome === 'failed' ? Object.assign(new Error('failed'), { code: 1 }) : null);
         const terminal = relay.__sent.find(m => m.type === `task_${outcome}`);
         assert.strictEqual(terminal.model, 'gpt-terminal');
@@ -2967,6 +3551,300 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #21723: report the effort the CLI actually used when AGENT_REASONING_EFFORT
+// is unset. codex records it in $CODEX_HOME/config.toml
+// (`model_reasoning_effort`, the key the relay's own -c flag overrides); a
+// backend that records none reports "default"; the env var always wins.
+// ---------------------------------------------------------------------------
+
+function codexHomeWithConfig(toml) {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-codex-effort-'));
+  if (toml !== null) fs.writeFileSync(path.join(root, 'config.toml'), toml);
+  return root;
+}
+
+function authEffort(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth.reasoning_effort;
+}
+
+test('#21723 codex reports the effort from config.toml when AGENT_REASONING_EFFORT is unset', () => {
+  const root = codexHomeWithConfig('model = "gpt-6.1-terra"\nmodel_reasoning_effort = "high"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n');
+  const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(relay.detectCodexEffort(), 'high', 'only the top-level key counts, not a profile table');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'high', 'progress reports carry the same effort');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/,
+      'a detected effort is a report, never fed back to codex as a -c override');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 codex reports "default" when config.toml sets no effort', () => {
+  for (const toml of [null, 'model = "gpt-6.1-terra"\n', 'model_reasoning_effort = "turbo"\n']) {
+    const root = codexHomeWithConfig(toml);
+    const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `config ${JSON.stringify(toml)} records no codex effort`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/, '"default" must never become a -c override');
+    } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('#21723 AGENT_REASONING_EFFORT wins over the effort in codex config.toml', () => {
+  const root = codexHomeWithConfig('model_reasoning_effort = "high"\n');
+  const relay = loadRelay({ backend: 'codex', reasoningEffort: 'low', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(authEffort(relay), 'low');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'low');
+    assert.match(relay.buildLaunchCommand(), /model_reasoning_effort="low"/);
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 backends with no recorded effort report "default" and launch without an effort flag', () => {
+  for (const backend of ['copilot', 'bob', 'claude', 'muse']) {
+    const relay = loadRelay({ backend });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `${backend} with no effort set must report the backend default`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.strictEqual(relay.effectiveReasoningEffort(), '', `${backend}: the launch effort stays empty`);
+      assert.doesNotMatch(relay.buildLaunchCommand(), /--effort|--reasoning-effort|default/,
+        `${backend}: "default" must never reach the CLI`);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#21723 the env var still wins on a backend with no recorded effort', () => {
+  const relay = loadRelay({ backend: 'copilot', reasoningEffort: 'medium' });
+  try {
+    assert.strictEqual(authEffort(relay), 'medium');
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// #22390 (relay child #22396) - the observed CLI effort and its provenance.
+// reasoning_effort keeps its value semantics for older hubs; the new
+// reasoning_effort_source field says which source won: explicit_override,
+// observed, inferred_default or unknown. Precedence under test: explicit Hive
+// override, observed CLI effort, reliable inferred default, unknown.
+// ---------------------------------------------------------------------------
+
+function authEffortSource(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth.reasoning_effort_source;
+}
+
+// A copilot session-state fixture: <root>/<id>/events.jsonl with the given
+// events, newest mtime so the relay reads this session.
+function makeCopilotFixture(events) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-effort-'));
+  const sessDir = path.join(root, 'sess-1');
+  fs.mkdirSync(sessDir, { recursive: true });
+  fs.writeFileSync(path.join(sessDir, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  return { root, eventsFile: path.join(sessDir, 'events.jsonl') };
+}
+
+const COPILOT_USAGE_RECORD = (effort) => ({ type: 'session.usage_record', data: { usage: { reasoningEffort: effort } } });
+
+test('#22390 copilot reports the observed effort from session.usage_record, with observed provenance', () => {
+  const fx = makeCopilotFixture([
+    { type: 'session.start', data: { sessionId: 's1', selectedModel: 'gpt-6.1-terra' } },
+    COPILOT_USAGE_RECORD('medium'),
+  ]);
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.strictEqual(relay.observedCopilotEffort(), 'medium');
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort_source, 'observed',
+      'progress reports carry the same provenance');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 copilot observed effort: a value outside the vocabulary is never reported', () => {
+  const fx = makeCopilotFixture([COPILOT_USAGE_RECORD('turbo')]);
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.strictEqual(relay.observedCopilotEffort(), '', 'an unrecognized effort is unknown, never a confident default');
+    assert.strictEqual(authEffort(relay), 'default');
+    assert.strictEqual(authEffortSource(relay), 'unknown');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 claude reports the observed effort from assistant transcript entries', () => {
+  const fx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', effort: 'high', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.observedClaudeEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 claude observed effort accepts perTurnEffort and skips invalid values', () => {
+  const fx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', perTurnEffort: 'max', usage: { input_tokens: 1, output_tokens: 1 } } },
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', perTurnEffort: 'mega', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    // Newest first: the invalid mega is skipped, the earlier max wins.
+    assert.strictEqual(relay.observedClaudeEffort(), 'max');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+const CODEX_SETTINGS_APPLIED = (effort) => ({ timestamp: '2026-11-17T00:00:00Z', type: 'event_msg', event_msg: { thread_settings_applied: { reasoning_effort: effort } } });
+const codexTurnWithEffort = (model, effort) => ({ timestamp: '2026-11-17T00:00:00Z', type: 'turn_context', payload: { model, effort } });
+
+test('#22390 codex observed effort: turn_context wins, thread_settings_applied is the fallback, config.toml is inferred', () => {
+  const root = makeCodexHome({
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [
+      CODEX_SETTINGS_APPLIED('high'),
+      codexTurnWithEffort('gpt-6.1-terra', 'medium'),
+    ],
+  }, 'model = "gpt-6.1-terra"\nmodel_reasoning_effort = "low"\n');
+  const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(relay.observedCodexEffort(), 'medium', 'the newest turn_context effort wins');
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'observed', 'a rollout-recorded effort is observed, not the config default');
+  } finally {
+    teardown(relay);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 codex observed effort falls back to thread_settings_applied, then to the config.toml inference', () => {
+  const settingsOnly = makeCodexHome({
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [CODEX_SETTINGS_APPLIED('xhigh')],
+  }, 'model_reasoning_effort = "low"\n');
+  const noRollout = makeCodexHome({}, 'model_reasoning_effort = "low"\n');
+  try {
+    let relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: settingsOnly } });
+    try {
+      assert.strictEqual(relay.observedCodexEffort(), 'xhigh');
+      assert.strictEqual(authEffort(relay), 'xhigh');
+      assert.strictEqual(authEffortSource(relay), 'observed');
+    } finally { teardown(relay); }
+    relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: noRollout } });
+    try {
+      assert.strictEqual(authEffort(relay), 'low', 'config.toml still answers when no rollout records an effort');
+      assert.strictEqual(authEffortSource(relay), 'inferred_default', 'a config default is labelled inferred, never observed');
+    } finally { teardown(relay); }
+  } finally {
+    fs.rmSync(settingsOnly, { recursive: true, force: true });
+    fs.rmSync(noRollout, { recursive: true, force: true });
+  }
+});
+
+const OMP_THINKING_CHANGE = (level) => ({ type: 'thinking_level_change', thinkingLevel: level, timestamp: '2026-09-19T14:00:00Z' });
+
+test('#22390 omp reports the observed thinking level from thinking_level_change', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR,
+    session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('high')],
+  });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.observedOmpEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(authEffortSource(relay), 'observed', 'the session record outranks the configured :medium suffix');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 omp observed effort: a mid-session change reaches task_progress on the next refresh', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_WITH_ADVISOR, session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('low')] });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshObservedEffort(), 'low');
+    // The session switches its thinking level mid-run.
+    fs.appendFileSync(fx.sessionFile, JSON.stringify(OMP_THINKING_CHANGE('xhigh')) + '\n');
+    touchOmpSession(fx.sessionFile);
+    assert.strictEqual(relay.refreshObservedEffort(), 'xhigh');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.reasoning_effort, 'xhigh');
+    assert.strictEqual(fields.reasoning_effort_source, 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 a missing transcript means unknown, not a default', () => {
+  const empty = makeOmpFixture({ config: OMP_CONFIG_WITH_ADVISOR, session: null });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: empty.agentDir } });
+  try {
+    assert.strictEqual(relay.observedOmpEffort(), '');
+    // config.yml still names an effort, so it is reported - as inferred.
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'inferred_default');
+  } finally {
+    teardown(relay);
+    fs.rmSync(empty.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 precedence: explicit override beats observed, observed beats inferred, else unknown', () => {
+  // Explicit wins over an observed transcript value.
+  const claudeFx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', effort: 'high', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  let relay = loadRelay({ backend: 'claude', model: '', reasoningEffort: 'low', env: { HIVE_CLAUDE_PROJECTS_DIR: claudeFx.projectsDir } });
+  try {
+    assert.strictEqual(relay.observedClaudeEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'low', 'the operator override is the value in effect');
+    assert.strictEqual(authEffortSource(relay), 'explicit_override');
+  } finally {
+    teardown(relay);
+    fs.rmSync(claudeFx.root, { recursive: true, force: true });
+  }
+  // Observed wins over an inferred config default.
+  const ompFx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR,
+    session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('minimal')],
+  });
+  relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: ompFx.agentDir } });
+  try {
+    assert.strictEqual(relay.detectOmpSelection().effort, 'medium', 'the configured selection still carries its :medium suffix');
+    assert.strictEqual(authEffort(relay), 'minimal', 'the session record outranks the config default');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(ompFx.root, { recursive: true, force: true });
+  }
+  // Nothing known: unknown, with the legacy default value for older hubs.
+  relay = loadRelay({ backend: 'bob' });
+  try {
+    assert.strictEqual(authEffort(relay), 'default');
+    assert.strictEqual(authEffortSource(relay), 'unknown');
+  } finally { teardown(relay); }
+});
 
 test('#7778 a headless task arms the progress timer and renews the hub lease while its child runs', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
@@ -3277,17 +4155,19 @@ test('auth_response defaults reasoning_effort to low for agy with model', () => 
   } finally { teardown(relay); }
 });
 
-test('auth_response omits reasoning_effort when empty and not agy-with-model', () => {
+test('auth_response reports reasoning_effort "default" when none is set and claude records none (#21723)', () => {
   const relay = loadRelay({ env: { AGENT_BACKEND: 'claude', AGENT_MODEL: 'claude-sonnet-5' } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(relay.effectiveReasoningEffort(), '', 'the launch effort stays empty');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/, '"default" must never reach claude as --effort');
   } finally { teardown(relay); }
 });
 
-test('auth_response reports NO effort for agy without a model — agy is given no --effort flag there', () => {
+test('auth_response reports the default effort for agy without a model — agy is given no --effort flag there', () => {
   // agy only receives --effort when it also receives --model (buildLaunchCommand
   // pairs them deliberately). Reporting a raw AGENT_REASONING_EFFORT in that case
   // would advertise to the dashboard an effort agy never actually applied.
@@ -3296,8 +4176,9 @@ test('auth_response reports NO effort for agy without a model — agy is given n
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'no --effort reaches agy without a model, so nothing should be reported');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'no --effort reaches agy without a model, so agy runs at its own default (#21723)');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/);
   } finally { teardown(relay); }
 });
 
@@ -4220,6 +5101,22 @@ test('scope projection preserves legacy, empty and per-hub selections', () => {
   } finally { teardown(relay); }
 });
 
+// hivecommons/hive#20899: the hub's repoScopeID (contributorRepoIdentity in
+// src/pkg/dashboard/api_contribute.go) spells a Forgejo repository as
+// forgejo/<host>/<owner>/<repo>. The relay must accept that exact id so the
+// scope it sends matches the hub's eligible repository.
+test('canonicalRepositoryID accepts the hub-emitted Forgejo repository id unchanged', () => {
+  const relay = loadRelay();
+  try {
+    const hubID = 'forgejo/code.tswn.us/marinatedconcrete/sunshine-buffalo';
+    const id = relay.canonicalRepositoryID(hubID);
+    assert.notStrictEqual(id, null);
+    assert.strictEqual(id, hubID);
+    assert.strictEqual(relay.canonicalRepositoryID('Forgejo/Code.TSWN.us/MarinatedConcrete/Sunshine-Buffalo'), hubID);
+    assert.deepStrictEqual(relay.hubListFromEnv({ ...SCOPE_ENV, HIVE_REPO_SCOPE: `*,${hubID}` })[1].repoScope, [hubID]);
+  } finally { teardown(relay); }
+});
+
 test('scoped ready waits for matching accepted acknowledgement, including direct sends', () => {
   const relay = loadRelay({ env: SCOPE_ENV });
   try {
@@ -4958,9 +5855,13 @@ test('a task_assign is remembered by hub, and a rejection while busy is routed t
     assert.strictEqual(sentA.filter(m => m.type === 'task_accepted').length, 0);
 
     sentA.length = 0;
-    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't2', kind: 'issue', repo: 'foo/bar', number: 2, title: 'y' }), hubs[0]);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't2', task_gen: 42, kind: 'issue', repo: 'foo/bar', number: 2, title: 'y' }), hubs[0]);
     assert.ok(sentA.some(m => m.type === 'task_failed' && m.reason === 'Already has active task'),
       'busy-rejection went to the hub that just asked, not silently dropped or misrouted to the active-task hub');
+    // hivecommons/hive#22181: the refusal echoes the refused assignment's
+    // generation, or the hub fences it and keeps the issue booked here.
+    assert.ok(sentA.some(m => m.type === 'task_failed' && m.task_id === 't2' && m.task_gen === 42),
+      'busy-rejection must carry the refused assignment\'s task_gen');
     assert.strictEqual(sentB.filter(m => m.type === 'task_failed').length, 0);
   } finally { teardown(relay); }
 });
@@ -6955,9 +7856,21 @@ test('#4117: synthetic placeholder turns are skipped in favor of the last real m
 // model_change record, and the advisor's __advisor.jsonl sidecar.
 // ---------------------------------------------------------------------------
 
+// #22887: the relayStartedAt bound needs a session file to stat newer than
+// the relay. A just-written file's mtime can round down below the relay's
+// millisecond-precision start on the runner's filesystem, so every session
+// file a test writes — at fixture build or mid-test — is stamped a minute
+// into the future, the same trick the codex rollout fixtures use for their
+// bound (#21736).
+const OMP_SESSION_FUTURE_MS = 60000;
+const touchOmpSession = (file) => {
+  const later = new Date(Date.now() + OMP_SESSION_FUTURE_MS);
+  fs.utimesSync(file, later, later);
+};
+
 // Builds an omp agent dir: config.yml plus, optionally, one session transcript
 // and its advisor sidecar. Returns the dir and the paths a test may append to.
-function makeOmpFixture({ config, session, advisor } = {}) {
+function makeOmpFixture({ config, session, advisor, mtime = new Date(Date.now() + OMP_SESSION_FUTURE_MS) } = {}) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'omp-detect-'));
@@ -6970,15 +7883,22 @@ function makeOmpFixture({ config, session, advisor } = {}) {
     fs.mkdirSync(sessDir, { recursive: true });
     out.sessionFile = path.join(sessDir, '2026-09-19T14-00-00_abc123.jsonl');
     fs.writeFileSync(out.sessionFile, session.map(t => JSON.stringify(t)).join('\n') + '\n');
+    fs.utimesSync(out.sessionFile, mtime, mtime);
     if (advisor) {
       const sidecarDir = path.join(sessDir, '2026-09-19T14-00-00_abc123');
       fs.mkdirSync(sidecarDir, { recursive: true });
       out.advisorFile = path.join(sidecarDir, '__advisor.jsonl');
       fs.writeFileSync(out.advisorFile, advisor.map(t => JSON.stringify(t)).join('\n') + '\n');
+      fs.utimesSync(out.advisorFile, mtime, mtime);
     }
   }
   return out;
 }
+
+// #22887: an mtime an hour in the past, so any relay loaded after the fixture
+// was built sees the session as a previous process's leftover — the shape the
+// unbounded mtime lookup misread at restart.
+const ompPreviousProcessMtime = () => new Date(Date.now() - 60 * 60 * 1000);
 
 const OMP_CONFIG_WITH_ADVISOR = [
   'modelRoles:',
@@ -7062,14 +7982,70 @@ test('#7760: a bare omp with no advisor and no session reports config default an
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
-test('#7760: an omp with nothing readable degrades to exactly today\'s empty report', () => {
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22887: after a relay restart, the newest omp session file
+// by mtime alone is the PREVIOUS process's transcript until the relaunched
+// process writes its first record. The relay read that stale transcript
+// before either hive authenticated, so auth_response carried the old model
+// and the hub put it in public attribution lines, while the new process ran
+// the model config.yml now names. Like codex (#21736, newestCodexRollout),
+// only a session modified since this relay started is consulted.
+// ---------------------------------------------------------------------------
+
+test('#22887: a transcript older than the relay start does not outrank config.yml', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(), // the previous process's leftover
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'config', // the stale transcript is not consulted at all
+    }, 'config.yml answers until the new process writes its own session');
+    assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-6.1-terra');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'openai-codex/gpt-6.1-terra',
+      'auth_response must not carry the previous process\'s model to the hub');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'inferred_default',
+      'the previous process\'s thinking level is not observed either');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: once the relaunched omp writes its own session, the transcript wins again', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    // Written after the relay (and so the new omp process) started, like the
+    // process's first own record landing at 00:20:55Z in the incident. The
+    // touch stamps it past the bound the way a real write's mtime would.
+    const newFile = path.join(fx.agentDir, 'sessions', '--home-dev-work--', '2026-12-11T00-11-12_569Z_def456.jsonl');
+    fs.writeFileSync(newFile, JSON.stringify({ type: 'model_change', model: 'openai-codex/gpt-6.1-terra', timestamp: '2026-12-11T00:20:55Z' }) + '\n');
+    touchOmpSession(newFile);
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'transcript',
+    }, 'the current process\'s record wins over both the stale transcript and config.yml');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#7760: an omp with nothing readable degrades to an empty model and the default effort', () => {
   const fx = makeOmpFixture({});
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default', 'no effort recorded anywhere: omp runs at its own default (#21723)');
     assert.strictEqual(auth.advisor_model, undefined);
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
@@ -7088,11 +8064,179 @@ test('#7760: the advisor is read from the sidecar when config.yml does not decla
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// hivecommons/hive#21253: the config seen live. Luna plans, omp switches to
+// the local Qwen model at the first edit, and Qwen's level comes from
+// defaultThinkingLevel because its selection names none.
+const OMP_CONFIG_PREWALK = [
+  'modelRoles:',
+  '  default: openai-codex/gpt-6-luna:max',
+  '  smol: ollama/qwen3.6-35b-a3b-text:64k',
+  '  advisor: openai-codex/gpt-6-luna:max',
+  'advisor:',
+  '  enabled: true',
+  'prewalk:',
+  '  enabled: true',
+  'defaultThinkingLevel: low',
+  '',
+].join('\n');
+const OMP_PREWALK_SESSION = [
+  { type: 'model_change', model: 'openai-codex/gpt-6-luna', timestamp: '2026-12-03T14:35:00Z' },
+  { type: 'message', role: 'assistant', content: 'planning' },
+  { type: 'model_change', model: 'ollama/qwen3.6-35b-a3b-text:64k', timestamp: '2026-12-03T15:45:00Z' },
+];
+
+test('#21253: with prewalk on, omp reports the planner and the executor, each with its effort', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: 'low',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+      plannerModel: 'openai-codex/gpt-6-luna', plannerEffort: 'max',
+      executorModel: 'ollama/qwen3.6-35b-a3b-text:64k', executorEffort: 'low',
+    }, 'the :64k tag stays part of the model name; the executor runs at defaultThinkingLevel');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'ollama/qwen3.6-35b-a3b-text:64k', 'the running model is still what the transcript says');
+    assert.strictEqual(auth.reasoning_effort, 'low');
+    assert.strictEqual(auth.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(auth.prewalk_planner_reasoning_effort, 'max');
+    assert.strictEqual(auth.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(auth.prewalk_executor_reasoning_effort, 'low');
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(progress.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: prewalk resolves explicit from/into selections and @roles', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6-luna:max\n  slow: anthropic/claude-opus-5\nprewalk:\n  enabled: true\n  from: "@slow"\n  into: ollama/llama3:8b:medium\n',
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.plannerModel, 'anthropic/claude-opus-5');
+    assert.strictEqual(sel.plannerEffort, '', 'no :level and no defaultThinkingLevel: no effort is invented');
+    assert.strictEqual(sel.executorModel, 'ollama/llama3:8b');
+    assert.strictEqual(sel.executorEffort, 'medium');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21253: with prewalk.enabled false, omp reports exactly what it reported before', () => {
+  const off = OMP_CONFIG_PREWALK.replace('prewalk:\n  enabled: true', 'prewalk:\n  enabled: false');
+  const fx = makeOmpFixture({ config: off, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'ollama/qwen3.6-35b-a3b-text:64k', effort: '',
+      advisorModel: 'openai-codex/gpt-6-luna', advisorEffort: 'max',
+      source: 'transcript',
+    });
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    // #21934: no pair on the wire, only the explicit off, so the hub clears
+    // any pair it still remembers.
+    assert.deepStrictEqual(Object.keys(auth).filter(k => k.startsWith('prewalk_')), ['prewalk_state'], 'only the explicit off on the wire');
+    assert.strictEqual(auth.prewalk_state, 'disabled');
+    assert.deepStrictEqual(relay.prewalkFields(), {});
+    assert.deepStrictEqual(Object.keys(relay.progressModelFields()).filter(k => k.startsWith('prewalk_')), ['prewalk_state']);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// #22029: the prewalk handoff, then over 64 KiB of tool output and an omp
+// compaction record, as seen on knuckle. The executor is still running.
+const ompToolResult = (bytes) => Array.from({ length: Math.ceil(bytes / 1024) },
+  () => ({ type: 'message', message: { role: 'toolResult', content: 'x'.repeat(1024) } }));
+const OMP_PREWALK_LONG_SESSION = [
+  ...OMP_PREWALK_SESSION,
+  ...ompToolResult(80 * 1024),
+  { type: 'compaction', summary: 'handoff '.repeat(4096), timestamp: '2026-12-03T16:30:00Z' },
+];
+
+test('#22029: omp keeps the prewalk executor when its model_change is over 64 KiB from the end', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_LONG_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.ok(fs.statSync(fx.sessionFile).size > 64 * 1024 + 32 * 1024);
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(sel.effort, 'low');
+    assert.strictEqual(sel.source, 'transcript');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22029: the newest omp assistant turn names the running model, before any older model_change', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_PREWALK,
+    session: [
+      ...OMP_PREWALK_SESSION.slice(0, 2),
+      ...ompToolResult(200 * 1024),
+      { type: 'message', message: { role: 'assistant', provider: 'ollama', model: 'qwen3.6-35b-a3b-text:64k', content: 'edit' } },
+      { type: 'message', message: { role: 'user', provider: 'x', model: 'not-running', content: 'next' } },
+      ...ompToolResult(80 * 1024),
+    ],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'ollama/qwen3.6-35b-a3b-text:64k', 'provider and model are joined; a user record is not a model');
+    assert.strictEqual(sel.source, 'transcript');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22029: an omp session with no records yet still reports the config default', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: [] });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(sel.effort, 'max');
+    assert.strictEqual(sel.source, 'config');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: omp reports prewalk and advisor on/off explicitly', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK.replace('advisor:\n  enabled: true', 'advisor:\n  enabled: false'), session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.prewalk_state, 'enabled');
+    assert.strictEqual(auth.advisor_state, 'disabled', 'a configured but disabled advisor is reported off, not omitted');
+    assert.strictEqual(auth.advisor_model, undefined);
+    assert.deepStrictEqual(relay.roleStateFields(), { prewalk_state: 'enabled', advisor_state: 'disabled' });
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'disabled');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: an observed prewalk handoff is reported even when AGENT_MODEL names the planner', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: 'openai-codex/gpt-6-luna', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'ollama/qwen3.6-35b-a3b-text:64k',
+      'the transcript shows omp switched to the executor; the launch-time planner must not hide it');
+    assert.strictEqual(relay.progressModelFields().model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(relay.progressModelFields().prewalk_planner_model, 'openai-codex/gpt-6-luna', 'the planner stays in the pair');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: before the handoff, AGENT_MODEL still wins', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION.slice(0, 2) });
+  const relay = loadRelay({ backend: 'omp', model: 'openai-codex/gpt-6-luna', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-6-luna');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 test('#7760: an advisor configured but disabled is not reported, and the sidecar never becomes the primary', () => {
   const fx = makeOmpFixture({
     config: OMP_CONFIG_WITH_ADVISOR.replace('enabled: true', 'enabled: false'),
     session: [OMP_MODEL_CHANGE],
-    advisor: [OMP_ADVISOR_TURN],
+    // #21975: a sidecar with no advisor answer in it; an answer would be
+    // evidence of use and outrank the staged switch.
+    advisor: [{ type: 'message', message: { role: 'user', content: 'review this' } }],
   });
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
@@ -7104,6 +8248,99 @@ test('#7760: an advisor configured but disabled is not reported, and the sidecar
     const sel = relay.detectOmpSelection();
     assert.strictEqual(sel.model, 'openai-codex/gpt-5.6-terra', 'the primary comes from the session, not the newer sidecar');
     assert.strictEqual(sel.advisorModel, '', 'advisor.enabled: false means no advisor reviewed this work');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// hivecommons/hive#21975: the staged launch config said `advisor.enabled:
+// false`, the advisor was then turned on mid-task, and the session's own
+// __advisor.jsonl recorded Luna's answers in the shape current omp writes:
+// provider and model nested under `message`.
+const OMP_CONFIG_PREWALK_ADVISOR_OFF = OMP_CONFIG_PREWALK.replace('advisor:\n  enabled: true', 'advisor:\n  enabled: false');
+const OMP_LIVE_ADVISOR_TURNS = [
+  { type: 'session', version: 3, id: 'adv1', timestamp: '2026-12-07T11:42:00.000Z' },
+  { type: 'message', id: 'u1', timestamp: '2026-12-07T11:42:00.100Z', message: { role: 'user', content: [{ type: 'text', text: 'review' }] } },
+  { type: 'message', id: 'a1', timestamp: '2026-12-07T11:42:17.160Z', message: { role: 'assistant', provider: 'openai-codex', model: 'gpt-6-luna', stopReason: 'toolUse', content: [] } },
+  { type: 'message', id: 'a2', timestamp: '2026-12-07T11:58:46.670Z', message: { role: 'assistant', provider: 'openai-codex', model: 'gpt-6-luna', stopReason: 'stop', content: [] } },
+];
+
+// ageOmpConfig backdates config.yml so the sidecar's turns come after it, as
+// they do for a config staged at launch.
+function ageOmpConfig(fx, ms = 60000) {
+  const then = new Date(Date.now() - ms);
+  fs.utimesSync(path.join(fx.agentDir, 'config.yml'), then, then);
+}
+
+test('#21975: advisor turns in the live session outrank a staged advisor.enabled false', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK_ADVISOR_OFF, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    relay.refreshDetectedModel();
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'disabled', 'before any advisor turn the staged off stands');
+    assert.strictEqual(relay.progressModelFields().advisor_model, undefined);
+
+    // The advisor is turned on during the task and answers.
+    const sidecarDir = fx.sessionFile.slice(0, -'.jsonl'.length);
+    fs.mkdirSync(sidecarDir, { recursive: true });
+    fs.writeFileSync(path.join(sidecarDir, '__advisor.jsonl'), OMP_LIVE_ADVISOR_TURNS.map(t => JSON.stringify(t)).join('\n') + '\n');
+
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, 'openai-codex/gpt-6-luna', 'provider and model are read from message.*');
+    assert.strictEqual(progress.advisor_reasoning_effort, 'max', 'the configured advisor effort, since it names the same model');
+    assert.strictEqual(progress.advisor_state, 'enabled', 'the staged off no longer stands once the advisor answered');
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna', 'the planner is reported separately, though it is also Luna');
+    assert.strictEqual(progress.prewalk_planner_reasoning_effort, 'max');
+    assert.strictEqual(progress.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k', 'the executor is unchanged');
+    assert.strictEqual(progress.prewalk_executor_reasoning_effort, 'low');
+    assert.strictEqual(progress.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: a legacy top-level sidecar record still counts as advisor use', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR.replace('enabled: true', 'enabled: false'),
+    session: [OMP_MODEL_CHANGE],
+    advisor: [OMP_ADVISOR_TURN],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.advisorModel, 'anthropic/claude-opus-5');
+    assert.strictEqual(sel.advisorEffort, 'high');
+    relay.refreshDetectedModel();
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'enabled');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: a configured advisor that never answered is not reported as used', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_PREWALK_ADVISOR_OFF,
+    session: OMP_PREWALK_SESSION,
+    advisor: OMP_LIVE_ADVISOR_TURNS.slice(0, 2),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, undefined, 'a sidecar with no assistant turn is not evidence of use');
+    assert.strictEqual(progress.advisor_state, 'disabled');
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: an advisor turned off after it answered keeps attribution but is not claimed on', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK_ADVISOR_OFF, session: OMP_PREWALK_SESSION, advisor: OMP_LIVE_ADVISOR_TURNS });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const earlier = new Date(Date.now() - 60000);
+    fs.utimesSync(fx.advisorFile, earlier, earlier);
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, 'openai-codex/gpt-6-luna', 'used earlier in this run: still attributed');
+    assert.strictEqual(progress.advisor_state, undefined, 'off now: neither claimed enabled nor reported as never used');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -7124,6 +8361,7 @@ test('#7760: a mid-task /model switch in omp reaches task_progress, with the adv
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-5.6-terra');
     fs.appendFileSync(fx.sessionFile, JSON.stringify({ type: 'model_change', model: 'anthropic/claude-sonnet-5:high' }) + '\n');
+    touchOmpSession(fx.sessionFile);
     relay.setCurrentTask({ task_id: 'mt-omp', task_gen: 3, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
     relay.__stallTick();
     const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
@@ -7133,6 +8371,171 @@ test('#7760: a mid-task /model switch in omp reaches task_progress, with the adv
     assert.strictEqual(prog.advisor_model, 'anthropic/claude-opus-5');
     assert.strictEqual(prog.advisor_reasoning_effort, 'high');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22331 / #22349 — per-role token usage on terminal frames.
+// The relay sums the token-count fields its CLI's own session transcript
+// records (the same files model detection reads), scoped to THIS task's
+// turns, and reports them as {executor, prewalk, advisor} on task_complete /
+// task_failed. Token counts only: no prompt text, no cost.
+// ---------------------------------------------------------------------------
+
+// A claude assistant turn with explicit usage and a timestamp the test controls.
+function claudeUsageTurn(model, usage, timestamp) {
+  return { type: 'assistant', timestamp, message: { model, usage } };
+}
+
+test('#22331: claude terminal usage sums only the turns written since the task began', () => {
+  const fx = makeClaudeFixture([
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 4000, output_tokens: 400 }, '2026-12-08T09:50:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 5000, output_tokens: 500, cache_read_input_tokens: 200, cache_creation_input_tokens: 100 }, '2026-12-08T09:55:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 25 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 2000, output_tokens: 200, cache_read_input_tokens: 10, cache_creation_input_tokens: 5 }, '2026-12-08T10:10:00Z'),
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    // The task began at 10:00: the two turns stamped before it belong to an
+    // earlier task and must not be counted.
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {
+      usage: {
+        executor: { input_tokens: 3000, output_tokens: 300, cache_read_tokens: 60, cache_write_tokens: 30 },
+      },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: a backend whose transcript exposes no token counts sends no usage at all', () => {
+  const relay = loadRelay({ backend: 'codex', model: '' });
+  try {
+    relay.setCurrentTaskStartedAt(new Date().toISOString());
+    assert.deepStrictEqual(relay.usageFields(), {}, 'no usage reader for codex: the field is omitted, not zeroed');
+  } finally { teardown(relay); }
+});
+
+test('#22331: usage is omitted when no task start is known, and when the transcript holds no usage', () => {
+  const fx = makeClaudeFixture([claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 10, output_tokens: 1 }, '2026-12-08T10:05:00Z')]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(relay.usageFields(), {}, 'no task start stamp: nothing is scoped, nothing is reported');
+    const noUsage = makeClaudeFixture([{ type: 'assistant', timestamp: '2026-12-08T10:05:00Z', message: { model: 'claude-opus-5-20260101' } }]);
+    const relay2 = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: noUsage.projectsDir } });
+    try {
+      relay2.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+      assert.deepStrictEqual(relay2.usageFields(), {}, 'a transcript without token fields reports no usage');
+    } finally { teardown(relay2); fs.rmSync(noUsage.root, { recursive: true, force: true }); }
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: the frame carries only the usage shape - token counts, nothing else from the transcript', () => {
+  const secret = 'ghp_definitely-a-token-in-the-prompt';
+  const fx = makeClaudeFixture([
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 100, output_tokens: 10 }, '2026-12-08T10:05:00Z'),
+    { type: 'user', timestamp: '2026-12-08T10:06:00Z', message: { content: secret } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    const fields = relay.usageFields();
+    const wire = JSON.stringify(fields);
+    assert.ok(!wire.includes(secret), 'no prompt text may leave the host in the usage object');
+    const allowedRoleKeys = new Set(['executor', 'prewalk', 'advisor']);
+    const allowedCountKeys = new Set(['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens']);
+    for (const [role, counts] of Object.entries(fields.usage)) {
+      assert.ok(allowedRoleKeys.has(role), `unknown role key on the wire: ${role}`);
+      for (const key of Object.keys(counts)) assert.ok(allowedCountKeys.has(key), `unknown count key on the wire: ${key}`);
+    }
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// omp turns for the usage sum: assistant records carrying provider, model and
+// a usage block, stamped inside the task window.
+const OMP_USAGE_TURN = (provider, model, usage, timestamp) => ({
+  type: 'message', timestamp,
+  message: { role: 'assistant', provider, model, usage },
+});
+
+const OMP_USAGE_CONFIG = [
+  'modelRoles:',
+  '  default: ollama/qwen3.6-35b-a3b-text:64k',
+  '  advisor: anthropic/claude-opus-5:high',
+  'advisor:',
+  '  enabled: true',
+  'prewalk:',
+  '  enabled: true',
+  '  from: openai-codex/gpt-6-luna:max',
+  '  into: @default',
+  '',
+].join('\n');
+
+test('#22349: omp splits executor, prewalk and advisor usage, planner turns counted as prewalk', () => {
+  const fx = makeOmpFixture({
+    config: OMP_USAGE_CONFIG,
+    session: [
+      // Before the task: an earlier task's tokens, never counted.
+      OMP_USAGE_TURN('openai-codex', 'gpt-6-luna', { input_tokens: 9000, output_tokens: 900 }, '2026-12-08T09:40:00Z'),
+      // This task: the planner plans, then the executor edits.
+      OMP_USAGE_TURN('openai-codex', 'gpt-6-luna', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:00Z'),
+      OMP_USAGE_TURN('ollama', 'qwen3.6-35b-a3b-text:64k', { input_tokens: 4000, output_tokens: 400 }, '2026-12-08T10:20:00Z'),
+    ],
+    advisor: [
+      OMP_USAGE_TURN('anthropic', 'claude-opus-5', { input_tokens: 700, output_tokens: 70 }, '2026-12-08T10:25:00Z'),
+    ],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.refreshDetectedModel(); // sets detectedPrewalk, the planner spelling
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {
+      usage: {
+        prewalk: { input_tokens: 1000, output_tokens: 100 },
+        executor: { input_tokens: 4000, output_tokens: 400 },
+        advisor: { input_tokens: 700, output_tokens: 70 },
+      },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22349: an omp whose records carry no usage reports no usage', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n',
+    session: [OMP_MODEL_CHANGE, { type: 'message', timestamp: '2026-12-08T10:05:00Z', message: { role: 'assistant', provider: 'ollama', model: 'qwen3.6-35b-a3b-text:64k', content: 'work' } }],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {}, 'records without usage blocks are skipped, not zeroed');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: usage is never summed from a previous process\'s session', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-5.6-terra:medium\n',
+    // Records stamped inside the task window, but in a file the relay's own
+    // process never wrote: without the restart bound the mtime winner would
+    // be this leftover and its turns would be counted.
+    session: [OMP_USAGE_TURN('openai-codex', 'gpt-5.6-terra', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:00Z')],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {},
+      'a session the relay\'s process did not write contributes no usage');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: usageNumber bounds what may be forwarded', () => {
+  const relay = loadRelay({ backend: 'claude', model: '' });
+  try {
+    assert.strictEqual(relay.usageNumber(0), 0);
+    assert.strictEqual(relay.usageNumber(42), 42);
+    assert.strictEqual(relay.usageNumber(-1), null, 'negative counts are dropped');
+    assert.strictEqual(relay.usageNumber('12'), null, 'non-numeric values are dropped');
+    assert.strictEqual(relay.usageNumber(2.5), null, 'fractional values are dropped');
+    assert.strictEqual(relay.usageNumber(2_000_000_001), null, 'values beyond the ceiling are dropped');
+  } finally { teardown(relay); }
 });
 
 // ---------------------------------------------------------------------------
@@ -7162,6 +8565,22 @@ const OMP_READY_PANE = fs.readFileSync(path.join(__dirname, 'testdata', 'pane-fi
 const OMP_SONNET_CONFIG = 'modelRoles:\n  default: anthropic/claude-sonnet-5:high\n';
 const OMP_REVOKED = 'oauth refresh failed: OAuthError: anthropic token refresh failed: 400 {"error": "invalid_grant", "error_description": "Refresh token not found or invalid"}';
 
+test('omp models.yml flow parser terminates on a mismatched closer (#23799)', () => {
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: OMP_READY_PANE });
+  try {
+    for (const bad of [
+      'providers: {a: {baseUrl: http://x}]}\n',
+      'providers: {a: [1, 2}, b: {baseUrl: http://y}}\n',
+      'providers: {a: ]]]}\n',
+      'providers: {a: [}}}}\n',
+    ]) {
+      // Must return (not hang); the result content is best-effort.
+      assert.strictEqual(typeof relay.ompProviderDefsFromYaml(bad), 'object');
+    }
+    assert.strictEqual(relay.ompProviderDefsFromYaml('providers: {a: {baseUrl: http://x}}\n').a.baseUrl, 'http://x');
+  } finally { relay.cleanup && relay.cleanup(); }
+});
+
 test('#7922: a ready-looking omp whose configured provider credential is disabled is not ready, and no model is reported for it', () => {
   let sqliteOk = true;
   try { require('node:sqlite'); } catch (_) { sqliteOk = false; }
@@ -7185,7 +8604,7 @@ test('#7922: a ready-looking omp whose configured provider credential is disable
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -7306,6 +8725,7 @@ test('#7922: the detected-model log names config.yml as its source when no sessi
     assert.ok(logged.some((l) => l === 'Detected running model from omp config.yml (no session transcript yet): openai-codex/gpt-5.6-terra'), JSON.stringify(logged));
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.strictEqual(relay.refreshDetectedModel(), 'anthropic/claude-opus-5');
     assert.ok(logged.some((l) => l === 'Detected running model from omp session transcript: anthropic/claude-opus-5'), JSON.stringify(logged));
   } finally { console.log = origLog; teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
@@ -7403,6 +8823,7 @@ test('omp fallback: a sighting for some other default is ignored, and a session 
     relay.getCLIState();
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.deepStrictEqual(relay.detectOmpSelection().source, 'transcript', 'what omp resolved, once recorded, outranks the startup warning');
     assert.strictEqual(relay.detectOmpSelection().model, 'anthropic/claude-opus-5');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
@@ -7497,7 +8918,8 @@ test('#4117: unsupported backends detect nothing and degrade to today\'s behavio
   fs.rmSync(fx.root, { recursive: true, force: true });
 });
 
-function makeCodexHome(files, config) {
+// mtime defaults to just after any relay this test loads has started (#21736).
+function makeCodexHome(files, config, mtime = new Date(Date.now() + 60000)) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'codex-detect-'));
@@ -7505,6 +8927,7 @@ function makeCodexHome(files, config) {
     const file = path.join(root, 'sessions', rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, lines.map(l => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n');
+    fs.utimesSync(file, mtime, mtime);
   }
   if (config !== undefined) fs.writeFileSync(path.join(root, 'config.toml'), config);
   return root;
@@ -7550,6 +8973,94 @@ test('#18714: explicit AGENT_MODEL means the codex detector is not used', () => 
     teardown(relay);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #21736: only the newest rollout written since the relay started is read.
+const codexFiller = (bytes) => Array.from({ length: Math.ceil(bytes / 1024) },
+  () => ({ type: 'response_item', payload: { type: 'function_call_output', output: 'x'.repeat(1024) } }));
+
+function withCodexRelay(root, opts, fn) {
+  const relay = loadRelay({ backend: 'codex', model: '', ...opts, env: { CODEX_HOME: root } });
+  try { fn(relay); } finally {
+    teardown(relay);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('#21736: codex finds the model before the tail of the newest rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [codexTurn('new-model'), ...codexFiller(200 * 1024)],
+  });
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'new-model');
+  });
+});
+
+test('#21736: codex never takes the model from an older rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': codexFiller(1024),
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+  });
+});
+
+test('#21736: codex ignores rollouts older than the relay and says it used config.toml', () => {
+  const root = makeCodexHome({
+    '2026/09/19/rollout-2026-09-19T06-01-08-aaa.jsonl': [codexTurn('old-model')],
+  }, 'model = "cfg-model"\n', new Date(Date.now() - 3600000));
+  withCodexRelay(root, {}, (relay) => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+    } finally {
+      console.log = origLog;
+    }
+    assert.ok(logs.some(l => l.includes('codex config.toml (no session transcript yet): cfg-model')), logs.join('\n'));
+  });
+});
+
+test('#21736: codex effort comes from turn_context, then config.toml, and the env var wins', () => {
+  const turn = { type: 'turn_context', payload: { model: 'm', effort: 'high' } };
+  const config = 'model = "cfg-model"\nmodel_reasoning_effort = "max"\n';
+  const rel = '2026/11/17/rollout-x.jsonl';
+  for (const [files, reasoningEffort, want] of [
+    [{ [rel]: [turn] }, '', 'high'],
+    [{}, '', 'max'],
+    [{ [rel]: [turn] }, 'low', 'low'],
+  ]) {
+    withCodexRelay(makeCodexHome(files, config), { reasoningEffort }, (relay) => {
+      relay.refreshDetectedModel();
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, want);
+    });
+  }
+});
+
+test('#21736: codex reads at most the cap from a rollout, then falls back to config.toml', () => {
+  const cap = 1024 * 1024;
+  const root = makeCodexHome({
+    '2026/11/17/rollout-x.jsonl': [codexTurn('beyond-cap'), ...codexFiller(2 * cap)],
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    const rolloutIno = fs.statSync(path.join(root, 'sessions', '2026/11/17/rollout-x.jsonl')).ino;
+    const origRead = fs.readSync;
+    let bytes = 0;
+    fs.readSync = (fd, ...args) => {
+      const n = origRead(fd, ...args);
+      if (fs.fstatSync(fd).ino === rolloutIno) bytes += n;
+      return n;
+    };
+    try {
+      assert.strictEqual(relay.detectRunningModel(), 'cfg-model');
+    } finally {
+      fs.readSync = origRead;
+    }
+    assert.strictEqual(bytes, cap);
+  });
 });
 
 test('#4117: detection failure (missing log root) is silent and reports no model', () => {
@@ -8487,6 +9998,57 @@ test('#7996 a login wall with a human attached stays blocked-on-human indefinite
       'someone is at the pane — they can log in and the task continues');
     assert.strictEqual(relay.loginHoldActive(), false);
   } finally { console.warn = warn; teardown(relay); }
+});
+
+// ── hivecommons/hive#22403: a container's Claude login is a borrowed access token ──
+// `just contribute-hive claude` stages the host's login without its rotating
+// refresh token and says so with HIVE_CLAUDE_LOGIN_STAGING=access-only. A
+// login wall there is the staged access token running out, and the fix is to
+// restart the instance so it re-stages the host's current login: the relay
+// must say that, not just "run /login" (which lasts only for this run).
+test('#22403 a login wall under access-only staging names the staged token and the restart', () => {
+  const relay = loadRelay({
+    backend: 'claude', paneText: CLAUDE_LOGIN_EXPIRED_PANE, attachedClients: false,
+    env: { HIVE_CLAUDE_LOGIN_STAGING: 'access-only' },
+  });
+  const warned = [];
+  const warn = console.warn; console.warn = (...a) => { warned.push(a.join(' ')); };
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-staged-login');
+    const before = relay.__sent.length;
+    relay.__crashTick();
+    const blocked = relay.__sent.slice(before).find(m => m.status === 'blocked_on_human');
+    assert.ok(blocked, 'inside the grace the wall is still blocked-on-human');
+    assert.match(blocked.summary, /staged claude access token expired/i);
+    assert.match(blocked.summary, /restart the contributor instance/i);
+    assert.ok(warned.some(l => /staged claude access token expired/i.test(l) && /re-stage/.test(l)),
+      `the relay log must name the specific condition: ${JSON.stringify(warned)}`);
+    assert.ok(!warned.some(l => /is blocked on an expired claude login/.test(l)),
+      'the generic expired-login line hides the cause (#22403)');
+
+    for (let i = 1; i < relay.LOGIN_WALL_GRACE_TICKS; i++) relay.__crashTick();
+    const failed = relay.__sent.slice(before).find(m => m.type === 'task_failed');
+    assert.ok(failed, 'past the grace the task is handed back');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.match(failed.reason, /staged claude access token expired/i);
+    assert.match(failed.reason, /#22403/);
+    assert.match(failed.reason, /restart this contributor instance on the host to re-stage/i);
+    assert.strictEqual(relay.loginHoldActive(), true);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('#22403 the access-only wording is claude-only and needs the launcher\'s flag', () => {
+  for (const [backend, env] of [['claude', null], ['codex', { HIVE_CLAUDE_LOGIN_STAGING: 'access-only' }]]) {
+    const relay = loadRelay({ backend, env });
+    try {
+      const wording = relay.loginExpiredWording();
+      assert.match(`${wording.cause}: ${wording.remedy}`, /login expired: the CLI refuses every prompt until someone attaches and runs \/login/,
+        `${backend} without a staged claude login keeps the generic wording`);
+      assert.ok(!/staged/.test(wording.summary), `${backend}: ${wording.summary}`);
+    } finally { teardown(relay); }
+  }
 });
 
 test('#7996 ready is withheld at the choke point and pushed assignments are declined during a login hold', () => {
@@ -12664,6 +14226,82 @@ test('pane-classifier: classifyBlockedOnHumanReason has no relay dependency', ()
   assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason('Done — opened a PR.\n> \n'), null);
 });
 
+// hivecommons/hive#21991: omp 19.4.0 suspends a turn inside its structured
+// `ask` tool on a bordered radio-choice dialog. The persistent activity row
+// ("⎋ …") stays visible under it, so the omp branch read the pane as WORKING
+// and the blocked/attention signal never fired.
+const OMP_ASK_MODAL_LINES = [
+  ' You are a contributor to the projectbluefin/utah-packages hive. Work on issue #1435.',
+  ' ├─ I. Discovery · 2/2',
+  ' ├─ II. Implementation · 1/1',
+  ' └─────',
+  ' Found open PRs that already cover this task.',
+  '',
+  ' ╭─ Ask ──────────────────────────────────────────────────────────────╮',
+  ' │ Other open PRs already cover this task. Stand down?                │',
+  ' │                                                                    │',
+  ' │ ❯ ◉ Stand down and discard the local uncommitted edits             │',
+  ' │   ○ Stand down and keep the local uncommitted edits                │',
+  ' │   ○ Continue and open a separate PR                                │',
+  ' │                                                                    │',
+  ' │   Submit                                                           │',
+  ' ╰────────────────────────────────────────────────────────────────────╯',
+  '   ⎋ Deciding whether to open a redundant PR',
+  '❓ 6m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────31%──────────',
+  '╰─',
+];
+const OMP_ASK_MODAL_PANE = [...OMP_ASK_MODAL_LINES, '', '', '', ''].join('\n');
+
+test('pane-classifier: a live omp 19.4.0 Ask dialog is BLOCKED_ON_HUMAN as a menu, never WORKING (#21991)', () => {
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(OMP_ASK_MODAL_PANE), true);
+  assert.strictEqual(
+    paneClassifier.classifyPane(OMP_ASK_MODAL_PANE, 'omp'), paneClassifier.PANE_STATE_BLOCKED_ON_HUMAN,
+    'the activity row under a suspended Ask dialog must not make the pane read as working');
+  // A menu, not a question: the autonomy nudge only fires on QUESTION, and
+  // typing prose into a radio widget (or Enter on its destructive default)
+  // is exactly what must not happen.
+  assert.strictEqual(
+    paneClassifier.classifyBlockedOnHumanReason(OMP_ASK_MODAL_PANE), paneClassifier.BLOCKED_REASON_MENU);
+
+  // The relay and its diagnostics also look at the last ~15 rows only.
+  const tail15 = OMP_ASK_MODAL_LINES.slice(-15).join('\n');
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(tail15), paneClassifier.BLOCKED_REASON_MENU);
+  assert.strictEqual(paneClassifier.classifyPane(tail15, 'omp'), paneClassifier.PANE_STATE_BLOCKED_ON_HUMAN);
+});
+
+test('pane-classifier: an omp Ask dialog scrolled above later output, or a plain active turn, is not blocked (#21991)', () => {
+  // The dialog was answered and the turn moved on: its text is still in the
+  // scrollback, but later output and a fresh activity row follow it.
+  const answered = [
+    ...OMP_ASK_MODAL_LINES.slice(0, -3),
+    ' Continuing with the separate PR.',
+    ' ├─ III. Verification · 0/2',
+    ' │  ├─ ☐ Run the package build',
+    ' │  └─ ☐ Open the pull request',
+    ' └─────',
+    ' Reading the spec file to update the version.',
+    '   ⎋ Running rpmbuild',
+    '⠧ 7m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────33%──────────',
+    '╰─',
+  ].join('\n');
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(answered), false);
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(answered), null);
+  assert.strictEqual(paneClassifier.classifyPane(answered, 'omp'), paneClassifier.PANE_STATE_WORKING);
+
+  // An ordinary in-flight omp turn: activity row and spinner footer, no Ask.
+  const active = [
+    ' You are a contributor to the projectbluefin/utah-packages hive. Work on issue #1435.',
+    ' ├─ I. Discovery · 0/2',
+    ' └─────',
+    '   ⎋ Reading contribution and issue requirements',
+    '⠧ 4m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────20%──────────',
+    '╰─',
+  ].join('\n');
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(active), false);
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(active), null);
+  assert.strictEqual(paneClassifier.classifyPane(active, 'omp'), paneClassifier.PANE_STATE_WORKING);
+});
+
 test('pane-classifier: paneShowsTransientAPIError/UnretryableAPIError/LoginRequiredError need no relay', () => {
   assert.ok(paneClassifier.paneShowsTransientAPIError('API Error: connection error\n'));
   assert.ok(!paneClassifier.paneShowsTransientAPIError('the deploy hit a connection error yesterday\n'));
@@ -13035,6 +14673,76 @@ test('#6662 clock skew between this host and GitHub does not refute a real PR', 
       relay.prAttributionEvidence({ author: { login: 'me' }, createdAt: wellBefore, mergedAt: null },
         { taskStartedAt, contributorLogin: 'me' }).status,
       relay.PR_ATTRIBUTION_REFUTED);
+  } finally { teardown(relay); }
+});
+
+test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', () => {
+  // A fix-pr task's target PR always predates the task, so the created-before
+  // refutation threw out every fix, and one pushed without a verdict failed as
+  // idle_timeout at progress-lease expiry. The head moving off the SHA the hub
+  // queued is what says the task worked on it.
+  const relay = loadRelay({});
+  try {
+    const taskStartedAt = Date.parse('2026-12-09T22:36:26Z');
+    const task = {
+      kind: 'fix-pr', repo: 'hivecommons/hive', number: 22727,
+      fix_prs: [{ repo: 'hivecommons/hive', number: 22727, head_sha: 'aaaaaaaaaaaa1111' }],
+    };
+    const meta = (head, extra) => Object.assign({
+      url: 'https://github.com/hivecommons/hive/pull/22727', author: { login: 'me' },
+      createdAt: '2026-12-09T22:21:43Z', mergedAt: null, state: 'OPEN', headRefOid: head,
+      commits: [
+        { oid: 'aaaaaaaaaaaa1111', committedDate: '2026-12-09T22:21:00Z' },
+        { oid: head, committedDate: '2026-12-09T22:50:00Z' },
+      ],
+    }, extra || {});
+    const opts = { task, taskStartedAt, contributorLogin: 'me' };
+
+    const fixed = relay.prAttributionEvidence(meta('6c4de6c0000000'), opts);
+    assert.strictEqual(fixed.status, relay.PR_ATTRIBUTION_CONFIRMED, fixed.reason);
+    assert.strictEqual(fixed.fixTarget, true);
+
+    const untouched = relay.prAttributionEvidence(meta('AAAAAAAAAAAA1111'), opts);
+    assert.strictEqual(untouched.status, relay.PR_ATTRIBUTION_REFUTED, 'no push since dispatch is not a fix');
+    assert.match(untouched.reason, /no fix was pushed/);
+
+    const noHead = relay.prAttributionEvidence(meta(undefined), opts);
+    assert.strictEqual(noHead.status, relay.PR_ATTRIBUTION_UNKNOWN);
+
+    // head_sha is the head at queue time: a push after queueing but before
+    // this task started (or by someone else) moved it, and is not this task's fix.
+    const movedBefore = relay.prAttributionEvidence(meta('bbbbbbbbbbbb2222', {
+      commits: [{ oid: 'bbbbbbbbbbbb2222', committedDate: '2026-12-09T22:30:00Z' }],
+    }), opts);
+    assert.strictEqual(movedBefore.status, relay.PR_ATTRIBUTION_REFUTED, 'a head moved before the task started is not its fix');
+    assert.match(movedBefore.reason, /before this task started/);
+    // Within clock skew of the start still counts.
+    const skewed = relay.prAttributionEvidence(meta('cccccccccccc3333', {
+      commits: [{ oid: 'cccccccccccc3333', committedDate: new Date(taskStartedAt - 60 * 1000).toISOString() }],
+    }), opts);
+    assert.strictEqual(skewed.status, relay.PR_ATTRIBUTION_CONFIRMED, skewed.reason);
+    // Without the head commit's date, or without a task start, it cannot be told.
+    const noCommits = relay.prAttributionEvidence(meta('6c4de6c0000000', { commits: undefined }), opts);
+    assert.strictEqual(noCommits.status, relay.PR_ATTRIBUTION_UNKNOWN);
+    const noStart = relay.prAttributionEvidence(meta('6c4de6c0000000'), { ...opts, taskStartedAt: 0 });
+    assert.strictEqual(noStart.status, relay.PR_ATTRIBUTION_UNKNOWN);
+
+    const theirs = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), opts);
+    assert.strictEqual(theirs.status, relay.PR_ATTRIBUTION_REFUTED, 'the author check still applies');
+    const rerouted = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), {
+      ...opts,
+      task: { ...task, fix_prs: [{ ...task.fix_prs[0], rerouted_from: 'someone-else' }] },
+    });
+    assert.strictEqual(rerouted.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a reroute grants another contributor\'s PR');
+
+    // Any other PR on a fix-pr task's pane is judged by the ordinary rules.
+    const other = relay.prAttributionEvidence(
+      meta('6c4de6c0000000', { url: 'https://github.com/hivecommons/hive/pull/22700' }), opts);
+    assert.strictEqual(other.status, relay.PR_ATTRIBUTION_REFUTED);
+    assert.match(other.reason, /before this task started/);
+    // ...and so is the same PR for a task that is not a fix-pr task.
+    const notFix = relay.prAttributionEvidence(meta('6c4de6c0000000'), { ...opts, task: { ...task, kind: 'issue' } });
+    assert.strictEqual(notFix.status, relay.PR_ATTRIBUTION_REFUTED);
   } finally { teardown(relay); }
 });
 
@@ -14570,6 +16278,216 @@ test('#13236 local log mirrors both streams without losing terminal output', () 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #22606: opt-in, sanitized contributor console diagnostics spool.
+
+function consoleSpoolRecords(file) {
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+  return (read(file + '.1') + read(file)).split('\n').filter(Boolean).map(l => JSON.parse(l));
+}
+
+test('#22606 console diagnostics are off by default and opt in per hive', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  assert.deepStrictEqual(consoleLib.consentFromEnv(undefined, 2), { hives: [false, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('', 2), { hives: [false, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('on', 2), { hives: [true, true] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('on,', 2), { hives: [true, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv(',true', 2), { hives: [false, true] });
+  for (const bad of ['maybe', 'on,off,on', 'on,perhaps']) {
+    const got = consoleLib.consentFromEnv(bad, 2);
+    assert.deepStrictEqual(got.hives, [false, false], bad);
+    assert.ok(got.error, bad);
+  }
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-consent-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const env = { HIVE_HUB: 'wss://a.example/ws', HIVE_CONSOLE_SPOOL_FILE: file };
+    assert.strictEqual(consoleLib.startRelayConsoleCapture({ env, configDir: dir }), null);
+    assert.ok(!fs.existsSync(file), 'no spool is written without an opt-in');
+    // The opt-in is its own setting: a raised audit level does not enable it.
+    assert.strictEqual(consoleLib.startRelayConsoleCapture({ env: { ...env, HIVE_RELAY_AUDIT_LEVEL: 'reasoning' }, configDir: dir }), null);
+    assert.ok(!fs.existsSync(file));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 secret canaries in split writes, URLs, headers, tokens and printed config never reach the spool', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-canary-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const env = { HIVE_REGISTRATION_TOKEN: 'regtok-CANARY-1234567890,regtok-CANARY-0987654321', HOME: '/home/x' };
+    const capture = consoleLib.createConsoleCapture({
+      file, origin: 'relay', consent: [true, false], hubs: ['wss://a.example/ws', 'wss://b.example/ws'],
+      session: 'sess-1', literals: consoleLib.secretLiteralsFromEnv(env),
+    });
+    const writes = [
+      ['stdout', 'Authorization: Bear'], ['stdout', 'er CANARYbearer0123456789abcdef\n'],
+      ['stdout', 'cloning https://x-access-token:ghs_CANA'], ['stdout', 'RYabcdefghij12345@github.com/o/r\n'],
+      ['stdout', 'remote: https://CANARYuserinfotoken@github.com/o/r\n'],
+      ['stdout', 'GET https://hub.example/api?x=1&token=CANARYquery123&y=2\n'],
+      ['stdout', 'joined with regtok-CANA'], ['stdout', 'RY-1234567890 ok\n'],
+      ['stdout', 'second hive regtok-CANARY-0987654321\n'],
+      ['stdout', 'GH_TOKEN=CANARYghtoken0001\n'],
+      ['stdout', 'HIVE_SECRET_THING: CANARYsecretvalue\n'],
+      ['stdout', '  "api_key": "CANARYjsonkey123",\n'],
+      ['stdout', '{"mcpServers":{"hive":{"url":"https://h/mcp","headers":{"X-Hive":"CANARYmcpheader"}}}}\n'],
+      ['stdout', 'Cookie: session=CANARYcookie\n'],
+      ['stderr', 'Enter the code CANARYDEVICE at https://github.com/login/device\n'],
+      ['stdout', 'task payload {"prompt": "CANARYprompt do the thing"}\n'],
+      ['stdout', 'token ghp_CANARYabcdefghijklmnop leaked\n'],
+      ['stdout', '\x1b[31mred\x1b[0m line\x07\n'],
+      ['stderr', 'warn: plain stderr\r\n'],
+      ['stdout', '-----BEGIN OPENSSH PRIVATE KEY-----\nCANARYkeybody0001\nCANARYkeybody0002\n'],
+      ['stdout', '-----END OPENSSH PRIVATE KEY-----\nafter key\n'],
+    ];
+    for (const [stream, chunk] of writes) capture.write(stream, Buffer.from(chunk));
+    capture.write('stdout', 'unterminated tail regtok-CANARY-');
+    capture.write('stdout', '1234567890');
+    capture.close();
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records[0].kind, 'start');
+    assert.deepStrictEqual(records[0].consent, ['wss://a.example/ws'], 'only opted-in hives are named');
+    assert.strictEqual(records[0].session, 'sess-1');
+    const lines = records.filter(r => r.kind === 'line');
+    for (const r of lines) {
+      assert.strictEqual(r.origin, 'relay');
+      assert.ok(r.stream === 'stdout' || r.stream === 'stderr');
+      assert.ok(!Number.isNaN(Date.parse(r.ts)));
+      assert.strictEqual(r.level, undefined, 'stderr is a stream, not an error level');
+      assert.ok(!/[\x00-\x08\x0a-\x1f\x7f]/.test(r.text), JSON.stringify(r.text));
+    }
+    const seqs = records.map(r => r.seq);
+    assert.deepStrictEqual(seqs, [...seqs].sort((a, b) => a - b));
+    assert.strictEqual(new Set(seqs).size, seqs.length);
+    assert.ok(lines.some(r => r.text === 'red line'), 'ANSI and control sequences are stripped');
+    assert.ok(lines.some(r => r.stream === 'stderr' && r.text === 'warn: plain stderr'));
+    assert.ok(lines.some(r => r.text === consoleLib.AUTH_PROMPT_OMITTED));
+    assert.ok(lines.some(r => r.text === consoleLib.PAYLOAD_OMITTED));
+    assert.ok(lines.some(r => r.text.startsWith('joined with [redacted] ok')));
+    assert.ok(lines.some(r => r.text === 'after key'), 'capture resumes after a private key block');
+    assert.ok(lines.some(r => r.text.startsWith('unterminated tail')), 'a partial last line is flushed on close');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 oversized lines are cut and flagged, and the spool is bounded with gap markers', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-bound-'));
+  try {
+    const file = path.join(dir, 'sub', 'console.jsonl');
+    const capture = consoleLib.createConsoleCapture({ file, consent: [true], hubs: ['wss://a'], maxRecordBytes: 64, cap: 1024 });
+    capture.write('stdout', 'x'.repeat(50) + ' ghp_CANA');
+    for (let i = 0; i < 200; i++) capture.write('stdout', 'RYyyyyyyyyyyyyyyyyyyyyyyyy');
+    capture.write('stdout', '\nnext\n');
+    const records = consoleSpoolRecords(file).filter(r => r.kind === 'line');
+    assert.deepStrictEqual(records.map(r => [r.text, !!r.truncated]), [['x'.repeat(50), true], ['next', false]]);
+    for (let i = 0; i < 100; i++) capture.write('stdout', `line ${i} ${'z'.repeat(40)}\n`);
+    capture.close();
+    assert.strictEqual(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.ok(fs.statSync(file).size <= 1024);
+    assert.ok(fs.statSync(file + '.1').size <= 1024);
+    assert.strictEqual(fs.statSync(file + '.1').mode & 0o777, 0o600);
+    const all = consoleSpoolRecords(file);
+    const gap = all.find(r => r.kind === 'gap' && r.reason === 'spool_rotated');
+    assert.ok(gap, 'a dropped rotation is marked');
+    assert.ok(gap.first_seq <= gap.last_seq);
+    const kept = all.filter(r => r.seq !== undefined).map(r => r.seq);
+    assert.ok(kept.every(s => s < gap.first_seq || s > gap.last_seq), 'the gap names only records that are gone');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('CANARY'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 unavailable storage drops records with a gap marker and never throws', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-storage-'));
+  const realWrite = fs.writeSync;
+  try {
+    // A spool that cannot be created at all leaves the relay running.
+    fs.writeFileSync(path.join(dir, 'blocker'), '');
+    const errors = [];
+    const logError = console.error;
+    console.error = (m) => errors.push(String(m));
+    let started;
+    try {
+      started = consoleLib.startRelayConsoleCapture({ configDir: dir,
+        env: { HIVE_HUB: 'wss://a', HIVE_CONSOLE_DIAGNOSTICS: 'on', HIVE_CONSOLE_SPOOL_FILE: path.join(dir, 'blocker', 'x.jsonl') } });
+    } finally { console.error = logError; }
+    assert.strictEqual(started, null);
+    assert.ok(errors.some(e => e.includes('console diagnostics spool not started')), errors.join('\n'));
+
+    // Storage failing mid-run: records are dropped, one warning, then a gap.
+    let clock = 1000;
+    const warnings = [];
+    const file = path.join(dir, 'console.jsonl');
+    const spool = consoleLib.createConsoleSpool(file, { now: () => clock, retryMs: 5000, warn: (m) => warnings.push(m) });
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'a' }), true);
+    fs.writeSync = () => { const e = new Error('no space left on device'); e.code = 'ENOSPC'; throw e; };
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'b' }), false);
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'c' }), false);
+    clock += 1000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'd' }), false);
+    fs.writeSync = realWrite;
+    clock += 1000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'e' }), false, 'no retry before the backoff');
+    clock += 10000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'f' }), true);
+    spool.close();
+    assert.strictEqual(warnings.length, 1);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.reason}:${r.first_seq}-${r.last_seq}` : r.text),
+      ['a', 'gap:storage_unavailable:2-5', 'f']);
+  } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 relay capture keeps terminal output and exit status and spools only for opted-in hives', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-relay-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const helper = path.join(__dirname, 'lib/contributor-console.js');
+    const code = `require(${JSON.stringify(helper)}).startRelayConsoleCapture({ configDir: ${JSON.stringify(dir)}, session: 's1' });` +
+      `process.stdout.write('hello tokB-CA'); process.stdout.write('NARY-0000002\\n'); process.stderr.write('err\\n');` +
+      `process.stdout.write('tail-no-newline'); process.exit(3);`;
+    const env = { ...process.env, HIVE_HUB: 'wss://a.example,wss://b.example', HIVE_CONSOLE_DIAGNOSTICS: 'off,on',
+      HIVE_CONSOLE_SPOOL_FILE: file, HIVE_REGISTRATION_TOKEN: 'tokA-CANARY-0000001,tokB-CANARY-0000002' };
+    const child = require('child_process').spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env });
+    assert.strictEqual(child.status, 3, child.stderr);
+    assert.strictEqual(child.stdout, 'hello tokB-CANARY-0000002\ntail-no-newline', 'the terminal is unchanged');
+    assert.strictEqual(child.stderr, 'err\n');
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records[0].consent, ['wss://b.example']);
+    assert.deepStrictEqual(records.filter(r => r.kind === 'line').map(r => [r.stream, r.text]),
+      [['stdout', 'hello [redacted]'], ['stderr', 'err'], ['stdout', 'tail-no-newline']]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 launcher capture passes text through unchanged and spools it only with an opt-in', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-launcher-'));
+  try {
+    const file = path.join(dir, 'launcher.jsonl');
+    const helper = path.join(__dirname, 'lib/contributor-console.js');
+    const input = '\n✓ Contributor running in local mode.\n  Relay:  PID 42\nGH_TOKEN=CANARYlauncher0001\n';
+    const base = { ...process.env, HIVE_HUB: 'wss://a.example' };
+    delete base.HIVE_CONSOLE_DIAGNOSTICS;
+    const off = require('child_process').spawnSync(process.execPath, [helper, 'launcher', file], { input, encoding: 'utf8', env: base });
+    assert.strictEqual(off.status, 0);
+    assert.strictEqual(off.stdout, input);
+    assert.ok(!fs.existsSync(file), 'nothing is spooled without an opt-in');
+    const on = require('child_process').spawnSync(process.execPath, [helper, 'launcher', file],
+      { input, encoding: 'utf8', env: { ...base, HIVE_CONSOLE_DIAGNOSTICS: 'on' } });
+    assert.strictEqual(on.status, 0);
+    assert.strictEqual(on.stdout, input);
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    const lines = consoleSpoolRecords(file).filter(r => r.kind === 'line');
+    assert.ok(lines.every(r => r.origin === 'launcher' && r.stream === 'stdout'));
+    assert.deepStrictEqual(lines.map(r => r.text), ['✓ Contributor running in local mode.', '  Relay:  PID 42', 'GH_TOKEN=[redacted]']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('#13236 PID record advertises session, mode and local log without another state file', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-watch-pid-'));
   function writeRecord(relay, env) {
@@ -14741,6 +16659,22 @@ test('#13946 agy Gemini ignores an exhausted 3p window but Claude/GPT and Gemini
   assert.strictEqual(gem.admit, false);
   assert.strictEqual(gem.window_id, 'gemini-5h');
   assert.strictEqual(run('mystery-model', limits).admit, false, 'unknown model stays conservative');
+});
+
+test('#23586 agy Orchestrator ids evaluate both the Gemini and 3p quota pools', () => {
+  const run = (model, lim) => loadRelay({ env: { AGENT_BACKEND: 'agy', AGENT_MODEL: model,
+    HIVE_CONTRIBUTOR_QUOTA_READING_JSON: JSON.stringify({ state: 'available', limits: lim }) } })
+    .evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+  const claudeOut = [{ id: '3p-5h', kind: 'short', pct_remaining: 0 }, { id: 'gemini-5h', kind: 'short', pct_remaining: 99 }];
+  for (const model of ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'Gemini-Pro-Orchestrator-Argon']) {
+    const d = run(model, claudeOut);
+    assert.strictEqual(d.admit, false, `${model}: a Claude planner/executor may draw from the exhausted 3p pool`);
+    assert.strictEqual(d.window_id, '3p-5h');
+    const g = run(model, [{ id: '3p-5h', kind: 'short', pct_remaining: 99 }, { id: 'gemini-5h', kind: 'short', pct_remaining: 0 }]);
+    assert.strictEqual(g.admit, false, `${model}: the Gemini pool still holds`);
+    assert.strictEqual(g.window_id, 'gemini-5h');
+  }
+  assert.strictEqual(run('gemini-3.8-flash-high', claudeOut).admit, true, 'plain Gemini ids still ignore the 3p pool');
 });
 
 test('#6951 a recognized kind is held as `guarded`, an unrecognized one as `guarded_unknown_window`', () => {
@@ -15640,6 +17574,82 @@ test('#6987 a present reading wins over the marker (marker only covers the missi
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('#22729 a dead publisher\'s stale default reading admits as unprovisioned, never holds forever', () => {
+  // The leftover of an earlier (container-mode) run: a reading past the TTL and
+  // a marker nothing refreshes. No publisher on this host will ever update it,
+  // so holding on `stale` would strand the relay forever (#6951).
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultMarker6987(base, 'claude', Date.now() - 5000);
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 39 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
+        'a stale default reading with no fresh publisher marker is no reading route, not a hold');
+      const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+      assert.strictEqual(d.admit, true);
+      assert.strictEqual(d.reason, 'unprovisioned');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale default reading with NO marker at all also admits as unprovisioned', () => {
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned');
+      assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale default reading beside a FRESH marker still holds (live publisher, #7002)', () => {
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultMarker6987(base, 'claude');
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'stale',
+        'a live publisher that stopped landing readings is the #7002 case and must keep holding');
+      const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+      assert.strictEqual(d.admit, false);
+      assert.strictEqual(d.reason, 'stale');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale reading in an EXPLICIT pool dir still holds', () => {
+  const explicit = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'explicit22729-'));
+  try {
+    const key = poolStore.derivePoolKey({ backend: 'claude', account: '' });
+    fs.writeFileSync(path.join(explicit, `${key}.reading.json`), JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: explicit, HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'stale',
+        'an explicit pool dir declares a publisher, so its stale reading keeps the #7002 hold');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(explicit, { recursive: true, force: true });
+  }
+});
+
 test('#6987 the marker never affects an unsupported backend', () => {
   // copilot has no adapter, so no publisher will ever feed its pool; even a
   // fresh marker (e.g. leftover from a mis-keyed write) must not hold it
@@ -15899,6 +17909,100 @@ const FIX_PR_TASK = (id, extra = {}) => ({
   prompt: 'Fix PR foo/bar#99 on its existing branch', ...extra,
 });
 
+const OTHER_FIX_PR_TASK = (id, extra = {}) => FIX_PR_TASK(id, {
+  number: 100, url: 'https://github.com/foo/bar/pull/100',
+  fix_prs: [{ repo: 'foo/bar', number: 100, head_sha: 'def', failing_checks: ['build'] }],
+  prompt: 'Fix PR foo/bar#100 on its existing branch', ...extra,
+});
+
+const redFixPRMeta = (headRefOid = 'abc') => ({ state: 'OPEN', headRefOid, statusCheckRollup: [{ state: 'FAILURE' }] });
+
+test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
+  const relay = loadRelay({ prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const footer = path.join(relay.__tmpDir, 'footer');
+    const value = () => fs.readFileSync(footer, 'utf8').trim();
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-a', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    assert.strictEqual(value(), 'true');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-b', { mode: 'preempt' })), hubB);
+    assert.strictEqual(value(), 'false', 'missing fix setting means false, not the primary hub setting');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-c', { mode: 'preempt', plain_text_agent_footer: true })), hubB);
+    assert.strictEqual(value(), 'false', 'a deferred fix must not change the active fix');
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-b`]);
+    assert.strictEqual(value(), 'true', 'the deferred fix gets its own setting');
+    const sendsBeforeResume = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-c`]);
+    assert.strictEqual(value(), 'true', 'the primary setting is restored');
+    assert.ok(relay.__tmuxSends().slice(sendsBeforeResume).some(s => s.includes('fix interrupt is settled') && s.includes('Resume foo/bar#1')));
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'issue-a', reason: 'test' }), hubA);
+    assert.ok(!fs.existsSync(footer), 'revocation clears the session setting');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-next', kind: 'issue', repo: 'foo/bar', number: 2, title: 'next' }), hubA);
+    assert.strictEqual(value(), 'false', 'an older hub without the field defaults to false');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting is isolated for headless and parallel children', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'headless', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    const primary = relay.__execFileCalls.find(c => c.bin === 'claude');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+    assert.strictEqual(primary.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('parallel')), hubB);
+    const fix = relay.__execFileCalls.filter(c => c.bin === 'claude').at(-1);
+    assert.notStrictEqual(fix, primary);
+    assert.strictEqual(fix.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'false');
+    assert.strictEqual(fix.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+  } finally { console.log = log; teardown(relay); }
+});
+
+// hivecommons/hive#22622 - a fix-pr task for a runner-shutdown failure must
+// arrive carrying the hub's no-retrigger instruction, and the relay must
+// hand it to the fix session verbatim: the hub re-runs the failed jobs
+// itself through the Actions API (the relay's task token has no Actions
+// write), so nothing here may invite an empty "retrigger CI" commit.
+test('#22622 fix-pr prompt keeps the no-retrigger instruction for runner-shutdown failures', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' }), hubA);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-shutdown', {
+      fix_prs: [{ repo: 'foo/bar', number: 99, head_sha: 'abc', failing_checks: ['ci (runner shutdown)'] }],
+      prompt: 'Your PR foo/bar#99 is off the happy path and the hive has returned it to you.\n\n- foo/bar#99 (head abc)\n  - failing check: ci (runner shutdown)\n\nIf every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or "retrigger CI" commit: a push re-arms review fences, discards the run\'s cache and starts every workflow from scratch, and the hive re-runs the failed jobs itself. Verify the failure is real before changing code.\n',
+    })), hubB);
+    const fix = relay.__execFileCalls.filter(c => c.bin === 'claude').at(-1);
+    assert.ok(fix, 'the fix session must spawn');
+    const prompt = fix.args.join(' ');
+    assert.ok(prompt.includes('do NOT push an empty or "retrigger CI" commit'), 'prompt must carry the no-retrigger instruction');
+    assert.ok(prompt.includes('the hive re-runs the failed jobs itself'), 'prompt must name the hive re-run as the answer');
+    assert.ok(!prompt.includes('--allow-empty'), 'nothing may invite an empty commit');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting and interrupt state clear when the primary is revoked during preemption', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const sent = [];
+    hubB.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hubB);
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hubA);
+    assert.strictEqual(relay.fixPRState().preempting, null);
+    assert.ok(sent.some(m => m.type === 'task_failed' && m.task_id === 'fix'));
+    assert.ok(!fs.existsSync(path.join(relay.__tmpDir, 'footer')));
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#12436 relay advertises fix_pr_interrupt_v1, and parallel_sessions only with a headless backend', () => {
   const headless = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '2' } });
   try {
@@ -15933,9 +18037,10 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
     assert.ok(!sent.some(m => m.type === 'task_failed'), 'a fix interrupt is not "Already has active task"');
     assert.strictEqual(relay.__execFileCalls.length, before + 1, 'one parallel child spawned');
     assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
-    // Cap reached: a second spawn-mode fix is NOT spawned; in interactive mode it
-    // preempts the primary pane instead (hub-side budget normally prevents this).
-    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-2')), hub);
+    // Cap reached: a second spawn-mode fix for ANOTHER PR is NOT spawned; in
+    // interactive mode it preempts the primary pane instead (hub-side budget
+    // normally prevents this).
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('fix-2')), hub);
     assert.strictEqual(relay.__execFileCalls.length, before + 1, 'cap of 1 parallel fix respected');
     assert.strictEqual(relay.fixPRState().preempting, 'fix-2');
     // Child exits 0 → task_complete for the fix id, primary untouched.
@@ -15946,6 +18051,182 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
     assert.deepStrictEqual(relay.fixPRState().parallel, []);
     assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
   } finally { console.log = log; teardown(relay); }
+});
+
+test('#22146 a fresh task ID for a PR whose parallel fix is still running is held, not spawned or preempted', () => {
+  const relay = loadRelay({ backend: 'claude', prMeta: redFixPRMeta('new'), env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    const before = relay.__execFileCalls.length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
+    // Same PR (case differs in the repo), new task ID, new head: held.
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1b', {
+      repo: 'Foo/Bar', fix_prs: [{ repo: 'Foo/Bar', number: 99, head_sha: 'new', failing_checks: ['build'] }],
+    })), hub);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'no second worker for the same PR');
+    assert.strictEqual(relay.fixPRState().preempting, null, 'the primary is not preempted for a PR already being fixed');
+    assert.ok(!relay.__tmuxSends().slice(sendsBefore).some(s => /INTERRUPT/.test(s)), 'no preempt prompt typed');
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b']);
+    assert.ok(sent.some(m => m.type === 'task_accepted' && m.task_id === 'fix-1b'), 'the follow-up is accepted, not dropped');
+    // A coalesced fix touching the busy PR is held too.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-multi', {
+      fix_prs: [{ repo: 'foo/bar', number: 100 }, { repo: 'foo/bar', number: 99 }],
+    })), hub);
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b', 'fix-multi']);
+    // A different PR still uses the normal path: no parallel capacity, so it preempts.
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('fix-other', { number: 101, fix_prs: [{ repo: 'foo/bar', number: 101 }] })), hub);
+    assert.strictEqual(relay.fixPRState().preempting, 'fix-other');
+    // The original worker exits: the held follow-up for the same PR now runs.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-1'), JSON.stringify(sent));
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1b'], 'the follow-up gets the freed slot');
+    assert.strictEqual(relay.__execFileCalls.length, before + 2);
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-multi'], 'still one worker per PR');
+    // Its exit releases the coalesced fix behind the busy preempting slot.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.deepStrictEqual(relay.fixPRState().held, []);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-multi']);
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22146 a same-PR fix held behind a parallel worker runs before ready once the primary is gone', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
+    relay.setCurrentTask(null);
+    // With no primary the same PR would otherwise start as the primary task.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1b')), hub);
+    assert.strictEqual(relay.getCurrentTask(), null, 'no second worker as the primary task');
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b']);
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.deepStrictEqual(relay.fixPRState().held, []);
+    assert.strictEqual(relay.getCurrentTask() && relay.getCurrentTask().task_id, 'fix-1b', 'the follow-up runs once the worker exits');
+    assert.ok(!sent.some(m => m.type === 'ready'), `no ready while the follow-up waits: ${JSON.stringify(sent.map(m => m.type))}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+for (const [label, live, primaryStays, reason] of [
+  ['moved head, even if red', redFixPRMeta('rebased'), true, 'fix_pr_head_moved'],
+  ['same head, no red check', { ...redFixPRMeta(), statusCheckRollup: [{ conclusion: 'SUCCESS' }, { state: 'PENDING' }] }, false, 'fix_pr_no_failing_checks'],
+  ['unreadable PR', new Error('offline'), false, 'fix_pr_state_unverified'],
+]) {
+  test(`#23657 a held fix does not start after the previous worker exits: ${label}`, () => {
+    let meta = redFixPRMeta();
+    const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: () => meta,
+      env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+    try {
+      const hub = relay.getHubs()[0], sent = [];
+      hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+      relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('active')), hub);
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('held')), hub);
+      assert.deepStrictEqual(relay.fixPRState().held, ['held']);
+      meta = live;
+      if (!primaryStays) relay.setCurrentTask(null);
+      const spawned = relay.__execFileCalls.length;
+      relay.__completeDeferredExecFile(null, 'pushed\n');
+      assert.strictEqual(relay.__execFileCalls.length, spawned, 'no agent turn');
+      assert.deepStrictEqual(relay.fixPRState().held, []);
+      assert.deepStrictEqual(relay.fixPRState().deferred, []);
+      assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'held' && m.task_gen === 7 &&
+        m.repo === 'foo/bar' && m.number === 99 && m.reason === reason));
+      if (primaryStays) assert.strictEqual(relay.getCurrentTask().task_id, 'primary');
+      else assert.ok(sent.some(m => m.type === 'ready'), 'a skipped fix does not consume the ready slot');
+    } finally { teardown(relay); }
+  });
+}
+
+test('#23657 draining preemptions skips a cleared CI fix but still delivers a review ask', () => {
+  const relay = loadRelay({ env: { HIVE_MAX_PARALLEL_FIXES: '0' },
+    prMeta: url => ({ state: 'OPEN', headRefOid: url.endsWith('/100') ? 'def' : 'abc', statusCheckRollup: [] }) });
+  try {
+    const hub = relay.getHubs()[0], sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('active', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('cleared', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('review', { mode: 'preempt',
+      fix_prs: [{ repo: 'foo/bar', number: 100, head_sha: 'def', review_asks: ['address review'] }] })), hub);
+    assert.deepStrictEqual(relay.fixPRState().deferred, ['cleared', 'review']);
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} active`]);
+    assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'cleared' && m.reason === 'fix_pr_no_failing_checks'));
+    assert.strictEqual(relay.fixPRState().preempting, 'review');
+  } finally { teardown(relay); }
+});
+
+// hivecommons/hive#22175: a hub restart reset its dispatch counter and handed
+// a different PR under the task ID a surviving parallel fix still holds. The
+// relay must reject that assignment loudly, keep the survivor, and still
+// treat a true replay of the survivor's own dispatch as a no-op.
+const OTHER_PR = { repo: 'foo/bar', number: 22094, title: 'other red pr', url: 'https://github.com/foo/bar/pull/22094',
+  fix_prs: [{ repo: 'foo/bar', number: 22094, head_sha: 'def', failing_checks: ['lint'] }], prompt: 'Fix PR foo/bar#22094' };
+
+test('#22175 a reused fix task ID for another PR is rejected, a true replay is ignored', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const log = console.log; const warn = console.warn; console.log = () => {}; console.warn = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    const before = relay.__execFileCalls.length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-dana-1']);
+    // True replay (reconnect) of the same logical dispatch: no second worker, no failure.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'a replay must not spawn another worker');
+    assert.ok(!sent.some(m => m.type === 'task_failed'), `a replay is not a failure: ${JSON.stringify(sent)}`);
+    // Restarted hub reuses the ID for a different PR: rejected, never booked as running.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1', { ...OTHER_PR, task_gen: 8 })), hub);
+    const rejected = sent.find(m => m.type === 'task_failed' && m.task_id === 'fix-dana-1');
+    assert.ok(rejected, `the colliding assignment must be rejected: ${JSON.stringify(sent)}`);
+    assert.strictEqual(rejected.task_gen, 8);
+    assert.ok(/foo\/bar#99/.test(rejected.reason) && /foo\/bar#22094/.test(rejected.reason), rejected.reason);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'the colliding assignment must not spawn');
+    assert.strictEqual(relay.fixPRState().preempting, null, 'the colliding assignment must not preempt');
+    assert.deepStrictEqual(relay.fixPRState().deferred, []);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-dana-1'], 'the surviving fix keeps running');
+    // The same holds with no primary task running.
+    relay.setCurrentTask(null);
+    sent.length = 0;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1', OTHER_PR)), hub);
+    assert.ok(sent.some(m => m.type === 'task_failed' && m.task_id === 'fix-dana-1'), `idle relay must reject too: ${JSON.stringify(sent)}`);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the colliding assignment must not become the primary');
+    sent.length = 0;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.strictEqual(sent.length, 0, `idle replay is a no-op: ${JSON.stringify(sent)}`);
+    assert.strictEqual(relay.getCurrentTask(), null, 'an idle replay must not start the fix again as the primary');
+    // A fresh ID for the other PR is accepted normally once the survivor exits.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-dana-1'));
+    assert.deepStrictEqual(relay.fixPRState().parallel, []);
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('#22175 fixPRIdentity is order-independent and falls back to repo/number', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const a = relay.fixPRIdentity({ fix_prs: [{ repo: 'Foo/Bar', number: 2 }, { repo: 'foo/bar', number: 1 }] });
+    const b = relay.fixPRIdentity({ fix_prs: [{ repo: 'foo/bar', number: 1 }, { repo: 'foo/bar', number: 2 }] });
+    assert.strictEqual(a, b);
+    assert.strictEqual(relay.fixPRIdentity({ repo: 'foo/bar', number: 7 }), 'foo/bar#7');
+    assert.notStrictEqual(relay.fixPRIdentity({ repo: 'foo/bar', number: 7 }), relay.fixPRIdentity({ repo: 'foo/bar', number: 8 }));
+  } finally { teardown(relay); }
 });
 
 test('#12436 spawn: a non-zero child exit reports task_failed for the fix only', () => {
@@ -15966,7 +18247,7 @@ test('#12436 spawn: a non-zero child exit reports task_failed for the fix only',
 });
 
 test('#12436 preempt: the interactive primary is told to park, fix and resume; the pane marker settles the fix', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const relay = loadRelay({ backend: 'copilot', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -16001,8 +18282,92 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#23063 preempting a local PR review cycle names the review, not repo#0, on park and resume', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: `${relay.LOCAL_TASK_ID_PREFIX}1`, kind: 'review', repo: 'projectbluefin/actions', number: 0, title: 'Review open PRs for comments', synthetic: true });
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-r', { mode: 'preempt' })), hub);
+    const interrupt = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(/Park the PR review cycle you were running/.test(interrupt), interrupt);
+    assert.ok(!/#0/.test(interrupt) && !/claim stays alive/.test(interrupt), interrupt);
+    const sendsMid = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_FAILED_MARKER} fix-r ci blocked`]);
+    const resume = relay.__tmuxSends().slice(sendsMid).join('\n');
+    assert.ok(/Resume the PR review cycle you were running now, with the same repositories/.test(resume), resume);
+    assert.ok(!/#0/.test(resume), resume);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22997 a preempting fix does not replace a primary prompt still queued for CLI readiness', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    // The primary prompt is queued: the CLI is restarting for memory cleanup.
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT: implement foo/bar#1');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-p', { mode: 'preempt' })), hub);
+    assert.strictEqual(relay.fixPRState().preempting, 'fix-p');
+    assert.ok(/INTERRUPT/.test(relay.getPendingTask()), 'the interrupt takes the queue slot');
+    assert.deepStrictEqual(relay.getDisplacedPrimaryPrompt(), { text: 'PRIMARY ASSIGNMENT: implement foo/bar#1', taskId: 't-primary' });
+    // The CLI comes up and the interrupt is delivered.
+    relay.setCliReady(true);
+    relay.flushPendingTask();
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-p`]);
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-p'), JSON.stringify(sent));
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('PRIMARY ASSIGNMENT: implement foo/bar#1'), `the original primary prompt must reach the agent after the interrupt: ${typed}`);
+    assert.ok(!/Resume foo\/bar#1 now/.test(typed), `a bare resume line must not replace the primary prompt: ${typed}`);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null);
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22997 a displaced primary prompt dies with its task when the primary is revoked', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' }), hub);
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hub);
+    assert.ok(relay.getDisplacedPrimaryPrompt());
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hub);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null, 'a revoked primary prompt must never be typed');
+    assert.strictEqual(relay.fixPRState().preempting, null);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_VERDICT', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-solo')), hub);
+    assert.strictEqual(relay.getCurrentTask().task_id, 'fix-solo', 'with no task running the fix is the primary task');
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('HIVE_VERDICT: complete - <short reason>'), `primary fix prompt must ask for the verdict: ${typed}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#12436 headless primary: a preempt fix is deferred and runs before the next ready', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -16243,6 +18608,174 @@ test('Forgejo API calls stay on the task repository', () => {
   } finally { teardown(relay); }
 });
 
+// ── hivecommons/hive#22785: bounded batch (HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY) ──
+const contributorBatch = require('./lib/contributor-batch.js');
+
+test('#22785 batch config: unset leaves the relay unbounded; bad values are ignored with a warning', () => {
+  const off = contributorBatch.parseBatchConfig({});
+  assert.deepStrictEqual([off.maxNewTasks, off.fixOnlyAtStart, off.idleTimeoutMs, off.warnings.length], [0, false, 0, 0]);
+  assert.strictEqual(contributorBatch.createBatch(off).enabled(), false);
+  const bad = contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: 'two', HIVE_BATCH_IDLE_TIMEOUT: 'soon' });
+  assert.strictEqual(bad.maxNewTasks, 0);
+  assert.strictEqual(bad.warnings.length, 2);
+  const capped = contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '2', HIVE_BATCH_IDLE_TIMEOUT: '6h' });
+  assert.deepStrictEqual([capped.maxNewTasks, capped.fixOnlyAtStart, capped.idleTimeoutMs], [2, false, 6 * 3600000]);
+  const fixOnly = contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1' });
+  assert.strictEqual(fixOnly.idleTimeoutMs, contributorBatch.DEFAULT_FIX_ONLY_IDLE_MS, 'a fix-only run exits once idle by default');
+  assert.strictEqual(contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0' }).idleTimeoutMs, 0, '0 disables the idle exit');
+  assert.strictEqual(contributorBatch.parseDuration('90'), 90 * 60000, 'a bare number is minutes');
+});
+
+test('#22785 batch: task N switches to fix-only exactly once; PRs clear on merge, close or a hand-off stage', () => {
+  const b = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '2' }));
+  assert.strictEqual(b.noteNewTask(), false);
+  assert.strictEqual(b.fixOnly(), false);
+  assert.strictEqual(b.noteNewTask(), true, 'task #2 reaches the cap');
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.noteNewTask(), false, 'the switch is reported once');
+  assert.strictEqual(b.trackPR('https://github.com/o/r/pull/7#issuecomment-1'), true);
+  assert.strictEqual(b.trackPR('https://github.com/o/r/pull/7'), false, 'the same PR is tracked once');
+  assert.deepStrictEqual(b.trackedPRs(), ['https://github.com/o/r/pull/7']);
+  const { prCleared } = contributorBatch;
+  assert.strictEqual(prCleared({ state: 'MERGED', labels: [] }), true);
+  assert.strictEqual(prCleared({ state: 'CLOSED', labels: [] }), true);
+  for (const l of ['stage/090-ready-for-human-merge', 'stage/100-merge-queue', 'stage/085-needs-decision']) {
+    assert.strictEqual(prCleared({ state: 'OPEN', labels: [{ name: l }] }), true, l);
+  }
+  assert.strictEqual(prCleared({ state: 'OPEN', labels: [{ name: 'stage/072-returned-to-contributor' }] }), false);
+  assert.strictEqual(prCleared(null), false, 'an unreadable PR still waits');
+});
+
+test('#22785 relay: once the cap is reached no ready is sent, new work is declined, fix-pr rework is taken', () => {
+  const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'new-1', kind: 'issue', repo: 'foo/bar', number: 1, title: 'first' }), hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'new-1'), 'task #1 is taken');
+    assert.strictEqual(relay.__batch().fixOnly(), true, 'task #1 of 1 reaches the cap');
+    relay.setCurrentTask(null);
+    hub.readyOutstanding = false;
+    const readiesBefore = relay.__sent.filter(m => m.type === 'ready').length;
+    relay.requestWork(hub, 'test');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'ready').length, readiesBefore, 'no new work is requested');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'new-2', kind: 'issue', repo: 'foo/bar', number: 2, title: 'second' }), hub);
+    const declined = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 'new-2');
+    assert.ok(declined && /fix-only/.test(declined.reason), 'a pushed new task is declined');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'new-2'));
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'fix-1'), 'fix-pr rework is still taken');
+    assert.ok(relay.__batch().trackedPRs().includes('https://github.com/foo/bar/pull/99'), 'and its PR is one the batch waits on');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: a fix-only relay asks a fix_only_ready_v1 hub for rework only, and backs off quietly', () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log; console.log = l => lines.push(String(l));
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    hub.readyOutstanding = false;
+    relay.requestWork(hub, 'test');
+    assert.ok(!relay.__sent.some(m => m.type === 'ready'), 'an older hub is never asked: it would answer with an issue');
+    hub.serverCapabilities = ['fix_only_ready_v1'];
+    relay.requestWork(hub, 'test');
+    const ready = relay.__sent.filter(m => m.type === 'ready');
+    assert.strictEqual(ready.length, 1);
+    assert.strictEqual(ready[0].fix_only, true, 'the ready asks for rework only');
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    assert.strictEqual(lines.filter(l => /No fix-pr rework waiting/.test(l)).length, 1, 'said once, not every retry');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: an idle fix-only relay exits when its PRs clear, not before', async () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.setCurrentTask(null);
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/5');
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/6');
+    const views = { 5: { state: 'OPEN', labels: [{ name: 'stage/072-returned-to-contributor' }] }, 6: { state: 'MERGED', labels: [] } };
+    relay.__setBatchPRReader(url => views[url.split('/').pop()]);
+    await relay.__batchCheck(1000);
+    assert.deepStrictEqual(exits, [], '#5 still waits on the contributor');
+    assert.deepStrictEqual(relay.__batch().trackedPRs(), ['https://github.com/foo/bar/pull/5'], 'the merged PR is dropped');
+    views[5] = { state: 'OPEN', labels: [{ name: 'stage/090-ready-for-human-merge' }] };
+    await relay.__batchCheck(2000);
+    assert.deepStrictEqual(exits, [0], 'every PR is with a human: the relay exits cleanly');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: the idle timeout exits a fix-only relay; a running task holds it', async () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '10m', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.setCurrentTask({ task_id: 'fix-x', kind: 'fix-pr', repo: 'foo/bar', number: 9 });
+    await relay.__batchCheck(0);
+    await relay.__batchCheck(11 * 60000);
+    assert.deepStrictEqual(exits, [], 'busy is never idle');
+    relay.setCurrentTask(null);
+    await relay.__batchCheck(12 * 60000);
+    assert.deepStrictEqual(exits, [], 'the idle clock starts when the relay goes idle');
+    await relay.__batchCheck(22 * 60000);
+    assert.deepStrictEqual(exits, [0]);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: an unreadable PR is warned about each poll and dropped after MAX_UNREADABLE_POLLS', async () => {
+  const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log, warn = console.warn;
+  console.log = l => lines.push(String(l)); console.warn = l => lines.push(String(l));
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.__batch().noteNewTask();
+    relay.setCurrentTask(null);
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/7');
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/8');
+    relay.__setBatchPRReader(url => (url.endsWith('/7') ? null : { state: 'OPEN', labels: [{ name: 'stage/090-ready-for-human-merge' }] }));
+    const max = contributorBatch.MAX_UNREADABLE_POLLS;
+    for (let i = 1; i < max; i++) {
+      await relay.__batchCheck(i * 1000);
+      assert.deepStrictEqual(exits, [], `poll ${i}: still waiting on the unreadable PR`);
+    }
+    assert.ok(lines.some(l => /pull\/8 no longer waits on this contributor \(stage label\)/.test(l)), 'a stage-label clear names the stage label');
+    assert.ok(lines.some(l => /pull\/7 could not be read/.test(l)), 'the unreadable PR is not silent');
+    await relay.__batchCheck(max * 1000);
+    assert.deepStrictEqual(relay.__batch().trackedPRs(), [], 'the unreadable PR is dropped');
+    assert.deepStrictEqual(exits, [0], 'and the capped run exits');
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('#22785 relay: a bounded run declines eval tasks, before and after the cap', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_NEW_TASKS: '3', HIVE_EVAL_OPT_IN: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined && declined.reason === 'eval_batch_bounded', 'eval is declined in a bounded run');
+    assert.strictEqual(relay.__batch().newTaskCount(), 0, 'and is not counted against the cap');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: unset, the batch never withholds ready', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    assert.strictEqual(relay.__batch().enabled(), false);
+    assert.strictEqual(relay.__batch().fixOnly(), false);
+  } finally { teardown(relay); }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
@@ -16302,6 +18835,51 @@ test('#7841 the verdict watch ignores the previous task\'s verdict still on the 
     assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0,
       'a verdict identical to the one on the pane at dispatch is the previous task\'s and must not fire the fast path');
     assert.strictEqual(relay.getCurrentTask().task_id, 't-7841-stale');
+  } finally { teardown(relay); }
+});
+
+test('#23646 a new verdict sharing the previous verdict\'s first wrapped line is this task\'s', () => {
+  const first = 'HIVE_VERDICT: blocked - only failing check is cancelled matrix job from';
+  const oldBlock = `${first}\nBuild run 1 (superseding run 2 passed) and no rerun permission`;
+  const newBlock = `${first}\nsuperseded Build run 1; all checks on abc passed and no rerun permission`;
+  const relay = loadRelay({ backend: 'copilot', paneText: `${oldBlock}\n\n> next task prompt\n${newBlock}\n${IDLE_PANE}` });
+  const log = console.log; console.log = () => {};
+  try {
+    dispatchTask(relay, 't-23646');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(first);
+    relay.setDeliveredVerdictBaselineBlock(oldBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 1,
+      'a verdict whose wrapped continuation differs from the baseline block is new, not stale');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#23646 the baseline block stops at agy\'s input-box divider, so the old verdict stays stale after delivery', () => {
+  const stale = 'HIVE_VERDICT: complete - opened foo/bar#9 targeting v4';
+  const divider = '────────────────────────────────────────────';
+  const footer = '                                        Gemini 3.7 Flash · high';
+  // At delivery: agy's idle input box sits directly under the last output.
+  const atDelivery = [stale, divider, '>', '', '', divider, footer];
+  // Later ticks: the prompt is in the box and the footer changed — chrome only.
+  const later = [stale, divider, '> Work on foo/bar#10 ...', '', '', divider, `esc to cancel${footer.slice(13)}`];
+  const relay = loadRelay({ backend: 'agy', paneText: later.join('\n') });
+  try {
+    const baselineBlock = relay.verdictBlockKey(atDelivery, stale);
+    assert.strictEqual(baselineBlock, stale, 'the divider is chrome, not part of the verdict block');
+    assert.strictEqual(relay.verdictBlockKey(later, stale), baselineBlock, 'chrome moving under the verdict must not change its block');
+    dispatchTask(relay, 't-23646-agy');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(stale);
+    relay.setDeliveredVerdictBaselineBlock(baselineBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0,
+      'the previous task\'s verdict above agy\'s input box must not complete the new task');
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-23646-agy');
   } finally { teardown(relay); }
 });
 
@@ -17216,6 +19794,34 @@ test('#13146 malformed wrong_base targets still reach the hub for parking', () =
   } finally { teardown(relay); }
 });
 
+test('#22046 wrong_base keeps its target when the pane line ends in border chrome', () => {
+  const relay = loadRelay({});
+  try {
+    // The exact value the Copilot CLI pane produced: v6, 178 spaces, U+2503.
+    const paneReason = 'v6' + ' '.repeat(178) + '\u2503';
+    assert.strictEqual(relay.wrongBaseTarget(paneReason), 'v6');
+    assert.strictEqual(relay.wrongBaseTarget('v6'), 'v6');
+    assert.strictEqual(relay.wrongBaseTarget('target: V7 \u2502'), 'v7');
+    assert.strictEqual(relay.wrongBaseTarget('v6 because the fix is v6-only \u2503'), undefined);
+    assert.strictEqual(relay.wrongBaseTarget('feature/x' + ' '.repeat(10) + '\u2503'), undefined);
+    assert.strictEqual(relay.wrongBaseTarget('\u2503'), undefined);
+
+    const line = 'HIVE_VERDICT: wrong_base v6' + ' '.repeat(178) + '\u2503';
+    const v = relay.detectNoWorkVerdict([line]);
+    assert.strictEqual(v.verdict, 'wrong_base');
+    assert.strictEqual(v.reason, 'v6');
+    assert.strictEqual(v.targetBranch, 'v6');
+    assert.deepStrictEqual(relay.verdictWireFields(v), {
+      verdict: 'wrong_base',
+      verdict_reason: 'v6',
+      verdict_target_branch: 'v6',
+    });
+
+    const prose = relay.detectNoWorkVerdict(['HIVE_VERDICT: wrong_base v6 because reasons' + ' '.repeat(40) + '\u2503']);
+    assert.strictEqual(prose.targetBranch, undefined, 'trailing prose is still not a branch');
+  } finally { teardown(relay); }
+});
+
 // ── hivecommons/hive#7924: the `blocked` verdict ─────────────────────────────
 //
 // utah#100 ended in a correct no_work_needed whose reason was "nothing here can
@@ -17429,6 +20035,32 @@ test('owner-action marker: written for a reason naming no target, skipped when i
     const named = relay.__commands.slice(before);
     assert.strictEqual(named.filter(c => /gh issue comment/.test(c)).length, 0, 'a named target keeps the agent\'s own pr=/issue= marker');
     assert.strictEqual(named.filter(c => /gh issue edit/.test(c)).length, 1);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22573 an owner-action block naming a managed sibling repo files a follow-up there and blocks on it', () => {
+  const relay = loadRelay({});
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'], managed_repos: ['foo/bar', 'foo/baz'] }));
+    let before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on foo/baz to bump elements/x.bst past 39b6313c');
+    let cmds = relay.__commands.slice(before);
+    const created = cmds.filter(c => /gh issue create/.test(c));
+    assert.strictEqual(created.length, 1, JSON.stringify(cmds));
+    assert.ok(created[0].includes("'foo/baz'"), created[0]);
+    const comments = cmds.filter(c => /gh issue comment/.test(c));
+    assert.strictEqual(comments.length, 1);
+    assert.ok(comments[0].includes('<!-- hive:blocked-on issue=foo/baz#55 -->'), comments[0]);
+    assert.ok(!comments[0].includes('kind=owner-action'), comments[0]);
+    // A repository the hive does not manage, or the task's own, stays an owner-action block.
+    for (const why of ['waiting on other/repo to publish', 'needs foo/bar settings change']) {
+      before = relay.__commands.length;
+      relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 8 }, why);
+      cmds = relay.__commands.slice(before);
+      assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, why);
+      assert.ok(cmds.some(c => c.includes('kind=owner-action')), why);
+    }
   } finally { console.log = log; teardown(relay); }
 });
 
@@ -17734,6 +20366,30 @@ test('already-done label is not applied to an issue that has open sub-issues', (
   } finally { console.log = log; teardown(relay); }
 });
 
+// hivecommons/hive#23245: a no_work_needed verdict saying the issue will close
+// on the next green run / next build must not apply hive/already-done before
+// that run is observed green.
+test('#23245 already-done label is not applied when verdict says issue closes on the next green run', () => {
+  const PANE = `HIVE_VERDICT: no_work_needed — already fixed by merged PR #1464; this issue will close on its own after the next build\n${IDLE_PANE}`;
+  const relay = loadRelay({ backend: 'copilot', paneText: PANE });
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    assert.strictEqual(relay.alreadyDoneAwaitsNextRun('already fixed by #1464; closes on the next green run'), true);
+    assert.strictEqual(relay.alreadyDoneAwaitsNextRun('merged PR #123 already resolves this'), false);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    dispatchTask(relay, 'ct-23245-next-run', 1466);
+    relay.__crashTick();
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].verdict, 'no_work_needed');
+    assert.strictEqual(completed[0].verdict_reason_kind, 'already_done');
+    assert.strictEqual(relay.__commands.filter(c => /gh (issue edit|label create)/.test(c)).length, 0,
+      `no already-done label while awaiting next green run: ${JSON.stringify(relay.__commands.filter(c => /gh /.test(c)))}`);
+    assert.strictEqual(logged.filter(l => /waits on the next green run/.test(l) && /not applying the 'hive\/already-done' label/.test(l)).length, 1,
+      `expected one log line explaining why, got ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('already-done label is applied as before when the issue has no sub-issues or all of them are completed', () => {
   for (const summary of [null, { total: 0, completed: 0 }, { total: 3, completed: 3, percent_completed: 100 }]) {
     const relay = loadRelay({ subIssuesSummary: summary });
@@ -17811,6 +20467,48 @@ test('#7924 the label is for GitHub issue tasks only', () => {
     relay.markIssueBlocked(null, 'r');
     assert.strictEqual(relay.__commands.slice(before).filter(c => /gh /.test(c)).length, 0);
   } finally { teardown(relay); }
+});
+
+test('fix-pr tasks do not claim the needs-human label', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'fix-pr', repo: 'foo/bar', number: 0 }, PERSON_BLOCKED_REASON);
+    relay.markIssueBlocked(null, PERSON_BLOCKED_REASON);
+    const after = relay.__commands.slice(before);
+    assert.strictEqual(after.filter(c => /gh /.test(c)).length, 0,
+      `non-issue tasks must not label: ${JSON.stringify(after)}`);
+    assert.ok(!logged.some(l => /applying 'needs-human' instead of/.test(l)),
+      `no line may claim the label was applied, got: ${JSON.stringify(logged)}`);
+    assert.strictEqual(logged.filter(l => /not applying 'needs-human' label; task kind is not eligible/.test(l)).length, 2,
+      `expected one not-applying line per non-issue task, got: ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('hub announcement and operator message attribute only valid sender logins', () => {
+  const relay = loadRelay();
+  try {
+    const hub = { url: 'wss://example.test/contribute' };
+    const label = 'wss://example.test/contribute';
+    const ann = { id: 'a1', text: 'hi' };
+    const msg = { id: 'm1', text: 'hi' };
+    for (const login of ['Danathar', ' alice-123 ', 'a'.repeat(39)]) {
+      const trimmed = login.trim();
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }),
+        `${label}: Announcement from @${trimmed}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from @${trimmed} (hive operator): hi`);
+    }
+    for (const login of [undefined, '', 'local', ' Local ', 'x\x1b[31m', '-alice', 'alice_', 'a'.repeat(40), 123]) {
+      assert.strictEqual(relay.formatHubAnnouncementLine(hub, { ...ann, set_by: login }), `${label}: hi`);
+      assert.strictEqual(relay.formatOperatorMessageLine(hub, { ...msg, sender: login }),
+        `${label}: Message from the hive operator: hi`);
+    }
+  } finally {
+    teardown(relay);
+  }
 });
 
 test('hub announcements print once per id and respect plain NO_COLOR output', () => {
@@ -19159,7 +21857,7 @@ test('#972 a fix-pr pushed by a non-active hub to an idle relay is taken, and th
 });
 
 test('#972 a fix-pr deferred behind a headless primary runs when the primary ends, even with the polling slot on another hive', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; const warn = console.warn;
   console.log = () => {}; console.warn = () => {};
   try {
@@ -19584,6 +22282,50 @@ test('#19049 no-work is said once on a state change, then slowly; work arriving 
   } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
 });
 
+test('#23616 the relay says which hive filters dropped listed work (table)', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const cases = [
+      [{ in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 },
+        '3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'],
+      [{ cooldown: 2, claimed_by_pr: 1 },
+        '3 listed items were not offered to you: 2 cooling down after recent work, 1 claimed by an open PR or another holder.'],
+      [{ stack_hold: 1 }, '1 listed item was not offered to you: 1 waiting for a related PR to merge.'],
+      // A filter the relay does not know yet is printed by its name.
+      [{ brand_new_filter: 1 }, '1 listed item was not offered to you: 1 brand_new_filter.'],
+      // Malformed entries are dropped; nothing left says nothing.
+      [{ cooldown: 0, 'bad key\n': 3, in_flight: -1, live_gate: 'x' }, null],
+      [{}, null],
+      [undefined, null],
+      [[1, 2], null],
+    ];
+    for (const [filtered, want] of cases) {
+      assert.strictEqual(relay.describeFilteredCounts(filtered), want, JSON.stringify(filtered));
+    }
+  } finally { teardown(relay); }
+});
+
+test('#23616 a no-match answer prints the filter counts and writes them to the status file', () => {
+  const relay = loadRelay({ backend: 'claude', procAlive: true });
+  const lines = []; const log = console.log; console.log = (...a) => lines.push(a.join(' '));
+  const origSetTimeout = global.setTimeout; global.setTimeout = () => 0;
+  try {
+    relay.setCliReady(true);
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work',
+      filtered: { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 } }), hub);
+    assert.ok(lines.some(l => /No work was assigned to you on .* right now\./.test(l)), lines.join('\n'));
+    assert.ok(lines.includes('3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'), lines.join('\n'));
+    const status = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.deepStrictEqual(status().subscriptions[0].filtered, { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 });
+    assert.strictEqual(status().subscriptions[0].queue_state, 'no-match');
+    // Work arriving clears the counts from the status file.
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'x' }), hub);
+    relay.writeRelayStatus();
+    assert.strictEqual(status().subscriptions[0].filtered, null);
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
 // One relay, several hives: every line names its hive, the status row has one
 // entry per hive, and "everything is empty" is said once.
 const MULTI_HIVE_ENV = {
@@ -19726,4 +22468,1487 @@ test('#19932 a windowed reading keeps its window reserve despite auth_mode', () 
   try {
     assert.strictEqual(relay.evaluateContributorQuota({ complexity: 'medium' }).admit, false);
   } finally { teardown(relay); }
+});
+
+// ── Failure-reason classification (#22321, part of hivecommons/hive#22313) ──
+//
+// A task_failed the relay declares failure_kind "environment" also carries a
+// closed failure_reason code naming WHICH environment failed, so the hub's
+// model rankings can stop charging harness, credential and provider failures
+// to the model. One case per mapping (pane tail or exit condition in, kind
+// and reason out), plus the negative: a plain agent failure stays "task" and
+// never picks up a reason from provider text it merely quoted.
+
+test('#22321 environmentFailureReason classifies each text-detectable cause from the pane tail', () => {
+  const cls = paneClassifier.environmentFailureReason;
+  const cases = [
+    // auth_required: the CLI asking for a sign-in.
+    [['some earlier output', '● Please run /login to continue'], 'auth_required'],
+    [['Error: No API key found for openai. Use /login, set an API key environment variable, or create ~/.omp/agent/agent.db'], 'auth_required'],
+    [['● API Error: 401 {"type":"authentication_error"}'], 'auth_required'],
+    // missing_credentials: no usable credential for the contributor's account.
+    [['ERROR: invalid api key provided'], 'missing_credentials'],
+    [['Error: missing credentials for provider openai'], 'missing_credentials'],
+    // quota_or_rate_limit: the account's allowance or the provider's throttle.
+    [['● API Error: 429 {"type":"rate_limit_error"}'], 'quota_or_rate_limit'],
+    [['■ You\'ve hit your usage limit. Plan upgrades available at https://chatgpt.com'], 'quota_or_rate_limit'],
+    [['⚠ quota reached — upgrade or wait for the reset'], 'quota_or_rate_limit'],
+    // provider_5xx: a retryable upstream server error.
+    [['● API Error: 503 Service Unavailable'], 'provider_5xx'],
+    [['● API Error: overloaded_error (the response above may be incomplete)'], 'provider_5xx'],
+    [['Error: 502 Bad Gateway from provider'], 'provider_5xx'],
+    // container_or_toolchain: the runtime itself could not run the work.
+    [['ERROR: failed to create container: cannot connect to the docker daemon at unix:///var/run/docker.sock'], 'container_or_toolchain'],
+    [['Error: write failed: no space left on device'], 'container_or_toolchain'],
+  ];
+  for (const [lines, want] of cases) {
+    const got = cls(lines.join('\n'));
+    assert.strictEqual(got, want, `pane tail ${JSON.stringify(lines)} classified as ${got}, want ${want}`);
+  }
+  // A 401 beats the API-error chrome's other readings, and a login wall beats
+  // a quota mention on the same line.
+  assert.strictEqual(cls('● API Error: 401 after 3 retries'), 'auth_required');
+  // Negatives: a pane with no CLI error chrome is the agent's own output.
+  assert.strictEqual(cls('✻ Cogitated for 9m 24s\n❯ '), null, 'an idle prompt is not a failure reason');
+  assert.strictEqual(cls('the test output says: exceeded your monthly quota in the config file'), null,
+    'quoted refusal text without the CLI\'s error chrome must not classify');
+  assert.strictEqual(cls('error 503 in the flaky upstream fixture the agent was fixing'), null,
+    'a plain lower-case mention of a status is not the CLI\'s rendering');
+  assert.strictEqual(cls(''), null);
+});
+
+test('#22321 a caller-declared task failure is never reclassified from the pane', () => {
+  const relay = loadRelay();
+  try {
+    // The agent ran, was judged on its merits, and its output happens to
+    // quote the provider's quota refusal: the work is still a task failure.
+    const got = relay.classifyFailureAttribution('task', undefined, ['● API Error: 429 rate limited']);
+    assert.strictEqual(got.kind, 'task');
+    assert.strictEqual(got.failureReason, undefined);
+    // A reason code without a kind is by definition a non-model cause.
+    const implied = relay.classifyFailureAttribution(undefined, 'idle_timeout', []);
+    assert.strictEqual(implied.kind, 'environment');
+    assert.strictEqual(implied.failureReason, 'idle_timeout');
+    // An unknown pane and no caller knowledge stays unspecified.
+    const plain = relay.classifyFailureAttribution(undefined, undefined, ['✻ done thinking']);
+    assert.strictEqual(plain.kind, undefined);
+    assert.strictEqual(plain.failureReason, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#22321 failCurrentTask classifies kind and reason from the pane tail it sends', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: '✻ Working…\n● API Error: 503 Service Unavailable\n' });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-503');
+    relay.failCurrentTask('agent stopped on a retryable API error and did not recover after 3 retries');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 't-503');
+    assert.ok(failed, 'the task must be handed back');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.strictEqual(failed.failure_reason, 'provider_5xx');
+    // The pane tail the classification read is the same evidence the hub gets.
+    assert.ok(failed.tmux_output.some(l => String(l).includes('503')));
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 a plain agent failure stays task-kind and carries no reason', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: '✻ Cogitated for 9m 24s\n❯ ' });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-plain');
+    relay.failCurrentTask('headless CLI exited with error: code 1: tests still failing');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 't-plain');
+    assert.ok(failed, 'the task must be handed back');
+    assert.strictEqual(failed.failure_kind, undefined, 'an unclassified cause is honest: unspecified');
+    assert.strictEqual(failed.failure_reason, undefined, 'no reason may be invented for an unreadable pane');
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 caller-known exit conditions reach the wire as their reason code', () => {
+  const relay = loadRelay();
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    const cases = [
+      ['headless task exceeded 120min and was killed', { kind: 'environment', failureReason: 'idle_timeout' }, 'idle_timeout'],
+      ['CLI process exited — restarted', { kind: 'environment', failureReason: 'cli_exit_before_first_turn' }, 'cli_exit_before_first_turn'],
+      [`backend 'cline' has no headless (non-interactive) mode`, { kind: 'environment', failureReason: 'container_or_toolchain' }, 'container_or_toolchain'],
+      ['Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' }, 'missing_credentials'],
+    ];
+    let n = 0;
+    for (const [reason, opts, wantReason] of cases) {
+      n++;
+      assignTask(relay, `t-exit-${n}`);
+      relay.failCurrentTask(reason, opts);
+      const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === `t-exit-${n}`);
+      assert.ok(failed, `case ${wantReason}: the task must be handed back`);
+      assert.strictEqual(failed.failure_kind, 'environment', `case ${wantReason}`);
+      assert.strictEqual(failed.failure_reason, wantReason);
+    }
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 a headless Claude limit refusal and its decline both name quota_or_rate_limit', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const dated = claudeLimitLineFor(2 * DAY);
+  const err = new Error('claude failed'); err.code = 1;
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { err, stdout: `${dated.line}\n` } });
+  const warn = console.warn; console.warn = () => {};
+  const error = console.error; console.error = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    assignHeadlessTask(relay);
+    const failures = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failures.length, 1);
+    assert.strictEqual(failures[0].failure_kind, 'environment');
+    assert.strictEqual(failures[0].failure_reason, 'quota_or_rate_limit');
+    // A pushed assignment during the hold is declined with the same reason.
+    assignHeadlessTask(relay, { task_id: 'ct-h-2', number: 8 });
+    const declined = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 'ct-h-2');
+    assert.ok(declined, 'the pushed task must be declined');
+    assert.strictEqual(declined.failure_kind, 'environment');
+    assert.strictEqual(declined.failure_reason, 'quota_or_rate_limit');
+  } finally { console.warn = warn; console.error = error; console.log = log; teardown(relay); }
+});
+
+test('#22321 a login-hold decline names auth_required', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: CLAUDE_LOGIN_EXPIRED_PANE });
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.enterLoginHold('● Login expired · Please run /login');
+    const before = relay.__sent.length;
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }));
+    relay.handleMessage(JSON.stringify({
+      type: 'task_assign', task_id: 't-pushed-login-22321', kind: 'issue', repo: 'foo/bar', number: 10, title: 'pushed',
+    }));
+    const declined = relay.__sent.slice(before).find(m => m.type === 'task_failed' && m.task_id === 't-pushed-login-22321');
+    assert.ok(declined, 'the offer must be declined');
+    assert.strictEqual(declined.failure_kind, 'environment');
+    assert.strictEqual(declined.failure_reason, 'auth_required');
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+// ── Eval task mode (hivecommons/hive#22316, relay children #22338/#22350) ──
+// The safety-critical child: opt-in, daily cap, layered sandbox, and the
+// eval_result frame. No pr_url is ever sent for an eval task.
+
+function evalStateDir() {
+  const root = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(root, { recursive: true });
+  return fs.mkdtempSync(path.join(root, 'eval-state-'));
+}
+
+function evalAssign(relay, hub, over) {
+  // Mirrors the hub's eval_assign frame (#22339): the queue entry's id is
+  // stamped into both task_id and eval_id, and no prompt, title or task
+  // generation travels with it.
+  relay.handleMessage(JSON.stringify(Object.assign({
+    type: 'eval_assign',
+    task_id: 'ev-foo-bar-5-1794245000',
+    kind: 'eval',
+    repo: 'foo/bar',
+    number: 5,
+    eval_id: 'ev-foo-bar-5-1794245000',
+    base_sha: 'cafe1234',
+  }, over || {})), hub);
+}
+
+test('eval: eval_assign is declined without opt-in (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    const hub = relay.getHubs()[0];
+    assert.strictEqual(relay.evalCapabilities(), undefined, 'no eval capability without opt-in');
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'eval_not_opted_in');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_accepted'), 'an eval task must not be accepted without opt-in');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { teardown(relay); }
+});
+
+test('eval: capabilities declare the opt-in only with HIVE_EVAL_OPT_IN (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2' } });
+  try {
+    assert.deepStrictEqual(relay.evalCapabilities(), { opt_in: true, max_per_day: 2 });
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.ok(auth, 'expected auth_response');
+    assert.deepStrictEqual(auth.capabilities.eval, { opt_in: true, max_per_day: 2 });
+  } finally { teardown(relay); }
+});
+
+test('eval: declined while a real task is active; eval never preempts work (#22350)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCurrentTask({ task_id: 'ct-real', kind: 'issue', repo: 'foo/bar', number: 6, title: 'real work' });
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'eval_while_task_active');
+    assert.strictEqual(relay.getCurrentTask().task_id, 'ct-real', 'the real task must be untouched');
+  } finally { teardown(relay); }
+});
+
+test('eval: daily cap enforced locally and survives a relay restart (#22338)', () => {
+  const stateDir = evalStateDir();
+  const stateFile = path.join(stateDir, 'eval-state.json');
+  const first = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2', HIVE_EVAL_STATE_FILE: stateFile } });
+  try {
+    first.evalNoteRun();
+    first.evalNoteRun();
+    assert.strictEqual(first.evalBudgetLeft(), 0, 'cap exhausted after two runs');
+  } finally { teardown(first); }
+  // A fresh process (new relay) reading the same state file: the counter
+  // survived the restart, so a restarted relay cannot exceed the cap.
+  const second = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2', HIVE_EVAL_STATE_FILE: stateFile } });
+  try {
+    assert.strictEqual(second.evalUsedToday(), 2, 'the persisted counter did not survive');
+    const hub = second.getHubs()[0];
+    evalAssign(second, hub);
+    const declined = second.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined at the cap');
+    assert.strictEqual(declined.reason, 'eval_daily_cap');
+  } finally { teardown(second); }
+});
+
+test('eval: the gh shim refuses outward writes and passes reads through (#22338)', () => {
+  // A fake gh stands in for the real binary so the shim has something to exec
+  // for allowed subcommands - deterministic regardless of the host. The
+  // harness restores process.env after the relay loads, so the shim is built
+  // from evalGhShimScript with the fake gh's path embedded explicitly.
+  const fakeBin = path.join(evalStateDir(), 'fakebin');
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const fakeGh = path.join(fakeBin, 'gh');
+  fs.writeFileSync(fakeGh, '#!/bin/sh\necho "gh-ok $*"\n', { mode: 0o755 });
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const shimDir = path.join(relay.__tmpDir, 'shim');
+    fs.mkdirSync(shimDir, { recursive: true });
+    const shim = path.join(shimDir, 'gh');
+    fs.writeFileSync(shim, relay.evalGhShimScript(fakeGh), { mode: 0o755 });
+    const runShim = args => {
+      try {
+        return { out: require('child_process').execFileSync('sh', [shim, ...args], { encoding: 'utf8' }).trim(), code: 0 };
+      } catch (e) {
+        return { out: `${e.stdout || ''}${e.stderr || ''}`, code: e.status == null ? 1 : e.status };
+      }
+    };
+    for (const denied of [
+      ['pr', 'create', '--title', 'x'],
+      ['pr', 'comment', '7', '--body', 'x'],
+      ['pr', 'review', '7'],
+      ['pr', 'merge', '7'],
+      ['issue', 'comment', '5', '--body', 'x'],
+      ['issue', 'create', '--title', 'x'],
+      ['api', '-X', 'POST', '/repos/foo/bar/pulls'],
+      ['api', '--method', 'DELETE', '/repos/foo/bar/issues/1'],
+      ['api', 'graphql', '-f', 'q={}'],
+    ]) {
+      const r = runShim(denied);
+      assert.notStrictEqual(r.code, 0, `shim allowed: gh ${denied.join(' ')}`);
+      assert.ok(r.out.includes('refusing'), `shim refusal missing for gh ${denied.join(' ')}`);
+    }
+    const allowed = runShim(['pr', 'view', '7']);
+    assert.strictEqual(allowed.code, 0, `shim refused a read-only gh: ${allowed.out}`);
+    assert.ok(allowed.out.includes('gh-ok'), `shim did not pass through to the real gh: ${allowed.out}`);
+  } finally { teardown(relay); }
+});
+
+test('eval: the agent environment carries no GitHub token and puts the shim first on PATH (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', GH_TOKEN: 'ghp_secret', GITHUB_TOKEN: 'github_secret', GH_ENTERPRISE_TOKEN: 'ent_secret' } });
+  try {
+    const shimDir = path.join(relay.__tmpDir, 'shim');
+    const env = relay.evalChildEnv(shimDir);
+    assert.strictEqual(env.GH_TOKEN, undefined, 'GH_TOKEN leaked into the eval environment');
+    assert.strictEqual(env.GITHUB_TOKEN, undefined, 'GITHUB_TOKEN leaked into the eval environment');
+    assert.strictEqual(env.GH_ENTERPRISE_TOKEN, undefined, 'GH_ENTERPRISE_TOKEN leaked into the eval environment');
+    assert.ok(env.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
+    // The NORMAL headless environment keeps the token: the block is scoped
+    // to eval tasks only.
+    assert.ok(relay.evalChildEnv(shimDir) !== process.env, 'sanity');
+  } finally { teardown(relay); }
+});
+
+test('eval: the worktree gets an invalid push URL and a failing pre-push hook (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const scratch = path.join(relay.__tmpDir, 'wt');
+    const { dir } = relay.prepareEvalWorktree({ repo: 'foo/bar', base_sha: 'cafe1234' }, scratch);
+    const hook = path.join(dir, '.git', 'hooks', 'pre-push');
+    assert.ok(fs.existsSync(hook), 'pre-push hook not installed');
+    const hookRun = require('child_process').spawnSync('sh', [hook], { encoding: 'utf8' });
+    assert.notStrictEqual(hookRun.status, 0, 'the pre-push hook must exit non-zero');
+    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    assert.ok(gitCalls.some(c => c.includes('remote set-url --push')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => /checkout/.test(c) && c.includes('cafe1234')), `base sha not pinned: ${gitCalls.join(' | ')}`);
+  } finally { teardown(relay); }
+});
+
+test('eval: a completed run reports eval_result, never a task_complete with a pr_url (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', model: 'gpt-6.2-sol', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted'), 'the eval task was not accepted');
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.eval_id, 'ev-foo-bar-5-1794245000');
+    assert.strictEqual(result.base_sha, 'cafe1234');
+    assert.strictEqual(result.result, 'completed');
+    assert.strictEqual(result.repo, 'foo/bar');
+    assert.strictEqual(result.number, 5);
+    assert.ok(typeof result.duration_s === 'number' && result.duration_s >= 0);
+    assert.ok(result.model, 'the reporting model is missing');
+    assert.ok(result.reasoning_effort, 'the reporting effort is missing');
+    assert.ok(!('pr_url' in result), 'eval_result must never carry a pr_url');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'), 'an eval task must not send task_complete');
+    assert.strictEqual(relay.getCurrentTask(), null, 'the eval task slot must be released');
+  } finally { teardown(relay); }
+});
+
+test('eval: agent output containing a PR URL fails the run as eval_policy_violation (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', execFileResult: { stdout: 'Opened https://github.com/foo/bar/pull/9\n' }, env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.strictEqual(result.reason, 'eval_policy_violation');
+    assert.strictEqual(result.eval_violation, true);
+    assert.ok(!('pr_url' in result), 'a violating run must not report a pr_url');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'), 'a violating run must not send task_complete');
+  } finally { teardown(relay); }
+});
+
+test('eval: the reported diff is bounded before it leaves the host (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const huge = 'x'.repeat(300 * 1024);
+    const bounded = relay.evalBoundDiff(huge);
+    assert.ok(Buffer.byteLength(bounded) <= 256 * 1024 + 1024, 'diff not bounded');
+    assert.ok(bounded.includes('truncated'), 'bounded diff missing its marker');
+    assert.strictEqual(relay.evalBoundDiff('small'), 'small');
+  } finally { teardown(relay); }
+});
+
+test('eval: a failed agent run reports a failed eval_result, not task_failed (#22316)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', execFileResult: { err: Object.assign(new Error('exit 3'), { code: 3 }) }, env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(result.reason && result.reason.includes('code 3'), `failure reason wrong: ${result.reason}`);
+    assert.ok(!relay.__sent.some(m => m.type === 'task_failed'), 'an eval failure must not be reported as task_failed');
+  } finally { teardown(relay); }
+});
+
+test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-defhub-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const capture = consoleLib.startRelayConsoleCapture({ configDir: dir, env: { HIVE_CONSOLE_DIAGNOSTICS: 'on', HIVE_CONSOLE_SPOOL_FILE: file } });
+    assert.ok(capture, 'spool starts without HIVE_HUB');
+    capture.close();
+    assert.deepStrictEqual(consoleLib.hubListFromEnv({}), ['wss://hive.hivecommons.dev/contribute']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 hyphenated API-key forms are redacted before spooling', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  for (const line of ['x-api-key: CANARYkey123456', 'curl --api-key CANARYkey123456 https://h', 'api-key=CANARYkey123456', '--token CANARYkey123456']) {
+    const out = consoleLib.sanitizeConsoleText(line);
+    assert.ok(!out.includes('CANARYkey123456'), `${line} -> ${out}`);
+  }
+  assert.strictEqual(consoleLib.sanitizeConsoleText('--verbose --name x'), '--verbose --name x');
+});
+
+test('#22606 a failed gap write keeps the dropped range and a partial line is not left corrupt', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-gap-'));
+  const realWrite = fs.writeSync;
+  try {
+    let clock = 1000;
+    const file = path.join(dir, 'console.jsonl');
+    const spool = consoleLib.createConsoleSpool(file, { now: () => clock, retryMs: 1000, warn: () => {} });
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'a' }), true);
+    // Partial write, then ENOSPC: leaves an unterminated line behind.
+    let calls = 0;
+    fs.writeSync = (fd, buf, off, len) => {
+      if (calls++ === 0) return realWrite(fd, buf, off, 5);
+      const e = new Error('no space left on device'); e.code = 'ENOSPC'; throw e;
+    };
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'b' }), false);
+    clock += 2000;
+    // Recovery's gap write fails too: the range must survive.
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'c' }), false);
+    fs.writeSync = realWrite;
+    clock += 2000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'd' }), true);
+    spool.close();
+    const records = consoleSpoolRecords(file); // JSON.parse throws on a corrupt line
+    assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.first_seq}-${r.last_seq}` : r.text), ['a', 'gap:2-3', 'd']);
+  } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// #22607: console diagnostics transport (bin/lib/contributor-console-transport.js)
+// ---------------------------------------------------------------------------
+
+function consoleFixture({ hubs = [{ consent: true }], limits = {} } = {}) {
+  const transportLib = require('./lib/contributor-console-transport.js');
+  let clock = Date.parse('2026-12-09T12:00:00Z');
+  const sent = hubs.map(() => []);
+  const notices = [];
+  const t = transportLib.createConsoleTransport({
+    hubs, relayStart: 'rs-1', now: () => clock,
+    send: (i, frame) => { sent[i].push(JSON.parse(JSON.stringify(frame))); return true; },
+    notice: (m) => notices.push(m),
+    limits: { minSendIntervalMs: 0, ...limits },
+  });
+  const line = (text, ctx = {}) => t.route({ kind: 'line', origin: 'relay', stream: 'stdout', text, ts: new Date(clock).toISOString(), ...ctx });
+  return { t, sent, notices, line, advance: (ms) => { clock += ms; }, lib: transportLib };
+}
+
+const CONSOLE_CAPS = ['console_diagnostics_v1'];
+
+test('#22607 nothing is uploaded before authentication; buffered lines replay after it', () => {
+  const f = consoleFixture();
+  f.line('starting up');
+  f.line('connecting');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0, 'no upload before auth_ok');
+  const frames = f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  assert.deepStrictEqual(frames, [{ type: 'console_sharing', state: 'enabled' }]);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 1);
+  const batch = f.sent[0][0];
+  assert.strictEqual(batch.type, 'console_diag');
+  assert.strictEqual(batch.relay_start, 'rs-1');
+  assert.deepStrictEqual(batch.entries.map(e => [e.seq, e.text]), [[1, 'starting up'], [2, 'connecting']]);
+  for (const e of batch.entries) {
+    assert.ok(!('contributor' in e) && !('username' in e), 'identity is never on the wire');
+    assert.ok(e.time, 'contributor timestamp carried');
+  }
+});
+
+test('#22607 disconnect/reconnect replays the unacked batch with the same seqs, in order, then newer lines', () => {
+  const f = consoleFixture({ limits: { maxBatchEntries: 3 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  for (let i = 1; i <= 5; i++) f.line(`l${i}`);
+  f.t.tick();
+  const first = f.sent[0][0];
+  assert.deepStrictEqual(first.entries.map(e => e.seq), [1, 2, 3]);
+  f.t.onAck(0, { type: 'console_diag_ack', seq: first.seq, through: 3 });
+  f.t.tick();
+  const second = f.sent[0][1];
+  assert.deepStrictEqual(second.entries.map(e => e.seq), [4, 5]);
+  // The socket drops before the ack for 4..5 arrives; more lines are printed
+  // while disconnected.
+  f.t.onDisconnected(0);
+  f.line('l6');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2, 'nothing is sent while disconnected');
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  const replay = f.sent[0][2];
+  assert.deepStrictEqual(replay.entries.map(e => [e.seq, e.text]), [[4, 'l4'], [5, 'l5'], [6, 'l6']]);
+  // A late duplicate ack for the dead batch changes nothing.
+  f.t.onAck(0, { type: 'console_diag_ack', seq: second.seq, through: 5 });
+  assert.strictEqual(f.t.stats(0).inflight, 3);
+  f.t.onAck(0, { type: 'console_diag_ack', seq: replay.seq, through: 6 });
+  assert.deepStrictEqual(f.t.stats(0), { ...f.t.stats(0), queued: 0, inflight: 0, acked: 6 });
+});
+
+test('#22607 an ack timeout and a hub retry both replay the same seqs', () => {
+  const f = consoleFixture({ limits: { ackTimeoutMs: 1000, retryBackoffMs: 500 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.line('a'); f.line('b');
+  f.t.tick();
+  f.advance(1500);
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][1].entries.map(e => e.seq), [1, 2], 'resent after the ack timeout');
+  f.t.onAck(0, { seq: f.sent[0][1].seq, retry: true });
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2, 'retry backs off');
+  f.advance(600);
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][2].entries.map(e => e.seq), [1, 2]);
+});
+
+test('#22607 overflow drops only never-sent lines, into one explicit dropped gap; cut lines get a truncated gap', () => {
+  const f = consoleFixture({ limits: { maxQueueEntries: 6, maxBatchEntries: 2 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.line('sent-1'); f.line('sent-2');
+  f.t.tick(); // 1..2 in flight
+  f.t.onDisconnected(0); // back in the queue with their seqs
+  for (let i = 1; i <= 10; i++) f.line(`new-${i}`);
+  f.line('cut line', { truncated: true });
+  const st = f.t.stats(0);
+  assert.ok(st.queued <= 6, `queue bounded, got ${st.queued}`);
+  assert.ok(st.dropped > 0);
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS, maxFrameBytes: 65536 });
+  const before = f.sent[0].length;
+  for (let k = 0; k < 10; k++) {
+    f.t.tick();
+    const last = f.sent[0][f.sent[0].length - 1];
+    f.t.onAck(0, { seq: last.seq, through: last.entries[last.entries.length - 1].seq });
+    if (f.t.stats(0).queued === 0) break;
+  }
+  const entries = f.sent[0].slice(before).flatMap(b => b.entries);
+  assert.deepStrictEqual(entries.slice(0, 2).map(e => [e.seq, e.text]), [[1, 'sent-1'], [2, 'sent-2']], 'sent lines survive overflow unchanged');
+  const gaps = entries.filter(e => e.gap);
+  assert.deepStrictEqual(gaps.map(g => g.gap), ['dropped', 'truncated']);
+  assert.strictEqual(gaps[0].count, st.dropped);
+  const seqs = entries.map(e => e.seq);
+  assert.deepStrictEqual(seqs, seqs.slice().sort((a, b) => a - b), 'ordered');
+  assert.strictEqual(new Set(seqs).size, seqs.length, 'no duplicate seqs');
+  assert.strictEqual(seqs[seqs.length - 1], seqs.length, 'no sequence holes: the gap marker accounts for the loss');
+  assert.ok(entries[entries.length - 2].text === 'cut line' && entries[entries.length - 1].gap === 'truncated');
+});
+
+test('#22607 multi-hive: no cross-hive leakage; startup lines are shared only when they name no other hive', () => {
+  const f = consoleFixture({ hubs: [
+    { consent: true, markers: ['hub-a.example'] },
+    { consent: true, markers: ['hub-b.example'] },
+    { consent: false, markers: ['hub-c.example'] },
+  ] });
+  f.line('Relay starting (pid 1)', { startup: true });
+  f.line('Connecting to wss://hub-b.example/contribute...', { startup: true });
+  f.line('hub-a.example and hub-b.example both configured', { startup: true });
+  f.line('Authenticated with hub A', { hub: 0 });
+  f.line('Working on task for A', { taskHub: 0, task: 'task-A', gen: 4 });
+  f.line('Socket event on B during A task', { hub: 1 });
+  f.line('Working on task for C', { taskHub: 2, task: 'task-C', gen: 1 });
+  f.line('idle line with no context');
+  f.t.route({ kind: 'line', origin: 'launcher', stream: 'stdout', text: 'Container: hive-contributor', ts: new Date().toISOString(), startup: true });
+  for (const i of [0, 1, 2]) f.t.onAuthenticated(i, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  const texts = (i) => (f.sent[i][0] ? f.sent[i][0].entries.map(e => e.text) : []);
+  assert.deepStrictEqual(texts(0), ['Relay starting (pid 1)', 'Authenticated with hub A', 'Working on task for A', 'Container: hive-contributor']);
+  assert.deepStrictEqual(texts(1), ['Relay starting (pid 1)', 'Connecting to wss://hub-b.example/contribute...', 'Socket event on B during A task', 'Container: hive-contributor']);
+  assert.deepStrictEqual(texts(2), [], 'a hive that did not opt in receives nothing, not even its own task lines');
+  const a = f.sent[0][0].entries;
+  assert.strictEqual(a[2].task, 'task-A');
+  assert.strictEqual(a[2].generation, 4);
+  assert.ok(!a[0].task && !a[1].task, 'taskless lines stay taskless');
+  assert.ok(f.sent[1][0].entries.every(e => !e.task), 'hive B never sees hive A\'s task id');
+  assert.strictEqual(f.sent[0][0].entries[3].origin, 'launcher');
+  assert.ok(f.t.stats(0).withheld >= 2, 'unattributed lines are withheld with several hives');
+});
+
+test('#22607 a task line buffered under task A keeps task A after task B starts', () => {
+  const f = consoleFixture();
+  f.line('A failing', { taskHub: 0, task: 'task-A', gen: 1 });
+  f.line('B starting', { taskHub: 0, task: 'task-B', gen: 2 });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][0].entries.map(e => [e.text, e.task, e.generation]), [['A failing', 'task-A', 1], ['B starting', 'task-B', 2]]);
+});
+
+test('#22607 an old hub without the capability gets nothing and is reported unsupported once', () => {
+  const f = consoleFixture();
+  f.line('buffered before auth');
+  const frames = f.t.onAuthenticated(0, { serverCapabilities: ['quota_hold_v1'] });
+  assert.deepStrictEqual(frames, [], 'no console_sharing frame to an old hub');
+  f.line('after auth');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0);
+  assert.strictEqual(f.notices.length, 1);
+  assert.match(f.notices[0], /does not accept them \(older hub\)/);
+  f.t.onDisconnected(0);
+  f.t.onAuthenticated(0, { serverCapabilities: [] });
+  assert.strictEqual(f.notices.length, 1, 'reported once, not on every reconnect');
+  assert.strictEqual(f.t.stats(0).queued, 0);
+});
+
+test('#22607 a hive that did not opt in is told sharing is disabled and receives no lines', () => {
+  const f = consoleFixture({ hubs: [{ consent: false }] });
+  f.line('private');
+  assert.deepStrictEqual(f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS }), [{ type: 'console_sharing', state: 'disabled' }]);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0);
+});
+
+test('#22607 upload is bounded: batch size, frame size, send rate and a busy socket', () => {
+  const f = consoleFixture({ limits: { minSendIntervalMs: 1000 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS, maxFrameBytes: 8192 });
+  for (let i = 0; i < 300; i++) f.line('x'.repeat(200) + i);
+  f.t.tick(() => false);
+  assert.strictEqual(f.sent[0].length, 0, 'a busy socket is skipped, not waited on');
+  f.t.tick();
+  const b = f.sent[0][0];
+  assert.ok(b.entries.length <= f.lib.MAX_BATCH_ENTRIES);
+  assert.ok(Buffer.byteLength(JSON.stringify(b)) <= 8192, 'batch fits the hub frame limit');
+  f.t.onAck(0, { seq: b.seq, through: b.entries[b.entries.length - 1].seq });
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 1, 'one batch per send interval');
+  f.advance(1000);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2);
+});
+
+test('#22607 the launcher spool is followed from this launch only', () => {
+  const transportLib = require('./lib/contributor-console-transport.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-launcher-'));
+  try {
+    const file = path.join(dir, 'launcher.jsonl');
+    const startedAt = Date.parse('2026-12-09T12:00:00Z');
+    const rec = (ts, text, extra = {}) => JSON.stringify({ v: 1, seq: 1, ts, origin: 'launcher', kind: 'line', stream: 'stdout', text, ...extra }) + '\n';
+    fs.writeFileSync(file, JSON.stringify({ v: 1, kind: 'start', consent: [] }) + '\n' + rec('2026-12-08T09:00:00Z', 'old launch') + rec('2026-12-09T12:00:01Z', 'Container: c1'));
+    const got = [];
+    const reader = transportLib.createLauncherReader(file, { onRecord: r => got.push(r), startedAt });
+    assert.strictEqual(reader.poll(), 1);
+    fs.appendFileSync(file, rec('2026-12-09T12:00:02Z', 'Waiting', { truncated: true }) + '{"partial":');
+    assert.strictEqual(reader.poll(), 1);
+    assert.deepStrictEqual(got.map(r => [r.origin, r.text, r.startup, r.truncated]), [['launcher', 'Container: c1', true, false], ['launcher', 'Waiting', true, true]]);
+    fs.writeFileSync(file, rec('2026-12-09T12:00:03Z', 'new'));
+    assert.strictEqual(reader.poll(), 1, 'a rewritten (shorter) file is read from the start');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22607 relay context: a hub socket event wins over the current task; the task is kept only for its own hub', () => {
+  const relay = loadRelay({ backend: 'copilot', env: MULTI_HUB_ENV });
+  try {
+    const hubs = relay.getHubs();
+    relay.__setConsoleStartupPhase(false);
+    relay.setCurrentTask({ task_id: 'task-A', task_gen: 3, repo: 'o/r', number: 1, _hub: hubs[0] });
+    assert.deepStrictEqual(relay.__consoleContext(), { taskHub: 0, task: 'task-A', gen: 3 });
+    assert.deepStrictEqual(relay.__inConsoleHub(hubs[1], () => relay.__consoleContext()), { hub: 1 });
+    assert.deepStrictEqual(relay.__inConsoleHub(hubs[0], () => relay.__consoleContext()), { hub: 0, taskHub: 0, task: 'task-A', gen: 3 });
+    relay.setCurrentTask(null);
+    relay.__setConsoleStartupPhase(true);
+    assert.deepStrictEqual(relay.__consoleContext(), { startup: true });
+    assert.ok(relay.RELAY_CAPABILITIES.includes('console_diagnostics_v1'));
+  } finally { teardown(relay); }
+});
+
+test('#22607 capture hands each sanitized line to the transport with its emit-time context', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-ctx-'));
+  try {
+    let ctx = { taskHub: 0, task: 'task-A', gen: 1 };
+    const got = [];
+    const capture = consoleLib.createConsoleCapture({
+      file: path.join(dir, 'c.jsonl'), consent: [true], hubs: ['wss://a.example/ws'],
+      literals: ['CANARYsecretvalue123'], context: () => ctx, onRecord: r => got.push(r),
+    });
+    capture.write('stdout', 'token CANARYsecretvalue123 used\n');
+    ctx = { taskHub: 0, task: 'task-B', gen: 2 };
+    capture.write('stderr', 'next\n');
+    capture.close();
+    assert.deepStrictEqual(got.map(r => [r.text, r.task, r.gen, r.stream, r.origin]), [
+      ['token [redacted] used', 'task-A', 1, 'stdout', 'relay'],
+      ['next', 'task-B', 2, 'stderr', 'relay'],
+    ]);
+    assert.ok(got.every(r => r.ts));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22725 — Claude Code's fullscreen-renderer upsell, and any
+// other dialog the readiness classifier does not know.
+// ---------------------------------------------------------------------------
+
+// The pane as captured from a stalled contributor (trimmed banner).
+const CLAUDE_FULLSCREEN_UPSELL_PANE = ` ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/.local/state/hive/agent-cwd
+
+────────────────────────────────────────────────────────────────
+  Try the new fullscreen renderer?
+
+  · Flicker-free output
+  · Mouse support: click to move your cursor or expand results
+  · Selected text auto-copies to your clipboard
+
+  ❯ 1. Yes, try it
+    2. Not now
+
+  Enter to confirm · Esc to cancel
+`;
+const CLAUDE_IDLE_FOOTER_PANE = '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n';
+
+test('#22725 the fullscreen upsell is a claude onboarding dialog answered with "Not now"', () => {
+  assert.strictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), '2',
+    'option 2 is "Not now"; the relay must not opt the agent into another renderer');
+  assert.notStrictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), null);
+  const quoted = 'we talked about "Try the new fullscreen renderer?" earlier\n' + CLAUDE_IDLE_FOOTER_PANE;
+  assert.strictEqual(paneClassifier.classifyReadiness(quoted, 'claude'), 'ready',
+    'a transcript quoting the title is not the dialog');
+});
+
+test('#22725 waitForCLI dismisses the fullscreen upsell with 2 Enter and then reaches ready', () => {
+  let captures = 0;
+  const { relay, output } = captureStartupWithImmediateTimers({
+    backend: 'claude',
+    paneText: () => (captures++ < 4 ? CLAUDE_FULLSCREEN_UPSELL_PANE : CLAUDE_IDLE_FOOTER_PANE),
+  });
+  try {
+    const sent = sendsAfter(relay, 0);
+    assert.ok(sent.some(c => /^2 Enter$/.test(c)), `"2 Enter" was not sent: ${JSON.stringify(sent)}`);
+    assert.ok(!sent.some(c => /^1 Enter$/.test(c)), `"Yes, try it" was chosen: ${JSON.stringify(sent)}`);
+    assert.ok(/CLI ready/.test(output), `the CLI should become ready after the dismissal:\n${output}`);
+  } finally { teardown(relay); }
+});
+
+test('#22725 a dialog the classifier does not know sets cli_reason naming the attach command', () => {
+  const unknown = 'Claude Code v9\n\n  Something new is here?\n\n  ❯ 1. Show me\n    2. Later\n\n  Enter to confirm · Esc to cancel\n';
+  assert.strictEqual(paneClassifier.classifyReadiness(unknown, 'claude'), 'starting');
+  assert.strictEqual(paneClassifier.paneLooksBlockedOnHuman(unknown), true);
+  const { relay, output } = captureStartupWithImmediateTimers({ backend: 'claude', paneText: unknown }, 5);
+  try {
+    const reason = relay.getCLINotReadyReason();
+    assert.match(reason || '', /claude is showing a dialog the relay does not recognise; attach and answer it: /);
+    assert.ok(reason.endsWith(relay.ATTACH_COMMAND), reason);
+    assert.ok(output.includes(reason), `the reason must be logged:\n${output}`);
+    const sent = sendsAfter(relay, 0);
+    assert.ok(!sent.some(c => /^[12] Enter$/.test(c)), `an unknown menu must not be answered: ${JSON.stringify(sent)}`);
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// #23358 (part of #23356) - model identity provenance. model_source says
+// where the reported model came from (observed, configured, router_alias,
+// unknown); resolved_model names the upstream a router alias resolved to,
+// only when the CLI recorded response metadata naming one. Routing is decided
+// from the provider definition, never from the alias name.
+// ---------------------------------------------------------------------------
+
+function authModelFields(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return { model: auth.model, model_source: auth.model_source, resolved_model: auth.resolved_model };
+}
+
+const OMP_ROUTER_CONFIG = ['modelRoles:', '  default: 9router/hive-free', ''].join('\n');
+const OMP_ROUTER_MODELS_YML = [
+  'providers:',
+  '  9router:',
+  '    baseUrl: http://router.example.test/v1',
+  '    api: openai-completions',
+  '    models:',
+  '      - id: hive-free',
+  '',
+].join('\n');
+const ompRouterTurn = (extra = {}) => ({
+  type: 'message', timestamp: '2026-12-12T00:00:00Z',
+  message: { role: 'assistant', provider: '9router', model: 'hive-free', ...extra },
+});
+
+test('#23358 a direct provider read from the session transcript is observed, with no resolved_model', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: 'claude-opus-5-20260101', model_source: 'observed', resolved_model: undefined });
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model_source, 'observed', 'task_progress carries the same provenance');
+    assert.ok(!('resolved_model' in fields), 'resolved_model is never sent for a direct provider');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 a model from env or config only is configured, not evidence of the served model', () => {
+  const relay = loadRelay({ backend: 'copilot', model: 'gpt-6.1-terra' });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: 'gpt-6.1-terra', model_source: 'configured', resolved_model: undefined });
+  } finally { teardown(relay); }
+  const root = makeCodexHome({}, 'model = "gpt-6.1-terra"\n');
+  const codex = loadRelay({ backend: 'codex', model: '', env: { CODEX_HOME: root } });
+  try {
+    assert.deepStrictEqual(authModelFields(codex), { model: 'gpt-6.1-terra', model_source: 'configured', resolved_model: undefined },
+      'config.toml without a rollout is configured');
+  } finally {
+    teardown(codex);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an omp custom-provider alias with no upstream metadata is router_alias, without resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: '9router/hive-free', model_source: 'router_alias', resolved_model: undefined });
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model_source, 'router_alias');
+    assert.ok(!('resolved_model' in fields), 'the alias string is never turned into an upstream model');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an omp alias whose response recorded the upstream model reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'qwen3-coder-480b' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay), { model: '9router/hive-free', model_source: 'router_alias', resolved_model: undefined });
+  } finally { teardown(relay); }
+  // Without a models.yml provider definition the same name is a provider
+  // omp ships with as far as the relay can tell: observed, never routed.
+  fs.rmSync(path.join(fx.agentDir, 'models.yml'));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(direct), { model: '9router/hive-free', model_source: 'observed', resolved_model: undefined });
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23794: an omp user-defined provider is a router alias however omp's
+// provider config is written: models.json as well as models.yml/models.yaml,
+// an inline flow mapping, a quoted or differently cased provider id, and any
+// spelling of the endpoint key (baseUrl, baseURL, base_url).
+test('#23794 an omp user-defined provider is router_alias whichever way its config is written', () => {
+  const shapes = {
+    'models.json': JSON.stringify({ providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } } }),
+    'models.yml#flow': 'providers:\n  9router: { baseURL: "http://localhost:20128/v1", api: openai-completions, models: [{ id: hive-free }] }\n',
+    'models.yaml#quoted': '"providers":\n  "9Router":\n    "base_url": "http://router.example.test/v1" # 9Router combo\n    models:\n      - id: hive-free\n',
+    'models.yml#flow-top': 'providers: { 9router: { baseUrl: http://router.example.test/v1 } }\n',
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+    fs.writeFileSync(path.join(fx.agentDir, shape.split('#')[0]), text);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      // authModelFields first: it runs model detection, which
+      // reportedModelSource() reads.
+      assert.strictEqual(authModelFields(relay).model_source, 'router_alias', `${shape}: auth_response carries router_alias`);
+      assert.strictEqual(relay.reportedModelSource(), 'router_alias', `${shape} should make 9router a router alias`);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+  // A provider entry with no endpoint of its own (an override of a provider
+  // omp ships with) is still not a router alias.
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.json'), JSON.stringify({ providers: { '9router': { apiKey: 'x' } } }));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(authModelFields(direct).model_source, 'observed');
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
+  const { createModelRotation } = require('./lib/model-rotation.js');
+  const models = ['model-a', 'model-b', 'model-c'];
+  const relay = loadRelay({
+    backend: 'copilot',
+    model: '',
+    env: { AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-omp-relay-3' },
+  });
+  try {
+    const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
+    assert.strictEqual(authModelFields(relay).model, expectedFirst);
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first dispatch keeps the startup pick');
+    relay.advanceModelRotationForTask();
+    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+  } finally { teardown(relay); }
+});
+
+test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(fx.file, later, later);
+  const relay = loadRelay({ backend: 'litellm', model: 'hive-free', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: 'hive-free', model_source: 'router_alias', resolved_model: 'claude-opus-5-20260101' });
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-router-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } },
+  }));
+  const relay = loadRelay({ backend: 'pi', model: '9router/hive-free', env: { PI_CODING_AGENT_DIR: agentDir } });
+  try {
+    assert.strictEqual(relay.reportedModelSource(), 'router_alias');
+    assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #23795: opt-in router request-log adapter. With AGENT_ROUTER_USAGE_URL
+// plus ownership (AGENT_ROUTER_USAGE_EXCLUSIVE=1, or
+// AGENT_ROUTER_USAGE_CALLER=name for logs that carry a caller), the relay
+// extracts only model, timestamp, id, status and caller from the local
+// 9Router's request log since the task started, and reports the most-used
+// successful upstream as resolved_model for a router_alias of that router,
+// only when the bounded read covered the whole log. Off, unowned, or
+// unreachable, nothing changes.
+// ---------------------------------------------------------------------------
+
+const ROUTER_TASK_START = '2026-12-12T10:00:00.000Z';
+const routerLogEntry = (id, model, timestamp) => ({
+  id, model, timestamp, provider: 'gemini', connectionId: 'conn-secret',
+  request: { headers: { authorization: 'Bearer sk-secret' }, body: { messages: [{ role: 'user', content: 'PROMPT-SECRET' }] } },
+  response: { content: 'COMPLETION-SECRET' }, tokens: { input: 10, output: 20 },
+});
+
+// startRouterLog serves `details` at 9Router's request log and records each
+// request it saw (path, query, cookie).
+async function startRouterLog(details) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), cookie: req.headers.cookie || '' });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ details: Number(u.searchParams.get('page') || '1') === 1 ? details : [], pagination: { page: 1 } }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+// startRouterLogPages serves explicit per-page responses for the pagination
+// tests: pages maps a 1-based page number to { status, body }.
+async function startRouterLogPages(pages) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams) });
+    const spec = pages[Number(u.searchParams.get('page') || '1')] || { status: 404, body: { error: 'no such page' } };
+    res.statusCode = spec.status || 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(spec.body || {}));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+function loadPiRouterRelay(env = {}, model = '9router/hive-free') {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-router-log-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: {
+      '9router': { baseUrl: 'http://127.0.0.1:20128/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+      other: { baseUrl: 'http://other.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+    },
+  }));
+  const relay = loadRelay({ backend: 'pi', model, env: { PI_CODING_AGENT_DIR: agentDir, ...env } });
+  return { relay, agentDir };
+}
+
+test('#23795 an enabled 9Router log reports the most-used upstream since the task started as resolved_model', async () => {
+  const log = await startRouterLog([
+    routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'),
+    routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r4', 'deepseek-v4', '2026-12-12T10:04:00.000Z'),
+    routerLogEntry('r5', 'hive-free', '2026-12-12T10:05:00.000Z'),
+    // Before this task: another task's requests never count.
+    routerLogEntry('r0a', 'deepseek-v4', '2026-12-12T09:59:00.000Z'),
+    routerLogEntry('r0b', 'deepseek-v4', '2026-12-12T09:58:00.000Z'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_KEY: 'dash-token', AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    assert.ok(!('resolved_model' in relay.modelSourceFields()), 'nothing before a task runs');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.ok(log.seen.length >= 1, 'the router log was read');
+    assert.strictEqual(log.seen[0].path, '/api/usage/request-details');
+    assert.strictEqual(log.seen[0].query.startDate, ROUTER_TASK_START);
+    assert.strictEqual(log.seen[0].cookie, 'auth_token=dash-token');
+    // gemini served r1 and r3 (r3 counted once); deepseek served r2 and r4.
+    // A tie goes to the most recent: deepseek-v4 at 10:04.
+    const fields = relay.modelSourceFields();
+    assert.deepStrictEqual(fields, { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+    const sent = JSON.stringify(relay.progressModelFields());
+    for (const secret of ['PROMPT-SECRET', 'COMPLETION-SECRET', 'sk-secret', 'conn-secret']) {
+      assert.ok(!sent.includes(secret), `${secret} must never be forwarded: ${sent}`);
+    }
+    // Another task never inherits the reading.
+    relay.setCurrentTaskStartedAt('2026-12-12T11:00:00.000Z');
+    assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the most-used upstream wins over a more recent one', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const at = (m) => Date.parse(`2026-12-12T10:0${m}:00.000Z`);
+    const entries = [
+      { model: 'gemini-3-flash', at: at(1), id: 'a' },
+      { model: 'gemini-3-flash', at: at(2), id: 'b' },
+      { model: 'deepseek-v4', at: at(3), id: 'c' },
+    ];
+    assert.strictEqual(relay.routerUsageServedModel(entries, Date.parse(ROUTER_TASK_START), '9router/hive-free'), 'gemini-3-flash');
+    assert.strictEqual(relay.routerUsageServedModel([{ model: 'hive-free', at: at(1), id: 'x' }], Date.parse(ROUTER_TASK_START), '9router/hive-free'), '',
+      'the alias itself is never an upstream');
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the headless terminal report waits for a fresh router read and carries resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    relay.runHeadlessTask(task);
+    // The run ends at once; the report must wait for the (async) log read.
+    for (let i = 0; i < 100 && !relay.__sent.find(m => m.type === 'task_complete'); i++) await new Promise(r => setTimeout(r, 20));
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.ok(log.seen.length >= 1, 'the router log was read before the terminal report');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the headless progress report carries model_source and resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-headless-progress', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.runHeadlessTask(task);
+    const first = headlessProgressFrames(relay, task.task_id)[0];
+    assert.ok(first, 'no progress report at child start');
+    assert.strictEqual(first.model_source, 'router_alias');
+    assert.strictEqual(first.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a read left over from the previous task does not block the next task\'s first read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-12T09:00:00.000Z');
+    const stale = relay.refreshRouterServedModel('9router/hive-free');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    await stale;
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 disabled, the router log is never read and nothing changes', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.progressModelFields();
+    assert.strictEqual(log.seen.length, 0, 'no request without AGENT_ROUTER_USAGE_URL');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 an unreachable router reports nothing, and another router\'s alias is never looked up', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const closed = await startRouterLog([]);
+  await closed.close();
+  const down = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: closed.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await down.relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(down.relay);
+    fs.rmSync(down.agentDir, { recursive: true, force: true });
+  }
+  const other = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' }, 'other/hive-free');
+  try {
+    other.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
+    await other.relay.refreshRouterServedModel('other/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'an alias of another provider is not this router\'s');
+    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(other.relay);
+    await log.close();
+    fs.rmSync(other.agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the 9Router adapter reads no field of the log but model, timestamp, id, status and caller', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const touched = new Set();
+    const spy = (obj, label) => new Proxy(obj, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') touched.add(`${label}.${prop}`);
+        return Reflect.get(target, prop, receiver);
+      },
+      has(target, prop) { touched.add(`${label} has ${String(prop)}`); return Reflect.has(target, prop); },
+      ownKeys(target) { touched.add(`${label} keys`); return Reflect.ownKeys(target); },
+    });
+    const doc = spy({
+      details: [
+        spy(routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'), 'entry'),
+        spy(routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), 'entry'),
+      ],
+      pagination: { page: 1 },
+    }, 'page');
+    const got = relay.routerUsageEntries(relay.ROUTER_USAGE_ADAPTERS['9router'], doc);
+    assert.deepStrictEqual(got.map(e => e.model), ['gemini-3-flash', 'deepseek-v4']);
+    assert.deepStrictEqual([...touched].sort(), ['entry.caller', 'entry.id', 'entry.model', 'entry.status', 'entry.timestamp', 'page.details']);
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 without exclusive-router or caller ownership the log is never read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'a shared router log must not be read without ownership');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 caller ownership counts only this relay\'s successful requests', async () => {
+  const entry = (id, model, caller, status) => ({ id, model, timestamp: '2026-12-12T10:01:00.000Z', caller, status });
+  const log = await startRouterLog([
+    entry('o1', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o2', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o3', 'deepseek-v4', 'relay-39', 'success'),
+    entry('m1', 'gemini-3-flash', 'relay-38', 'success'),
+    entry('m2', 'deepseek-v4', 'relay-38', 'error'),
+    entry('m3', 'deepseek-v4', 'relay-38', 'error'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' },
+      'another relay\'s requests and this relay\'s failed attempts never win');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a configured caller the log cannot name reports nothing', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'ownership unknown is never guessed from a shared log');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log page that fails after the first discards the whole reading', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 500, body: { error: 'boom' } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log longer than the bounded read reports nothing', async () => {
+  const pages = {
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    3: { status: 200, body: { details: [routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 3, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    4: { status: 200, body: { details: [routerLogEntry('r4', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 4, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    5: { status: 200, body: { details: [routerLogEntry('r5', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 5, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    6: { status: 200, body: { details: [routerLogEntry('r6', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 6, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: false, hasPrev: true } } },
+  };
+
+// ---------------------------------------------------------------------------
+  const log = await startRouterLogPages(pages);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length > 5, false, 'the read is bounded');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'a window the bounded read cannot cover is never ranked');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// #23658: OOM kills and memory stalls in the contributor's own container.
+// ---------------------------------------------------------------------------
+
+test('#23795 a complete multi-page log ranks every page', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), routerLogEntry('r3', 'deepseek-v4', '2026-12-12T10:03:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: false, hasPrev: true } } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the interactive (tmux) completion carries model_source and resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-tmux-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.strictEqual(complete.model_source, 'router_alias');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+const OOM_BUSY_PANE = [
+  '● Running the focused tests now.',
+  '❯',
+  '  ⏵⏵ auto mode on · esc to interrupt',
+].join('\n');
+
+function fakeCgroup({ oomKill = 0, fullAvg60 = 0 } = {}) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(scratchRoot, 'cgroup-'));
+  const set = ({ oomKill: k = oomKill, fullAvg60: f = fullAvg60 } = {}) => {
+    fs.writeFileSync(path.join(dir, 'memory.events'),
+      `low 0\nhigh 0\nmax 9791089\noom 14\noom_kill ${k}\noom_group_kill 0\n`);
+    fs.writeFileSync(path.join(dir, 'memory.pressure'),
+      `some avg10=90.00 avg60=${f} avg300=10.00 total=1\nfull avg10=80.00 avg60=${f} avg300=10.00 total=1\n`);
+  };
+  fs.writeFileSync(path.join(dir, 'memory.max'), '4294967296\n');
+  set();
+  return { dir, set };
+}
+
+function withWarnings(fn) {
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => warnings.push(a.join(' '));
+  try { fn(warnings); } finally { console.warn = origWarn; }
+}
+
+test('#23658 readCgroupOomKillCount parses memory.events', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    assert.strictEqual(relay.readCgroupOomKillCount(), 3);
+    assert.strictEqual(relay.readCgroupMemoryFullAvg60(), 0);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+  const missing = loadRelay({ backend: 'claude' });
+  try {
+    assert.strictEqual(missing.readCgroupOomKillCount(), null, 'no cgroup v2 files reads as unknown');
+  } finally { teardown(missing); }
+});
+
+test('#23658 an oom_kill rise during a task is logged, reported to the hub and told to the agent once', () => {
+  // Kills from before this task (the counter is cumulative for the container)
+  // must not be charged to it.
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom');
+    const before = relay.__tmuxSends().length;
+    const oomNudges = () => relay.__tmuxSends().slice(before).filter(c => c.includes('OOM-killed'));
+    const oomReports = () => relay.__sent.filter(m => m.type === 'task_progress' && /OOM-killed/.test(m.summary || ''));
+
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 0, 'kills before the task are not this task\'s');
+    assert.ok(!('oom_kills' in relay.containerMemoryFields()));
+
+    cg.set({ oomKill: 4 });
+    withWarnings(warnings => {
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /OOM-killed 1 process/.test(w) && /4 GiB/.test(w)),
+        `the relay logs the kill: ${JSON.stringify(warnings)}`);
+    });
+    assert.strictEqual(oomReports().length, 1, 'the hub hears about the kill');
+    assert.strictEqual(oomReports()[0].oom_kills, 1);
+    assert.strictEqual(oomReports()[0].memory_bound, true);
+    assert.strictEqual(oomReports()[0].task_id, 't-oom');
+    assert.strictEqual(oomNudges().length, 1, 'the agent is told once');
+    assert.ok(oomNudges()[0].includes('4 GiB') && /Do not rerun/.test(oomNudges()[0]));
+
+    cg.set({ oomKill: 5 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 2);
+    assert.strictEqual(oomReports()[1].oom_kills, 2);
+    assert.strictEqual(oomNudges().length, 1, 'later kills in the same task are not re-typed');
+    assert.ok(relay.getCurrentTask(), 'the task keeps running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 repeated OOM kills in one task end it as an environment memory_limit failure', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-fail');
+    const failed = () => relay.__sent.filter(m => m.type === 'task_failed');
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD - 1 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 0, 'below the threshold the task keeps running');
+    assert.ok(relay.getCurrentTask());
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 1);
+    assert.strictEqual(failed()[0].task_id, 't-oom-fail');
+    assert.strictEqual(failed()[0].failure_kind, 'environment');
+    assert.strictEqual(failed()[0].failure_reason, 'memory_limit');
+    assert.match(failed()[0].reason, /4 GiB/);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the task is ended');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 a threshold OOM kill on the tick that sees a fresh verdict completes the task, not fails it', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  let pane = OOM_BUSY_PANE;
+  const relay = loadRelay({ backend: 'claude', paneText: () => pane, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-done');
+    pane = `HIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0,
+      'a finished task is not failed for kills that land with its verdict');
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].task_id, 't-oom-done');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 sustained full memory pressure on an unchanged pane is reported before the stall timeout', () => {
+  const cg = fakeCgroup({ fullAvg60: 75.5 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-pressure');
+    const reports = () => relay.__sent.filter(m => m.type === 'task_progress' && /stalled at its memory limit/.test(m.summary || ''));
+    withWarnings(warnings => {
+      for (let i = 1; i < relay.MEMORY_PRESSURE_CONFIRM_TICKS; i++) relay.__crashTick();
+      assert.strictEqual(reports().length, 0, 'one high reading is not yet sustained');
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /stalled on memory/.test(w)), 'the stall is logged');
+    });
+    assert.strictEqual(reports().length, 1);
+    assert.strictEqual(reports()[0].memory_bound, true);
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(reports().length, 1, 'reported once per episode');
+    assert.ok(relay.getCurrentTask(), 'well before PANE_STALL_TIMEOUT_MS the task is still running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
 });

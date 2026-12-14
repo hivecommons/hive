@@ -656,3 +656,309 @@ func TestReviewRequestWatcher_InlineCommentsCarrySeverityMarker(t *testing.T) {
 		t.Fatalf("inline comment body = %q, want the finding with a low severity marker", body)
 	}
 }
+
+// fixedBlockingNoteAt is when the hive left the blocking notes in the
+// fixed-blocking cases: an hour before the PR author's reply.
+var fixedBlockingNoteAt = ownReplyAt.Add(-time.Hour)
+
+// fixedBlockingPR is approvedPR(after) with the fixed-blocking rule on.
+func fixedBlockingPR(after time.Duration) ownThreadsPR {
+	pr := approvedPR(after)
+	pr.resolveFixedBlocking = true
+	return pr
+}
+
+// The fixed-blocking rule (hivecommons/hive#21663): with it on, the hive's
+// own medium, high or critical finding is resolvable once its thread is
+// outdated and the hive's approve of the PR's current head was asked for
+// after the thread's last comment. Every other case, and every case with the
+// rule off, classifies exactly as before.
+func TestClassifyOwnReviewThread_FixedBlocking(t *testing.T) {
+	c := testClient(t, "http://unused.invalid")
+	c.SetAppBotLogin("hive[bot]")
+	note := func(sev string) gqlComment {
+		body := ownBodyUnlabelledFx
+		if sev != "" {
+			body = ownMarked("x may be nil here", sev)
+		}
+		return gqlComment{Author: "hive", AuthorType: "Bot", Body: body, CreatedAt: fixedBlockingNoteAt, Commit: "head0"}
+	}
+	medium := note("medium")
+	addressed := authorReply("Addressed in 0bb2918.", 0)
+	stranger := gqlComment{Author: "maintainer", AuthorType: "User", Body: "keep this open", CreatedAt: ownReplyAt.Add(time.Minute)}
+	hiveAfter := func(body string) gqlComment {
+		return gqlComment{Author: "hive", AuthorType: "Bot", Body: body, CreatedAt: ownReplyAt.Add(time.Hour)}
+	}
+	undated := medium
+	undated.CreatedAt = time.Time{}
+	truncated := func(th rawReviewThread, total int) rawReviewThread {
+		th.Comments.TotalCount = total
+		return th
+	}
+	off := approvedPR(10 * time.Minute)
+	on := fixedBlockingPR(10 * time.Minute)
+	for _, tc := range []struct {
+		name    string
+		thread  rawReviewThread
+		blockAt string
+		pr      ownThreadsPR
+		want    ownThreadClass
+	}{
+		// On: the three blocking severities, answered by the author or not.
+		{name: "on, medium, outdated, author replied, approved after", thread: typedRawThread("A", false, true, medium, addressed), pr: on, want: ownThreadFixedBlocking},
+		{name: "on, medium, outdated, no reply, approved after the note", thread: typedRawThread("A", false, true, medium), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadFixedBlocking},
+		{name: "on, high, outdated, approved after", thread: typedRawThread("A", false, true, note("high"), addressed), pr: on, want: ownThreadFixedBlocking},
+		{name: "on, critical, outdated, approved after", thread: typedRawThread("A", false, true, note("CRITICAL"), addressed), pr: on, want: ownThreadFixedBlocking},
+		{name: "on, the hive's own resolve reply after the approve", thread: typedRawThread("A", false, true, medium, addressed, hiveAfter(ownThreadsFixedBlockingReplyMarker)), pr: on, want: ownThreadFixedBlocking},
+		// Off: exactly today's classes.
+		{name: "off, medium, outdated, author replied, approved after", thread: typedRawThread("A", false, true, medium, addressed), pr: off, want: ownThreadAnswered},
+		{name: "off, medium, outdated, no reply, approved after", thread: typedRawThread("A", false, true, medium), pr: approvedPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "off, high, outdated, zero pr", thread: typedRawThread("A", false, true, note("high")), want: ownThreadBlocking},
+		// On, but a condition fails.
+		{name: "on, not outdated", thread: typedRawThread("A", false, false, medium, addressed), pr: on, want: ownThreadAnswered},
+		{name: "on, not outdated, no reply", thread: typedRawThread("A", false, false, medium), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "on, approved before the reply", thread: typedRawThread("A", false, true, medium, addressed), pr: fixedBlockingPR(-10 * time.Minute), want: ownThreadAnswered},
+		{name: "on, approved at the reply's time", thread: typedRawThread("A", false, true, medium, addressed), pr: fixedBlockingPR(0), want: ownThreadAnswered},
+		{name: "on, approved before the note", thread: typedRawThread("A", false, true, medium), pr: fixedBlockingPR(-2 * time.Hour), want: ownThreadBlocking},
+		{name: "on, approve for an older head (head not confirmed)", thread: typedRawThread("A", false, true, medium, addressed), pr: ownThreadsPR{authorLogin: "author", authorType: "User", reviewAskedAt: ownReplyAt.Add(10 * time.Minute), resolveFixedBlocking: true}, want: ownThreadAnswered},
+		{name: "on, approve carried with no time", thread: typedRawThread("A", false, true, medium, addressed), pr: ownThreadsPR{authorLogin: "author", authorType: "User", head: "head1", resolveFixedBlocking: true}, want: ownThreadAnswered},
+		{name: "on, a third party replied", thread: typedRawThread("A", false, true, medium, stranger), pr: on, want: ownThreadAnswered},
+		{name: "on, author then a third party", thread: typedRawThread("A", false, true, medium, addressed, stranger), pr: fixedBlockingPR(2 * time.Hour), want: ownThreadAnswered},
+		{name: "on, the hive replied after the approve", thread: typedRawThread("A", false, true, medium, addressed, hiveAfter("one more thing")), pr: on, want: ownThreadAnswered},
+		{name: "on, the note's time unknown", thread: typedRawThread("A", false, true, undated), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "on, more comments than read", thread: truncated(typedRawThread("A", false, true, medium, addressed), 3), pr: on, want: ownThreadAnswered},
+		// On: never security, unmatched, unknown or unmarked.
+		{name: "on, security", thread: typedRawThread("A", false, true, note(reviewFindingSeveritySecurity), addressed), pr: on, want: ownThreadAnswered},
+		{name: "on, security, no reply", thread: typedRawThread("A", false, true, note(reviewFindingSeveritySecurity)), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "on, unmatched", thread: typedRawThread("A", false, true, note(reviewFindingSeverityUnmatched), addressed), pr: on, want: ownThreadAnswered},
+		{name: "on, unmatched, no reply", thread: typedRawThread("A", false, true, note(reviewFindingSeverityUnmatched)), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "on, unknown marker", thread: typedRawThread("A", false, true, note("required"), addressed), pr: on, want: ownThreadAnswered},
+		{name: "on, no marker", thread: typedRawThread("A", false, true, note(""), addressed), pr: on, want: ownThreadAnswered},
+		{name: "on, no marker, no reply", thread: typedRawThread("A", false, true, note("")), pr: fixedBlockingPR(-30 * time.Minute), want: ownThreadBlocking},
+		{name: "on, low at P3", thread: typedRawThread("A", false, true, note("low"), addressed), blockAt: "P3", pr: on, want: ownThreadAnswered},
+		// On: a non-blocking note keeps its own rules.
+		{name: "on, low, outdated, author replied", thread: typedRawThread("A", false, true, note("low"), addressed), pr: on, want: ownThreadAuthorAnswered},
+		{name: "on, person's thread", thread: typedRawThread("A", false, true, gqlComment{Author: "maintainer", AuthorType: "User", Body: ownMarked("x", "medium"), CreatedAt: fixedBlockingNoteAt}), pr: on, want: ownThreadOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyOwnReviewThread(tc.thread, c.isOwnThreadAuthor, tc.blockAt, tc.pr); got != tc.want {
+				t.Fatalf("class = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// fixedBlockingThread is the hive's own outdated note marked sev, left on
+// head0 at fixedBlockingNoteAt, on a PR by "author" whose head is now
+// "head1", with replies.
+func fixedBlockingThread(id, sev string, outdated bool, replies ...gqlComment) *gqlThread {
+	th := ownAuthorPRThread(id, outdated, ownMarked("x may be nil here", sev), replies...)
+	th.Comments[0].CreatedAt = fixedBlockingNoteAt
+	return th
+}
+
+// fixedBlockingEvidence is the hive's approve of head1, asked for ten
+// minutes after the author's reply, with the rule on or off.
+func fixedBlockingEvidence(on bool) OwnThreadsEvidence {
+	return OwnThreadsEvidence{HeadSHA: "head1", HeadReviewAskedAt: ownReplyAt.Add(10 * time.Minute), ResolveFixedBlocking: on}
+}
+
+// The merge-refusal path with the rule on: the hive's own fixed medium
+// finding is replied in once, naming the approved head, then resolved, and
+// both writes are audited with the rule. Off, the same thread is left for a
+// person exactly as before, with nothing written.
+func TestResolveOwnReviewThreadsForMerge_FixedBlocking(t *testing.T) {
+	addressed := authorReply("Addressed in 0bb2918.", 0)
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rule on %v", on), func(t *testing.T) {
+			api := &conversationRuleAPI{rules: rulesRequireThreadResolution}
+			c, m, audits := readyThreadsClient(t, api, fixedBlockingThread("T-med", "medium", true, addressed))
+			out, err := c.ResolveOwnReviewThreadsForMerge(context.Background(), "o/r", 9, fixedBlockingEvidence(on))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !on {
+				if out.Resolved != 0 || out.OwnFixedBlocking != 0 || out.OwnAnswered != 1 || !out.NeedsPerson() || len(api.opList()) != 0 || len(*audits) != 0 {
+					t.Fatalf("off: outcome = %+v writes=%v audits=%q, want the thread left for a person", out, api.opList(), *audits)
+				}
+				return
+			}
+			if !out.Cleared() || out.NeedsPerson() || out.Resolvable != 1 || out.Resolved != 1 || out.OwnFixedBlocking != 1 || out.OwnAuthorAnswered != 0 {
+				t.Fatalf("on: outcome = %+v, want the fixed blocking note resolved and counted", out)
+			}
+			if got, want := api.opList(), []string{"reply:T-med", "resolve:T-med"}; !slices.Equal(got, want) {
+				t.Fatalf("thread writes = %v, want %v", got, want)
+			}
+			if r := m.replies["T-med"]; len(r) != 1 || !strings.HasPrefix(r[0], ownThreadsFixedBlockingReply("head1")+"\n\n"+AttributionTrailerPrefix) || !strings.Contains(r[0], "`head1`") {
+				t.Fatalf("replies = %q, want one reply naming head1", r)
+			}
+			if strings.ContainsAny(ownThreadsFixedBlockingReply("0123456789abcdef"), "@\u2013\u2014") {
+				t.Fatalf("reply carries a mention or a dash: %q", ownThreadsFixedBlockingReply("0123456789abcdef"))
+			}
+			if !strings.Contains(ownThreadsFixedBlockingReply("0123456789abcdef"), "`0123456789ab`") {
+				t.Fatalf("reply does not name the short head: %q", ownThreadsFixedBlockingReply("0123456789abcdef"))
+			}
+			if n := auditsWith(*audits, AuditActionPRReviewed, "state=thread_replied", "thread=T-med", "trigger=merge-refused-unresolved-conversations", "rule="+ownThreadsFixedBlockingRule); n != 1 {
+				t.Fatalf("reply audits naming the rule = %d, want 1: %q", n, *audits)
+			}
+			if n := auditsWith(*audits, AuditActionPRReviewed, "state=thread_resolved", "thread=T-med", "trigger=merge-refused-unresolved-conversations", "rule="+ownThreadsFixedBlockingRule); n != 1 {
+				t.Fatalf("resolve audits naming the rule = %d, want 1: %q", n, *audits)
+			}
+		})
+	}
+}
+
+// With the rule on, what it does not admit stays as it was: nothing is
+// resolved or replied, and a person is needed.
+func TestResolveOwnReviewThreadsForMerge_FixedBlockingNotEnough(t *testing.T) {
+	addressed := authorReply("Addressed in 0bb2918.", 0)
+	stranger := gqlComment{Author: "maintainer", AuthorType: "User", Body: "keep this open", CreatedAt: ownReplyAt.Add(time.Minute)}
+	approved := fixedBlockingEvidence(true)
+	for _, tc := range []struct {
+		name     string
+		thread   *gqlThread
+		evidence OwnThreadsEvidence
+	}{
+		{"not outdated", fixedBlockingThread("T-x", "medium", false, addressed), approved},
+		{"approve for an older head", fixedBlockingThread("T-x", "medium", true, addressed), OwnThreadsEvidence{HeadSHA: "head0", HeadReviewAskedAt: approved.HeadReviewAskedAt, ResolveFixedBlocking: true}},
+		{"approve carried with no time", fixedBlockingThread("T-x", "medium", true, addressed), OwnThreadsEvidence{HeadSHA: "head1", ResolveFixedBlocking: true}},
+		{"review asked for before the last reply", fixedBlockingThread("T-x", "medium", true, addressed), OwnThreadsEvidence{HeadSHA: "head1", HeadReviewAskedAt: ownReplyAt.Add(-time.Minute), ResolveFixedBlocking: true}},
+		{"a third party replied", fixedBlockingThread("T-x", "medium", true, stranger), approved},
+		{"security", fixedBlockingThread("T-x", reviewFindingSeveritySecurity, true, addressed), approved},
+		{"unmatched", fixedBlockingThread("T-x", reviewFindingSeverityUnmatched, true, addressed), approved},
+		{"no marker", func() *gqlThread {
+			th := fixedBlockingThread("T-x", "medium", true, addressed)
+			th.Comments[0].Body = ownBodyUnlabelledFx
+			return th
+		}(), approved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &conversationRuleAPI{rules: rulesRequireThreadResolution}
+			c, _, audits := readyThreadsClient(t, api, tc.thread)
+			out, err := c.ResolveOwnReviewThreadsForMerge(context.Background(), "o/r", 9, tc.evidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Resolved != 0 || out.Cleared() || !out.NeedsPerson() || out.OwnFixedBlocking != 0 || out.Resolvable != 0 || len(api.opList()) != 0 || len(*audits) != 0 {
+				t.Fatalf("outcome = %+v writes=%v audits=%q, want the thread left for a person", out, api.opList(), *audits)
+			}
+		})
+	}
+}
+
+// With the rule on, a fixed blocking note counts for the "every unresolved
+// thread" rule: beside two low notes all three are resolved in one pass, and
+// only the blocking one is replied in and audited under the rule. Off, the
+// blocking note keeps the two low notes open too.
+func TestResolveOwnReviewThreadsForMerge_FixedBlockingBesideLowNotes(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rule on %v", on), func(t *testing.T) {
+			api := &conversationRuleAPI{rules: rulesRequireThreadResolution}
+			c, m, audits := readyThreadsClient(t, api, fixedBlockingThread("T-med", "medium", true), ownLowThread("T-low1"), ownLowThread("T-low2"))
+			out, err := c.ResolveOwnReviewThreadsForMerge(context.Background(), "o/r", 9, fixedBlockingEvidence(on))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !on {
+				if out.Resolved != 0 || out.OwnBlocking != 1 || out.Skipped != "not-every-thread-resolvable" || len(api.opList()) != 0 {
+					t.Fatalf("off: outcome = %+v writes=%v, want nothing resolved", out, api.opList())
+				}
+				return
+			}
+			if !out.Cleared() || out.Resolved != 3 || out.OwnFixedBlocking != 1 {
+				t.Fatalf("on: outcome = %+v, want all three resolved", out)
+			}
+			got := append([]string(nil), m.resolved...)
+			slices.Sort(got)
+			if want := []string{"T-low1", "T-low2", "T-med"}; !slices.Equal(got, want) {
+				t.Fatalf("resolved %v, want %v", got, want)
+			}
+			if len(m.replies) != 1 || len(m.replies["T-med"]) != 1 {
+				t.Fatalf("replies = %v, want one, in T-med only", m.replies)
+			}
+			if n := auditsWith(*audits, "state=thread_resolved", "rule="+ownThreadsFixedBlockingRule); n != 1 {
+				t.Fatalf("resolve audits naming the rule = %d, want 1: %q", n, *audits)
+			}
+			if n := auditsWith(*audits, "state=thread_resolved"); n != 3 {
+				t.Fatalf("resolve audits = %d, want 3: %q", n, *audits)
+			}
+		})
+	}
+}
+
+// A failed reply leaves the blocking note open: it is counted as failed and
+// the PR is not cleared. A note that already carries the hive's reply (a
+// retry) is resolved without a second one.
+func TestResolveOwnReviewThreadsForMerge_FixedBlockingReply(t *testing.T) {
+	api := &conversationRuleAPI{rules: rulesRequireThreadResolution, failReplies: true}
+	c, m, audits := readyThreadsClient(t, api, fixedBlockingThread("T-med", "medium", true))
+	out, err := c.ResolveOwnReviewThreadsForMerge(context.Background(), "o/r", 9, fixedBlockingEvidence(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Cleared() || out.Resolved != 0 || out.Failed != 1 || len(m.resolved) != 0 || len(*audits) != 0 {
+		t.Fatalf("reply refused: outcome = %+v resolved=%v audits=%q, want the thread left open", out, m.resolved, *audits)
+	}
+	if got, want := api.opList(), []string{"reply:T-med"}; !slices.Equal(got, want) {
+		t.Fatalf("thread writes = %v, want %v", got, want)
+	}
+
+	api = &conversationRuleAPI{rules: rulesRequireThreadResolution}
+	replied := fixedBlockingThread("T-med", "medium", true, gqlComment{Author: "hive", AuthorType: "Bot", Body: ownThreadsFixedBlockingReply("head1"), CreatedAt: ownReplyAt.Add(time.Hour)})
+	c, m, _ = readyThreadsClient(t, api, replied)
+	out, err = c.ResolveOwnReviewThreadsForMerge(context.Background(), "o/r", 9, fixedBlockingEvidence(true))
+	if err != nil || !out.Cleared() || !slices.Equal(m.resolved, []string{"T-med"}) {
+		t.Fatalf("retry: outcome = %+v %v resolved=%v, want the thread resolved", out, err, m.resolved)
+	}
+	if got, want := api.opList(), []string{"resolve:T-med"}; !slices.Equal(got, want) {
+		t.Fatalf("retry: thread writes = %v, want %v", got, want)
+	}
+}
+
+// At a person's merge the rule applies with the same evidence: on, the fixed
+// blocking note gets the fixed-blocking reply (not the 090 one), in quiet
+// mode too, and is resolved with the ready-for-human-merge trigger; off, it
+// is left for a person and nothing is written.
+func TestResolveOwnReviewThreadsForHumanMerge_FixedBlocking(t *testing.T) {
+	addressed := authorReply("Addressed in 0bb2918.", 0)
+	for _, tc := range []struct {
+		name  string
+		on    bool
+		reply bool
+	}{
+		{"on", true, true},
+		{"on, quiet", true, false},
+		{"off", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &conversationRuleAPI{rules: rulesRequireThreadResolution}
+			c, m, audits := readyThreadsClient(t, api, fixedBlockingThread("T-med", "high", true, addressed), ownLowThread("T-low"))
+			out, err := c.ResolveOwnReviewThreadsForHumanMerge(context.Background(), "o/r", 9, "main", tc.reply, fixedBlockingEvidence(tc.on))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.on {
+				if out.Resolved != 0 || out.OwnAnswered != 1 || !out.NeedsPerson() || len(api.opList()) != 0 || len(*audits) != 0 {
+					t.Fatalf("off: outcome = %+v writes=%v audits=%q, want nothing written", out, api.opList(), *audits)
+				}
+				return
+			}
+			if !out.Cleared() || out.Resolved != 2 || out.OwnFixedBlocking != 1 {
+				t.Fatalf("outcome = %+v, want both resolved", out)
+			}
+			if r := m.replies["T-med"]; len(r) != 1 || !strings.HasPrefix(r[0], ownThreadsFixedBlockingReply("head1")) {
+				t.Fatalf("replies in T-med = %q, want the fixed-blocking reply only", r)
+			}
+			wantLowReplies := 0
+			if tc.reply {
+				wantLowReplies = 1
+			}
+			if len(m.replies["T-low"]) != wantLowReplies {
+				t.Fatalf("replies in T-low = %q, want %d", m.replies["T-low"], wantLowReplies)
+			}
+			if n := auditsWith(*audits, AuditActionPRReviewed, "state=thread_resolved", "thread=T-med", "trigger=ready-for-human-merge", "rule="+ownThreadsFixedBlockingRule); n != 1 {
+				t.Fatalf("resolve audits naming the rule = %d, want 1: %q", n, *audits)
+			}
+		})
+	}
+}

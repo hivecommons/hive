@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -57,6 +58,7 @@ type failingEntry struct {
 	BaseRef           string   `json:"base_ref"`
 	TrustedAuthor     bool     `json:"trusted_author"`
 	PersonAuthored    bool     `json:"person_authored"`
+	HiveBotAuthored   bool     `json:"hive_bot_authored"`
 }
 
 type mergeEligibleInputs struct {
@@ -641,5 +643,116 @@ func TestWriteMergeEligible_FailingRowMarksPersonAuthored(t *testing.T) {
 		if f.PersonAuthored != want[f.Number] {
 			t.Errorf("#%d person_authored = %v, want %v", f.Number, f.PersonAuthored, want[f.Number])
 		}
+	}
+}
+
+// hivecommons/hive#23127: the reviewer lane lists only rows marked
+// hive_bot_authored, because its contract tells the adjudicator to skip any PR
+// this hive's bot did not author. On Knuckle a github-actions[bot] bump PR
+// (head bump/upstream-sources) was escalated and offered on every kick, and
+// every kick ended in a skip. The marker is set for the hive's own identities
+// only, on both the ci_failing and the escalated lists.
+func TestWriteMergeEligible_MarksHiveBotAuthoredRows(t *testing.T) {
+	cfg := &config.Config{
+		Project: config.ProjectConfig{AIAuthor: "hive-machine-user"},
+		GitHub:  config.GitHubConfig{AdditionalBotLogins: []string{"app/second-hive"}},
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{"scanner": {Enabled: true}},
+		},
+	}
+	red := func(n int, author string) github.PullRequest {
+		return github.PullRequest{Repo: "hive", Number: n, Author: author, CIStatus: "failure", Mergeable: github.MergeableYes,
+			HeadSHA: fmt.Sprintf("sha%d", n), HeadRef: fmt.Sprintf("scanner/fix-%d", n), FailingChecks: []string{"build"}}
+	}
+	bump := red(1469, "github-actions[bot]")
+	bump.HeadRef, bump.AuthorNonHuman = "bump/upstream-sources", true
+	app := red(1, "hivecommons-hive[bot]")
+	app.AppAuthored, app.AuthorNonHuman = true, true
+	conflicted := func(n int, author string) github.PullRequest {
+		return github.PullRequest{Repo: "hive", Number: n, Author: author, CIStatus: "success", Mergeable: github.MergeableNo,
+			MergeableState: "dirty", HeadSHA: fmt.Sprintf("sha%d", n), Labels: []string{"needs-human"}}
+	}
+	ownConflicted := conflicted(9258, "hivecommons-hive[bot]")
+	ownConflicted.AppAuthored = true
+	prs := []github.PullRequest{
+		bump, app,
+		red(2, "Hive-Machine-User"),
+		red(3, "second-hive[bot]"),
+		red(4, "clubanderson"),
+		conflicted(1471, "github-actions[bot]"),
+		ownConflicted,
+	}
+	escalated := map[string]bool{}
+	for _, pr := range prs {
+		escalated[escalation.Key("hivecommons/hive", pr.Number)] = true
+	}
+	_, failing := runWriteMergeEligible(t, prs, mergeEligibleInputs{org: "hivecommons", escalated: escalated, cfg: cfg})
+
+	want := map[int]bool{1469: false, 1: true, 2: true, 3: true, 4: false}
+	got := map[int]bool{}
+	for _, f := range failing {
+		if _, ok := want[f.Number]; ok {
+			got[f.Number] = f.HiveBotAuthored
+			if !f.Escalated {
+				t.Errorf("#%d escalated = false, want true", f.Number)
+			}
+		}
+	}
+	for n, w := range want {
+		if g, ok := got[n]; !ok {
+			t.Errorf("#%d missing from ci_failing: %+v", n, failing)
+		} else if g != w {
+			t.Errorf("#%d hive_bot_authored = %v, want %v", n, g, w)
+		}
+	}
+
+	var payload struct {
+		Escalated []failingEntry `json:"escalated"`
+	}
+	readJSON(t, ciFailingPath, &payload)
+	wantEscalated := map[int]bool{1471: false, 9258: true}
+	if len(payload.Escalated) != len(wantEscalated) {
+		t.Fatalf("escalated = %+v, want rows %v", payload.Escalated, wantEscalated)
+	}
+	for _, e := range payload.Escalated {
+		if w, ok := wantEscalated[e.Number]; !ok || e.HiveBotAuthored != w {
+			t.Errorf("escalated #%d hive_bot_authored = %v, want %v (listed: %v)", e.Number, e.HiveBotAuthored, w, ok)
+		}
+	}
+}
+
+// hiveBotAuthoredPR counts only this hive's own identities. Every other bot is
+// excluded, even one isHiveAgentAuthor treats as ours for fix-loop breaking,
+// and a person whose login equals an App's slug is a different account.
+func TestHiveBotAuthoredPR(t *testing.T) {
+	cfg := &config.Config{
+		Project: config.ProjectConfig{AIAuthor: "Hive-Machine-User"},
+		GitHub:  config.GitHubConfig{AdditionalBotLogins: []string{" second-hive[bot] ", "app/third-hive"}},
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		pr   github.PullRequest
+		want bool
+	}{
+		{name: "app authored", cfg: nil, pr: github.PullRequest{Author: "hivecommons-hive[bot]", AppAuthored: true}, want: true},
+		{name: "ai_author, case folded", cfg: cfg, pr: github.PullRequest{Author: "hive-machine-user"}, want: true},
+		{name: "additional bot login", cfg: cfg, pr: github.PullRequest{Author: "Second-Hive[bot]"}, want: true},
+		{name: "additional login in app/ form", cfg: cfg, pr: github.PullRequest{Author: "third-hive[bot]"}, want: true},
+		{name: "author in app/ form", cfg: cfg, pr: github.PullRequest{Author: "app/second-hive"}, want: true},
+		{name: "workflow bot", cfg: cfg, pr: github.PullRequest{Author: "github-actions[bot]"}, want: false},
+		{name: "person named like the App", cfg: cfg, pr: github.PullRequest{Author: "second-hive"}, want: false},
+		{name: "person", cfg: cfg, pr: github.PullRequest{Author: "clubanderson"}, want: false},
+		{name: "empty author", cfg: cfg, pr: github.PullRequest{}, want: false},
+		{name: "nil config", cfg: nil, pr: github.PullRequest{Author: "hive-machine-user"}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hiveBotAuthoredPR(tc.cfg, tc.pr); got != tc.want {
+				t.Errorf("hiveBotAuthoredPR(%q) = %v, want %v", tc.pr.Author, got, tc.want)
+			}
+		})
+	}
+	if !isHiveAgentAuthor(cfg, "github-actions[bot]") {
+		t.Fatal("precondition: the fix-loop sweeps treat github-actions[bot] as a hive agent author")
 	}
 }

@@ -16,7 +16,7 @@ alongside the hive config.
 
 | Requirement | Why | How to check |
 |---|---|---|
-| Kubernetes with `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates and `certificates.k8s.io/v1beta1` enabled | actor and client identities are pod certificates (SPIFFE); the podcert controller does not start without them. Still off by default as of Kubernetes 1.36 | `kubectl get --raw /metrics \| grep 'kubernetes_feature_enabled{name="PodCertificateRequest"'` and `kubectl api-resources --api-group=certificates.k8s.io`. Managed control planes (OKE, LKE) need the provider to enable them; OpenShift needs a `FeatureGate` CR |
+| Kubernetes serving `PodCertificateRequest` and `ClusterTrustBundle` in `certificates.k8s.io`, and kubelets projecting `clusterTrustBundle` volumes | hive's, the router's and the workers' identities are pod certificates (SPIFFE); the podcert controller does not start without them. **Kubernetes ≥ 1.37:** GA under `certificates.k8s.io/v1` and on by default. **1.35 to 1.36:** beta, only with the `PodCertificateRequest`, `ClusterTrustBundle` and `ClusterTrustBundleProjection` feature gates and `certificates.k8s.io/v1beta1` turned on; managed control planes (OKE, LKE) typically need a provider support request for that. **1.34:** `PodCertificateRequest` is alpha (`v1alpha1`) only, which is not enough | `kubectl api-resources --api-group=certificates.k8s.io` lists `podcertificaterequests` and `clustertrustbundles`; `kubectl api-versions \| grep certificates.k8s.io` shows which of `v1` / `v1beta1` serves them. Check that the Substrate release you pin supports both the API version your cluster serves and its Kubernetes minor version: a 1.37 cluster may serve only `v1`, an older podcert controller that asks for `v1beta1` will not start, and the beta request fields changed between minor versions. OpenShift before the GA rebase needs a `FeatureGate` CR |
 | Standard Linux nodes with **cgroup v2** for the `gvisor` class | `ateworker-gvisor` runs `runsc` inside the worker pod; there is no kernel floor beyond ≥ 5.8 | `kubectl get nodes -o jsonpath='{.items[*].status.nodeInfo.kernelVersion}'`; `stat -fc %T /sys/fs/cgroup` on a node → `cgroup2fs` |
 | `/dev/kvm` on nodes for the `microvm` class | Kata on Cloud Hypervisor guests; `atelet` advertises the `ate.dev/kvm` device only where it exists | `kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.allocatable.ate\.dev/kvm}{"\n"}{end}'` after install |
 | Nodes trusted to run worker pods with `SYS_ADMIN` and `NET_ADMIN` | workers are `privileged: false` but keep those two for mounts and networking | on OpenShift, an SCC granting them to the `ate-system` worker ServiceAccount |
@@ -26,9 +26,14 @@ alongside the hive config.
 
 ### Which hive clusters qualify (survey 2026-11-11)
 
+Since that survey one hosted cluster has moved to Kubernetes 1.37, which
+serves the podcert APIs under `certificates.k8s.io/v1` by default; the others
+remain on 1.36 without them (#17933). The hive-side preflight reports which
+case a cluster is in at boot.
+
 | cluster | kernel / Kubernetes | `gvisor` | `microvm` |
 |---|---|---|---|
-| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes, once the podcert feature gates are enabled on the OKE control plane | needs KVM-capable shapes (bare metal or nested virtualisation) |
+| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes, once on Kubernetes ≥ 1.37, or ≥ 1.35 with the podcert feature gates enabled on the control plane (typically a provider support request) | needs KVM-capable shapes (bare metal or nested virtualisation) |
 | lke648397, hive-ci | Debian 13, 6.12 | yes; confirm the feature gates — LKE exposes no control-plane flags | KVM to confirm per plan |
 | vllm-d, a-ks-wec2 | RHCOS 9.x, 5.14 | possible: SCC for the worker capabilities + `FeatureGate` CR (TechPreviewNoUpgrade) | only on KVM-capable nodes |
 
@@ -84,8 +89,10 @@ Then create the pieces hive's runtime depends on, in Substrate terms:
   it is tracked in [#17697](https://github.com/hivecommons/hive/issues/17697).
 - **Egress**: hive writes its own `EgressPolicy` per actor (`github.com`,
   `api.github.com`, `allow_hosts`). Do **not** also configure Substrate's
-  credential injection for GitHub — actors run credential-free and hive
-  brokers pushes after the kick (ADR-0026, #17695).
+  credential injection for GitHub: actors run credential-free and hive
+  brokers pushes after the kick (ADR-0026, #17695). The one exception is the
+  opt-in phase-3 broker below, where the injected credential is an actor JWT
+  that only ever goes to hive.
 
 ## Verify
 
@@ -107,6 +114,126 @@ the point of the runtime. Latency and image numbers go back into this page
 from the prototype ([#17697](https://github.com/hivecommons/hive/issues/17697));
 the fuller prover (CRDs, operator, feature gates, KVM) is
 [#17698](https://github.com/hivecommons/hive/issues/17698).
+
+## Phase 3: the broker (opt in per agent)
+
+With phase 3 ([ADR-0026 amendment of 2026-12-01](../docs/adr/0026-sandbox-runtime-selection.md#amendment-2026-12-01-17933-phase-3-actor-jwt-broker-delegation),
+[#17933](https://github.com/hivecommons/hive/issues/17933)) an opted-in agent's
+actor can publish its branch and open its PR **during** the kick. The actor
+sends a git bundle to hive's broker. `atenet-egress` injects an actor JWT into
+that request, and hive verifies it and does the write with its own
+credentials. The actor never holds a token. It is off by default, and every
+other agent, or any kick where something is missing, runs phase 2 as before.
+
+### What the cluster and hive need
+
+| Requirement | How to check |
+|---|---|
+| The podcert APIs, so the issuer's ClusterTrustBundle can be projected | `kubectl api-resources --api-group=certificates.k8s.io` lists `clustertrustbundles`; the hive pod's `ca_file` (default `/var/run/secrets/ate/ca.crt`, the `servicedns.podcert.ate.dev/identity` bundle) exists and is non-empty. Without it the broker does not start. |
+| A Substrate release with actor JWTs: `ate-idp-server` behind the `idp` Service, and an egress gateway that serves `https` rules with `actorJwt` | `kubectl -n ate-system get deploy,svc \| grep idp`; from the hive pod, `curl --cacert /var/run/secrets/ate/ca.crt https://idp.ate-system.svc/.well-known/openid-configuration` names exactly `"issuer": "https://idp.ate-system.svc"` (no trailing slash) and a `jwks_uri` that is https on that same host and port; hive refuses keys from anywhere else |
+| A **dedicated** broker hostname with a **publicly trusted** certificate, routed to the hive pod's broker port (default 8479) with TLS passthrough | `atenet-egress` re-originates TLS to the broker trusting only the public WebPKI roots, so a cluster-internal CA does not work. A publicly trusted certificate does not need a public endpoint: use an **internal** LoadBalancer (or restrict it with `loadBalancerSourceRanges` and a NetworkPolicy to the cluster's egress addresses), or an Ingress in TLS-passthrough mode, in front of hive's port, plus a cert-manager certificate mounted into the hive pod; renewals are picked up without a restart. Do not reuse hive's dashboard or another service's hostname: the JWT is injected into every request the actor sends to that host and port. The name must resolve and be reachable from `atenet-egress`, and resolve for the actor (Substrate's DNS relay answers only names in the actor's policy). |
+
+### Runbook: enable it for one agent
+
+1. **Mount the broker certificate** into the hive pod, for example the
+   cert-manager Secret for `hive-broker.example.com` at `/run/hive-broker`,
+   and expose port 8479 through the passthrough route above.
+2. **Configure the broker once** in hive.yaml (hive-wide; an agent's block
+   cannot change these):
+
+   ```yaml
+   agent_sandbox:
+     substrate:
+       atespace: hive
+       broker:
+         host: hive-broker.example.com     # the name the actor dials
+         tls_cert_file: /run/hive-broker/tls.crt
+         tls_key_file: /run/hive-broker/tls.key
+         # port: 443                       # what the actor dials on host
+         # listen: ":8479"                 # hive's listener
+         # issuer: https://idp.ate-system.svc
+         # issuer_ca_file: <ca_file>       # the servicedns ClusterTrustBundle
+         # audience: https://<host>/substrate-broker/<hive_id>
+         # token_lifetime_s: 600           # 300 to 3600
+         # max_bundle_bytes: 67108864
+         # require_gateway_svid: false     # see below; leave off on Substrate v1.0
+   ```
+
+   An `enabled: true` here opts **nobody** in. Without `audience`, the
+   default needs `hive_id`, so that no two hives share an audience.
+3. **Opt in one agent** that already runs `sandbox.runtime: substrate`:
+
+   ```yaml
+   agents:
+     coder:
+       sandbox:
+         runtime: substrate
+         substrate:
+           broker:
+             enabled: true
+   ```
+
+4. **Restart hive and read the boot log.** It should say `substrate broker
+   enabled (TLS)`, with the host, issuer and audience. `substrate broker not
+   started; opted-in agents run phase 2` names what is missing (the trust
+   bundle, the certificate, a bad setting). The kick log line `substrate
+   broker not used for this kick` gives the reason a kick fell back (no broker
+   running, another atespace), and `substrate broker not used: this agent's
+   publish.verify gate runs after the kick` says that an agent with
+   `sandbox.publish.verify` stays on phase 2, because that gate can only run
+   after the kick. Review kicks and kicks that may not push (the agent's mode,
+   or the repo's open-PRs gate) never get the broker.
+5. **Kick the agent.** The actor's environment has
+   `HIVE_SUBSTRATE_BROKER_URL`, `HIVE_SUBSTRATE_BROKER_CA` (the gateway trust
+   bundle), `HIVE_SUBSTRATE_BROKER_REPO` and `HIVE_SUBSTRATE_BROKER_BRANCH`,
+   and no credential. From inside the actor:
+
+   ```shell
+   b="$HIVE_SUBSTRATE_BROKER_BRANCH"; q="repo=$HIVE_SUBSTRATE_BROKER_REPO&branch=$b"
+   git bundle create /tmp/push.bundle "refs/heads/$b"
+   curl --fail-with-body --cacert "$HIVE_SUBSTRATE_BROKER_CA" -H 'Authorization: placeholder' \
+     --data-binary @/tmp/push.bundle "$HIVE_SUBSTRATE_BROKER_URL/v1/push?$q"
+   curl --fail-with-body --cacert "$HIVE_SUBSTRATE_BROKER_CA" -H 'Authorization: placeholder' \
+     -H 'Content-Type: application/json' -d '{"title":"...","body":"..."}' \
+     "$HIVE_SUBSTRATE_BROKER_URL/v1/pulls?$q"
+   ```
+
+   The gateway replaces the `placeholder` with the actor JWT. A request
+   without the header gets no token and is refused.
+6. **Verify.** hive logs `substrate broker: branch pushed for actor` and
+   `pull request opened for actor`. Refusals are logged as `substrate broker:
+   request refused` with the reason. After the kick, the run record shows the
+   same PR, and nothing is pushed twice.
+7. **Roll back** by removing `enabled: true` from the agent (it returns to
+   phase 2 on its next kick) or the global `host` (the listener does not
+   start).
+
+### What is refused
+
+A request without a token, or one with a bad signature, another issuer,
+another audience, a `worker-for-actor` subject, another atespace, actor or
+UID, or an expired or too-long token. Also refused: a kick that is not
+running, a repository or branch other than the kick's, a bundle that does
+not carry the kick's branch as a fast-forward of its start point, a push the
+push broker's gates refuse, a kick on a PR that is no longer the agent's own
+at the expected head, and a PR before the branch is published. The actor
+sees a short reason; git and GitHub output stay in hive's log.
+
+A broker write happens during the run, so it is not held back by the
+post-kick gates on the agent's report status and exit code. An agent that
+needs them, or `publish.verify`, should stay on phase 2. A run that fails
+after the broker published still records the branch and PR, and hive logs
+`substrate broker published during a kick that then failed`.
+
+### Gateway SVID (optional)
+
+`require_gateway_svid: true` (with `gateway_client_ca_file`, the
+`podidentity.podcert.ate.dev/identity` ClusterTrustBundle) also requires the
+TLS client certificate on the gateway-to-broker hop to be atenet-egress's pod
+SVID. Substrate v1.0's gateway sends no client certificate upstream, so on
+that release this refuses every request. Turn it on only once a Substrate
+release originates with the gateway SVID, and only with the broker
+terminating TLS itself (passthrough), not behind a TLS-terminating proxy.
 
 ## Upgrades
 

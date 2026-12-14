@@ -171,6 +171,7 @@
       if (/^unreachable$/.test(raw)) return 'Left: none of its replies could be delivered to the meeting, in chat or by voice.';
       if (/consent_undelivered/.test(raw)) return 'Left: the consent notice could not be delivered' + (m.consent_error ? ' (' + m.consent_error + ')' : '') + '.';
       if (/lobby_timeout/.test(raw)) return 'Nobody admitted hive from the lobby in time.';
+      if (/quorum_lost_meeting/.test(raw)) return m.resumable ? 'The meeting service lost this meeting; hive can rejoin it.' : 'The meeting service restarted and lost this meeting.';
       if (/platform_unavailable/.test(raw)) return 'This meeting platform is not available on this hive right now.';
       if (/invalid_argument/.test(raw)) return 'The meeting service did not accept this meeting link.';
       if (/upstream_error|Vexa|answered 5\d\d/.test(raw)) return 'The meeting service could not start the bot.';
@@ -224,7 +225,8 @@
         (active ? meetingsVoiceToggleHtml(m) +
           '<button type="button" class="hv-btn btn-danger btn-sm" data-action="meetingsLeave" data-arg0="' + escapeHtml(m.id) + '">Leave</button>' : '') +
         meetingsDeleteButtonHtml(m) + '</div></div>' +
-        (open ? '<div class="meetings-details" id="' + pid + '" role="region" aria-label="Details of ' + escapeHtml(meetingsLabel(m)) + '"><div id="meetings-live-panel"></div></div>' : '') + '</div>';
+        (open ? '<div class="meetings-details" id="' + pid + '" role="region" aria-label="Details of ' + escapeHtml(meetingsLabel(m)) + '"><div id="meetings-live-panel"></div>' +
+          (typeof meetingDraftsRowPanelHtml === 'function' ? meetingDraftsRowPanelHtml() : '') + '</div>' : '') + '</div>';
     }
 
     // meetingsVoiceToggleHtml: the card's voice control names the action it
@@ -342,10 +344,14 @@
       html += meetingsTrustedHtml();
       html += '<div class="meetings-list">' + (list.length ? list.map(meetingsRowHtml).join('') : (_meetingsError ? '' : '<p class="empty-dashed">No meetings yet.</p>')) + '</div>';
       host.innerHTML = html;
+      // The open meeting's draft panel is a sibling of the live panel; fill
+      // it from the shared renderer on every list render.
+      if (typeof renderMeetingDrafts === 'function') renderMeetingDrafts();
       const liveCount = list.filter(m => MEETINGS_LIVE_STATES[m.state]).length;
       if (typeof refreshSectionCardShell === 'function') refreshSectionCardShell('meetings-section');
       if (typeof setSectionSummary === 'function') setSectionSummary('meetings-section', liveCount ? liveCount + ' live' : 'no live meetings');
       renderMeetingsLive();
+      if (typeof loadMeetingsImprove === 'function') loadMeetingsImprove();
       if (_meetingsFocusRow) {
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
@@ -490,6 +496,7 @@
         case 'budget': meetingsRefreshLive(o.id); break;
         case 'dropped': meetingsRefreshLive(o.id); break;
         case 'reach': meetingsRefreshLive(o.id); break;
+        case 'health': meetingsRefreshLive(o.id); break;
         case 'spek': meetingsRefreshLive(o.id); break;
         default: break;
       }
@@ -538,7 +545,8 @@
         (live.spek_mode ? '<p class="meetings-notice-line">Spektacular: ' + escapeHtml(live.spek_mode) + '</p>' : '');
       const ledger = meetingsLedgerText(_meetingsLedger);
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
-      const head = spek + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
+      const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +
@@ -566,10 +574,13 @@
         '<div class="meetings-settings-grid">' +
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
+        '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">TTS token ' + (s.tts_token_set ? '(set)' : '(not set, needed for Discord speech)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="tts_token" placeholder="leave blank to keep" autocomplete="new-password"></label></div>' +
-        '<p class="muted-xs" data-meetings-setting="discord_hint">Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
+        '<p class="muted-xs" data-meetings-setting="discord_hint">These URLs are saved in <code>hive.yaml</code> on the /data volume, so they survive image upgrades and a re-provisioned Deployment. A deployment env var (<code>HIVE_MEETINGS_TRANSCRIBE_URL</code> etc.) overrides the saved value; remove it after saving here so the YAML is authoritative. Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
         (eff['meetings.transcribe_url'] ? '<code>' + escapeHtml(eff['meetings.transcribe_url']) + '</code>' : 'not set') + '. Discord speech also needs the TTS URL (<code>meetings.tts_url</code> or <code>HIVE_MEETINGS_TTS_URL</code>; in-cluster <code>http://vexa-tts.meetings.svc.cluster.local:8880</code>) and the TTS token. TTS URL now: ' +
         (eff['meetings.tts_url'] ? '<code>' + escapeHtml(eff['meetings.tts_url']) + '</code>' : 'not set') + '.</p>' +
         '<details class="mt-4"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
@@ -594,7 +605,10 @@
 
     async function meetingsSaveSettings() {
       const errEl = meetingsSetting('error');
-      const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim() };
+      const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
+        transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
+        tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();
       const tx = ((meetingsSetting('transcribe_token') || {}).value || '').trim();
@@ -611,4 +625,88 @@
       } catch (e) {
         if (errEl) errEl.textContent = e.message; else showToast('Save failed: ' + e.message, 'error');
       }
+    }
+
+    // ── Betty improvement: the continual-improvement loop's compact view ──
+    // GET /api/meetings/improve returns the loop's open candidates, the
+    // items it filed (with status) and the latest before/after
+    // measurements. The loop only files evidence and a recommended fix; it
+    // never edits Betty's prompts, config or knowledge.
+    let _meetingsImprove = null;
+    let _meetingsImproveError = '';
+
+    function meetingsImproveRec(rec) {
+      return (rec || '').replace(/-/g, ' ');
+    }
+
+    function meetingsImproveCountsHtml(counts) {
+      const order = ['repeated', 'corrected', 'gap', 'unsourced', 'slow'];
+      return order.filter(k => counts && counts[k]).map(k =>
+        '<span class="badge" title="' + escapeHtml(k) + '">' + escapeHtml(k + ' ' + counts[k]) + '</span>').join(' ');
+    }
+
+    function meetingsImproveCandidateHtml(c) {
+      return '<li class="meetings-improve-candidate">' +
+        '<div><strong>' + escapeHtml(c.question || c.theme) + '</strong> ' + meetingsImproveCountsHtml(c.counts) +
+        ' <span class="muted-xs">score ' + escapeHtml(String(Math.round(c.score))) + ' · ' + escapeHtml(c.intent || 'question') + '</span></div>' +
+        '<div class="muted-xs">Recommended: ' + escapeHtml(meetingsImproveRec(c.recommendation)) + '</div>' +
+        '</li>';
+    }
+
+    function meetingsImproveMeasuredHtml(m) {
+      if (!m) return '';
+      const pts = (m.delta_pts >= 0 ? '+' : '') + Math.round(m.delta_pts);
+      return '<div class="muted-xs">Before/after: ' + Math.round((m.rate_before || 0) * 100) + '% → ' +
+        Math.round((m.rate_after || 0) * 100) + '% (' + escapeHtml(pts) + ' pts; ' +
+        escapeHtml(String(m.after_asks || 0)) + ' asks after)</div>';
+    }
+
+    function meetingsImproveFiledHtml(f) {
+      const title = f.ref && f.ref.url
+        ? '<a href="' + escapeHtml(f.ref.url) + '" target="_blank" rel="noopener">' + escapeHtml(f.title || f.theme) + '</a>'
+        : escapeHtml(f.title || f.theme);
+      const pill = f.status === 'closed' ? 'ok' : 'syncing';
+      return '<li class="meetings-improve-filed"><div>' + title + ' <span class="kc-pill ' + pill + '">' + escapeHtml(f.status) + '</span></div>' +
+        (f.recommendation ? '<div class="muted-xs">' + escapeHtml(meetingsImproveRec(f.recommendation)) + '</div>' : '') +
+        meetingsImproveMeasuredHtml(f.measurement) + '</li>';
+    }
+
+    function renderMeetingsImprove() {
+      const host = document.getElementById('meetings-improve-panel');
+      if (!host) return;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
+      if (_meetingsImproveError) {
+        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+        return;
+      }
+      const v = _meetingsImprove;
+      if (!v) { host.innerHTML = ''; return; }
+      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
+      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
+      const measured = (v.measurements || []).length;
+      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
+      host.innerHTML = '<div class="meetings-improve">' +
+        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
+        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
+        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
+        '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+    }
+
+    async function loadMeetingsImprove() {
+      if (!meetingsIsOwner()) return;
+      try {
+        const r = await fetch('/api/meetings/improve');
+        if (r.status === 503) { _meetingsImprove = null; _meetingsImproveError = ''; renderMeetingsImprove(); return; }
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        _meetingsImprove = data;
+        _meetingsImproveError = '';
+      } catch (e) {
+        _meetingsImproveError = e.message;
+      }
+      renderMeetingsImprove();
     }

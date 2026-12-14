@@ -219,3 +219,38 @@ func TestRedPRFixKickInfraVerdictUsesTransientMarker(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#22615: a re-run deferred because the runner queue is
+// saturated stays owed (the next pass re-runs it) and keeps the reaper's fix
+// kick off the head this pass, so a full queue never turns a transient
+// failure into a fix-pr.
+func TestRerunTransientTriagedPRs_QueueSaturatedDefersAndSkipsFixKick(t *testing.T) {
+	store, clock := newTestEscalationStore(t)
+	cfg := escalationTestConfig()
+	actionable := actionableWith(transientRedPR())
+	recordRedStaleness(cfg, actionable)
+	*clock = clock.Add(escalation.RedPRStaleAfter + time.Minute)
+	rerunner := &fakeTransientRerunner{out: github.TransientCIRerunOutcome{Skipped: github.RerunSkippedQueueSaturated}}
+
+	escalated := map[string]bool{}
+	reran := rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, escalated, nil, discardLogger())
+	if len(rerunner.calls) != 1 {
+		t.Fatalf("re-run calls = %d, want 1", len(rerunner.calls))
+	}
+	if !reran["acme/widgets#7"] {
+		t.Fatalf("skip set = %v, want the deferred head kept off the fix loop", reran)
+	}
+	kicker := &fakeKicker{}
+	reapStuckRedPRs(cfg, actionable, reaperSkipAfterRerun(escalated, reran), kicker, nil, discardLogger())
+	if len(kicker.kicks) != 0 {
+		t.Fatalf("a deferred re-run still drew %d fix kicks", len(kicker.kicks))
+	}
+	if !store.TransientRerunOwed("acme/widgets", 7, "abc") {
+		t.Fatal("a deferred re-run was recorded as spent; it must stay owed")
+	}
+	rerunner.out = github.TransientCIRerunOutcome{Settled: true, RunIDs: []int64{9}}
+	rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, nil, discardLogger())
+	if len(rerunner.calls) != 2 {
+		t.Fatalf("re-run calls = %d after the queue drained, want 2", len(rerunner.calls))
+	}
+}

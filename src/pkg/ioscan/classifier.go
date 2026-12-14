@@ -173,10 +173,11 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	MaxTokens       int           `json:"max_tokens"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -190,10 +191,20 @@ type chatResponse struct {
 type LLMClassifierConfig struct {
 	Endpoint string
 	APIKey   string
-	Model    string
-	Client   ChatClient
+	// APIKeyFunc, when set, resolves the key for each request instead of
+	// APIKey, so a key rotated after the classifier was built is sent on the
+	// next call rather than a stale one the endpoint refuses with 401
+	// (hivecommons/hive#21057).
+	APIKeyFunc func() string
+	Model      string
+	Client     ChatClient
 	// Timeout bounds each endpoint request; zero uses the 20s default.
 	Timeout time.Duration
+	// ReasoningEffort is sent as `reasoning_effort` on each endpoint request
+	// when non-empty (e.g. "none" to disable thinking within the 180-token
+	// verdict cap); empty omits the field so the endpoint's default applies
+	// (hivecommons/hive#23258).
+	ReasoningEffort string
 }
 
 type LLMClassifier struct {
@@ -219,12 +230,14 @@ func NewLLMClassifier(c LLMClassifierConfig) (*LLMClassifier, error) {
 			timeout = classifierTimeout
 		}
 		client = &openAIChatClient{
-			endpoint:   endpoint,
-			apiKey:     c.APIKey,
-			model:      model,
-			http:       &http.Client{Timeout: timeout},
-			timeout:    timeout,
-			retryDelay: classifierRetryDelay,
+			endpoint:        endpoint,
+			apiKey:          c.APIKey,
+			apiKeyFunc:      c.APIKeyFunc,
+			model:           model,
+			http:            &http.Client{Timeout: timeout},
+			timeout:         timeout,
+			reasoningEffort: strings.TrimSpace(c.ReasoningEffort),
+			retryDelay:      classifierRetryDelay,
 		}
 	}
 	return &LLMClassifier{client: client}, nil
@@ -304,10 +317,13 @@ func validClassifierCategory(category string) bool {
 type openAIChatClient struct {
 	endpoint string
 	apiKey   string
-	model    string
-	http     *http.Client
+	// apiKeyFunc, when set, replaces apiKey and is called for each request.
+	apiKeyFunc func() string
+	model      string
+	http       *http.Client
 	// timeout bounds each request; zero uses classifierTimeout.
-	timeout time.Duration
+	timeout         time.Duration
+	reasoningEffort string
 	// retryDelay is the pause before the single retry of a transient
 	// failure (see transientClassifierErr).
 	retryDelay time.Duration
@@ -328,10 +344,11 @@ func (e *transientClassifierErr) Unwrap() error { return e.err }
 // (hivecommons/hive#18105).
 func (c *openAIChatClient) Complete(ctx context.Context, messages []chatMessage, maxTokens int) (string, error) {
 	body, err := json.Marshal(chatRequest{
-		Model:       c.model,
-		Messages:    messages,
-		Temperature: 0,
-		MaxTokens:   maxTokens,
+		Model:           c.model,
+		Messages:        messages,
+		Temperature:     0,
+		MaxTokens:       maxTokens,
+		ReasoningEffort: c.reasoningEffort,
 	})
 	if err != nil {
 		return "", err
@@ -422,8 +439,8 @@ func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (strin
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if key := c.requestAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -454,6 +471,15 @@ func (c *openAIChatClient) completeOnce(ctx context.Context, body []byte) (strin
 	return cr.Choices[0].Message.Content, nil
 }
 
+// requestAPIKey is the key one request sends: apiKeyFunc's answer when set,
+// else the key fixed at construction.
+func (c *openAIChatClient) requestAPIKey() string {
+	if c.apiKeyFunc != nil {
+		return c.apiKeyFunc()
+	}
+	return c.apiKey
+}
+
 type cachedEntry struct {
 	key   string
 	value InjectionScore
@@ -472,6 +498,15 @@ func NewCachedClassifier(next Classifier, maxEntries int) *CachedClassifier {
 		maxEntries = DefaultClassifierCacheEntries
 	}
 	return &CachedClassifier{next: next, max: maxEntries, ll: list.New(), data: make(map[string]*list.Element)}
+}
+
+// Cached reports whether Score would answer text from the cache without a
+// model call. It does not move the entry in the LRU order.
+func (c *CachedClassifier) Cached(text string) bool {
+	key := classifierCacheKey(text)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.data[key] != nil
 }
 
 func (c *CachedClassifier) Score(ctx context.Context, text string) (InjectionScore, error) {

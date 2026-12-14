@@ -80,15 +80,22 @@ const (
 
 // Why a queued fix is not on its way to the relay (FleetRework.PendingReworkBlocked).
 const (
-	FleetReworkBlockedOffline      = "relay offline: no heartbeat within the presence window; the hive adopts the PR if the nudge stays unanswered"
-	FleetReworkBlockedNoFixPR      = "relay does not accept fix-pr tasks (no fix_pr_interrupt_v1 capability); the PR only gets a GitHub comment"
-	FleetReworkBlockedScope        = "relay's repository scope is not acknowledged (%s); the task boundary serves nothing until it is"
-	FleetReworkBlockedOrphan       = "earlier fix dispatch %s is still booked in flight on a dropped connection; released at the relay's next ready"
-	FleetReworkBlockedBackoff      = "retry backoff until %s after %d failed dispatch(es)"
-	FleetReworkBlockedFocus        = "primary task protected by the focus window until %s; served at the next task boundary"
-	FleetReworkBlockedSlotsBusy    = "all %d fix slot(s) busy"
-	FleetReworkBlockedAwaitReady   = "waiting for the relay's next ready (fixes are served before new work)"
-	FleetReworkBlockedNotQueued    = "not in this hub's fix queue; queued when the stage engine re-nudges"
+	FleetReworkBlockedOffline    = "relay offline: no heartbeat within the presence window; the hive adopts the PR if the nudge stays unanswered"
+	FleetReworkBlockedNoFixPR    = "relay does not accept fix-pr tasks (no fix_pr_interrupt_v1 capability); the PR only gets a GitHub comment"
+	FleetReworkBlockedScope      = "relay's repository scope is not acknowledged (%s); the task boundary serves nothing until it is"
+	FleetReworkBlockedOrphan     = "earlier fix dispatch %s is still booked in flight on a dropped connection; released at the relay's next ready"
+	FleetReworkBlockedBackoff    = "retry backoff until %s after %d failed dispatch(es)"
+	FleetReworkBlockedFocus      = "primary task protected by the focus window until %s; served at the next task boundary"
+	FleetReworkBlockedSlotsBusy  = "all %d fix slot(s) busy"
+	FleetReworkBlockedAwaitReady = "waiting for the relay's next ready (fixes are served before new work)"
+	FleetReworkBlockedNotQueued  = "not in this hub's fix queue; queued when the stage engine re-nudges"
+	// FleetReworkBlockedLostDelivery: the PR lost its fix-queue delivery
+	// (hub restart, revoked or dropped dispatch) and is requeued at the
+	// relay's next ready (hivecommons/hive#21890).
+	FleetReworkBlockedLostDelivery = "not in this hub's fix queue; requeued at the relay's next ready"
+	// FleetReworkBlockedNotQueuedDue: the requeue budget is spent (or the
+	// relay gave up), so the stage engine's re-nudge takes over.
+	FleetReworkBlockedNotQueuedDue = "not in this hub's fix queue after repeated failed deliveries; queued when the stage engine re-nudges at %s, or sooner on a new push or an operator reroute"
 	fleetReworkBlockedIdleReasonFm = "%s; relay last reported idle: %s"
 )
 
@@ -450,7 +457,7 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 	}
 	out.PendingRework = len(out.PendingReworkPRs)
 	if out.PendingRework > 0 {
-		out.PendingReworkBlocked = h.fleetReworkBlockReason(c, stale, user, cap, sched, heldFixIDs, now)
+		out.PendingReworkBlocked = h.fleetReworkBlockReason(c, stale, user, cap, sched, heldFixIDs, out.PendingReworkPRs, now)
 	}
 	return out
 }
@@ -458,7 +465,7 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 // fleetReworkBlockReason explains why user's pending rework is not on its
 // way to the relay, in the order the dispatcher itself refuses. Call with
 // c.mu held.
-func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale bool, user string, cap fixqueue.Capacity, sched *fixqueue.Scheduler, heldFixIDs map[string]bool, now time.Time) string {
+func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale bool, user string, cap fixqueue.Capacity, sched *fixqueue.Scheduler, heldFixIDs map[string]bool, pending []FleetReworkPR, now time.Time) string {
 	reason := func(r string) string {
 		if c.currentTask == nil && c.lastIdleReason != "" {
 			return fmt.Sprintf(fleetReworkBlockedIdleReasonFm, r, c.lastIdleReason)
@@ -476,7 +483,7 @@ func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale
 	}
 	queued := sched.Queued(user)
 	if len(queued) == 0 {
-		return reason(FleetReworkBlockedNotQueued)
+		return reason(h.fleetReworkNotQueuedReason(user, pending))
 	}
 	inflight := sched.InFlight(user)
 	for _, d := range inflight {

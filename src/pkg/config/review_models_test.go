@@ -23,6 +23,10 @@ func TestReviewModelsDefaultsAndValidation(t *testing.T) {
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate accepted an invalid review_models fallback")
 	}
+	cfg.Agents["reviewer"] = AgentConfig{Backend: "copilot", ReviewModels: ReviewModelsConfig{Pool: []ReviewModelPoolEntry{{Backend: "copilot", Model: "m", Effort: "hgih"}}}}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted an invalid review_models.pool effort")
+	}
 }
 
 func TestReviewModelsSelect(t *testing.T) {
@@ -85,9 +89,54 @@ func TestReviewModelsSelect(t *testing.T) {
 		if got := SelectReviewModel(claudeFirst, "opus", "claude", "pinned"); got.Model != "gpt-6.1-sol" || got.Fallback {
 			t.Fatalf("opus author must skip the claude reviewer: %+v", got)
 		}
-		// auto is unchanged: its family is unknown, so nothing is excluded.
-		if got := SelectReviewModel(cfg, "auto", "claude", "pinned"); got.Model != "gemini-2.5-flash" || got.Fallback {
-			t.Fatalf("auto author selection changed: %+v", got)
+		// auto has an unknown family, so exclude_author_family fails closed to fallback.
+		if got := SelectReviewModel(cfg, "auto", "claude", "pinned"); !got.Fallback || got.Model != "pinned" {
+			t.Fatalf("auto author must fail closed to fallback under exclude_author_family: %+v", got)
+		}
+	})
+	t.Run("exclude author family fails closed on unknown author or candidate family", func(t *testing.T) {
+		mixed := []ReviewModelPoolEntry{
+			{Backend: "gemini", Model: "gemini-2.5-flash"},
+			{Backend: "claude", Model: "claude-opus-5-5"},
+			{Backend: "codex", Model: "gpt-6.1-sol"},
+		}
+		for _, author := range []string{
+			"gemini-pro-orchestrator",
+			"gemini-pro-orchestrator-neon",
+			"google/gemini-pro-orchestrator-neon",
+			"auto",
+			"unknown",
+			"",
+		} {
+			skipCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
+			if got := SelectReviewModel(skipCfg, author, "claude", "pinned"); !got.Fallback || !got.Skip || got.Model != "" {
+				t.Fatalf("author %q with skip fallback selected pool entry instead of skipping: %+v", author, got)
+			}
+			humanCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackRequiresHuman}
+			if got := SelectReviewModel(humanCfg, author, "claude", "pinned"); !got.Fallback || !got.RequiresHuman || got.Model != "pinned" {
+				t.Fatalf("author %q with requires_human fallback selected pool entry instead of holding: %+v", author, got)
+			}
+			pinnedCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: true}
+			if got := SelectReviewModel(pinnedCfg, author, "claude", "pinned"); !got.Fallback || got.Skip || got.RequiresHuman || got.Model != "pinned" {
+				t.Fatalf("author %q with pinned fallback selected pool entry instead of pinned: %+v", author, got)
+			}
+		}
+
+		// Unknown pool candidate family is also skipped when ExcludeAuthorFamily is on.
+		unknownCandidatePool := []ReviewModelPoolEntry{
+			{Backend: "agy", Model: "gemini-pro-orchestrator-neon"},
+			{Backend: "gemini", Model: "auto"},
+			{Backend: "codex", Model: "gpt-6.1-sol"},
+		}
+		cfg := ReviewModelsConfig{Pool: unknownCandidatePool, ExcludeAuthorFamily: true}
+		if got := SelectReviewModel(cfg, "claude-opus-5-5", "claude", "pinned"); got.Fallback || got.Model != "gpt-6.1-sol" {
+			t.Fatalf("unknown candidate family was not skipped: %+v", got)
+		}
+
+		// With ExcludeAuthorFamily disabled, unknown author family still picks from the pool.
+		noFamilyCfg := ReviewModelsConfig{Pool: mixed, ExcludeAuthorFamily: false, Fallback: ReviewModelsFallbackSkip}
+		if got := SelectReviewModel(noFamilyCfg, "gemini-pro-orchestrator-neon", "claude", "pinned"); got.Fallback || got.Skip || got.Model != "gemini-2.5-flash" {
+			t.Fatalf("exclude_author_family=false should not fail closed on unknown family: %+v", got)
 		}
 	})
 	t.Run("WithPool keeps exclusions and fallback", func(t *testing.T) {
@@ -125,5 +174,105 @@ func TestReviewPerspectiveModelsValidation(t *testing.T) {
 		if err := base(entries).Validate(); err == nil {
 			t.Fatalf("%s: Validate accepted invalid perspective_models", name)
 		}
+	}
+}
+
+func TestReviewFinalReviewValidation(t *testing.T) {
+	base := func(f FinalReviewConfig) *Config {
+		return &Config{
+			Project: ProjectConfig{Org: "o"},
+			GitHub:  GitHubConfig{Token: "x"},
+			AgentRuntimeConfig: AgentRuntimeConfig{
+				Agents: map[string]AgentConfig{"reviewer": {Backend: "copilot"}},
+			},
+			Review: ReviewConfig{FinalReview: f},
+		}
+	}
+	for name, f := range map[string]FinalReviewConfig{
+		"no pin":            {Enabled: true},
+		"pin with effort":   {Enabled: true, Backend: "copilot", Model: "gpt-6.2-astra", Effort: "high"},
+		"codex xhigh":       {Enabled: true, Backend: "codex", Model: "gpt-6.2-astra", Effort: "xhigh"},
+		"off ignores rest!": {Backend: "definitely-not-real", Effort: "loud"},
+	} {
+		if err := base(f).Validate(); err != nil {
+			t.Fatalf("%s: valid final_review rejected: %v", name, err)
+		}
+	}
+	for name, f := range map[string]FinalReviewConfig{
+		"effort without model":     {Enabled: true, Effort: "high"},
+		"model without backend":    {Enabled: true, Model: "m"},
+		"unknown backend":          {Enabled: true, Backend: "definitely-not-real", Model: "m"},
+		"effort off the ladder":    {Enabled: true, Backend: "copilot", Model: "m", Effort: "loud"},
+		"effort backend refuses":   {Enabled: true, Backend: "agy", Model: "m", Effort: "minimal"},
+		"perspective cap set, too": {Enabled: true},
+	} {
+		cfg := base(f)
+		if name == "perspective cap set, too" {
+			cfg.Review.MaxPerspectivesPerPR = 2
+			if err := cfg.FinalReviewEnableError(); err == nil {
+				t.Fatalf("%s: FinalReviewEnableError allowed the toggle", name)
+			}
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("%s: Validate accepted invalid final_review", name)
+		}
+	}
+}
+
+func TestEffectivePerspectiveModelsAppliesFinalReviewPin(t *testing.T) {
+	r := ReviewConfig{PerspectiveModels: map[string]ReviewModelPoolEntry{
+		"security":             {Backend: "copilot", Model: "gpt-6-astra"},
+		FinalReviewPerspective: {Backend: "copilot", Model: "cheap"},
+	}}
+	if got := r.EffectivePerspectiveModels()[FinalReviewPerspective]; got.Model != "cheap" {
+		t.Fatalf("final_review off changed the pin: %+v", got)
+	}
+	r.FinalReview = FinalReviewConfig{Enabled: true, Backend: "copilot", Model: "gpt-6.2-astra", Effort: "high"}
+	got := r.EffectivePerspectiveModels()
+	if f := got[FinalReviewPerspective]; f.Model != "gpt-6.2-astra" || f.Effort != "high" || got["security"].Model != "gpt-6-astra" {
+		t.Fatalf("effective models = %+v", got)
+	}
+	if r.PerspectiveModels[FinalReviewPerspective].Model != "cheap" {
+		t.Fatal("EffectivePerspectiveModels modified the configured map")
+	}
+}
+
+// TestSelectReviewModelForRunOrchestratorPair pins hivecommons/hive#23577
+// step 4 for pool selection: an Orchestrator author whose recorded pair
+// includes a Claude model excludes Claude candidates, a pair of two
+// Gemini models excludes only Gemini candidates, and an unknown pair
+// fails closed to the fallback.
+func TestSelectReviewModelForRunOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	pool := []ReviewModelPoolEntry{
+		{Backend: "copilot", Model: "claude-opus-5-5"},
+		{Backend: "agy", Model: "gemini-4-neon-high"},
+		{Backend: "copilot", Model: "gpt-6.1-sol"},
+	}
+	cfg := ReviewModelsConfig{Pool: pool, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
+
+	// Mixed Claude+Gemini pair: both the Claude and the Gemini
+	// candidates are same-family, so only the GPT candidate is eligible.
+	got := SelectReviewModelForRun(cfg, orch, "claude-opus-5-5", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "gpt-6.1-sol" || got.Fallback {
+		t.Fatalf("mixed pair: selection = %+v, want the GPT candidate", got)
+	}
+	// Both Gemini: only the Gemini candidate is excluded.
+	got = SelectReviewModelForRun(cfg, orch, "gemini-4-neon", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "claude-opus-5-5" || got.Fallback {
+		t.Fatalf("both-Gemini pair: selection = %+v, want the Claude candidate", got)
+	}
+	// Unknown pair (recorded unknown, and unrecorded alike): fail closed.
+	for _, pair := range [][2]string{{"unknown", "unknown"}, {"", ""}} {
+		got = SelectReviewModelForRun(cfg, orch, pair[0], pair[1], "agy", orch)
+		if !got.Fallback || !got.Skip || got.Model != "" {
+			t.Fatalf("unknown pair %v: selection = %+v, want skip fallback", pair, got)
+		}
+	}
+	// The plain SelectReviewModel entry point keeps the unknown-pair
+	// behaviour for an Orchestrator author.
+	got = SelectReviewModel(cfg, orch, "agy", orch)
+	if !got.Fallback || !got.Skip {
+		t.Fatalf("SelectReviewModel(orchestrator) = %+v, want skip fallback", got)
 	}
 }

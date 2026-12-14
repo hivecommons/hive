@@ -416,6 +416,9 @@ type ciFailingRow struct {
 	CreatedAt     time.Time `json:"created_at"`
 	Mergeable     string    `json:"mergeable"`
 	CIStatus      string    `json:"ci_status"`
+	// HiveBotAuthored is the writer's verdict that one of this hive's own
+	// identities authored the PR (writeMergeEligible, hivecommons/hive#23127).
+	HiveBotAuthored bool `json:"hive_bot_authored"`
 }
 
 // reviewerWorkRows returns the adjudicable escalated rows of raw
@@ -434,6 +437,12 @@ func reviewerWorkRows(data []byte) []ciFailingRow {
 	for _, pr := range append(payload.Items, payload.Escalated...) {
 		if !pr.Escalated {
 			continue // still in the automated fix lane — not the reviewer's
+		}
+		if !pr.HiveBotAuthored {
+			// The contract's author invariant, applied here so the agent is
+			// never handed a PR it must skip (hivecommons/hive#23127).
+			// Fails closed: a row without the marker is not listed.
+			continue
 		}
 		key := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
 		if seen[key] {
@@ -465,9 +474,12 @@ func reviewerWorkRows(data []byte) []ciFailingRow {
 // "escalated" list, which carries escalated PRs that are NOT red — conflicted
 // (CI never runs), green or pending ones (hivecommons/hive#9477). Without it
 // such a PR dropped out of the lane the moment its checks stopped failing.
-// Rows are ESCALATED hive-authored PRs only —
-// writeMergeEligible builds the file exclusively from the hive's own PR
-// enumeration with per-agent attribution, so every row is hive work; rows
+// Rows are ESCALATED PRs that one of this hive's own identities authored:
+// writeMergeEligible classifies every enumerated PR, including other bots'
+// (a github-actions[bot] bump PR the escalation sweep tracks as a bot PR), so
+// only rows it marked hive_bot_authored are listed — the contract tells the
+// agent to skip any other author, and listing one only buys a kick that ends
+// in a skip (hivecommons/hive#23127); rows
 // whose Labels carry ReviewerPassedLabel, ReviewerRecommendCloseLabel or
 // ReviewerHandoffLabel are excluded (one reviewer pass per PR, ever — whatever the verdict was).
 // Output is capped at reviewerMaxPRsPerKick rows, oldest first by the PR's

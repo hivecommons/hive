@@ -22,8 +22,10 @@ import (
 // 404 and nothing is read, stored or sent. Two modes:
 //
 //   - direct: this hive calls Kapa.ai with its own key (a self-hosted hive).
-//   - hub: a hosted hive asks through the hub relay with its per-hive
-//     heartbeat bearer and holds no vendor key.
+//   - hub: a hive asks through the hub relay with its per-hive heartbeat
+//     bearer and holds no vendor key. Default for a hosted hive; a
+//     self-hosted hive opts in (ask.enabled: true, ask.mode: hub) and the hub
+//     admin must serve registered hives (ask.relay.hives: registered).
 //
 // The person's consent lives on this hive, one file per dashboard identity,
 // and is checked before anything leaves.
@@ -39,11 +41,8 @@ const (
 	// maxAskRequestBody caps a question or consent body.
 	maxAskRequestBody = 8 << 10
 	// askHiveAILabel is the label every answer carries.
-	askHiveAILabel = "AI generated, may be wrong. Answers by Kapa.ai from the Hive docs."
-	// askHostedOnlyProblem: the relay serves hosted hives only in this round.
-	// TODO(#19177): registered self-hosted hives on the hub relay.
-	askHostedOnlyProblem = "ask.mode hub serves hosted hives only; a self-hosted hive uses ask.mode direct with its own key"
-	askNoHubProblem      = "ask.mode hub needs a hub link (hub.url) and a hive id"
+	askHiveAILabel  = "AI generated, may be wrong. Answers by Kapa.ai from the Hive docs."
+	askNoHubProblem = "ask.mode hub needs a hub link (hub.url) and a hive id; the hub relay holds the key, this hive holds none"
 )
 
 // askRuntime caches the built asker so limits and the breaker persist across
@@ -54,8 +53,11 @@ type askRuntime struct {
 	asker       askai.Asker
 }
 
-// askEffective resolves ask for cfg and adds the hive-side gates: hub mode
-// needs a hosted hive with a hub link. problem is "" when the feature is on.
+// askEffective resolves ask for cfg and adds the hive-side gate: hub mode
+// needs a hub link and a hive id, for a hosted hive and for a self-hosted one
+// that opted in. problem is "" when the feature is on. Whether the hub serves
+// this hive is the hub admin's ask.relay.hives setting; the hive never holds
+// the key either way.
 func askEffective(cfg *config.Config) (config.AskSettings, string) {
 	st := cfg.AskSettings()
 	if !st.Requested {
@@ -65,10 +67,7 @@ func askEffective(cfg *config.Config) (config.AskSettings, string) {
 		return st, st.Problem
 	}
 	if st.Mode == config.AskModeHub {
-		if cfg == nil || !config.IsHostedHiveType(cfg.Hub.HiveType) {
-			return st, askHostedOnlyProblem
-		}
-		if strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == "" {
+		if cfg == nil || strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == "" {
 			return st, askNoHubProblem
 		}
 	}
@@ -261,8 +260,15 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The person comes from the authenticated request, never the body.
-	req.Person, req.HiveID = person, ""
+	req.Person, req.HiveID, req.TriggerConsent = person, "", false
 	jsonResponse(w, asker.Ask(r.Context(), req))
+}
+
+// AskAsker is the live asker for server-side front-ends in this process (the
+// Discord front-end, #22099), or nil while Ask is off. It shares the panel's
+// limits, breaker and hub relay.
+func (s *Server) AskAsker() askai.Asker {
+	return s.askAsker()
 }
 
 // decodeAskRequest reads exactly one JSON object with no unknown fields.
@@ -319,7 +325,9 @@ func (b featuresAskBody) prepare() (func(*config.Config), error) {
 // ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file, and
 // the limits ask.limits.person_per_minute, ask.limits.person_per_hour,
 // ask.limits.hive_per_hour, ask.limits.global_per_minute,
-// ask.limits.in_flight and ask.limits.daily are set in hive.yaml or env.
+// ask.limits.in_flight and ask.limits.daily are set in hive.yaml or env. The
+// Kapa values (direct mode, bring your own key) stay in hive.yaml or env; the
+// dialog shows only a read-only note on them.
 func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 	st, problem := askEffective(cfg)
 	saved := false
@@ -340,7 +348,7 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 			label = *cfg.Ask.SendSectionLabel
 		}
 	}
-	return map[string]interface{}{
+	out := map[string]interface{}{
 		"askEnabled":          saved,
 		"askDefaulted":        defaulted,
 		"askEffective":        st.Enabled && problem == "",
@@ -348,5 +356,42 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 		"askModeEffective":    st.Mode,
 		"askSendSectionLabel": label,
 		"askProblem":          problem,
+		"askServedBy":         askServedBy(st, problem),
 	}
+	hubProblem := askHubGate(cfg)
+	out["askHubLinked"] = cfg != nil && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
+	out["askHubAvailable"], out["askHubProblem"] = hubProblem == "", hubProblem
+	return out
+}
+
+// askHubGate is the hub-mode gate for the hive's current hub link, evaluated
+// with askEffective itself so it follows whichever hives the hub serves. It
+// returns "" when hub mode would work, else the problem text.
+func askHubGate(cfg *config.Config) string {
+	if cfg == nil {
+		return askNoHubProblem
+	}
+	on := true
+	probe := &config.Config{HiveID: cfg.HiveID, Hub: cfg.Hub, Ask: config.AskConfig{Enabled: &on, Mode: config.AskModeHub}}
+	_, problem := askEffective(probe)
+	return problem
+}
+
+// askNeedsHub reports a self-hosted hive with Ask off and no hub link: the
+// Help menus still show Ask Hive, in a "register with the hub" state, so
+// nobody has to hunt for how to get it. Hosted hives never need this.
+func askNeedsHub(cfg *config.Config) bool {
+	if cfg == nil || askOn(cfg) || config.IsHostedHiveType(cfg.Hub.HiveType) {
+		return false
+	}
+	return strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == ""
+}
+
+// askServedBy is the plain-language state for hub mode, so the settings view
+// can say who answers and that this hive holds no key.
+func askServedBy(st config.AskSettings, problem string) string {
+	if st.Enabled && problem == "" && st.Mode == config.AskModeHub {
+		return "served by your hub relay; no key on this hive"
+	}
+	return ""
 }

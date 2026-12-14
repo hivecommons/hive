@@ -1430,6 +1430,65 @@ func TestIssueRequestWatcher_CloseUnaffectedWithoutOpenSubIssues(t *testing.T) {
 	}
 }
 
+func TestIssueRequestWatcher_CloseStateReason(t *testing.T) {
+	tests := []struct {
+		name        string
+		reason      string
+		pullRequest bool
+		wantReason  string
+		wantDenied  bool
+	}{
+		{name: "not planned", reason: "not_planned", wantReason: `"not_planned"`},
+		{name: "completed", reason: "completed", wantReason: `"completed"`},
+		{name: "default"},
+		{name: "invalid", reason: "bogus", wantDenied: true},
+		{name: "pull request ignores reason", reason: "not_planned", pullRequest: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &issueCloseRequestServer{payload: issueCloseRequestPayload(nil, tt.pullRequest)}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPatch && r.URL.Path == "/repos/o/r/issues/12" {
+					var patch struct {
+						State       string          `json:"state"`
+						StateReason json.RawMessage `json:"state_reason"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+						t.Errorf("decode close PATCH: %v", err)
+					} else if patch.State != "closed" || string(patch.StateReason) != tt.wantReason {
+						t.Errorf("close PATCH state = %q, state_reason = %q; want closed, %q", patch.State, patch.StateReason, tt.wantReason)
+					}
+				}
+				stub.handler(w, r)
+			}))
+			defer srv.Close()
+			c := issueTestClient(t, srv.URL)
+			reqPath := filepath.Join(withIssueDir(t), "scanner-1.json")
+			raw := `{"kind":"close","repo":"o/r","number":12,"agent":"scanner","state_reason":` + strconv.Quote(tt.reason) + `}`
+			if err := os.WriteFile(reqPath, []byte(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			c.ProcessIssueRequestsOnce(context.Background())
+
+			res := readIssueCloseRequestResult(t, reqPath)
+			if tt.wantDenied {
+				if res.OK || !strings.Contains(res.Error, "state_reason") || !strings.Contains(res.Error, tt.reason) {
+					t.Fatalf("result = %+v, want refusal naming invalid state_reason", res)
+				}
+				if _, err := os.Stat(reqPath + ".denied"); err != nil {
+					t.Fatalf("invalid close must be parked as .denied: %v", err)
+				}
+				if got := stub.closes.Load() + stub.writes.Load(); got != 0 {
+					t.Fatalf("invalid close made %d writes, want none", got)
+				}
+			} else if got := stub.closes.Load(); !res.OK || got != 1 {
+				t.Fatalf("result = %+v, closes = %d; want success and one close", res, got)
+			}
+		})
+	}
+}
+
 // A failed read of the issue is not a verdict: nothing is closed, the
 // request stays queued with the error in its result, and the retry closes
 // the issue once the read works.
@@ -1589,6 +1648,58 @@ func TestIssueRequestWatcher_CloseQuarantinesMissingIssue(t *testing.T) {
 	}
 	if st := c.issueRetries[reqPath]; st != nil {
 		t.Fatalf("a definite refusal must not schedule a retry: %+v", st)
+	}
+
+	// Not retried: a pass an hour later makes no request.
+	reads := stub.reads.Load()
+	now = now.Add(time.Hour)
+	c.processIssueRequests(context.Background(), clock)
+	if got := stub.reads.Load(); got != reads {
+		t.Fatalf("quarantined request was tried again: %d reads, want %d", got, reads)
+	}
+}
+
+// A close request for a tracking/archive issue is refused by policy on
+// every attempt (ErrTrackingIssue), so it can never succeed: the request is
+// quarantined as .failed on the first attempt instead of retrying with
+// backoff until the 24h horizon and self-reporting as issue_request_stuck
+// (hivecommons/hive#23675: close of kubestellar/docs#7924 failed 11 times
+// over 1h32m with this refusal).
+func TestIssueRequestWatcher_CloseQuarantinesTrackingIssue(t *testing.T) {
+	payload := issueCloseRequestPayload(nil, false)
+	payload["title"] = "Weekly competitor report"
+	payload["body"] = trackingTestBody
+	stub := &issueCloseRequestServer{payload: payload}
+	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Kind: "close", Repo: "o/r", Number: 12, Agent: "scanner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	c.processIssueRequests(context.Background(), clock)
+
+	if got := stub.closes.Load() + stub.writes.Load(); got != 0 {
+		t.Fatalf("writes for a tracking issue = %d, want none", got)
+	}
+	if _, err := os.Stat(reqPath + ".failed"); err != nil {
+		t.Fatalf("a tracking-issue refusal must quarantine the request as .failed: %v", err)
+	}
+	if _, err := os.Stat(reqPath); !os.IsNotExist(err) {
+		t.Fatalf("quarantined request must leave the queue, stat err=%v", err)
+	}
+	if _, err := os.Stat(reqPath + ".denied"); !os.IsNotExist(err) {
+		t.Fatalf("a tracking issue is a failure, not a denial, stat err=%v", err)
+	}
+	if res := readIssueCloseRequestResult(t, reqPath); res.OK || !strings.Contains(res.Error, "closing issue o/r#12") || !strings.Contains(res.Error, "tracking/archive") {
+		t.Fatalf("result = %+v, want the tracking-issue refusal", res)
+	}
+	if st := c.issueRetries[reqPath]; st != nil {
+		t.Fatalf("a tracking-issue refusal must not schedule a retry: %+v", st)
 	}
 
 	// Not retried: a pass an hour later makes no request.

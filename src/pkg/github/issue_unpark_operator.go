@@ -60,6 +60,17 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 	if !hasIssueParkingLabel(labels) {
 		return IssueUnparkEvent{}, ErrIssueNotParked
 	}
+	// A dashboard approval releases a posted workflow diff exactly as
+	// `/hive approve` does (hivecommons/hive#22018).
+	if strings.TrimSpace(decision) == "" {
+		comments, err := c.listIssueComments(ctx, owner, name, number)
+		if err != nil {
+			return IssueUnparkEvent{}, err
+		}
+		if err := c.dispatchApprovedWorkflowDiff(ctx, owner, name, issue, comments, nil, actor); err != nil {
+			return IssueUnparkEvent{}, err
+		}
+	}
 	needsHuman := unparkNeedsHumanOutcome{}
 	if hasIssueNeedsHumanLabel(labels) {
 		needsHuman = c.needsHumanOutcome(ctx, owner, name, number, nil)

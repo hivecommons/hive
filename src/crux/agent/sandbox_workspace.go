@@ -52,6 +52,18 @@ func (e *SandboxExecutor) prepareWorkspace(ctx context.Context, spec *SandboxKic
 	if out, err := e.runner().Run(ctx, "", pushbroker.PushEnv(os.Environ()), "git", cloneArgs...); err != nil {
 		return "", "", fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	// The sparse patterns (opt-in per repo, hivecommons/hive#22197) are
+	// applied while the clone still has no working tree, so the first
+	// checkout below (a work branch or a target PR head) writes only the
+	// paths they keep and the ignore paths never reach the disk the agent
+	// sees. A review kick keeps the full tree (hivecommons/hive#22388): a
+	// changed file under an ignored path is still part of the PR and must
+	// be reviewed (#22244), so it has to be on disk.
+	if len(spec.SparseCheckout) > 0 && !spec.reviewOnly() {
+		if err := e.applySparseCheckout(ctx, workspace, spec.SparseCheckout); err != nil {
+			return "", "", err
+		}
+	}
 	if strings.TrimSpace(spec.BaseRef) == "" {
 		ref, err := e.resolveBaseRef(ctx, workspace)
 		if err != nil {
@@ -135,13 +147,14 @@ func (e *SandboxExecutor) prepareRunStageWorkspace(ctx context.Context, spec *Sa
 		return e.runner().Run(ctx, dir, pushbroker.PushEnv(os.Environ()), name, args...)
 	}}
 	wt, err := mgr.Add(ctx, sandbox.WorktreeSpec{
-		SourceRepo:   source,
-		WorkspaceDir: spec.WorkspaceDir,
-		RunKey:       spec.RunKey,
-		Stage:        spec.Stage,
-		Generation:   spec.Generation,
-		TargetRef:    "FETCH_HEAD",
-		MaxWorktrees: spec.MaxWorktrees,
+		SourceRepo:     source,
+		WorkspaceDir:   spec.WorkspaceDir,
+		RunKey:         spec.RunKey,
+		Stage:          spec.Stage,
+		Generation:     spec.Generation,
+		TargetRef:      "FETCH_HEAD",
+		MaxWorktrees:   spec.MaxWorktrees,
+		SparseCheckout: spec.SparseCheckout,
 	})
 	if err != nil {
 		return "", "", err
@@ -151,6 +164,21 @@ func (e *SandboxExecutor) prepareRunStageWorkspace(ctx context.Context, spec *Sa
 
 func runStageSourceRepo(spec SandboxKickSpec) string {
 	return filepath.Join(spec.WorkspaceDir, "_repos", sanitizeBranchPart(spec.Org), sanitizeBranchPart(spec.Repo))
+}
+
+// applySparseCheckout turns a --no-checkout clone at dir into a sparse one
+// before the first checkout populates the working tree, so the repo's ignore
+// paths (hivecommons/hive#22190) are never written to disk. Each pattern is
+// one argv entry behind a "--" separator, so a pattern containing spaces
+// cannot bleed into another and a leading "-" cannot read as a flag. A
+// failure fails the kick: silently falling back would hand the agent the
+// full tree the operator asked to keep out of scope.
+func (e *SandboxExecutor) applySparseCheckout(ctx context.Context, dir string, patterns []string) error {
+	args := append([]string{"sparse-checkout", "set", "--no-cone", "--"}, patterns...)
+	if out, err := e.runner().Run(ctx, dir, pushbroker.PushEnv(os.Environ()), "git", args...); err != nil {
+		return fmt.Errorf("git sparse-checkout set: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // FallbackSandboxBaseRef names the branch resolveBaseRef would have used had
@@ -223,6 +251,47 @@ func (e *SandboxExecutor) cloneAuthArgs(ctx context.Context, base, repo, dir str
 	}
 	cleanup := func() { _ = os.Remove(path) }
 	return []string{"-c", "credential.helper=store --file=" + path}, cleanup, nil
+}
+
+// prepareVenvForKick links the workspace's .venv to its shared,
+// content-addressed cache entry (#21499). Failure is logged and ignored: a
+// cache miss must never fail the kick, it only costs the per-kick build.
+func (e *SandboxExecutor) prepareVenvForKick(spec *SandboxKickSpec, workspace string) {
+	if strings.TrimSpace(spec.VenvCacheDir) == "" {
+		return
+	}
+	dir, linked, err := sandbox.PrepareVenv(workspace, spec.VenvCacheDir, spec.Org+"/"+spec.Repo, e.now(), spec.VenvExtraKeyFiles...)
+	if err != nil {
+		if e.Logger != nil {
+			e.Logger.Warn("sandbox venv cache unavailable; the kick will build its own .venv",
+				"agent", spec.Agent, "workspace", workspace, "error", err)
+		}
+		return
+	}
+	if linked {
+		spec.venvDir = dir
+	}
+}
+
+// teardownWorkspace removes a successful kick's workspace once its artifacts
+// have been collected. The transcript is moved to the retained-transcript
+// directory first so the dashboard's job-terminal pane can still show it.
+func (e *SandboxExecutor) teardownWorkspace(spec SandboxKickSpec, res SandboxKickResult) {
+	if strings.TrimSpace(res.Workspace) == "" {
+		return
+	}
+	if _, err := sandbox.RetainTranscript(spec.WorkspaceDir, spec.Agent, res.Workspace, 0); err != nil && e.Logger != nil {
+		e.Logger.Warn("sandbox workspace teardown: could not retain transcript",
+			"agent", spec.Agent, "workspace", res.Workspace, "error", err)
+	}
+	if err := sandbox.RemoveWorkspaceTree(res.Workspace); err != nil {
+		// Leave it to the liveness-aware workspace sweep, which knows how to
+		// remove a tree owned by another UID.
+		if e.Logger != nil {
+			e.Logger.Warn("sandbox workspace teardown failed; the sweep will retry",
+				"agent", spec.Agent, "workspace", res.Workspace, "error", err)
+		}
+	}
 }
 
 func (e *SandboxExecutor) commitsSince(ctx context.Context, workspace, baseSHA string) (string, int, error) {

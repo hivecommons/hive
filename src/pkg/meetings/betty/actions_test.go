@@ -201,6 +201,79 @@ func TestPlainSpecStillNeedsApproval(t *testing.T) {
 	}
 }
 
+func TestDetectActionDesignBuild(t *testing.T) {
+	positive := []struct{ rest, subject string }{
+		{"design the new onboarding flow", "new onboarding flow"},
+		{"can you design a better search", "better search"},
+		{"please design the export flow for logs", "export flow for logs"},
+		{"design a spec for calendar sync", "calendar sync"},
+		{"design that", ""},
+		{"build a feature that mutes the lobby", "mutes the lobby"},
+		{"could you build something to export logs", "export logs"},
+		{"build a new feature for search", "new feature for search"},
+	}
+	for _, c := range positive {
+		typ, subject, ok := DetectAction(c.rest)
+		if typ != actions.TypeSpek || subject != c.subject || !ok {
+			t.Errorf("DetectAction(%q) = %q, %q, %v; want spek, %q, true", c.rest, typ, subject, ok, c.subject)
+		}
+	}
+	negative := []string{
+		"we should design the flow",
+		"build a dashboard for the console",
+		"how do i design the flow",
+		"don't design a feature for that",
+		"design review",
+		"the build is green",
+		"what does the build say",
+	}
+	for _, rest := range negative {
+		if typ, _, ok := DetectAction(rest); ok {
+			t.Errorf("DetectAction(%q) = %q, true; want no action", rest, typ)
+		}
+	}
+}
+
+// "Design a feature ..." is a design conversation, not a request to start
+// Spektacular: it answers conversationally and creates no Spek session or
+// draft (live 1:1 design battery, 2026-12-04). An explicit "start a spek
+// session" still drafts.
+func TestDesignRequestIsConversationNotDraft(t *testing.T) {
+	for _, text := range []string{
+		"betty design a feature for calendar sync",
+		"Betty, can you build a feature that exports the notes",
+	} {
+		a := newActionRig(t, nil, nil)
+		a.e.Observe(Line{Who: "Cy", Text: text, Spoken: true})
+		rep := a.reply()
+		if rep.Trigger != TriggerAddressed {
+			t.Fatalf("%q: want a conversational answer, got %+v", text, rep)
+		}
+		if n := len(a.svc.List()); n != 0 {
+			t.Fatalf("%q: a design conversation must create no draft, got %d", text, n)
+		}
+		if a.created() != 0 {
+			t.Fatalf("%q: nothing may be created", text)
+		}
+	}
+}
+
+func TestExplicitSpekRequestStillDrafts(t *testing.T) {
+	a := newActionRig(t, nil, nil)
+	a.e.Observe(Line{Who: "Cy", Text: "betty start a spek session on calendar sync", Spoken: true})
+	rep := a.reply()
+	want := "Drafted a Spek session: 'Calendar sync'. It's waiting for approval in the hive."
+	if rep.Text != want {
+		t.Fatalf("reply %q, want %q", rep.Text, want)
+	}
+	if d := a.only(); d.Type != actions.TypeSpek || d.Status != actions.StatusPending {
+		t.Fatalf("draft %+v", d)
+	}
+	if a.created() != 0 {
+		t.Fatal("nothing may be created before approval")
+	}
+}
+
 func TestRepoMention(t *testing.T) {
 	repos := []string{"hivecommons/hive", "hivecommons/spektacular"}
 	cases := map[string]string{

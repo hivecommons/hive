@@ -31,7 +31,7 @@ func newEditPRMockServer(t *testing.T, authorLogin, authorType string, merged bo
 // newEditPRMockServerWithBody is newEditPRMockServer with the PR's current body.
 func newEditPRMockServerWithBody(t *testing.T, authorLogin, authorType string, merged bool, currentBody string, patches *[]editPRPatch) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, ok := strings.CutPrefix(r.URL.Path, "/repos/o/r/pulls/")
 		n, err := strconv.Atoi(rest)
 		if !ok || err != nil {
@@ -58,6 +58,7 @@ func newEditPRMockServerWithBody(t *testing.T, authorLogin, authorType string, m
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	}))
+	return srv
 }
 
 func editPRTestClient(t *testing.T, srvURL string) *Client {

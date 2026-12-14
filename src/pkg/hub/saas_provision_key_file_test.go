@@ -81,6 +81,9 @@ func renderProvisionManifestWithAuth(t *testing.T, useApp, useAppFull bool, toke
 		"StartupProbeInitialDelaySeconds": hostedStartupProbeInitialDelaySeconds,
 		"StartupProbePeriodSeconds":       hostedStartupProbePeriodSeconds,
 		"StartupProbeFailureThreshold":    hostedStartupProbeFailureThreshold,
+
+		"RolloutMaxSurge":       rolloutMaxSurge,
+		"RolloutMaxUnavailable": rolloutMaxUnavailable,
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {

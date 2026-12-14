@@ -79,6 +79,10 @@ type UserSessionProbe struct {
 	// Dead is true when the session exists but its CLI has exited (the pane is
 	// kept so the scrollback stays readable).
 	Dead bool
+	// Unknown is true when the probe failed for a reason other than tmux
+	// reporting the session gone (a timeout, a failed su-exec, an unresolved
+	// uid). Exists is false then, but the session must not be treated as ended.
+	Unknown bool
 	// Attached is the number of tmux clients currently attached.
 	Attached int
 	// Activity is tmux's last-activity time for the session.
@@ -139,6 +143,14 @@ var (
 	// .hive/inbox in the session's working directory is a symlink; nothing is
 	// written.
 	ErrUserSessionInboxSymlink = errors.New("refusing to write through a symlinked .hive/inbox directory")
+	// ErrUserSessionOutboundSymlink is returned by the session publish
+	// request helper when .hive, .hive/outbound or the request file is a
+	// symlink (or the target name is a directory); nothing is written or read.
+	ErrUserSessionOutboundSymlink = errors.New("refusing to use a symlinked .hive/outbound path")
+	// ErrUserSessionPublishDisabled is returned by the session publish
+	// request helper when dashboard.sessions.publish is off. The message
+	// names the manual path.
+	ErrUserSessionPublishDisabled = errors.New("publishing from this session is disabled on this hive (dashboard.sessions.publish is off); publish by hand instead: run `spektacular publish NAME` with your own `gh auth login`, or copy the text out of the session")
 	// ErrUserSessionHoldsLogin is wrapped by Remove when the session's HOME
 	// holds a Claude, Codex or OpenCode login strictly newer than the shared
 	// one and adopting it into the shared login failed. Nothing of the session

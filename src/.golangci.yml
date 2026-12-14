@@ -13,10 +13,12 @@
 version: "2"
 
 run:
-  # 10m gives cold-cache runs (observed ~4m50s at the old 5m limit, which flaked
-  # on a clean run — see #9263) comfortable headroom; raise it rather
-  # than dropping linters if a future addition pushes past it.
-  timeout: 10m
+  # 20m gives cold-cache runs headroom under the job's 25m limit. The old 10m
+  # deadline (observed ~4m50s at the previous 5m limit, see #9263) began to
+  # flake as the tree grew: a clean run with 0 issues timed out at 10m39s on a
+  # GitHub-hosted runner in #22943. Raise it rather than dropping linters if a
+  # future addition pushes past it.
+  timeout: 20m
   # Tests are in scope: this repo's tests assert security invariants, so a
   # broken test is a broken guard.
   tests: true

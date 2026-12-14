@@ -42,7 +42,7 @@ type selfSweepFixture struct {
 	// installs an IntentGate, or when body carries a diff fence the lane
 	// re-checks against the files (hivecommons/hive#19537).
 	body  string   // PR body (linked-issue evidence)
-	files []string // changed-file names returned by the files API
+	files []string // nil defaults to a nonempty diff unless removedFiles is set
 	// removedFiles are changed files the files API reports as removed,
 	// served after files.
 	removedFiles []string
@@ -64,7 +64,29 @@ type selfSweepFixture struct {
 	issueAuthor    string
 	issueAuthorID  int64
 	commitMessages []string
-	mergeBody      *map[string]any
+	// commitAuthorLogin and commitAuthorEmail are the author served on each
+	// commit in commitMessages. The DCO gate reads them, so a fixture that
+	// wants a signed-off non-Hive head sets both to match its sign-off.
+	commitAuthorLogin string
+	commitAuthorEmail string
+	// commitHeadSHA, when set, is the SHA served for the last commit so the
+	// list ends at the PR head the DCO gate compares against.
+	commitHeadSHA string
+	mergeBody     *map[string]any
+}
+
+// withSignedOffCommits seeds the one commit a non-Hive fixture needs to pass
+// the contributor DCO gate: authored and signed off by login itself.
+func withSignedOffCommits(fx selfSweepFixture, login string) selfSweepFixture {
+	if login == "" {
+		return fx
+	}
+	email := login + "@users.noreply.github.com"
+	fx.commitAuthorLogin = login
+	fx.commitAuthorEmail = email
+	fx.commitHeadSHA = "sha7"
+	fx.commitMessages = []string{"update\n\nSigned-off-by: " + login + " <" + email + ">"}
+	return fx
 }
 
 func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
@@ -87,6 +109,9 @@ func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
 	}
 	if fx.recheckHeadSHA == nil {
 		fx.recheckHeadSHA = fx.headSHA
+	}
+	if fx.files == nil && fx.removedFiles == nil {
+		fx.files = []string{"src/main.go"}
 	}
 	if fx.changedFiles == 0 {
 		fx.changedFiles = len(fx.files) + len(fx.removedFiles)
@@ -140,7 +165,7 @@ func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
 				w.WriteHeader(fx.filesHTTPCode)
 				return
 			}
-			var files []map[string]any
+			files := make([]map[string]any, 0, len(fx.files)+len(fx.removedFiles))
 			for _, name := range fx.files {
 				file := map[string]any{"filename": name, "status": "modified", "additions": 1, "deletions": 0}
 				if prev, ok := fx.renamedFrom[name]; ok {
@@ -193,7 +218,21 @@ func newSelfSweepGuardAPI(t *testing.T, fx selfSweepFixture) *httptest.Server {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/commits":
 			commits := make([]map[string]any, 0, len(fx.commitMessages))
 			for i, msg := range fx.commitMessages {
-				commits = append(commits, map[string]any{"sha": fmt.Sprintf("c%d", i), "commit": map[string]any{"message": msg}, "parents": []map[string]any{{"sha": "p"}}})
+				sha := fmt.Sprintf("c%d", i)
+				if i == len(fx.commitMessages)-1 && fx.commitHeadSHA != "" {
+					sha = fx.commitHeadSHA
+				}
+				commit := map[string]any{"message": msg}
+				entry := map[string]any{"sha": sha, "commit": commit, "parents": []map[string]any{{"sha": "p"}}}
+				if fx.commitAuthorLogin != "" || fx.commitAuthorEmail != "" {
+					login := map[string]string{"login": fx.commitAuthorLogin}
+					email := map[string]string{"name": fx.commitAuthorLogin, "email": fx.commitAuthorEmail}
+					entry["author"] = login
+					entry["committer"] = login
+					commit["author"] = email
+					commit["committer"] = email
+				}
+				commits = append(commits, entry)
 			}
 			json.NewEncoder(w).Encode(commits)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/collaborators/") && strings.HasSuffix(r.URL.Path, "/permission"):

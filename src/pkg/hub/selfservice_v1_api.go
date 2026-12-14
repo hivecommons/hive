@@ -181,7 +181,7 @@ func (s *HubServer) handleHubV1Create(w http.ResponseWriter, r *http.Request) {
 		"registration": s.hubV1View(stored),
 		"key":          rawKey,
 		"hub_url":      hubURL,
-		"snippets":     selfServiceSnippets(hubURL, stored.ID, rawKey),
+		"snippets":     s.selfServiceSnippets(hubURL, stored.ID, rawKey),
 	})
 }
 
@@ -281,7 +281,7 @@ func (s *HubServer) handleHubV1RotateKey(w http.ResponseWriter, r *http.Request)
 		"key":      rawKey,
 		"hub_url":  hubURL,
 		"overlap":  policy.window.String(),
-		"snippets": selfServiceSnippets(hubURL, h.ID, rawKey),
+		"snippets": s.selfServiceSnippets(hubURL, h.ID, rawKey),
 	})
 }
 

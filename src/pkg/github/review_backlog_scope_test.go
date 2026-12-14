@@ -23,7 +23,9 @@ func TestReviewBacklogBlocksOnlyRelatedFiles(t *testing.T) {
 		{name: "dot-relative finding path", files: `[{"filename":"pkg/a.go"}]`, file: "./pkg/a.go", blocked: true},
 		{name: "root-relative finding path", files: `[{"filename":"pkg/a.go"}]`, file: "/pkg/a.go", blocked: true},
 		{name: "renamed", files: `[{"filename":"new.go","previous_filename":"pkg/a.go"}]`, blocked: true},
-		{name: "missing on base", missing: true, blocked: true},
+		// Absent on base is only a block when the PR changes the path too
+		// (hivecommons/hive#21224).
+		{name: "missing on base and changed by the PR", missing: true, files: `[{"filename":"pkg/a.go"}]`, blocked: true},
 		{name: "lookup failed", failed: true, blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,12 +81,11 @@ func TestReviewBacklogBlocksOnlyRelatedFiles(t *testing.T) {
 					t.Fatal("unknown file asserted changed")
 				}
 			}
-			wantLookups := 1
-			if tc.missing {
-				wantLookups = 0
-			}
-			if lookups != wantLookups {
-				t.Fatalf("lookups %d, want %d", lookups, wantLookups)
+			// A missing base file no longer short-circuits the changed-files
+			// check: it is consulted so an untouched path can be told apart
+			// from one the PR adds (hivecommons/hive#21224).
+			if lookups != 1 {
+				t.Fatalf("lookups %d, want 1", lookups)
 			}
 			ledger, err := loadReviewBacklog("")
 			if err != nil {

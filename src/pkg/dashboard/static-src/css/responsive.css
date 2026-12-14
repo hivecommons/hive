@@ -1,3 +1,16 @@
+    /* A filtered topbar establishes the containing block for fixed menus;
+       the scrolling strip then clips them. A mask also clips descendants.
+       Drop both effects while a phone menu is open so it can escape. */
+    @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+      .oc-topbar:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      .oc-topbar-right[data-overflow-start="true"]:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
+        -webkit-mask-image: none;
+        mask-image: none;
+      }
+    }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {
@@ -42,9 +55,32 @@
       .ham-compact .ham-chips { display: inline-flex; flex: 0 0 auto; }
       .ham-compact .ham-chip { flex: 0 0 auto; min-height: var(--tap-target); font-size: var(--fs-sm); white-space: nowrap; }
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
+      /* Reclaim the Merged chip's width for the filter strip (#22814): at
+         390px the chip left .ham-compact-scroll about 101px, so "PRs"
+         clipped and "Issues" was off screen. The bee stays as the chip's
+         label and the count keeps its odometer; the word "Merged" is
+         visually hidden but stays in the button's accessible name. */
+      #activity-monitor-section .ham-merged-count { gap: var(--sp-1); padding-left: var(--sp-2); padding-right: var(--sp-2); }
+      #activity-monitor-section .ham-merged-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      /* Scroll affordance (#22814): the strip hides its scrollbar, so fade
+         the edge that has more chips beyond it. A scroll-driven animation
+         on the strip's own scroll position switches the fade: right edge at
+         the start, both edges mid-way, left edge at the end. A strip that
+         fits has an inactive timeline and so no fade. */
+      @keyframes ham-compact-edge {
+        from, 2% { -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); }
+        3%, 97% { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); }
+        98%, to { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); }
+      }
+      @supports (animation-timeline: scroll()) {
+        .ham-compact-scroll { animation-name: ham-compact-edge; animation-duration: auto; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(self inline); }
+      }
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
     }
     @media (max-width: 768px) {
+      .agent-activity-table { width: max-content; min-width: 100%; }
+      .agent-activity-table td.aa-now { min-width: 16rem; }
+      .agent-activity-table td.aa-now .agent-now { word-break: normal; overflow-wrap: anywhere; }
       body {
         padding-left: max(var(--sp-5), env(safe-area-inset-left));
         padding-right: max(var(--sp-5), env(safe-area-inset-right));
@@ -82,6 +118,12 @@
       }
       .oc-topbar-right::-webkit-scrollbar {
         display: none;
+      }
+      /* Fade the left edge only while the strip is scrolled, so a chip cut by
+         it doesn't read as an empty pill. Set by topbar-strip.js. */
+      .oc-topbar-right[data-overflow-start="true"] {
+        -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
+        mask-image: linear-gradient(to right, transparent 0, #000 var(--sp-7));
       }
       .oc-topbar-right::before {
         content: "";
@@ -906,6 +948,81 @@
       #feedback-bug-btn,
       #oc-settings-btn {
         display: none;
+      }
+    }
+
+    /* Touch devices: ensure all popup/modal close controls meet the 44×44 CSS px
+       minimum touch target (WCAG 2.5.5 / Apple HIG). The visual glyph stays
+       small; the tappable area is enlarged via a pseudo-element for absolutely
+       positioned close buttons, and via min-size for flex-contained ones.
+       This applies only on coarse-pointer (touch) devices so desktop is unchanged. */
+    @media (pointer: coarse) {
+      /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
+      .config-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .hive-chat-close — chat panel ✕ */
+      .hive-chat-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
+         Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
+      .modal-sheet-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+      }
+
+      /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
+         Absolutely positioned; expand hit area with ::before without moving glyph. */
+      .toast-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .toast-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--radius);
+      }
+
+      /* .merge-banner-close — merge notification banner dismiss ✕ (added by tracker-merged.js).
+         Absolutely positioned in the banner grid; expand hit area with ::before. */
+      .merge-banner-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .merge-banner-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--r);
       }
     }
 

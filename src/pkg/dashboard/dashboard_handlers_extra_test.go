@@ -893,7 +893,7 @@ func TestHandleContributeActivityWithHubExtra(t *testing.T) {
 	srv := newFullServer(t)
 	srv.contributeHub = NewContributeWSHub(slog.Default(), nil)
 	t.Cleanup(srv.contributeHub.Close)
-	srv.contributeHub.addActivity("user1", "joined", "newcomer", "claude", "sonnet", "", "")
+	srv.contributeHub.addActivity("user1", "joined", "newcomer", "claude", "sonnet", "", "", "")
 
 	req := httptest.NewRequest("GET", "/api/contribute/activity", nil)
 	w := httptest.NewRecorder()

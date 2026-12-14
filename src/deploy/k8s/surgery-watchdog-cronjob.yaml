@@ -1,0 +1,93 @@
+# Break-glass config-surgery watchdog (#21167).
+#
+# `config-surgery run` restores in a defer, but that defer dies with its pod.
+# Twice on 2026-12-02/03 a hive was drained to 0 replicas and the restore never
+# fired: the hub (hive-hub on OKE) and a hosted spoke both served 503 until an
+# operator scaled them back by hand. A hive at 0 replicas has no process that
+# can recover it, so the restore must live outside the Deployment.
+#
+# This CronJob is that process. Every five minutes it reads the restore target
+# from the Deployment annotations written by `hive config-surgery begin`
+# (hive.io/config-surgery-prior-replicas / -window-end / -id) and, once the
+# recorded window has passed, patches deployments/scale back to the prior
+# count. It:
+#   - needs no data volume (the annotation is the channel), so it never fights
+#     the hive for a ReadWriteOnce PVC;
+#   - never scales a running hive down;
+#   - does nothing inside a still-running surgery window, so it cannot race
+#     `config-surgery run`;
+#   - exits non-zero when a Deployment sits at 0 replicas with no recorded
+#     target, failing the Job as the alert (a deliberate pause looks the same,
+#     so it never guesses a replica count).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hive-surgery-watchdog
+  namespace: hive
+---
+# Least privilege: only the one named Deployment, only reads and the two patch
+# shapes the watchdog uses (the object for annotations, the scale subresource
+# for replicas). No list, no create, no delete, no other Deployment.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive-surgery-watchdog
+  namespace: hive
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["hive"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["hive"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hive-surgery-watchdog
+  namespace: hive
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hive-surgery-watchdog
+subjects:
+  - kind: ServiceAccount
+    name: hive-surgery-watchdog
+    namespace: hive
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hive-surgery-watchdog
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive-surgery-watchdog
+    app.kubernetes.io/component: watchdog
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # One pass is a couple of API calls; a hung one must not stack up.
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: hive-surgery-watchdog
+          containers:
+            - name: watchdog
+              # Track the release channel the hive runs, like the backup job.
+              image: ghcr.io/hivecommons/hive:stable
+              imagePullPolicy: Always
+              command: ["hive", "config-surgery", "watch", "-once"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 256Mi

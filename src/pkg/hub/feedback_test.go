@@ -190,6 +190,107 @@ func TestHubFeedbackIssuesRequiresBearerAndReturnsState(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23268: the hosted hub Ingress intercepts 502/503/504 and
+// replaces their body with the generic "hive unavailable" page, so
+// handleFeedbackIssues emits those failures under 424 with X-Hive-Status
+// carrying the logical status and its own JSON error intact.
+func TestHubFeedbackIssuesErrorsReachSpokeThroughIngress(t *testing.T) {
+	q := url.Values{}
+	q.Set("hive_id", "h1")
+	q.Set("refs", "hivecommons/hive#42")
+
+	// Simulate the hub's nginx Ingress custom-http-errors ("502,503,504")
+	// replacing intercepted responses with the generic error-pages payload.
+	throughIngress := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			next(rec, r)
+			switch rec.Code {
+			case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(rec.Code)
+				_, _ = w.Write([]byte(`{"ok":false,"error":"hive unavailable"}`))
+				return
+			}
+			for k, vs := range rec.Header() {
+				for _, v := range vs {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+		}
+	}
+
+	cases := []struct {
+		name           string
+		setup          func(t *testing.T, s *HubServer)
+		wantOrigStatus string
+		wantError      string
+	}{
+		{
+			name:           "missing hub secret",
+			setup:          func(_ *testing.T, s *HubServer) { s.hubSecret = "" },
+			wantOrigStatus: "503",
+			wantError:      "feedback issue lookup requires a configured hub secret",
+		},
+		{
+			name: "missing hub github token",
+			setup: func(t *testing.T, s *HubServer) {
+				t.Setenv(hubGitHubTokenEnv, "")
+				s.envGitHubToken = ""
+			},
+			wantOrigStatus: "503",
+			wantError:      "hub GitHub token is not configured",
+		},
+		{
+			name: "github lookup failed",
+			setup: func(t *testing.T, s *HubServer) {
+				s.envGitHubToken = "hub-token"
+				gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					http.Error(w, "bad gateway", http.StatusBadGateway)
+				}))
+				t.Cleanup(gh.Close)
+				oldBase := feedbackGitHubAPIBase
+				feedbackGitHubAPIBase = gh.URL
+				t.Cleanup(func() { feedbackGitHubAPIBase = oldBase })
+			},
+			wantOrigStatus: "502",
+			wantError:      "failed to refresh issue status",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(hubGitHubTokenEnv, "")
+			s := npsTestHub("h1")
+			bearer := s.heartbeatKeyFor("h1")
+			tc.setup(t, s)
+
+			req := httptest.NewRequest(http.MethodGet, feedbackIssuesPath+"?"+q.Encode(), nil)
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			rec := httptest.NewRecorder()
+			throughIngress(s.handleFeedbackIssues)(rec, req)
+
+			if rec.Code != feedbackGatewayPassthroughStatus {
+				t.Fatalf("status = %d, want %d body=%s", rec.Code, feedbackGatewayPassthroughStatus, rec.Body.String())
+			}
+			if got := rec.Header().Get(feedbackGatewayOriginalStatusHeader); got != tc.wantOrigStatus {
+				t.Fatalf("%s = %q, want %q", feedbackGatewayOriginalStatusHeader, got, tc.wantOrigStatus)
+			}
+			var payload struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("unmarshal body %q: %v", rec.Body.String(), err)
+			}
+			if payload.Error != tc.wantError {
+				t.Fatalf("error = %q, want %q", payload.Error, tc.wantError)
+			}
+		})
+	}
+}
+
 // pngDataURI is a data URI whose decoded bytes carry the PNG magic header.
 func pngDataURI(t *testing.T) string {
 	t.Helper()

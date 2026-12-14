@@ -145,6 +145,77 @@ func TestApplyStageLabelsSharedCIIncidentStableWithoutNudge(t *testing.T) {
 	}
 }
 
+func TestApplyStageLabelsKeepsHeldWorkflowParkUntilCIIsKnown(t *testing.T) {
+	const (
+		number = 23476
+		head   = "fork-head"
+		reason = "workflow-approval-required:held-runs:42"
+	)
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)}
+	runs := []int64{42}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, nil, StageLabelPolicy{
+		Enabled:          true,
+		HeldWorkflowRuns: func(string, int, string) []int64 { return runs },
+	})
+	reviewVerdict := ContributorLaneVerdict{Configured: true}
+	e.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict { return reviewVerdict }
+	e.checkSummary = func(context.Context, string, string, string) (hgithub.CommitChecksSummary, error) {
+		return hgithub.CommitChecksSummary{MissingRequired: []string{"actionlint"}}, nil
+	}
+	key := stageKey("acme", "widget", number)
+	observe := func(head string, labels []string) {
+		t.Helper()
+		pr := nudgePR(number, head, labels...)
+		pr.Head.Repo = &gh.Repository{FullName: gh.Ptr("mallory/widget")}
+		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "required-check-missing:actionlint", false, nil)
+		e.noteStageRole("acme", "widget", number, stagelabels.RoleContributor)
+		e.noteStageVerdict("acme", "widget", number, reviewVerdict)
+		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	observe(head, nil)
+	if rec, _ := e.stageStoreOrShared().Get(key); rec.Stage != stagelabels.NeedsDecision || rec.Reason != reason {
+		t.Fatalf("initial stage = %v (%s), want 085 (%s)", rec.Stage, rec.Reason, reason)
+	}
+	var labels []string
+	for _, batch := range api.added {
+		labels = append(labels, batch...)
+	}
+	if !slices.Contains(labels, stagelabels.NeedsDecision.Label()) {
+		t.Fatalf("initial labels = %v, want 085", labels)
+	}
+
+	// Restart: the stage record and GitHub labels survive, but the in-memory
+	// tracker and CI index have not seen this head yet.
+	e.stageTracker = NewStageTracker()
+	assertKept := func(pass string) {
+		t.Helper()
+		api.reset()
+		observe(head, labels)
+		rec, _ := e.stageStoreOrShared().Get(key)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != reason || len(api.added)+len(api.removed) != 0 {
+			t.Fatalf("%s: stage = %v (%s), labels added=%v removed=%v; want unchanged 085", pass, rec.Stage, rec.Reason, api.added, api.removed)
+		}
+	}
+	runs = nil
+	assertKept("before the first CI publish")
+	runs = []int64{42}
+	assertKept("after held runs are published")
+
+	// A conclusive empty result must release the old park on the same head.
+	runs = []int64{}
+	reviewVerdict = ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
+	api.reset()
+	observe(head, labels)
+	if !hasAdded(api, stagelabels.Reviewed.Label()) {
+		t.Fatalf("after the held runs clear: labels added=%v removed=%v; want 060", api.added, api.removed)
+	}
+}
+
 func hasAdded(api *stageAPI, label string) bool {
 	api.mu.Lock()
 	defer api.mu.Unlock()
@@ -205,7 +276,7 @@ func TestApplyStageLabelsSharedCIIncidentWithdrawsEarlierNudge(t *testing.T) {
 		t.Fatalf("deferred: edits=%v, want the nudge edited once", api.commentEdits)
 	}
 	edit := api.commentEdits[0]
-	for _, want := range []string{ContributorNudgeMarkerPrefix + " reason=check-failure head=aaa n=1 mode=queued -->", "<!-- hive:contributor-nudge-withdrawn -->", "**Withdrawn:**", "shared CI incident #17003", "once #17003 closes"} {
+	for _, want := range []string{ContributorNudgeMarkerPrefix + " reason=check-failing head=aaa n=1 mode=queued ", "<!-- hive:contributor-nudge-withdrawn -->", "**Withdrawn:**", "shared CI incident #17003", "once #17003 closes"} {
 		if !strings.Contains(edit, want) {
 			t.Errorf("withdrawn nudge lacks %q:\n%s", want, edit)
 		}

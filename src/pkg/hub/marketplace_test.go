@@ -877,7 +877,9 @@ func TestMarketplaceRefreshAuthMatrixAndVerboseStatus(t *testing.T) {
 	rf := s.refresher()
 	waitRefresh := func(previous *marketplaceRefreshResult) {
 		t.Helper()
-		testutil.Eventually(t, 5*time.Second, func() bool {
+		// A full refresh walks the whole embedded corpus with disk writes per
+		// repo; a loaded CI runner can exceed a few seconds.
+		testutil.Eventually(t, 30*time.Second, func() bool {
 			rf.mu.Lock()
 			defer rf.mu.Unlock()
 			return rf.last != previous && !rf.running

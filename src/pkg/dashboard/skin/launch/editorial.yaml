@@ -1,0 +1,167 @@
+# Editorial - a print magazine. Serif display headings at hero scale over tiny
+# small-caps kickers, warm paper with a fibre grain, wide margins, one big hero
+# region and a two-column secondary. Lines and areas over bars. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/editorial
+  name: Editorial
+  version: "1.0.0"
+  description: Print magazine. Serif display headings, warm paper grain, wide margins, a hero overview and activity region over a two-column secondary, lines and areas over bars.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [print, magazine, serif, light, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: editorial
+    name: Editorial
+    description: Warm paper, ink serif display type and an oxblood accent.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: "'Iowan Old Style', 'Palatino Linotype', Georgia, 'Times New Roman', serif"
+      --font-mono: "'IBM Plex Mono', 'Courier New', ui-monospace, Menlo, monospace"
+      --surface-0: '#f4eee2'
+      --surface-1: '#faf6ee'
+      --surface-2: '#fffdf8'
+      --surface-3: '#eae2d2'
+      --surface-terminal: '#241f1a'
+      --line-subtle: '#d8cfbd'
+      --line-strong: '#241f1a'
+      --text: '#1c1a17'
+      --text-muted: '#57524a'
+      --text-faint: '#857f74'
+      --brand: '#8a2b2b'
+      --accent: '#2f4f4f'
+      --status-ok: '#3f6d33'
+      --status-warn: '#8d6a1f'
+      --status-attention: '#a0522d'
+      --status-error: '#8a2b2b'
+      --status-info: '#2f4f6f'
+      --acmm-level-2: '#2f4f6f'
+      --acmm-level-5: '#5b3a6b'
+      --chart-1: '#1c1a17'
+      --chart-2: '#8a2b2b'
+      --chart-3: '#4a6b57'
+      --chart-4: '#2f4f6f'
+      --shadow-card: 'none'
+      --shadow-raised: 'none'
+    fonts:
+      ui: "'Iowan Old Style', 'Palatino Linotype', Georgia, 'Times New Roman', serif"
+      mono: "'IBM Plex Mono', 'Courier New', ui-monospace, Menlo, monospace"
+    background:
+      image: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='160'%20height='160'%3E%3Cfilter%20id='p'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='0.9'%20numOctaves='2'%20stitchTiles='stitch'/%3E%3C/filter%3E%3Crect%20width='160'%20height='160'%20filter='url(%23p)'%20opacity='0.05'/%3E%3C/svg%3E"
+      scope: page
+      size: 160px 160px
+      opacity: 0.6
+      attachment: fixed
+    custom_css: |
+      /* Warm paper stock under a fine fibre grain. */
+      body {
+        background: linear-gradient(180deg, #f7f2e8, #f1e9d9);
+      }
+      /* Masthead scale: oversized serif display over tiny small-caps kickers. */
+      :root {
+        --fs-2xs: 0.6rem;
+        --fs-3xl: 3.4rem;
+        --fs-2xl: 2.1rem;
+      }
+      /* Wide print margins and column rules. */
+      .section-body {
+        border-top: 1px solid var(--line-subtle);
+        padding-top: 1.1rem;
+      }
+      /* Cards dissolve into rules: print has no boxes. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 0;
+        border-top: 1px solid var(--line-strong);
+        border-radius: 0;
+        box-shadow: none;
+      }
+      /* Small-caps kickers over each column. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-ui);
+        font-size: var(--fs-2xs);
+        font-variant: small-caps;
+        letter-spacing: 0.14em;
+        color: var(--brand);
+      }
+      .overview-header {
+        font-family: var(--font-ui);
+        font-size: var(--fs-3xl);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.0;
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        font-family: var(--font-mono);
+        box-shadow: none;
+      }
+  feel:
+    density: roomy
+    corners: sharp
+    shadows: flat
+    motion: subtle
+    type_scale: 1.05
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, agents-section, advisory-section, runs-section, contributors-section]
+        hide: [governor, repos-section, knowledge-section, search-section, inbox-section, calendar-section, meetings-section, customers-section, review-queue-section, token-panel, cost-panel, sessions-section, acmm-eval-section, debug-section, audit-section, approvals-section, nous-section, logs-section, agent-activity-section, faq-section]
+        regions:
+          main: [overview-section, activity-monitor-section]
+          aside: [pr-throughput-section, agents-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, prs-open, merged-24h, spend-today]
+          throughput.trend:
+            chart: area
+            range: 30d
+          throughput.metric-sparks:
+            chart: area
+            range: 14d
+          subscription.gauge:
+            chart: arc
+      phone:
+        only: true
+        order: [activity-monitor-section, overview-section, agents-section, pr-throughput-section]
+      tablet:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, agents-section, advisory-section, runs-section]
+      desktop:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, agents-section, advisory-section, runs-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: full
+          pr-throughput-section: half
+          agents-section: half
+          advisory-section: half
+          runs-section: half
+      wide:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, agents-section, advisory-section, runs-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: full
+          pr-throughput-section: half
+          agents-section: half
+          advisory-section: half
+          runs-section: half
+      tv:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, agents-section]
+        spans:
+          overview-section: full
+          activity-monitor-section: full
+          pr-throughput-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: area
+      gauge: arc
+      share: donut
+    palette: [--chart-1, --chart-2, --chart-3, --chart-4]
+    gridlines: subtle
+    curve: monotone

@@ -13,7 +13,13 @@
       "busy": 10,
       "surge": 20
     },
-    "nextKick": "8/29 3:09 PM PDT"
+    "nextKick": "8/29 3:09 PM PDT",
+    "nextKickAt": "2026-08-29T22:09:00Z",
+    "nextKickIn": "5m",
+    "nextAgents": ["scanner", "quality"],
+    "suppressed_lanes": ["outreach"],
+    "lane_pause_reasons": {"outreach": "budget_exhausted"},
+    "lane_queue_depths": {"outreach": 3}
   },
   "acmmLevel": 4,
   "acmmLevelConfigured": true,

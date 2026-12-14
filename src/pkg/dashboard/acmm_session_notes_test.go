@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux/issueshape"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -37,9 +38,9 @@ func TestACMMSessionGapIssueAsksForPerPRNotes(t *testing.T) {
 	// The example path in each gap issue must itself satisfy that criterion,
 	// or an agent following it literally leaves the gap open.
 	examples := map[string]string{
-		acmmSessionSummaryID:    ".claude/sessions/<branch-name>.md",
-		acmmSessionContinuityID: ".claude/sessions/<branch-name>.md",
-		acmmCorrectionCaptureID: ".claude/memory/corrections/<branch-name>.md",
+		acmmSessionSummaryID:    ".claude/sessions/fix-login-timeout.md",
+		acmmSessionContinuityID: ".claude/sessions/fix-login-timeout.md",
+		acmmCorrectionCaptureID: ".claude/memory/corrections/fix-login-timeout.md",
 	}
 	for _, c := range universalCriteria {
 		_, body := acmmIssueContent(&c)
@@ -62,6 +63,21 @@ func TestACMMSessionGapIssueAsksForPerPRNotes(t *testing.T) {
 		}
 		if !matched {
 			t.Errorf("%s example %s satisfies none of its patterns %v", c.ID, example, c.Patterns)
+		}
+	}
+}
+
+// hivecommons/hive#22269: CreateIssue refuses a body that still carries an
+// angle-bracket template placeholder, so every ACMM gap issue body the
+// dashboard builds must pass that guard, or "Open Issue" fails for it.
+func TestACMMGapIssueBodiesPassPlaceholderGuard(t *testing.T) {
+	for _, c := range universalCriteria {
+		title, body := acmmIssueContent(&c)
+		if span, ok := issueshape.UnsubstitutedTemplatePlaceholder(body); ok {
+			t.Errorf("%s gap issue body carries placeholder %q that CreateIssue refuses", c.ID, span)
+		}
+		if span, ok := issueshape.UnsubstitutedTemplatePlaceholder(title); ok {
+			t.Errorf("%s gap issue title carries placeholder %q that CreateIssue refuses", c.ID, span)
 		}
 	}
 }

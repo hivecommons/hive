@@ -226,3 +226,24 @@ func TestPaneShowsAuthScreenIgnoresSourceText(t *testing.T) {
 		})
 	}
 }
+
+func TestPaneShowsAuthScreenIgnoresConnectorsWarning(t *testing.T) {
+	const warning = "! Run /login again to use Connectors. Your saved GitHub authorization is missing the write:plugin_gateway_connections permission."
+	cases := []struct {
+		name string
+		pane string
+		want bool
+	}{
+		{"warning with ready prompt", "Copilot v1.0.118\n" + warning + "\n❯ \n", false},
+		{"warning then real failure", warning + "\nLogin expired · Please run /login\n❯ ", true},
+		{"real failure then warning", "Sign in to continue\n" + warning + "\n❯ ", true},
+		{"other run login line", "Run /login again to use Copilot\n❯ ", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := paneShowsAuthScreen(tc.pane); got != tc.want {
+				t.Fatalf("paneShowsAuthScreen() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

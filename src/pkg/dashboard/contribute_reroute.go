@@ -133,8 +133,8 @@ type RerouteRequest struct {
 // RerouteOutcome says where the work went.
 type RerouteOutcome struct {
 	To string `json:"to"`
-	// Mode is the dispatch mode ("spawn", "preempt") when the relay took
-	// the task at once, else "queued".
+	// Mode is the dispatch mode ("spawn", "preempt", or "boundary" for an
+	// idle relay) when the relay took the task at once, else "queued".
 	Mode       string `json:"mode"`
 	QueueDepth int    `json:"queue_depth"`
 	// RelayFailed is set when the relay refused the interrupt; the item
@@ -170,6 +170,9 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 			return RerouteOutcome{}, errors.New("@" + target + " is not online (or its relay cannot take fix-pr tasks) — " + RerouteNoneOnlineReason)
 		}
 	}
+	// One canonical owner/name key, so a bare configured name cannot queue
+	// the same PR twice or slip past the closed-PR check.
+	req.Repo = h.canonicalRepoKey(req.Repo)
 	item := fixqueue.Item{
 		Repo: req.Repo, Number: req.Number, HeadSHA: req.HeadSHA, Title: req.Title, URL: req.URL,
 		OpenedAt: req.OpenedAt, HumanChangesRequested: req.HumanChangesRequested,

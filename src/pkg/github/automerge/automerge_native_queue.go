@@ -20,6 +20,9 @@ const (
 	nativeQueueReasonEnqueue = prstage.AutoMergeReasonNativeQueuePrefix + "-enqueue"
 	nativeQueueReasonMethod  = prstage.AutoMergeReasonNativeQueueMethod
 	nativeQueueReasonPaused  = "repo-paused-or-disabled"
+	// nativeQueueReasonOwnEntryHeadMoved: the App's queue entry pins a head
+	// the PR has since moved off (hivecommons/hive#22574).
+	nativeQueueReasonOwnEntryHeadMoved = "queue-entry-head-moved"
 
 	// Lanes passed to reconcileNativeQueueGate by callers outside the three
 	// authoring lanes.
@@ -166,7 +169,8 @@ func nativeQueueWithdrawReason(reason string) bool {
 		"label-removed", autoMergeReasonNoHiveQueueApproval, autoMergeReasonUntrustedQueueApproval,
 		"queue-approval-missing-head", "queue-approval-head-changed", "self-merge-ban", autoMergeReasonUntrustedMerger,
 		"changes-requested", autoMergeReasonHumanChangesRequested, contributorLaneReasonChangesRequested,
-		nativeQueueReasonPaused, "repo-auto-merge-disabled", relayLaneReasonDisabled,
+		prstage.ContributorLaneReasonNoDCO,
+		nativeQueueReasonPaused, nativeQueueReasonOwnEntryHeadMoved, "repo-auto-merge-disabled", relayLaneReasonDisabled,
 		"draft", "closed", releaseInProgressStatusContext, autoMergeReasonHumanMergePath, autoMergeReasonHumanMergeRequired,
 		// A queued promotion that no longer carries exactly the protected
 		// source tip's tree, or whose test merge does not (automerge_promotion_lane.go).
@@ -174,6 +178,9 @@ func nativeQueueWithdrawReason(reason string) bool {
 		// whenever the target moves, which a queue does all the time.
 		autoMergeReasonPromotionSourceMoved, autoMergeReasonPromotionNoLongerMatches, hgithub.PromotionReasonMergeTreeMismatch,
 		autoMergeReasonPromotionBehindTarget:
+		return true
+	}
+	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked {
 		return true
 	}
 	return strings.HasPrefix(reason, "label:do-not-merge") || strings.HasPrefix(reason, "excluded-label:") ||
@@ -207,8 +214,8 @@ func (c *Engine) nativeQueueEnabled(ctx context.Context, repo string, pr *gh.Pul
 // nativeQueueReasonAlreadyQueued starts the reason of a PR the lane found
 // already in GitHub's merge queue at its current head while GitHub reported
 // its mergeability unknown (nativeQueueEntryWhileUnknown). It is a
-// native-merge-queued reason, so the stage reads 100, but the lane evaluated
-// nothing on that pass: no admission, review or CI gate ran. The store reads
+// native-merge-queued reason, so the stage reads 100, but no admission,
+// review or CI gate ran. The store reads
 // the same constant to book the entry's exit as a hand-back, not a
 // regression (stagelabels.NativeQueueHandBack).
 const nativeQueueReasonAlreadyQueued = stagelabels.LaneReasonNativeQueueAlreadyQueued
@@ -263,6 +270,16 @@ func (c *Engine) nativeQueueEntryWhileUnknown(ctx context.Context, repo string, 
 		// rejection of its entry is still booked as a fall, not a hand-back
 		// (stagelabels.NativeQueueHandBack). The enqueuer is GitHub's
 		// answer, so this holds across a restart too.
+		owner, name, _ := strings.Cut(repo, "/")
+		ctx = hgithub.WithPRCommitList(ctx, owner, name, pr.GetNumber())
+		if reason, _ := c.linkedIssueGate(ctx, owner, name, pr); reason != "" {
+			if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked {
+				return reason
+			}
+		}
+		if reason, err := c.contributorDCOGate(ctx, owner, name, pr); err == nil && reason != "" {
+			return reason
+		}
 		return fmt.Sprintf("%s: queued (position %d, %s)", nativeQueueReason, e.Position, e.State)
 	}
 	return fmt.Sprintf("%s (position %d, %s)", nativeQueueReasonAlreadyQueued, e.Position, e.State)
@@ -547,6 +564,27 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 	if state.HeadRefOid != claim.Inputs["expect_sha"] {
 		return "head-changed-since-eval", nil
 	}
+	// The App's entry pins the head it was queued at (expectedHeadOid), and
+	// GitHub does not always drop it when the PR is pushed while its merge
+	// group runs: the older head then lands and the newer commits never do
+	// (hivecommons/hive#22574). An entry still standing for a head the hive
+	// did not queue is withdrawn; the next pass queues the current head.
+	if state.IsInMergeQueue {
+		if queued, moved := c.nativeQueueOwnEntryHeadMoved(claim.Repo, pr.GetNumber(), state.HeadRefOid); moved &&
+			ownNativeQueueEntry(state.MergeQueueEntry, botSlug(c.transport.AppBotLogin())) {
+			c.info("native merge queue entry holds an older head", "repo", claim.Repo, "pr", pr.GetNumber(), "queued_head", queued, "head", state.HeadRefOid)
+			owner, name, _ := strings.Cut(claim.Repo, "/")
+			live, err := c.withdrawOwnNativeQueueEntry(ctx, t, owner, name, pr, claim.Inputs["lane"], nativeQueueReasonOwnEntryHeadMoved, queued)
+			if err != nil {
+				return nativeQueueReasonRead, err
+			}
+			if strings.EqualFold(strings.TrimSpace(live), queued) {
+				return "head-changed-since-eval", nil
+			}
+			c.forgetNativeQueueOwnEntry(claim.Repo, pr.GetNumber())
+			return nativeQueueReasonOwnEntryHeadMoved, nil
+		}
+	}
 	// The queue already turned this exact head away. A behind head is
 	// updated on the next pass (nativeQueueSkipsCurrentBase,
 	// nativeQueueRejectedHeadBehind); any other head waits here instead of
@@ -736,13 +774,43 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 }
 
 // reconcileNativeQueueGate runs for the owning lane's rejected candidates,
-// including cheap prefilter holds. Never withdraw another actor's entry.
+// including cheap prefilter holds. Never withdraw another actor's entry, and
+// never withdraw for the queued lane's own authority an entry another lane
+// vouches for (hivecommons/hive#22294).
 func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo string, pr *gh.PullRequest, reason string) {
 	if c == nil || c.observeOnly {
 		return
 	}
 	t := c.nativeQueue(owner + "/" + repo)
-	if t == nil || pr == nil || pr.GetNodeID() == "" || !nativeQueueWithdrawReason(reason) {
+	if t == nil || pr == nil {
+		return
+	}
+	// A forge-state snapshot PR carries no node ID, yet the lane's outcome
+	// still vouches for (or stops vouching for) the head it evaluated.
+	vouches := c.nativeQueueVouchesOrShared()
+	key, head := stageKey(owner, repo, pr.GetNumber()), pr.GetHead().GetSHA()
+	vouches.note(key, lane, head, reason, c.clock())
+	if pr.GetNodeID() == "" {
+		return
+	}
+	// The App's entry holds an older head than the PR's (hivecommons/hive#22574):
+	// whatever the lane thinks of the new head, the entry would land the old
+	// one, so it is withdrawn whichever lane vouched for it. The live head is
+	// read first: a PR listed before the hive queued its current head must
+	// not take that entry out.
+	if queued, moved := c.nativeQueueOwnEntryHeadMoved(owner+"/"+repo, pr.GetNumber(), head); moved {
+		live, err := c.withdrawOwnNativeQueueEntry(ctx, t, owner, repo, pr, lane, nativeQueueReasonOwnEntryHeadMoved, queued)
+		if err != nil {
+			c.warn("native merge queue gate reconciliation failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", nativeQueueReasonOwnEntryHeadMoved, "error", err)
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(live), queued) {
+			c.info("native merge queue entry for an older head reconciled", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "queued_head", queued, "head", live, "lane", lane)
+			c.forgetNativeQueueOwnEntry(owner+"/"+repo, pr.GetNumber())
+		}
+		return
+	}
+	if !nativeQueueWithdrawReason(reason) {
 		return
 	}
 	// A base without a queue holds no entry to withdraw; reuse the probe
@@ -757,11 +825,35 @@ func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo
 	if lane == stageLaneContributor && c.trustedAuthorDecision(author, c.currentTrustedAuthorPolicy().RequireRole).Allowed {
 		return
 	}
+	// A missing or stale Hive queue approval says only that the queued lane
+	// cannot merge the PR. When the contributor or trusted-author lane let
+	// this head through every gate into the queue, the entry is that lane's:
+	// withdrawing it cancelled the merge group, and that lane enqueued it
+	// again on its next pass.
+	if lane == nativeQueueLaneQueued && queuedLaneAuthorityReason(reason) {
+		if other := vouches.otherLane(key, lane, head, c.clock()); other != "" {
+			c.debug("native merge queue entry kept", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "lane", lane, "reason", reason, "vouched_by", other)
+			return
+		}
+	}
+	if _, err := c.withdrawOwnNativeQueueEntry(ctx, t, owner, repo, pr, lane, reason, ""); err != nil {
+		c.warn("native merge queue gate reconciliation failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", reason, "error", err)
+	}
+}
+
+// withdrawOwnNativeQueueEntry takes this App's entry for pr out of the
+// merge queue through the mutation boundary and returns the PR head it read.
+// An entry another actor queued, or none, is left alone, and so is any entry
+// while the PR's head reads as keepHead (when keepHead is set).
+func (c *Engine) withdrawOwnNativeQueueEntry(ctx context.Context, t nativeQueueTransport, owner, repo string, pr *gh.PullRequest, lane, reason, keepHead string) (string, error) {
 	login := botSlug(c.transport.AppBotLogin())
 	if login == "" {
-		return
+		return "", nil
 	}
 	state, err := t.ReadNativeMergeQueue(ctx, pr.GetNodeID())
+	if err == nil && keepHead != "" && strings.EqualFold(strings.TrimSpace(state.HeadRefOid), keepHead) {
+		return state.HeadRefOid, nil
+	}
 	if err == nil && state.IsInMergeQueue && ownNativeQueueEntry(state.MergeQueueEntry, login) {
 		entryID := state.MergeQueueEntry.ID
 		withdrew := false
@@ -793,9 +885,7 @@ func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo
 			c.info("native merge queue entry withdrawn", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "lane", lane, "reason", reason, "entry", entryID)
 		}
 	}
-	if err != nil {
-		c.warn("native merge queue gate reconciliation failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", reason, "error", err)
-	}
+	return state.HeadRefOid, err
 }
 
 // Pausing a repo stops new merges, but GitHub may still hold entries from a

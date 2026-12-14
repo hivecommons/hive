@@ -90,6 +90,14 @@ type rawPRComment struct {
 	AuthorAssociation string              `json:"authorAssociation"`
 	State             string              `json:"state,omitempty"`
 	Author            *rawPRCommentAuthor `json:"author"`
+	// Commit is the commit a review was submitted on; only the feedback
+	// query (pr_feedback.go) asks for it, and only on reviews.
+	Commit *rawPRReviewCommit `json:"commit,omitempty"`
+}
+
+// rawPRReviewCommit is the commit a review was submitted on.
+type rawPRReviewCommit struct {
+	OID string `json:"oid"`
 }
 
 type rawPRCommentThread struct {

@@ -91,6 +91,15 @@ func paneShowsConsentScreen(pane string) bool {
 //
 // Stops when the main Claude Code input prompt appears ("esc to interrupt").
 func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
+	// Launch, re-adoption of a surviving pane and the stuck-consent watcher
+	// each start this loop; overlapping loops typed into the same menu and
+	// each logged their own timeout (hivecommons/hive#22991).
+	if !agent.promptDismissRunning.CompareAndSwap(false, true) {
+		m.logger.Debug("inference prompt dismissal already running", "agent", agent.Name)
+		return
+	}
+	defer agent.promptDismissRunning.Store(false)
+
 	const (
 		// promptFastPollWindow covers the launch window in which the consent
 		// screen normally appears (~5-8s after CLI start).
@@ -108,6 +117,7 @@ func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
 	}
 	deadline := start.Add(timeout)
 	lastPane := ""
+	lastSeen := ""
 
 	for time.Now().Before(deadline) {
 		interval := promptPollInterval
@@ -120,6 +130,7 @@ func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
 		if pane == "" {
 			continue
 		}
+		lastSeen = pane
 
 		// Bypass-permissions consent screen: handle first and explicitly,
 		// even if the pane is unchanged since the last poll (a mistimed
@@ -150,6 +161,7 @@ func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
 		// Main prompt visible — agent is ready
 		if strings.Contains(pane, "bypass permissions on") || strings.Contains(pane, "esc to interrupt") {
 			m.logger.Info("inference agent ready", "agent", agent.Name)
+			agent.promptDismissTimeoutWarned.Store(false)
 			return
 		}
 
@@ -191,7 +203,17 @@ func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
 		m.tmuxSendKeysForAgent(agent, "Enter")
 	}
 
-	m.logger.Warn("inference prompt dismissal timed out", "agent", agent.Name)
+	// Only a pane still showing a blocking menu is worth a WARN, and only
+	// once per wedge: an empty pane or a prompt without the known ready
+	// markers has nothing to dismiss, and repeats of the same timeout were
+	// self-reported fleet-wide as unclassified_error_repeated (#22991).
+	blocked := paneShowsConsentScreen(lastSeen)
+	if blocked && agent.promptDismissTimeoutWarned.CompareAndSwap(false, true) {
+		m.logger.Warn("inference prompt dismissal timed out", "agent", agent.Name)
+		return
+	}
+	m.logger.Debug("inference prompt dismissal timed out",
+		"agent", agent.Name, "pane_blocked", blocked, "pane_seen", lastSeen != "")
 }
 
 func (m *Manager) sleepDuringPromptDismiss(d time.Duration) {

@@ -55,6 +55,13 @@ func Render(c Cluster, target PR) string {
 	b.WriteString(MarkerFor(c))
 	b.WriteString("\n")
 
+	if c.UpstreamRef != "" {
+		renderUpstreamRef(&b, c)
+		b.WriteString("\n")
+		b.WriteString(disclaimer(c))
+		return advisory.NeutralizeMentions(b.String())
+	}
+
 	if c.BotSeries {
 		renderBotSeries(&b, c)
 	} else {
@@ -103,6 +110,24 @@ func renderOrdinary(b *strings.Builder, c Cluster, target PR) {
 	}
 }
 
+// renderUpstreamRef renders the shared-upstream-reference suggestion. Unlike
+// the file-set paths it posts on BOTH PRs and names no survivor: both authors
+// claimed the same port and neither can see the other from their own PR, and
+// #23767 explicitly leaves the choice of which to keep to a maintainer rather
+// than encoding a preference (earliest, or already-approved) in code.
+func renderUpstreamRef(b *strings.Builder, c Cluster) {
+	b.WriteString("### 🐝 Possible duplicate - shared upstream reference\n\n")
+	fmt.Fprintf(b, "These open PRs both cite `%s` and may port the same change:\n\n", c.UpstreamRef)
+	members := append([]PR(nil), c.Members()...)
+	sort.Slice(members, func(i, j int) bool { return members[i].Number < members[j].Number })
+	for _, m := range members {
+		fmt.Fprintf(b, "- #%d - %s\n", m.Number, cleanTitle(m.Title))
+	}
+	b.WriteString("\nA maintainer should pick one before both get full review. ")
+	b.WriteString("Which one wins is the maintainer's call; this note makes no preference.\n")
+	fmt.Fprintf(b, "\n**Evidence - shared upstream reference `%s`**\n", c.UpstreamRef)
+}
+
 func renderBotSeries(b *strings.Builder, c Cluster) {
 	b.WriteString("### 🐝 Superseded regeneration series\n\n")
 	fmt.Fprintf(b, "`%s` has %d open PRs regenerating the same file(s). This one is the newest, so the %d older one(s) are superseded by construction:\n\n",
@@ -123,8 +148,14 @@ func disclaimer(c Cluster) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	b.WriteString("**This is a suggestion, not a verdict.** Hive will not close, label, approve or merge anything here — a human decides.\n\n")
-	b.WriteString("It was produced by comparing changed-file sets across open PRs, which is a *candidate generator*: PRs that share a file are not necessarily the same work. ")
+	if c.UpstreamRef != "" {
+		b.WriteString("It was produced by matching upstream references cited in PR bodies across open PRs, which is a *candidate generator*: two PRs can cite one advisory without being the same work. ")
+	} else {
+		b.WriteString("It was produced by comparing changed-file sets across open PRs, which is a *candidate generator*: PRs that share a file are not necessarily the same work. ")
+	}
 	switch c.Confidence {
+	case ConfidenceSharedUpstreamRef:
+		b.WriteString("In this case both PR bodies cite the same upstream reference, a commit SHA, upstream PR, or advisory id, which is an explicit claim about what they port, not a file-set coincidence. Two PRs can still cite one advisory to fix different parts of it, so confirm before closing anything.\n")
 	case ConfidenceFindingIdentity:
 		b.WriteString("In this case the PRs carry the same deterministic finding identity (subject digest, predicate, normalized location), so line-number or wording drift did not split the finding. Confirm before closing anything.\n")
 	case ConfidenceIdenticalDiff:

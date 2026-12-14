@@ -152,6 +152,12 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 			}
 			return nil
 		},
+		// The agent the review-feedback sweep handed this PR's review to may
+		// answer its threads too, while the kick is current, even when another
+		// agent opened the PR (hivecommons/hive#22880).
+		RoutedPR: func(repo string, number int) (string, bool) {
+			return openReviewFeedbackStore(logger).RoutedAgentFor(repo, number, time.Now(), reviewfeedback.RoutedReplyWindow)
+		},
 		OnRefused: func(r proxy.ReviewWriteRefusal) {
 			recordRefusedReviewReply(openReviewFeedbackStore(logger), owners.owner, r, logger)
 		},
@@ -161,7 +167,8 @@ func newReviewThreadGuard(org func() string, botLogin func() string, logger *slo
 // recordRefusedReviewReply keeps a reply the proxy refused, or answered with
 // a retryable 503 (Transient), for the sweep's needs-human note. A transient
 // one names no PR: it is filed under the PR whose kick routed the comment it
-// answers, when the replying agent opened that PR, and dropped otherwise.
+// answers, when the replying agent opened that PR or that kick went to it,
+// and dropped otherwise.
 func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo string, number int) (string, bool), r proxy.ReviewWriteRefusal, logger *slog.Logger) {
 	if r.Number == 0 {
 		n, ok := 0, false
@@ -170,7 +177,8 @@ func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo strin
 		}
 		if ok {
 			agent, owned := owner(r.Repo, n)
-			ok = owned && strings.EqualFold(agent, r.Agent)
+			routed, current := store.RoutedAgentFor(r.Repo, n, r.At, reviewfeedback.RoutedReplyWindow)
+			ok = owned && (strings.EqualFold(agent, r.Agent) || (current && strings.EqualFold(routed, r.Agent)))
 		}
 		if !ok {
 			logger.Warn("review feedback: reply not kept: no routed PR of the agent's holds the comment it answers", "repo", r.Repo, "agent", r.Agent, "in_reply_to", r.InReplyTo, "transient", r.Transient)
@@ -264,6 +272,13 @@ type reviewRerequester interface {
 	RerequestReview(ctx context.Context, repo string, number int, reviewer, head string) error
 }
 
+// staleApprovalRerequester is the write the sweep needs to re-request a
+// reviewer whose approval predates the head (hivecommons/hive#22901). A
+// source without it skips the step.
+type staleApprovalRerequester interface {
+	RerequestStaleApproval(ctx context.Context, repo string, number int, reviewer, head string) error
+}
+
 // reviewRerequestMemory is the set of (PR, reviewer, head) keys the sweep
 // already re-requested in this process.
 type reviewRerequestMemory struct {
@@ -338,6 +353,41 @@ func (s reviewFeedbackSweep) rerequestAddressedReviews(ctx context.Context, repo
 	}
 }
 
+// rerequestStaleApprovals re-requests the review of each person whose
+// approval predates the head (github.StaleApprovals: a review on an earlier
+// commit, or an lgtm a later push took away), once per (reviewer, head), and
+// posts one short note saying so (hivecommons/hive#22901). A push after
+// approval otherwise could leave the PR stripped of Prow's lgtm and stalled
+// with nobody told. The hive never approves or re-labels on a person's behalf.
+func (s reviewFeedbackSweep) rerequestStaleApprovals(ctx context.Context, repo string, number int, fb github.PRFeedback, res *reviewFeedbackResult) {
+	head := strings.TrimSpace(fb.HeadSHA)
+	if head == "" || len(fb.StaleApprovals) == 0 {
+		return
+	}
+	rr, ok := s.Source.(staleApprovalRerequester)
+	if !ok {
+		return
+	}
+	for _, sa := range fb.StaleApprovals {
+		key := reviewRerequestKey(repo, number, sa.Reviewer, head)
+		if sa.Rerequested || s.Rerequests.has(key) {
+			continue
+		}
+		if err := rr.RerequestStaleApproval(ctx, repo, number, sa.Reviewer, head); err != nil {
+			res.Errors++
+			s.Logger.Warn("review feedback: could not re-request a stale approver, retrying next pass", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "error", err)
+			continue
+		}
+		if err := s.Source.CreateIssueComment(ctx, repo, number, github.StaleApprovalNote(sa, head)); err != nil { // writeback:solicited the reviewer's own approval on this hive-authored PR, now stale on a new head
+			s.Logger.Warn("review feedback: re-requested a stale approver but the note was not posted, retrying next pass", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "error", err)
+			continue
+		}
+		s.Rerequests.add(key)
+		res.Rerequested++
+		s.Logger.Info("review feedback: approval predates the head, reviewer re-requested", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "via", sa.Via, "approved", sa.ApprovedSHA, "review", sa.ReviewID)
+	}
+}
+
 // reviewFeedbackResult counts one pass, for tests and the summary line.
 type reviewFeedbackResult struct {
 	Checked, Kicked, Debounced, CapReached, NeedsHuman, Errors int
@@ -365,6 +415,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 		n = len(keys)
 	}
 	res.NextCursor = (start + n) % len(keys)
+	busyAgents := map[string]error{}
 	for i := 0; i < n; i++ {
 		key := keys[(start+i)%len(keys)]
 		repo, number, ok := parse(key)
@@ -386,6 +437,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 			continue
 		}
 		s.rerequestAddressedReviews(ctx, repo, number, fb, &res)
+		s.rerequestStaleApprovals(ctx, repo, number, fb, &res)
 		s.answerCommandRequests(ctx, repo, number, fb.CommandRequests)
 		if s.Rules != nil {
 			s.applyRuleReplies(repo, number, fb.HiveReplies)
@@ -439,16 +491,20 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 				}
 				continue
 			}
-			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, d.Items, recorded, s.Rules != nil)
-			if err := s.Kicker.Kick(route.Agent, brief); err != nil {
-				level := slog.LevelWarn
-				if isSharedPoolBusyErr(err) {
-					level = slog.LevelInfo
-				}
-				s.Logger.Log(ctx, level, "review feedback: kick undeliverable, retrying next pass", "repo", repo, "pr", number, "agent", route.Agent, "error", err)
+			if busyErr, busy := busyAgents[route.Agent]; busy {
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, busyErr)
 				continue
 			}
-			if err := s.Store.RecordKickHead(key, d.Items, fb.HeadSHA, s.Now); err != nil {
+			prov := reviewfeedback.Authorship(route.Agent, fb.AuthorLogin, fb.Body)
+			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, prov, d.Items, recorded, s.Rules != nil)
+			if err := s.Kicker.Kick(route.Agent, brief); err != nil {
+				if isKickBackpressureErr(err) {
+					busyAgents[route.Agent] = err
+				}
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, err)
+				continue
+			}
+			if err := s.Store.RecordKickRouted(key, d.Items, fb.HeadSHA, route.Agent, s.Now); err != nil {
 				s.Logger.Warn("review feedback: could not persist handled ids; a later pass may re-kick", "repo", repo, "pr", number, "error", err)
 			}
 			if len(recorded) > 0 {

@@ -137,16 +137,37 @@ func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
 // and kick-driven (the same filter as review.reviewCapableAgents), sorted.
 func (c *Config) dispatchedReviewerBases() []string {
 	var bases []string
-	for name, ac := range c.EnabledAgents() {
-		if ac.ReplicaOf != "" || ac.Paused || ac.OnDemand || !ac.UsesGovernorKick() {
-			continue
-		}
+	for name, ac := range c.KickedBaseAgents() {
 		if c.reviewerAdmitted(name, ac) {
 			bases = append(bases, name)
 		}
 	}
 	sort.Strings(bases)
 	return bases
+}
+
+// KickedBaseAgents returns the enabled agents the hive drives on its own:
+// not a replica, not paused or on-demand, and kick-driven. Nil-safe.
+func (c *Config) KickedBaseAgents() map[string]AgentConfig {
+	out := map[string]AgentConfig{}
+	if c == nil {
+		return out
+	}
+	for name, ac := range c.EnabledAgents() {
+		if ac.ReplicaOf != "" || ac.Paused || ac.OnDemand || !ac.UsesGovernorKick() {
+			continue
+		}
+		out[name] = ac
+	}
+	return out
+}
+
+// HasDispatchedReviewer reports whether any enabled agent receives review
+// kicks, by the same filter as dispatchedReviewerBases. The ACMM "hive
+// recommends" check reads it to tell whether the hive's own review-fix loop
+// covers a repository (hivecommons/hive#21515). Nil-safe.
+func (c *Config) HasDispatchedReviewer() bool {
+	return c != nil && len(c.dispatchedReviewerBases()) > 0
 }
 
 // ExpectedReviewHeads lists every head key the swarm dispatches each

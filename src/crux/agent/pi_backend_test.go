@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/internal/testutil"
 )
 
@@ -47,7 +48,11 @@ func TestDockerfileInstallsPiCLI(t *testing.T) {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
 	text := string(body)
-	for _, want := range []string{"ARG PI_VERSION=", "@earendil-works/pi-coding-agent@${PI_VERSION}"} {
+	for _, want := range []string{
+		"ARG PI_VERSION=", "@earendil-works/pi-coding-agent@${PI_VERSION}",
+		// The Kiro API-key provider ships pinned and loads via piLaunchCmd.
+		"ARG PI_KIRO_API_VERSION=", "\"pi-kiro-api@${PI_KIRO_API_VERSION}\"",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Dockerfile must install pi CLI; missing %q", want)
 		}
@@ -55,11 +60,46 @@ func TestDockerfileInstallsPiCLI(t *testing.T) {
 }
 
 func TestPiLaunchCommandPassesModelFlag(t *testing.T) {
+	withPiKiroExtensionDir(t, filepath.Join(t.TempDir(), "absent"))
 	if got, want := backendLaunchCmd("pi", "gpt-5.6-luna", "pi", false, ""), "pi --model gpt-5.6-luna"; got != want {
 		t.Fatalf("pi launch path must invoke pi with --model: got %q, want %q", got, want)
 	}
 	// An empty model omits the flag rather than emitting a bare --model.
 	if got, want := backendLaunchCmd("pi", "", "pi", false, ""), "pi"; got != want {
 		t.Fatalf("pi launch with no model = %q, want %q", got, want)
+	}
+}
+
+func withPiKiroExtensionDir(t *testing.T, dir string) {
+	t.Helper()
+	prev := piKiroExtensionDir
+	piKiroExtensionDir = dir
+	t.Cleanup(func() { piKiroExtensionDir = prev })
+}
+
+func TestPiLaunchCommandLoadsImageKiroProvider(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pi-kiro-api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"pi-kiro-api"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withPiKiroExtensionDir(t, dir)
+	want := "pi --model kiro-api-key/claude-sonnet-4.5 -e " + dir
+	if got := backendLaunchCmd("pi", "kiro-api-key/claude-sonnet-4.5", "pi", false, ""); got != want {
+		t.Fatalf("default pi launch must load the image pi-kiro-api provider: got %q, want %q", got, want)
+	}
+	if got := toolRulesToLaunchCmd("pi", "kiro-api-key/claude-sonnet-4.5", "pi", &config.ToolsConfig{}, false, ""); got != want {
+		t.Fatalf("tools-config pi launch must load the image pi-kiro-api provider: got %q, want %q", got, want)
+	}
+}
+
+func TestPiLaunchCommandSkipsMissingKiroProvider(t *testing.T) {
+	// A failed image install leaves no package: pi must still launch, without
+	// an -e flag pointing at a path that does not exist.
+	withPiKiroExtensionDir(t, filepath.Join(t.TempDir(), "pi-kiro-api"))
+	if got, want := toolRulesToLaunchCmd("pi", "m", "pi", &config.ToolsConfig{}, false, ""), "pi --model m"; got != want {
+		t.Fatalf("pi launch without the provider package = %q, want %q", got, want)
 	}
 }

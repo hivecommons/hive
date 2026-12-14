@@ -21,9 +21,9 @@ on:
   # v5" — there is no v4 behavior to mirror for this workflow.
   push:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - 'Justfile'
       - 'src/scripts/check-podman-contract.sh'
@@ -31,9 +31,9 @@ on:
       - '.github/workflows/podman-contract.yml'
   pull_request:
     branches:
-      - v4
       - v5
       - v6
+      - v7
     paths:
       - 'Justfile'
       - 'src/scripts/check-podman-contract.sh'

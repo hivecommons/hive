@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
@@ -24,6 +27,19 @@ import (
 // starting it (tests never sweep the machine's real /data).
 func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Janitor)) {
 	s := datajanitor.FromConfig(b.cfg.Data, datajanitor.DefaultDataRoot, datajanitor.Getenv)
+	// The shared sandbox venv cache is configured under agent_sandbox (the
+	// executor owns it); the janitor only needs to know where it is and how
+	// big it may get (hivecommons/hive#21499).
+	venvEnabled, venvDir, venvMaxEntries, venvMaxBytes := b.cfg.AgentSandbox.SandboxVenvCache()
+	if venvEnabled {
+		s.VenvCacheDir = sandbox.VenvCacheRoot(venvDir, filepath.Join(datajanitor.DefaultDataRoot, "agents"))
+		s.VenvCacheMaxEntries = venvMaxEntries
+		s.VenvCacheMaxBytes = venvMaxBytes
+	} else {
+		s.VenvCacheDir = ""
+		s.VenvCacheMaxEntries = 0
+		s.VenvCacheMaxBytes = 0
+	}
 	// Never prune governor log backups sooner than the governor's own
 	// max_age_days keeps them; the logs rule shares its directory.
 	if govDays := datajanitor.Days(b.cfg.Governor.Logging.MaxAgeDays); s.LogRetention > 0 && govDays > s.LogRetention {
@@ -32,6 +48,7 @@ func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Ja
 	j := datajanitor.New(s, b.logger,
 		datajanitor.WithRemover(dashboard.RemoveTree),
 		datajanitor.WithAgents(b.agentNamesForJanitor),
+		datajanitor.WithAgentBusy(b.agentBusyForJanitor),
 		datajanitor.WithExtra(func(context.Context) { b.runSessionPrunes() }),
 	)
 	b.dataJanitor = j
@@ -115,6 +132,30 @@ func (b *boot) agentNamesForJanitor() (known, removed []string) {
 	return known, removed
 }
 
+// agentBusyForJanitor reports whether an agent is live for the
+// agent_node_modules rule (hivecommons/hive#22446): its process is running (so
+// its tmux session is up) or a kick is in flight. Anything unknown, including
+// a nil runtime, answers true, so the janitor keeps a dependency tree it
+// cannot prove idle. GetStatusFast avoids the pane capture the status paths
+// do.
+func (b *boot) agentBusyForJanitor(name string) bool {
+	mgr := b.agentMgr
+	if mgr == nil {
+		return true
+	}
+	p, err := mgr.GetStatusFast(name)
+	if err != nil || p == nil {
+		return true
+	}
+	if p.State == crux.StateRunning || p.TurnInFlight() {
+		return true
+	}
+	if d, ok := mgr.KickDispatchState(name); ok && d.Pending() {
+		return true
+	}
+	return false
+}
+
 // dataVolumeForHeartbeat reports /data's size and the janitor's last run to
 // the hub. Nil until the janitor has measured the volume once.
 func (b *boot) dataVolumeForHeartbeat() *spoke.DataVolumeReport {
@@ -128,6 +169,7 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 	if st.Usage == nil {
 		return nil
 	}
+	relabel := st.Usage.RelabelApplies
 	r := &spoke.DataVolumeReport{
 		Bytes:         st.Usage.Bytes,
 		Files:         st.Usage.Files,
@@ -135,8 +177,22 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		Percent:       st.Usage.Percent,
 		GuardPercent:  st.SizeGuard.ThresholdPercent,
 		GuardTripped:  st.SizeGuard.Tripped,
+		GuardFiles:    st.SizeGuard.ThresholdFiles,
+		GuardReason:   st.SizeGuard.Reason,
+		GuardStuck:    st.SizeGuard.Stuck,
 		DryRun:        st.DryRun,
 		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
+		Source:        st.Usage.Source,
+		// Always set, so the hub can tell false from an older spoke.
+		RelabelApplies: &relabel,
+	}
+	if len(st.SizeGuard.TopDirs) > 0 {
+		r.GuardTopDirs = make([]spoke.DataVolumeTopDir, len(st.SizeGuard.TopDirs))
+		for i, dir := range st.SizeGuard.TopDirs {
+			r.GuardTopDirs[i] = spoke.DataVolumeTopDir{
+				Path: dir.Path, Files: dir.Files, Rule: dir.Rule, Partial: dir.Partial,
+			}
+		}
 	}
 	if st.LastRun != nil {
 		r.LastRunFreedBytes = st.LastRun.FreedBytes

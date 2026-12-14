@@ -135,6 +135,7 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		IndependentControl: isIndependentCIControl(cfg, pr),
 		TransientTriaged:   red && pr.TransientCITriaged,
 		RequiredGreen:      !red && requiredChecksGreenOnly(pr),
+		AwaitingDecision:   needsDecisionParkLabel(pr.Labels) != "",
 	}
 }
 
@@ -530,6 +531,7 @@ func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held b
 	fmt.Fprintf(&b, "comment with the evidence that ends with the transient_marker printed by\n  hive-baseline-check.sh %s '<failing check>' %d --json\n", o.Repo, o.Number)
 	b.WriteString("(one per failing check), then end the turn. Once every failing check carries one, Hive\n")
 	b.WriteString("re-runs the failed jobs itself, once.\n")
+	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and ends with \"Reply `/hive decision …` to unblock it.\" (the exact reply), then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
 	if o.HeadSHA != "" {
 		fmt.Fprintf(&b, "\nhead: %s\n", o.HeadSHA)
 	}
@@ -589,6 +591,32 @@ func mergeReEngageHook(cfg *config.Config, kicker fixKicker, available func(stri
 	}
 }
 
+// agentNoteHook records every agent note the issue-request relay posts in the
+// escalation store, against the PR's tracked red head: a note saying that
+// head is blocked on a person's decision holds re-dispatch while the PR is
+// parked for it, and the escalation comment quotes the latest note
+// (hivecommons/hive#22265). A disabled escalation subsystem yields nil.
+func agentNoteHook(cfg *config.Config) github.AgentNoteFunc {
+	if cfg.Escalation.Disabled {
+		return nil
+	}
+	return func(repo string, number int, agent, body string) {
+		if !strings.Contains(repo, "/") && cfg.Project.Org != "" {
+			repo = cfg.Project.Org + "/" + repo
+		}
+		getEscalationStore().RecordAgentNote(repo, number, agent, body)
+	}
+}
+
+// agentNoteOn is the latest agent note recorded on the observed head, nil
+// when there is none.
+func agentNoteOn(o escalation.Observation) *escalation.AgentNote {
+	if n, ok := getEscalationStore().AgentNoteOn(o.Repo, o.Number, o.HeadSHA); ok {
+		return &n
+	}
+	return nil
+}
+
 // deliverReEngagement is the one place a fix re-dispatch is both SENT and
 // COUNTED. It resolves a reachable fixer, checks the budget without spending
 // it, delivers the kick, and only records the attempt once the kick was
@@ -636,10 +664,10 @@ func deliverReEngagement(
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
 			level := slog.LevelWarn
-			// Pool contention is expected backpressure: retry on a later sweep.
-			// Keep it below WARN so slogfeed does not file a runtime defect
-			// for a healthy shared pool refusing another session (#15350).
-			if isSharedPoolBusyErr(err) {
+			// Active-turn and pool contention are expected backpressure: retry on
+			// a later sweep. Keep below WARN so slogfeed does not file a runtime
+			// defect for a busy agent or healthy shared pool (#15350, #23575).
+			if isKickBackpressureErr(err) {
 				level = slog.LevelInfo
 			}
 			logger.Log(context.Background(), level, "re-engagement kick undeliverable; budget not charged",
@@ -653,6 +681,80 @@ func deliverReEngagement(
 	}
 	store.RecordReEngagement(o.Repo, o.Number)
 	return true
+}
+
+// deliverDiagnosedFix sends the one extra fix dispatch a PR the hive
+// escalated at the fix-loop cap earns once a hive agent's triage names the
+// fix (escalation.NoteNamesFix), carrying that diagnosis in the kick. The
+// grant is spent only when the kick is delivered, and never again for the
+// same escalation: the PR keeps needs-human, a green head lifts it through
+// the ordinary un-park, and a still red head stays with the person
+// (hivecommons/hive#23854). A diagnosis written against an older head is not
+// delivered: its line numbers may be stale after a push.
+func deliverDiagnosedFix(
+	cfg *config.Config,
+	store *escalation.Store,
+	o escalation.Observation,
+	kicker fixKicker,
+	available func(string) bool,
+	logger *slog.Logger,
+) {
+	note, ok := store.DiagnosedFixDue(o.Repo, o.Number)
+	if !ok || kicker == nil {
+		return
+	}
+	if note.SHA != "" && o.HeadSHA != "" && note.SHA != o.HeadSHA {
+		if logger != nil {
+			logger.Info("diagnosed fix skipped: head moved since the diagnosis",
+				"repo", o.Repo, "pr", o.Number, "diagnosed_sha", note.SHA, "head_sha", o.HeadSHA)
+		}
+		return
+	}
+	fixer := resolveRedPRFixer(cfg, o.Agent, available)
+	if fixer == "" {
+		return
+	}
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
+		diagnosedFixKickSection(note)
+	if err := kicker.Kick(fixer, kick); err != nil {
+		if logger != nil {
+			// Same level policy as deliverReEngagement: backpressure stays at
+			// INFO so slogfeed does not file a defect for a busy agent.
+			level := slog.LevelWarn
+			if isKickBackpressureErr(err) {
+				level = slog.LevelInfo
+			}
+			logger.Log(context.Background(), level, "diagnosed fix kick undeliverable; grant not spent",
+				"repo", o.Repo, "pr", o.Number, "agent", fixer, "error", err)
+		}
+		return
+	}
+	store.RecordDiagnosedFixSent(o.Repo, o.Number)
+	if logger != nil {
+		logger.Info("escalated PR: one diagnosed fix dispatched",
+			"repo", o.Repo, "pr", o.Number, "agent", fixer, "diagnosed_by", note.Agent)
+	}
+}
+
+// diagnosedFixKickSection tells the fixer why an escalated PR is being
+// dispatched and quotes the diagnosis it must apply.
+func diagnosedFixKickSection(n escalation.AgentNote) string {
+	var b strings.Builder
+	who := "a hive agent"
+	if n.Agent != "" {
+		who = "`" + n.Agent + "`"
+	}
+	fmt.Fprintf(&b, "\nThis PR carries `%s`: the fix loop escalated it at its cap. After the escalation %s posted a FIX_DIFF diagnosis naming the fix, so the hive grants this ONE more fix pass. Apply the diagnosis below, push to the same branch, and leave the `%s` label in place: it comes off by itself once CI is green on the head. If the diagnosis does not hold, comment on the PR saying why and push nothing more; no further automated pass follows.\n\n", escalation.NeedsHumanLabel, who, escalation.NeedsHumanLabel)
+	b.WriteString("Diagnosis:\n\n")
+	for _, line := range strings.Split(n.Text, "\n") {
+		if line == "" {
+			b.WriteString(">\n")
+			continue
+		}
+		b.WriteString("> " + line + "\n")
+	}
+	return b.String()
 }
 
 // reapStuckRedPRs is Fix #4: the governor's backstop sweep. For each
@@ -688,7 +790,9 @@ func reapStuckRedPRs(
 		key := escalation.Key(o.Repo, o.Number)
 		if escalatedPRs[key] {
 			// Already handed to a human (needs-human label); kick builders skip
-			// it and we must not re-dispatch automated fixes.
+			// it and we must not re-dispatch automated fixes, except the one
+			// dispatch a fix-naming diagnosis earns (hivecommons/hive#23854).
+			deliverDiagnosedFix(cfg, store, o, kicker, available, logger)
 			continue
 		}
 		if !store.StaleRed(o.Repo, o.Number, o.HeadSHA) {
@@ -818,6 +922,7 @@ func runEscalationSweep(
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
 			NoPusher:      r.NoPusher,
+			AgentNote:     agentNoteOn(o),
 		}
 		body := escalation.CommentBody(ev)
 		afterReviewerPass := false
@@ -969,6 +1074,13 @@ const supersessionSweepInterval = 15 * time.Minute
 // runs per pair, so it runs on the supersession cadence.
 const duplicateFixSweepInterval = 15 * time.Minute
 
+// overlapLabelSweepInterval is the minimum spacing between sweeps that clear
+// a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
+// PRs already carrying the label, so it is cheap enough to run on the
+// supersession cadence and close the gap the workflow's events leave when a
+// sibling turns DIRTY.
+const overlapLabelSweepInterval = 15 * time.Minute
+
 // sharedCIRerunInterval is the minimum spacing between shared-CI rerun
 // sweeps. Each pass lists recently closed issues per repo and only walks open
 // PRs when a [shared-ci] incident closed inside the lookback window, so it
@@ -1001,12 +1113,20 @@ const rotationTrigger = "provider-rotation"
 // nothing has headroom, pause it loudly (strand). Stranded agents are
 // auto-resumed when their provider recovers headroom. Never runs mid-task:
 // only idle agents are candidates.
+//
+// Providers whose probe fails open, or that have none, use the availability
+// observed from their agents' own failures (#21342). When no probed provider
+// has headroom, governor.rotation.fallback_ladder targets are tried in order
+// before stranding, and each agent's own backend and model are restored after
+// the fallback hold window.
 func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.Manager, gov *governor.Governor, agentMgr crux.Runtime, logger *slog.Logger) {
 	if rotMgr == nil || !cfg.Governor.Rotation.Enabled {
 		return
 	}
 	govState := gov.GetState()
-	for name, proc := range agentMgr.AllStatuses() {
+	statuses := agentMgr.AllStatuses()
+	rotMgr.SetObservedAvailability(rotation.ObservedAvailabilityFromProcesses(statuses))
+	for name, proc := range statuses {
 		backend := proc.Config.Backend
 		if proc.BackendOverride != "" {
 			backend = proc.BackendOverride
@@ -1036,11 +1156,43 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 			cadenceS = int(interval / time.Second)
 		}
 
+		if a, due := rotMgr.FallbackRestoreDue(name); due {
+			restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
+			continue
+		}
+
 		if !rotMgr.Exhausted(backend) {
 			continue
 		}
-		next := rotMgr.NextBackendForCadence(name, backend, cadenceS)
+		_, onLadder := rotMgr.FallbackFor(name)
+		next := ""
+		if !onLadder {
+			next = rotMgr.NextBackendForCadence(name, backend, cadenceS)
+		}
 		if next == "" {
+			if target, idx, ok := rotMgr.NextFallback(name, backend); ok {
+				if err := agentMgr.SetBackendOverride(name, target.Backend); err != nil {
+					logger.Warn("rotation: fallback backend override failed", "agent", name, "to", target.Backend, "error", err)
+					continue
+				}
+				if err := agentMgr.SetModelOverride(name, target.Model); err != nil {
+					logger.Warn("rotation: fallback model override failed", "agent", name, "model", target.Model, "error", err)
+					// Undo the backend move so the agent never runs the fallback
+					// model on the wrong backend; the next cycle retries.
+					if rerr := agentMgr.SetBackendOverride(name, proc.BackendOverride); rerr != nil {
+						logger.Warn("rotation: fallback backend rollback failed", "agent", name, "error", rerr)
+					}
+					continue
+				}
+				rotMgr.RecordFallback(name, idx, backend, proc.BackendOverride, proc.ModelOverride)
+				logger.Info("rotation: moved agent down fallback ladder", "agent", name, "from", backend, "to", target.Backend, "model", target.Model, "rung", idx)
+				continue
+			}
+			if a, ok := rotMgr.FallbackFor(name); ok {
+				// Ladder spent: put the agent back on its own backend so the
+				// strand below auto-resumes when that provider recovers.
+				restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
+			}
 			// Strand loudly: pause so the agent burns nothing until a
 			// provider recovers; the loop above auto-resumes it.
 			if err := agentMgr.Pause(name, rotationTrigger, "no provider has headroom (RFC #3958)"); err != nil {
@@ -1056,6 +1208,22 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 		}
 		logger.Info("rotation: moved agent to new backend", "agent", name, "from", backend, "to", next)
 	}
+}
+
+// restoreRotationFallback puts an agent parked on the rotation fallback ladder
+// back on its own backend and model overrides (#21342).
+func restoreRotationFallback(agentMgr crux.Runtime, rotMgr *rotation.Manager, name string, a rotation.FallbackAssignment, logger *slog.Logger) {
+	if err := agentMgr.SetBackendOverride(name, a.OrigBackendOverride); err != nil {
+		logger.Warn("rotation: fallback restore failed", "agent", name, "to", a.OrigBackend, "error", err)
+		return
+	}
+	if err := agentMgr.SetModelOverride(name, a.OrigModelOverride); err != nil {
+		// Keep the assignment so the next cycle retries the restore.
+		logger.Warn("rotation: fallback model restore failed", "agent", name, "error", err)
+		return
+	}
+	rotMgr.ClearFallback(name)
+	logger.Info("rotation: restored agent from fallback ladder", "agent", name, "backend", a.OrigBackend)
 }
 
 // runAutoMergeSweepIfDue runs the governor's automerge sweep: the queued,
@@ -1183,6 +1351,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		IntegrationAdmission:     dashSrv.IntegrationNativeAdmission,
 		IntegrationExecution:     dashSrv.IntegrationExecutionRoute,
 		IntegrationFilesObserved: dashSrv.IntegrationObserveFiles,
+		SelfSatisfyAudit:         selfSatisfyAuditFunc(func() *dashboard.Server { return dashSrv }),
 		// Review gate (#12592): the gate the ticker engine gets (main.go).
 		// Without it this engine's trusted-author lane merged a head
 		// governor.review_gate.mode: enforce (or review.require_approval)
@@ -1346,6 +1515,7 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		MaxActions:          github.DefaultSupersessionSweepMaxActions,
 		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
 		GracePeriod:         supersessionCfg.GracePeriod,
+		HumanChangeRequests: review.DefaultHumanChangeRequests(),
 		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
 		ACMMLevelForRepo: func(repo string) int {
 			if cfg == nil {
@@ -1432,6 +1602,41 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 }
 
+// runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
+// every sibling the overlap comment names is closed, merged or unmergeable
+// (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
+// that cannot land. The label itself is informational; removing it lets the
+// normal approval path proceed.
+func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
+	if ghClient == nil {
+		return
+	}
+	now := time.Now()
+	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < overlapLabelSweepInterval {
+		return
+	}
+	if lastRun != nil {
+		*lastRun = now
+	}
+	result, err := ghClient.SweepOverlapLabels(ctx, github.OverlapLabelSweepOptions{
+		MaxActions: github.DefaultOverlapLabelSweepMaxActions,
+		Audit: func(event github.OverlapLabelEvent) {
+			if dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, pr=%d, action=%s, reason=%s", event.Repo, event.Number, event.Action, event.Reason)
+			dashSrv.AuditLogRecord("system", github.OverlapLabelSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
+		},
+	})
+	if err != nil {
+		logger.Warn("overlap-label sweep failed", "error", err)
+		return
+	}
+	if result.Scanned > 0 {
+		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
+	}
+}
+
 // runSharedCIRerunSweepIfDue re-runs failed jobs on open PRs deferred to a
 // [shared-ci] incident that has since closed (hivecommons/hive#12253), at most
 // once per sharedCIRerunInterval. Gates and dedupe live in
@@ -1443,6 +1648,15 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	if cfg != nil && !cfg.SharedCIRerun.IsEnabled() {
 		return
 	}
+	// CI pressure (#22650): enforce parks the shared-CI re-runs on each
+	// repo whose queue is busy or worse (SkipRepo, before any API call).
+	// When every watched repo is parked the sweep returns without spending
+	// its interval, so the re-runs go out on the first sweep after the
+	// level drops; otherwise the parked repos wait for the next sweep.
+	gate := newCIPressureGate(cfg, "shared_ci_rerun", logger)
+	if cfg != nil && gate.allParked(cfg.ActiveRepos()) {
+		return
+	}
 	now := time.Now()
 	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < sharedCIRerunInterval {
 		return
@@ -1451,7 +1665,8 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 		*lastRun = now
 	}
 	result, err := ghClient.SweepSharedCIReruns(ctx, github.SharedCIRerunOptions{
-		MaxPRs: github.DefaultSharedCIRerunMaxPRs,
+		MaxPRs:   github.DefaultSharedCIRerunMaxPRs,
+		SkipRepo: gate.parked,
 		Audit: func(event github.SharedCIRerunEvent) {
 			if dashSrv == nil {
 				return
@@ -1500,8 +1715,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
-	// lines name, and lifts that hold once they land.
-	prRes, err := ghClient.SweepBlockedPRDependencies(ctx, github.BlockedSweepOptions{Repos: repos})
+	// lines name, and optionally waits for builds after they land.
+	prRes, err := ghClient.SweepBlockedPRDependencies(ctx, github.BlockedSweepOptions{Repos: repos, WaitForBaseChecks: cfg.WaitForBaseChecks})
 	if err != nil {
 		logger.Warn("blocked PR dependency sweep: a repository could not be listed", "error", err)
 	}
@@ -1606,6 +1821,8 @@ func sentinelSweepOptions(cfg, live *config.Config, ghClient *github.Client, das
 		TrustedAuthorsBlock: sc.TrustedAuthorsBlock,
 		RepoAllowed:         sc.RepoAllowed,
 		MaxActions:          sc.MaxActionsOrDefault(),
+		// sentinel.auto_refine (#22248): opt-in, default off.
+		AutoRefine: sc.AutoRefine,
 		Audit: func(event github.SentinelSweepEvent) {
 			if dashSrv == nil {
 				return
@@ -1617,6 +1834,28 @@ func sentinelSweepOptions(cfg, live *config.Config, ghClient *github.Client, das
 				detail := fmt.Sprintf("repo=%s, pr=%d, author=%s, head=%s, cleared_head=%s",
 					event.Repo, event.Number, event.Author, event.HeadSHA, event.ClearedHead)
 				dashSrv.AuditLogRecord("system", github.SentinelAlertClearedAuditAction, detail, "", event.Repo, event.Number)
+				return
+			}
+			if event.Released {
+				// A maintainer released a sentinel hold as reviewed-benign;
+				// the sweep honoured it and recorded the (path, shape)
+				// pairs for the Security tab's refinement proposals
+				// (#22246). Nothing was written to GitHub for the release.
+				detail := fmt.Sprintf("repo=%s, pr=%d, author=%s, head=%s, released_by=%s, paths=%s",
+					event.Repo, event.Number, event.Author, event.HeadSHA, event.ReleasedBy, event.ReleaseRecordSummary())
+				dashSrv.AuditLogRecord("system", "sentinel-release", detail, "", event.Repo, event.Number)
+				// Opt-in auto-refinement (#22248): every pair refined
+				// because of this release is audited with the releases
+				// at distinct heads that backed it; the journal on the
+				// Security tab carries the same list and its Revert.
+				for _, auto := range event.AutoRefined {
+					supporting := make([]string, 0, len(auto.Releases))
+					for _, rel := range auto.Releases {
+						supporting = append(supporting, fmt.Sprintf("%s#%d@%s by %s", rel.Repo, rel.Number, rel.Head, rel.ReleasedBy))
+					}
+					autoDetail := fmt.Sprintf("path=%s, shape=%s, releases=%s", auto.Path, auto.Shape, strings.Join(supporting, "; "))
+					dashSrv.AuditLogRecord("system", "sentinel-auto-refine", autoDetail, "", event.Repo, event.Number)
+				}
 				return
 			}
 			// Findings the write-back gate refused still reach the Security
@@ -1694,8 +1933,8 @@ func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg, li
 	if dashSrv != nil && cfg.Dashboard.Matrix.Active() {
 		dashSrv.RecordMatrixIngest(time.Now(), matrixIngestInterval)
 	}
-	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || result.Seen > 0 {
-		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
+	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || len(result.Released) > 0 || result.Seen > 0 {
+		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "released", len(result.Released), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
 	}
 	hookDispatcher().Fire(context.Background(), hooks.Payload{
 		Transition: hooks.TransitionSweepCompleted,
@@ -1725,6 +1964,9 @@ func logSentinelResult(result *github.SentinelSweepResult, logger *slog.Logger) 
 	}
 	for _, ev := range result.Cleared {
 		logger.Info("sentinel cleared alert on clean head", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "cleared_head", ev.ClearedHead)
+	}
+	for _, ev := range result.Released {
+		logger.Info("sentinel release observed", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "released_by", ev.ReleasedBy, "recorded", ev.ReleaseRecordSummary())
 	}
 }
 
@@ -1847,6 +2089,11 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
+		// `/hive decision reroute` on a PR parked for a decision runs the
+		// dashboard's Reroute (hivecommons/hive#23077).
+		PRReroute: func(ctx context.Context, repo string, number int, actor, to string) string {
+			return dashSrv.RerouteFromDecision(ctx, repo, number, actor, to)
+		},
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return
@@ -2134,6 +2381,14 @@ func applyDuplicatePRGuard(
 		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()
+	// hivecommons/hive#23568: a released Spek RFC (approved-direction on a
+	// hive-filed RFC carrying a plan) gets its planned children filed in
+	// dependency order, each with its sub-issue and blocked-by links.
+	releaseCtx, releaseCancel := context.WithTimeout(ctx, issueStageSyncTimeout)
+	if sr := github.ReleaseSpekRFCs(releaseCtx, ghClient, ghSweepView, logger); sr.Filed+sr.Edited+sr.Errors > 0 {
+		logger.Info("spek RFCs released", "checked", sr.Checked, "filed", sr.Filed, "edited", sr.Edited, "errors", sr.Errors)
+	}
+	releaseCancel()
 	// Closing an issue is irreversible: refuse while the snapshot is stale and
 	// re-read an item whose copy is older than DecisionFreshnessBound.
 	runCloseOnMergeSweep(github.WithIrreversibleGuard(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now)), cfg, ghClient, ledger, logger)
@@ -2449,6 +2704,7 @@ func installReviewBots(client *github.Client, cfg *config.Config, logger *slog.L
 	}
 	client.SetReviewBots(rb)
 	client.SetFixHumanPRs(cfg.Review.FixHumanPRsEnabled())
+	installStackedPRs(client, cfg)
 	if logger != nil && rb.Enabled() {
 		logger.Info("review-thread reconciler enabled",
 			"review_bots", rb.Logins,
@@ -2456,6 +2712,20 @@ func installReviewBots(client *github.Client, cfg *config.Config, logger *slog.L
 			"resolve_after_fix", rb.ResolveAfterFixEnabled(),
 			"fix_human_prs", cfg.Review.FixHumanPRsEnabled())
 	}
+}
+
+// installStackedPRs installs governor.stacked_prs and
+// governor.ci.rerun_queue_limit (hivecommons/hive#22615) on a (possibly
+// rebuilt) client. It reads the live config on every call, so a config
+// reload applies without a restart.
+func installStackedPRs(client *github.Client, cfg *config.Config) {
+	if client == nil || cfg == nil {
+		return
+	}
+	client.SetStackedPRsPolicy(func(repo string) config.StackedPRsPolicy {
+		return cfg.Governor.StackedPRsPolicyFor(repo)
+	})
+	client.SetRerunQueueLimit(func() int { return cfg.Governor.CI.RerunQueueLimitEffective() })
 }
 
 // reviewThreadsRefreshInterval throttles the review-thread monitor: the eval
@@ -2664,6 +2934,11 @@ func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.Perspe
 	// turn plan matching off.
 	if cfg.Review.PlanMatch.Enabled {
 		set = set.WithPlanMatch()
+	}
+	// final_review (#21582) is applied last, on the fallback path too: it is
+	// a merge gate, and a typo elsewhere must not quietly lift it.
+	if cfg.Review.FinalReview.Enabled {
+		set = set.WithFinalReview()
 	}
 	return set
 }
@@ -2959,7 +3234,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// and the PR sits at 070-fixing waiting for it (Danathar/dns-failover#155
 	// waited with no fix kick on a hive without review.require_approval).
 	// Only answered heads are planned; with none, nothing is loaded.
-	answeredOnly := !cfg.Review.RequireApproval || !cfg.Review.FanOut
+	answeredOnly := !cfg.Review.ReviewDispatchEnabled()
 	changeRequests := reviewPlanChangeRequests()
 	answered := func(fullRepo string, pr github.PullRequest) bool {
 		return review.HumanChangeRequestFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA) != nil
@@ -3024,7 +3299,13 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	})
 
 	scopeReader := reviewScopeLinearReader(cfg, logger)
+	// Repo write permission for the HUMAN DECISION NEEDED addressees
+	// (hivecommons/hive#22716); nil leaves every decider unconfirmed.
+	deciderPerms, _ := ghr.(reviewRepoWriterReader)
 	preparationHeads := reviewPreparationHeads(ctx, cfg, candidates, reviewPreparationObserver(cfg, ghr, logger), artifact, logger)
+	// Backlog items still blocked on each PR, for the reviewer to re-check
+	// (hivecommons/hive#23071); one ledger read per sweep.
+	blockedBacklog := github.ReviewBacklogBlockedItems()
 	prs := make([]review.PullRequest, 0, len(candidates))
 	for _, pr := range candidates {
 		lane := classify.Classify(github.Issue{Title: pr.Title, Labels: pr.Labels}).Lane
@@ -3048,6 +3329,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// exclusions compare against, and stamped into the verdict as
 			// author_model (hivecommons/hive#13243).
 			AuthorModel: pr.HiveModel,
+			// The agy Orchestrator pair behind that id, when the trailer
+			// recorded one (hivecommons/hive#23577): review_models family
+			// exclusions compare against the pair, not the gemini prefix.
+			AuthorOrchestratorPlanner:  pr.HiveOrchestratorPlanner,
+			AuthorOrchestratorExecutor: pr.HiveOrchestratorExecutor,
 			// Grounding anchor for the review prompt. Repo access is the
 			// measured active ingredient in review quality (17%→67% hit rate,
 			// 61% fewer false positives), so the reviewer is told which commit
@@ -3069,11 +3355,18 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// on this head (hivecommons/hive#13041): the planner kicks the
 			// fix lane with it instead of reviewing the head again.
 			HumanChangeRequest: review.HumanChangeRequestFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA),
+			// A maintainer's bare `/hive decision approve` on this head
+			// (hivecommons/hive#22430): the planner reads it as the head
+			// answered-approved, so no fix is kicked and no person is held.
+			HumanApproval: review.HumanApprovalFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA),
 			// The compare from the last judged head, for the delta
 			// re-review, its trivial skip and the hive base-sync carry
 			// (review.delta_rereview).
 			DeltaDiff:     reviewDeltaDiffFor(ctx, cfg, ghr, artifact, state, fullRepo, pr.Number, pr.BaseRef, pr.HeadSHA, pr.BodyDigest),
 			BaseDiffEmpty: pr.BaseDiffEmpty,
+			// Open backlog items this PR's earlier reviews filed and parked
+			// on it, re-checked at this head (hivecommons/hive#23071).
+			BlockedBacklog: blockedBacklog(fullRepo, pr.Number),
 			// Reviewer slots go to heads whose verdict unblocks a merge
 			// first and to heads whose CI is still running last
 			// (hivecommons/hive#15823).
@@ -3083,6 +3376,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				pr.HeadSHA != "" && preparationHeads[github.ReviewQueueKey(fullRepo, pr.Number)] == pr.HeadSHA &&
 				reviewPreparationOwesVerdict(artifact, fullRepo, pr),
 		}
+		// Who can make a HUMAN DECISION NEEDED call on this PR, so the
+		// reviewer does not address it to an author who cannot
+		// (hivecommons/hive#22567), nor to a dashboard owner who cannot
+		// write to this repository (hivecommons/hive#22716).
+		item.AuthorCanDecide, item.Deciders = reviewDecidersFor(ctx, cfg, deciderPerms, fullRepo, pr.Author)
 		// The linked Linear issue's text for the scope contract, read here
 		// so reviewers never need a Linear token (hivecommons/hive#14906);
 		// only for a PR about to be reviewed at this head.
@@ -3130,10 +3428,19 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, pr := range prs {
 		recordedTargets = append(recordedTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number})
 	}
+	// Read before any prompt is built, so a review asked for at or after the
+	// switch's since time carries the request to re-check the hive's open
+	// blocking notes (own_threads_fixed_blocking.go).
+	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs()
+	// review.spare_ci_pending (#21829) reads the same lowest provider
+	// headroom as the floor: the operator's lever over spare slots on
+	// CI-pending heads above it.
+	withholdCIPendingSpare := !cfg.Review.SpareCIPending.AllowsSpareReview(providerHeadroomPct)
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RecordedReports:      review.RecordedReportsFor("", recordedTargets),
 		RequireApproval:      cfg.Review.RequireApproval,
-		FanOut:               cfg.Review.FanOut,
+		FanOut:               cfg.Review.EffectiveFanOut(),
 		AnsweredHeadsOnly:    answeredOnly,
 		MaxParallelReviews:   cfg.Review.EffectiveMaxParallelReviews(),
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
@@ -3172,11 +3479,20 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		Agents:                agents,
 		ReviewBotLogins:       reviewBotLogins,
 		ReviewBotMinPriority:  reviewBots.MinPriority,
-		PerspectiveModels:     cfg.Review.PerspectiveModels,
+		BlockAt:               cfg.Review.Severity.BlockAt,
+		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
 		BotAuthorRoute:        botRoute,
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
 		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),
 		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
+		// review.own_threads.resolve_fixed_blocking (#21694).
+		VerifyOwnBlockingNotes: verifyOwnBlockingNotes,
+		// The provider floor the autoscalers hold scale-ups at also keeps
+		// spare slots off pending-CI heads (hivecommons/hive#21830).
+		ProviderBudgetExceeded: providerBudgetExceeded,
+		ProviderHeadroomKnown:  providerHeadroomPct >= 0,
+		ProviderHeadroomPct:    providerHeadroomPct,
+		WithholdCIPendingSpare: withholdCIPendingSpare,
 	})
 	for _, k := range plan.FixKicks {
 		if k.WorkflowsRouted {
@@ -3227,6 +3543,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, f := range plan.ForcedFixes {
 		logger.Warn("review fix forced: changes_requested head starved by the revisit path", "repo", f.Repo, "pr", f.Number, "head", f.HeadSHA, "reason", f.Reason, "cycles", f.Cycles, "limit", review.RevisitStarvationCycles)
 	}
+	for _, r := range plan.ReviewErrorEscalations {
+		logger.Warn("review keeps failing for a hive-side reason (credential, token or quota); operator attention needed, retrying after backoff", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "failures", r.Count, "perspectives", r.Perspectives, "last_failed_at", r.FailedAt, "next_backoff", review.ReviewErrorBackoff(r.Count).String())
+	}
 	promotedNow := map[string]struct{}{}
 	for _, w := range plan.Promoted {
 		key := prWarnKey(w.Repo, w.Number)
@@ -3237,6 +3556,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, w := range plan.Waiting {
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
+	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct, cfg.Review.SpareCIPending)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}
@@ -3358,6 +3678,9 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		// place, so the fix cycle cap hands such a PR to a person once the
 		// dispatcher stops fixing it.
 		FixAttemptsFor: reviewFixAttemptsFor(cfg, state, prs),
+		// Under block_at P3 a low or info finding blocks, so a change
+		// request made only of them is not downgraded to approve.
+		BlockAt: cfg.Review.Severity.BlockAt,
 	}
 	var artifact review.Artifact
 	var err error
@@ -3647,21 +3970,33 @@ func reviewFixExcludedWarnKey(x review.FixDispatchExclusion) string {
 // fixDispatchStatusReader is the automerge engine's view of the review
 // fixer's standing on a PR head (hivecommons/hive#15744): the persisted
 // dispatch state, re-read per call so a stage pass sees the fixer's latest
-// verdict. No state (fresh hive, unreadable file) reads as unknown.
+// verdict. No state (fresh hive, unreadable file) reads as unknown. An
+// exhausted head that holds the regression grant (review.RegressionGrantFor,
+// hivecommons/hive#23643) reads as fixable, judged against the verdict
+// artifact, so the PR is not parked or re-authored before the dispatcher
+// kicks the granted fix; an unreadable artifact grants nothing.
 func fixDispatchStatusReader() func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 	var (
-		mu      sync.Mutex
-		state   review.DispatchState
-		modTime time.Time
-		size    int64
-		loaded  bool
+		mu       sync.Mutex
+		state    review.DispatchState
+		modTime  time.Time
+		size     int64
+		loaded   bool
+		artifact cachedVerdictArtifact
 	)
+	status := func(repo string, number int, head string) review.FixDispatchStatus {
+		s := review.FixDispatchStatusFor(state, repo, number, head)
+		if s.Exhausted() {
+			s = s.WithRegressionGrant(state, artifact.load(), repo, number, head)
+		}
+		return s
+	}
 	return func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		// A stage pass asks once per PR; re-parse only when the file moved.
 		if fi, err := os.Stat(review.ReviewDispatchStatePath); err == nil && loaded && fi.ModTime().Equal(modTime) && fi.Size() == size {
-			return review.FixDispatchStatusFor(state, repo, number, head), true
+			return status(repo, number, head), true
 		} else if err == nil {
 			modTime, size = fi.ModTime(), fi.Size()
 		}
@@ -3671,8 +4006,33 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 			return review.FixDispatchStatus{}, false
 		}
 		state, loaded = st, true
-		return review.FixDispatchStatusFor(state, repo, number, head), true
+		return status(repo, number, head), true
 	}
+}
+
+// cachedVerdictArtifact is the review verdict artifact re-parsed only when
+// its file moved. Not safe for concurrent use: its owner serializes calls.
+type cachedVerdictArtifact struct {
+	artifact review.Artifact
+	modTime  time.Time
+	size     int64
+	loaded   bool
+}
+
+// load returns the artifact at review.ReviewVerdictsPath; an unreadable one
+// is empty.
+func (c *cachedVerdictArtifact) load() review.Artifact {
+	fi, err := os.Stat(review.ReviewVerdictsPath)
+	if err == nil && c.loaded && fi.ModTime().Equal(c.modTime) && fi.Size() == c.size {
+		return c.artifact
+	}
+	art, lerr := review.LoadArtifact("")
+	if err != nil || lerr != nil {
+		c.artifact, c.loaded = review.Artifact{}, false
+		return c.artifact
+	}
+	c.artifact, c.modTime, c.size, c.loaded = art, fi.ModTime(), fi.Size(), true
+	return c.artifact
 }
 
 // reviewCommentPoster is the GitHub write postReviewAcknowledgements needs.

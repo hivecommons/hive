@@ -86,6 +86,9 @@ type guard struct {
 	root       string
 	protected  []string
 	referenced []string
+	// carveOuts are directories below a protected path that a rule may still
+	// remove files from (Codex session logs under the protected .codex).
+	carveOuts []string
 }
 
 func newGuard(s Settings) guard {
@@ -98,12 +101,25 @@ func newGuard(s Settings) guard {
 		}
 		return out
 	}
-	return guard{root: filepath.Clean(s.DataRoot), protected: clean(s.ProtectedPaths), referenced: clean(s.ReferencedPrefix)}
+	return guard{root: filepath.Clean(s.DataRoot), protected: clean(s.ProtectedPaths), referenced: clean(s.ReferencedPrefix),
+		carveOuts: clean(expandGlobs(s.CodexSessionDirs))}
 }
 
 // within reports whether path equals base or is below it.
 func within(path, base string) bool {
 	return path == base || strings.HasPrefix(path, base+string(filepath.Separator))
+}
+
+// carvedOut reports whether p lies strictly inside a carve-out directory that
+// is itself inside the protected path pp. The carve-out directory is not
+// removable, only what it holds.
+func (g guard) carvedOut(p, pp string) bool {
+	for _, c := range g.carveOuts {
+		if p != c && within(p, c) && within(c, pp) && c != pp {
+			return true
+		}
+	}
+	return false
 }
 
 // allow returns "" when path may be removed, otherwise the reason it may not.
@@ -117,6 +133,9 @@ func (g guard) allow(path string) string {
 		return "outside data root"
 	}
 	for _, pp := range g.protected {
+		if within(p, pp) && g.carvedOut(p, pp) {
+			continue
+		}
 		if within(p, pp) || within(pp, p) {
 			return "protected"
 		}

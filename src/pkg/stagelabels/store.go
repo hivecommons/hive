@@ -1859,10 +1859,14 @@ func (s *Store) MarkNudgedReason(key, reason string, n int, now time.Time) {
 // an empty reason is "unknown". Every CI-failure prefix (required-,
 // optional-, plain check-failing) is the one NudgeReasonCIFailure class
 // (hivecommons/hive#17328): the lane's prefix flaps between them as checks
-// finish, and each flip used to count as a new class.
+// finish, and each flip used to count as a new class. The CI gate's bare
+// tokens (BareCIToken) are that class too (hivecommons/hive#22886): with
+// the base's required-check set unknown the gate says `check-failure`
+// where the lane says `check-failing:<name>`, and every flip between the
+// two on one unchanged head was a fresh nudge and a fresh fix-pr dispatch.
 func NudgeReasonSlug(reason string) string {
 	class := strings.ToLower(MentionCauseClass(reason))
-	if class == "optional-check-failing" {
+	if class == "optional-check-failing" || BareCIToken(class) {
 		class = NudgeReasonCIFailure
 	}
 	var b strings.Builder
@@ -1883,6 +1887,26 @@ func NudgeReasonSlug(reason string) string {
 
 // NudgeReasonCIFailure is the NudgeReasonSlug of every CI-failure reason.
 const NudgeReasonCIFailure = "check-failing"
+
+// BareCIToken reports a reason (or failing-check entry) that is the CI
+// gate's own token for a red check or status ("check-failure",
+// "status-error", "check-timed_out") rather than a check's name. The gate
+// names no check when the base branch's required-check set is unknown or
+// empty (EvaluateCommitCI). "check-pending" is not one: nothing failed.
+func BareCIToken(reason string) bool {
+	rest, ok := strings.CutPrefix(reason, "check-")
+	if !ok {
+		rest, ok = strings.CutPrefix(reason, "status-")
+	}
+	if !ok {
+		return false
+	}
+	switch rest {
+	case "failure", "error", "timed_out", "cancelled", "action_required", "startup_failure", "stale":
+		return true
+	}
+	return false
+}
 
 // MarkNudgedCIFailure records the CI-failure nudge ledger after a nudge for
 // the check-failing class: checks is the failing set the comment now lists

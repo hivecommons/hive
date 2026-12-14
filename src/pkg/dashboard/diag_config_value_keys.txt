@@ -44,3 +44,10 @@ auto_merge.squash_only[*]
 auto_merge.require_current_base[*]
 auto_merge.human_merge_paths.*[*]
 auto_merge.human_merge_owner_approval[*]
+# Merge pace: whole numbers, booleans, a duration and repository names.
+auto_merge.max_merges
+auto_merge.min_head_age
+auto_merge.self_authored
+auto_merge.require_current_base_default
+auto_merge.native_merge_queue.enabled
+auto_merge.native_merge_queue.repos[*]

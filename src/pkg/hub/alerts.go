@@ -133,6 +133,9 @@ const (
 	// how such a repo would be allowlisted, is still open on #5691 — so this
 	// reports and does not refuse.
 	AlertTypeRepoOverlap = "repo-overlap"
+	// AlertTypeHostedPodNotReady: a hosted hive has had no ready pod past the
+	// HIVE_HOSTED_POD_NO_READY_THRESHOLD. Always critical.
+	AlertTypeHostedPodNotReady = "hosted-pod-not-ready"
 	// AlertTypeDataVolumeFull — the spoke's /data is over its size guard
 	// (hivecommons/hive#20927). Warning: the janitor already ran, but the
 	// volume is filling the shared pool and slowing pod starts.
@@ -610,6 +613,7 @@ type alertHive struct {
 	Health                 map[string]any
 	DataVolume             *spoke.DataVolumeReport
 	ProvStatus             string
+	HostedPodIncident      *hostedPodIncidentView
 	ProvError              string
 	// AdvisoryStale / AdvisoryStaleReason are carried through verbatim from
 	// the entry rather than recomputed. advisoryStale() owns the threshold and
@@ -696,6 +700,7 @@ func alertHiveFromEntry(h MyHiveEntry) alertHive {
 		Health:                 h.Health,
 		DataVolume:             h.DataVolume,
 		ProvStatus:             h.ProvStatus,
+		HostedPodIncident:      h.HostedPodIncident,
 		ProvError:              h.ProvError,
 
 		AdvisoryStale:       h.AdvisoryStale,
@@ -1059,6 +1064,13 @@ func evaluateAlertsInFleet(state *alertState, hives, fleet []alertHive, driftAle
 			continue
 		}
 		evaluated[h.ID] = true
+		if h.HostedPodIncident != nil {
+			incident := h.HostedPodIncident
+			reason := hostedPodIncidentReason(hostedPodIncident{
+				Reason: incident.Reason, Node: incident.Node, CSICorrelated: incident.CSICorrelated,
+			})
+			add(h.ID, h.Name, AlertTypeHostedPodNotReady, AlertSeverityCritical, reason)
+		}
 
 		// --- Rule: provisioning errored. Applies to placeholders too: a pool
 		// slot that failed to provision is exactly the admin's problem. ---
@@ -1696,9 +1708,83 @@ var knownAlertTypes = map[string]bool{
 	AlertTypeURLPrivateNetwork:   true,
 	AlertTypeInferenceAuthFailed: true,
 	AlertTypeAppCredsUndelivered: true,
+	AlertTypeHostedPodNotReady:   true,
 	AlertTypeRepoOverlap:         true,
 	AlertTypeDataVolumeFull:      true,
 	AlertTypeSlotDataStale:       true,
 }
 
 func isKnownAlertType(t string) bool { return knownAlertTypes[t] }
+
+// hostedPodIncidentSnapshot returns an immutable snapshot, replaced only after
+// a complete collector poll. Kubernetes calls never run under this lock.
+func (s *HubServer) hostedPodIncidentSnapshot() map[string]hostedPodIncident {
+	s.hostedPodMu.RLock()
+	defer s.hostedPodMu.RUnlock()
+	return s.hostedPodIncidents
+}
+
+func (s *HubServer) runHostedPodHealth() {
+	tracker := newHostedPodHealthTracker(hostedPodHealthThreshold())
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		incidents := tracker.poll(s, time.Now())
+		// Unloaded tracker state yields no incidents; applying that would
+		// prune the notified set and re-notify recurring incidents.
+		if tracker.loaded {
+			s.updateHostedPodIncidents(incidents)
+		}
+		select {
+		case <-ticker.C:
+		case <-s.saveLoopStop:
+			return
+		}
+	}
+}
+
+func (s *HubServer) updateHostedPodIncidents(incidents map[string]hostedPodIncident) {
+	snapshot := make(map[string]hostedPodIncident, len(incidents))
+	for id, incident := range incidents {
+		snapshot[id] = incident
+	}
+	s.hostedPodMu.Lock()
+	previous := s.hostedPodIncidents
+	s.hostedPodIncidents = snapshot
+	if s.hostedPodNotified == nil {
+		s.hostedPodNotified = make(map[string]time.Time)
+	}
+	changed := false
+	for id := range s.hostedPodNotified {
+		if _, ok := snapshot[id]; !ok {
+			delete(s.hostedPodNotified, id)
+			changed = true
+		}
+	}
+	s.hostedPodMu.Unlock()
+	if changed {
+		s.saveAlertState()
+	}
+	for id, incident := range snapshot {
+		if old, ok := previous[id]; !ok || !old.Since.Equal(incident.Since) {
+			s.logger.Warn("hosted pod incident", "hive", id, "cluster", incident.ClusterID, "namespace", incident.Namespace, "reason", hostedPodIncidentReason(incident))
+		}
+		s.hostedPodMu.RLock()
+		notifiedAt, notified := s.hostedPodNotified[id]
+		s.hostedPodMu.RUnlock()
+		if notified && notifiedAt.Equal(incident.Since) {
+			continue
+		}
+		message := "Hosted hive " + id + " in cluster " + incident.ClusterID + ", namespace " + incident.Namespace + ": " + hostedPodIncidentReason(incident)
+		if s.pushHostedPodAlert(message) {
+			s.hostedPodMu.Lock()
+			s.hostedPodNotified[id] = incident.Since
+			s.hostedPodMu.Unlock()
+			s.saveAlertState()
+		}
+	}
+}
+
+func (s *HubServer) pushHostedPodAlert(message string) bool {
+	return s.pushNtfy("hosted pod alert", "Hive: hosted pod not ready", "", message)
+}

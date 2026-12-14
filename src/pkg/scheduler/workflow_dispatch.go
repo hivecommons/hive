@@ -117,6 +117,10 @@ type WorkflowDispatchCandidate struct {
 	// Prior is the earlier hand-off of the same key that was not started,
 	// when this one is its retry.
 	Prior *WorkflowDispatchEntry
+	// SameAgent is true when the retry goes back to an agent that already
+	// did not start the hand-off, because no other agent qualifies
+	// (hivecommons/hive#20877).
+	SameAgent bool
 }
 
 // WorkflowDispatchSkip is an item the plan did not hand off, and why.
@@ -128,6 +132,10 @@ type WorkflowDispatchSkip struct {
 	// Replayed is the not-started hand-off whose stored reason Reason
 	// repeats (WorkflowSkipNotStarted); nil for any other skip.
 	Replayed *WorkflowDispatchEntry
+	// Wait says why the item does not go back to the same agent yet (the
+	// cooldown, a hold label) when no other agent qualifies; empty for any
+	// other skip.
+	Wait string
 }
 
 // Skip reasons.
@@ -164,6 +172,12 @@ type WorkflowDispatchPlanDeps struct {
 	// RetryAgent resolves the agent for the retry of a hand-off the agents
 	// in tried did not start: never one of them.
 	RetryAgent func(d github.WorkflowDispatch, tried []string) (string, bool)
+	// SameAgent decides whether a retry no other agent can take goes back
+	// to the agent Agent resolved (one that already did not start it): ok
+	// once the cooldown has passed and nothing holds the item, else wait
+	// says why not yet (hivecommons/hive#20877). Nil never retries the same
+	// agent. Eligible was already checked for that agent.
+	SameAgent func(d github.WorkflowDispatch, prior WorkflowDispatchEntry) (wait string, ok bool)
 }
 
 // PlanWorkflowDispatch decides which owned items to hand off now. Items
@@ -221,22 +235,35 @@ func PlanWorkflowDispatch(items []github.WorkflowDispatch, deps WorkflowDispatch
 				prior = &p
 			}
 		}
+		same := false
 		if prior != nil && len(prior.Tried) > 0 {
-			// The retry goes to a different agent, or to nobody.
+			// The retry goes to a different agent; when none qualifies, back
+			// to the one the profile resolves to after a cooldown
+			// (hivecommons/hive#20877), or to nobody.
+			primary := agent
 			agent, ok = "", false
 			if deps.RetryAgent != nil {
 				agent, ok = deps.RetryAgent(d, prior.Tried)
 			}
 			if !ok {
-				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNotStarted + ": " + prior.Reason, Replayed: prior})
-				continue
+				wait := "the hive never hands it back to the same agent"
+				if deps.SameAgent != nil {
+					var back bool
+					if wait, back = deps.SameAgent(d, *prior); back {
+						agent, ok, same = primary, true, true
+					}
+				}
+				if !ok {
+					skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNotStarted + ": " + prior.Reason, Replayed: prior, Wait: wait})
+					continue
+				}
 			}
 			if deps.Eligible != nil && !deps.Eligible(agent) {
 				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipIneligible})
 				continue
 			}
 		}
-		out = append(out, WorkflowDispatchCandidate{Dispatch: d, Agent: agent, Key: key, Trigger: trigger, Prior: prior})
+		out = append(out, WorkflowDispatchCandidate{Dispatch: d, Agent: agent, Key: key, Trigger: trigger, Prior: prior, SameAgent: same})
 	}
 	return out, skips
 }
@@ -316,6 +343,11 @@ func defaultWorkflowDispatchTemplate(c WorkflowDispatchCandidate) string {
 	b.WriteString("\n\nStarted by: ${TRIGGER}.\n")
 	if c.Prior != nil && c.Prior.Agent != "" && c.Prior.Agent != c.Agent {
 		fmt.Fprintf(&b, "An earlier hand-off of this item to %s was not started (%s), so it comes to you.\n", c.Prior.Agent, c.Prior.Reason)
+	} else if c.Prior != nil && c.Prior.Agent == c.Agent {
+		// The same agent again, because no other agent may do the work
+		// (hivecommons/hive#20877): say what the last turn ended on so it
+		// is not simply repeated.
+		fmt.Fprintf(&b, "You were handed this item before and the hand-off was not started (%s). No other agent may do this work, so it comes back to you: open the deliverable this time, or end your turn on a line that says why you cannot.\n", c.Prior.Reason)
 	}
 	b.WriteString("\n")
 	if len(d.Target.Instructions) > 0 {
@@ -551,6 +583,15 @@ type WorkflowDispatchEntry struct {
 	Tried    []string `json:"tried,omitempty"`
 	// CheckedAt is when Status was last decided.
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// LastOutput is what the agent last showed when a hand-off was found not
+	// started: its stand-down line, or the tail of its final screen
+	// (bounded and scrubbed, WorkflowHandoffLastOutputMaxRunes), so the next
+	// failure can be diagnosed (hivecommons/hive#20877).
+	LastOutput string `json:"last_output,omitempty"`
+	// ParkedAt is when the item was handed to a person (needs-human and one
+	// comment) because max attempts were not started; nil until then. It
+	// keeps the park to one comment per run of attempts.
+	ParkedAt *time.Time `json:"parked_at,omitempty"`
 }
 
 // workflowDispatchLogMax bounds the durable log; past it the oldest
@@ -597,8 +638,13 @@ func OpenWorkflowDispatchLog(path string) (*WorkflowDispatchLog, error) {
 // record exists and it is not a hand-off that was not started and may still
 // be retried (WorkflowDispatchEntry.Retryable).
 func (l *WorkflowDispatchLog) Done(key string) bool {
+	return l.DoneUnder(key, DefaultWorkflowHandoffRetryPolicy())
+}
+
+// DoneUnder is Done with the hive's configured retry policy.
+func (l *WorkflowDispatchLog) DoneUnder(key string, p WorkflowHandoffRetryPolicy) bool {
 	e, ok := l.Get(key)
-	return ok && !e.Retryable()
+	return ok && !e.RetryableUnder(p)
 }
 
 // Get returns the record of key.

@@ -63,6 +63,16 @@ import (
 // hive's App (a person's or another bot's thread), a hive thread anyone but
 // the hive and the PR author has replied in, and a hive finding that is not
 // marked non-blocking — outdated or not, answered or not.
+//
+// The fixed-blocking rule (OwnThreadsEvidence.ResolveFixedBlocking, off by
+// default; hivecommons/hive#21663) is the one exception to the last: with it
+// on, a blocking hive finding marked medium, high or critical is resolvable
+// too once GitHub reports the thread outdated and the hive's own approving
+// review of the PR's current head was asked for after the thread's last
+// comment (ownThreadsPR.fixedBlocking). The other two rules still hold, and
+// a security, unmatched or unmarked finding is never resolved this way. The
+// hive replies in such a thread once, naming the head it approved, before
+// it resolves it; a reply that fails leaves the thread open.
 
 // reviewFindingSeverityMarker is the hidden marker the relay appends to an
 // inline review comment, naming the severity of the verdict finding it
@@ -97,6 +107,29 @@ const ownThreadsReadyTrigger = "ready-for-human-merge"
 // under the author-reply rule (ownThreadAuthorAnswered); other resolutions
 // carry no rule detail.
 const ownThreadsAuthorReplyRule = "pr-author-replied"
+
+// ownThreadsFixedBlockingRule is the audit "rule" detail on a thread
+// resolved under the fixed-blocking rule (ownThreadsPR.fixedBlocking).
+const ownThreadsFixedBlockingRule = "fixed-blocking-approved"
+
+// ownThreadsFixedBlockingReplyMarker marks the hive's reply in a blocking
+// thread it resolves under the fixed-blocking rule, so a later pass on the
+// same thread (a retry after the resolve failed, a note a person re-opened)
+// does not reply twice.
+const ownThreadsFixedBlockingReplyMarker = "<!-- hive:own-thread-fixed-blocking-resolved -->"
+
+// ownThreadsFixedBlockingReply is the reply posted in a blocking thread the
+// hive is about to resolve under the fixed-blocking rule; head is the PR's
+// head its review approved.
+func ownThreadsFixedBlockingReply(head string) string {
+	return "The lines this note is on changed, and the hive's review of `" + shortSHA(head) + "` approved the pull request, so the hive is resolving its own note. The note stays here to read.\n\n" + ownThreadsFixedBlockingReplyMarker
+}
+
+// ownThreadResolveReply reports whether body is one of the hive's own
+// replies posted just before it resolves a thread.
+func ownThreadResolveReply(body string) bool {
+	return strings.Contains(body, ownThreadsReadyReplyMarker) || strings.Contains(body, ownThreadsFixedBlockingReplyMarker)
+}
 
 // unresolvedConversationsRE matches GitHub's refusal when the base requires
 // conversation resolution. GitHub words the same rule more than one way:
@@ -152,6 +185,10 @@ type OwnReviewThreadsOutcome struct {
 	// every Resolvable thread or none, so on a cleared PR it is how many
 	// threads that rule resolved.
 	OwnAuthorAnswered int `json:"own_author_answered"`
+	// OwnFixedBlocking counts, among Resolvable, the blocking threads
+	// resolvable only under the fixed-blocking rule. Always zero with
+	// OwnThreadsEvidence.ResolveFixedBlocking off.
+	OwnFixedBlocking int `json:"own_fixed_blocking,omitempty"`
 	// Resolved counts threads this pass resolved.
 	Resolved int `json:"resolved"`
 	// OwnBlocking counts the hive's own threads that are blocking findings
@@ -205,6 +242,10 @@ const (
 	// thread outdated or a newer head approved after the reply
 	// (ownThreadsPR.actedOn). Resolved by this path and counted separately.
 	ownThreadAuthorAnswered
+	// ownThreadFixedBlocking: the hive's blocking finding that the
+	// fixed-blocking rule admits (ownThreadsPR.fixedBlocking). Resolved by
+	// this path, after one reply, and counted separately.
+	ownThreadFixedBlocking
 )
 
 // OwnThreadsEvidence is what the caller knows about the head it is merging
@@ -222,6 +263,10 @@ type OwnThreadsEvidence struct {
 	// with no review session, or when a review's dispatch time is not
 	// known. It is the hive host's clock; a reply's time is GitHub's.
 	HeadReviewAskedAt time.Time
+	// ResolveFixedBlocking turns on the fixed-blocking rule
+	// (ownThreadsPR.fixedBlocking). Off (the zero value) the hive's blocking
+	// findings are never resolved, exactly as before the rule existed.
+	ResolveFixedBlocking bool
 }
 
 // ownThreadsPR is what classifyOwnReviewThread knows about the pull request
@@ -237,6 +282,49 @@ type ownThreadsPR struct {
 	// and zero otherwise.
 	head          string
 	reviewAskedAt time.Time
+	// resolveFixedBlocking is OwnThreadsEvidence.ResolveFixedBlocking.
+	resolveFixedBlocking bool
+}
+
+// fixedBlocking reports whether the fixed-blocking rule admits t, a blocking
+// hive finding nobody but the hive and the PR's author replied in (the
+// caller checked both). Every condition must hold, and any it cannot read
+// (an unknown comment time, no confirmed head, no approval) fails it:
+//
+//   - the rule is on;
+//   - the finding is marked medium, high or critical: never security,
+//     unmatched, an unknown value or no marker at all;
+//   - GitHub reports the thread outdated;
+//   - the hive's own approving, merge-eligible verdict is for the PR's
+//     current head (head is set only once the caller's head matched it, and
+//     reviewAskedAt is zero for an approval carried from an earlier head),
+//     and every review behind it was asked for after the thread's last
+//     comment. The hive's own reply before a resolve
+//     (ownThreadResolveReply) does not count as the last comment, so a retry
+//     after a failed resolve still qualifies.
+func (p ownThreadsPR) fixedBlocking(t rawReviewThread, isOwn func(rawReviewComment) bool) bool {
+	if !p.resolveFixedBlocking || !t.IsOutdated || p.head == "" || p.reviewAskedAt.IsZero() || len(t.Comments.Nodes) == 0 {
+		return false
+	}
+	switch outputschema.Severity(strings.ToLower(findingSeverityMarkerValue(t.Comments.Nodes[0].Body))) {
+	case outputschema.SeverityMedium, outputschema.SeverityHigh, outputschema.SeverityCritical:
+	default:
+		return false
+	}
+	var last time.Time
+	for i, cmt := range t.Comments.Nodes {
+		if i > 0 && isOwn(cmt) && ownThreadResolveReply(cmt.Body) {
+			continue
+		}
+		at := ownThreadReplyTime(cmt)
+		if at.IsZero() {
+			return false
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return p.reviewAskedAt.After(last)
 }
 
 // isAuthor reports whether a review-thread comment is the pull request
@@ -318,7 +406,9 @@ func (c *Client) isOwnThreadAuthor(cmt rawReviewComment) bool {
 // the PR author is ownThreadAnswered whatever else holds. So is the
 // author's reply on a blocking finding, or on a non-blocking one with
 // neither signal (actedOn). So is a hive thread with more comments than
-// were read: a reply past the query's first page may be someone else's.
+// were read: a reply past the query's first page may be someone else's. A
+// blocking finding the fixed-blocking rule admits is ownThreadFixedBlocking,
+// whether or not the PR author replied.
 func classifyOwnReviewThread(t rawReviewThread, isOwn func(rawReviewComment) bool, blockAt string, pr ownThreadsPR) ownThreadClass {
 	if len(t.Comments.Nodes) == 0 || isOwn == nil || !isOwn(t.Comments.Nodes[0]) {
 		return ownThreadOther
@@ -343,6 +433,9 @@ func classifyOwnReviewThread(t rawReviewThread, isOwn func(rawReviewComment) boo
 		}
 	}
 	nonBlocking := ownFindingNonBlocking(t.Comments.Nodes[0].Body, blockAt)
+	if !nonBlocking && pr.fixedBlocking(t, isOwn) {
+		return ownThreadFixedBlocking
+	}
 	if authorReplied {
 		if nonBlocking && pr.actedOn(t, lastReply, dated) {
 			return ownThreadAuthorAnswered
@@ -493,7 +586,9 @@ func (c *Client) ResolveOwnReviewThreadsForMerge(ctx context.Context, repo strin
 // approval counts only when its head is the PR's head in the same read as
 // the threads. beforeResolve, when set, runs for each thread just before
 // its resolve call, only once every unresolved thread qualified (the
-// merge-refusal path passes nil and posts nothing).
+// merge-refusal path passes nil and posts nothing). A thread the
+// fixed-blocking rule admitted gets its own reply instead, on both paths
+// (replyBeforeFixedBlockingResolve), and is not resolved when that fails.
 func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, number int, trigger string, evidence OwnThreadsEvidence, beforeResolve func(context.Context, rawReviewThread)) (OwnReviewThreadsOutcome, error) {
 	var out OwnReviewThreadsOutcome
 	if c == nil {
@@ -508,7 +603,7 @@ func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, numbe
 	if err != nil {
 		return out, err
 	}
-	pr := ownThreadsPR{authorLogin: read.AuthorLogin, authorType: read.AuthorType}
+	pr := ownThreadsPR{authorLogin: read.AuthorLogin, authorType: read.AuthorType, resolveFixedBlocking: evidence.ResolveFixedBlocking}
 	if head := strings.TrimSpace(read.HeadSHA); head != "" && strings.EqualFold(head, strings.TrimSpace(evidence.HeadSHA)) {
 		pr.head, pr.reviewAskedAt = head, evidence.HeadReviewAskedAt
 	}
@@ -517,6 +612,9 @@ func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, numbe
 	// byAuthorRule names the resolvable threads the author-reply rule
 	// admitted, for the audit entry.
 	byAuthorRule := map[string]bool{}
+	// byFixedRule names the resolvable threads the fixed-blocking rule
+	// admitted: each is replied in before its resolve, and audited with it.
+	byFixedRule := map[string]bool{}
 	for _, t := range read.Threads {
 		if t.IsResolved {
 			continue
@@ -530,6 +628,11 @@ func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, numbe
 			out.Resolvable++
 			out.OwnAuthorAnswered++
 			byAuthorRule[t.ID] = true
+			resolvable = append(resolvable, t)
+		case ownThreadFixedBlocking:
+			out.Resolvable++
+			out.OwnFixedBlocking++
+			byFixedRule[t.ID] = true
 			resolvable = append(resolvable, t)
 		case ownThreadOther:
 			out.Others++
@@ -549,7 +652,14 @@ func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, numbe
 	meta := c.attributionMeta(ownThreadsAuditAgent)
 	for _, t := range resolvable {
 		id := t.ID
-		if beforeResolve != nil {
+		if byFixedRule[id] {
+			// The reply is the record of why a blocking note was resolved:
+			// without it the thread stays open.
+			if !c.replyBeforeFixedBlockingResolve(ctx, repo, number, trigger, pr.head, t) {
+				out.Failed++
+				continue
+			}
+		} else if beforeResolve != nil {
 			beforeResolve(ctx, t)
 		}
 		if err := c.resolveReviewThread(ctx, id); err != nil {
@@ -561,12 +671,41 @@ func (c *Client) resolveOwnReviewThreads(ctx context.Context, repo string, numbe
 		}
 		out.Resolved++
 		detail := []string{"state", reviewStateThreadResolved, "thread", id, "trigger", trigger}
-		if byAuthorRule[id] {
+		switch {
+		case byFixedRule[id]:
+			detail = append(detail, "rule", ownThreadsFixedBlockingRule)
+		case byAuthorRule[id]:
 			detail = append(detail, "rule", ownThreadsAuthorReplyRule)
 		}
 		c.recordWriteAudit(AuditActionPRReviewed, meta, WriteTarget{Repo: repo, Number: number}, detail...)
 	}
 	return out, nil
+}
+
+// replyBeforeFixedBlockingResolve posts the hive's one reply in t, a
+// blocking thread the fixed-blocking rule admitted, naming head, and audits
+// it under trigger. A thread that already carries that reply gets no second
+// one. It reports whether the thread may be resolved: false when the reply
+// failed.
+func (c *Client) replyBeforeFixedBlockingResolve(ctx context.Context, repo string, number int, trigger, head string, t rawReviewThread) bool {
+	for _, cmt := range t.Comments.Nodes {
+		if c.isOwnThreadAuthor(cmt) && strings.Contains(cmt.Body, ownThreadsFixedBlockingReplyMarker) {
+			return true
+		}
+	}
+	if err := c.replyToReviewThread(ctx, t.ID, c.stampedReply(ownThreadsFixedBlockingReply(head), ownThreadsAuditAgent), false); err != nil {
+		c.logger.Warn("review threads: could not reply in the hive's own blocking thread; it stays open",
+			slog.String("repo", repo), slog.Int("number", number), slog.String("thread", t.ID),
+			slog.String("error", err.Error()))
+		return false
+	}
+	c.recordWriteAudit(AuditActionPRReviewed, c.attributionMeta(ownThreadsAuditAgent),
+		WriteTarget{Repo: repo, Number: number},
+		"state", reviewStateThreadReplied,
+		"thread", t.ID,
+		"trigger", trigger,
+		"rule", ownThreadsFixedBlockingRule)
+	return true
 }
 
 // NeedsPerson reports whether the outcome names a thread only a person can

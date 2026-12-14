@@ -95,7 +95,11 @@ import (
 //
 // Lifecycle: when the PR later merges, closes or goes green, the sweep posts
 // one note on the issue it filed (only while that issue is open and is the
-// hive's own) and forgets it. It never closes an issue.
+// hive's own) and forgets it. It never closes an issue. While the PR is
+// still red, the sweep reads the issue it filed now and then; once that
+// issue closes as completed (the repository fix landed), it asks the bot to
+// rebase the PR once, through the same request as the stale-red pass
+// (askAfterRepoFix), so the checks run on the fixed base.
 
 // depBotRedIssueMaxPerPass caps the PRs one pass evaluates with GitHub reads
 // (and so files for). A PR over the cap is handed off now without the issue.
@@ -1008,8 +1012,9 @@ func (p *depBotRedIssuePass) jobStepsEvidence(ctx context.Context, repo string, 
 // issue (open and the hive's own only; NoteDependencyBotRedIssue checks)
 // and forgets the record. It never closes the issue. A PR that left the
 // snapshot reuses the state the undo pass read for it this pass, and other
-// state reads are capped per pass.
-func (p *depBotRedIssuePass) noteDependencyBotRedIssues(ctx context.Context, store *depBotConflictStore, reader depBotPRReader, seen map[string]github.PullRequest, logger *slog.Logger) {
+// state reads are capped per pass. A PR still red is asked about once its
+// issue closes as completed (askAfterRepoFix, through ask).
+func (p *depBotRedIssuePass) noteDependencyBotRedIssues(ctx context.Context, store *depBotConflictStore, reader depBotPRReader, seen map[string]github.PullRequest, ask depBotRebaseCheck, logger *slog.Logger) {
 	if !p.on() {
 		return
 	}
@@ -1029,6 +1034,7 @@ func (p *depBotRedIssuePass) noteDependencyBotRedIssues(ctx context.Context, sto
 		var note string
 		if pr, visible := seen[key]; visible {
 			if !strings.EqualFold(strings.TrimSpace(pr.CIStatus), "success") {
+				p.askAfterRepoFix(ctx, store, ask, repo, key, pr, rec, logger)
 				continue
 			}
 			note = fmt.Sprintf("The dependency-bot pull request #%d is green now on its current head `%s`. "+
@@ -1088,6 +1094,115 @@ func (p *depBotRedIssuePass) noteDependencyBotRedIssues(ctx context.Context, sto
 		logger.Info("dependency-bot red CI: repository issue lifecycle note",
 			"repo", repo, "pr", number, "issue", rec.Issue, "posted", posted)
 	}
+}
+
+// depBotRedIssueCompletionReader reads whether an issue closed as completed.
+// *github.Client implements it; a filer without it never asks the bot after
+// a repository fix.
+type depBotRedIssueCompletionReader interface {
+	DependencyBotRedIssueClosedCompleted(ctx context.Context, repo string, number int) (bool, error)
+}
+
+var _ depBotRedIssueCompletionReader = (*github.Client)(nil)
+
+// staleRedBotTriggerRepoFix is the depBotRebaseState.Trigger of a request
+// made because the repository issue filed for the PR closed as completed.
+// It holds the stranded check for one window like the stale-red triggers,
+// and the stale-red pass does not ask again on the same head.
+const staleRedBotTriggerRepoFix = "repo-fix-landed"
+
+// askAfterRepoFix asks the bot to rebase pr once the repository issue the
+// hive filed for it (rec) closes as completed. The red-CI hand-off told a
+// person that a rebase alone would not fix this head, and the stale-red
+// pass does not ask again over a head the bot already regenerated for the
+// same checks, so nothing asked after the fix landed and the PR stayed red
+// on its old head (projectbluefin/utah#1932, hivecommons/hive#21969).
+//
+// It reads the issue at most every depBotRedIssuePersonRecheck, sharing
+// that read cap per pass, and only for a PR the stale-red pass could ask
+// about: a non-Dependabot dependency-bot branch not adopted by the hive,
+// either unlabelled or parked by the sweep's own red-CI hand-off on this
+// head (then the newest needs-human event must be the App's own), with
+// bot_rebase_request admitting it and no one else's commit on the branch.
+// Dependabot is never asked (it refuses commands from apps); a PR with no
+// rebase/retry box offers no way to ask. Once the issue closed as
+// completed, the record is forgotten whatever the request did, so the PR
+// is asked about at most once per issue; a request that must be retried
+// (the head moved, a failed write or read) keeps it for the next pass.
+// A person's issue is left to recheckPersonIssue.
+func (p *depBotRedIssuePass) askAfterRepoFix(ctx context.Context, store *depBotConflictStore, ask depBotRebaseCheck, repo, key string, pr github.PullRequest, rec depBotRedIssueRecord, logger *slog.Logger) {
+	if rec.PersonFiled || ask.store == nil || strings.TrimSpace(pr.HeadSHA) == "" {
+		return
+	}
+	reader, ok := p.policy.GitHub.(depBotRedIssueCompletionReader)
+	if !ok {
+		return
+	}
+	if !rec.CheckedAt.IsZero() && ask.now.Sub(rec.CheckedAt) < depBotRedIssuePersonRecheck {
+		return
+	}
+	parked := !staleRedBotRebaseCandidate(pr)
+	if parked && !(staleRedOwnRedCIHandoff(store, key, pr) && staleRedBotRebaseCandidate(staleRedWithoutNeedsHuman(pr))) {
+		return
+	}
+	if !ask.requestPossible(repo, pr) || p.personChecks >= depBotRedIssueMaxPersonChecksPerPass {
+		return
+	}
+	p.personChecks++
+	done, err := reader.DependencyBotRedIssueClosedCompleted(ctx, repo, rec.Issue)
+	if err != nil {
+		logger.Warn("dependency-bot red CI: reading the repository issue failed; will retry",
+			"repo", repo, "pr", pr.Number, "issue", rec.Issue, "error", err)
+		return
+	}
+	if !done {
+		rec.CheckedAt = ask.now
+		store.markRedIssue(key, rec)
+		return
+	}
+	facts, known := ask.facts(ctx, repo, key, pr)
+	if !known {
+		return
+	}
+	if facts.ForeignWork {
+		logger.Info("dependency-bot red CI: repository fix landed, but the bot's branch carries someone else's commits; not asking the bot to regenerate it",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "issue", rec.Issue)
+		store.forgetRedIssue(key)
+		return
+	}
+	if parked {
+		own, err := p.policy.GitHub.StaleRedNeedsHumanLabeledByApp(ctx, repo, pr.Number)
+		if err != nil {
+			logger.Warn("dependency-bot red CI: could not read the label events of a dependency-bot PR; retrying next pass",
+				"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "error", err)
+			return
+		}
+		if !own {
+			logger.Info("dependency-bot red CI: repository fix landed, but needs-human on the PR was not last added by Hive; not asking the bot to rebase",
+				"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "issue", rec.Issue)
+			store.forgetRedIssue(key)
+			return
+		}
+	}
+	preview := fmt.Sprintf("tick the rebase/retry checkbox on %s#%d at %s (repository fix for #%d landed)",
+		repo, pr.Number, stagelabels.ShortSHA(pr.HeadSHA), rec.Issue)
+	switch ask.askRenovate(ctx, repo, pr, preview) {
+	case depBotAskRetry:
+		return
+	case depBotAskTicked:
+		store.markStaleRedRebaseRequested(key, pr.HeadSHA, "", staleRedBotTriggerRepoFix, depBotViaRenovateCheckbox, pr.FailingChecks, ask.now)
+		logger.Info("dependency-bot red CI: repository fix landed; ticked the bot's rebase/retry box",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "issue", rec.Issue)
+	case depBotAskAlreadyTicked:
+		store.markStaleRedRebaseRequested(key, pr.HeadSHA, "", staleRedBotTriggerRepoFix, depBotViaAlreadyTicked, pr.FailingChecks, ask.now)
+	case depBotAskNoCheckbox:
+		logger.Info("dependency-bot red CI: repository fix landed, but the PR has no rebase/retry box; nothing to ask",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "issue", rec.Issue)
+	case depBotAskRefused:
+		logger.Info("dependency-bot red CI: repository fix landed; bot_rebase_request refused, not asking the bot to rebase",
+			"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "issue", rec.Issue)
+	}
+	store.forgetRedIssue(key)
 }
 
 // recheckPersonIssue re-reads the person-filed issue rec names for pr's

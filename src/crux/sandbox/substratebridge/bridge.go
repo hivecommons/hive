@@ -101,6 +101,10 @@ type Handler struct {
 
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serveInstrumented(surfaceBridge, w, r, h.serve)
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == PathHealth && r.Method == http.MethodGet:
 		w.WriteHeader(http.StatusOK)

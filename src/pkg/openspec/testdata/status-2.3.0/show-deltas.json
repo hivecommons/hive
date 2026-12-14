@@ -1,0 +1,38 @@
+{
+  "id": "add-dark-mode",
+  "title": "Proposal: Add dark mode",
+  "deltaCount": 1,
+  "deltas": [
+    {
+      "spec": "theme",
+      "operation": "ADDED",
+      "description": "Add requirement: The app SHALL support dark mode.",
+      "requirement": {
+        "name": "Theme selection",
+        "text": "The app SHALL support dark mode.",
+        "scenarios": [
+          {
+            "name": "Toggle",
+            "rawText": "- **WHEN** the user clicks the toggle\n- **THEN** the theme switches"
+          }
+        ]
+      },
+      "requirements": [
+        {
+          "name": "Theme selection",
+          "text": "The app SHALL support dark mode.",
+          "scenarios": [
+            {
+              "name": "Toggle",
+              "rawText": "- **WHEN** the user clicks the toggle\n- **THEN** the theme switches"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "root": {
+    "path": "/private/tmp/openspec-test/demo",
+    "source": "nearest"
+  }
+}

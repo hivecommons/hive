@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -36,6 +37,47 @@ func TestAdminMCPStageLabelsOpWritesBothKeysOwnerOnly(t *testing.T) {
 	st := stage()
 	if st.AbandonAfter != "168h" || len(st.AbandonCloseRepos) != 1 || st.AbandonCloseRepos[0] != "testorg/testrepo" {
 		t.Fatalf("after the owner's write: abandon_after=%q abandon_close_repos=%v", st.AbandonAfter, st.AbandonCloseRepos)
+	}
+}
+
+func TestAdminMCPStageLabelsOpPersistsAndClearsDebounce(t *testing.T) {
+	t.Setenv("HIVE_ADMIN_MCP_ENABLE_WRITES", "1")
+	t.Setenv("HIVE_ADMIN_MCP_PENDING_FILE", t.TempDir()+"/pending.json")
+	srv := newFullServer(t)
+	srv.authToken = "secret"
+	cfg := srv.deps.Config
+	cfg.Governor.Labels.Stage.AbandonAfter = "48h"
+	h := srv.authenticate(srv.roleEnforcement(srv.securityHeaders(srv.mux)))
+	owner := adminMCPAs(t, h, map[string]string{"Authorization": "Bearer secret"})
+	preview := func(value string) string {
+		return owner(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write_preview","arguments":{"operation":"governor.stage_labels","args":{"debounce":"` + value + `"}}}}`)
+	}
+	confirm := func(id string) string {
+		return owner(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write_confirm","arguments":{"confirmation_id":"` + id + `"}}}`)
+	}
+	for _, tc := range []struct {
+		value string
+		raw   string
+		delay time.Duration
+	}{
+		{" 5m ", "5m", 5 * time.Minute},
+		{"0s", "", 0},
+		{"1m", "1m", time.Minute},
+		{"", "", 0},
+	} {
+		if got := confirm(confirmationID(t, preview(tc.value))); !strings.Contains(got, `"write_result"`) {
+			t.Fatalf("confirm debounce %q = %s", tc.value, got)
+		}
+		if stage := cfg.Governor.Labels.Stage; stage.Debounce != tc.raw || stage.StageLabelDebounce() != tc.delay || stage.AbandonAfter != "48h" {
+			t.Fatalf("live stage after debounce %q: debounce=%q effective=%v abandon_after=%q", tc.value, stage.Debounce, stage.StageLabelDebounce(), stage.AbandonAfter)
+		}
+		reloaded, err := config.Load(cfg.SourcePath)
+		if err != nil {
+			t.Fatalf("load persisted stage settings: %v", err)
+		}
+		if stage := reloaded.Governor.Labels.Stage; stage.Debounce != tc.raw || stage.StageLabelDebounce() != tc.delay || stage.AbandonAfter != "48h" {
+			t.Fatalf("persisted stage after debounce %q: debounce=%q effective=%v abandon_after=%q", tc.value, stage.Debounce, stage.StageLabelDebounce(), stage.AbandonAfter)
+		}
 	}
 }
 

@@ -104,7 +104,9 @@ type contributorAdmissionCandidate struct {
 	// A zero ref means the caller predates source-aware identity; isGitHubBacked
 	// falls back to the number so such a caller behaves exactly as before.
 	ref worksource.Ref
-	// dependsOn is populated by non-GitHub work-source adapters. It is kept on
+	// dependsOn carries source-native dependency edges: non-GitHub work-source
+	// adapters populate it, and so do GitHub "blocked by" links (#9839,
+	// gated for GitHub-backed work since #22618). It is kept on
 	// the candidate rather than inserted into the durable bead ledger: the
 	// external source remains authoritative and every sweep re-evaluates its
 	// current edge snapshot through the same convergence evaluator.
@@ -132,6 +134,26 @@ type contributorAdmissionCandidate struct {
 	author            string
 	authorIsHuman     bool
 	authorAssociation string
+	// closesOnNextRun, authorCommentedAt and waitForRunDecidedAt are the
+	// enumerated envelope's closes_on_next_run, author_commented_at and
+	// wait_for_run_decided_at (github.Issue), for the self-closing workflow
+	// wait (hivecommons/hive#21670, hivecommons/hive#22381).
+	closesOnNextRun     bool
+	authorCommentedAt   time.Time
+	waitForRunDecidedAt time.Time
+}
+
+// closesOnNextRunFromIssueMap reads the self-closing workflow fields the
+// enumerator puts on an issue envelope.
+func closesOnNextRunFromIssueMap(issue map[string]any) (marked bool, authorCommentedAt, waitForRunDecidedAt time.Time) {
+	marked, _ = issue["closes_on_next_run"].(bool)
+	if raw, ok := issue["author_commented_at"].(string); ok {
+		authorCommentedAt, _ = time.Parse(time.RFC3339, raw)
+	}
+	if raw, ok := issue["wait_for_run_decided_at"].(string); ok {
+		waitForRunDecidedAt, _ = time.Parse(time.RFC3339, raw)
+	}
+	return marked, authorCommentedAt, waitForRunDecidedAt
 }
 
 // reporterFieldsFromIssueMap reads the reporter fields the enumerator puts
@@ -218,6 +240,16 @@ const (
 	// is SettledClaimStaleAfter old; an unsettled merged claim (an external
 	// author's) keeps this reason until the ledger drops it.
 	contributorAdmissionReasonMergedPRClaim = "merged_pr_claim"
+	// contributorAdmissionReasonClosesOnNextRun: a bot or App account opened
+	// the issue with the closes-on-next-run marker, a merged pull request
+	// claims it, and its author has not commented since the merge
+	// (hivecommons/hive#21670), or a maintainer decided to leave it for its
+	// workflow's next run with `/hive wait-for-run` and no maintainer has
+	// commented since (hivecommons/hive#22381, checked before any claim).
+	// The repository's workflow closes it after its next passing run, so it
+	// waits on that run: neither an agent's work nor the owner's to close.
+	// Checked before merged_pr_claim, merged_claim_stale and the churn guard.
+	contributorAdmissionReasonClosesOnNextRun = "closes_on_next_run"
 	// contributorAdmissionReasonIssueChurn: the issue has already consumed
 	// enough pull requests (merged, closed, or both) that what remains is a
 	// maintainer's judgment call rather than dispatchable work (#7995).
@@ -339,7 +371,23 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 		return admissionDecisionFromConvergence(convergence.Evaluate(observeExternalDependencies(candidate)))
 	}
 
+	// A maintainer decided to leave a self-closing workflow issue for its
+	// workflow's next run (#22381): it waits on that run with or without a
+	// claim, until a maintainer comments again.
+	if ghpkg.ClosesOnNextRunWaitDecided(candidate.closesOnNextRun, candidate.waitForRunDecidedAt) {
+		return contributorAdmissionDecision{reason: contributorAdmissionReasonClosesOnNextRun}
+	}
 	claim, claimed := h.issueClaimedByOpenPR(candidate.repoFull, candidate.repoName, candidate.number)
+	// A self-closing workflow issue (#21670): while its merged fix waits on
+	// the workflow's next run it is nobody's work here; once its author
+	// comments after the merge (the run failed again) the merged claim no
+	// longer stands for it, and it is plain work again.
+	if claimed && candidate.closesOnNextRun && claim.MergedPR {
+		if ghpkg.ClosesOnNextRunWaits(true, candidate.authorCommentedAt, claim) {
+			return contributorAdmissionDecision{reason: contributorAdmissionReasonClosesOnNextRun, claim: claim}
+		}
+		claimed = false
+	}
 	if claimed {
 		reason := contributorAdmissionReasonOpenPRClaim
 		var detail string
@@ -419,7 +467,11 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	if sweep == nil {
 		sweep = h.newAdmissionSweep()
 	}
-	return admissionDecisionFromConvergence(convergence.Evaluate(h.observeCandidateDependencies(sweep, candidate)))
+	// GitHub native "blocked by" edges (#22618) ride on the candidate, not in
+	// the bead ledger, so a candidate with no bead record must still wait on
+	// them in the ready queue and in the live assignment gate alike.
+	obs := withGitHubNativeDependencies(h.observeCandidateDependencies(sweep, candidate), candidate)
+	return admissionDecisionFromConvergence(convergence.Evaluate(obs))
 }
 
 func admissionDecisionFromConvergence(decision convergence.Decision) contributorAdmissionDecision {

@@ -587,7 +587,11 @@ func (s *Server) integrationRelease(key, claim string, generation uint64, reason
 		return
 	}
 	store, err := s.integrationStore()
-	if err == nil {
+	// Open/replay failures return no store and stay fatal. A store that opened
+	// but could not persist the current policy set (for example at the journal
+	// index bound, #22635) keeps refusing observations and admissions, yet a
+	// generation-fenced release only shrinks state and must still reach it.
+	if store != nil {
 		err = store.Append(integration.Event{Version: integration.SchemaVersion, ID: fmt.Sprintf("release/%s/%d", key, time.Now().UnixNano()), At: time.Now(), Release: key, ReleaseClaim: claim, ReleaseGeneration: generation, Reason: reason})
 	}
 	if err != nil {

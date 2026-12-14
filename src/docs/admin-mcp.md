@@ -8,6 +8,9 @@ write takes a two-step confirmation.
 
 It is available on the `v6` line only.
 
+To list hives across a hub, or to make a small set of writes on a hosted hive
+from one hub session, use the [Hub MCP](hub-mcp.md).
+
 **On this page:** [Quick start](#quick-start) ·
 [Authentication](#authentication) · [Connect your client](#connect-your-client) ·
 [HTTP endpoint](#http-endpoint) · [Stdio binary](#stdio-binary) ·
@@ -340,14 +343,14 @@ capped at 256 KiB.
 
 | Tool                           | Returns                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hive_status`                  | Hive status summary                                                                                                                              |
-| `fleet_status`                 | Fleet state, including memory limit and out-of-memory kills (see note 1)                                                                         |
+| `hive_status`                  | Hive status summary (includes reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged)              |
+| `fleet_status`                 | Fleet state, including reduced `governor.producer_hold` summary `{engaged, until, saved_count}` while Drain mode is engaged, memory limit and out-of-memory kills (see note 1) |
 | `version_read`                 | Running build from `/api/version` (see note 2)                                                                                                   |
 | `claude_auth_status`           | Claude auth mode (`long-lived token` or `dashboard sign-in`); no token                                                                           |
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
 | `spend_read`                   | Spend and budget; with `hours` or `since`/`until`, tokens and $ per agent over that window (see [Spend by agent](#spend-by-agent-over-a-window)) |
 | `launch_cost_read`             | Cost per issue and PR, as on the Cost card (see [Cost by work item](#cost-by-work-item)); optional `ref`, `offset`                               |
-| `pr_models_read`               | PRs by model, as on the Governor card: outcomes, rework and effectiveness rank per model (see note 8); optional `window`                         |
+| `pr_models_read`               | PRs by model, as on the Governor card: outcomes, rework and effectiveness rank per model, or the verdict summary (see note 8); optional `window`, `view`                         |
 | `contributor_model_stats_read` | Contributor run stats by model: runs, verified-PR share, failure rate; optional `days` (0-365, default 7)                                        |
 | `effective_models_read`        | Operations → Most effective models: hive-agent or contributor PRs, coverage (see note 8); optional `window`, `filter`                            |
 | `github_api_usage`             | GitHub API budget and who is spending it (see note 7); optional `limit`                                                                          |
@@ -387,6 +390,14 @@ capped at 256 KiB.
 | `governor_setup_proposal` | Proposed governor setup: each setting with a reason, and the write operation and args that apply it                                                                                                                     |
 | `audit_log`               | Audit entries; optional `repo`, `number`, `action`, `since`, `contributor`, `sensitive`, which search every retained audit file before the cap (see [Audit filters and item history](#audit-filters-and-item-history))  |
 | `item_history_read`       | Everything the hive recorded about one issue or PR, open or closed; needs `repo`, `number` (see [Item history](#item-history))                                                                                          |
+
+**Skins**
+
+| Tool             | Returns                                                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skins_list`     | The skin catalogue through the public `GET /api/skins`: built-in and installed skins with swatches, digests, the hive's default look and the viewer-choice policy; optional `surface` |
+| `skins_get`      | One full skin document (built-in `hive/<id>` or installed `owner/slug[@version]`) as canonical JSON with its digest, so it can be inspected, remixed or exported; needs `skin`; over HTTP only |
+| `skins_validate` | Validates one skin document without storing it: coded plain-language problems with fixes, or ok plus the digest; needs `document` (see [Skins](#skins))                     |
 
 **Logs**
 
@@ -429,10 +440,14 @@ capped at 256 KiB.
    `hive-output`, `litellm` and `requests` (see
    [design/admin-mcp.md](design/admin-mcp.md#output-and-request-log-sources)),
    and `starts` and `crash` (see
-   [below](#start-records-crash-traces-and-out-of-memory-evidence)).
+   [below](#start-records-crash-traces-and-out-of-memory-evidence)), and
+   `contributor-console` (see
+   [Contributor console diagnostics](#contributor-console-diagnostics)).
 5. **`log_read`:** returns the newest matching lines, oldest first, scrubbed.
    - Optional: `source`, `lines` (default 100, max 1000), `since`/`until`
      (RFC 3339 with offset), `min_level`, `include`, `exclude`, `cursor`.
+   - With `source: contributor-console`, also `contributor`, `instance`,
+     `session` and `task`.
    - Not capped by `limit`. See
      [design/admin-mcp.md](design/admin-mcp.md#log-read).
 6. **`contributor_queue`:** reads `GET /api/contribute/queue`, the request
@@ -450,8 +465,9 @@ capped at 256 KiB.
    - To change the queue, see [Contributor queue](#contributor-queue).
 7. **`github_api_usage`:** reads `GET /api/gh-rate-limits`, the endpoint
    behind the dashboard's GitHub API card: the core bucket, the API budget
-   mode, the calls that cost the most, the same hour summed per caller, the
-   per-agent caps and the ETag cache.
+   mode and its last day of conserve and critical stretches, the burn rate and
+   when it runs the budget down, the calls that cost the most, the same hour
+   summed per caller, the per-agent caps and the ETag cache.
    - It needs what the endpoint needs: a signed-in caller, with no role floor.
    - Reading it spends no core API call.
    - See [GitHub API usage](#github-api-usage) for how to read the answer.
@@ -476,8 +492,15 @@ capped at 256 KiB.
 
      `pr_models_read` always reads `all`, which joins contributor run stats to
      every PR of a model.
+   - `view` (`pr_models_read` only) is `detailed` (default, the full card
+     payload) or `summary`: the verdict summary the Governor card shows by
+     default, one row per model and setup with a Good / Mixed / Poor / Not
+     enough data verdict, a one-line reason and at most five numbers. It
+     depends on the window only and is the same answer as the dashboard card
+     and Operations > Most effective models (`docs/model-rankings.md`,
+     "Verdicts"). `limit` and `offset` then page `rows`.
 
-   Any other `window`, `days` or `filter` value is refused with its reason;
+   Any other `window`, `days`, `filter` or `view` value is refused with its reason;
    the endpoints themselves would quietly use their default.
 
    Paging:
@@ -526,17 +549,21 @@ The sections:
   repos, budget, notifications, health, sensing, logging, security, features,
   hub, LiteLLM, watchdog, trajectory, classifier, release sentinel), `project`,
   `github_apps`, `authorized_users`, `dashboard`, `channels`, `escalation`,
-  `auto_merge`, `review`, `convergence`, `sla`, `triggers`, `advisor`,
+  `auto_merge`, `review`, `scanner`, `convergence`, `sla`, `triggers`, `advisor`,
   `advisory`, `replan`, `decisions_delegate`, `code_scanning`,
   `question_autoclose`, `question_autoclose_schedule`,
   `fleet_report`, `work_source`, `project_observability`, `general_advanced`,
   `cadence_scope`, `threshold_scaling`, `backup`, `bob`, `inference_auth`,
   `gateways`, `backends`, `variables`, `write_surface`, `stat_sources`,
   `reference_repos`, `prompt_sources`, `review_feedback_rules`,
-  `review_feedback_retry`, `parent_autoclose`.
+  `review_feedback_retry`, `parent_autoclose`, `skills` (the Settings → Skills
+  registry: each `/data/skills` file with its parsed metadata and whether the
+  loader accepts it, plus `skills.default` and each agent's skills).
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
-- **Panels the tabs load:** `upstream_watch`, `linear_agent`,
+- **Panels the tabs load:** `producer_hold` (Drain mode state: `engaged`,
+  `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
+  `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
@@ -555,11 +582,22 @@ Not reachable:
 A test fails when the dashboard serves a new `GET /api/config` route that is
 neither a section nor one of these exclusions.
 
+Access (who may sign in, and with what role) is read-only in the admin MCP.
+On a hub-linked hive it is changed on the hub's **Manage Access** screen, and
+the `authorized_users` section says so in `managed_note` and links to it in
+`manage_access_url`. A standalone hive returns neither; an owner changes its
+`dashboard.authorized_users` under **Access allowlist** in the dashboard
+settings. There is no write
+operation for access: `exclusion_catalogue` lists `access.update` and says why,
+and `refuse_operation` with `operation: "access.update"` returns the same reason.
+
 ### GitHub API usage
 
 `github_api_usage` answers "why does this hive keep running out of GitHub API
-calls?". It returns what the dashboard shows on the GitHub API card and under
-Debug → GitHub API budget, plus the last hour summed per caller.
+calls?", "when will it run out at this pace?" and "did it run low in the last
+day?". It returns what the dashboard shows on the GitHub API card, the top-bar
+GitHub API chip and under Debug → GitHub API budget, plus the last hour summed
+per caller.
 
 The tool reads `GET /api/gh-rate-limits?usage=1`, the dashboard's own endpoint,
 as the caller. That endpoint asks for a signed-in caller and nothing more, and
@@ -572,7 +610,8 @@ hive's own in-memory count of the requests it made in the last hour.
 | Field                 | What it holds                                                                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core`                | The core REST bucket: `limit`, `remaining`, `reset`, `observed_at` (when the hive last saw that reading) and `reset_in_seconds`               |
-| `api_budget`          | `mode`, `since` (when the mode last changed), `skipped_steps`, and the configured `reserve`, `critical` and `agent_reserve_floor` thresholds  |
+| `api_budget`          | `mode`, `since`, `skipped_steps`, `recent` (the last day's stretches), and the `reserve`, `critical` and `agent_reserve_floor` thresholds     |
+| `projection`          | The burn, and when it reaches each threshold before the reset (see **Reading the projection**). `null` with `projection_reason`               |
 | `top_consumers`       | The most charged rows, one per caller, method and endpoint: `requests`, `charged`, `not_modified`, `rate_limited`, `last_status`, `last_seen` |
 | `top_consumers_total` | How many such rows the hour holds. When it is more than `limit`, `top_consumers_truncated` is `true`                                          |
 | `by_caller`           | The same hour summed per caller: `requests`, `charged`, `not_modified`, `rate_limited`. Never cut by `limit`                                  |
@@ -606,6 +645,36 @@ It does not cut `by_caller` or `window_totals`.
 Start with `by_caller`. A caller that spreads its calls over many endpoints
 can be small in `top_consumers` and still be the biggest spender.
 
+**Reading the projection**
+
+`projection` carries `core.remaining` forward at the current pace
+([#23151](https://github.com/hivecommons/hive/issues/23151)):
+
+- `burn_per_min` is the charged core calls per minute over `burn_span_s` (the
+  last 10 minutes), from every caller that spends the hive's own bucket,
+  `agent:*` proxy calls included. `basis` says so in words. Pacing's own
+  `burn_per_min` leaves agent calls out, so the two can differ.
+- `calls_to_conserve` and `calls_to_critical` are the calls left before
+  `remaining` drops below `reserve` and `critical`.
+- `conserve_at`, `critical_at` and `exhausted_at` are set only when the pace
+  reaches that point **before** `core.reset`. `lasts_until_reset` is `true`
+  when none of them does and calls are left.
+- `top_burners` names up to five callers spending the most in the same span,
+  each with `per_min`.
+
+It works whether or not API budget pacing is on. While there is nothing to
+project from (no rate-limit reading, a window that has already reset, or
+under 5 minutes of recorded calls after a start), `projection` is `null` and
+`projection_reason` says why.
+
+`api_budget.recent` answers "did we run low in the last day?": one entry per
+conserve or critical stretch in the last 24 hours, newest first, with
+`entered`, `left` (`null` while it is still the mode), `duration_s` and
+`remaining` when it began. It is held in memory, so it is empty after a
+restart.
+
+See [Burn rate and projected run-out](operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out).
+
 **The budget modes**
 
 | Mode       | When                                                    | What the hive does                                                                  |
@@ -627,8 +696,10 @@ for the modes.
 
 **An older hive.** A hive built before this tool answers with `usage_view`
 `false`, its fixed ten `top_consumers`, and a `note` saying that `by_caller`,
-`window_totals`, `agent_caps` and `window_seconds` are missing. Upgrade the
-hive for the full answer.
+`window_totals`, `agent_caps` and `window_seconds` are missing. A hive built
+before the projection answers `projection: null` with a `projection_reason`
+asking to upgrade it, and no `api_budget.recent`. Upgrade the hive for the
+full answer.
 
 ### Cost by work item
 
@@ -785,6 +856,49 @@ Not recorded today:
   lack it. Then the issue's rows (an agent's claim) are not included; ask for
   the issue's history separately.
 
+### Skins
+
+The three skin read tools and the `skins.import`, `skins.delete` and
+`skins.select` write operations cover the skin library (RFC #22969 S-52):
+
+- **`skins_list`** pages the same catalogue the dashboard's skin switcher
+  reads (`GET /api/skins`, public): every built-in skin plus the
+  owner-imported library skins, each with id, version, swatches and digest,
+  beside the hive's `default` look and the viewer-choice policy. `surface`
+  filters to one surface (`spoke`, `hub`, `contributor`, `widget`);
+  `offset` pages past the row cap.
+- **`skins_get`** returns one full skin document — a built-in `hive/<id>`
+  (a bare theme id works too, as `?skin=` accepts) or an installed
+  `owner/slug[@version]`, unpinned resolving to the highest stored version —
+  as canonical JSON with its digest, so what an agent reads is exactly what
+  the digest is computed over and a saved file re-validates unchanged. There
+  is deliberately no spoke HTTP endpoint that serves a full document (the
+  public manifest serves metadata only), so this tool reads the library
+  directly and the stdio binary cannot serve it: over stdio it answers
+  "unsupported admin MCP read tool"; use the HTTP endpoint.
+- **`skins_validate`** runs the same Validate the import endpoint runs, on a
+  document passed as `arguments.document`, without storing anything. An
+  invalid document is a normal answer (`valid: false`) carrying each
+  problem's `code`, `field`, `message` and `fix`, not a tool error, so the
+  agent can read the fixes and try again; a valid one answers with the
+  `digest` it hashes to.
+- The write operations follow the two-step contract onto the owner-only,
+  audited library endpoints: `skins.import` (POST `/api/skins/import`,
+  audited `skin_import`) validates the document at preview time and refuses
+  one whose id and version is already stored with a different digest;
+  `skins.delete` (DELETE `/api/skins/{owner}/{slug}/{version}`, audited
+  `skin_delete`) needs a pinned version and names the safe built-in fallback
+  when the version is the current default; `skins.select`
+  (PUT `/api/config/dashboard/skin`, audited `config_dashboard_skin`) sets
+  the hive-wide default — empty derives it from the theme keys,
+  `local/overrides` is the operator palette — and a ref the catalogue does
+  not list is refused at preview. A viewer's own choice still wins over the
+  default.
+
+The public hub serves a separate, read-only skins MCP at
+`POST /api/skins/mcp` for browsing and verifying the marketplace catalogue
+(see [hub-server.md](api-reference/hub-server.md)).
+
 ### What a read masks
 
 Every read result is scrubbed in two ways.
@@ -829,11 +943,65 @@ shell for.
 | `agent_log_read`        | `GET /api/agents/{name}/log`                         | Any authenticated role                              | The agent's live terminal log: the newest `max_bytes` (default 64 KiB, max 128 KiB); needs `agent`, optional `explain` (`only`/`hide`) |
 | `agent_kicks_list`      | `GET /api/agents/{name}/kicks`                       | Any authenticated role                              | The agent's archived kick logs, newest first; needs `agent`                                                                            |
 | `agent_kick_read`       | `GET /api/agents/{name}/kicks/{id}`                  | Any authenticated role                              | One archived kick log, same bounds as `agent_log_read`; needs `agent`, `kick_id`                                                       |
+| `kick_outcomes_read`    | `GET /api/kick-outcomes`                             | Any authenticated role; detail for owner/read-write | What each kick came to (see [Kick outcomes](#kick-outcomes)); optional `agent`, `role`, `outcome`, `since`                             |
 | `run_log_read`          | `GET /api/runs/{key}/log`                            | Read                                                | A run's stage log, same bounds; needs `run`, optional `stage`, `gen`, `tail`                                                           |
 | `run_detail_read`       | `GET /api/runs/{key}/detail`                         | Any authenticated role (pane tails need read-write) | A run's detail; the oldest events, stages, PRs and notes and the oldest raw log bytes are dropped first; needs `run`                   |
 | `health_deep_read`      | `GET /api/health/deep`                               | None (public)                                       | The deep health check, whole                                                                                                           |
 | `prompt_history_read`   | `GET /api/prompt-history`                            | Read-write                                          | Delivered prompts, newest first; each prompt cut at 8 KiB (`cut`, `full_bytes`); optional `agent`, `window_hours`                      |
 | `config_effective_read` | `GET /api/diag/config` (as `/api/config/provenance`) | Owner, verified by the hive                         | Every configuration key and environment name, with the layer that set it; optional `offset`                                            |
+| `sessions_list`         | `GET /api/sessions`                                  | Any authenticated role (private: owner or creator)  | The Inception (spek) sessions the caller may see: status, startup state, error, viewers; oldest dropped first                          |
+| `session_log_read`      | `GET /api/sessions/{id}/log`                         | Any authenticated role (private: owner or creator)  | A session's terminal text (scrollback plus screen), same bounds; needs `session`, optional `lines`, `max_bytes`                        |
+
+### Inception (spek) sessions
+
+`sessions_list` and `session_log_read` (#23425) show what an Inception session
+shows on the dashboard, so a stuck, failed or waiting session can be diagnosed
+without opening the card.
+
+- `sessions_list` wraps `GET /api/sessions` as the caller. Under `response.sessions`
+  each session has its `id`, `name`, `vendor`, `creator`, `status` (`preparing`,
+  `running`, `ended`, `failed`, `deleting`), `message`, `error`, `startup` (the
+  screen a running session is stopped at, for example a login prompt), attached
+  viewers, keyboard holder, workspace and input queue. The list is oldest first;
+  when it passes the cap the oldest sessions are dropped and listed in `trimmed`.
+- `session_log_read` takes a `session` id from that list and wraps
+  `GET /api/sessions/{id}/log`: the tmux scrollback plus the visible screen, as
+  text. `lines` sets how much scrollback is captured (default 1000, at most
+  5000); `max_bytes` bounds the returned text like `agent_log_read`. The result
+  also carries `session` and `session_status`.
+- Visibility is the dashboard's: a private session is listed and readable only
+  for its creator and owners, and an unknown or hidden id answers not found.
+- Read-only. The tools never type into a session, change its keyboard holder or
+  resume it. The text is untrusted terminal output, scrubbed of credentials,
+  and the result carries `untrusted_content`.
+
+### Kick outcomes
+
+`kick_outcomes_read` (#23122) reports what a kick came to, without reading a
+terminal transcript. It wraps `GET /api/kick-outcomes` as the caller, so that
+endpoint's role rule applies: any authenticated role gets the one-line
+summary, and only owner and read-write get the detail (trigger, start/end
+times, PR, branch, sha, refusal code and the quoted stand-down/refusal text).
+A read-only role keeps the one-line summary only.
+
+- No filter: every agent's latest kick under `agents`, as `{kind, summary,
+  at}`, exactly as the endpoint returns it.
+- `agent`: that agent's last kicks (the endpoint's limit) under `kicks`,
+  newest first, with the detail fields a read-only role may not see.
+- `role`: the same per-agent list for every configured agent in that agent
+  role (for example `reviewer` or `scanner`), under `agents[]`, so a
+  fleet-wide pattern like “all reviewers end with no visible action” is one
+  call. It is not combined with `agent`.
+- Optional `outcome` (one of `opened_pr`, `pushed_commit`, `commented`,
+  `recorded_beads`, `stood_down`, `refused`, `still_running`,
+  `ended_no_visible_action`) and `since` (RFC3339, or a duration such as
+  `24h` or `7d`) filter the selection. A role read lists only agents with a
+  matching kick when a filter is set.
+- `counts` holds a count per outcome kind for the selection (zero included),
+  with `total` entries, so the share of unproductive kicks needs no paging.
+- The quoted text is untrusted agent text: the endpoint stores it redacted
+  and capped, the wrapper scrubs it again, and the result carries
+  `untrusted_content`. No raw terminal text is returned.
 
 **Plain-text logs** come back as `{text, content_type, truncated, bytes_total,
 bytes_returned, max_bytes, redactions}`. The dashboard's own plain-text
@@ -886,6 +1054,51 @@ The keys and names whose values are shown:
   `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`
 
 See [design/admin-mcp.md](design/admin-mcp.md#diagnostic-reads).
+
+### Contributor console diagnostics
+
+The `contributor-console` source (#22612) holds the launcher and relay console
+output contributors chose to share with this hive. Sharing is off by default
+and is set per hive by the contributor. The contributor side (how to opt in,
+what is captured and redaction limits) is in
+[contributor-console-diagnostics.md](contributor-console-diagnostics.md).
+
+- **Storage.** The hub keeps the lines in a store of its own under
+  `/data/contributors/console-diagnostics`, not in the audit log. The store
+  survives a hub restart.
+- **Retention.** Lines are kept for 7 days or 16 MiB of text, whichever comes
+  first. The oldest lines are dropped first.
+- **Bounds.** Each contributor may add at most 600 lines or 256 KiB a minute.
+  A line over 4 KiB is cut and marked `cut`.
+- **Scrubbing.** Text is scrubbed when it arrives and again when it is read:
+  credential shapes, credentials inside URLs, private keys and this hive's
+  own secret values.
+- **Access.** Reading it needs the read-write or owner role, as for every
+  `log_read` source.
+
+Each line carries `contributor`, `instance`, `session`, `relay_start`, `task`,
+`generation`, `origin` (`launcher` or `relay`), `stream`, `seq`, the
+contributor's `event_time` and the hub's `received_at`. Lines with
+`kind: gap` stand where lines are missing, with `gap_reason` and `gap_count`.
+
+How to tell an empty answer from a partial one:
+
+| Field | Meaning |
+|---|---|
+| `status: incomplete` | The read stopped on its scan bound. Follow `next_cursor` |
+| `status: cursor_expired` | Retention dropped lines the cursor pointed at. Start again without a cursor |
+| `status: sharing_disabled` | No lines, and the selected contributor has sharing turned off |
+| `status: unsupported_client` | No lines, and the contributor's relay cannot send console diagnostics |
+| `retention_gap` | Older lines than these were dropped by retention |
+| `gap_count` | Gap lines in this page: dropped, truncated, uncaptured, sequence or hub quota |
+| `client_states` | The sharing state the hub last heard for each selected contributor instance |
+
+The dashboard reads the same endpoint, `GET /api/logs/read`, with
+`source=contributor-console`. It links to it from a contributor's run history
+and from their Fleet entry. `format=text` shows the lines as text, and
+`download=1` saves them as a file. `format=jsonl` keeps each line's fields.
+A download starts with a header naming the hive, the selection, the filters
+and whether the result is complete.
 
 ### Start records, crash traces and out-of-memory evidence
 
@@ -1023,17 +1236,22 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Agents                       | `agent.pause`, `agent.resume`, `agent.nudge`, `agent.restart`, `agent.add`, `agent.remove`, `agent.model`, `agent.backend`, `agent.effort`, `agent.interaction_tier`, `agent.settings`, `agent.github_api_hourly_cap`, `agent.cadences` |
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
+| Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
-| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
+| Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
+| Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`                                                                                                                                                                                                                 |
+| Stage-label debounce and PR timers | `governor.stage_labels`, `project.filed_for_help_release` |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
+| Scanner settings             | `scanner.settings` |
+| Session publishing           | `sessions.publish` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
@@ -1042,6 +1260,22 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
+
+`hive.restart` takes no arguments: preview with
+`{"operation":"hive.restart","args":{}}`, then confirm the returned ID. The
+preview reads `version_read` and names the Podman/Quadlet host bridge or
+Kubernetes deployment restart patch. It warns that every running agent turn
+is interrupted and that the operation merges, approves and closes nothing
+itself. An unknown runtime, Docker Compose, or an unavailable Podman bridge
+is refused rather than substituted with an upgrade.
+
+Confirmation checks the deployment again, then calls the existing owner-only
+`POST /api/self-restart`. Kubernetes RBAC and upgrade-in-progress checks remain
+in that endpoint. Podman requires a host bridge helper with restart support;
+an older helper rejects the request. The reply acknowledges a request, not a
+completed restart, and the connection may close. Reconnect and check
+`version_read.startedAt` for a new process start before retrying. `hive.upgrade`
+is not exposed; the self-upgrade exclusion is unchanged.
 
 The two GitHub API cap operations change the API proxy's per-agent hourly
 cap, the same settings as the dashboard's Forge App and agent General
@@ -1176,6 +1410,25 @@ more budget or a shorter cooldown, and joining the contributor-first lane.
 `write_confirm` refuses if any named field changed after the preview. The
 endpoint records a `config_agent_general` audit entry naming you.
 
+`project.repos` accepts `add` and `remove` lists. Its preview shows the
+resulting list; confirmation checks GitHub App access for each addition before
+saving. The primary repository cannot be removed without selecting another
+primary first. Removing a repository also removes its upstream watch entry.
+
+`upstream_watch` accepts `enabled`, `interval` (a duration such as `6h`), and
+`repos`, a map of repository names to partial entries or `null` to remove an
+entry. Entries accept `upstream`, `sources`, `branch`, `pr_labels`,
+`exclude_paths`, `max_issues_per_run`, `label`, `start_from`, `candidates`,
+and `candidates_since`. `sources` includes `releases`, `prs`, and the opt-in
+`commits`; `branch` names the branch `commits` watches (blank = the upstream's
+default branch). `candidates: true` labels the fork's merged hive fix PRs the
+upstream still lacks `upstream-candidate`, and `candidates_since` is the
+`YYYY-MM-DD` merge date that scan starts from; see
+[Upstream candidates](upstream-watch.md#upstream-candidates). A repository must
+already belong to the project.
+Both operations require owner access, audit their saves, and refuse a
+confirmation if the settings read by the preview have changed.
+
 The issue filter and Sentinel operations change the same settings as
 Settings → Labels and Settings → Security, through the endpoints those tabs
 save with. Only the hive's owner can confirm them: the endpoint refuses any
@@ -1268,10 +1521,12 @@ workflows started by untrusted events. The supersede-park actors list
 (`project.label_driven_supersede_park_actors`) is not offered: it has no
 Settings control either. These keys are not hub-managed.
 
-`governor.stage_labels` changes the stale contributor PR settings on
-Settings → Labels, through `PUT /api/config/governor/labels` (owner only).
-It is the first operation for any `governor.labels.stage.*` key:
+`governor.stage_labels` changes stage-label debounce and PR timers on
+Settings → Labels, through `PUT /api/config/governor/labels` (owner only):
 
+- `debounce` (`governor.labels.stage.debounce`), a Go duration such as
+  `5m`, at most `1h`. A proposed stage must hold for this long before the
+  hive moves an existing PR stage label. `"0"` or `""` turns debounce off.
 - `abandon_after` (`governor.labels.stage.abandon_after`), a Go duration
   such as `168h`; `"0"` or `""` turns the idle clock off.
 - `abandon_after_trusted` (`governor.labels.stage.abandon_after_trusted`), a
@@ -1312,6 +1567,11 @@ The timer keys are widening the same way: a repository added to
 person's PR it could not take over before (see
 [stage-labels.md](labels-and-control-signals/stage-labels.md#a-persons-idle-pr-the-opt-in-takeover-timer)).
 
+`project.filed_for_help_release` sets `project.filed_for_help_release_after`
+through `PUT /api/config/governor/labels` (owner only): `release_after` is a
+positive Go duration such as `24h`, `off`, or `""` to keep the filed-for-help
+marker until a maintainer removes it.
+
 `agent.cadences` and `writeback.kind_policy` change two more settings an
 owner otherwise changes on the dashboard, through the endpoints those
 controls save with. Only the hive's owner can confirm them: the endpoint
@@ -1320,8 +1580,11 @@ refuses any other role.
 - `agent.cadences` sets one agent's cadence in one or more governor modes,
   through `PUT /api/config/agent/{name}/cadences` (the agent's Cadences
   settings). It takes `agent` and `modes`, an object with any of `surge`,
-  `busy`, `quiet` and `idle`, each a duration such as `1h` or `90m`, or
-  `pause`. Modes you do not name keep their cadence. A mode the hive does not
+  `busy`, `quiet` and `idle`, each a duration such as `1h` or `90m`, `pause`,
+  or `continuous` (case-insensitive; the agent takes another work prompt after
+  each turn plus `continuous_cooldown`, bounded by `continuous_budget_pct`).
+  The preview names `continuous` as widening (more spend), and setting a mode
+  that is already continuous changes nothing. Modes you do not name keep their cadence. A mode the hive does not
   configure is refused, because the endpoint would skip it. Time-of-day and
   cron schedules are still set on the dashboard. Each mode it sets becomes
   operator-owned (`governor.cadence_owners`), as a dashboard edit does, so a
@@ -1364,7 +1627,8 @@ label at L6:
 ```
 
 The preview shows each mode or kind before and after. It names as widening a
-cadence that gets shorter ("scanner runs more often in surge: more spend"),
+cadence that gets shorter or becomes continuous ("scanner runs more often in
+surge: more spend"),
 and a kind that would write at a lower level, without the opt-in label, or on
 items the hive did not author. If the agent's cadences or the overrides
 change between the preview and the confirm, the confirm is refused; preview
@@ -1574,7 +1838,7 @@ dashboard's Review Gate controls. It is owner only.
   changed on the dashboard after the preview: the op never reads the section
   and sends it back whole.
 - **Sub-objects change field by field:** `reviewer_autoscale`, `severity`,
-  `backlog`, `contributor_prs` and `review_bots`. A list (`reviewer_agents`,
+  `backlog`, `contributor_prs`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
   `perspectives`, `require_labels`, ...) and `perspective_prompts` are
   replaced by the value you give. `verdict_labels` and `recommendations` are
   replaced whole by the endpoint, so a key you leave out of them is cleared
@@ -1587,8 +1851,11 @@ dashboard's Review Gate controls. It is owner only.
 - **The preview shows each named field before and after,** read through
   `settings_read` section `review` (`review_bots.min_priority` from section
   `governor`). A field already at the requested value is not sent. Turning
-  `require_approval` off, a less strict `severity.block_at`, and turning
-  `reviewer_autoscale` on or raising its `max` are disclosed as widening.
+  `require_approval` off, a less strict `severity.block_at`, turning
+  `own_threads.resolve_fixed_blocking` on (see
+  [review-bot-threads.md](review-bot-threads.md#resolve-fixed-blocking)),
+  and turning `reviewer_autoscale` on or raising its `max` are disclosed as
+  widening.
 - **The endpoint's checks are its own.** A value it refuses, such as an
   autoscale `min` above `max` or an autoscale `agent` the review swarm does
   not dispatch to, comes back as its error, unchanged.
@@ -1599,13 +1866,58 @@ dashboard's Review Gate controls. It is owner only.
 - The endpoint records a `config_review` audit entry naming you. The op
   merges, approves and closes nothing.
 
+`scanner.settings` changes `scanner.autoscale` through the same owner-only
+`PUT /api/config/scanner` endpoint as Settings → Review Gate → Scanner lane.
+
+- Pass only the fields to change inside `autoscale`, for example
+  `{"autoscale": {"enabled": true}}`. Accepted fields are `enabled`, `min`,
+  `max`, `target_backlog_per_scanner`, `scale_up_cycles`, `scale_down_cycles`,
+  `cooldown`, `cpu_per_scanner` and `mem_per_scanner_mb`.
+- The preview reads `settings_read` section `scanner` and shows each change
+  before and after. Fields already at the requested value are marked
+  **No change** and not sent. Unnamed settings are never sent.
+- Enabling autoscale or raising its `max` is disclosed as widening: the hive
+  can run more scanners and spend more. A `max` of `0` means the default
+  ceiling, `4`; the endpoint applies the fleet replica cap.
+- `write_confirm` refuses if any named field changed after the preview,
+  including a field that needed no change. After writing, it reads the
+  section back and reports the named fields as the hive now holds them.
+- Unknown fields are refused with the allowed names. The endpoint's owner
+  and validation refusals, such as a minimum above the maximum, an invalid
+  cooldown or both lanes scaling one agent, come back unchanged.
+- The endpoint records a `config_scanner` audit entry naming you.
+  This operation merges, approves and closes nothing itself.
+
+`sessions.publish` turns `dashboard.sessions.publish` on or off through the
+same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
+Publish specs from sessions.
+
+- Pass `{"enabled": true}` or `{"enabled": false}`. Only
+  `{"sessions":{"publish":...}}` is sent; every other dashboard setting keeps
+  its value. A request that matches the saved value is refused as no change.
+- The preview reads `settings_read` section `dashboard` and shows the saved
+  value before and after, the effective value after the write and its source
+  (`sessions.publish_effective`, `sessions.publish_source`). When
+  `HIVE_SESSIONS_PUBLISH` is set it decides: the preview says the saved change
+  does not take effect until the variable is unset.
+- Turning it on is disclosed as widening (the hive files issues and pushes the
+  session's own branch with its own GitHub credential); with the variable
+  deciding, as deferred widening. Publish authorization is unchanged and the
+  session never receives a credential.
+- `write_confirm` refuses if the saved value, effective value or source
+  changed after the preview, then reads back all three.
+- The endpoint records a `config_dashboard_settings` audit entry naming you
+  and `sessions.publish`. This operation publishes, merges, approves and
+  closes nothing itself.
+
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that
 tab saves through. It is owner only. Use it to set the eval interval, to
 turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-pacing)
 on or off, or to turn
 [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
-on or off.
+on or off, or to turn `project.plain_text_agent_footer` (agent footers
+without the emoji) on or off.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
   `api_budget_pacing` (`true` or `false`), `eval_interval_max_s`,
@@ -1613,9 +1925,10 @@ on or off.
   `webhook_wake_min_gap_s`, `conserve_interval_multiplier`,
   `optional_sweep_every_n_cycles`, `provider_budget_probe_interval_s` (for
   these seven, `0` restores the default), `explain_mode` (`off`, `brief`,
-  `full`, or empty to clear it), `attribution_trailer` and
-  `write_for_floor_tier` (`true` or `false`; `settings_read` section
-  `general_advanced` shows its current value). An unknown field is refused,
+  `full`, or empty to clear it), `attribution_trailer`,
+  `write_for_floor_tier` and `plain_text_agent_footer` (`true` or `false`;
+  `settings_read` section `general_advanced` shows their current values, and
+  section `project` also reports `plain_text_agent_footer`). An unknown field is refused,
   and the refusal lists the fields that are accepted.
 - **Only the fields that differ are sent.** The preview reads the current
   settings and shows each change before and after. A field already at the
@@ -1636,12 +1949,29 @@ on or off.
   `settings_read` section `general_advanced`). It states the facts only.
 - The loop reads these settings every cycle, so a change applies from the
   next eval cycle without a restart; `write_for_floor_tier` applies from the
-  next kick and the next issue request. It kicks, merges and labels nothing.
+  next kick and the next issue request; `plain_text_agent_footer` applies to
+  agent sessions launched after the change, and running sessions keep their
+  footer until they restart. It kicks, merges and labels nothing.
 
 ```json
 {"operation": "governor.general_settings", "args": {"api_budget_pacing": true}}
 {"operation": "governor.general_settings", "args": {"eval_interval_s": 300}}
 {"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
+{"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
+```
+
+`governor.producer_hold` engages, extends, or releases [Drain mode (producer hold)](agent-configuration.md#drain-mode-producer-hold) through `POST /api/producers/hold`, the same owner-only path the dashboard uses. Read the full Drain mode state at any time with `settings_read` section `producer_hold` (owner only; returns `engaged`, `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`); `hive_status` and `fleet_status` include only the reduced summary `{engaged, until, saved_count}` under `governor.producer_hold` while a hold is engaged so owner-only metadata stays behind the owner gate.
+
+- **`action` is required:** `"hold"` or `"release"`.
+- **Duration (`action: "hold"` only):** pass `for_s` (seconds, e.g. `7200` for 2h or `28800` for 8h) or `until` (future RFC 3339 timestamp), never both; on a new hold, omitting both (or passing `for_s: 0`) creates an unbounded hold until released. Optional `reason` sets the note shown in the banner. `for_s`, `until`, and `reason` are refused with `action: "release"`.
+- **Extending an engaged hold:** calling `action: "hold"` while Drain mode is already engaged sends `extend: true` and updates only supplied fields without overwriting the saved original cadences: omitting both `for_s` and `until` preserves the current deadline (pass `for_s: 0` to explicitly remove the deadline), and omitting `reason` preserves the existing reason (so a bare `{"action": "hold"}` on an engaged hold is a no-op).
+- **Preview names affected producers:** `write_preview` reads `settings_read` section `producer_hold` and lists the producing agents that will be paused, kept paused, or restored.
+- **Exact restore and audit:** `action: "release"` restores every saved `(mode, agent)` cadence byte-for-byte, and both actions write `producer_hold` / `producer_release` audit rows with `via=admin-mcp`.
+
+```json
+{"operation": "governor.producer_hold", "args": {"action": "hold", "for_s": 28800, "reason": "overnight drain"}}
+{"operation": "governor.producer_hold", "args": {"action": "hold", "until": "2026-12-12T18:00:00Z"}}
+{"operation": "governor.producer_hold", "args": {"action": "release"}}
 ```
 
 ### Contributor queue

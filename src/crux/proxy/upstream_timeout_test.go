@@ -3,9 +3,11 @@ package proxy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,17 +67,17 @@ func TestAllTLSUpstreamDialsAreBound(t *testing.T) {
 	if got := strings.Count(text, "copilot sniff: client hung up before TLS handshake"); got != 1 {
 		t.Fatalf("copilot sniff handshake hangup demotion sites = %d, want 1", got)
 	}
-	if strings.Contains(text, "tls.DialWithDialer(markDialer(0)") {
-		t.Fatal("TLS upstream dials must not use an unbounded zero-timeout dialer")
-	}
-	// Every TLS upstream dial funnels through dialUpstreamTLS, whose direct
-	// leg is the single bounded tls.DialWithDialer(markDialer(timeout)) and
-	// whose chained leg is bounded by a context carrying the same timeout.
-	if got := strings.Count(text, "tls.DialWithDialer("); got != 1 {
-		t.Fatalf("tls.DialWithDialer sites = %d, want 1 (dialUpstreamTLS)", got)
-	}
-	if !strings.Contains(text, "tls.DialWithDialer(markDialer(timeout)") {
-		t.Fatal("dialUpstreamTLS direct leg must use the bounded markDialer(timeout)")
+	// Both direct and chained dials and the TLS handshake share the timeout.
+	for _, want := range []string{
+		"context.WithTimeout(parent, timeout)",
+		"markDialer(timeout).DialContext",
+		`dial(ctx, "tcp", hostport)`,
+		"upstreamproxy.Dial(ctx, dial, proxyURL, hostport)",
+		"tlsConn.HandshakeContext(ctx)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("upstream TLS dial must be bounded; missing %s", want)
+		}
 	}
 	const wantBoundTLSUpstreamDials = 3
 	if got := strings.Count(text, "upstreamDialTimeout)"); got < wantBoundTLSUpstreamDials {
@@ -237,6 +239,32 @@ func TestLogTimeoutWarnWindowReArmsPerMessage(t *testing.T) {
 	}
 }
 
+// TestLogPlainForwardFailedLevels pins #22296: an agent probing an in-cluster
+// URL that does not resolve on this cluster must not WARN (and so feed the
+// proxy_plain_forward_failed self-report) on every attempt.
+func TestLogPlainForwardFailedLevels(t *testing.T) {
+	u := &url.URL{Scheme: "http", Host: "kagenti-controller.kagenti-system.svc.cluster.local:8083", Path: "/api/health"}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no such host", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: u.Hostname(), Server: "172.30.0.10:53", IsNotFound: true}}, "level=DEBUG"},
+		{"dns timeout", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "i/o timeout", Name: u.Hostname(), IsTimeout: true}}, "level=WARN"},
+		{"refused", errors.New("connection refused"), "level=WARN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+			p.logPlainForwardFailed("architect", u, tc.err)
+			if !strings.Contains(buf.String(), tc.want) || !strings.Contains(buf.String(), "proxy: plain HTTP forward failed") {
+				t.Errorf("want %s, got %q", tc.want, buf.String())
+			}
+		})
+	}
+}
+
 func TestLogConnectDialFailedLevels(t *testing.T) {
 	cases := []struct {
 		name string
@@ -255,5 +283,70 @@ func TestLogConnectDialFailedLevels(t *testing.T) {
 				t.Errorf("want %s, got %q", tc.want, buf.String())
 			}
 		})
+	}
+}
+
+// TestLogConnectDialFailedTimeoutThrottled pins #22772: repeated dial timeouts
+// to one host log one WARN per window.
+func TestLogConnectDialFailedTimeoutThrottled(t *testing.T) {
+	var buf bytes.Buffer
+	p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	err := &net.OpError{Op: "dial", Err: errors.New("i/o timeout")}
+	for i := 0; i < 5; i++ {
+		p.logConnectDialFailed("api.anthropic.com:443", err)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Errorf("want 1 WARN, got %d: %q", n, buf.String())
+	}
+}
+
+// TestAllowTimeoutWarnPrunesExpiredKeys pins #22774: inserting a fresh key drops
+// entries whose window has elapsed, so the map keeps only live keys.
+func TestAllowTimeoutWarnPrunesExpiredKeys(t *testing.T) {
+	p := &GitHubProxy{}
+	if !p.allowTimeoutWarn("fresh") {
+		t.Fatal("first use of a key must WARN")
+	}
+	stale := "stale-key"
+	p.timeoutWarnAt[stale] = time.Now().Add(-timeoutWarnWindow - time.Second)
+	live := "live-key"
+	p.timeoutWarnAt[live] = time.Now().Add(-timeoutWarnWindow + time.Minute)
+
+	if !p.allowTimeoutWarn("another") {
+		t.Fatal("first use of a key must WARN")
+	}
+	if _, ok := p.timeoutWarnAt[stale]; ok {
+		t.Fatalf("expired key %q survived insertion: %v", stale, p.timeoutWarnAt)
+	}
+	if _, ok := p.timeoutWarnAt[live]; !ok {
+		t.Fatalf("key still inside its window was pruned: %v", p.timeoutWarnAt)
+	}
+	if len(p.timeoutWarnAt) != 3 {
+		t.Fatalf("map has %d entries, want 3 (fresh, live, another): %v", len(p.timeoutWarnAt), p.timeoutWarnAt)
+	}
+}
+
+// TestAllowTimeoutWarnCapsClientSuppliedKeys pins #22774: CONNECT hosts are
+// agent-chosen, so a flood of distinct hosts must not grow the map past
+// timeoutWarnMaxKeys; the oldest entry is evicted.
+func TestAllowTimeoutWarnCapsClientSuppliedKeys(t *testing.T) {
+	p := &GitHubProxy{timeoutWarnAt: make(map[string]time.Time)}
+	base := time.Now().Add(-time.Minute)
+	for i := 0; i < timeoutWarnMaxKeys; i++ {
+		p.timeoutWarnAt[fmt.Sprintf("host-%d.example:443", i)] = base.Add(time.Duration(i) * time.Second)
+	}
+	oldest := "host-0.example:443"
+
+	if !p.allowTimeoutWarn("new.example:443") {
+		t.Fatal("a fresh key at capacity must still WARN")
+	}
+	if len(p.timeoutWarnAt) != timeoutWarnMaxKeys {
+		t.Fatalf("map has %d entries, want %d", len(p.timeoutWarnAt), timeoutWarnMaxKeys)
+	}
+	if _, ok := p.timeoutWarnAt[oldest]; ok {
+		t.Fatalf("oldest entry %q was not evicted at capacity", oldest)
+	}
+	if _, ok := p.timeoutWarnAt["new.example:443"]; !ok {
+		t.Fatal("new key missing after eviction")
 	}
 }

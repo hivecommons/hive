@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -83,6 +84,9 @@ type issueStageServer struct {
 	// pullRequests marks numbers GET /issues/N reports as pull requests,
 	// with their merged_at ("" = not merged), for the verified-close sweep.
 	pullRequests map[int]string
+	// bodyEdits counts PATCH /issues/N requests that set a body (the
+	// edited body lands in bodies).
+	bodyEdits int
 }
 
 func newIssueStageServer(t *testing.T) *issueStageServer {
@@ -266,10 +270,15 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 			var n int
 			_, _ = sscanIssue(rest, &n)
 			var body struct {
-				State       string `json:"state"`
-				StateReason string `json:"state_reason"`
+				State       string  `json:"state"`
+				StateReason string  `json:"state_reason"`
+				Body        *string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Body != nil {
+				s.bodies[n] = *body.Body
+				s.bodyEdits++
+			}
 			if body.State == "closed" && s.closeFails[n] {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -1069,6 +1078,54 @@ func TestSyncIssueStageLabels_PRLinkRateLimitPausesSweepWithOneLine(t *testing.T
 	}
 	if n := strings.Count(out, "PR issue-link safeguard paused"); n != 1 {
 		t.Fatalf("summary lines = %d, want 1:\n%s", n, out)
+	}
+	if !strings.Contains(out, "reason=\"GitHub search rate limit\"") {
+		t.Fatalf("rate-limit reason missing from summary:\n%s", out)
+	}
+}
+
+func TestSyncIssueStageLabels_PRLinkDNSFailureRetriesNextSweep(t *testing.T) {
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	c.SetAppBotLogin("hive[bot]")
+	httpClient := c.client.Client()
+	original := httpClient.Transport
+	failDNS := true
+	attempts := 0
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/graphql" && failDNS {
+			attempts++
+			return nil, &net.DNSError{Err: "server misbehaving", Name: "api.github.com", IsTemporary: true}
+		}
+		return original.RoundTrip(req)
+	})
+	baseURL := c.client.BaseURL
+	c.client = gh.NewClient(httpClient)
+	c.client.BaseURL = baseURL
+	store := stagelabels.NewStore("", stageNow)
+	result := &ActionableResult{}
+	for n, pr := range map[int]int{4: 41, 5: 42, 6: 43} {
+		appendRepoWorkIssueDetail(result, Issue{Repo: "acme/widgets", Number: n, Labels: []string{stagelabels.CoveredByPR.Label()}, ClaimContext: &IssueClaimContext{PRNumber: pr, PRURL: "https://x/pr/" + strconv.Itoa(pr)}}, workBucketClaimedByPR, "open PR")
+	}
+	fake.seed(result)
+	ResetRateLimitPacingForTest()
+	t.Cleanup(ResetRateLimitPacingForTest)
+	resetRESTAccountingForTest(t, stageNow())
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if attempts != 1 {
+		t.Fatalf("DNS lookup attempts = %d, want 1", attempts)
+	}
+	if strings.Contains(buf.String(), "safeguard failed") ||
+		!strings.Contains(buf.String(), "reason=\"DNS lookup failure\"") ||
+		!strings.Contains(buf.String(), "skipped_pairs=2") {
+		t.Fatalf("unexpected DNS failure log: %s", buf.String())
+	}
+	failDNS = false
+	res := SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if res.PRBodiesEdited != 3 {
+		t.Fatalf("PRBodiesEdited after DNS recovery = %d, want 3", res.PRBodiesEdited)
 	}
 }
 
@@ -1934,4 +1991,29 @@ func TestSyncIssueStageLabels_HeldParentFallIsProgressNotRegression(t *testing.T
 			t.Fatalf("comments = %q, want the one stage-regression note", fake.commentBodies[64])
 		}
 	})
+}
+
+// TestIsRFCTitleSkipsFilerTag pins hivecommons/hive#23558: CreateIssue
+// prefixes the filer tag, so an RFC published from the dashboard is titled
+// "[dashboard] RFC: ..." and must still stage 018 by its title.
+func TestIsRFCTitleSkipsFilerTag(t *testing.T) {
+	cases := []struct {
+		title string
+		want  bool
+	}{
+		{"[dashboard] RFC: x", true},
+		{"[dashboard] [RFC] sidebar group reorder", true},
+		{"[Dashboard] 📝 RFC: sidebar group reorder", true},
+		{"[RFC] v6 agent runtime", true},
+		{"RFC: v6 agent runtime", true},
+		{"[dashboard] Reorder the sidebar groups", false},
+		{"[dashboard] Fix the RFC: parser", false},
+		{"[dashboard]RFC: no space after the tag", false},
+		{"[two words] RFC: not a filer tag", false},
+	}
+	for _, tc := range cases {
+		if got := isRFCTitle(tc.title); got != tc.want {
+			t.Errorf("isRFCTitle(%q) = %v; want %v", tc.title, got, tc.want)
+		}
+	}
 }

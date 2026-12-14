@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
@@ -300,5 +301,67 @@ func TestRetriedBoundaryFixProgressIsNotRevoked(t *testing.T) {
 	}
 	if len(revoked) != 1 || revoked[0] != first.TaskID {
 		t.Fatalf("task_revoke frames for %v, want only the failed first task %q (never the retried fix %q)", revoked, first.TaskID, retry.TaskID)
+	}
+}
+
+// A fix-pr the scheduler books in flight survives the relay's 1006
+// reconnect: the new connection never saw the task_assign, yet its
+// task_progress is a resume, not a claim to revoke. A fix-pr the scheduler
+// no longer holds is still refused.
+func TestFixTaskProgressAfterReconnectIsNotRevoked(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	hub.fixAckGrace = time.Millisecond
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	old := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	hub.Nudge(context.Background(), fixNudge("hive", 21833, "build"))
+	if len(*got) != 1 {
+		t.Fatalf("dispatches = %d, want 1", len(*got))
+	}
+	task := (*got)[0]
+	// The socket drops; the relay reconnects on a fresh connection.
+	hub.mu.Lock()
+	delete(hub.connections, old.connID)
+	hub.mu.Unlock()
+	server, client := wsPipe(t)
+	relay := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now().Add(time.Second))
+	relay.ws = server
+	sess := &wsSession{h: hub, conn: server, contributor: relay}
+
+	sess.handleTaskProgress(WSMessage{Type: "task_progress", TaskID: task.TaskID, Repo: task.Repo, Number: task.Number})
+	sess.handleTaskProgress(WSMessage{Type: "task_progress", TaskID: "fix-alice-99", Repo: task.Repo, Number: task.Number})
+	var revoked []string
+	for _, f := range readFrames(t, client, time.Second) {
+		if f["type"] == "task_revoke" {
+			id, _ := f["task_id"].(string)
+			revoked = append(revoked, id)
+		}
+	}
+	if len(revoked) != 1 || revoked[0] != "fix-alice-99" {
+		t.Fatalf("task_revoke frames for %v, want only [fix-alice-99] (never the in-flight %s)", revoked, task.TaskID)
+	}
+	relay.mu.Lock()
+	_, adopted := relay.fixTasks[task.TaskID]
+	relay.mu.Unlock()
+	if !adopted {
+		t.Fatalf("the resumed fix task was not adopted by the new connection")
+	}
+}
+
+// A PR queued under the bare configured name (a reroute carries the repo as
+// given) is still checked against GitHub under owner/name, so a merged PR
+// is dropped at the task boundary rather than handed out.
+func TestFixQueueBoundaryChecksBareRepoKeyAsOwnerName(t *testing.T) {
+	hub, srv := covK2Hub(t)
+	srv.deps.Config.Project.Org = "hivecommons"
+	got := captureFixDispatch(hub)
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "hive", Number: 21825, HeadSHA: "abc", OpenedAt: time.Now(), Cause: fixqueue.Cause{Signature: "conflicting"}})
+	fixPRStates(hub, map[string]fixPRState{"hivecommons/hive#21825": fixPRStateGone})
+	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(c); msg != nil {
+		t.Fatalf("selectFixTask = %+v, want nil for a merged PR queued under a bare repo name", msg)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("dispatched %+v for a merged PR", *got)
 	}
 }

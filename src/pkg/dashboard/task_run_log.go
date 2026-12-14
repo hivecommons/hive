@@ -85,6 +85,20 @@ const (
 	abandonCauseDisconnect = "disconnect"
 )
 
+// RunTokenUsage is the per-role token usage a relay reported for one run
+// (hivecommons/hive#22331, storage side): total tokens the executor, the
+// prewalk planner and the advisor each consumed. A nil RunTokenUsage means
+// the relay reported nothing, which is unknown, never a measured zero; a
+// non-nil zero value is a real report of zero tokens.
+type RunTokenUsage struct {
+	Executor int64 `json:"executor,omitempty"`
+	Prewalk  int64 `json:"prewalk,omitempty"`
+	Advisor  int64 `json:"advisor,omitempty"`
+}
+
+// Total is the run's token total across every role.
+func (u RunTokenUsage) Total() int64 { return u.Executor + u.Prewalk + u.Advisor }
+
 // TaskRunRecord is one terminal task report, flattened to the fields an
 // operator aggregates on. All enum-ish fields hold hub-NORMALIZED values
 // (normalizeCompletionSignal, NormalizeTaskFailureKind,
@@ -104,29 +118,63 @@ type TaskRunRecord struct {
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model,omitempty"`
 	Effort           string `json:"effort,omitempty"`
+	// EffortSource is the provenance of Effort (hivecommons/hive#22390,
+	// hub child #22397): explicit_override, observed, inferred_default or
+	// unknown. Empty on records written before the field existed; readers
+	// treat that (and any unrecognized value) as unknown, and a "default"
+	// effort with no source as legacy - never an observed value (#22398).
+	EffortSource string `json:"effort_source,omitempty"`
+	// ModelSource / ResolvedModel are the provenance of Model and, for a
+	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
+	// Empty on records written before the fields existed; resolved_model is
+	// kept only for router_alias.
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
 	AdvisorEffort string `json:"advisor_effort,omitempty"`
-	Role          string `json:"role,omitempty"`
+	// ModelVersion is the provider-reported model version the CLI's own
+	// transcript exposed (hivecommons/hive#22346), e.g. the 20250929 in
+	// claude-sonnet-4-5-20250929. Informational only: rows are never split
+	// by version. Empty when the relay reported none; never guessed.
+	ModelVersion string `json:"model_version,omitempty"`
+	// RunConfig is the versioned configuration the task ran under
+	// (hivecommons/hive#21931): executor, prewalk and advisor, each with its
+	// own state and effort, plus which roles were observed doing work. Nil on
+	// records written before it existed; read those through
+	// EffectiveRunConfig, which reports them as legacy/unknown.
+	RunConfig *RunConfig `json:"run_config,omitempty"`
+	// Usage is the per-role token usage the relay reported on its terminal
+	// frame (hivecommons/hive#22331, #22349): executor, prewalk and advisor
+	// token counts, bounded and normalized at parse time. Nil on records
+	// written before the field existed or by relays that report none, which
+	// reads as unknown - never as zeros.
+	Usage *RunUsage `json:"usage,omitempty"`
+	Role  string    `json:"role,omitempty"`
 	// Outcome is "completed", "failed" (which terminal message arrived) or
 	// "abandoned" (none did — see the outcome constants).
 	Outcome string `json:"outcome"`
 	// AbandonCause is set only when Outcome is "abandoned": "handback" or
 	// "disconnect". Hub-observed; it is what deriveScenario keys on, so the
 	// scenario never has to be parsed back out of Reason's free text.
-	AbandonCause        string  `json:"abandon_cause,omitempty"`
-	CompletionSignal    string  `json:"completion_signal,omitempty"`
-	Verdict             string  `json:"verdict,omitempty"`
-	VerdictReason       string  `json:"verdict_reason,omitempty"`
-	NeedsDecisionLabel  string  `json:"needs_decision_label,omitempty"`
-	VerdictReasonKind   string  `json:"verdict_reason_kind,omitempty"`
-	VerdictTargetBranch string  `json:"verdict_target_branch,omitempty"`
-	VerdictDisposition  string  `json:"verdict_disposition,omitempty"`
-	FailureKind         string  `json:"failure_kind,omitempty"`
-	Reason              string  `json:"reason,omitempty"`
-	Permanent           bool    `json:"permanent,omitempty"`
-	DurationS           float64 `json:"duration_s,omitempty"`
+	AbandonCause        string `json:"abandon_cause,omitempty"`
+	CompletionSignal    string `json:"completion_signal,omitempty"`
+	Verdict             string `json:"verdict,omitempty"`
+	VerdictReason       string `json:"verdict_reason,omitempty"`
+	NeedsDecisionLabel  string `json:"needs_decision_label,omitempty"`
+	VerdictReasonKind   string `json:"verdict_reason_kind,omitempty"`
+	VerdictTargetBranch string `json:"verdict_target_branch,omitempty"`
+	VerdictDisposition  string `json:"verdict_disposition,omitempty"`
+	FailureKind         string `json:"failure_kind,omitempty"`
+	// FailureReason is the closed reason code refining an "environment"
+	// FailureKind (#22321, part of #22313): which environment failed. Stored
+	// already-normalized (NormalizeTaskFailureReason); empty on records
+	// written before the field existed or by relays that send none.
+	FailureReason string  `json:"failure_reason,omitempty"`
+	Reason        string  `json:"reason,omitempty"`
+	Permanent     bool    `json:"permanent,omitempty"`
+	DurationS     float64 `json:"duration_s,omitempty"`
 	// ReportedPRURL is the relay-reported PR before server-side verification.
 	// PRURL remains the verified URL used by older consumers.
 	ReportedPRURL string `json:"reported_pr_url,omitempty"`
@@ -134,7 +182,12 @@ type TaskRunRecord struct {
 	PRVerified    bool   `json:"pr_verified,omitempty"`
 	// PRVerifyReason explains why ReportedPRURL did or did not verify.
 	PRVerifyReason string `json:"pr_verify_reason,omitempty"`
-	Scenario       string `json:"scenario"`
+	// TokenUsage is the per-role token usage the relay reported for the run
+	// (hivecommons/hive#22331, storage side): total tokens for the executor,
+	// prewalk planner and advisor. Nil when the relay reported none, which
+	// is unknown, never a measured zero.
+	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
+	Scenario   string         `json:"scenario"`
 	// Session mirrors TaskID for now: the correlation key reserved by
 	// github.InvocationMeta.Session, so a PR trailer can one day join back to
 	// this record without a format change.
@@ -446,23 +499,18 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 			days = n
 		}
 	}
-	path := taskRunLogPath
-	if s != nil && s.contributeHub != nil {
-		path = s.contributeHub.taskRunLogPath()
-	} else if s != nil {
-		path = filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
-	}
+	path := s.taskRunLogPathOrDefault()
 	stats, total, err := readTaskRunStats(path, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return
 	}
-	modelStats, err := readTaskRunModelStats(path, time.Duration(days)*24*time.Hour)
+	recs, err := readTaskRunRecordsSince(path, taskRunWindowCutoff(time.Duration(days)*24*time.Hour))
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return
 	}
-	models := wallStatsList(modelStats)
+	models := wallStatsList(aggregateWallStatsBy(recs, taskRunModelKey))
 	if runStatsGroupCanonical(r) {
 		models = groupWallModelStatsByCanonical(models)
 	}
@@ -471,6 +519,10 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 		"total":       total,
 		"backends":    stats,
 		"models":      models,
+		// models is the model-only rollup; configurations splits the same
+		// runs by run configuration, each run in exactly one row (#21933).
+		"model_rollup":   runStatsModelRollup,
+		"configurations": aggregateWallConfigStats(recs),
 	})
 }
 
@@ -520,6 +572,11 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 		if want != "" && strings.ToLower(rec.Username) != want {
 			continue
 		}
+		rc := rec.EffectiveRunConfig()
+		rec.RunConfig = &rc
+		// #21933: the readable configuration line, so the run detail names
+		// every role and effort without decoding the identity.
+		rec.RunConfig.Summary = rec.RunConfig.Label()
 		out = append(out, rec)
 	}
 	// Newest first: an operator opening this is asking "what just happened",
@@ -529,6 +586,60 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// readRecentRunCredits counts one contributor's credited completions and
+// verified-PR completions in the live run log at or after since (#22187). The
+// predicates mirror the cumulative profile counters exactly: a completed run
+// counts toward TasksCompleted unless isEvidenceLessCompletion, and toward
+// TasksWithPR only when its PR was verified. That is what lets the "Your
+// contribution" 24h figures be reconstructed from durable, timestamped records
+// when the hourly rings lost buckets (restarts before baselines were persisted).
+//
+// covers reports whether the log actually reaches back to since: the file must
+// exist, and either it was never rotated (it holds the whole history) or its
+// oldest record is not newer than since. A log that does not cover the window
+// can only under-count, so callers must not present its numbers as a full day.
+func readRecentRunCredits(path, username string, since time.Time) (done, prs int, covers bool) {
+	want := strings.ToLower(strings.TrimSpace(username))
+	if want == "" {
+		return 0, 0, false
+	}
+	taskRunMu.Lock()
+	data, err := os.ReadFile(path)
+	_, rotErr := os.Stat(path + ".1")
+	taskRunMu.Unlock()
+	if err != nil {
+		return 0, 0, false
+	}
+	cutoff := since.UTC().Format(time.RFC3339)
+	covers = os.IsNotExist(rotErr)
+	first := true
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec TaskRunRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if first {
+			first = false
+			if rec.TS != "" && rec.TS <= cutoff {
+				covers = true
+			}
+		}
+		if rec.TS < cutoff || rec.Outcome != outcomeCompleted || strings.ToLower(rec.Username) != want {
+			continue
+		}
+		if !isEvidenceLessCompletion(rec.PRURL, rec.Verdict, rec.CompletionSignal) {
+			done++
+		}
+		if rec.PRVerified && rec.PRURL != "" {
+			prs++
+		}
+	}
+	return done, prs, covers
 }
 
 func countPriorTaskRunsForIssue(path, repo string, number int) int {
@@ -628,6 +739,18 @@ const taskRunLogFileName = "task_runs.jsonl"
 func (h *ContributeWSHub) taskRunLogPath() string {
 	if h != nil && h.taskRunLogFile != "" {
 		return h.taskRunLogFile
+	}
+	return taskRunLogPath
+}
+
+// taskRunLogPathOrDefault resolves the run log this Server's hub writes to:
+// the hub's own path when there is a hub, else the contributors dir.
+func (s *Server) taskRunLogPathOrDefault() string {
+	if s != nil && s.contributeHub != nil {
+		return s.contributeHub.taskRunLogPath()
+	}
+	if s != nil {
+		return filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
 	}
 	return taskRunLogPath
 }

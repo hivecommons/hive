@@ -313,6 +313,8 @@
         const a = (window._lastAgents || []).find(x => x && x.name === r.name);
         if (a) { a.cli = r.to.backend; a.model = r.to.model; }
       });
+      // Which providers the agents spend just changed: re-read the gauges now.
+      if (typeof subscriptionGaugeFetch === 'function') subscriptionGaugeFetch();
       govBulkLoadLast();
       if (typeof renderConfigTab === 'function' && _configState.tab === 'Agents') renderConfigTab('Agents');
       fetch('/api/status').then(r => r.json()).then(render).catch(() => {});

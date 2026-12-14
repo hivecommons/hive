@@ -256,6 +256,11 @@ func (s *holdGuardServer) handler(t *testing.T) http.Handler {
 			s.labels = append(s.labels, names...)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && issueReadbackPath.MatchString(r.URL.Path):
+			// A 5xx label write is settled by reading the issue's labels back
+			// (hivecommons/hive#22817): answer with the labels that landed.
+			readback, _ := json.Marshal(map[string]any{"number": 1, "labels": labelObjects(s.labels)})
+			_, _ = w.Write(readback)
 		default:
 			t.Errorf("unexpected GitHub API call: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)

@@ -63,10 +63,10 @@ import (
 // identified lane's github.com push is not tunneled but relayed by
 // relayLanePushGuarded (lane_github_intercept.go), which applies this rule
 // using the lane's own credential for the lookup (reviewLookupToken) and
-// closes the connection after each request. Still not covered: a caller the
-// proxy cannot identify, registered GHE hosts, a lane reaching GitHub by IP
-// literal or unregistered alias, and the operator rollback
-// HIVE_PROXY_LANE_GITHUB_TUNNEL=true.
+// closes the connection after each request. Unidentified callers and lanes
+// reaching GitHub by IP literal or alias are held to it too (#20837,
+// lane_github_sni.go). Registered GHE hosts with a validated CA are covered
+// too; the operator rollback HIVE_PROXY_LANE_GITHUB_TUNNEL=true disables it.
 
 // mergeMethodMergeLabel exempts a PR: it merges with a merge commit, so a
 // lane's commits keep their own author.
@@ -129,11 +129,12 @@ func personPRLookupFailedText(verb, ref, why string) string {
 }
 
 // personPRPushRefusal applies the rule to an in-pod git-receive-pack from
-// agentName (any identified caller other than the hive itself). It returns
-// an agent-facing reason, or "" to let the push through. The request body is
-// restored so it forwards unchanged.
+// agentName: any caller other than the hive itself, including an
+// unidentified one ("", #20837), whose push is looked up with its own
+// credential. It returns an agent-facing reason, or "" to let the push
+// through. The request body is restored so it forwards unchanged.
 func (p *GitHubProxy) personPRPushRefusal(req *http.Request, agentName string) string {
-	if req == nil || req.Method != http.MethodPost || !isGitReceivePack(req.URL.Path) || agentName == "" || agentName == internalCallerName {
+	if req == nil || req.Method != http.MethodPost || !isGitReceivePack(req.URL.Path) || !guardedCaller(agentName) {
 		return ""
 	}
 	repo := receivePackRepo(req.URL.Path)

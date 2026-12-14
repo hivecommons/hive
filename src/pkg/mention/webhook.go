@@ -28,6 +28,7 @@ type WebhookPoller interface {
 type WebhookReceiver struct {
 	secret      func() string
 	repos       func() []string
+	repoOwner   func() string
 	poller      WebhookPoller
 	minInterval time.Duration
 	logger      *slog.Logger
@@ -37,15 +38,31 @@ type WebhookReceiver struct {
 	lastPoll map[string]time.Time
 }
 
+// NewWebhookReceiver builds the receiver behind the standalone
+// /api/github/mentions/webhook endpoint, which verifies X-Hub-Signature-256
+// with the mention secret.
 func NewWebhookReceiver(secret func() string, poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
+	w := newWebhookReceiver(secret, poller, minInterval, logger)
+	if secret == nil || strings.TrimSpace(secret()) == "" {
+		w.logger.Warn("mention: webhook accelerator secret is not configured; deliveries will be ignored")
+	}
+	return w
+}
+
+// NewVerifiedEventReceiver builds a receiver that only takes deliveries the
+// caller already verified (HandleVerifiedEvent), such as the main GitHub App
+// webhook (hivecommons/hive#21459). It has no secret, so ServeHTTP drops
+// every delivery.
+func NewVerifiedEventReceiver(poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
+	return newWebhookReceiver(nil, poller, minInterval, logger)
+}
+
+func newWebhookReceiver(secret func() string, poller WebhookPoller, minInterval time.Duration, logger *slog.Logger) *WebhookReceiver {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if minInterval <= 0 {
 		minInterval = webhookDefaultMinGap
-	}
-	if secret == nil || strings.TrimSpace(secret()) == "" {
-		logger.Warn("mention: webhook accelerator secret is not configured; deliveries will be ignored")
 	}
 	return &WebhookReceiver{
 		secret:      secret,
@@ -59,6 +76,12 @@ func NewWebhookReceiver(secret func() string, poller WebhookPoller, minInterval 
 
 func (w *WebhookReceiver) SetReposFunc(f func() []string) {
 	w.repos = f
+}
+
+// SetRepoOwnerFunc supplies the config's `org`, which qualifies bare `repos:`
+// entries when matching a delivery's `owner/name`.
+func (w *WebhookReceiver) SetRepoOwnerFunc(f func() string) {
+	w.repoOwner = f
 }
 
 func (w *WebhookReceiver) SetClock(f func() time.Time) {
@@ -79,24 +102,44 @@ func (w *WebhookReceiver) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusNoContent)
 		return
 	}
-	repo, ok := webhookRepo(r.Header.Get(githubEventHeader), body)
+	w.HandleVerifiedEvent(r.Header.Get(githubEventHeader), body)
+	rw.WriteHeader(http.StatusNoContent)
+}
+
+// HandleVerifiedEvent schedules a poll of the delivery's repository when it
+// is a mention-bearing event for a configured repo and the per-repo min-gap
+// allows it. The caller MUST have verified the delivery's signature: this
+// skips HMAC verification. The poll applies the usual authorization and
+// dedup, so a delivery only ever speeds up what polling would find. It
+// reports whether a poll was scheduled.
+func (w *WebhookReceiver) HandleVerifiedEvent(event string, body []byte) bool {
+	if w == nil || w.poller == nil {
+		return false
+	}
+	repo, ok := webhookRepo(event, body)
 	if ok {
 		repo, ok = w.configuredRepo(repo)
 	}
-	if ok && w.admit(repo) && w.poller != nil {
-		go w.poller.PollRepo(context.Background(), repo)
+	if !ok || !w.admit(repo) {
+		return false
 	}
-	rw.WriteHeader(http.StatusNoContent)
+	go w.poller.PollRepo(context.Background(), repo)
+	return true
 }
 
 func (w *WebhookReceiver) configuredRepo(repo string) (string, bool) {
 	if w == nil || w.repos == nil {
 		return repo, strings.TrimSpace(repo) != ""
 	}
-	want := strings.TrimSpace(repo)
+	owner := ""
+	if w.repoOwner != nil {
+		owner = w.repoOwner()
+	}
+	// The configured spelling is returned: the poller and its watermarks are
+	// keyed by it.
 	for _, configured := range w.repos() {
-		if strings.EqualFold(strings.TrimSpace(configured), want) {
-			return strings.TrimSpace(configured), strings.TrimSpace(configured) != ""
+		if RepoMatches(configured, repo, owner) {
+			return strings.TrimSpace(configured), true
 		}
 	}
 	return "", false

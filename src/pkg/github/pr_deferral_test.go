@@ -37,6 +37,8 @@ func TestParsePRDeferral(t *testing.T) {
 			"Deferring this PR (dependabot-authored, hive does not push to it).", nil, false},
 		{"bare Deferring: the paragraph is the reason, successors in order, self excluded", prDeferralFollowUp + prDeferralFooter, true,
 			prDeferralFollowUp, []string{"#17345", "#17344"}, true},
+		{"plain identity footer is excluded from deferral", "Deferring until #7.\n\n---\n**Hive Agent**: `scanner` | **Instance:** `owner/repo#123` | **SHA:** `abc`", true,
+			"Deferring until #7.", []string{"#7"}, false},
 		{"opening issue-style deferral form", "Waiting on hivecommons/hive#17345 and https://github.com/other/repo/pull/12 before this can go green.", true,
 			"Waiting on hivecommons/hive#17345 and https://github.com/other/repo/pull/12 before this can go green.", []string{"#17345", "other/repo#12"}, false},
 		{"start-now overrides the deferral", "Deferred earlier; no longer blocked, working on it now.", false, "", nil, false},

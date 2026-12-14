@@ -149,7 +149,7 @@ def render(source, document):
 
 def compose(documents):
     template = ROOT / ".github" / "integration-candidate.template.yml"
-    entry = yaml.load(template.read_text(), Loader=WorkflowLoader)
+    entry = yaml.load(template.read_text(encoding="utf-8"), Loader=WorkflowLoader)
     jobs = entry["jobs"]
     receipt = jobs.pop("receipt")
     bindings = {"gate": "subject"}
@@ -191,6 +191,16 @@ def compose(documents):
                         step["run"] = step["run"].replace(
                             'if [ "${#cancelled[@]}" -gt 0 ]; then',
                             'if [ "${#cancelled[@]}" -gt 0 ]; then\n  echo "::error::Candidate shards must all complete"; exit 1')
+            # The plain PR gate reports a cancelled-only shard set as an
+            # infrastructure cancellation, not a coverage shortfall (#21797).
+            # Candidate CI must be complete evidence, so it hard-fails the same
+            # way the `test` job above does.
+            if source == "v2-tests.yml" and key == "coverage":
+                for step in job["steps"]:
+                    if step.get("name") == "Classify test shard results before scoring":
+                        step["run"] = step["run"].replace(
+                            'if [ "${#failures[@]}" -eq 0 ] && [ "${#skipped[@]}" -eq 0 ] && [ "${#unknown[@]}" -eq 0 ] && [ "${#cancelled[@]}" -gt 0 ]; then',
+                            'if [ "${#failures[@]}" -eq 0 ] && [ "${#skipped[@]}" -eq 0 ] && [ "${#unknown[@]}" -eq 0 ] && [ "${#cancelled[@]}" -gt 0 ]; then\n  echo "::error::Candidate coverage shards must all complete"; exit 1')
             jobs[mapping[key]] = job
     if set(bindings) != CONTEXTS | {"gate"}:
         raise ValueError("actual technical producer context coverage changed")
@@ -238,10 +248,10 @@ def main():
     for source in SOURCES:
         original = ROOT / ".github" / "workflows" / source
         output = original.with_name(f"integration-technical-{source}")
-        documents[source] = yaml.load(original.read_text(), Loader=WorkflowLoader)
+        documents[source] = yaml.load(original.read_text(encoding="utf-8"), Loader=WorkflowLoader)
         expected = render(source, documents[source])
         if args.check:
-            actual = output.read_text() if output.exists() else ""
+            actual = output.read_text(encoding="utf-8") if output.exists() else ""
             if actual != expected:
                 different = True
                 print("".join(difflib.unified_diff(
@@ -249,16 +259,16 @@ def main():
                     fromfile=str(output), tofile=f"{output} (generated)"
                 )))
         else:
-            output.write_text(expected)
+            output.write_text(expected, encoding="utf-8", newline="\n")
             print(output.relative_to(ROOT))
     output = ROOT / ".github" / "workflows" / "integration-candidate.yml"
     expected = compose(documents)
     if args.check:
-        if not output.exists() or output.read_text() != expected:
+        if not output.exists() or output.read_text(encoding="utf-8") != expected:
             different = True
             print("integration-candidate.yml differs from its trusted template/composed producers")
     else:
-        output.write_text(expected)
+        output.write_text(expected, encoding="utf-8", newline="\n")
         print(output.relative_to(ROOT))
     if different:
         raise SystemExit("Run python3 .github/scripts/generate-integration-ci.py")

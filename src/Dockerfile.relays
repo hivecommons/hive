@@ -1,0 +1,29 @@
+# hive-relays: the sandbox relays and nothing else (#22883).
+#
+# Every sandboxed kick Job on the Kubernetes runtime has a hive-relays init
+# container that copies the relays into an emptyDir the kick container mounts
+# at /opt/hive/relays (src/crux/kubejob/relays.go). It used to pull the full
+# hive image (several GB) to run one `cp`; a bandwidth-limited node could not
+# finish that pull within the Job's start grace. This image carries the same
+# four scripts at the same paths, plus Alpine's busybox for `cp`.
+#
+# The relays are bash scripts, but they run in the kick container (the
+# project image), whose relay preflight checks for bash and python3. This
+# image only copies them, so it needs no bash or python3 of its own.
+#
+# Built and published beside the hive image by .github/workflows/docker.yml
+# (ghcr.io/<owner>/hive-relays, same tags), and its digest is baked into the
+# hive image as HIVE_RELAY_IMAGE. Keep the COPY list in step with
+# sandbox.RelayNames (src/crux/sandbox) and the matching lines in
+# src/Dockerfile.
+ARG BASE_REGISTRY=mirror.gcr.io/library
+# Same digest-pinned Alpine as src/Dockerfile.hub (an OCI index, so the
+# amd64 and arm64 builds both resolve).
+FROM ${BASE_REGISTRY}/alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+COPY --chmod=0755 bin/hive-review.sh /usr/local/bin/hive-review
+COPY --chmod=0755 bin/hive-open-issue.sh /usr/local/bin/hive-open-issue
+COPY --chmod=0755 bin/hive-topic.sh /usr/local/bin/hive-topic
+COPY --chmod=0755 bin/hive-step-done.sh /usr/local/bin/hive-step-done
+# The init container runs non-root (65534 off OpenShift, an SCC uid on it);
+# a non-root default keeps a bare `docker run` honest too.
+USER 65534:65534

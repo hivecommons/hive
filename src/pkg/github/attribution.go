@@ -77,6 +77,10 @@ const (
 	// was written for and the missing parts. The value keeps its first
 	// name, like the setting's key, so audit filters set on it keep working.
 	AuditActionAgentIssueWritingIncomplete = "agent_issue_floor_tier_incomplete"
+	// AuditActionAgentIssueRepeatBreakdownRefused: the relay refused a child
+	// issue for a parent whose earlier breakdown still has open children
+	// (hivecommons/hive#21062).
+	AuditActionAgentIssueRepeatBreakdownRefused = "agent_issue_repeat_breakdown_refused"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"
@@ -267,6 +271,26 @@ type InvocationMeta struct {
 	// AdvisorEffort is the advisor's reasoning effort, rendered as
 	// "advisor_effort=<v>". Omitted when empty.
 	AdvisorEffort string
+	// Prewalk* are omp prewalk's planner and executor, each with its effort
+	// (hivecommons/hive#21253), rendered as "prewalk_planner=<model>",
+	// "prewalk_planner_effort=<v>", "prewalk_executor=<model>" and
+	// "prewalk_executor_effort=<v>". Omitted when empty (additive keys).
+	PrewalkPlannerModel   string
+	PrewalkPlannerEffort  string
+	PrewalkExecutorModel  string
+	PrewalkExecutorEffort string
+	// Orchestrator* are the planner and executor (each with its effort) an
+	// agy Orchestrator run used (hivecommons/hive#23583). The Orchestrator id
+	// in Model does not name them: agy keeps them in its saved settings.
+	// Rendered as "orchestrator_planner=<model>",
+	// "orchestrator_planner_effort=<v>", "orchestrator_executor=<model>" and
+	// "orchestrator_executor_effort=<v>"; omitted when empty (additive keys).
+	// Unlike the prewalk keys, a literal "unknown" is a recorded value: the
+	// run was an Orchestrator run whose pair could not be read.
+	OrchestratorPlannerModel   string
+	OrchestratorPlannerEffort  string
+	OrchestratorExecutorModel  string
+	OrchestratorExecutorEffort string
 	// Tool is the display name for the version field (e.g. "bobshell"); the
 	// trailer renders it as "<tool>=<version>".
 	Tool string
@@ -287,6 +311,13 @@ type InvocationMeta struct {
 	// item and the contributor configuration tier that qualified at dispatch.
 	StandbyLane string
 	StandbyTier string
+	// HiveVersion is the build version of the hive that opened the artifact
+	// (the string `hive --version` reports), rendered as
+	// "hive_version=<version>" so a reporter can tell which hive build wrote
+	// a PR or issue (hivecommons/hive#22516). Omitted when empty (additive
+	// key). The key is not "hive=" because the origin marker already uses
+	// that for the hive's identity.
+	HiveVersion string
 }
 
 // pairs returns the known metadata as ordered key/value pairs, omitting
@@ -304,6 +335,14 @@ func (m InvocationMeta) pairs() []string {
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
+	add("prewalk_planner", m.PrewalkPlannerModel)
+	add("prewalk_planner_effort", m.PrewalkPlannerEffort)
+	add("prewalk_executor", m.PrewalkExecutorModel)
+	add("prewalk_executor_effort", m.PrewalkExecutorEffort)
+	add("orchestrator_planner", m.OrchestratorPlannerModel)
+	add("orchestrator_planner_effort", m.OrchestratorPlannerEffort)
+	add("orchestrator_executor", m.OrchestratorExecutorModel)
+	add("orchestrator_executor_effort", m.OrchestratorExecutorEffort)
 	if ver := strings.TrimSpace(m.ToolVersion); ver != "" {
 		tool := strings.TrimSpace(m.Tool)
 		if tool == "" {
@@ -317,6 +356,7 @@ func (m InvocationMeta) pairs() []string {
 	}
 	add("standby_lane", m.StandbyLane)
 	add("standby_tier", m.StandbyTier)
+	add("hive_version", m.HiveVersion)
 	return kv
 }
 
@@ -407,17 +447,23 @@ func ParseRunTrailers(body string) (runKey, planRef string) {
 	return trailers[runtrailer.KeyRun], trailers[runtrailer.KeyPlan]
 }
 
-// AppendTrailer appends the visible trailer to body, blank-line separated.
-// No-op when the trailer is empty or the body already has a trailer line
-// (HasAttributionLine) — a request the watcher retries after a partial
-// failure must not stack trailers. A body that only mentions `— hive:` in its
-// text still gets the line.
+// AppendTrailer makes the visible trailer the last non-blank line of body,
+// blank-line separated, and leaves exactly one trailer in it. A stale or
+// duplicated trailer (one the agent wrote itself, or one left above a later
+// footer) is removed first; every other line is kept. Applying it twice, or to
+// a body that already ends with the current trailer, changes nothing, so a
+// request the watcher retries after a partial failure does not stack trailers.
+// No-op when the trailer is empty. A body that only mentions `— hive:` in its
+// text still gets the line (only lines that start with the prefix count).
 func AppendTrailer(body string, m InvocationMeta) string {
 	t := m.Trailer()
-	if t == "" || HasAttributionLine(body) {
+	if t == "" {
 		return body
 	}
-	body = strings.TrimRight(body, "\n")
+	if last, i := attributionLastNonBlank(body); i >= 0 && trailerSameContent(last, t) && countTrailerLines(body) == 1 {
+		return body
+	}
+	body = strings.TrimRight(stripTrailerLines(body), "\n")
 	if body == "" {
 		return t
 	}
@@ -474,6 +520,68 @@ func HasAttributionLine(body string) bool {
 	return false
 }
 
+// trailerSameContent reports whether line is the trailer t, in either prefix
+// spelling.
+func trailerSameContent(line, t string) bool {
+	line = strings.TrimSpace(line)
+	for _, p := range trailerPrefixes {
+		if strings.HasPrefix(line, p) {
+			return strings.TrimPrefix(line, p) == strings.TrimPrefix(t, AttributionTrailerPrefix)
+		}
+	}
+	return false
+}
+
+func attributionLastNonBlank(body string) (string, int) {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			return lines[i], i
+		}
+	}
+	return "", -1
+}
+
+// trailerLineIndexes lists the lines outside code fences that are a trailer.
+func trailerLineIndexes(lines []string) map[int]bool {
+	out := map[int]bool{}
+	fence := false
+	for i, l := range lines {
+		tl := strings.TrimSpace(l)
+		if strings.HasPrefix(tl, "```") || strings.HasPrefix(tl, "~~~") {
+			fence = !fence
+			continue
+		}
+		if fence {
+			continue
+		}
+		if _, ok := HasAttributionTrailerPrefix(tl); ok {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+func countTrailerLines(body string) int {
+	return len(trailerLineIndexes(strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")))
+}
+
+// stripTrailerLines drops every trailer line outside code fences.
+func stripTrailerLines(body string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	drop := trailerLineIndexes(lines)
+	if len(drop) == 0 {
+		return body
+	}
+	kept := make([]string, 0, len(lines))
+	for i, l := range lines {
+		if !drop[i] {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 // HasAttributionTrailer reports whether body carries the visible `-- hive:`
 // trailer, i.e. whether the artifact was hive-mediated: opened through the
 // PR-request watcher, stamped by ReconcilePRAttribution, or opened by a
@@ -491,7 +599,7 @@ func HasAttributionTrailer(body string) bool {
 // bin/gh-wrapper.sh's _identity_footer, shared by the terminal-block regex
 // and the per-line check ParseAttributionTrailer applies to a footer that is
 // no longer last.
-const identityFooterLinePattern = "🐝 \\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
+const identityFooterLinePattern = "(?:🐝 )?\\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
 
 // attributionIdentityFooter matches only the terminal block emitted by
 // bin/gh-wrapper.sh's _identity_footer, not arbitrary trailing Markdown. The
@@ -624,6 +732,31 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.Model = value
 		case "effort":
 			meta.Effort = value
+		case "advisor":
+			meta.AdvisorModel = NormalizeAttributionModel(value)
+		case "advisor_effort":
+			meta.AdvisorEffort = value
+		case "prewalk_planner":
+			meta.PrewalkPlannerModel = NormalizeAttributionModel(value)
+		case "prewalk_planner_effort":
+			meta.PrewalkPlannerEffort = value
+		case "prewalk_executor":
+			meta.PrewalkExecutorModel = NormalizeAttributionModel(value)
+		case "prewalk_executor_effort":
+			meta.PrewalkExecutorEffort = value
+		case "orchestrator_planner":
+			meta.OrchestratorPlannerModel = NormalizeAttributionModel(value)
+		case "orchestrator_planner_effort":
+			meta.OrchestratorPlannerEffort = value
+		case "orchestrator_executor":
+			meta.OrchestratorExecutorModel = NormalizeAttributionModel(value)
+		case "orchestrator_executor_effort":
+			meta.OrchestratorExecutorEffort = value
+		case "hive_version":
+			// Version strings are case-sensitive and not normalized like
+			// model names: keep the raw field value.
+			_, raw, _ := strings.Cut(field, "=")
+			meta.HiveVersion = strings.TrimSpace(raw)
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)
@@ -639,6 +772,21 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 	// or placeholder value stays "" rather than "unknown".
 	if meta.Effort == "unknown" {
 		meta.Effort = ""
+	}
+	// advisor/prewalk keys are additive: a trailer written before they existed
+	// parses with them empty, which means legacy/unknown, never "solo". Only
+	// placeholder values are cleared. The orchestrator_* keys are not in this
+	// loop on purpose: their "unknown" means an Orchestrator run whose pair
+	// could not be read, which stats and review independence must tell apart
+	// from a trailer that never had the keys.
+	for _, p := range []*string{
+		&meta.AdvisorModel, &meta.AdvisorEffort,
+		&meta.PrewalkPlannerModel, &meta.PrewalkPlannerEffort,
+		&meta.PrewalkExecutorModel, &meta.PrewalkExecutorEffort,
+	} {
+		if *p == "unknown" {
+			*p = ""
+		}
 	}
 	return meta, true
 }

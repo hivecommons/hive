@@ -48,9 +48,14 @@ func TestGovernorPRModelsPillsExpandCollapsedSubsectionWithoutFlash(t *testing.T
 	script.WriteString(`
 const assert = require('node:assert/strict');
 let govPRModelsWindow = '7d';
+let govPRModelsFailures = 'model';
+let govPRModelsEffortSource = 'measured';
 let govPRModelsSort = 'effectiveness';
 let govPRModelsColumnSort = { key: '', dir: 'desc' };
+let govPRModelsSplitEffort = false;
+const governorPRModelsSplitEffortButton = () => '';
 let govPRModelsData = null;
+let govPRModelsRankOrder = 'raw';
 let collapsed = true;
 const toggles = [];
 const loads = [];
@@ -60,6 +65,15 @@ const escapeHtml = s => String(s);
 const dashboardSectionHelpMark = () => '';
 const governorPRModelRows = () => [];
 const governorPRModelsHiveCostNote = () => '';
+const governorPRModelsAppliedSample = d => ({ min: (d && d.min_merged_prs) || 5, basis: 'merged_prs' });
+const governorPRModelsSampleControlsHtml = () => '';
+const governorPRModelsSampleNoteHtml = () => '';
+// These checks read the detailed table, behind Detailed analysis (#22628).
+let govPRModelsDetailed = true;
+const governorPRModelsSummaryCounts = () => '';
+const governorPRModelsSummaryCurrent = () => null;
+const governorPRModelsSummaryHtml = () => '';
+function loadGovernorPRModelsSummary() {}
 function isSectionCollapsed(id) { assert.equal(id, 'governor-pr-models-section'); return collapsed; }
 function toggleSection(id, opts) { toggles.push([id, opts]); collapsed = !!opts.collapsed; }
 function loadGovernorPRModels(force, w) { loads.push([force, w]); }
@@ -67,7 +81,7 @@ function renderGovernor() { renders++; }
 let windowRenders = 0;
 function renderGovernorFromLastStatus() { windowRenders++; }
 `)
-	for _, name := range []string{"normalizeGovernorPRModelsWindowName", "expandGovernorPRModelsSection", "setGovernorPRModelsWindow", "setGovernorPRModelsSort", "renderGovernorPRModelsTile"} {
+	for _, name := range []string{"normalizeGovernorPRModelsWindowName", "expandGovernorPRModelsSection", "setGovernorPRModelsWindow", "setGovernorPRModelsSort", "governorPRModelsDataCurrent", "renderGovernorPRModelsTile"} {
 		script.WriteString(jsFunc(t, html, name) + "\n")
 	}
 	script.WriteString(`

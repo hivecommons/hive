@@ -1,12 +1,17 @@
-// Package autoscale sizes the reviewer lane to its backlog
-// (hivecommons/hive#14685).
+// Package autoscale sizes a queue-bound agent lane to its backlog
+// (hivecommons/hive#14685, hivecommons/hive#21236).
 //
 // The Controller is a pure decision function over one Observation per
 // governor cycle. It never touches agents itself: the caller materialises a
 // scale-up by raising the lane's replica count, honours a drain by
-// withholding kicks from the named reviewer, and retires a drained reviewer
+// withholding kicks from the named replica, and retires a drained replica
 // only when the controller says its turn has ended. Time comes in on the
 // Observation, so tests drive it with a fake clock and no sleeps.
+//
+// One controller serves every lane. A Lane names the agent family (reviewer,
+// scanner) for log lines and status; the demand signal is the Observation's
+// WaitingKeys and the knobs are the Band interface, so the same guard order,
+// streak logic and drain semantics apply to both.
 package autoscale
 
 import (
@@ -59,12 +64,16 @@ const (
 	SaturationFraction = 0.5
 	// MinProviderHeadroomPct is the provider quota remaining below which a
 	// scale-up is refused; a new reviewer would only burn the last of it.
+	// Below it the review dispatcher also stops spending spare slots on
+	// pending-CI heads (ProviderGuard, hivecommons/hive#21830).
 	MinProviderHeadroomPct = 10.0
 	// mibBytes converts the cgroup's byte counters to the MiB config unit.
 	mibBytes = 1024 * 1024
 )
 
-// Reviewer is one active reviewer replica as the caller sees it this cycle.
+// Reviewer is one active replica of a queue-bound lane as the caller sees
+// it this cycle. The name is historical: the reviewer lane was the first
+// user, and the type is identical for the scanner lane.
 type Reviewer struct {
 	Name string
 	// Index is the replica index (base agent is 1). Drains pick the highest.
@@ -81,10 +90,13 @@ type Reviewer struct {
 // no cgroup limits could be read, which disables the resource guard rather
 // than blocking (a dev laptop has no cgroup, a pod always does).
 type Resources struct {
-	Known       bool
-	CPULimit    float64
-	CPUUsed     float64
-	MemLimitMB  int
+	Known      bool
+	CPULimit   float64
+	CPUUsed    float64
+	MemLimitMB int
+	// MemUsedMB is non-reclaimable resident memory: anonymous pages plus
+	// kernel stack and slab. Reclaimable page cache is excluded so a large
+	// on-disk cache does not read as memory pressure.
 	MemUsedMB   int
 	MemLimitSet bool
 }
@@ -98,6 +110,36 @@ func (r Resources) FreeMemMB() int {
 		return int(^uint(0) >> 1)
 	}
 	return r.MemLimitMB - r.MemUsedMB
+}
+
+// Band is the set of knobs one lane's autoscale config exposes. Both
+// review.reviewers.autoscale and scanner.autoscale implement it, so the
+// controller reads neither config type directly.
+type Band interface {
+	EffectiveMin() int
+	EffectiveMax() int
+	EffectiveTargetBacklog() int
+	EffectiveScaleUpCycles() int
+	EffectiveScaleDownCycles() int
+	EffectiveCooldown() time.Duration
+	EffectiveCPUPerReplica() float64
+	EffectiveMemPerReplicaMB() int
+	Clamp(n int) int
+}
+
+// Lane names one agent family under autoscale control.
+type Lane struct {
+	// Name is the lane's log and status noun: "reviewer" or "scanner".
+	// Empty defaults to "reviewer" so an older caller keeps its log shape.
+	Name string
+}
+
+// Label is the lane noun to render in logs, decisions and status.
+func (l Lane) Label() string {
+	if l.Name == "" {
+		return "reviewer"
+	}
+	return l.Name
 }
 
 // Observation is everything the controller looks at for one cycle.
@@ -121,6 +163,14 @@ type Observation struct {
 	// ProviderHeadroomPct is the lowest remaining quota across providers;
 	// negative when unknown.
 	ProviderHeadroomPct float64
+	// BoostToMax requests the configured maximum without waiting for backlog.
+	// Scale-up guards and cooldown still apply.
+	BoostToMax bool
+	// ExcludedPREvidence is how many candidate issues this cycle were left
+	// out of WaitingKeys because an open PR already covers them (#21427).
+	// It is reported in the decision reason so an operator can see why the
+	// lane did not grow; zero leaves the reason unchanged.
+	ExcludedPREvidence int
 }
 
 // Decision is the controller's answer for one cycle.
@@ -131,20 +181,25 @@ type Decision struct {
 	Agent  string
 	Reason string
 	At     time.Time
+	// Lane is the lane noun ("reviewer", "scanner"); empty reads "reviewer".
+	// Runtime-only: the status block name already tells the lanes apart, so
+	// the wire shape of a reviewer decision stays byte-identical.
+	Lane string `json:"-"`
 }
 
 // String renders the one-line audit form, e.g.
 // "reviewer autoscale: 2→3 reason=backlog=7 oldest=41m".
 func (d Decision) String() string {
+	lane := Lane{Name: d.Lane}.Label()
 	switch d.Action {
 	case ActionHold:
-		return fmt.Sprintf("reviewer autoscale: hold at %d reason=%s", d.From, d.Reason)
+		return fmt.Sprintf("%s autoscale: hold at %d reason=%s", lane, d.From, d.Reason)
 	case ActionDrain, ActionUndrain, ActionRetire:
-		return fmt.Sprintf("reviewer autoscale: %d→%d %s %s reason=%s", d.From, d.To, d.Action, d.Agent, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d %s %s reason=%s", lane, d.From, d.To, d.Action, d.Agent, d.Reason)
 	case ActionBlocked:
-		return fmt.Sprintf("reviewer autoscale: %d→%d blocked by %s", d.From, d.To, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d blocked by %s", lane, d.From, d.To, d.Reason)
 	default:
-		return fmt.Sprintf("reviewer autoscale: %d→%d reason=%s", d.From, d.To, d.Reason)
+		return fmt.Sprintf("%s autoscale: %d→%d reason=%s", lane, d.From, d.To, d.Reason)
 	}
 }
 
@@ -162,11 +217,18 @@ type Status struct {
 	UpStreak     int       `json:"upStreak"`
 	DownStreak   int       `json:"downStreak"`
 	LastDecision *Decision `json:"lastDecision,omitempty"`
+	// Unprovisioned lists replicas the lane did not launch because their OS
+	// identity (hive-<name> user, private group, readable token cache) is
+	// missing, and RestartReason says what the operator must do
+	// (hivecommons/hive#21682). Both are filled by the hive's lane runtime.
+	Unprovisioned []string `json:"unprovisioned,omitempty"`
+	RestartReason string   `json:"restartReason,omitempty"`
 }
 
 // Controller holds the sustained-signal state between cycles.
 type Controller struct {
-	cfg        config.ReviewerAutoscaleConfig
+	cfg        Band
+	lane       Lane
 	agent      string
 	firstSeen  map[string]time.Time
 	draining   map[string]bool
@@ -176,14 +238,22 @@ type Controller struct {
 	last       *Decision
 	backlog    int
 	oldest     time.Duration
+	excluded   int
 	current    int
 	target     int
 }
 
-// New builds a controller for the named base agent.
+// New builds a controller for the named reviewer base agent. It is the
+// reviewer lane's constructor and keeps the historical reviewer log shape.
 func New(cfg config.ReviewerAutoscaleConfig, agent string) *Controller {
+	return NewLane(cfg, Lane{Name: "reviewer"}, agent)
+}
+
+// NewLane builds a controller for one lane.
+func NewLane(cfg Band, lane Lane, agent string) *Controller {
 	return &Controller{
 		cfg:       cfg,
+		lane:      lane,
 		agent:     agent,
 		firstSeen: map[string]time.Time{},
 		draining:  map[string]bool{},
@@ -217,6 +287,12 @@ func (c *Controller) Reconfigure(cfg config.ReviewerAutoscaleConfig, agent strin
 	c.last = nil
 	c.current, c.target = 0, 0
 	return true
+}
+
+// ReconfigureBand swaps the band for any lane without losing streaks.
+func (c *Controller) ReconfigureBand(cfg Band, agent string) {
+	c.cfg = cfg
+	c.agent = agent
 }
 
 // Draining reports whether kicks to name should be withheld.
@@ -268,6 +344,7 @@ func (c *Controller) Status() Status {
 func (c *Controller) Observe(obs Observation) Decision {
 	d := c.observe(obs)
 	d.At = obs.Now
+	d.Lane = c.lane.Label()
 	if d.Action != ActionHold {
 		c.last = &d
 	}
@@ -276,6 +353,7 @@ func (c *Controller) Observe(obs Observation) Decision {
 
 func (c *Controller) observe(obs Observation) Decision {
 	c.ageBacklog(obs)
+	c.excluded = obs.ExcludedPREvidence
 	active := len(obs.Reviewers)
 	c.current = active
 	c.pruneDraining(obs.Reviewers)
@@ -287,7 +365,13 @@ func (c *Controller) observe(obs Observation) Decision {
 	min, max := c.cfg.EffectiveMin(), c.cfg.EffectiveMax()
 
 	behind := c.behind(serving, obs.DwellThreshold)
-	idle := c.backlog == 0 && obs.InFlight < active
+	// Idle: not behind, a replica is free, and one fewer could still hold the
+	// backlog. A lane with a steady trickle never reaches zero (#21804).
+	spare := serving - 1
+	if spare < 0 {
+		spare = 0
+	}
+	idle := !behind && obs.InFlight < active && c.backlog <= c.cfg.EffectiveTargetBacklog()*spare
 	if behind {
 		c.upStreak++
 		c.downStreak = 0
@@ -297,6 +381,35 @@ func (c *Controller) observe(obs Observation) Decision {
 	} else {
 		c.upStreak = 0
 		c.downStreak = 0
+	}
+	// Lowering max below the serving count drains the surplus one replica per
+	// cooldown, whatever the backlog (#21804).
+	if serving > max && !obs.Now.Before(c.lastAction.Add(c.cfg.EffectiveCooldown())) {
+		if name, ok := c.highestActive(obs.Reviewers); ok {
+			c.draining[name] = true
+			c.downStreak = 0
+			c.lastAction = obs.Now
+			c.target = serving - 1
+			return Decision{Action: ActionDrain, From: serving, To: serving - 1, Agent: name, Reason: fmt.Sprintf("above max %d", max)}
+		}
+	}
+	if obs.BoostToMax {
+		c.downStreak = 0
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
+			delete(c.draining, name)
+			c.lastAction = obs.Now
+			c.target = serving + 1
+			return Decision{Action: ActionUndrain, From: serving, To: serving + 1, Agent: name, Reason: "boost to maximum"}
+		}
+		if active < max {
+			if guard := c.scaleUpGuard(obs, active, serving, max); guard != "" {
+				return Decision{Action: ActionBlocked, From: serving, To: serving + 1, Reason: guard}
+			}
+			c.lastAction = obs.Now
+			c.target = active + 1
+			return Decision{Action: ActionScaleUp, From: active, To: active + 1, Reason: "boost to maximum"}
+		}
+		return Decision{Action: ActionHold, From: active, To: active, Reason: "boost to maximum"}
 	}
 
 	// A drained reviewer whose turn ended is retired before anything else:
@@ -311,7 +424,7 @@ func (c *Controller) observe(obs Observation) Decision {
 	reason := c.reason()
 	if behind && c.upStreak >= c.cfg.EffectiveScaleUpCycles() {
 		// Demand came back while a reviewer was draining: keep it.
-		if name, ok := c.highestDraining(obs.Reviewers); ok {
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
 			delete(c.draining, name)
 			c.upStreak = 0
 			c.lastAction = obs.Now
@@ -374,17 +487,23 @@ func (c *Controller) behind(serving int, dwell time.Duration) bool {
 	if serving == 0 {
 		return true
 	}
-	if c.backlog > c.cfg.EffectiveTargetBacklogPerReviewer()*serving {
+	if c.backlog > c.cfg.EffectiveTargetBacklog()*serving {
 		return true
 	}
 	return dwell > 0 && c.oldest > dwell
 }
 
 func (c *Controller) reason() string {
+	reason := fmt.Sprintf("backlog=%d", c.backlog)
 	if c.oldest > 0 {
-		return fmt.Sprintf("backlog=%d oldest=%s", c.backlog, c.oldest.Round(time.Second))
+		reason = fmt.Sprintf("backlog=%d oldest=%s", c.backlog, c.oldest.Round(time.Second))
 	}
-	return fmt.Sprintf("backlog=%d", c.backlog)
+	// #21427: name the issues dropped from the demand signal because an open
+	// PR already covers them, so an operator can see why the lane stayed put.
+	if c.excluded > 0 {
+		reason += fmt.Sprintf(" (%d covered by PRs)", c.excluded)
+	}
+	return reason
 }
 
 func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) string {
@@ -397,22 +516,38 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 	if saturated(obs.Reviewers) {
 		return GuardSaturated
 	}
-	if obs.ProviderBudgetExceeded {
-		return GuardProviderBudget
-	}
-	if obs.ProviderHeadroomPct >= 0 && obs.ProviderHeadroomPct < MinProviderHeadroomPct {
-		return GuardProviderHeadroom
+	if guard := ProviderGuard(obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct); guard != "" {
+		return guard
 	}
 	if obs.MaxParallelReviews > 0 && active >= obs.MaxParallelReviews {
 		return GuardMaxParallelReviews
 	}
 	if obs.Resources.Known {
-		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReviewer() {
+		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReplica() {
 			return GuardCPU
 		}
-		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReviewerMB() {
+		// MemUsedMB is the probe's non-reclaimable resident set (anon plus
+		// kernel stack and slab), not memory.current, so reclaimable page
+		// cache never blocks a scale-up.
+		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReplicaMB() {
 			return GuardMemory
 		}
+	}
+	return ""
+}
+
+// ProviderGuard is the provider half of the scale-up guards:
+// GuardProviderBudget while the inference budget latch is set,
+// GuardProviderHeadroom while the lowest provider headroom is below
+// MinProviderHeadroomPct, else "". A negative headroomPct means no provider
+// has a reading and never fires. The review dispatch planner applies the same
+// floor to its spare reviews of pending-CI heads (hivecommons/hive#21830).
+func ProviderGuard(budgetExceeded bool, headroomPct float64) string {
+	if budgetExceeded {
+		return GuardProviderBudget
+	}
+	if headroomPct >= 0 && headroomPct < MinProviderHeadroomPct {
+		return GuardProviderHeadroom
 	}
 	return ""
 }

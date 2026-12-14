@@ -47,9 +47,18 @@ const (
 	// counters that used to be synthesised into a bare "Fleet report: …
 	// hive-code defect" issue are now observed at the hook site that owns
 	// them, so the report carries kick/pane context like every other class.
-	ClassAgentStall     = crux.ClassAgentStall
-	ClassAgentCrashLoop = crux.ClassAgentCrashLoop
-	ClassCIPollNudge    = crux.ClassCIPollNudge
+	ClassAgentStall           = crux.ClassAgentStall
+	ClassAgentCrashLoop       = crux.ClassAgentCrashLoop
+	ClassCIPollNudge          = crux.ClassCIPollNudge
+	ClassCavemanPluginMissing = crux.ClassCavemanPluginMissing
+	// ClassSandboxJobNeverStarted: a Job-runtime kick pod was placed but its
+	// sandbox never started (hivecommons/hive#22253); the manager reports it
+	// once per (agent, node, pod-start detail) instead of the kick failing as
+	// an ordinary timeout.
+	ClassSandboxJobNeverStarted = crux.ClassSandboxJobNeverStarted
+	// ClassSandboxJobStartStalled: a Job-runtime kick pod kept pulling its
+	// images past the extended start grace (hivecommons/hive#22507).
+	ClassSandboxJobStartStalled = crux.ClassSandboxJobStartStalled
 	// ClassIssueRequestStuck and ClassEffectLedgerOpStuck are queue-health
 	// classes: a relay request that keeps failing or a journaled external
 	// effect that stays Unknown is work the hive is silently not doing. Both
@@ -95,19 +104,46 @@ const (
 	ClassSHAPollCommitMsgUnavail     = "sha_poll_commit_message_unavailable"
 	ClassKickFreshnessWithheld       = "kick_freshness_withheld"
 	ClassOpenPRGuardLabelFailed      = "open_pr_guard_label_failed"
+	ClassOpenPRGuardListingFailed    = "open_pr_guard_listing_failed"
 	ClassModelsEndpointEmpty         = "models_endpoint_empty"
 	ClassAgentLoginRequired          = "agent_login_required"
-	ClassPRRequestHeadUnpushed       = "pr_request_head_unpushed"
-	ClassPRRequestHeadInvalid        = "pr_request_head_invalid"
-	ClassIOScanClassifierUnavail     = "ioscan_classifier_unavailable"
-	ClassGitHubFetchTransient        = "github_fetch_transient"
-	ClassLabelProvisioningFailed     = "label_provisioning_failed"
-	ClassAgentCLIRestartLoop         = "agent_cli_restart_loop"
-	ClassAgentGitHubCapReached       = "agent_github_api_cap_reached"
-	ClassCopilotCLIHung              = "copilot_cli_hung"
-	ClassTranscriptScanSlow          = "transcript_scan_slow"
-	ClassSharedCIRerunForbidden      = "shared_ci_rerun_forbidden"
-	ClassIssueClaimEffectFailed      = "issue_claim_effect_failed"
+	// ClassAgentLoginRestartGaveUp: the token-restart heal exhausted its
+	// per-agent cap while the agent still sits at a login prompt
+	// (hivecommons/hive#22693). The WARN is latched to once per agent per
+	// episode by the heal's own give-up latch plus the 24h window (#17483),
+	// so the repeat threshold is only crossed when SEVERAL agents gave up
+	// inside the window, all pointing at the same dead shared credential the
+	// file-level probe cannot refute (the #18732 revoked-grant shape, on a
+	// backend with no live verifier). Unlike agent_login_required this is
+	// filed upstream: the login detector defers to the heal exactly when the
+	// credential file looks valid, so the report IS the operator alert.
+	ClassAgentLoginRestartGaveUp = "agent_login_restart_gave_up"
+	ClassPRRequestHeadUnpushed   = "pr_request_head_unpushed"
+	ClassPRRequestHeadInvalid    = "pr_request_head_invalid"
+	// ClassPushBranchLeaseRejected: the push relay's --force-with-lease could
+	// not be verified because the remote branch moved after the agent last
+	// fetched (hivecommons/hive#21225). The watcher recovers the recoverable
+	// case itself (fetch, then retry with a refreshed lease) and logs that at
+	// INFO; this class covers the named refusal (the remote holds a commit the
+	// lane did not author) and an exhausted refresh, so they are not filed as
+	// unclassified_error_repeated.
+	ClassPushBranchLeaseRejected = "push_branch_lease_rejected"
+	ClassIOScanClassifierUnavail = "ioscan_classifier_unavailable"
+	ClassGitHubFetchTransient    = "github_fetch_transient"
+	ClassLabelProvisioningFailed = "label_provisioning_failed"
+	ClassAgentCLIRestartLoop     = "agent_cli_restart_loop"
+	ClassAgentGitHubCapReached   = "agent_github_api_cap_reached"
+	ClassCopilotCLIHung          = "copilot_cli_hung"
+	ClassTranscriptScanSlow      = "transcript_scan_slow"
+	ClassSharedCIRerunForbidden  = "shared_ci_rerun_forbidden"
+	ClassIssueClaimEffectFailed  = "issue_claim_effect_failed"
+	// ClassGFILabellingForbidden: the good-first-issue sweep's GitHub App
+	// installation cannot write a repository in the project's repos (GitHub
+	// answered 403 "Resource not accessible by integration";
+	// hivecommons/hive#22598). The sweep records the refusal once per
+	// repository and stops retrying, and the report names the remedy:
+	// install the App on the repository or drop it from the project's repos.
+	ClassGFILabellingForbidden       = "gfi_labelling_forbidden"
 	ClassGitHubAppAlertsPermission   = "github_app_alerts_permission_missing"
 	ClassGitHubAppStatusesPermission = "github_app_statuses_permission_missing"
 	ClassHubHeartbeatUnprovisioned   = "hub_heartbeat_rejected_unprovisioned"
@@ -127,6 +163,18 @@ const (
 	// indicating a restart storm; only repeated interruptions are reportable.
 	ClassStartupKickInterrupted = "startup_kick_interrupted"
 )
+
+// ClassSelfReportWriteFailed: the self-report publisher's own upstream write
+// (issue create/join/comment, or the hub relay) failed with a non-transient
+// error: a hub that rejects the credential, answers 4xx or 500, or returns a
+// body the relay cannot decode. Transient failures (connection refused,
+// timeouts, DNS, and the hub answering 502, 503 or 504 while it or the hive
+// restarts) never reach the feed: the publisher retries them with backoff and
+// the slogfeed filter keeps them local (#21807, #22968). Without this
+// class the constant message "fleet report: upstream write failed" is keyed
+// alone, so six fingerprint-distinct reports failing in one cycle read as one
+// repeated unclassified defect.
+const ClassSelfReportWriteFailed = "selfreport_upstream_write_failed"
 
 const (
 	// unclassifiedRepeatCount / unclassifiedRepeatWindow: the same unclassified
@@ -176,8 +224,8 @@ const (
 	// ciPollNudgeWindow is the window a CI-poll nudge report claims: the
 	// harness caps the nudge at one per kick, so recurrence is per day.
 	ciPollNudgeWindow = 24 * time.Hour
-	// runtimeEventTTL bounds how long a condition that is never cleared keeps
-	// producing evidence; anything older is dropped on the next snapshot.
+	// runtimeEventTTL bounds how long an ordinary condition that is never
+	// cleared keeps producing evidence; UntilCleared classes are exempt.
 	runtimeEventTTL = 24 * time.Hour
 	// maxDiagnosticsBytes caps the scrubbed diagnostics excerpt attached to a
 	// report so an issue body stays readable.
@@ -198,6 +246,9 @@ type ClassSpec struct {
 	// MinDuration is how long the condition must persist before it is
 	// reportable; zero = no persistence requirement.
 	MinDuration time.Duration
+	// UntilCleared keeps a stateful condition beyond the observation TTL;
+	// its reporting site must explicitly clear it when recovery is confirmed.
+	UntilCleared bool
 	// Window, when set, requires MinCount observations inside this window
 	// rather than cumulatively.
 	Window time.Duration
@@ -240,6 +291,7 @@ var Classes = map[string]ClassSpec{
 	ClassAgentStall:                  {Component: "agent-runtime", Severity: "medium", MinCount: AgentStallNudgeStreak, Keywords: []string{"agent stall", "stalled after kick", "continue nudge"}},
 	ClassAgentCrashLoop:              {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crash loop", "crash-loop", "crash looping"}},
 	ClassCIPollNudge:                 {Component: "agent-runtime", Severity: "low", MinCount: 1, Window: ciPollNudgeWindow, Keywords: []string{"ci-poll nudge", "polling ci", "stop-polling nudge"}},
+	ClassCavemanPluginMissing:        {Component: "agent-runtime", Severity: "low", MinCount: 1, UntilCleared: true, Keywords: []string{"caveman plugin hook missing"}},
 	ClassIssueRequestStuck:           {Component: "github-relay", Severity: "medium", MinCount: 1, Keywords: []string{"issue-request stuck", "issue request stuck", "issue-request watcher", "relay request stuck"}},
 	ClassCruxRuntimeUnavailable:      {Component: "agent-runtime", Severity: "high", MinCount: 1, Keywords: []string{"crux runtime unavailable", "crux server unreachable"}},
 	ClassEffectLedgerOpStuck:         {Component: "mutation-ledger", Severity: "medium", MinCount: 1, Keywords: []string{"effect ledger stuck", "ledger op stuck", "needs reconciliation", "mutation journal unknown"}},
@@ -252,6 +304,7 @@ var Classes = map[string]ClassSpec{
 	ClassFeedbackIssueRefreshFailed:  {Component: "dashboard", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"feedback: issue refresh failed"}},
 	ClassBeadFactIngestFailed:        {Component: "knowledge", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to ingest bead fact"}},
 	ClassSelfReportClearedFailed:     {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"fleet report: cleared comment failed"}},
+	ClassSelfReportWriteFailed:       {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"fleet report: upstream write failed"}},
 	ClassGitHubAppRepoNotCovered:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"installation does not cover every configured repo", "state=repo-not-covered"}},
 	ClassProxyConnectDialFailed:      {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: connect dial failed", "copilot sniff: upstream dial failed"}},
 	ClassProxyUpstreamDegraded:       {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, MinDuration: proxyUpstreamSustained, IdleClear: proxyUpstreamIdleClear, LogFed: true, Keywords: []string{"proxy upstream dial failed"}},
@@ -265,18 +318,25 @@ var Classes = map[string]ClassSpec{
 	ClassSHAPollCommitMsgUnavail:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"sha poll: commit message fetch non-200"}},
 	ClassKickFreshnessWithheld:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"kick withheld: every ref failed the freshness check"}},
 	ClassOpenPRGuardLabelFailed:      {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"open-pr guard: could not label issue", "open-pr guard: could not ensure label"}},
+	ClassOpenPRGuardListingFailed:    {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"open-pr guard: could not list open prs"}},
 	ClassModelsEndpointEmpty:         {Component: "dashboard", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"no models found from any endpoint"}},
 	ClassAgentLoginRequired:          {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"login required detected", "watchdog: agent credential failure"}},
+	ClassAgentLoginRestartGaveUp:     {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"giving up on token-triggered restart"}},
 	ClassPRRequestHeadUnpushed:       {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head branch is not on the remote"}},
 	ClassPRRequestHeadInvalid:        {Component: "github-relay", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head is not a pushable branch"}},
+	ClassPushBranchLeaseRejected:     {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"push-branch-request watcher: lease rejected"}},
 	ClassIOScanClassifierUnavail:     {Component: "inference-gateway", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"ioscan classifier failed closed", "ioscan classifier failed open", "ioscan fail-closed blocked kick", "ioscan fail-closed blocked held-pr coordination kick"}},
 	ClassAgentGitHubCapReached:       {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent github api hourly cap reached"}},
-	ClassGitHubFetchTransient:        {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"channel commit date: fetch failed"}},
+	ClassGitHubFetchTransient:        {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"channel commit date: fetch failed", "review-request watcher: could not fetch pr to bind verdict head and body digest", "review-thread monitor: thread fetch failed, pr skipped this pass", "could not check watched repo has_issues"}},
 	ClassGitHubCredentialsRejected:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"401 bad credentials"}},
 	ClassLabelProvisioningFailed:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue stage labels: provisioning failed"}},
 	ClassAgentCLIRestartLoop:         {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent cli crashed or stuck on consent screen"}},
 	ClassCopilotCLIHung:              {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"copilot hung with no cli prompt", "diagnostic: timed out waiting for copilot error output"}},
 	ClassSharedCIRerunForbidden:      {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"shared-ci rerun forbidden"}},
+	// The 403-by-integration refusal is permanent for the repository and the
+	// sweep logs it once per repository per process, so the first observation
+	// is the whole episode (#22598); the messages carry the remedy.
+	ClassGFILabellingForbidden:       {Component: "github-client", Severity: "medium", MinCount: 1, LogFed: true, Keywords: []string{"gfi: labelling forbidden", "gfi: welcome comment skipped"}},
 	ClassIssueClaimEffectFailed:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue-claims: github side effect failed"}},
 	ClassSpekStreamUnavailable:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"[spektacular] stream child exited; restarting", "[spektacular] stream child keeps exiting; giving up", "[spektacular] stream child did not restart"}},
 	ClassTranscriptScanSlow:          {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"transcript activity scan outlived its interval"}},
@@ -286,6 +346,11 @@ var Classes = map[string]ClassSpec{
 	ClassGitHubAppStatusesPermission: {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"could not set the prow/lgtm commit status: the github app lacks the statuses: write permission", "pr-gate: verify pr contents is missing on recent heads: the github app lacks the statuses: write permission"}},
 	ClassProxyPlainForwardFailed:     {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: plain http forward failed"}},
 	ClassAgentLifecycleRepeated:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to send kick", "agent cli crashed (bare shell detected)", "tmux kill-session before restart failed", "agent tmux session missing", "would restart dead agent"}},
+	// A kick pod that never started is reported on the first observation: the
+	// grace already waited, and the manager keys it per (agent, node, pod-start
+	// detail), so one issue covers a bad node or storage backend (#22253).
+	ClassSandboxJobNeverStarted: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"did not start its sandbox", "job_never_started", "sandbox job never started"}},
+	ClassSandboxJobStartStalled: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"still pulling its images", "job_start_stalled", "sandbox job start stalled"}},
 }
 
 // LogFedClass returns the LogFed class whose Keyword msg contains, or "".
@@ -538,7 +603,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 	if !ok {
 		return false
 	}
-	if now.Sub(c.LastSeen) > runtimeEventTTL {
+	if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 		return false
 	}
 	if spec.MinDuration > 0 && now.Sub(c.FirstSeen) < spec.MinDuration {
@@ -561,7 +626,7 @@ func (t *RuntimeTracker) qualifiesLocked(c *RuntimeCondition, now time.Time) boo
 }
 
 // Evidence returns one Evidence per condition that currently meets its class
-// threshold. Stale conditions (no observation inside the TTL) are dropped.
+// threshold. Stale conditions are dropped unless explicitly held until clear.
 func (t *RuntimeTracker) Evidence() []Evidence {
 	if t == nil {
 		return nil
@@ -571,11 +636,11 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 	defer t.mu.Unlock()
 	var out []Evidence
 	for ck, c := range t.conds {
-		if now.Sub(c.LastSeen) > runtimeEventTTL {
+		spec := Classes[c.Class]
+		if !spec.UntilCleared && now.Sub(c.LastSeen) > runtimeEventTTL {
 			delete(t.conds, ck)
 			continue
 		}
-		spec := Classes[c.Class]
 		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
 			t.clearLocked(ck, c, now)
 			continue

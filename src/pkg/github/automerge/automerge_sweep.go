@@ -135,6 +135,14 @@ type Options struct {
 	// approval of a PR's current head releases the HumanMergePaths refusal
 	// there. nil, or false, keeps the refusal absolute.
 	HumanMergeOwnerApproval func(repo string) bool
+	// ResolveFixedBlockingOwnThreads is the fixed-blocking rule switch
+	// (SetResolveFixedBlockingOwnThreads), and
+	// FixedBlockingOwnThreadsVerifiedSince when the review prompts began
+	// asking reviewers to re-check the hive's open blocking notes
+	// (SetFixedBlockingOwnThreadsVerifiedSince). The rule needs both; nil
+	// is off.
+	ResolveFixedBlockingOwnThreads       func(repo string) bool
+	FixedBlockingOwnThreadsVerifiedSince func(repo string) time.Time
 	// DecisionGate returns the live auto_merge.decision_gate policy for an
 	// owner/repo. Every lane that merges without a person holds a PR that
 	// touches one of its paths, or wears the sentinel alert label, until a
@@ -241,6 +249,9 @@ type Options struct {
 	// ContributorLanePolicy returns the live contributor-lane tier policy
 	// (auto_merge.contributor_lane.*). nil means the tier is off.
 	ContributorLanePolicy func() ContributorLanePolicy
+	// ForkPRAutomation returns the live fork-PR automation policy
+	// (auto_merge.fork_prs.*). nil means both actions are off.
+	ForkPRAutomation func() ForkPRAutomationPolicy
 	// ContributorLaneVerdict reports the reviewer verdict for a PR head. nil
 	// means no reviewer is configured, which satisfies the verdict gate.
 	ContributorLaneVerdict ContributorLaneVerdictFunc
@@ -360,6 +371,14 @@ type Options struct {
 	// repo whose auto-merge is off (automerge_observe_only.go): it records
 	// stage evidence and refuses every write.
 	observeOnly bool
+	// SelfSatisfyPolicy returns the live governor.merge_gate_self_satisfy_*
+	// policy (automerge_self_satisfy.go). nil means the pass is off, so an
+	// engine built without cmd/hive's wiring never labels anything. cmd/hive
+	// installs the config-derived policy, which is on by default.
+	SelfSatisfyPolicy func() SelfSatisfyPolicy
+	// SelfSatisfyAudit receives one record per PR the pass labelled (repo,
+	// PR, head and the labels applied), for the audit log.
+	SelfSatisfyAudit func(SelfSatisfyEvent)
 }
 
 // Engine owns the automerge sweep policy state.
@@ -385,6 +404,9 @@ type Engine struct {
 	integrationOptions     Options
 	nativeQueueProbeMu     sync.Mutex
 	nativeQueueProbes      map[string]nativeQueueProbe
+	// nativeQueueVouches records which lanes vouch for a PR's queue entry;
+	// nil shares the process-wide set (automerge_native_queue_vouch.go).
+	nativeQueueVouches *nativeQueueVouches
 
 	selfSkipWarnedMu sync.Mutex
 	selfSkipWarned   map[string]struct{}
@@ -445,6 +467,16 @@ type Engine struct {
 
 	humanMergePathsMu sync.RWMutex
 	humanMergePaths   func(repo string) []string
+
+	// resolveFixedBlockingOwnThreads is the per-repo fixed-blocking rule
+	// switch for the hive's own review threads
+	// (automerge_review_threads.go); nil is off.
+	resolveFixedBlockingOwnThreadsMu sync.RWMutex
+	resolveFixedBlockingOwnThreads   func(repo string) bool
+	// fixedBlockingOwnThreadsVerifiedSince is when the review prompts began
+	// asking reviewers to re-check the hive's open blocking notes; nil or
+	// zero means no approval counts for the rule.
+	fixedBlockingOwnThreadsVerifiedSince func(repo string) time.Time
 
 	reviewVerdictHold       ReviewVerdictHoldFunc
 	recordReviewHoldRelease ReviewHoldReleaseFunc
@@ -592,7 +624,25 @@ type Engine struct {
 	integrationFilesObserved func(repo, head string, files []string)
 	// observeOnly: see Options.observeOnly. The write helpers check it.
 	observeOnly bool
+
+	// selfSatisfyPolicyFn is the live Prow merge-gate self-satisfaction
+	// policy; selfSatisfyApplied remembers, per PR, the head the pass last
+	// labelled so a new push re-arms only after the soak (see
+	// automerge_self_satisfy.go).
+	selfSatisfyPolicyFn func() SelfSatisfyPolicy
+	selfSatisfyAudit    func(SelfSatisfyEvent)
+	selfSatisfyMu       sync.Mutex
+	selfSatisfyApplied  map[string]string
+
 	mergeTrainState
+
+	// forkPRAutomation is the live auto_merge.fork_prs policy (nil: off).
+	forkPRAutomation func() ForkPRAutomationPolicy
+	// forkOKToTestApplied remembers, per owner/repo#number, the head whose
+	// `ok-to-test` label this process applied, so a later pass on the same
+	// head writes nothing and a force-push earns exactly one new label.
+	forkOKToTestMu      sync.Mutex
+	forkOKToTestApplied map[string]string
 }
 
 // New returns an automerge sweep engine over a GitHub transport client.
@@ -621,6 +671,7 @@ func New(transport Transport, opts Options) *Engine {
 		scanCommitClosingKeywords:         opts.ScanCommitClosingKeywords,
 		humanMergePinOnly:                 opts.HumanMergePinOnly,
 		humanMergeOwnerApproval:           opts.HumanMergeOwnerApproval,
+		resolveFixedBlockingOwnThreads:    opts.ResolveFixedBlockingOwnThreads,
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
@@ -646,6 +697,8 @@ func New(transport Transport, opts Options) *Engine {
 		trustedAuthorizer:                 opts.TrustedAuthorizer,
 		contributorLanePolicy:             opts.ContributorLanePolicy,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
+		forkPRAutomation:                  opts.ForkPRAutomation,
+		forkOKToTestApplied:               make(map[string]string),
 		contributorRegistryTier:           opts.ContributorRegistryTier,
 		contributorSoak:                   opts.ContributorSoak,
 		headFirstSeen:                     opts.HeadFirstSeen,
@@ -674,10 +727,14 @@ func New(transport Transport, opts Options) *Engine {
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
 		observeOnly:                       opts.observeOnly,
+		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
+		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
+		selfSatisfyApplied:                make(map[string]string),
 		evaluatedHeads:                    make(map[string]string),
 		requiredChecksFallbackWarned:      make(map[string]bool),
 		requiredCheckNeverReportedWarned:  make(map[string]time.Time),
 	}
+	e.fixedBlockingOwnThreadsVerifiedSince = opts.FixedBlockingOwnThreadsVerifiedSince
 	if e.now == nil {
 		e.now = time.Now
 	}
@@ -987,6 +1044,10 @@ const (
 var hiveQueueReviewRE = regexp.MustCompile(`(?i)^Approved by @([A-Za-z0-9-]+) for Hive auto-merge on green CI\.`)
 var requiredChecksExpectedRE = regexp.MustCompile(`(?i)(required status check ["'][^"']+["'] is expected|\d+\s+of\s+\d+\s+required status checks are expected)`)
 var mergeQueueRequiredRE = regexp.MustCompile(`(?i)must be made through the merge queue`)
+
+// alreadyInMergeQueueRE matches the 405 GitHub returns for a merge call on a PR
+// that is already enqueued in the base's merge queue.
+var alreadyInMergeQueueRE = regexp.MustCompile(`(?i)pull request is in the merge queue`)
 
 // mergeQueueBaseRecheck is how long a base branch observed as
 // merge-queue-only skips the direct merge before the sweep probes it again,

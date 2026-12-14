@@ -22,12 +22,16 @@ func TestReviewConfigPutParityBatch5RoundTrip(t *testing.T) {
 		{"pending_ttl": "forty minutes"},
 		{"post_comments": true, "pending_ttl": "soon"},
 		{"self_authored_decision_policy": "maybe"},
+		{"spare_ci_pending": "sometimes"},
+		{"spare_ci_pending": "when_headroom_above:101"},
+		{"post_comments": true, "spare_ci_pending": "when_headroom_above"},
 	} {
 		if rec := doPut(s, "/api/config/review", bad); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%v: expected 400, got %d", bad, rec.Code)
 		}
 	}
-	if s.deps.Config.Review.PostComments != before.PostComments || s.deps.Config.Review.PendingTTL != before.PendingTTL {
+	if s.deps.Config.Review.PostComments != before.PostComments || s.deps.Config.Review.PendingTTL != before.PendingTTL ||
+		s.deps.Config.Review.SpareCIPending != before.SpareCIPending {
 		t.Fatal("a rejected PUT changed the config")
 	}
 
@@ -41,13 +45,14 @@ func TestReviewConfigPutParityBatch5RoundTrip(t *testing.T) {
 		"max_out_of_scope_backlog_issues": 2,
 		"max_reviews_per_head":            -1,
 		"self_authored_decision_policy":   "escalate",
+		"spare_ci_pending":                " When_Headroom_Above: 25.0 ",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("review PUT: %d — %s", rec.Code, rec.Body.String())
 	}
 	rc := s.deps.Config.Review
 	if !rc.PostComments || rc.EventDriven == nil || *rc.EventDriven || rc.EventDebounceS != 120 || rc.PendingTTL != "30m" ||
 		rc.MaxRedispatch != 5 || !rc.OutOfScopeBacklogDisabled || rc.MaxOutOfScopeBacklogIssues != 2 || rc.MaxReviewsPerHead != -1 ||
-		rc.SelfAuthoredDecisionPolicy != "escalate" {
+		rc.SelfAuthoredDecisionPolicy != "escalate" || rc.SpareCIPending != "when_headroom_above:25" {
 		t.Fatalf("review settings not applied: %+v", rc)
 	}
 
@@ -57,8 +62,13 @@ func TestReviewConfigPutParityBatch5RoundTrip(t *testing.T) {
 		t.Fatalf("partial PUT: %d — %s", rec.Code, rec.Body.String())
 	}
 	rc = s.deps.Config.Review
-	if rc.EventDriven != nil || rc.PendingTTL != "" || rc.EventDebounceS != 120 || rc.MaxRedispatch != 5 || !rc.PostComments || rc.SelfAuthoredDecisionPolicy != "escalate" {
+	if rc.EventDriven != nil || rc.PendingTTL != "" || rc.EventDebounceS != 120 || rc.MaxRedispatch != 5 || !rc.PostComments || rc.SelfAuthoredDecisionPolicy != "escalate" ||
+		rc.SpareCIPending != "when_headroom_above:25" {
 		t.Fatalf("partial PUT changed unrelated keys or did not reset: %+v", rc)
+	}
+	// always is the default, stored as unset.
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "always"}); rec.Code != http.StatusOK || s.deps.Config.Review.SpareCIPending != "" {
+		t.Fatalf("spare_ci_pending always: %d, stored %q", rec.Code, s.deps.Config.Review.SpareCIPending)
 	}
 }
 
@@ -87,6 +97,7 @@ func TestReviewSettingsRenderEveryKey(t *testing.T) {
 		{"review.event_driven", `data-arg0="review" data-arg1="event_driven_mode" data-arg-types="s,s,v"`},
 		{"review.event_debounce_s", `data-arg0="review" data-arg1="event_debounce_s" data-arg-types="s,s,N"`},
 		{"review.pending_ttl", `data-arg0="review" data-arg1="pending_ttl" data-arg-types="s,s,w"`},
+		{"review.spare_ci_pending", `id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending"`},
 		{"review.max_redispatch", `data-arg0="review" data-arg1="max_redispatch" data-arg-types="s,s,N"`},
 		{"review.out_of_scope_backlog_disabled", `data-section="review" data-key="out_of_scope_backlog_disabled"`},
 		{"review.max_out_of_scope_backlog_issues", `data-arg0="review" data-arg1="max_out_of_scope_backlog_issues" data-arg-types="s,s,N"`},

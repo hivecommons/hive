@@ -34,6 +34,7 @@
     .oc-logo-title { font-size: 0.95rem; font-weight: 800; letter-spacing: 1px; color: var(--text); }
     .oc-logo-sub { font-size: var(--fs-2xs); color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
     .oc-nav-group { padding: var(--sp-5) var(--sp-0); }
+    .oc-nav-group[hidden] { display: none; }
     .oc-nav-label {
       /* .section-label convention */
       font-size: var(--fs-xs); font-weight: 800; color: var(--amber);
@@ -41,9 +42,86 @@
       padding: 10px 14px 4px; user-select: none;
       display: flex; align-items: center; gap: var(--sp-4);
     }
+    .oc-nav-label[data-nav-group-heading] { gap: var(--sp-2); }
     .oc-nav-label::after {
-      content: ''; flex: 1; height: 1px; background: var(--border);
+      content: ''; flex: 1; height: 1px; background: var(--border); order: 1;
     }
+    .oc-nav-group-title {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .oc-nav-group-drag-handle, .oc-nav-group-move-btn {
+      width: var(--oc-nav-grip-w); height: var(--oc-nav-grip-w); min-width: var(--oc-nav-grip-w);
+      padding: var(--sp-0); margin: var(--sp-0); border: 1px solid transparent;
+      border-radius: var(--r-sm); background: transparent; color: var(--muted);
+      font: inherit; font-size: var(--fs-xs); line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .oc-nav-group-drag-handle { cursor: grab; opacity: 0; touch-action: none; }
+    .oc-nav-group-controls {
+      order: 2; display: inline-flex; align-items: center; gap: var(--sp-1);
+      flex-shrink: 0; opacity: 0;
+    }
+    .oc-nav-group-move-btn { cursor: pointer; }
+    .oc-nav-label:hover .oc-nav-group-drag-handle,
+    .oc-nav-label:focus-within .oc-nav-group-drag-handle,
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-drag-handle[aria-pressed="true"],
+    .oc-nav-label:hover .oc-nav-group-controls,
+    .oc-nav-label:focus-within .oc-nav-group-controls { opacity: 1; }
+    .oc-nav-group-drag-handle:hover,
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-drag-handle[aria-pressed="true"],
+    .oc-nav-group-move-btn:not(:disabled):hover,
+    .oc-nav-group-move-btn:not(:disabled):focus-visible {
+      color: var(--text); border-color: var(--border); background: var(--surface-2); outline: none;
+    }
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-move-btn:focus-visible {
+      outline: 2px solid var(--amber); outline-offset: 1px;
+    }
+    .oc-nav-group-drag-handle:active,
+    .oc-nav-group-drag-handle[aria-pressed="true"] { cursor: grabbing; background: var(--surface); }
+    .oc-nav-group-move-btn:disabled { opacity: 0.35; cursor: default; }
+    @media (hover: none), (pointer: coarse) {
+      .oc-nav-group-drag-handle, .oc-nav-group-controls { opacity: 1; }
+    }
+    /* Collapsible group headings (#23545): the title is a button that folds
+       the group down to its heading. It stays usable under the owner's
+       layout lock, which only removes the grip and move buttons. */
+    .oc-nav-group-toggle {
+      display: inline-flex; align-items: center; gap: var(--sp-1);
+      min-width: 0; padding: var(--sp-0); margin: var(--sp-0);
+      border: 1px solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: inherit; cursor: pointer;
+      font: inherit; letter-spacing: inherit; text-transform: inherit;
+    }
+    .oc-nav-group-toggle:hover .oc-nav-group-title { color: var(--text); }
+    .oc-nav-group-toggle:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+    .oc-nav-group-chevron { flex-shrink: 0; width: 0.8em; color: var(--muted); }
+    .oc-nav-group-marker {
+      flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+      min-width: 1.1em; height: 1.1em; border-radius: var(--r-pill);
+      font-size: var(--fs-2xs); line-height: 1; letter-spacing: 0;
+    }
+    .oc-nav-group-marker[hidden] { display: none; }
+    .oc-nav-group-marker--active { color: var(--amber); }
+    .oc-nav-group-marker--waiting {
+      --component-status: var(--status-attention);
+      color: var(--component-status);
+      background: color-mix(in srgb, var(--component-status) 16%, transparent);
+      border: 1px solid color-mix(in srgb, var(--component-status) 50%, transparent);
+    }
+    .oc-nav-group.oc-nav-group-collapsed > :not(.oc-nav-label) { display: none !important; }
+    .oc-nav-group.oc-nav-group-collapsed { padding-bottom: var(--sp-0); }
+    .oc-nav-group.oc-nav-group-dragging { opacity: 0.5; }
+    .oc-nav-group-drop-indicator {
+      height: 2px; margin: var(--sp-0) var(--sp-7); border-radius: var(--r-pill);
+      background: var(--amber); pointer-events: none;
+    }
+    html[data-ff="phone"] .oc-nav-group-drag-handle,
+    html[data-ff="phone"] .oc-nav-group-controls,
+    html[data-ff="tablet"] .oc-nav-group-drag-handle,
+    html[data-ff="tablet"] .oc-nav-group-controls { opacity: 1; }
     /* Every sidebar entry reserves a leading gutter as wide as the reorder
        grip plus the row gap. Reorderable entries (Dashboard group, agents)
        draw their grip inside that gutter; entries without a grip (Collaborate,
@@ -81,6 +159,22 @@
     /* The hover-revealed row actions (⚙/✕) take the right edge — fade the
        passive mode icon out so they never overlap it at any sidebar width. */
     .oc-nav-item:hover .oc-nav-mode { opacity: 0; }
+    /* Queue-effect category badge and filter chips (hivecommons/hive#22462). */
+    .oc-nav-qe { flex-shrink: 0; font-size: var(--fs-2xs); margin-left: var(--sp-1); transition: opacity 0.15s; }
+    .oc-nav-item:hover .oc-nav-qe { opacity: 0; }
+    .qe-produces { color: var(--yellow); }
+    .qe-resolves { color: var(--green); }
+    .qe-gates { color: var(--blue); }
+    .qe-paused, .qe-none { color: var(--muted); }
+    .oc-nav-item[hidden] { display: none; }
+    .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
+    .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
+    .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }
+    .oc-qe-chip-count { color: var(--muted); }
+    .gov-agent-meta { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-2); }
+    .gov-agent-meta .gov-agent-qe.qe-produces { color: var(--yellow); }
+    .gov-agent-meta .gov-agent-qe.qe-resolves { color: var(--green); }
+    .gov-agent-meta .gov-agent-qe.qe-gates { color: var(--blue); }
     .oc-nav-item:hover { background: var(--bg); color: var(--text); }
     .oc-nav-item .oc-nav-actions {
       display: none; position: absolute; right: 4px; top: 50%;
@@ -180,3 +274,89 @@
       transition: width 0.5s ease, background 0.5s ease;
     }
 
+
+    /* ── Drain mode (#22459) ─────────────────────────────────────────────── */
+    .oc-drain {
+      margin: var(--sp-2) var(--sp-3) var(--sp-3);
+      padding: var(--sp-3) var(--sp-4);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      background: var(--surface);
+      font-size: var(--fs-sm);
+    }
+    .oc-drain.drain-engaged {
+      border-color: var(--yellow);
+      background: color-mix(in srgb, var(--yellow) 10%, transparent);
+    }
+    .oc-drain-toggle {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-3);
+      cursor: pointer;
+      user-select: none;
+    }
+    .oc-drain-toggle input {
+      margin: 0;
+      cursor: pointer;
+    }
+    .oc-drain-text {
+      flex: 1;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .oc-drain-until {
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      white-space: nowrap;
+    }
+    .oc-drain.oc-drain-settings {
+      margin: 0 0 var(--sp-4);
+      max-width: 28rem;
+    }
+    .oc-drain-controls {
+      display: flex;
+      gap: var(--sp-2);
+      margin-top: var(--sp-3);
+    }
+    .oc-drain-controls select,
+    .oc-drain-controls input {
+      min-width: 0;
+      padding: var(--sp-1) var(--sp-2);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      color: var(--text);
+      font-size: var(--fs-2xs);
+    }
+    .oc-drain-controls input {
+      flex: 1;
+    }
+    /* A producer the engaged Drain mode has paused. */
+    .oc-nav-item.drain-paused .oc-nav-text {
+      opacity: 0.55;
+    }
+    .oc-effect-badge {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: var(--r-pill);
+      font-size: var(--fs-2xs);
+      font-weight: 700;
+      line-height: 1;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .oc-effect-badge.oc-effect-produces {
+      color: var(--yellow);
+      border-color: var(--yellow);
+    }
+    .oc-effect-badge.oc-effect-resolves {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .oc-effect-badge.oc-effect-gates {
+      color: var(--muted);
+    }

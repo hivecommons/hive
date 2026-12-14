@@ -92,12 +92,14 @@ type HumanChangeRequest struct {
 	// never a maintainer's change request (hivecommons/hive#15063). Records
 	// written before the field existed read false.
 	Delegated bool `json:"delegated,omitempty"`
-	// SupersedesDelegated marks an approval-kind record of a GitHub review
-	// that the stage pass recorded over a Delegated direction on Head. The
-	// pass revalidates it against the live review whenever it reads it:
-	// once the review is dismissed the record is dropped and the direction
-	// stands again.
-	SupersedesDelegated bool `json:"supersedes_delegated,omitempty"`
+	// SupersedesDirection marks an approval-kind record of a GitHub review
+	// that the stage pass recorded over a `/hive decision` direction on
+	// Head: a Delegated one, or one the reviewer gave themselves
+	// (hivecommons/hive#22855). The pass revalidates it against the live
+	// review whenever it reads it: once the review is dismissed the record
+	// is dropped and the direction stands again. The JSON key predates
+	// person-given directions and is kept so stored records still read.
+	SupersedesDirection bool `json:"supersedes_delegated,omitempty"`
 }
 
 // CarriesOverBaseRefresh reports whether the decision carrier
@@ -346,6 +348,41 @@ func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeReques
 		}
 	}
 	return newest, found
+}
+
+// CarriedFor returns the newest request carried onto repo#number at head
+// over the hive's own base refresh (CarriedFromHead set), even when a
+// request recorded on head itself is newer and For returns that one. It is
+// how the self-merge review gate still finds an owner approval carried onto
+// a refreshed head after the owner re-approved that head directly
+// (hivecommons/hive#23370).
+func (s *HumanChangeRequests) CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool) {
+	if s == nil {
+		return HumanChangeRequest{}, false
+	}
+	repo = strings.TrimSpace(repo)
+	head = strings.TrimSpace(head)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	var newest HumanChangeRequest
+	found := false
+	for _, item := range s.items {
+		if item.Number != number || !strings.EqualFold(item.Repo, repo) || item.HeadSHA != head || strings.TrimSpace(item.CarriedFromHead) == "" {
+			continue
+		}
+		if !found || item.RecordedAt.After(newest.RecordedAt) {
+			newest = item
+			found = true
+		}
+	}
+	return newest, found
+}
+
+// HumanChangeRequestCarriedStore is the optional store capability that
+// reads the carried request on a head alongside a direct one.
+type HumanChangeRequestCarriedStore interface {
+	CarriedFor(repo string, number int, head string) (HumanChangeRequest, bool)
 }
 
 // HumanChangeRequestNewestStore is the optional store capability the

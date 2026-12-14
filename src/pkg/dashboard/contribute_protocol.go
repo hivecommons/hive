@@ -106,6 +106,22 @@ const (
 	// not busy elsewhere, exactly as before, and a relay only sends it to a hub
 	// that advertises this token.
 	capBusyElsewhereV1 = "busy_elsewhere_v1"
+	// capFixOnlyReadyV1: the hub honours `fix_only` on a `ready`
+	// (hivecommons/hive#22785). Such a ready is answered with a queued fix-pr
+	// task or task_unavailable "fix_only_no_fix", never with an issue, so a
+	// relay that has used up its new-task batch can still collect rework that
+	// was queued while it was offline. Purely additive: a relay only sets the
+	// field toward a hub that advertises this token.
+	capFixOnlyReadyV1 = "fix_only_ready_v1"
+
+	// capEvalTaskV1: the hub can assign `eval` tasks (hivecommons/hive#22316,
+	// protocol child #22336): sandboxed same-issue runs used for head-to-head
+	// model comparison, never production work. An eval task is offered ONLY to
+	// a relay that declares the eval capability (opt-in) with remaining daily
+	// budget and ONLY when no real work is assignable to it, so eval never
+	// takes priority over production. Purely additive: a relay that never
+	// declares the capability is offered exactly what it is offered today.
+	capEvalTaskV1 = "eval_task_v1"
 
 	// capRunStage: the relay can receive stage-scoped run assignments. Unlike
 	// plain task metadata, a stage is load-bearing for per-stage generations, so
@@ -161,6 +177,9 @@ func serverCapabilities() []string {
 		capRepoScope,
 		capQuotaHoldV1,
 		capBusyElsewhereV1,
+		capFixOnlyReadyV1,
+		capEvalTaskV1,
+		capConsoleDiagnosticsV1,
 	}
 }
 
@@ -386,7 +405,26 @@ type ContributorCapabilities struct {
 	// clamps it to contribute.max_parallel_fixes. 0/unset reads as capacity 1
 	// (preempt mode).
 	MaxParallelFixes int `json:"max_parallel_fixes,omitempty"`
+	// Eval is the relay's opt-in to head-to-head eval tasks and its daily cap
+	// (hivecommons/hive#22339). Nil, or opt_in false, means the hub never
+	// offers it an eval task.
+	Eval *ContributorEvalDeclaration `json:"eval,omitempty"`
 }
+
+// Task kinds the protocol carries. "issue" and "fix-pr" predate this
+// vocabulary; TaskKindEval (hivecommons/hive#22336) is the sandboxed
+// head-to-head evaluation task: same issue, pinned base commit, no push, no
+// PR, results returned as an eval_result frame instead of task_complete.
+const (
+	// TaskKindIssue is an ordinary production issue assignment.
+	TaskKindIssue = "issue"
+	// TaskKindFixPR is rework on the contributor's own red PR (#12436).
+	TaskKindFixPR = "fix-pr"
+	// TaskKindEval is a sandboxed evaluation assignment (#22316/#22336). A
+	// relay running one never opens a PR and reports eval_result, not
+	// task_complete.
+	TaskKindEval = "eval"
+)
 
 // IsZero reports whether the client declared no capabilities at all, so the hub
 // can store nil (indistinguishable from an unversioned client) rather than an
@@ -395,7 +433,8 @@ func (c ContributorCapabilities) IsZero() bool {
 	return c.ContainerRuntime == "" && c.OS == "" && c.Arch == "" &&
 		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.CredentialType == "" &&
 		c.IsolationClass == "" && len(c.RelayCapabilities) == 0 && c.MaxParallelFixes == 0 &&
-		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == ""
+		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == "" &&
+		c.Eval == nil
 }
 
 // capabilityFieldMaxLen bounds each declared capability field the hub is willing
@@ -444,6 +483,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		PiAuthentication:     sanitizeCapabilityField(c.PiAuthentication),
 		PiInvocation:         sanitizeCapabilityField(c.PiInvocation),
 		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
+		Eval:                 sanitizedEvalDeclaration(c.Eval),
 	}
 }
 
@@ -546,6 +586,58 @@ func NormalizeTaskFailureKind(v string) string {
 		return TaskFailureKindTask
 	default:
 		return TaskFailureKindUnspecified
+	}
+}
+
+// Task failure reason codes (#22321, part of the #22313 family): a relay
+// that declares failure_kind "environment" MAY also send one of these closed
+// codes as failure_reason, saying WHICH environment failed without echoing
+// client free text. failure_kind keeps its three values; this enum refines
+// "environment" only. Self-reported and advisory like the kind: recorded and
+// surfaced read-only, never an input to selection or the failure cooldown.
+const (
+	// TaskFailureReasonCLIExitBeforeFirstTurn: the agent CLI exited before the first turn produced output.
+	TaskFailureReasonCLIExitBeforeFirstTurn = "cli_exit_before_first_turn"
+	// TaskFailureReasonAuthRequired: the CLI asked for a sign-in (expired login, /login prompt, 401).
+	TaskFailureReasonAuthRequired = "auth_required"
+	// TaskFailureReasonMissingCredentials: no usable credential for the contributor's own AI account.
+	TaskFailureReasonMissingCredentials = "missing_credentials"
+	// TaskFailureReasonQuotaOrRateLimit: the contributor's AI account is out of quota or rate-limited.
+	TaskFailureReasonQuotaOrRateLimit = "quota_or_rate_limit"
+	// TaskFailureReasonProvider5xx: the provider answered a retryable server error (500/502/503/504/529).
+	TaskFailureReasonProvider5xx = "provider_5xx"
+	// TaskFailureReasonIdleTimeout: the run timed out with no agent activity.
+	TaskFailureReasonIdleTimeout = "idle_timeout"
+	// TaskFailureReasonContainerOrToolchain: the container, CLI version or toolchain could not run the work.
+	TaskFailureReasonContainerOrToolchain = "container_or_toolchain"
+	// TaskFailureReasonMemoryLimit: the container's memory limit repeatedly OOM-killed the agent's commands (#23658).
+	TaskFailureReasonMemoryLimit = "memory_limit"
+)
+
+// NormalizeTaskFailureReason maps a client-supplied reason code onto the
+// known set; absent, unknown or hostile values collapse to "" (never echoed
+// verbatim into an operator surface). Case-insensitive and space-trimmed,
+// mirroring NormalizeTaskFailureKind.
+func NormalizeTaskFailureReason(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case TaskFailureReasonCLIExitBeforeFirstTurn:
+		return TaskFailureReasonCLIExitBeforeFirstTurn
+	case TaskFailureReasonAuthRequired:
+		return TaskFailureReasonAuthRequired
+	case TaskFailureReasonMissingCredentials:
+		return TaskFailureReasonMissingCredentials
+	case TaskFailureReasonQuotaOrRateLimit:
+		return TaskFailureReasonQuotaOrRateLimit
+	case TaskFailureReasonProvider5xx:
+		return TaskFailureReasonProvider5xx
+	case TaskFailureReasonIdleTimeout:
+		return TaskFailureReasonIdleTimeout
+	case TaskFailureReasonContainerOrToolchain:
+		return TaskFailureReasonContainerOrToolchain
+	case TaskFailureReasonMemoryLimit:
+		return TaskFailureReasonMemoryLimit
+	default:
+		return ""
 	}
 }
 

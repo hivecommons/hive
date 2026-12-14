@@ -1,0 +1,119 @@
+# Boomstick '96 - a mid-nineties shooter HUD: rust and steel, hazard orange
+# and yellow, chunky numerals, faint scanlines. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/boomstick-96
+  name: Boomstick '96
+  version: "1.0.0"
+  description: Mid-nineties shooter HUD. Rust and steel, hazard orange and yellow, chunky numerals, faint scanlines.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, gaming, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: boomstick-96
+    name: Boomstick '96
+    description: Rusted steel and hazard-stripe HUD palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#1c1a17'
+      --surface-1: '#262320'
+      --surface-2: '#2f2b26'
+      --surface-3: '#3a342d'
+      --surface-terminal: '#14100c'
+      --line-subtle: '#453e35'
+      --line-strong: '#5a5142'
+      --text: '#f2e9dc'
+      --text-muted: '#b0a390'
+      --text-faint: '#837764'
+      --brand: '#ff8c1a'
+      --accent: '#ffb020'
+      --status-ok: '#9fce4a'
+      --status-warn: '#ffd23f'
+      --status-attention: '#ff8c1a'
+      --status-error: '#ff4b3a'
+      --status-info: '#6fb3c9'
+      --acmm-level-2: '#6fb3c9'
+      --acmm-level-5: '#c78fd9'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Faint CRT scanlines over the whole HUD. */
+      body::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.12) 0 1px, rgba(0, 0, 0, 0) 1px 3px);
+      }
+      /* Armour-plate cards: heavy rims, riveted corners. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 2px solid var(--line-strong);
+        box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+      }
+      /* Chunky stencil numerals and shouty labels. */
+      .section-label, .overview-header, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .section-label { color: var(--brand); }
+      /* Hazard stripe down the status rail. */
+      .ev-status {
+        border-left: 4px solid var(--status-attention);
+      }
+      .hv-btn {
+        border-width: 2px;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.4);
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: deep
+    motion: full
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, advisory-section, hive-advice-section, activity-monitor-section, customers-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          pr-throughput-section: half
+        widgets:
+          overview-section:
+            chart: arc
+            range: 24h
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section]
+      wide:
+        regions:
+          aside: [advisory-section, hive-advice-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+      tv:
+        order: [overview-section, agents-section, runs-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+  charts:
+    defaults:
+      gauge: arc
+      series: bars
+    gridlines: subtle
+    curve: step

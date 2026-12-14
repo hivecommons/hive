@@ -188,3 +188,65 @@ func TestGovGeneralAdvanced_ExplainModeEnvFallbackIsAttributed(t *testing.T) {
 		t.Fatalf("config must win over env: got %q/%q", effective, source)
 	}
 }
+
+// TestGovGeneralAdvanced_PlainTextAgentFooter covers the Settings control for
+// project.plain_text_agent_footer (#21974): off by default, written through
+// the general-advanced PUT, reflected in its GET and in GET /api/config, and
+// left alone by a body that does not name it.
+func TestGovGeneralAdvanced_PlainTextAgentFooter(t *testing.T) {
+	s := govServer(t)
+	read := func() bool {
+		t.Helper()
+		rec := doOwnerGet(s, "/api/config/governor/general-advanced")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET general-advanced: %d", rec.Code)
+		}
+		var resp struct {
+			PlainTextAgentFooter bool `json:"plain_text_agent_footer"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.PlainTextAgentFooter
+	}
+	if read() {
+		t.Fatal("plain_text_agent_footer must default to off")
+	}
+
+	if rec := doPut(s, "/api/config/governor/general-advanced", map[string]any{"plain_text_agent_footer": true}); rec.Code != http.StatusOK {
+		t.Fatalf("put true: %d", rec.Code)
+	}
+	if !s.deps.Config.Project.PlainTextAgentFooter {
+		t.Fatal("PUT true must set project.plain_text_agent_footer")
+	}
+	if !read() {
+		t.Fatal("GET must reflect the plain-text footer on")
+	}
+	rec := doOwnerGet(s, "/api/config")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/config: %d", rec.Code)
+	}
+	var cfgResp struct {
+		PlainTextAgentFooter bool `json:"plain_text_agent_footer"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfgResp); err != nil {
+		t.Fatal(err)
+	}
+	if !cfgResp.PlainTextAgentFooter {
+		t.Fatal("GET /api/config must report plain_text_agent_footer for settings_read section=project")
+	}
+
+	if rec := doPut(s, "/api/config/governor/general-advanced", map[string]any{"eval_interval_s": 120}); rec.Code != http.StatusOK {
+		t.Fatalf("put unrelated: %d", rec.Code)
+	}
+	if !s.deps.Config.Project.PlainTextAgentFooter {
+		t.Fatal("a body without plain_text_agent_footer must not change it")
+	}
+
+	if rec := doPut(s, "/api/config/governor/general-advanced", map[string]any{"plain_text_agent_footer": false}); rec.Code != http.StatusOK {
+		t.Fatalf("put false: %d", rec.Code)
+	}
+	if s.deps.Config.Project.PlainTextAgentFooter || read() {
+		t.Fatal("PUT false must turn the plain-text footer off")
+	}
+}

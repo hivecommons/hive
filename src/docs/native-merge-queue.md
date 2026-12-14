@@ -46,6 +46,7 @@ auto_merge:
 | `auto_merge.native_merge_queue.bases` | unset (all queue bases in opted-in repos) | Additional exact `owner/repo#base` allow-list. Branch names are case-sensitive. Unlisted bases never enqueue or bypass current-base refresh. |
 | `auto_merge.native_merge_queue.skip_current_base_gate` | `false` | Lets a queue-enabled base bypass the `auto_merge.require_current_base` gate and the `behind` update-branch. Off keeps both gates in force on queue bases. |
 | `auto_merge.native_merge_queue.probe_ttl` | `30m` | How long one base branch's `isMergeQueueEnabled` answer is reused before it is re-read. |
+| `auto_merge.queue_aware_base_sync` | `shadow` | Queue-aware base sync (#22645): `off` keeps today's behaviour, `shadow` only logs and counts each base sync of a BEHIND pull request that a queue-gated base (a `merge_queue` rule whose required checks all run on `merge_group`) would make unnecessary, with an estimated runner-minute cost, and `enforce` skips that sync. The probe reads the branch rules and the newest merge group, independently of `native_merge_queue.enabled`, and caches per base for `native_merge_queue.probe_ttl`. |
 
 Owners can configure the same policy at **Settings → Features → Auto-Merge →
 Native GitHub merge queue**, then click **Save**. The enable switch and
@@ -209,6 +210,22 @@ minutes on a twenty-repository hive, up to fifteen): projectbluefin/testsuite#12
 merged 71 seconds after a person added `hold`. The lane still needs a few
 seconds and GitHub may finish the merge group first.
 
+Every lane enqueues as the same App, so the entry alone cannot say which lane
+holds it. A removed merger label or a missing, untrusted or stale queue
+approval speaks only to the queued (`lgtm`) lane's own authority: the queued
+lane withdraws for one of those reasons only when no other lane vouches for
+the entry. A lane vouches when its last pass found the PR's current head
+eligible and in the queue; its vouch lapses when that lane next finds the PR
+ineligible (one of the withdrawal reasons above), or 30 minutes after the
+lane last queued it. A transient outcome on the vouching lane, such as a
+failed GitHub read or pending checks, leaves its vouch in place. So an approved contributor-lane PR
+that also carries `lgtm` stays queued instead of being withdrawn and
+re-enqueued every few minutes, which cancelled its merge group each time
+([#22294](https://github.com/hivecommons/hive/issues/22294)). Vouches live in
+memory, so after a restart the queued lane withdraws as before until the other
+lane's next pass. A hold, a change request, a draft or closed PR and the other
+eligibility losses above withdraw the entry whichever lane holds it.
+
 A queue-required base reports `mergeable_state: blocked` (or `behind`) until
 the PR merges through the queue, so on a queue-enabled base the queued lane
 does not treat those states as `not-mergeable`. A failed queue read keeps the
@@ -229,7 +246,9 @@ If GitHub's merge queue then removes the hive's own entry without merging it,
 the hive remembers that head for 30 minutes and does not queue it again: a
 behind head gets the update-branch the bypass skipped, and any other head
 reports `native-merge-queue-rejected` until it changes or a person acts. A
-removal by the hive itself or by a person is not counted. When the last good
+removal by the hive itself or by a person is not counted. An entry somebody
+else queued counts the same way when the merge queue itself removed it and
+GitHub names the current head as the one that entry held. When the last good
 queue read, under an hour old, reported that rejection for the head, a pass
 whose queue read fails reports it again instead of the read failure (see
 the merge-method paragraphs below).
@@ -291,9 +310,11 @@ failed), and any removal reason other than `failed_checks`, keep the
 cannot confirm still reaches a person: after 10 minutes it is reported as
 `native-merge-queue-rejected-repeatedly` on the last known tip.
 
-The bound covers the hive's own entries only. Another actor queueing the PR
-(a person, or a Prow or Tide merge bot) is neither counted nor stopped, and
-while that entry sits in the queue the PR reads `native-merge-queued` at
+The repeated-failure bound counts a second failure only for an entry the hive
+queued itself. Another actor queueing the PR (a person, or a Prow or Tide
+merge bot) is not stopped; if the merge queue removes that entry at the current
+head, the hive holds the head as rejected, as above. While that entry sits in
+the queue the PR reads `native-merge-queued` at
 `stage/100-merge-queue`. When GitHub removes it the PR returns to 085; the
 stage-flap guard can hold it at 100 for up to 15 minutes on the way back.
 The same brief 100 is seen during each of the hive's own slow retries.
@@ -380,11 +401,16 @@ queued each rejected head once more. A dependency bot's branch that was
 behind its base, and that the hive does not update, failed the same
 merge-group run after every restart.
 
-A removal by a person or by the hive itself, an entry somebody else queued,
-and a head that changed after the rejection are not counted after a restart,
-exactly as before one.
+A merge-queue removal that the journal does not account for (somebody else
+queued the entry, or there is no record of the hive's enqueue) still counts
+when GitHub names the current head as the one the removed entry held. The log
+line is then `automerge native queue rejected head queued by another actor`.
+A removal by a person or by the hive itself, and a head that changed after the
+rejection, are not counted after a restart, exactly as before one.
 
-Four things still do not survive a restart:
+The retry bookkeeping does not survive a restart. The other three cases below
+are limits of the journal: they matter only when GitHub names no head for the
+removal, and then the head is queued once more.
 
 - **The retry bookkeeping.** Which head and base tip already spent the
   30-minute retry, and how many slow retries followed, is forgotten. A head
@@ -394,15 +420,12 @@ Four things still do not survive a restart:
   extra merge-group run per such PR per restart (it was two).
 - **Enqueues older than the journal keeps.** The journal drops an applied
   operation 7 days after its last change of state, and its oldest ones
-  sooner once it holds 20000 operations. A head whose enqueue is older than that is queued
-  once more after the next restart, which records a new enqueue.
+  sooner once it holds 20000 operations. The journal cannot account for a head
+  whose enqueue is older than that.
 - **A hive without a journal.** With `convergence.mode: off` nothing is
-  journaled, so each rejected head is queued once more after a restart, as
-  before. The default mode, `shadow`, journals.
+  journaled. The default mode, `shadow`, journals.
 - **An enqueue whose outcome was uncertain.** When GitHub's answer to an
-  enqueue was ambiguous, the journal records it as unknown, not applied, so
-  after a restart that entry's rejection is not recognised and the head is
-  queued once more.
+  enqueue was ambiguous, the journal records it as unknown, not applied.
 
 ### A dependency bot's rejected behind head
 
@@ -414,7 +437,7 @@ behind by default, so before, such a PR waited until a person ticked its
 rebase box.
 
 The dependency-bot sweep now asks the bot to rebase that head once, as soon
-as the lanes hold it: when the merge queue removed the hive's own entry for
+as the lanes hold it: when the merge queue removed an entry for
 this exact head with `failed_checks` and a lane's compare found the head
 behind its base. It reads the lanes' own mark, so a rejection rebuilt from
 the journal after a restart counts too, and it does not wait for
@@ -428,15 +451,23 @@ per head, a restart does not make it again, and the bot's new head starts
 over. The log line is
 `ticked Renovate's rebase/retry box on a PR the merge queue rejected as behind its base`.
 
-The hive still never updates, pushes to or re-queues that head. Nothing is
-asked when `bot_rebase_request` would refuse, for a Dependabot PR
-(Dependabot refuses commands from apps), for a branch that carries someone
-else's commit other than a merge of the base (the bot's regeneration would
-drop it), for a PR with no rebase/retry box, or for a rejection whose head is
-up to date with its base. A person's PR is unchanged. Where GitHub also
-reports the PR `behind`, a head the bot has not moved one window after the
-request goes to a person through the sweep's usual stranded hand-off; on a
-base that reports it `blocked` the PR keeps waiting as `behind`.
+The hive still never updates, pushes to or re-queues that head. The bot is
+not asked when `bot_rebase_request` would refuse, for a branch that carries
+someone else's commit other than a merge of the base (the bot's regeneration
+would drop it), or for a PR with no rebase/retry box: such a PR goes to a
+person at once, with a comment saying the merge queue removed it and why the
+bot was not asked, and `needs-human` (hand-off reason
+`merge-queue-rejected-behind`). Before, nothing happened and the PR sat at
+stage 100, shown as merging on its own, with no one told
+(projectbluefin/utah-packages#1417, hivecommons/hive#21665). A Dependabot PR
+is left out (the lanes update a Dependabot branch themselves), and so is a
+rejection whose head is up to date with its base. A person's PR is
+unchanged. A head the bot has not moved one window after the request goes
+to a person too: where GitHub reports the PR `behind`, through the sweep's
+usual stranded hand-off; on a base that reports it `blocked`, with the
+`merge-queue-rejected-behind` hand-off. That hand-off ends only when the
+head changes, since a `blocked` base gives no other sign that the branch
+caught up.
 
 ## API cost
 
@@ -676,12 +707,25 @@ metadata, not a fabricated last-member PR event.
   replay evidence), it executes only the trusted base's validator
   and waits up to 22.5 minutes for the five existing policy checks on that
   exact PR head. No candidate code is executed; tokens are read-only.
-  `verify PR contents` is accepted from either provider: the `pr-verifier.yml`
-  check run (events `pull_request`, `pull_request_target` or `workflow_dispatch`)
-  or a commit status of that context created by the App bot named in the
-  repository variable `HIVE_PR_GATE_CREATOR_LOGIN`. With the variable unset the
-  hive status provider is not configured and the legacy check run is the only
-  evidence; a status from any other creator is always ignored.
+  `verify PR contents` is accepted from either provider: a commit status of
+  that context created by the configured App bot, or a check run of the
+  retired `pr-verifier.yml` (events `pull_request`, `pull_request_target` or
+  `workflow_dispatch`) on a head that already carries one. Since that
+  workflow was retired
+  ([#19040](https://github.com/hivecommons/hive/issues/19040)) the hive's
+  status is the only evidence a new head gets, so a creator login must be
+  configured in one of two places. The gate resolves it in order: the
+  repository variable `HIVE_PR_GATE_CREATOR_LOGIN` when non-blank, then the
+  `creator_login` field of the checked-in `.github/hive-pr-gate.json` read
+  from the trusted base checkout (its path is overridable with
+  `HIVE_PR_GATE_CONFIG`). The file exists because fork-originated
+  `pull_request` runs never receive repository variables, so the variable is
+  empty for them
+  ([#21074](https://github.com/hivecommons/hive/issues/21074)) while the base
+  checkout is always available. With neither source naming a login the hive
+  status provider is not configured and `verify PR contents` stays missing.
+  The login is compared exactly (case-insensitive); there is no wildcard, and
+  a status from any other creator is always ignored.
   Label, edit, or unlabel events re-trigger this workflow and serialize behind
   any in-flight run (the concurrency group is per-PR and never cancels
   in-progress); the queued run re-reads mutable PR state after the prior run

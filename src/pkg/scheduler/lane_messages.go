@@ -19,6 +19,7 @@ func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *githu
 	b.WriteString("[agent:scanner]\n")
 	b.WriteString("YOUR WORK LIST (pre-filtered — hold/ADOPTERS/drafts excluded, classified):\n")
 	b.WriteString(s.issueFilterNotice())
+	b.WriteString(s.ciPressureClaimNotice("scanner"))
 
 	scannerIssues := issues
 
@@ -58,6 +59,9 @@ func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *githu
 				tier, issue.ModelRec,
 				strings.Join(issue.Labels, ","),
 				title, tracker))
+			if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+				b.WriteString(decisionLine)
+			}
 			b.WriteString(spekPublishedContext(issue))
 			shown++
 		}
@@ -297,6 +301,7 @@ func (s *Scheduler) buildGenericMessage(agentName string, issues []github.Issue,
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("[agent:%s]\n", agentName))
 	b.WriteString(s.issueFilterNotice())
+	b.WriteString(s.ciPressureClaimNotice(agentName))
 
 	agentIssues := filterByLane(issues, baseName)
 	if len(agentIssues) > 0 {
@@ -310,6 +315,9 @@ func (s *Scheduler) buildGenericMessage(agentName string, issues []github.Issue,
 			b.WriteString(issuePriorityNote)
 			for _, issue := range agentIssues {
 				b.WriteString(fmt.Sprintf("  %s %s %s\n", issueDisplayRef(issue), issuePriorityMarker(issue), issue.Title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 			}
 		}
 	}
@@ -357,6 +365,9 @@ func (s *Scheduler) buildQualityMessage(issues []github.Issue, actionable *githu
 					issueDisplayRef(issue), issuePriorityMarker(issue),
 					strings.Join(issue.Labels, ","),
 					title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 				shown++
 			}
 		}
@@ -424,6 +435,9 @@ func (s *Scheduler) buildArchitectMessage(issues []github.Issue, actionable *git
 					issueDisplayRef(issue), issuePriorityMarker(issue),
 					strings.Join(issue.Labels, ","),
 					title))
+				if decisionLine, _ := s.unparkDecisionKickLine(issue); decisionLine != "" {
+					b.WriteString(decisionLine)
+				}
 				shown++
 			}
 		}

@@ -97,6 +97,7 @@ func FactsFromPRObservations(list []stageObservation) Facts {
 func ReviewFactsFrom(d stageDetail, head string) ReviewFacts {
 	d = NormalizeStageDetail(d)
 	r := ReviewFacts{
+		ReviewPaused:      d.Verdict.ReviewPaused,
 		Verdict:           d.Verdict.Verdict,
 		VerdictKnown:      d.VerdictKnown,
 		HumanReviews:      d.Reviews,
@@ -139,6 +140,7 @@ func VerdictStateFrom(d stageDetail) stagelabels.VerdictState {
 // round-trip classifies identically.
 func VerdictFromReviewFacts(r ReviewFacts) ContributorLaneVerdict {
 	return ContributorLaneVerdict{
+		ReviewPaused:      r.ReviewPaused,
 		Configured:        r.State != stagelabels.VerdictUnavailable,
 		Approved:          r.State == stagelabels.VerdictApproved,
 		Verdict:           r.Verdict,
@@ -280,7 +282,7 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 	dco := f.PR.DCO
 	if !verdict.Terminal && verdict.Stage != stagelabels.None && pass.DCOKnown && verdict.Reason != prstage.ReasonSupersessionPending {
 		dco = pass.DCO
-		if pass.DCO == stagelabels.DCONo && pass.DCORequired {
+		if pass.DCO == stagelabels.DCONo && pass.DCORequired && !strings.HasPrefix(verdict.Reason, prstage.FiledForHelpReasonPrefix) {
 			verdict.Stage = FixingStage(obs)
 			verdict.Rank = stageRankOwned
 			obs.Reason = stagelabels.LaneReasonDCOMissing
@@ -354,6 +356,16 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 	}
 	if !verdict.Terminal && pass.Reauthoring > 0 && verdict.Stage == FixingStage(obs) {
 		obs.Reason = stagelabels.ReauthoringReason(pass.Reauthoring)
+	}
+	if !verdict.Terminal && pass.HumanDecisionBlocked && verdict.Stage == FixingStage(obs) {
+		// The fixer's spent attempts were on a PR already waiting on a
+		// person's decision: they do not count, so the PR parks at 085 for
+		// the decision instead of being re-authored or closed as
+		// superseded (hivecommons/hive#21806).
+		verdict.Stage = stagelabels.NeedsDecision
+		verdict.Rank = stageRankOwned
+		obs.Reason = StageReasonDecisionRequested
+		human = &stagelabels.Route{Stage: stagelabels.NeedsDecision}
 	}
 	// The pass records FixerExhausted for the hive's own PR on its fixing
 	// stage, and for a contributor's PR the hive adopted in place, pinned at

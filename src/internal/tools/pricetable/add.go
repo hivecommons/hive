@@ -310,9 +310,10 @@ func executeAdd(ctx context.Context, opts options, src []byte, t *table, today s
 		fmt.Fprintf(opts.stdout, "pricetable: dry run, %d new row(s) not written\n", len(result.Added))
 		return nil
 	}
-	if err := os.WriteFile(opts.pricing, out, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", opts.pricing, err)
+	snapshot, err := writePricing(opts.pricing, out)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(opts.stdout, "pricetable: added %d new row(s) to %s\n", len(result.Added), opts.pricing)
+	fmt.Fprintf(opts.stdout, "pricetable: added %d new row(s) to %s and %s\n", len(result.Added), opts.pricing, snapshot)
 	return nil
 }

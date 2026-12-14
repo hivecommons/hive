@@ -26,6 +26,11 @@ func (c *Client) ReviewPreflightTree(ctx context.Context, repo, ref string) (ent
 		if e.GetType() != "blob" {
 			continue
 		}
+		// Out-of-scope paths (#21574) are not candidates for rule-document
+		// discovery, so a lane never reads or reasons about them.
+		if c.RepoPathIgnored(repo, e.GetPath()) {
+			continue
+		}
 		entries = append(entries, reviewpreflight.TreeEntry{Path: e.GetPath(), Size: e.GetSize()})
 	}
 	return entries, true
@@ -67,6 +72,11 @@ func (c *Client) ReviewPreflightFiles(ctx context.Context, repo string, number i
 		return nil, false
 	}
 	for _, f := range list {
+		// Ignored paths (#21574) stay in the list (#22244): the dependency
+		// checks are review evidence about the whole PR, and a manifest an
+		// ignored glob hides would otherwise reach merge with no vulnerability
+		// or release-age check at all. Lanes still skip working on those
+		// paths everywhere else.
 		files = append(files, reviewpreflight.ChangedFile{Path: f.Filename, Patch: f.Patch})
 	}
 	return files, true

@@ -44,6 +44,17 @@ func TestMeetingPersonaFactory(t *testing.T) {
 	if e := meetingPersonaFactory(cfg, persona, config.ResolvedMeetingsLLM{Backend: config.MeetingsLLMModeNone}, store, nil, nil, "", 0, false, nil, nil)(meetings.Meeting{ID: "m2"}); e == nil {
 		t.Fatal("want an engine without a model")
 	}
+	// A configured docs workspace (meetings.docs_kapa) adds the
+	// project-docs source; with no key it stays off and the persona still
+	// runs.
+	t.Setenv("HIVE_MEETINGS_DOCS_KAPA_SITE_ID", "ws-1")
+	t.Setenv("HIVE_MEETINGS_DOCS_KAPA_API_KEY", "docs-key")
+	if e := meetingPersonaFactory(cfg, persona, llm, store, nil, nil, "", 0, false, nil, nil)(meetings.Meeting{ID: "m4"}); e == nil {
+		t.Fatal("want an engine with the docs source")
+	} else {
+		e.Close()
+	}
+	t.Setenv("HIVE_MEETINGS_DOCS_KAPA_API_KEY", "")
 	off := false
 	cfg.Meetings.Persona.Enabled = &off
 	if meetingPersonaFactory(cfg, cfg.Meetings.Persona.Resolve(), llm, store, nil, nil, "", 0, false, nil, nil) != nil {

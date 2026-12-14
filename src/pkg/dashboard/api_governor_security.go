@@ -43,10 +43,14 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		IoscanClassifierEndpointCallsPerEval *int `json:"ioscanClassifierEndpointCallsPerEval"`
 		// ioscan.classifier.timeout_s: the model endpoint request timeout in
 		// seconds (0 = default 20, otherwise 1 to 300, #20784).
-		IoscanClassifierTimeoutS *int    `json:"ioscanClassifierTimeoutS"`
-		IntentEnforce            *bool   `json:"intentEnforce"`
-		IntentShadow             *bool   `json:"intentShadow"`
-		IntentAlignmentModel     *string `json:"intentAlignmentModel"`
+		IoscanClassifierTimeoutS *int `json:"ioscanClassifierTimeoutS"`
+		// ioscan.classifier.reasoning_effort: the OpenAI-compatible
+		// reasoning_effort sent on model endpoint requests ("" = endpoint
+		// default, #23258).
+		IoscanClassifierReasoningEffort *string `json:"ioscanClassifierReasoningEffort"`
+		IntentEnforce                   *bool   `json:"intentEnforce"`
+		IntentShadow                    *bool   `json:"intentShadow"`
+		IntentAlignmentModel            *string `json:"intentAlignmentModel"`
 		// Intent classifier lists. An empty list restores the built-in
 		// defaults (nil), matching how the intent package treats them.
 		IntentTestPathPatterns      *[]string                      `json:"intentTestPathPatterns"`
@@ -93,6 +97,10 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 			// sensitivePaths again. Repositories it does not name keep their
 			// list; the hive-wide list is never changed here.
 			RepoSensitivePaths map[string]*[]string `json:"repoSensitivePaths"`
+			// sentinel.auto_refine (#22248): opt-in, default off.
+			AutoRefineEnabled     *bool `json:"autoRefineEnabled"`
+			AutoRefineMinReleases *int  `json:"autoRefineMinReleases"`
+			AutoRefineMaxShapes   *int  `json:"autoRefineMaxShapes"`
 		} `json:"sentinel"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -137,6 +145,15 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		}
 		if body.Sentinel.MaxActions != nil {
 			sc.MaxActions = *body.Sentinel.MaxActions
+		}
+		if body.Sentinel.AutoRefineEnabled != nil {
+			sc.AutoRefine.Enabled = *body.Sentinel.AutoRefineEnabled
+		}
+		if body.Sentinel.AutoRefineMinReleases != nil {
+			sc.AutoRefine.MinReleases = *body.Sentinel.AutoRefineMinReleases
+		}
+		if body.Sentinel.AutoRefineMaxShapes != nil {
+			sc.AutoRefine.MaxShapes = *body.Sentinel.AutoRefineMaxShapes
 		}
 		if err := config.ValidateSentinel(sc); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
@@ -187,6 +204,9 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.IoscanClassifierTimeoutS != nil {
 		nextClassifier.TimeoutS = *body.IoscanClassifierTimeoutS
+	}
+	if body.IoscanClassifierReasoningEffort != nil {
+		nextClassifier.ReasoningEffort = strings.ToLower(strings.TrimSpace(*body.IoscanClassifierReasoningEffort))
 	}
 	if err := nextClassifier.ValidateCLI(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
@@ -264,6 +284,7 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	cfg.Ioscan.Classifier.CLIDailyQuota = nextClassifier.CLIDailyQuota
 	cfg.Ioscan.Classifier.EndpointCallsPerEval = nextClassifier.EndpointCallsPerEval
 	cfg.Ioscan.Classifier.TimeoutS = nextClassifier.TimeoutS
+	cfg.Ioscan.Classifier.ReasoningEffort = nextClassifier.ReasoningEffort
 	if body.IoscanCanaries != nil {
 		cfg.Ioscan.Canaries = body.IoscanCanaries
 	}
@@ -337,6 +358,12 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "sandbox timeouts must be >= 0", http.StatusBadRequest)
 		return
 	}
+	if body.SandboxTimeoutS != nil {
+		if err := config.ValidateSandboxTimeoutS(*body.SandboxTimeoutS); err != nil {
+			http.Error(w, "agent_sandbox."+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	for _, f := range []struct {
 		in  *string
 		dst *string
@@ -398,7 +425,8 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 	}
 	ioscanChanged := body.IoscanEnabled != nil || body.IoscanFailMode != nil || body.IoscanClassifierBackend != nil ||
 		body.IoscanClassifierFailMode != nil || body.IoscanClassifierCLIBudgetPerEval != nil || body.IoscanClassifierCLIDailyQuota != nil ||
-		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil
+		body.IoscanClassifierEndpointCallsPerEval != nil || body.IoscanClassifierTimeoutS != nil ||
+		body.IoscanClassifierReasoningEffort != nil
 	if ioscanChanged && s.deps.IoscanConfigApplied != nil {
 		s.deps.IoscanConfigApplied()
 	}
@@ -566,6 +594,8 @@ func securitySectionResponse(cfg *config.Config) map[string]interface{} {
 	// value the classifier uses, for the Input Defense card (#20784).
 	out["ioscanClassifierTimeoutS"] = cfg.Ioscan.Classifier.TimeoutS
 	out["ioscanClassifierEffectiveTimeoutS"] = cfg.Ioscan.Classifier.TimeoutSecondsOrDefault()
+	// ioscan.classifier.reasoning_effort (empty = omit / endpoint default, #23258).
+	out["ioscanClassifierReasoningEffort"] = cfg.Ioscan.Classifier.NormalizedReasoningEffort()
 	for k, v := range sandboxJobDefaultsResponse(cfg) {
 		out[k] = v
 	}
@@ -612,7 +642,28 @@ func sentinelSectionResponse(sc config.SentinelConfig, overrides []config.RepoSe
 		// This build takes sentinel.repoSensitivePaths on PUT; the admin MCP
 		// refuses to send it to a hive that does not say so.
 		"repoSensitivePathsSettable": true,
+		// sentinel.refinements: maintainer-confirmed (path, shape) pairs
+		// from the release-feedback loop (#22247), editable here only
+		// through the proposals panel's Confirm and Revert (the leaves are
+		// also valid by hand in hive.yaml).
+		"refinements": nonNilSentinelRefinements(sc.Refinements),
+		// sentinel.auto_refine.enabled / .min_releases / .max_shapes
+		// (#22248): opt-in auto-refinement after N releases at distinct
+		// heads, capped at max_shapes pairs (never above the ceiling).
+		"autoRefineEnabled":          sc.AutoRefine.Enabled,
+		"autoRefineMinReleases":      sc.AutoRefine.MinReleasesOrDefault(),
+		"autoRefineMaxShapes":        sc.AutoRefine.MaxShapesOrDefault(),
+		"autoRefineMaxShapesCeiling": config.MaxSentinelAutoRefineShapes,
 	}
+}
+
+// nonNilSentinelRefinements renders the confirmed refinements as a
+// non-nil slice so the JSON field is [] rather than null.
+func nonNilSentinelRefinements(in []config.SentinelRefinement) []config.SentinelRefinement {
+	if in == nil {
+		return []config.SentinelRefinement{}
+	}
+	return in
 }
 
 // intentDefaultsResponse lists the built-in intent patterns an empty

@@ -27,6 +27,10 @@ type ScaleSettings struct {
 	ProvisionWorkers    int `json:"provision_workers,omitempty"`
 	ProvisionPerCluster int `json:"provision_per_cluster,omitempty"`
 	KubectlPerCluster   int `json:"kubectl_per_cluster,omitempty"`
+	// UpgradeSpreadMinutes is how wide the per-hive stagger of scheduled
+	// (daily/weekly) auto-upgrades is (#20919). Zero means "not set" and falls
+	// through to HIVE_UPGRADE_SPREAD_MINUTES and defaultUpgradeSpreadMinutes.
+	UpgradeSpreadMinutes int `json:"upgrade_spread_minutes,omitempty"`
 	// UpgradeDebounceSeconds is the merge-driven upgrade quiet period (#5391).
 	// Zero means "not set" — every existing settings document omits the field —
 	// and falls through to HIVE_UPGRADE_DEBOUNCE_SECONDS and then
@@ -180,10 +184,11 @@ func (s *HubServer) handleGetScaleSettings(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(scaleSettingsView{
 		Saved: saved,
 		Effective: map[string]any{
-			"upgrade_wave_size":     upgradeWaveSize(),
-			"provision_workers":     provisionWorkerCount(),
-			"provision_per_cluster": provisionPerClusterCap(),
-			"kubectl_per_cluster":   kubectlMaxPerCluster(),
+			"upgrade_wave_size":      upgradeWaveSize(),
+			"provision_workers":      provisionWorkerCount(),
+			"provision_per_cluster":  provisionPerClusterCap(),
+			"kubectl_per_cluster":    kubectlMaxPerCluster(),
+			"upgrade_spread_minutes": int(upgradeSpread() / time.Minute),
 			// Reported in seconds to match the input's unit, so the card shows
 			// the same number the operator typed. 0 = debouncing disabled.
 			"upgrade_debounce_seconds": int(autoUpgradeDebounceInterval() / time.Second),
@@ -197,6 +202,7 @@ func (s *HubServer) handleGetScaleSettings(w http.ResponseWriter, r *http.Reques
 			"provision_workers":        defaultProvisionWorkers,
 			"provision_per_cluster":    defaultProvisionPerCluster,
 			"kubectl_per_cluster":      defaultKubectlMaxPerCluster,
+			"upgrade_spread_minutes":   defaultUpgradeSpreadMinutes,
 			"upgrade_debounce_seconds": int(defaultAutoUpgradeDebounceInterval / time.Second),
 		},
 	})
@@ -221,7 +227,7 @@ func (s *HubServer) handleSetScaleSettings(w http.ResponseWriter, r *http.Reques
 		http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
 		return
 	}
-	for _, v := range []int{in.UpgradeWaveSize, in.ProvisionWorkers, in.ProvisionPerCluster, in.KubectlPerCluster} {
+	for _, v := range []int{in.UpgradeWaveSize, in.ProvisionWorkers, in.ProvisionPerCluster, in.KubectlPerCluster, in.UpgradeSpreadMinutes} {
 		if v < 0 || v > maxScaleSettingValue {
 			http.Error(w, `{"error":"values must be 0..10000 (0 = use default)"}`, http.StatusBadRequest)
 			return
@@ -259,6 +265,7 @@ func (s *HubServer) handleSetScaleSettings(w http.ResponseWriter, r *http.Reques
 	provisionQueue.ensureWorkers()
 	s.logger.Info("scale settings updated",
 		"wave", upgradeWaveSize(), "provision_workers", provisionWorkerCount(),
-		"provision_per_cluster", provisionPerClusterCap(), "kubectl_per_cluster", kubectlMaxPerCluster())
+		"provision_per_cluster", provisionPerClusterCap(), "kubectl_per_cluster", kubectlMaxPerCluster(),
+		"upgrade_spread", upgradeSpread())
 	s.handleGetScaleSettings(w, r)
 }

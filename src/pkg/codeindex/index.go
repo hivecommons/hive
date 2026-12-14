@@ -30,6 +30,11 @@ var maxRepoBytes = 64 << 20
 type Repo struct {
 	Name string
 	Root string
+	// Ignore, when non-nil, reports whether a tracked path is out of scope
+	// for this repo (the per-repo ignore_paths list,
+	// hivecommons/hive#21574). Ignored paths are not read or indexed, so
+	// prior-art search never cites them. nil means nothing is ignored.
+	Ignore func(path string) bool
 }
 
 // Match is a file-level result. Terms contains the exact indexed terms shared
@@ -128,7 +133,7 @@ func (idx *Index) addRepo(ctx context.Context, repo Repo) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if name == "" || excluded(name) {
+		if name == "" || excluded(name) || (repo.Ignore != nil && repo.Ignore(name)) {
 			continue
 		}
 		path := filepath.Join(repo.Root, filepath.FromSlash(name))

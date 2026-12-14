@@ -267,6 +267,102 @@
       }
     }
 
+    // renderSentinelRefinementsPanel renders the Security tab's proposed
+    // sentinel rule refinements from recorded maintainer releases
+    // (hivecommons/hive#22246, #22247): each (path, shape) pair with the
+    // releases that support it, Confirm and Dismiss actions, and the
+    // confirmed refinements with Revert. Every API value (paths, shapes,
+    // logins, repo names, dates) goes through esc(); button arguments ride
+    // in data-* attributes, so nothing user-controlled reaches inline
+    // script.
+    function renderSentinelRefinementsPanel(data) {
+      data = data || {};
+      const proposals = data.proposals || [];
+      const confirmed = data.confirmed || [];
+      const releaseLine = (rel) =>
+        esc(rel.repo || '') + '#' + esc(String(rel.number || '')) +
+        (rel.released_by ? ' by @' + esc(rel.released_by) : '') +
+        (rel.at ? ' (' + esc(formatDashboardDateTime(rel.at)) + ')' : '');
+      const proposalRows = proposals.map(p => `
+          <tr>
+            <td>Do not alert on <code>${esc(p.shape)}</code> under <code>${esc(p.path)}</code></td>
+            <td>${(p.releases || []).map(releaseLine).join('<br>')}</td>
+            <td>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="confirm" data-arg1="${esc(p.path)}" data-arg2="${esc(p.shape)}" data-arg-types="s,s,s">Confirm</button>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="dismiss" data-arg1="${esc(p.path)}" data-arg2="${esc(p.shape)}" data-arg-types="s,s,s">Dismiss</button>
+            </td>
+          </tr>`).join('');
+      const confirmedRows = confirmed.map(c => `
+          <tr>
+            <td>Not alerting on <code>${esc(c.shape)}</code> under <code>${esc(c.path)}</code></td>
+            <td>Confirmed; reverting removes the refinement (the hunk-aware rule still applies on its own).</td>
+            <td>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="revert" data-arg1="${esc(c.path)}" data-arg2="${esc(c.shape)}" data-arg-types="s,s,s">Revert</button>
+            </td>
+          </tr>`).join('');
+      const proposalTable = proposals.length === 0
+        ? '<div class="qa-note">No unconfirmed proposals. Releases a maintainer dismisses are not proposed again for the same releases.</div>'
+        : `<table class="qa-table"><thead><tr><th>Proposed refinement</th><th>Supporting releases</th><th>Actions</th></tr></thead><tbody>${proposalRows}</tbody></table>`;
+      const confirmedTable = confirmed.length === 0
+        ? ''
+        : `<div class="qa-schedule-label">Confirmed refinements ${yamlHint('sentinel.refinements[]')}</div><table class="qa-table"><thead><tr><th>Refinement</th><th>State</th><th>Actions</th></tr></thead><tbody>${confirmedRows}</tbody></table>`;
+      // Opt-in auto-refinement journal (#22248, sentinel.auto_refine):
+      // every automatic refinement with the releases at distinct heads
+      // that backed it; an active one carries Revert, a reverted one
+      // names who reverted it and when.
+      const auto = data.auto || [];
+      const autoRows = auto.map(a => `
+          <tr>
+            <td>${a.reverted_at ? 'Was not alerting' : 'Not alerting'} on <code>${esc(a.shape)}</code> under <code>${esc(a.path)}</code></td>
+            <td>Auto-refined${a.applied_at ? ' ' + esc(formatDashboardDateTime(a.applied_at)) : ''} from ${esc(String((a.releases || []).length))} release(s) at distinct heads:<br>${(a.releases || []).map(releaseLine).join('<br>')}${a.reverted_at ? '<br>Reverted' + (a.reverted_by ? ' by @' + esc(a.reverted_by) : '') + ' (' + esc(formatDashboardDateTime(a.reverted_at)) + ')' : ''}</td>
+            <td>${a.reverted_at ? '' : `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="revert" data-arg1="${esc(a.path)}" data-arg2="${esc(a.shape)}" data-arg-types="s,s,s">Revert</button>`}</td>
+          </tr>`).join('');
+      const policy = data.auto_refine || {};
+      const autoNote = policy.enabled
+        ? `<div class="qa-note">Auto-refinement is on: a pair released at ${esc(String(policy.min_releases || 3))} distinct heads is refined automatically, at most ${esc(String(policy.max_shapes || 5))} pair(s) at once.</div>`
+        : '';
+      const autoTable = auto.length === 0
+        ? autoNote
+        : `<div class="qa-schedule-label">Automatic refinements ${yamlHint('sentinel.auto_refine.enabled')}</div>${autoNote}<table class="qa-table"><thead><tr><th>Refinement</th><th>Journal</th><th>Actions</th></tr></thead><tbody>${autoRows}</tbody></table>`;
+      return proposalTable + confirmedTable + autoTable;
+    }
+
+    // loadSentinelRefinements fetches the proposals and confirmed
+    // refinements and paints them into the Security tab host, the same
+    // shape as loadSentinelFindings above.
+    async function loadSentinelRefinements() {
+      const host = document.getElementById('sentinel-refinements-host');
+      if (!host) return;
+      try {
+        const resp = await fetch('/api/sentinel/refinements');
+        const data = await resp.json();
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        host.innerHTML = renderSentinelRefinementsPanel(data);
+      } catch (e) {
+        host.innerHTML = '<div class="qa-note warn">Sentinel release feedback unavailable: ' + esc(e.message) + '</div>';
+      }
+    }
+
+    // sentinelRefinementAction runs one Confirm, Dismiss or Revert from the
+    // proposals panel and repaints it from the response. The server audits
+    // every action; Revert also reverts an automatic refinement (#22248).
+    async function sentinelRefinementAction(action, path, shape) {
+      try {
+        const resp = await fetch('/api/sentinel/refinements/' + encodeURIComponent(action), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: path, shape: shape })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        const host = document.getElementById('sentinel-refinements-host');
+        if (host) host.innerHTML = renderSentinelRefinementsPanel(data);
+      } catch (e) {
+        const host = document.getElementById('sentinel-refinements-host');
+        if (host) host.insertAdjacentHTML('afterbegin', '<div class="qa-note warn">' + esc(e.message) + '</div>');
+      }
+    }
+
     function renderGovQuestionAutocloseSection(qa) {
       qa = qa || {};
       const qaOn = qa.enabled === true;

@@ -74,6 +74,7 @@ const (
 	promotionLaneSkipReason                = prstage.PromotionLaneSkipReason
 	workflowApprovalRequiredPrefix         = prstage.WorkflowApprovalRequiredPrefix
 	requiredCheckNeverReportedPrefix       = prstage.RequiredCheckNeverReportedPrefix
+	requiredCheckSkippedPrefix             = prstage.RequiredCheckSkippedPrefix
 	stageReasonUnauthorizedPrefix          = prstage.StageReasonUnauthorizedPrefix
 )
 
@@ -215,8 +216,41 @@ func VerdictNeedsHuman(d stageDetail) bool {
 }
 
 func TrustedHumanApprovedRequiresHuman(d stageDetail, head string) bool {
+	return VerdictNeedsHuman(d) && TrustedHumanApprovedHead(d, head)
+}
+
+// TrustedHumanApprovedHead reports whether a trusted human's approval stands
+// against head whatever the swarm's verdict on that head says: an APPROVED
+// review on the head, or a `/hive decision approve` recorded for it, folded
+// into Detail.HumanApprover / HumanApprovalHead. Such an approval releases a
+// requires_human question (TrustedHumanApprovedRequiresHuman) and, since
+// hivecommons/hive#22430, the swarm's reject / changes_requested on the same
+// head too: the person read the objection and accepted the head, so the PR
+// follows the merge path (the maintainer decision on #22430, option A). A
+// newer head drops the override.
+func TrustedHumanApprovedHead(d stageDetail, head string) bool {
 	d = NormalizeStageDetail(d)
-	return VerdictNeedsHuman(d) && strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
+	return strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
+}
+
+// verdictBlocksHead is VerdictBlocks for o's head once a trusted human's
+// approval of that head is honoured (TrustedHumanApprovedHead): the approval
+// overrides the blocking verdict, so the head reads as cleared toward the
+// merge path instead of parking in fixing (hivecommons/hive#22430).
+func verdictBlocksHead(o stageObservation) bool {
+	return VerdictBlocks(o.Detail) && !TrustedHumanApprovedHead(o.Detail, o.HeadSHA)
+}
+
+// headReviewApproved reports whether o's head reads as review-approved: the
+// swarm approved it, or a trusted human's approval stands on a head the
+// swarm rejected or asked changes of and overrides that verdict there
+// (hivecommons/hive#22430). A requires_human question a person answered is
+// not this: its stage contract stays the one the goldens record.
+func headReviewApproved(o stageObservation) bool {
+	if o.Detail.VerdictKnown && o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail) {
+		return true
+	}
+	return VerdictBlocks(o.Detail) && TrustedHumanApprovedHead(o.Detail, o.HeadSHA)
 }
 
 // TrustedHumanChangeRequested reports whether a trusted human's change
@@ -369,6 +403,7 @@ func MergeQueueReason(reason string) bool {
 var stageFixingReasons = map[string]bool{
 	"changes-requested": true, autoMergeReasonHumanChangesRequested: true, StageReasonDecisionAnswered: true, contributorLaneReasonChangesRequested: true, "conflicting": true, "not-mergeable": true,
 	"label:needs-rebase": true, autoMergeReasonForkNotEditable: true,
+	prstage.ContributorLaneReasonNoDCO: true,
 }
 
 // FixingStage is the rework stage for the lane: a hive agent reworks its
@@ -484,6 +519,23 @@ func AuthorUpdateLapsedStage() stageVerdict {
 	return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 }
 
+// authorRedCheck names the red non-required check on the head that sends
+// the PR to its author's repair stage, or "" when none does. A person's or
+// a contributor's PR goes back with the check named (hivecommons/hive#12538):
+// its author sees the red rollup and may fix it. The hive's own PR does
+// not: the check is outside the base branch's resolved required set (the CI
+// gate records RedChecks only when it read that set), the lane merges past
+// it, and the hive's fixer has nothing it must repair, so 070 only parked
+// the PR as fix-stalled on the owner while its review or merge was due
+// (hivecommons/hive#23223, Danathar/akmods#394: an advisory mutation run
+// that timed out). The head takes the stage the rest of its evidence gives.
+func authorRedCheck(o stageObservation) string {
+	if FixingStage(o) == stagelabels.Fixing {
+		return ""
+	}
+	return o.Detail.RedCheck(o.HeadSHA)
+}
+
 // ClassifyStage maps one lane observation to a stage opinion. Reason
 // strings are the lane constants; see the maps above for the groups.
 func ClassifyStage(o stageObservation) stageVerdict {
@@ -493,6 +545,9 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	humanApprovalReason := StageHumanApprovalReason(o.Detail, o.HeadSHA)
 	if o.Merged && reason == "" {
 		return stageVerdict{Terminal: true, Rank: stageRankOwned}
+	}
+	if strings.HasPrefix(reason, prstage.FiledForHelpReasonPrefix) {
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: reason}
 	}
 	if reason != "closed" && reason != "gone" && reason != "label-removed" && HasLabelFold(o.Labels, prstage.SupersessionPendingLabel) && HasLabelFold(o.Labels, NeedsHumanLabel) && !HasLabelFold(o.Labels, "hive/keep-open") {
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prstage.ReasonSupersessionPending}
@@ -529,7 +584,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := ForkGuardStage(o); ok {
 			return v
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if AuthorSideDone(o) {
@@ -576,10 +631,10 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// (hivecommons/hive#15825): the train seats only heads the lane
 		// found green and reviewed, and a seat never outranks what this
 		// head's own evidence says.
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if train.State == prstage.MergeTrainStateRebasing {
@@ -617,6 +672,12 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// instead of a bare "needs a person".
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 	}
+	if strings.HasPrefix(reason, requiredCheckSkippedPrefix) {
+		// The job that produces a required check was skipped on this head,
+		// so the check never reports: polling, a re-run or a label cannot
+		// move it, and the PR waits on a person (hivecommons/hive#22898).
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
+	}
 	if strings.HasPrefix(reason, stageReasonUnauthorizedPrefix) {
 		// The App lacks the permission the next step needs; only a person
 		// can take it (hivecommons/hive#14589). The reason keeps the step.
@@ -648,10 +709,10 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		// A 090 candidate: passDecision refines it through RouteHuman
@@ -670,7 +731,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := HumanChangeRequestStage(o); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
@@ -690,7 +751,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := ForkGuardStage(o); ok {
 			return v
 		}
-		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+		if name := authorRedCheck(o); name != "" {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 		}
 		if o.Detail.SentinelAlert || len(stagelabels.Holds(o.Labels)) > 0 {
@@ -746,7 +807,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if stageFixingReasons[reason] || closingLink || strings.HasPrefix(reason, "label:") && strings.Contains(reason, "rebase") {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if VerdictBlocks(o.Detail) {
+	if verdictBlocksHead(o) {
 		// The swarm asked for changes at this head; the lane's own reason
 		// (CI pending, no-verdict, …) is not what the author has to act on.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
@@ -776,11 +837,12 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// red optional one in the recorded reason.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
+	if name := authorRedCheck(o); name != "" {
 		// The lane gates on required checks only, so it soaks (and merges)
 		// past a red optional check and its reason reads as queued or
-		// pending. A red check on the head is red CI to its author: the
-		// repair stage, with the check named, never 080 or 100.
+		// pending. A red check on a person's or contributor's head is red
+		// CI to its author: the repair stage, with the check named, never
+		// 080 or 100. The hive's own PR is exempt (authorRedCheck).
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
 	if strings.HasPrefix(reason, contributorLaneReasonSoaking) {
@@ -792,13 +854,17 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
 	if reason == contributorLaneReasonNoVerdict {
-		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		if o.Detail.VerdictKnown && o.Detail.Verdict.ReviewPaused {
+			v.Reason = stagelabels.ReviewersPausedReason
+		}
+		return v
 	}
 	if v, ok := ReviewGateStage(reason, fixing); ok {
 		return v
 	}
 	if ClassifyCIReason(reason) == CIReasonPending {
-		if o.Detail.VerdictKnown && o.Detail.Verdict.Approved {
+		if headReviewApproved(o) {
 			return stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}
 		}
 		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
@@ -823,7 +889,7 @@ func ReviewGateStage(reason string, fixing stagelabels.Stage) (stageVerdict, boo
 	}
 	outcome := strings.TrimPrefix(reason, autoMergeReasonReviewGatePrefix)
 	switch {
-	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting:
+	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting, outcome == prstage.ReviewGateOutcomeDispatchDisabled:
 		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}, true
 	case strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested):
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
@@ -910,6 +976,21 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 	if prev.AdmittedHead != "" && strings.EqualFold(strings.TrimSpace(prev.AdmittedHead), head) {
 		return stageVerdict{}, false
 	}
+	if UnclearableBlockerReason(prev.Reason) {
+		// A fork guard or a step the App is not permitted to take: neither
+		// the author nor the hive can clear it, so a pass that routes the
+		// unchanged head by another reason (the red guarded check, the
+		// author's trust tier) has learnt nothing new. Without this each
+		// pass applied its own stage and the PR flipped between 060, 072
+		// and 085 (hivecommons/hive#21584).
+		// A maintainer's approval of this head releases it even when the
+		// reviewer verdict never asked for a human.
+		approved := strings.TrimSpace(d.HumanApprover) != "" && strings.EqualFold(strings.TrimSpace(d.HumanApprovalHead), head)
+		if approved || unguardedRedCheck(prev.Reason, obs, verdict) || !unclearableBlockerStands(obs, verdict) {
+			return stageVerdict{}, false
+		}
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
+	}
 	var hasQuestion bool
 	if d.VerdictKnown {
 		// A re-review of the same head that came back approve or
@@ -934,11 +1015,71 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 	return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: reason}, true
 }
 
+// UnclearableBlockerReason reports whether a recorded 085 reason is a
+// blocker neither the author nor the hive can clear on the same head: a
+// fork guard (`fork-guard:<checks>`) or a step the App is not permitted to
+// take (`unauthorized:<step>`). Only a new head or a maintainer clears it.
+func UnclearableBlockerReason(reason string) bool {
+	return strings.HasPrefix(reason, stageReasonForkGuard) || strings.HasPrefix(reason, stageReasonUnauthorizedPrefix)
+}
+
+// unguardedRedCheck reports whether a fork-guard park's head now shows a
+// red check the recorded reason does not name, in the lane or verdict reason
+// or among the head's red optional checks. The author may be able to fix
+// that one, so the park must not hide it. A red reason that names no check
+// ("status-failure") says nothing either way.
+func unguardedRedCheck(parked string, obs stageObservation, verdict stageVerdict) bool {
+	list, ok := strings.CutPrefix(parked, stageReasonForkGuard)
+	if !ok {
+		return false
+	}
+	var red []string
+	for _, reason := range []string{obs.Reason, verdict.Reason} {
+		for _, prefix := range []string{"required-check-failing:", "check-failing:", stageReasonOptionalCheckFailing} {
+			if name, named := strings.CutPrefix(reason, prefix); named {
+				red = append(red, name)
+			}
+		}
+	}
+	if obs.Detail.RedCheck(obs.HeadSHA) != "" {
+		red = append(red, obs.Detail.RedChecks...)
+	}
+	// Matched between separators rather than split: matrix check names
+	// ("build (linux, arm64)") contain commas themselves.
+	return slices.ContainsFunc(red, func(name string) bool {
+		return !strings.Contains(","+list+",", ","+name+",")
+	})
+}
+
+// unclearableBlockerStands reports whether verdict, derived for the same
+// head a fork guard or unauthorized step parked at 085, still leaves that
+// blocker in place. The blocker is gone when the head went green (the
+// maintainer approved or reran the guarded run); a rework the author owns
+// for anything but red CI (a changes_requested verdict, a conflict, a
+// missing sign-off) and a different 085 cause are new information and stand.
+func unclearableBlockerStands(obs stageObservation, verdict stageVerdict) bool {
+	switch verdict.Stage {
+	case stagelabels.None, stagelabels.AwaitingMergeAdmission, stagelabels.ReadyForHumanMerge, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return false
+	}
+	reason := verdict.Reason
+	if reason == "" {
+		reason = obs.Reason
+	}
+	if verdict.Stage == stagelabels.NeedsDecision {
+		return UnclearableBlockerReason(reason)
+	}
+	if stagelabels.AuthorBlocked(verdict.Stage) {
+		return ClassifyCIReason(reason) == CIReasonRed || strings.HasPrefix(reason, stageReasonOptionalCheckFailing)
+	}
+	return true
+}
+
 // AuthorSideDone reports whether the PR has nothing left for its author to
 // do: the reviewer verdict for this head is approve and the lane's reason
 // is not a CI state.
 func AuthorSideDone(o stageObservation) bool {
-	return o.Detail.VerdictKnown && o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail) && ClassifyCIReason(o.Reason) == CIReasonNone
+	return headReviewApproved(o) && ClassifyCIReason(o.Reason) == CIReasonNone
 }
 
 func HasLabelFold(labels []string, want string) bool {

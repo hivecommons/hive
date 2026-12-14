@@ -20,15 +20,19 @@ import (
 	"time"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // linkedIssue is one issue the front serves; status non-zero fails the read.
 type linkedIssue struct {
-	state  string
-	labels []string
-	pr     bool
-	status int
+	state   string
+	body    string
+	created time.Time
+	labels  []string
+	pr      bool
+	status  int
 }
 
 // linkedIssueFront fronts a lane fixture: it rewrites PR 7's body (when
@@ -126,7 +130,11 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 			if messages != nil {
 				out := make([]map[string]any, 0, len(messages))
 				for i, m := range messages {
-					out = append(out, map[string]any{"sha": "c" + strconv.Itoa(i), "commit": map[string]any{"message": m}})
+					sha := "c" + strconv.Itoa(i)
+					if i == len(messages)-1 {
+						sha = "sha7"
+					}
+					out = append(out, map[string]any{"sha": sha, "commit": map[string]any{"message": m}})
 				}
 				json.NewEncoder(w).Encode(out)
 				return
@@ -196,7 +204,10 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 						labels = append(labels, map[string]string{"name": l})
 					}
 					n, _ := strconv.Atoi(parts[3])
-					out := map[string]any{"number": n, "state": issue.state, "labels": labels}
+					out := map[string]any{"number": n, "state": issue.state, "labels": labels, "body": issue.body}
+					if !issue.created.IsZero() {
+						out["created_at"] = issue.created.UTC().Format(time.RFC3339)
+					}
 					if issue.pr {
 						out["pull_request"] = map[string]any{"url": "https://api.example/pr/" + parts[3]}
 					}
@@ -220,6 +231,7 @@ type linkedIssueCase struct {
 
 var linkedIssueCases = []linkedIssueCase{
 	{name: "hold", issue: linkedIssue{state: "open", labels: []string{"bug", "hold"}}, wantReason: "linked-issue:hold:#42:hold"},
+	{name: "blocked", issue: linkedIssue{state: "open", labels: []string{"blocked"}}, wantReason: "linked-issue:hold:#42:blocked"},
 	{name: "on-hold", issue: linkedIssue{state: "open", labels: []string{"on-hold"}}, wantReason: "linked-issue:hold:#42:on-hold"},
 	{name: "do-not-merge", issue: linkedIssue{state: "open", labels: []string{"do-not-merge/hold"}}, wantReason: "linked-issue:hold:#42:do-not-merge/hold"},
 	{name: "stage/045", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
@@ -369,6 +381,53 @@ func TestLinkedIssueGateReleasesWhenLabelRemoved(t *testing.T) {
 	}
 }
 
+func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
+	marker := hgithub.FiledForHelpMarker("scanner")
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: marker})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	sweep := func() (string, error) {
+		_, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true)
+		return reason, err
+	}
+	reason, err := sweep()
+	if err != nil || merges != 0 || reason != "filed-for-help:acme/widget#42:scanner" {
+		t.Fatalf("marked issue: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+	obs := stageObservation{Lane: stageLaneSelf, Reason: reason, HeadSHA: "sha7"}
+	verdict := classifyStage(obs)
+	route, _ := c.routeHuman(ctx, NewStageTracker(), "acme/widget#7", obs, verdict.Stage, time.Now())
+	if verdict.Stage != stagelabels.NeedsDecision || route.Stage != stagelabels.NeedsDecision ||
+		!strings.Contains(strings.Join(route.Reasons, " "), marker) {
+		t.Fatalf("want 085 naming %s: verdict=%+v route=%+v", marker, verdict, route)
+	}
+	front.set("acme/widget#42", linkedIssue{state: "open"})
+	if reason, err := sweep(); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("marker removed: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
+// project.filed_for_help_release_after (hivecommons/hive#23105) hands the
+// issue back to its filer once it is that old, so the filer's PR merges.
+func TestFiledForHelpReleaseLetsTheFilersPRMerge(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), created: time.Now().Add(-48 * time.Hour)})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	c.transport.(*hgithub.Client).SetFiledForHelpRelease(false, 24*time.Hour)
+	if _, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("released marker: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
 // The configured dashboard hold (hive-pause/<id>) on the issue counts, via
 // the transport's hold predicate.
 func TestLinkedIssueGateHonorsHivePauseHold(t *testing.T) {
@@ -402,5 +461,129 @@ func TestLinkedIssueDecisionCauseNamesIssueAndLabel(t *testing.T) {
 				t.Fatalf("decisionCause(%q) = %q, want it to contain %q", tc.reason, got, w)
 			}
 		}
+	}
+}
+
+// A person who answers the park on the closing PR, rather than on the issue,
+// releases the linked-issue park for that PR's head (hivecommons/hive#22569):
+// a recorded `/hive decision approve` on the current head lets the PR merge,
+// and a hold on the issue is never released by a decision.
+func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		labels     []string
+		head       string
+		wantReason string
+	}{
+		{name: "decision on head releases park", labels: []string{"stage/045-needs-decision"}, head: "sha7"},
+		{name: "decision on head releases needs-human", labels: []string{"needs-human"}, head: "sha7"},
+		{name: "decision never releases hold", labels: []string{"hold"}, head: "sha7", wantReason: "linked-issue:hold:#42:hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+			defer api.Close()
+			_, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", labels: tc.labels})
+			defer srv.Close()
+
+			decisions := review.NewHumanChangeRequests("")
+			if err := decisions.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: tc.head, Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+				t.Fatal(err)
+			}
+			c := newAutoMergeSweepClient(srv.URL)
+			c.humanChangeRequests = decisions
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", merges, wantMerges)
+			}
+		})
+	}
+}
+
+// A registry-trusted author's PR that refers to a parked issue without
+// closing it ("Implements #605") is not merged by the contributor lane
+// (hivecommons/hive#23793): the park on the issue it works on applies.
+func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		labels     []string
+		second     []string
+		approved   bool
+		wantReason string
+	}{
+		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
+		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
+		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}, wantReason: "linked-issue:hold:#605:hold"},
+		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}, wantReason: "linked-issue:hold:#605:Blocked"},
+		{name: "approved park does not skip later blocked issue", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true, wantReason: "linked-issue:hold:#606:blocked"},
+		{name: "approved park still releases", body: "Refs #605", labels: []string{"needs-human"}, approved: true},
+		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.issueComments = nil
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			front := &linkedIssueFront{body: tc.body, issues: map[string]linkedIssue{
+				"acme/widget#605": {state: "open", labels: tc.labels},
+				"acme/widget#606": {state: "open", labels: tc.second},
+			}}
+			srv := newLinkedIssueFront(t, api.URL, front)
+			defer srv.Close()
+
+			policy := defaultContributorLanePolicy()
+			policy.RegistryTiersSufficient = true
+			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
+				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
+				ContributorSoak:         soakedTracker(clock),
+				MergerAuthorizer:        func(login string) bool { return login == "bob" },
+			})
+			if tc.approved {
+				engine.humanChangeRequests = review.NewHumanChangeRequests("")
+				if err := engine.humanChangeRequests.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if fx.merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", fx.merges, wantMerges)
+			}
+		})
+	}
+}
+
+// The nudge note for a PR working on a parked issue names the issue and the
+// label, and offers no fix task.
+func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
+	got := ParkedIssueNudgeComment("repires", "sha7", prstage.LinkedIssueReason(linkedIssueReasonNeedsDecisionPrefix, 605, "stage/045-needs-decision"))
+	for _, want := range []string{ContributorNudgeMarkerPrefix, "@repires this PR works on #605, which is parked for a maintainer's decision", "`stage/045-needs-decision`"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("comment = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "fix-pr") {
+		t.Fatalf("comment = %q, want no fix task", got)
 	}
 }

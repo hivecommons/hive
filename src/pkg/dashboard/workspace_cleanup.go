@@ -12,8 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 const (
@@ -23,12 +26,23 @@ const (
 	workspaceCleanupEnabledEnv  = "HIVE_WORKSPACE_CLEANUP_ENABLED"
 	workspaceCleanupIntervalEnv = "HIVE_WORKSPACE_CLEANUP_INTERVAL"
 	workspaceMaxAgeEnv          = "HIVE_WORKSPACE_CLEANUP_MAX_AGE"
+	// workspaceFailedMaxAgeEnv overrides how long a FAILED sandbox kick's
+	// workspace is kept. Successful kicks are torn down by the executor as
+	// soon as their artifacts are collected (#21499).
+	workspaceFailedMaxAgeEnv = "HIVE_WORKSPACE_CLEANUP_FAILED_MAX_AGE"
 
 	// workspaceCleanupIntervalDefault is how often the sweep runs.
 	workspaceCleanupIntervalDefault = 1 * time.Hour
 	// workspaceMaxAgeDefault is how old an entry must be before it is
 	// considered stale and removed.
 	workspaceMaxAgeDefault = 2 * time.Hour
+	// workspaceFailedMaxAgeDefault matches agent_sandbox's
+	// failed_workspace_retention_s default (48h): long enough to inspect a
+	// failed kick, short enough to bound /data.
+	workspaceFailedMaxAgeDefault = 48 * time.Hour
+	// sandboxWorkspaceDirName is the default per-kick workspace root under
+	// the agents directory (sandbox.WorkspaceRoot's default child).
+	sandboxWorkspaceDirName = "sandbox"
 )
 
 // workspaceCleanupEnabled reports whether the background sweep runs at all.
@@ -52,6 +66,33 @@ func workspaceCleanupInterval() time.Duration {
 // HIVE_WORKSPACE_CLEANUP_MAX_AGE (Go duration, e.g. "6h") or the default.
 func workspaceMaxAge() time.Duration {
 	return durationFromEnv(workspaceMaxAgeEnv, workspaceMaxAgeDefault)
+}
+
+// workspaceFailedMaxAgeCfg carries the configured failed-workspace retention
+// from boot config into the sweep. The env var still wins when set.
+var workspaceFailedMaxAgeCfg atomic.Int64 // nanoseconds
+
+// SetWorkspaceFailedMaxAge wires the configured failed-kick debugging window.
+// Zero or negative leaves the env/default in charge.
+func SetWorkspaceFailedMaxAge(d time.Duration) {
+	if d > 0 {
+		workspaceFailedMaxAgeCfg.Store(int64(d))
+	}
+}
+
+// workspaceFailedMaxAge is the debugging window for a failed sandbox kick's
+// workspace. Successful workspaces never reach this path: the executor removes
+// them at kick end.
+func workspaceFailedMaxAge() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv(workspaceFailedMaxAgeEnv)); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	if v := workspaceFailedMaxAgeCfg.Load(); v > 0 {
+		return time.Duration(v)
+	}
+	return workspaceFailedMaxAgeDefault
 }
 
 // durationFromEnv parses a Go duration from the named env var, falling back
@@ -166,6 +207,14 @@ func sweepWorkspaces(logger *slog.Logger, audit *AuditLog) {
 			continue
 		}
 
+		// The sandbox root holds per-kick workspaces: successful ones are
+		// torn down by the executor, so whatever remains is a failed kick
+		// kept for debugging, with its own longer TTL (#21499).
+		agentMaxAge := maxAge
+		if agentName == sandboxWorkspaceDirName {
+			agentMaxAge = workspaceFailedMaxAge()
+		}
+
 		agentRemovedDirs := 0
 		agentRemovedFiles := 0
 		for _, entry := range entries {
@@ -175,12 +224,17 @@ func sweepWorkspaces(logger *slog.Logger, audit *AuditLog) {
 			}
 
 			entryPath := filepath.Join(agentPath, name)
+			// Never delete a workspace a running kick still owns, however old
+			// it looks. Age alone cannot see a long kick.
+			if sandbox.PathActive(entryPath) {
+				continue
+			}
 			info, err := entry.Info()
 			if err != nil {
 				continue
 			}
 			age := now.Sub(info.ModTime())
-			if age < maxAge {
+			if age < agentMaxAge {
 				continue
 			}
 
@@ -256,7 +310,8 @@ func logRemoveFailure(logger *slog.Logger, path string, err error, msg string, a
 // unprivileged user (dev/UID 1001) while agent workspaces are owned by
 // per-agent UIDs (hive-scanner, hive-architect, etc.). Strategy:
 //  1. Try os.RemoveAll directly (works when group-writable or same owner).
-//  2. On EPERM, use su-exec (SUID binary) to run rm -rf as the file owner.
+//  2. On EPERM, use su-exec (SUID binary) to make the tree owner-writable
+//     and remove it as the file owner.
 //  3. chmod the tree writable and retry (works when current user owns the files).
 //  4. As last resort, shell out to rm -rf as the current user.
 func removeTree(path string) error {
@@ -272,8 +327,7 @@ func removeTree(path string) error {
 	// so the unprivileged dev user can switch to agent UIDs.
 	ownerName, lookupErr := fileOwnerName(path)
 	if lookupErr == nil && ownerName != "" {
-		cmd := exec.Command("su-exec", ownerName, "rm", "-rf", path)
-		if suErr := cmd.Run(); suErr == nil {
+		if suErr := removeTreeAsOwner(path, ownerName); suErr == nil {
 			return nil
 		}
 	}
@@ -319,6 +373,16 @@ func removeTree(path string) error {
 			err, ownerName, lookupErr, chmodErr, shellErr)
 	}
 	return nil
+}
+
+// removeTreeAsOwner makes read-only module directories writable before removal.
+// Recursive chmod does not follow symlinks encountered in the tree. Attempt
+// removal even if chmod fails: some entries may already be removable.
+func removeTreeAsOwner(path, ownerName string) error {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		_ = exec.Command("su-exec", ownerName, "chmod", "-R", "u+w", "--", path).Run()
+	}
+	return exec.Command("su-exec", ownerName, "rm", "-rf", "--", path).Run()
 }
 
 // isGitClone reports whether dir is the root of a git checkout: it contains a

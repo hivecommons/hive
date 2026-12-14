@@ -109,14 +109,23 @@ jobs:
       - name: omp keyless launch chrome (pinned image)
         if: matrix.lane == 'pinned'
         run: |
+          # The image runs as the non-root USER dev (uid 1000), which rootless
+          # podman maps to a subuid that cannot write into this runner-owned
+          # bind mount; open it up so the pane capture can be written.
           mkdir -p omp-chrome
+          chmod 0777 omp-chrome
           podman run --rm --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE/omp-chrome:/out:Z" \
             ghcr.io/hivecommons/hive-contributor:latest \
             -lc 'export HOME=$(mktemp -d) OMP_SKIP_SETUP=1 TERM=xterm-256color LANG=C.UTF-8
               tmux -u new-session -d -s smoke -x 200 -y 50 "omp --approval-mode yolo"
-              sleep 8
-              tmux capture-pane -p -t smoke > /out/omp-pane.txt
+              # Poll instead of a fixed sleep: a cold start on a busy hosted
+              # runner can leave the pane blank past 8s (#22938).
+              for _ in $(seq 1 60); do
+                sleep 1
+                tmux capture-pane -p -t smoke > /out/omp-pane.txt || break
+                grep -qF -- "╰─" /out/omp-pane.txt && grep -qF -- "▶─" /out/omp-pane.txt && break
+              done
               tmux kill-server || true'
           cat omp-chrome/omp-pane.txt
           fail=0

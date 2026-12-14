@@ -316,3 +316,138 @@ func TestPushGitHubConfigToSpokeRejected(t *testing.T) {
 	hive := &RegistryEntry{ID: "h1", ClusterID: "hive-oke", DashboardURL: srv.URL}
 	s.pushGitHubConfigToSpoke(hive, 100, 200)
 }
+
+// deliverInstallationWebhook posts body as an installation event with the
+// given X-Hub-Signature-256 value and returns the response status.
+func deliverInstallationWebhook(t *testing.T, s *HubServer, body []byte, sig string) int {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/github/webhook", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "installation")
+	if sig != "" {
+		req.Header.Set("X-Hub-Signature-256", sig)
+	}
+	s.handleGitHubWebhook(rec, req)
+	return rec.Code
+}
+
+func installationPayload(action string, perms map[string]string) []byte {
+	evt := installationEvent{Action: action}
+	evt.Installation.ID = 42
+	evt.Installation.AppID = 7
+	evt.Installation.Account.Login = "acme"
+	evt.Installation.Permissions = perms
+	body, _ := json.Marshal(evt)
+	return body
+}
+
+// TestInstallationWebhookRecordsGrant covers #22482: created stores the grant
+// and new_permissions_accepted replaces it with the newly accepted set.
+func TestInstallationWebhookRecordsGrant(t *testing.T) {
+	const secret = "s3cr3t"
+	t.Setenv(webhookSecretEnvVar, secret)
+	s := newWebhookHub()
+
+	body := installationPayload("created", map[string]string{"contents": "read"})
+	if code := deliverInstallationWebhook(t, s, body, signWebhook(secret, body)); code != http.StatusOK {
+		t.Fatalf("created status = %d, want 200", code)
+	}
+	g, ok := s.installationGrantFor(42)
+	if !ok || g.Account != "acme" || g.AppID != 7 || g.Permissions["contents"] != "read" || g.UpdatedAt.IsZero() {
+		t.Fatalf("grant after created = %+v (ok=%v)", g, ok)
+	}
+
+	body = installationPayload("new_permissions_accepted", map[string]string{"contents": "write", "issues": "write"})
+	if code := deliverInstallationWebhook(t, s, body, signWebhook(secret, body)); code != http.StatusOK {
+		t.Fatalf("new_permissions_accepted status = %d, want 200", code)
+	}
+	g, ok = s.installationGrantFor(42)
+	if !ok || g.Permissions["contents"] != "write" || g.Permissions["issues"] != "write" || len(g.Permissions) != 2 {
+		t.Fatalf("grant after new_permissions_accepted = %+v (ok=%v)", g, ok)
+	}
+}
+
+// TestInstallationWebhookUnsignedStoresNoGrant asserts the fail-closed
+// signature check still guards the new state: an unsigned or badly signed
+// delivery records nothing.
+func TestInstallationWebhookUnsignedStoresNoGrant(t *testing.T) {
+	const secret = "s3cr3t"
+	t.Setenv(webhookSecretEnvVar, secret)
+	s := newWebhookHub()
+	body := installationPayload("new_permissions_accepted", map[string]string{"administration": "write"})
+
+	if code := deliverInstallationWebhook(t, s, body, ""); code != http.StatusUnauthorized {
+		t.Errorf("unsigned status = %d, want 401", code)
+	}
+	if code := deliverInstallationWebhook(t, s, body, signWebhook("wrong-secret", body)); code != http.StatusUnauthorized {
+		t.Errorf("bad signature status = %d, want 401", code)
+	}
+	if g, ok := s.installationGrantFor(42); ok {
+		t.Errorf("unverified delivery stored a grant: %+v", g)
+	}
+}
+
+// TestInstallationWebhookCreatedStillQueuesConfig asserts recording the grant
+// does not change the existing created/added path: with no matching hive the
+// delivery is still kept for deferred heartbeat matching, and with a matching
+// hive the app config is still queued for the spoke.
+func TestInstallationWebhookCreatedStillQueuesConfig(t *testing.T) {
+	const secret = "s3cr3t"
+	t.Setenv(webhookSecretEnvVar, secret)
+
+	for _, action := range []string{"created", "added"} {
+		s := newWebhookHub()
+		body := installationPayload(action, map[string]string{"contents": "read"})
+		if code := deliverInstallationWebhook(t, s, body, signWebhook(secret, body)); code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", action, code)
+		}
+		s.pendingWebhooksMu.Lock()
+		pw := s.pendingWebhooks["acme"]
+		s.pendingWebhooksMu.Unlock()
+		if pw == nil || pw.InstallationID != 42 || pw.AppID != 7 {
+			t.Errorf("%s: pending webhook = %+v, want installation 42 app 7", action, pw)
+		}
+
+		s = newWebhookHub()
+		s.registry.Hives = []RegistryEntry{{ID: "h1", Org: "acme", ClusterID: "hive-oke"}}
+		s.clusters["hive-oke"] = ClusterConfig{ID: "hive-oke"}
+		if code := deliverInstallationWebhook(t, s, body, signWebhook(secret, body)); code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", action, code)
+		}
+		s.pendingGitHubAppConfigsMu.Lock()
+		cfg := s.pendingGitHubAppConfigs["h1"]
+		s.pendingGitHubAppConfigsMu.Unlock()
+		if cfg == nil || cfg.InstallationID != 42 || cfg.AppID != 7 {
+			t.Errorf("%s: queued app config = %+v, want installation 42 app 7", action, cfg)
+		}
+	}
+}
+
+// TestInstallationWebhookSuspendAndDelete covers the lifecycle: suspend marks
+// the grant, unsuspend clears the mark, deleted drops the entry.
+func TestInstallationWebhookSuspendAndDelete(t *testing.T) {
+	const secret = "s3cr3t"
+	t.Setenv(webhookSecretEnvVar, secret)
+	s := newWebhookHub()
+	perms := map[string]string{"contents": "read"}
+
+	for _, step := range []struct {
+		action        string
+		wantStored    bool
+		wantSuspended bool
+	}{
+		{"created", true, false},
+		{"suspend", true, true},
+		{"unsuspend", true, false},
+		{"deleted", false, false},
+	} {
+		body := installationPayload(step.action, perms)
+		if code := deliverInstallationWebhook(t, s, body, signWebhook(secret, body)); code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", step.action, code)
+		}
+		g, ok := s.installationGrantFor(42)
+		if ok != step.wantStored || g.Suspended != step.wantSuspended {
+			t.Errorf("after %s: grant=%+v ok=%v, want stored=%v suspended=%v", step.action, g, ok, step.wantStored, step.wantSuspended)
+		}
+	}
+}

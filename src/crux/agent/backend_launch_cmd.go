@@ -39,7 +39,7 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 		// MCP server is READ-ONLY BY DEFAULT (v0.0.350+), so the write tools are
 		// never registered and read tools stay available. Enabling it would turn
 		// writes on and let agents author as the login USER via the MCP.
-		cmd := fmt.Sprintf("%s%s --no-auto-update --allow-all", binary, config.ModelFlag(model))
+		cmd := fmt.Sprintf("%s%s --no-auto-update --allow-all%s", binary, config.ModelFlag(model), copilotEffortFlag(model, effort))
 		for _, p := range denies {
 			// Translate claude-style `mcp__github__<tool>` deny patterns to
 			// copilot's built-in server syntax `github-mcp-server(<tool>)`. The
@@ -69,6 +69,8 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 		return ompLaunchCmd(binary, model, effort)
 	case "opencode":
 		return opencodeLaunchCmd(binary)
+	case "pi":
+		return piLaunchCmd(binary, model)
 	default:
 		return binary + config.ModelFlag(model)
 	}
@@ -119,8 +121,10 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 		// advisory — the mode never changes what the MCP can write (it never
 		// legitimately should), it only governs the separate, unchanged
 		// gh-wrapper/proxy layer that still reads Mode for the App-gated writes.
-		launchCmd = fmt.Sprintf("%s%s --no-auto-update --allow-all%s",
-			binary, config.ModelFlag(model), copilotGitHubWriteDenyFlags)
+		// A configured per-model reasoning effort rides as
+		// --reasoning-effort (copilotEffortFlag); Auto never carries one.
+		launchCmd = fmt.Sprintf("%s%s --no-auto-update --allow-all%s%s",
+			binary, config.ModelFlag(model), copilotEffortFlag(model, effort), copilotGitHubWriteDenyFlags)
 	case "gemini":
 		launchCmd = binary + config.ModelFlag(model)
 	case "agy":
@@ -129,7 +133,7 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 		// pi takes the model as a CLI flag, not a subcommand. Without
 		// this case the launch command never receives the configured
 		// model (previously it also hit the goose binary via the alias).
-		launchCmd = binary + config.ModelFlag(model)
+		launchCmd = piLaunchCmd(binary, model)
 	case "goose":
 		launchCmd = fmt.Sprintf("%s run -s", binary) + config.ModelFlag(model)
 	case bobBackend:
@@ -158,8 +162,12 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 	return launchCmd
 }
 
+// codexNoDaemonConfig keeps codex from spawning a pid-managed background
+// app-server, which needs `ps` that the container image does not ship.
+const codexNoDaemonConfig = "features.daemon_auto_start=false"
+
 func codexUnattendedLaunchCmd(binary string) string {
-	return binary + " --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false"
+	return binary + " --dangerously-bypass-approvals-and-sandbox -c " + codexNoDaemonConfig
 }
 
 // codexEffortFlag renders the codex reasoning-effort config-key argument for
@@ -188,6 +196,20 @@ func claudeEffortFlag(effort string) string {
 		return ""
 	}
 	return fmt.Sprintf(" --effort %s", effort)
+}
+
+// copilotEffortFlag renders Copilot CLI's `--reasoning-effort <v>` for a
+// configured per-model effort, or "" when unset, when the model is the Auto
+// (Copilot Fusion) sentinel, or when the value is not one the CLI parses
+// (config.CopilotLaunchEffort). Set time already validates the value against
+// the model's advertised levels; dropping here keeps a stale stored value from
+// breaking the launch. The flag only affects a NEW session, which is why the
+// effort endpoint restarts the agent (hivecommons/hive#23087).
+func copilotEffortFlag(model, effort string) string {
+	if e := config.CopilotLaunchEffort(model, effort); e != "" {
+		return " --reasoning-effort " + e
+	}
+	return ""
 }
 
 // agyLaunchEffort is config.AgyLaunchEffort: the --effort agy is launched

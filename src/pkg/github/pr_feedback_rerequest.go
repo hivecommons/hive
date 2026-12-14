@@ -92,10 +92,11 @@ type AddressedPoint struct {
 // when a hive comment's feedback-handled marker names it, or, for an inline
 // comment, its thread is resolved or the hive replied in it afterwards. At
 // least one point must be named by a feedback-handled marker, so a review
-// nobody answered never qualifies. isHive must accept only the hive's own
-// identity, never a body-based test (FetchPRFeedback passes
-// isHiveIdentityComment). head is the PR's current head; the
-// result's Rerequested says whether the sweep already acted on it.
+// nobody answered never qualifies, unless the hive's own review of the head
+// confirms the reviewer's request is fixed (hiveConfirmation). isHive must
+// accept only the hive's own identity, never a body-based test
+// (FetchPRFeedback passes isHiveIdentityComment). head is the PR's current
+// head; the result's Rerequested says whether the sweep already acted on it.
 func AddressedChangeRequests(raw rawPRConversation, head string, isHuman func(*rawPRCommentAuthor) bool, isHive func(*rawPRCommentAuthor, string) bool) []AddressedChangeRequest {
 	head = strings.ToLower(strings.TrimSpace(head))
 	handledBy := map[string]string{}
@@ -149,7 +150,7 @@ func AddressedChangeRequests(raw rawPRConversation, head string, isHuman func(*r
 		if !feedbackTrustedAssociations[strings.ToUpper(rv.AuthorAssociation)] || HasAttributionTrailer(rv.Body) {
 			continue
 		}
-		points, covered := changeRequestPoints(raw, rv, login, handledBy, hiveComment)
+		points, covered := changeRequestPoints(raw, rv, login, handledBy, hiveComment, hiveConfirmation(raw, rv, login, head, hiveComment))
 		if !covered {
 			continue
 		}
@@ -165,17 +166,80 @@ func AddressedChangeRequests(raw rawPRConversation, head string, isHuman func(*r
 	return out
 }
 
+// hiveConfirmation returns the URL of the hive's review of the current head
+// that confirms reviewer login's change request rv is fixed
+// (hivecommons/hive#23112), or "". On a contributor PR the contributor pushes
+// the fix, so no hive comment carries a feedback-handled marker; the hive's
+// own non-blocking review of the head, submitted after rv and naming the
+// reviewer, is its answer. A hive review that itself requests changes never
+// confirms.
+func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string, hiveComment func(rawPRComment) bool) string {
+	if head == "" {
+		return ""
+	}
+	url := ""
+	for _, hr := range raw.Reviews.Nodes {
+		if !hiveComment(hr) || hr.Commit == nil || !strings.EqualFold(strings.TrimSpace(hr.Commit.OID), head) {
+			continue
+		}
+		state := strings.ToUpper(hr.State)
+		if state == reviewStateChangesRequested {
+			return ""
+		}
+		if (state == "APPROVED" || state == "COMMENTED") && hr.CreatedAt.After(rv.CreatedAt) && confirmsFixed(hr.Body, login) {
+			url = hr.URL
+		}
+	}
+	return url
+}
+
+var (
+	sentenceSplit  = regexp.MustCompile(`[^.!?;\n]+[.!?;\n]*`)
+	fixedWord      = regexp.MustCompile(`\b(fixed|resolved|addressed)\b`)
+	reviewMention  = regexp.MustCompile(`@([A-Za-z0-9_-]+)`)
+	notFixedPhrase = regexp.MustCompile(`\b(not|never|no longer|still|unfixed|unresolved|unaddressed|remains?|cannot|can't|isn't|aren't|wasn't|doesn't|don't|didn't)\b|n't\b`)
+)
+
+// confirmsFixed reports whether body states, in a sentence that @-mentions
+// login as a whole word, that the request is fixed. Negated sentences
+// ("not fixed", "still broken") and questions never confirm.
+func confirmsFixed(body, login string) bool {
+	for _, part := range sentenceSplit.FindAllString(body, -1) {
+		if strings.Contains(part, "?") || !sentenceMentions(part, login) {
+			continue
+		}
+		lower := strings.ToLower(part)
+		if fixedWord.MatchString(lower) && !notFixedPhrase.MatchString(lower) {
+			return true
+		}
+	}
+	return false
+}
+
+// sentenceMentions reports whether s @-mentions login as a whole handle.
+func sentenceMentions(s, login string) bool {
+	for _, m := range reviewMention.FindAllStringSubmatch(s, -1) {
+		if strings.EqualFold(m[1], login) {
+			return true
+		}
+	}
+	return false
+}
+
 // changeRequestPoints lists the points of review rv by login and reports
 // whether every one is handled and at least one by a feedback-handled
 // marker.
-func changeRequestPoints(raw rawPRConversation, rv rawPRComment, login string, handledBy map[string]string, hiveComment func(rawPRComment) bool) ([]AddressedPoint, bool) {
+func changeRequestPoints(raw rawPRConversation, rv rawPRComment, login string, handledBy map[string]string, hiveComment func(rawPRComment) bool, confirmedBy string) ([]AddressedPoint, bool) {
 	var points []AddressedPoint
 	marked := false
 	if strings.TrimSpace(rv.Body) != "" {
 		id := string(PRCommentReview) + ":" + strconv.FormatInt(rv.DatabaseID, 10)
 		reply, ok := handledBy[id]
 		if !ok {
-			return nil, false
+			if confirmedBy == "" {
+				return nil, false
+			}
+			reply = confirmedBy
 		}
 		marked = true
 		points = append(points, AddressedPoint{ID: id, URL: rv.URL, Excerpt: rerequestExcerpt(rv.Body), ReplyURL: reply})
@@ -195,6 +259,8 @@ func changeRequestPoints(raw rawPRConversation, rv rawPRComment, login string, h
 				p.ReplyURL, marked = reply, true
 			} else if reply := hiveReplyAfter(th, rc.CreatedAt, hiveComment); reply != "" {
 				p.ReplyURL = reply
+			} else if confirmedBy != "" {
+				p.ReplyURL = confirmedBy
 			} else if !th.IsResolved {
 				return nil, false
 			}
@@ -310,6 +376,17 @@ func ReviewRerequestedNote(acr AddressedChangeRequest, head string) string {
 // (POST pulls/{n}/requested_reviewers). The effect claim is keyed on the
 // head so a re-request on a new head is a new effect.
 func (c *Client) RerequestReview(ctx context.Context, repo string, number int, reviewer, head string) error {
+	return c.rerequestReview(ctx, repo, number, reviewer, head, "changes-addressed")
+}
+
+// RerequestStaleApproval re-requests the review of a person whose approval
+// predates head (hivecommons/hive#22901), as RerequestReview does for an
+// addressed change request.
+func (c *Client) RerequestStaleApproval(ctx context.Context, repo string, number int, reviewer, head string) error {
+	return c.rerequestReview(ctx, repo, number, reviewer, head, "approval-stale")
+}
+
+func (c *Client) rerequestReview(ctx context.Context, repo string, number int, reviewer, head, reason string) error {
 	if c == nil {
 		return ErrNoGitHubClient
 	}
@@ -323,9 +400,9 @@ func (c *Client) RerequestReview(ctx context.Context, repo string, number int, r
 		Repo:   owner + "/" + repoName,
 		Kind:   effects.KindReviewRequest,
 		Target: strconv.Itoa(number),
-		Inputs: map[string]string{"reviewers": reviewer, "head_sha": strings.ToLower(strings.TrimSpace(head)), "reason": "changes-addressed"},
+		Inputs: map[string]string{"reviewers": reviewer, "head_sha": strings.ToLower(strings.TrimSpace(head)), "reason": reason},
 	}, func(ctx context.Context) (effects.Result, error) {
-		_, _, apiErr := c.client.PullRequests.RequestReviewers(ctx, owner, repoName, number, gh.ReviewersRequest{Reviewers: []string{reviewer}}) // writeback:solicited the reviewer's own change request on this PR, now addressed
+		_, _, apiErr := c.client.PullRequests.RequestReviewers(ctx, owner, repoName, number, gh.ReviewersRequest{Reviewers: []string{reviewer}}) // writeback:solicited the reviewer's own change request (now addressed) or approval (now stale) on this PR
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, apiErr
 	})
 	c.recordNotificationWrite(ctx, notificationWrite{kind: notificationWriteReviewRequest, repo: owner + "/" + repoName, item: number, requested: []string{reviewer}, class: NotificationClassRequiredReview, err: err})

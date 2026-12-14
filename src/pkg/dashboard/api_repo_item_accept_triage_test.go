@@ -29,8 +29,10 @@ type acceptTriageMock struct {
 	added, removed []string
 	created        []string
 	issueReads     int
+	deleteCalls    int
 	failRead       int
-	failRemove     bool
+	failRemove     bool // every DELETE answers 5xx
+	removeFailures int  // this many DELETEs answer 5xx before one succeeds
 	refreshLabels  []string
 	// notes are the bodies of the comments the accept posted.
 	notes []string
@@ -97,13 +99,14 @@ func newAcceptTriageServer(t *testing.T, m *acceptTriageMock) *Server {
 			}
 			_ = json.NewEncoder(w).Encode(label)
 		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/issues/7/labels/"):
-			if m.failRemove {
-				http.Error(w, `{"message":"remove unavailable"}`, http.StatusBadGateway)
-				return
-			}
 			part := strings.TrimPrefix(r.URL.EscapedPath(), "/repos/testorg/testrepo/issues/7/labels/")
 			first, _ := url.PathUnescape(part)
 			second, _ := url.PathUnescape(first)
+			m.deleteCalls++
+			if m.failRemove || m.deleteCalls <= m.removeFailures {
+				http.Error(w, `{"message":"remove unavailable"}`, http.StatusBadGateway)
+				return
+			}
 			m.removed = append(m.removed, second)
 			var remaining []string
 			for _, label := range m.issueLabels {
@@ -192,6 +195,9 @@ func TestRepoItemAcceptTriageAuthorizationAndLabels(t *testing.T) {
 			}
 			if !strings.Contains(entry.Detail, "triage/accepted") || !strings.Contains(entry.Detail, "needs-triage") {
 				t.Fatalf("audit detail = %q", entry.Detail)
+			}
+			if !strings.Contains(entry.Detail, "outcome=applied") {
+				t.Fatalf("audit detail = %q, want outcome=applied", entry.Detail)
 			}
 		}
 	}
@@ -544,7 +550,7 @@ func TestAcceptTriageHandoffFailuresAndConcurrentGates(t *testing.T) {
 		{name: "read failure after write", mock: acceptTriageMock{issueLabels: []string{"needs-triage"}, failRead: 2}, wantStatus: http.StatusBadGateway, wantErrorText: "labels were saved"},
 		{name: "read failure on retry", mock: acceptTriageMock{issueLabels: []string{"triage/accepted", "stage/010-actionable"}, failRead: 2}, wantStatus: http.StatusBadGateway, wantErrorText: "already accepted"},
 		{name: "revoked during refresh", mock: acceptTriageMock{issueLabels: []string{"triage/accepted"}, refreshLabels: []string{"needs-triage"}}, wantStatus: http.StatusBadGateway, wantErrorText: "issue changed"},
-		{name: "label removal failed", mock: acceptTriageMock{issueLabels: []string{"needs-triage"}, failRemove: true}, wantStatus: http.StatusBadGateway},
+		{name: "label removal 5xx after retries", mock: acceptTriageMock{issueLabels: []string{"needs-triage"}, failRemove: true}, wantStatus: http.StatusBadGateway, wantErrorText: "Retrying is safe"},
 		{name: "hold remains", mock: acceptTriageMock{issueLabels: []string{"needs-triage", "hold"}}, wantStatus: http.StatusOK, wantBucket: github.WebhookBucketHeld},
 		{name: "human gate remains", mock: acceptTriageMock{issueLabels: []string{"needs-triage", "needs-human"}}, wantStatus: http.StatusOK, wantBucket: github.WebhookBucketSidelined},
 	} {
@@ -581,6 +587,94 @@ func TestAcceptTriageHandoffFailuresAndConcurrentGates(t *testing.T) {
 				t.Fatalf("added = %q, want %q", got, wantAdded)
 			}
 		})
+	}
+}
+
+// A label DELETE that answers 5xx a couple of times then succeeds is retried
+// within the same click, so Accept triage lands the labels it promised.
+func TestAcceptTriageRetriesLabelDelete5xx(t *testing.T) {
+	mock := &acceptTriageMock{permission: "write", issueLabels: []string{"bug", "needs-triage", "stage/015-triage-needed"}, removeFailures: 1}
+	srv := newAcceptTriageServer(t, mock)
+
+	w := postAcceptTriage(t, srv, "writer", false)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	if mock.deleteCalls != 3 {
+		t.Fatalf("delete calls = %d, want one retry for the first label plus one for the second", mock.deleteCalls)
+	}
+	for _, want := range []string{"bug", "triage/accepted", "stage/010-actionable"} {
+		if !acceptTriageHasLabel(mock.issueLabels, want) {
+			t.Fatalf("final labels = %v, want %s", mock.issueLabels, want)
+		}
+	}
+	for _, gone := range []string{"needs-triage", "stage/015-triage-needed"} {
+		if acceptTriageHasLabel(mock.issueLabels, gone) {
+			t.Fatalf("final labels = %v, %s must be gone", mock.issueLabels, gone)
+		}
+	}
+	var resp repoAcceptTriageResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if !resp.OK || resp.Result == nil || resp.Result.Action != rowActionTriaged {
+		t.Fatalf("response = %+v", resp)
+	}
+}
+
+// After a click that needed a retry, a second click is a no-op: no duplicate
+// label writes and no extra comment.
+func TestAcceptTriageSecondClickAfterRetryIsNoop(t *testing.T) {
+	mock := &acceptTriageMock{permission: "write", issueLabels: []string{"needs-triage"}, removeFailures: 1}
+	srv := newAcceptTriageServer(t, mock)
+
+	w := postAcceptTriage(t, srv, "writer", false)
+	if w.Code != http.StatusOK {
+		t.Fatalf("first click: code=%d body=%s", w.Code, w.Body.String())
+	}
+
+	mock.added, mock.removed = nil, nil
+	prevDeletes := mock.deleteCalls
+	w = postAcceptTriage(t, srv, "writer", false)
+	if w.Code != http.StatusOK {
+		t.Fatalf("retry: code=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp repoAcceptTriageResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	if !resp.AlreadyAccepted || len(mock.added)+len(mock.removed) != 0 || mock.deleteCalls != prevDeletes {
+		t.Fatalf("retry was not a no-op: resp=%+v added=%v removed=%v deletes=%d", resp, mock.added, mock.removed, mock.deleteCalls)
+	}
+}
+
+// When the write truly did not land, the failure names the observed state and
+// says a retry is safe — never the raw "effect outcome uncertain" wrapper, and
+// never a bare "0/1 done" with no outcome.
+func TestAcceptTriageFailureReportsObservedState(t *testing.T) {
+	mock := &acceptTriageMock{permission: "write", issueLabels: []string{"needs-triage"}, failRemove: true}
+	srv := newAcceptTriageServer(t, mock)
+
+	w := postAcceptTriage(t, srv, "writer", false)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{"`needs-triage` is still present", "`triage/accepted` is not on", "Retrying is safe", `"action":"no-effect"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "effect outcome uncertain") || strings.Contains(body, "reconciliation required") {
+		t.Fatalf("body leaks the ledger wrapper: %s", body)
+	}
+	if strings.Contains(body, `"ok":true`) {
+		t.Fatal("a failed write must not report success")
+	}
+	var outcome string
+	for _, entry := range srv.GetAudit().Recent(10) {
+		if entry.Action == acceptTriageAuditAction && strings.Contains(entry.Detail, "outcome=not_applied") {
+			outcome = entry.Detail
+		}
+	}
+	if outcome == "" {
+		t.Fatal("failed acceptance must be audited with outcome=not_applied")
 	}
 }
 

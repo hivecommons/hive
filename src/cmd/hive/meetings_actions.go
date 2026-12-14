@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
+	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
@@ -168,6 +170,79 @@ func meetingSpekExecutor(dest inbox.Destination) actions.Executor {
 	})
 }
 
+// jamSessions is the dashboard's server-side jam session API
+// (dashboard.Server).
+type jamSessions interface {
+	CreateJamSession(opts dashboard.JamSessionOptions) (*dashboard.JamSession, error)
+}
+
+// dashboardJamRelay is the dashboard's queued Send as live.JamRelay.
+type dashboardJamRelay struct{ srv *dashboard.Server }
+
+func (r dashboardJamRelay) SendJamInput(ctx context.Context, sessionID, by, text string) error {
+	return r.srv.SendJamInput(sessionID, by, text)
+}
+
+// jamCreator names who asked for a jam session (its record's creator label
+// and audit actor): the persona people spoke to.
+func jamCreator(cfg *config.Config) string {
+	if p := cfg.Meetings.Persona.Resolve(); p.Enabled && p.DisplayName != "" {
+		return p.DisplayName
+	}
+	return "meetings persona"
+}
+
+// meetingSpekJamExecutor runs an approved Spek session as a SHARED jam
+// session in the dashboard (meetings.persona.actions.spek_jam): the room
+// watches it live in Sessions, Betty relays its turns back into the meeting
+// and the speaker's answers into it (pkg/meetings/live/jam.go), and the
+// session stays after the meeting ends. The draft seeds it exactly like an
+// Inbox item: one untrusted-data envelope file plus the fixed instruction.
+func meetingSpekJamExecutor(cfg *config.Config, jams jamSessions, runner *live.Runner) actions.Executor {
+	return actions.ExecutorFunc(func(ctx context.Context, d actions.Draft) (actions.Result, error) {
+		if jams == nil {
+			return actions.Result{}, errors.New("the dashboard is not available for a jam session")
+		}
+		vendor := cfg.Meetings.Persona.Actions.Resolve().SpekJamVendor
+		it := inbox.Item{Source: meetingDraftSource, ID: d.ID, Title: d.Title}
+		data := inbox.RenderSessionFile(it, inbox.Content{
+			Title: d.Title, Summary: actions.RenderBody(d),
+			Provenance: "hive://meetings/" + d.MeetingID + "/drafts/" + d.ID,
+		}, inbox.SessionFileOptions{SentBy: d.RequestedBy, SentAt: time.Now().UTC()})
+		js, err := jams.CreateJamSession(dashboard.JamSessionOptions{
+			Name:    inbox.SpecName(d.Title),
+			Vendor:  vendor,
+			Creator: jamCreator(cfg),
+			Files:   []dashboard.JamSessionFile{{Name: inbox.SessionFileName(meetingDraftSource, d.ID), Data: data}},
+		})
+		if err != nil {
+			return actions.Result{}, err
+		}
+		if runner != nil {
+			runner.StartJam(d.MeetingID, live.JamInfo{
+				SessionID: js.ID, Name: js.Name, Topic: d.Title, URL: js.URL,
+				LogPath: cruxruntime.UserSessionPlukLogPath(js.ID), Vendor: vendor,
+			})
+		}
+		return actions.Result{URL: js.URL, Note: "started as a shared session in the dashboard"}, nil
+	})
+}
+
+// meetingSpekRoute picks the Spek executor per the live settings: the shared
+// jam session when meetings.persona.actions.spek_jam is on, else the Inbox
+// spek_rfc destination. Read on every approval, so a saved change applies at
+// once.
+func meetingSpekRoute(cfg *config.Config, spek inbox.Destination, jams jamSessions, runner *live.Runner) actions.Executor {
+	headless := meetingSpekExecutor(spek)
+	jam := meetingSpekJamExecutor(cfg, jams, runner)
+	return actions.ExecutorFunc(func(ctx context.Context, d actions.Draft) (actions.Result, error) {
+		if cfg.Meetings.Persona.Actions.Resolve().SpekJam {
+			return jam.Execute(ctx, d)
+		}
+		return headless.Execute(ctx, d)
+	})
+}
+
 // meetingKnowledgeExecutor writes an approved knowledge note to the
 // meetings vault through the same KnowledgeAPI write as meeting notes.
 func meetingKnowledgeExecutor(notes live.NotesSink) actions.Executor {
@@ -213,7 +288,15 @@ type meetingsActionsDeps struct {
 	gh     func() meetingIssueFiler
 	spek   inbox.Destination
 	notes  live.NotesSink
-	logger *slog.Logger
+	// jams is the dashboard's server-side jam session API; nil leaves Spek
+	// drafts on the headless agent path even with spek_jam on. jamRelay
+	// sends meeting speech into a shared session (the same server).
+	jamRelay live.JamRelay
+	jams     jamSessions
+	logger   *slog.Logger
+	// gaps, when set, resolves a knowledge gap when its filed item is
+	// created (meetings.persona.gaps).
+	gaps *betty.GapStore
 }
 
 // newMeetingsActions opens the queue (<meetings.data_dir>/actions.json)
@@ -229,7 +312,7 @@ func newMeetingsActions(d meetingsActionsDeps) *actions.Service {
 		Executors: map[actions.Type]actions.Executor{
 			actions.TypeIssue:     meetingIssueExecutor(d.gh, false),
 			actions.TypeRFC:       meetingIssueExecutor(d.gh, true),
-			actions.TypeSpek:      meetingSpekExecutor(d.spek),
+			actions.TypeSpek:      meetingSpekRoute(cfg, d.spek, d.jams, d.runner),
 			actions.TypeKnowledge: meetingKnowledgeExecutor(d.notes),
 		},
 		Settings: func() actions.Settings { return meetingsActionSettings(cfg) },
@@ -241,9 +324,22 @@ func newMeetingsActions(d meetingsActionsDeps) *actions.Service {
 		}
 		return nil
 	}
+	if d.gaps != nil {
+		// Creating the item that fills a gap resolves it.
+		svc.SetOnDone(func(dr actions.Draft) {
+			if err := d.gaps.ResolveByItem(dr.ID); err != nil && d.logger != nil {
+				d.logger.Warn("[meetings] knowledge gap not resolved", "draft", dr.ID, "error", err)
+			}
+		})
+	}
 	if d.runner != nil {
 		svc.SetAnnouncer(d.runner)
 		d.runner.SetPersonaActions(meetingDraftSinks(svc, cfg.Dashboard.PublicURL))
+		// The jam relay sends meeting speech into a shared session through
+		// the dashboard's queued Send.
+		if d.jamRelay != nil {
+			d.runner.SetJamRelay(d.jamRelay)
+		}
 	}
 	return svc
 }
@@ -256,7 +352,7 @@ func (b *boot) wireMeetingsActions(store *meetings.Store) {
 		notes = live.KnowledgeNotes{API: b.knowledgeAPI}
 	}
 	svc := newMeetingsActions(meetingsActionsDeps{
-		cfg: b.cfg, store: store, runner: b.meetingsLive, logger: b.logger, notes: notes,
+		cfg: b.cfg, store: store, runner: b.meetingsLive, logger: b.logger, notes: notes, gaps: b.meetingsGaps,
 		gh: func() meetingIssueFiler {
 			if b.ghClient == nil {
 				return nil
@@ -264,11 +360,30 @@ func (b *boot) wireMeetingsActions(store *meetings.Store) {
 			return b.ghClient
 		},
 		spek: spekDestination(dashboard.NewInboxDestinations(b.cfg, b.kickAgent)),
+		jams: jamSessionsOf(b), jamRelay: jamRelayOf(b),
 	})
 	if svc != nil {
 		b.cleanup.push(svc.Wait)
 		b.dashSrv.SetMeetingsActionsService(&meetingsActions{svc: svc})
 	}
+}
+
+// jamSessionsOf and jamRelayOf hand the meeting queue the dashboard server:
+// the jam session's creator and its relay. With sessions disabled on the
+// hive, CreateJamSession refuses at approval time with the reason on the
+// draft, which is the feedback the operator needs.
+func jamSessionsOf(b *boot) jamSessions {
+	if b.dashSrv == nil {
+		return nil
+	}
+	return b.dashSrv
+}
+
+func jamRelayOf(b *boot) live.JamRelay {
+	if b.dashSrv == nil {
+		return nil
+	}
+	return dashboardJamRelay{srv: b.dashSrv}
 }
 
 // kickAgent sends a prompt to a named agent (the Inbox's kick path).

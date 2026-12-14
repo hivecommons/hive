@@ -25,10 +25,47 @@ Run-stage completions reported by a v6 spoke also count as recent output, so
 a hive doing a long design/spec workflow does not go red merely because its
 current production is happening inside a run instead of as a repo write.
 
+Hosted hives also have a hub-side pod availability check. A hosted hive with
+no ready pod past the threshold is red even when its heartbeat is offline.
+Set the hub environment variable `HIVE_HOSTED_POD_NO_READY_THRESHOLD` to a Go
+duration such as `30m`; the default is `15m`. The reason and node, when
+available, appear in the WHY chip for hub admins; other users see only that
+no pod is ready. `/api/saas/my-hives` entries carry this as `hostedPodIncident`
+(`reason`, `node`, `since`, `csiCorrelated`; `reason`, `node` and
+`csiCorrelated` are admin-only). A
+FailedMount affecting two or more hives on the same node is flagged as a
+likely node or CSI problem. The operator is notified once per observed
+incident; a ready pod clears the incident. A hub crash between notification
+delivery and recording it can result in a duplicate.
+The poller's fast path selects pods with `app=hive,hive-id=<id>`. A Deployment
+provisioned before the `hive-id` label existed keeps that older pod template —
+image upgrades patch the image only — so the filtered list can come back empty
+while a pod is running. Two things keep that from reading as an outage (#21227):
+
+- **Fallback.** When the filtered list is empty, the poller re-lists `app=hive`
+  in the hive's **own** namespace and reports what it actually found: no pods
+  (still "No hive pods"), pods present but missing `hive-id`, or pods that are
+  present but not Ready with the specific reason. A pod in any other namespace
+  is never counted as this hive's, and a Ready pod is never reported as missing,
+  whatever its labels say. The polling path only reads.
+- **Startup backfill.** At hub startup the hub checks each reachable hosted
+  hive's Deployment pod template; when `hive-id` is absent it labels the running
+  pods only. It deliberately does **not** patch the template, because that would
+  change the pod-template hash and roll a customer hive. The backfill records a
+  durable note in `/data/saas/hosted-pod-label-backfill.json` stating that the
+  template still needs a maintenance-window fix. The pod label is lost whenever
+  the pod is recreated, so the poller fallback stays in place regardless.
+
+The hub's cluster credentials need permission to list pods and core
+Kubernetes events in hosted namespaces. Without event access, readiness
+remains visible but FailedMount attribution and correlation are unavailable.
+Notifications use the hub's existing `HIVE_NTFY_SERVER` and `HIVE_NTFY_TOPIC`
+settings. Failed deliveries are retried while the incident remains active.
+
 This is a different check from
 [dashboard route and health checks](health-checks.md), which covers HTTP
 probes of the dashboard URL. A hive can pass every route probe and still be
-red here, because the verdict measures *output*, not *reachability*.
+red here because its output is stale or its hosted pod is not ready.
 
 It is also distinct from [fleet drift signals](fleet-drift-signals.md), the
 per-hive deviation badges on My Hives (`heartbeat-stale`, `duplicate-spoke`,

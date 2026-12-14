@@ -208,3 +208,62 @@ func TestPRPushTarget(t *testing.T) {
 		t.Fatalf("nil client err = %v", err)
 	}
 }
+
+// Signed commits (#21145): the sandbox path opens its PRs here, not through
+// the pr-request watcher, so this is the only place a sandbox PR can be born
+// on a GitHub-signed commit. The branch must be re-authored BEFORE the PR is
+// created; the rewrite is diff-based, so it also covers merge commits the
+// reconcile pass's linear-history rewrite cannot express.
+func TestCreateAgentPRSignedCommits_ReauthorsBranchBeforeOpening(t *testing.T) {
+	m := newSignedMock(t)
+	srv := m.server()
+	defer srv.Close()
+	c := signedTestClient(t, srv.URL, true)
+	c.SetAttributionResolver(func(agent string) InvocationMeta {
+		return InvocationMeta{Agent: agent, Backend: "claude", Model: "sonnet"}
+	})
+	var opened bool
+	create := func(_ context.Context, _, _, _, _, _ string) (CreatePRResult, error) {
+		opened = true
+		return CreatePRResult{Number: 77}, nil
+	}
+	res, err := c.createAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "main", "[quality] t", "b", create)
+	if err != nil {
+		t.Fatalf("PR should have opened: %+v, %v", res, err)
+	}
+	if !opened {
+		t.Fatal("the create call never ran")
+	}
+	// The re-author happened, and BEFORE the PR was opened.
+	iGraph := m.callIndex("POST /graphql")
+	iPatch := m.callIndex("PATCH /repos/o/r/git/refs/heads/quality/onb-2654-storage")
+	if iGraph < 0 || iPatch < 0 {
+		t.Fatalf("the branch was never re-authored as a signed commit:\n%s", strings.Join(m.calls, "\n"))
+	}
+	if !(iGraph < iPatch) {
+		t.Errorf("mutation (%d) must precede the head update (%d):\n%s", iGraph, iPatch, strings.Join(m.calls, "\n"))
+	}
+	if m.refPatch == nil || m.refPatch["sha"] != "5190ed0000000000000000000000000000000000" {
+		t.Errorf("head must be force-updated to the signed oid, got %v", m.refPatch)
+	}
+}
+
+// With the toggle off the sandbox path must not touch the branch at all.
+func TestCreateAgentPRSignedCommits_OffTouchesNothing(t *testing.T) {
+	m := newSignedMock(t)
+	srv := m.server()
+	defer srv.Close()
+	c := signedTestClient(t, srv.URL, false)
+	c.SetAttributionResolver(func(agent string) InvocationMeta {
+		return InvocationMeta{Agent: agent, Backend: "claude", Model: "sonnet"}
+	})
+	create := func(_ context.Context, _, _, _, _, _ string) (CreatePRResult, error) {
+		return CreatePRResult{Number: 77}, nil
+	}
+	if _, err := c.createAgentPR(context.Background(), "quality", "o/r", "quality/onb-2654-storage", "main", "[quality] t", "b", create); err != nil {
+		t.Fatal(err)
+	}
+	if m.callIndex("POST /graphql") >= 0 {
+		t.Fatalf("no mutation may run with the toggle off:\n%s", strings.Join(m.calls, "\n"))
+	}
+}

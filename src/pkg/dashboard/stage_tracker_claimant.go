@@ -19,12 +19,17 @@ import (
 // (Login is the GitHub login). Since is when they took it when known;
 // Source says where the identity was read from.
 type StageTrackerClaimant struct {
-	Kind   string     `json:"kind"`
-	Login  string     `json:"login,omitempty"`
-	Agent  string     `json:"agent,omitempty"`
-	Hive   string     `json:"hive,omitempty"`
-	Since  *time.Time `json:"since,omitempty"`
-	Source string     `json:"source"`
+	Kind  string     `json:"kind"`
+	Login string     `json:"login,omitempty"`
+	Agent string     `json:"agent,omitempty"`
+	Hive  string     `json:"hive,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	// ExpiresAt is when the holder's claim lapses unless renewed. It is
+	// carried only for ledger claims (the claim itself knows its lease);
+	// marker, assignee and author derivations leave it empty, and the phone
+	// row then never paints a stale-claim tint it cannot justify.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Source    string     `json:"source"`
 }
 
 const (
@@ -76,6 +81,9 @@ func stageTrackerIssueClaimant(in stageTrackerClaimInputs) *StageTrackerClaimant
 		out := &StageTrackerClaimant{Source: claimantSourceClaimLedger, Since: in.Since}
 		if !c.ClaimedAt.IsZero() {
 			out.Since = timePtr(c.ClaimedAt)
+		}
+		if !c.ExpiresAt.IsZero() {
+			out.ExpiresAt = timePtr(c.ExpiresAt)
 		}
 		switch c.Kind {
 		case claims.KindAgent:

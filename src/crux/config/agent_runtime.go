@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -252,7 +253,7 @@ const ClaudeBackend = "claude"
 var ReasoningEffortsByBackend = map[string][]string{
 	"cline":       {"none", "low", "medium", "high", "xhigh"},
 	"codex":       {"minimal", "low", "medium", "high", "xhigh"},
-	"agy":         {"low", "medium", "high"},
+	"agy":         {"low", "medium", "high", "xhigh", "max"},
 	ClaudeBackend: {ClaudeEffortLow, ClaudeEffortMedium, ClaudeEffortHigh, ClaudeEffortXHigh, ClaudeEffortMax},
 }
 
@@ -293,6 +294,42 @@ func ValidateReasoningEffort(backend, effort string) error {
 		effort, backend, strings.Join(accepted, ", "))
 }
 
+// LiteLLMDefaultReasoningEfforts are the levels offered for a LiteLLM model
+// that advertises reasoning-effort support without listing its levels
+// (hivecommons/hive#21416). They are the OpenAI `reasoning_effort` values
+// every reasoning model accepts.
+var LiteLLMDefaultReasoningEfforts = []string{"low", "medium", "high"}
+
+// HasModelReasoningEffort reports whether backend's effort vocabulary comes
+// from the selected model rather than from ReasoningEffortsByBackend. A
+// litellm agent's effort is sent as `reasoning_effort` on each gateway
+// request, so which values exist depends on what the gateway advertises for
+// that model (hivecommons/hive#21416).
+func HasModelReasoningEffort(backend string) bool {
+	return backend == GatewayKindLiteLLM
+}
+
+// ValidateModelReasoningEffort is ValidateReasoningEffort for a backend whose
+// levels belong to the model (HasModelReasoningEffort): levels are the values
+// the gateway advertises for model. Empty effort is always valid (the
+// gateway's own default); a model that advertises no levels has no effort
+// control.
+func ValidateModelReasoningEffort(backend, model, effort string, levels []string) error {
+	if effort == "" {
+		return nil
+	}
+	if len(levels) == 0 {
+		return fmt.Errorf("model %q on backend %s does not advertise reasoning-effort support", model, backend)
+	}
+	for _, v := range levels {
+		if v == effort {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid reasoning effort %q for %s model %q (accepted: %s)",
+		effort, backend, model, strings.Join(levels, ", "))
+}
+
 const (
 	ReviewModelsFallbackPinned        = "pinned"
 	ReviewModelsFallbackSkip          = "skip"
@@ -302,6 +339,9 @@ const (
 type ReviewModelPoolEntry struct {
 	Backend string `yaml:"backend" json:"backend,omitempty"`
 	Model   string `yaml:"model" json:"model,omitempty"`
+	// Effort is the reasoning effort the review sub-agent is told to run
+	// Model at (hivecommons/hive#21582). Empty leaves the backend's default.
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 }
 
 type ReviewModelsConfig struct {
@@ -554,12 +594,42 @@ func (a *AgentConfig) SandboxNetworkMode(global AgentSandboxConfig) string {
 }
 
 // SandboxTimeoutS returns the per-agent timeout override, then the global
-// timeout. Non-positive values let the executor use its default.
+// timeout. Zero means "not set": EffectiveSandboxTimeoutS decides the default.
 func (a *AgentConfig) SandboxTimeoutS(global AgentSandboxConfig) int {
 	if a != nil && a.Sandbox != nil && a.Sandbox.TimeoutS > 0 {
 		return a.Sandbox.TimeoutS
 	}
 	return global.TimeoutS
+}
+
+// EffectiveSandboxTimeoutS is the run timeout a kick actually uses: the
+// per-agent override, then the hive-wide agent_sandbox.timeout_s, then
+// AgentSandboxTimeoutEnv, then DefaultSandboxTimeoutS. Explicit config always
+// beats the env default. The result is clamped to the validated bounds so a
+// value written before validation existed cannot disable the cap.
+func (a *AgentConfig) EffectiveSandboxTimeoutS(global AgentSandboxConfig) int {
+	return a.effectiveSandboxTimeoutS(global, os.Getenv)
+}
+
+func (a *AgentConfig) effectiveSandboxTimeoutS(global AgentSandboxConfig, getenv func(string) string) int {
+	seconds := a.SandboxTimeoutS(global)
+	if seconds <= 0 {
+		if raw := strings.TrimSpace(getenv(AgentSandboxTimeoutEnv)); raw != "" {
+			if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+				seconds = v
+			}
+		}
+	}
+	if seconds <= 0 {
+		return DefaultSandboxTimeoutS
+	}
+	if seconds < MinSandboxTimeoutS {
+		return MinSandboxTimeoutS
+	}
+	if seconds > MaxSandboxTimeoutS {
+		return MaxSandboxTimeoutS
+	}
+	return seconds
 }
 
 // SandboxPublishVerify returns the publish preflight commands for the agent:
@@ -750,6 +820,19 @@ func (r RotationConfig) EffectiveHighVolumeCadenceS() int {
 		return r.HighVolumeCadenceS
 	}
 	return defaultHighVolumeCadenceS
+}
+
+// defaultRotationFallbackHoldS is the fallback ladder hold window when unset.
+const defaultRotationFallbackHoldS = 3600
+
+// EffectiveFallbackHold returns how long an agent stays on a fallback ladder
+// target before its own backend and model are restored, defaulting to one
+// hour.
+func (r RotationConfig) EffectiveFallbackHold() time.Duration {
+	if r.FallbackHoldS > 0 {
+		return time.Duration(r.FallbackHoldS) * time.Second
+	}
+	return defaultRotationFallbackHoldS * time.Second
 }
 
 // Threshold scaling curves (GovernorConfig.ThresholdScaling).
@@ -1087,7 +1170,7 @@ func IsInferenceBackend(backend string) bool {
 // a backend here without also updating the shell side (or, if it genuinely
 // belongs on only one side, documenting why in cliBackendExceptions) fails
 // that test.
-var CLIBackends = []string{"claude", "copilot", "goose", "codex", "pi", "bob", "aider", "gemini", "agy", "opencode", "kilo", "muse", "omp", "openhands", "omnigent", "cline"}
+var CLIBackends = []string{"claude", "copilot", "goose", "codex", "pi", "bob", "aider", "gemini", "agy", "opencode", "kilo", "muse", "omp", "openhands", "omnigent", "cline", "qwen", "crush", "droid", "codewhale", "kiro", "grok", "hermes"}
 
 // IsCLIBackend returns true if the backend launches an agentic CLI binary.
 func IsCLIBackend(backend string) bool {

@@ -152,7 +152,7 @@
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         await loadConfigData('agent', agent);
         if (_configState.dirty.general) {
-          ['sandboxImage', 'sandboxRuntime', 'sandboxJob', 'sandboxCopyFrom', 'sandboxEnabled'].forEach(k => { delete _configState.dirty.general[k]; });
+          ['sandboxImage', 'sandboxRuntime', 'sandboxTimeoutS', 'sandboxJob', 'sandboxCopyFrom', 'sandboxEnabled'].forEach(k => { delete _configState.dirty.general[k]; });
         }
         showToast('Sandbox settings copied from ' + sel.value, 'success');
         renderConfigTab('General');
@@ -194,6 +194,10 @@
        settings parity guard (settings_parity_test.go) finds every leaf. */
     const SANDBOX_SCHED_YAML = {
       hive: {
+        // The run/kick deadline, not a Job setting: kept beside the other
+        // timeouts so the operator finds it where they look for them
+        // (hivecommons/hive#21425).
+        runTimeoutS: 'agent_sandbox.timeout_s',
         nodeSelector: 'agent_sandbox.job.node_selector.<key>',
         podLabels: 'agent_sandbox.job.pod_labels.<key>',
         podAnnotations: 'agent_sandbox.job.pod_annotations.<key>',
@@ -213,6 +217,7 @@
         setupTotalTimeoutS: 'agent_sandbox.setup.total_timeout_s',
       },
       agent: {
+        runTimeoutS: 'agents.<key>.sandbox.timeout_s',
         nodeSelector: 'agents.<key>.sandbox.job.node_selector.<key>',
         podLabels: 'agents.<key>.sandbox.job.pod_labels.<key>',
         podAnnotations: 'agents.<key>.sandbox.job.pod_annotations.<key>',
@@ -358,6 +363,21 @@
       return { value: n, errors: [] };
     }
 
+    /* The agent run timeout shares the server's bounds (crux/config
+       MinSandboxTimeoutS/MaxSandboxTimeoutS): 0 means "use the default",
+       anything explicit is 60 s to 6 hours. */
+    const SANDBOX_RUN_TIMEOUT_MIN_S = 60;
+    const SANDBOX_RUN_TIMEOUT_MAX_S = 6 * 60 * 60;
+
+    function sandboxParseRunTimeout(text) {
+      const parsed = sandboxParseSeconds(text);
+      if (parsed.errors.length) return parsed;
+      if (parsed.value !== 0 && (parsed.value < SANDBOX_RUN_TIMEOUT_MIN_S || parsed.value > SANDBOX_RUN_TIMEOUT_MAX_S)) {
+        return { value: parsed.value, errors: ['0 (default) or between ' + SANDBOX_RUN_TIMEOUT_MIN_S + ' and ' + SANDBOX_RUN_TIMEOUT_MAX_S + ' seconds'] };
+      }
+      return parsed;
+    }
+
     function sandboxParseListenAddr(text) {
       const s = String(text || '').trim();
       if (s && !/^(\[[0-9A-Fa-f:.]+\]|[^:\s]*):[0-9]+$/.test(s)) return { value: s, errors: ['host:port, for example :8443'] };
@@ -490,7 +510,13 @@
       const wholesaleNote = agent
         ? "An agent with any Job setting of its own uses its own node selector, resources, tolerations and service account instead of the hive-wide ones."
         : 'An agent with its own Job block uses its own node selector, resources, tolerations and service account instead of these.';
-      let html = `<div class="settings-subsection-title mt-4">Job scheduling and resources</div>
+      const runTimeoutS = agent ? (d.sandboxTimeoutS || '') : (d.agentSandboxTimeoutS || '');
+      const runTimeoutEffective = agent && d.sandboxTimeoutEffective ? 'in effect: ' + d.sandboxTimeoutEffective : '2700 (45 min)';
+      const runTimeoutHelp = 'Caps one whole agent run: workspace preparation, any setup step and the agent turn. Default 2700 s (45 min); 0 or empty uses the default; accepted range 60-21600 s. Raise it when a run needs longer to find and report its blocker. This is NOT Job TTL (how long a finished Job is kept for inspection) and not continuous_turn_ceiling (how long continuous mode waits for a turn-end signal).';
+      let html = `<div class="settings-subsection-title mt-4">Agent run timeout</div>
+          <p class="config-help">The deadline a kick's run is cut off at. A timeout records what phase it reached, its last activity and a kick log, and the agent's next kick gets those runs as a postmortem.</p>
+          ${sandboxSchedInput(scope, 'runTimeoutS', 'Agent run timeout (seconds)', y.runTimeoutS, runTimeoutS, runTimeoutEffective, runTimeoutHelp, 'number')}
+          <div class="settings-subsection-title mt-4">Job scheduling and resources</div>
           <p class="config-help">Where the sandbox Job may run and what it asks the cluster for (runtime <code>job</code> only). ${wholesaleNote}</p>
           ${agent ? sandboxEffectiveHtml(d) : ''}
           ${sandboxSchedTextarea(scope, 'nodeSelector', 'Node selector', y.nodeSelector, sandboxMapText(own.nodeSelector), inherited('nodeSelector', sandboxMapText(eff.nodeSelector)) || 'accelerator=spyre', 'One Kubernetes node label per line, <code>key=value</code>. The Job only runs on nodes carrying every label. Avoid <code>kubernetes.io/hostname</code>: it pins one node and defeats the preflight retry.', 3)}
@@ -556,6 +582,10 @@
       if (read('tolerations') != null) take('tolerations', sandboxParseTolerationLines(read('tolerations')), v => { staged.tolerations = v; });
       if (read('imagePullSecrets') != null) take('imagePullSecrets', sandboxParseNameLines(read('imagePullSecrets')), v => { staged.imagePullSecrets = v; });
       if (read('scheduleTimeoutS') != null) take('scheduleTimeoutS', sandboxParseSeconds(read('scheduleTimeoutS')), v => { staged.scheduleTimeoutS = v; });
+      // The run timeout is not a Job field: hive-wide it is the security
+      // section's agentSandboxTimeoutS, per-agent it is sandboxTimeoutS.
+      let runTimeoutS;
+      if (read('runTimeoutS') != null && take('runTimeoutS', sandboxParseRunTimeout(read('runTimeoutS')), v => { runTimeoutS = v; }) === false) runTimeoutS = undefined;
 
       let preflight;
       let preflightOk = true;
@@ -599,10 +629,12 @@
       if (agent) {
         const prev = (_configState.dirty.general || {}).sandboxJob || {};
         markDirty('general', 'sandboxJob', Object.assign({}, prev, staged));
+        if (runTimeoutS !== undefined) markDirty('general', 'sandboxTimeoutS', runTimeoutS);
         if (preflight !== undefined && preflightOk) markDirty('general', 'sandboxPreflight', preflight);
         if (setup !== undefined && setupOk) markDirty('general', 'sandboxSetup', setup);
         return;
       }
+      if (runTimeoutS !== undefined) markDirty('security', 'agentSandboxTimeoutS', runTimeoutS);
       const keys = { nodeSelector: 'agentSandboxJobNodeSelector', podLabels: 'agentSandboxJobPodLabels', podAnnotations: 'agentSandboxJobPodAnnotations', resources: 'agentSandboxJobResources', tolerations: 'agentSandboxJobTolerations', imagePullSecrets: 'agentSandboxJobImagePullSecrets', scheduleTimeoutS: 'agentSandboxJobScheduleTimeoutS' };
       Object.keys(staged).forEach(k => markDirty('security', keys[k], staged[k]));
       if (preflight !== undefined && preflightOk) markDirty('security', 'agentSandboxPreflight', preflight);

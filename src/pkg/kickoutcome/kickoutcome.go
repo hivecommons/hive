@@ -6,8 +6,9 @@
 // or the turn ended with nothing visible. The Store records, per kick, who or
 // what triggered it, when it started and ended, and the raw signals the hive
 // already has about it: the turn-end classification, a kick refusal, a pull
-// request opened through the relay, a branch pushed or an item commented on
-// through the relay. The outcome is DERIVED from those signals when it is read
+// request opened, a branch pushed, an issue filed, or an item closed, claimed,
+// commented on, asked for review, edited or labelled through the relay. The
+// outcome is DERIVED from those signals when it is read
 // (Derive), so a signal that arrives late (the relay opens a pull request after
 // the turn ends) upgrades the outcome, and a kick no signal speaks for is
 // reported as ended_no_visible_action, never guessed.
@@ -31,7 +32,14 @@ import (
 const (
 	KindOpenedPR             = "opened_pr"
 	KindPushedCommit         = "pushed_commit"
+	KindReviewed             = "reviewed"
+	KindFiledIssue           = "filed_issue"
+	KindClosed               = "closed"
+	KindClaimed              = "claimed"
 	KindCommented            = "commented"
+	KindRequestedReview      = "requested_review"
+	KindEditedPR             = "edited_pr"
+	KindLabelled             = "labelled"
 	KindRecordedBeads        = "recorded_beads"
 	KindStoodDown            = "stood_down"
 	KindRefused              = "refused"
@@ -68,8 +76,9 @@ const (
 	MaxActorRunes = 64
 	// MaxRefRunes caps a URL, branch or sha.
 	MaxRefRunes = 300
-	// ActionGrace is how long after a turn ended a pull request, push or
-	// comment is still attributed to it: the relay acts after the turn.
+	// ActionGrace is how long after a turn ended a pull request, push,
+	// comment or other relay write is still attributed to it: the relay acts
+	// after the turn.
 	ActionGrace = 15 * time.Minute
 	// RunningCeiling is how long a kick with no turn-end signal is still
 	// called running; past it the hive cannot tell and says
@@ -98,18 +107,35 @@ type Record struct {
 	// RefusalReason the quoted text behind it (sanitized).
 	RefusalCode   string `json:"refusal_code,omitempty"`
 	RefusalReason string `json:"refusal_reason,omitempty"`
-	// PR, push and comment signals, each with the time it was seen.
+	// PR, push, review and comment signals, each with the time it was seen.
 	PRURL      string     `json:"pr_url,omitempty"`
 	PRNumber   int        `json:"pr_number,omitempty"`
 	PRAt       *time.Time `json:"pr_at,omitempty"`
 	PushBranch string     `json:"push_branch,omitempty"`
 	PushSHA    string     `json:"push_sha,omitempty"`
 	PushAt     *time.Time `json:"push_at,omitempty"`
+	ReviewAt   *time.Time `json:"review_at,omitempty"`
 	CommentAt  *time.Time `json:"comment_at,omitempty"`
+	// The relay's other writes for the agent (hivecommons/hive#23125), the
+	// first of each kind.
+	IssueFiled      *Write `json:"issue_filed,omitempty"`
+	Closed          *Write `json:"closed,omitempty"`
+	Claimed         *Write `json:"claimed,omitempty"`
+	ReviewRequested *Write `json:"review_requested,omitempty"`
+	PREdited        *Write `json:"pr_edited,omitempty"`
+	Labelled        *Write `json:"labelled,omitempty"`
 	// Beads is the agent's bead activity in the kick's window. It is not
 	// persisted: the host fills it from the agent's bead store when it
 	// reads the record (hivecommons/hive#20368).
 	Beads *BeadActivity `json:"-"`
+}
+
+// Write is one relay write on an issue or pull request: the item it touched
+// and when.
+type Write struct {
+	Repo   string    `json:"repo,omitempty"`
+	Number int       `json:"number,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // BeadActivity counts the beads an agent created and closed during a kick.
@@ -133,11 +159,13 @@ type Outcome struct {
 
 // Derive concludes what a kick came to from its signals alone. latest says it
 // is the agent's most recent kick (only that one can still be running). The
-// order is the strength of the evidence: a refusal means nothing ran; a pull
-// request, push or comment is visible GitHub activity; a bead the agent
-// created or closed is visible in its own store; a stand-down is the agent's
-// own statement; a turn that ended with none of those, or a kick that
-// can no longer be told apart from one that ended, is ended_no_visible_action.
+// order is the strength of the evidence: a refusal means nothing ran; a relay
+// write is visible GitHub activity, the most consequential first (a pull
+// request, a push, a review, a filed issue, a close, a claim, a comment, a review
+// request, a pull request edit, a label); a bead the agent created or closed
+// is visible in its own store; a stand-down is the agent's own statement; a
+// turn that ended with none of those, or a kick that can no longer be told
+// apart from one that ended, is ended_no_visible_action.
 func Derive(r Record, now time.Time, latest bool) Outcome {
 	switch {
 	case r.RefusalCode != "":
@@ -146,8 +174,22 @@ func Derive(r Record, now time.Time, latest bool) Outcome {
 		return Outcome{Kind: KindOpenedPR, At: *r.PRAt}
 	case r.PushAt != nil:
 		return Outcome{Kind: KindPushedCommit, At: *r.PushAt}
+	case r.ReviewAt != nil:
+		return Outcome{Kind: KindReviewed, At: *r.ReviewAt}
+	case r.IssueFiled != nil:
+		return Outcome{Kind: KindFiledIssue, At: r.IssueFiled.At}
+	case r.Closed != nil:
+		return Outcome{Kind: KindClosed, At: r.Closed.At}
+	case r.Claimed != nil:
+		return Outcome{Kind: KindClaimed, At: r.Claimed.At}
 	case r.CommentAt != nil:
 		return Outcome{Kind: KindCommented, At: *r.CommentAt}
+	case r.ReviewRequested != nil:
+		return Outcome{Kind: KindRequestedReview, At: r.ReviewRequested.At}
+	case r.PREdited != nil:
+		return Outcome{Kind: KindEditedPR, At: r.PREdited.At}
+	case r.Labelled != nil:
+		return Outcome{Kind: KindLabelled, At: r.Labelled.At}
 	case r.Beads != nil && r.Beads.Created+r.Beads.Closed > 0:
 		return Outcome{Kind: KindRecordedBeads, At: r.Beads.At}
 	case r.EndedAt != nil && r.TurnKind == turnStandDown:

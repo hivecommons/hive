@@ -39,7 +39,7 @@ const (
 )
 
 func configSurfaceWriteOps() []WriteOp {
-	return []WriteOp{issueFilterOp{}, sentinelSettingsOp{}, labelDrivenOp{}, stageLabelsOp{}}
+	return []WriteOp{issueFilterOp{}, sentinelSettingsOp{}, labelDrivenOp{}, stageLabelsOp{}, filedForHelpReleaseOp{}, projectReposOp{}, upstreamWatchOp{}}
 }
 
 type issueFilterOp struct{}

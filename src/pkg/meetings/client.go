@@ -394,6 +394,13 @@ type confirmArgs struct {
 	Confirm   bool   `json:"confirm"`
 }
 
+// sayQueuedArgs is say with confirm:false (quorum 0.6.0+).
+type sayQueuedArgs struct {
+	MeetingID string `json:"meeting_id"`
+	Text      string `json:"text"`
+	Confirm   bool   `json:"confirm"`
+}
+
 // DeliveryConfirmed is chat.post's delivery when the platform reported the
 // line in the meeting.
 const DeliveryConfirmed = "confirmed"
@@ -413,6 +420,33 @@ func (c *Client) ChatPostConfirmed(ctx context.Context, nativeID, text string) (
 	return r.Delivery == DeliveryConfirmed, nil
 }
 
+// ChatPostWithID calls chat.post without waiting for delivery and returns
+// the platform's message id for the line, when it reports one (quorum with
+// chat.edit). An older Quorum posts the line and reports no id, so the
+// caller keeps its static line; a nil error means the line was accepted.
+func (c *Client) ChatPostWithID(ctx context.Context, nativeID, text string) (string, error) {
+	var r struct {
+		MessageID string `json:"message_id"`
+	}
+	if err := c.Call(ctx, "chat.post", confirmArgs{nativeID, text, false}, &r); err != nil {
+		return "", err
+	}
+	return r.MessageID, nil
+}
+
+// chatEditArgs is chat.edit's arguments (quorum with chat.edit).
+type chatEditArgs struct {
+	MeetingID string `json:"meeting_id"`
+	MessageID string `json:"message_id"`
+	Text      string `json:"text"`
+}
+
+// ChatEdit calls chat.edit: it replaces a line chat.post posted, by the
+// message id chat.post returned.
+func (c *Client) ChatEdit(ctx context.Context, nativeID, messageID, text string) error {
+	return c.Call(ctx, "chat.edit", chatEditArgs{nativeID, messageID, text}, nil)
+}
+
 // Say calls say.
 func (c *Client) Say(ctx context.Context, nativeID, text string) error {
 	_, err := c.SayTimed(ctx, nativeID, text)
@@ -425,6 +459,19 @@ func (c *Client) Say(ctx context.Context, nativeID, text string) error {
 func (c *Client) SayTimed(ctx context.Context, nativeID, text string) (SayResult, error) {
 	var r SayResult
 	err := c.Call(ctx, "say", textArgs{nativeID, text}, &r)
+	return r, err
+}
+
+// SayQueued calls say with confirm:false (quorum 0.6.0+): the call returns
+// at the line's first audio instead of waiting for it to be spoken, so a
+// caller streaming a reply sentence by sentence can send the next line
+// while this one is still being spoken. Quorum keeps the order: lines of
+// one meeting play one after another, and meeting.leave still drains every
+// queued line. A Quorum without the field ignores it and waits as before,
+// so the older behaviour is the degradation, never an error.
+func (c *Client) SayQueued(ctx context.Context, nativeID, text string) (SayResult, error) {
+	var r SayResult
+	err := c.Call(ctx, "say", sayQueuedArgs{nativeID, SpeechText(text), false}, &r)
 	return r, err
 }
 

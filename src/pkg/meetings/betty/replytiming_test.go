@@ -79,7 +79,7 @@ func TestAckDelayIsLongerForFastSources(t *testing.T) {
 	}}
 	live := fakeRetriever{hits: []Snippet{{Source: HiveStatusSource, Title: "The hive right now", Text: "Open now: 40 issues."}}}
 	fast := newRig(t, s, llm, live)
-	fast.e.Observe(Line{Who: "Bo", Text: "Betty, how many open issues are there?", Spoken: true})
+	fast.e.Observe(Line{Who: "Bo", Text: "Betty, which agents are running?", Spoken: true})
 	// Past the plain delay, short of the widened one: still no ack.
 	fast.none(delay + delay/2)
 	close(release)

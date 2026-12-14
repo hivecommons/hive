@@ -11,9 +11,15 @@ import (
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/forgestate"
+	"github.com/hivecommons/hive/pkg/gfi"
 )
 
 var ErrReporterConfirmationRequired = errors.New("reporter confirmation required before closing human-filed bug issue")
+
+// ErrClosesOnNextRun is returned by CloseIssue for a self-closing workflow
+// issue (gfi.ClosesOnNextRun) unless the caller set
+// IssueCloseOptions.AllowTrackingIssue.
+var ErrClosesOnNextRun = errors.New("a bot or App opened this issue with the <!-- hive:closes-on-next-run --> marker; its workflow closes it after the next run passes, so the hive does not close it")
 
 type IssueCloseOptions struct {
 	OverrideReason          string
@@ -22,9 +28,10 @@ type IssueCloseOptions struct {
 	// "not_planned"). Empty leaves GitHub's default.
 	StateReason string
 	// AllowTrackingIssue lets an explicit human decision close a
-	// tracking/archive issue (hivecommons/hive#14613). Every automated
+	// tracking/archive issue (hivecommons/hive#14613) or a self-closing
+	// workflow issue (ErrClosesOnNextRun). Every automated
 	// path (close-on-merge, already-done, stale and advisory sweeps) leaves
-	// it unset and gets ErrTrackingIssue instead.
+	// it unset and gets ErrTrackingIssue (or ErrClosesOnNextRun) instead.
 	AllowTrackingIssue bool
 }
 
@@ -38,6 +45,27 @@ const issueStateReasonReopened = "reopened"
 
 func ReporterConfirmationCloseGateReason(issue *gh.Issue) string {
 	return humanFiledBugReason(issue, false)
+}
+
+// ReporterConfirmationCloseGateReasonFor is the reporter-confirmation close
+// gate for an issue read from another forge (the forge request relay,
+// hivecommons/hive#22074): the same human-filed-bug detection and the same
+// opt-in markers as ReporterConfirmationCloseGateReason, over the neutral
+// fields a forge adapter reports. authorIsHive stands in for GitHub's "the
+// author is a Bot" signal: an issue the hive's own account filed is not a
+// human report, whatever the forge calls the account. reporterConfirmationOn
+// is the operator switch (issues.reporter_confirmation).
+func ReporterConfirmationCloseGateReasonFor(labels []string, body, author string, authorIsHive, reporterConfirmationOn bool) string {
+	issue := &gh.Issue{Body: gh.Ptr(body), Labels: make([]*gh.Label, 0, len(labels)), User: &gh.User{Login: gh.Ptr(strings.TrimSpace(author))}}
+	if authorIsHive {
+		// The GitHub detector reads User.Type == "Bot"; a forge reports no
+		// account type, so the hive-identity answer is mapped onto it.
+		issue.User.Type = gh.Ptr("Bot")
+	}
+	for _, l := range labels {
+		issue.Labels = append(issue.Labels, &gh.Label{Name: gh.Ptr(l)})
+	}
+	return humanFiledBugReason(issue, reporterConfirmationOn)
 }
 
 func (c *Client) reporterConfirmationCloseGateReason(issue *gh.Issue) string {
@@ -76,6 +104,14 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 		c.logger.Info("issue close refused: tracking/archive issue",
 			"repo", owner+"/"+repoName, "issue", number, "why", why)
 		return false, fmt.Errorf("closing issue %s/%s#%d: %w", owner, repoName, number, ErrTrackingIssue)
+	}
+	// A self-closing workflow issue is closed by the repository's own
+	// workflow after its next passing run, never by the hive
+	// (hivecommons/hive#21670). An explicit human close still may.
+	if !isPR && !opts.AllowTrackingIssue && gfi.ClosesOnNextRun(safeGetLogin(issue.GetUser()), issue.GetBody()) {
+		c.logger.Info("issue close refused: its workflow closes it after the next run passes",
+			"repo", owner+"/"+repoName, "issue", number)
+		return false, fmt.Errorf("closing issue %s/%s#%d: %w", owner, repoName, number, ErrClosesOnNextRun)
 	}
 	reason := c.reporterConfirmationCloseGateReason(issue)
 	overrideReason := strings.TrimSpace(opts.OverrideReason)
@@ -123,7 +159,7 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 	}
 
 	req := &gh.IssueRequest{State: gh.Ptr("closed")}
-	if sr := strings.TrimSpace(opts.StateReason); sr != "" {
+	if sr := strings.TrimSpace(opts.StateReason); !isPR && sr != "" {
 		req.StateReason = gh.Ptr(sr)
 	}
 	if _, _, err := c.client.Issues.Edit(ctx, owner, repoName, number, req); err != nil {
@@ -153,6 +189,27 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 // has already posted. It is the literal opening of the request body, so the
 // two cannot drift apart without this file changing.
 const reporterConfirmationRequestMarker = "Reporter-confirmation gate:"
+
+// ReporterConfirmationRequestMarker is the marker that identifies a
+// confirmation request the hive already posted, for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074) that check the
+// item's comments before asking again.
+func ReporterConfirmationRequestMarker() string {
+	return reporterConfirmationRequestMarker
+}
+
+// ReporterConfirmationRequestCommentFor renders the ask-once confirmation
+// request for an issue read from another forge, with the same text the
+// GitHub close path posts.
+func ReporterConfirmationRequestCommentFor(reporter string) string {
+	return reporterConfirmationRequestComment(&gh.Issue{User: &gh.User{Login: gh.Ptr(strings.TrimSpace(reporter))}})
+}
+
+// NeedsReporterConfirmationLabel is the label the close path parks a gated
+// issue on while the reporter's confirmation is outstanding.
+func NeedsReporterConfirmationLabel() string {
+	return issueNeedsReporterConfirmationLabel
+}
 
 func (c *Client) applyReporterConfirmationLabels(ctx context.Context, owner, repo string, number int, issue *gh.Issue) error {
 	if err := c.EnsureIssueLabel(ctx, owner+"/"+repo, issueNeedsReporterConfirmationLabel, "", ""); err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 const maxStateAge = 7 * 24 * time.Hour
@@ -18,6 +19,7 @@ type PersistedState struct {
 	SavedAt          time.Time                            `json:"saved_at"`
 	Agents           map[string]AgentState                `json:"agents"`
 	GovernorMode     string                               `json:"governor_mode"`
+	Boost            *governor.BoostState                 `json:"boost,omitempty"`
 	BudgetLimit      int64                                `json:"budget_limit"`
 	BudgetIgnored    []string                             `json:"budget_ignored"`
 	BudgetIgnoreAll  bool                                 `json:"budget_ignore_all,omitempty"`

@@ -58,6 +58,12 @@ func rerunTransientTriagedPRs(
 	if cfg == nil || cfg.Escalation.Disabled || rerunner == nil || actionable == nil {
 		return nil
 	}
+	// CI pressure (#22650): enforce parks the transient re-run on each repo
+	// whose queue is busy or worse: the re-run is another full CI run on a
+	// red PR. The re-run stays owed in the escalation ledger, so the reaper
+	// keeps holding its fix kick (deliverReEngagement) and the jobs are
+	// re-run on the first cycle after that repo's level drops.
+	gate := newCIPressureGate(cfg, "transient_ci_rerun", logger)
 	store := getEscalationStore()
 	attempted := 0
 	var reran map[string]bool
@@ -76,6 +82,9 @@ func rerunTransientTriagedPRs(
 		if !store.TransientRerunOwed(o.Repo, o.Number, o.HeadSHA) {
 			continue
 		}
+		if gate.parked(o.Repo) {
+			continue
+		}
 		attempted++
 		outcome, err := rerunner.RerunTransientCIFailures(ctx, pr)
 		if err != nil {
@@ -86,6 +95,15 @@ func rerunTransientTriagedPRs(
 			continue
 		}
 		if !outcome.Settled {
+			if outcome.Skipped == github.RerunSkippedQueueSaturated {
+				// Deferred, not abandoned: keep the fix loop off this head
+				// too, so a saturated runner queue does not turn a transient
+				// failure into a fix kick (hivecommons/hive#22615).
+				if reran == nil {
+					reran = map[string]bool{}
+				}
+				reran[key] = true
+			}
 			continue
 		}
 		if len(outcome.RunIDs) == 0 {

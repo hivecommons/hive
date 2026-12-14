@@ -82,8 +82,15 @@ type IssueBandInfo struct {
 	Held         bool     `json:"held"`
 	HoldReason   string   `json:"hold_reason,omitempty"`
 	Stale        bool     `json:"stale"`
-	Signals      []Signal `json:"signals"`
-	Chip         string   `json:"chip,omitempty"`
+	// LabelPriority is the resolved label priority (urgent/high/medium/
+	// low) that ranks the issue inside tier 0 via
+	// governor.labels.priority (hivecommons/hive#22215); empty when the
+	// issue carries no ranked label. Named label_priority, not priority,
+	// because overviewStatusIssue embeds github.Issue too and its native
+	// worksource priority already owns the "priority" JSON key.
+	LabelPriority string   `json:"label_priority,omitempty"`
+	Signals       []Signal `json:"signals"`
+	Chip          string   `json:"chip,omitempty"`
 }
 
 type PRBandInfo struct {
@@ -156,10 +163,16 @@ const blockedNoReasonSignal = "labelled blocked — the label records no reason;
 // blockedReasonSignal names what a blocked row waits on from its enumeration
 // reason ("blocked on owner/repo#N", "blocked until <t>"); "" when the reason
 // is the bare label. projectbluefin/finpilot#624 and #390 carried markers and
-// still read "records no reason".
-func blockedReasonSignal(reason string) string {
+// still read "records no reason". A wait on a PR clears itself when the PR
+// merges or closes, so it reads as a wait, not as work for a person
+// (hivecommons/hive#23073); rowRepo shortens a same-repository PR to "#N".
+func blockedReasonSignal(reason, rowRepo string) string {
 	if repo, pr, ok := github.ParseBlockedOnReason(reason); ok {
-		return fmt.Sprintf("blocked on %s#%d — lifted when it merges or closes", repo, pr)
+		ref := fmt.Sprintf("%s#%d", repo, pr)
+		if strings.EqualFold(strings.TrimSpace(repo), strings.TrimSpace(rowRepo)) {
+			ref = fmt.Sprintf("#%d", pr)
+		}
+		return "waiting on " + ref + " (clears itself)"
 	}
 	if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "blocked until "); ok && rest != "" {
 		return "blocked until " + rest + " — re-checked then"
@@ -265,7 +278,7 @@ func IssueBand(issue github.Issue, held bool, cfg config.DashboardIssueBandsConf
 			chip = "hold"
 		}
 	}
-	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, "", nil), Stale: stale, Signals: signals, Chip: chip}
+	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, "", nil), Stale: stale, LabelPriority: github.ActionableIssuePriority(issue), Signals: signals, Chip: chip}
 }
 
 // issueLabelChip returns the chip word for the highest-precedence waiting
@@ -278,6 +291,7 @@ func issueLabelChip(labels map[string]bool) string {
 		}
 	}
 	return ""
+
 }
 
 type linkedPRState struct{ open, merged bool }

@@ -16,17 +16,15 @@ func testPR() PullRequest {
 	}
 }
 
-// TestPromptOmitsPublishByDefault is the compatibility guarantee: every hive
-// that has not opted in keeps the exact prompt it had before. The publish step
-// must be additive.
+// TestPromptOmitsPublishByDefault ensures record-only delivery stays private.
 func TestPromptOmitsPublishByDefault(t *testing.T) {
 	got := BuildPerspectivePrompt(PerspectiveCorrectness, testPR())
 
 	if strings.Contains(got, "PUBLISH YOUR VERDICT") {
 		t.Error("default prompt contains the publish instruction; it must be opt-in")
 	}
-	if strings.Contains(got, "hive-review") {
-		t.Error("default prompt mentions hive-review; it must be opt-in")
+	if strings.Contains(got, "--comment --body-file") {
+		t.Error("default prompt must not request a PR comment")
 	}
 	// The original content must still be there.
 	if !strings.Contains(got, "Return exactly one JSON object") {
@@ -34,16 +32,13 @@ func TestPromptOmitsPublishByDefault(t *testing.T) {
 	}
 }
 
-// TestPromptPublishIsAdditive checks that opting in adds the publish step
-// WITHOUT dropping anything: the JSON aggregate still feeds the merge gate, so
-// a reviewer that now comments must keep producing it.
+// TestPromptPublishIsAdditive checks that opting in preserves the JSON contract.
 func TestPromptPublishIsAdditive(t *testing.T) {
 	base := BuildPerspectivePrompt(PerspectiveCorrectness, testPR())
 	got := BuildPerspectivePromptOpts(PerspectiveCorrectness, testPR(), true)
 
-	if !strings.HasPrefix(got, base) {
-		t.Fatal("opted-in prompt is not a strict superset of the default prompt; " +
-			"the publish step must be appended, not substituted")
+	if !strings.Contains(base, "Return exactly one JSON object") || !strings.Contains(got, "Return exactly one JSON object") {
+		t.Fatal("publication must preserve the JSON verdict contract")
 	}
 	if !strings.Contains(got, "PUBLISH YOUR VERDICT") {
 		t.Error("opted-in prompt is missing the publish instruction")
@@ -153,6 +148,7 @@ func TestRoutingDoesNotMentionBotAuthors(t *testing.T) {
 func TestRoutingMentionsHumanAuthors(t *testing.T) {
 	pr := testPR()
 	pr.Author = "@clubanderson"
+	pr.AuthorCanDecide = true
 	got := BuildPerspectivePromptOpts(PerspectiveCorrectness, pr, true)
 
 	if !strings.Contains(got, "mention @clubanderson (the PR author)") {
@@ -164,6 +160,30 @@ func TestRoutingMentionsHumanAuthors(t *testing.T) {
 	}
 	if strings.Contains(got, "Do NOT @-mention the PR author") {
 		t.Error("prompt suppressed the mention for a human author")
+	}
+}
+
+// TestRoutingNamesMergerNotTrustedAuthor covers hivecommons/hive#22567: a
+// trusted contributor who is not a merger cannot make the decision, so the
+// line must not be addressed to them, and a merger who can must be named.
+func TestRoutingNamesMergerNotTrustedAuthor(t *testing.T) {
+	pr := testPR()
+	pr.Author = "kylerankin"
+	pr.Labels = []string{"role/trusted", "author/clanker"}
+	pr.Deciders = []string{"Danathar", "kylerankin", "hive-app[bot]"}
+	got := buildRoutingInstruction(pr)
+
+	if strings.Contains(got, "mention @kylerankin (the PR author) so the person who can act") {
+		t.Error("routing tells the reviewer to mention a non-merger author as the person who acts")
+	}
+	if !strings.Contains(got, "mention @Danathar (a merger on this hive with write access to this repository)") {
+		t.Errorf("routing does not name a merger as the decider:\n%s", got)
+	}
+	if !strings.Contains(got, "cannot make this decision") || !strings.Contains(got, "for context") {
+		t.Error("routing does not limit the non-merger author to a context mention")
+	}
+	if strings.Contains(got, "@kylerankin (a merger") || strings.Contains(got, "@hive-app[bot]") {
+		t.Error("routing lists the author or a bot among the deciders")
 	}
 }
 

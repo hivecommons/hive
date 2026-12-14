@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,19 +53,10 @@ func agentClaudeCredentialPaths(agentName string, uid int, backend string) []str
 	if home := AgentHome(agentName, uid, backend); home != "" {
 		paths = append(paths, filepath.Join(home, ".claude", ".credentials.json"))
 	}
-	if !containsPath(paths, sharedClaudeCredentialPath) {
+	if !slices.Contains(paths, sharedClaudeCredentialPath) {
 		paths = append(paths, sharedClaudeCredentialPath)
 	}
 	return paths
-}
-
-func containsPath(list []string, want string) bool {
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
 }
 
 // ClaudeCredentialCandidatePaths returns every .credentials.json worth trying
@@ -118,14 +110,14 @@ func (m *Manager) ClaudeCredentialCandidatePaths() []string {
 	paths := []string{}
 	for _, r := range refs {
 		for _, p := range agentClaudeCredentialPaths(r.name, r.uid, r.backend) {
-			if !containsPath(paths, p) {
+			if !slices.Contains(paths, p) {
 				paths = append(paths, p)
 			}
 		}
 	}
 	// Always reachable even with no claude agents registered: a hive that has
 	// not started its agents yet still has a shared login worth checking.
-	if !containsPath(paths, sharedClaudeCredentialPath) {
+	if !slices.Contains(paths, sharedClaudeCredentialPath) {
 		paths = append(paths, sharedClaudeCredentialPath)
 	}
 	return paths
@@ -160,7 +152,7 @@ func (m *Manager) OmpAgentHomes() []string {
 	sort.Slice(refs, func(i, j int) bool { return refs[i].name < refs[j].name })
 	homes := []string{}
 	for _, r := range refs {
-		if h := AgentHome(r.name, r.uid, "omp"); h != "" && !containsPath(homes, h) {
+		if h := AgentHome(r.name, r.uid, "omp"); h != "" && !slices.Contains(homes, h) {
 			homes = append(homes, h)
 		}
 	}
@@ -178,7 +170,7 @@ func agentCopilotConfigPaths(agentName string, uid int, backend string) []string
 			filepath.Join(home, ".config", "github-copilot", "hosts.json"),
 		)
 	}
-	if !containsPath(paths, sharedCopilotConfigPath) {
+	if !slices.Contains(paths, sharedCopilotConfigPath) {
 		paths = append(paths, sharedCopilotConfigPath)
 	}
 	return paths
@@ -193,7 +185,7 @@ func agentCodexAuthPaths(agentName string, uid int, backend string) []string {
 	} else if home := AgentHome(agentName, uid, backend); home != "" {
 		paths = append(paths, filepath.Join(home, ".codex", "auth.json"))
 	}
-	if !containsPath(paths, codexSharedAuthFile) {
+	if !slices.Contains(paths, codexSharedAuthFile) {
 		paths = append(paths, codexSharedAuthFile)
 	}
 	return paths

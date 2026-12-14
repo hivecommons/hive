@@ -1,0 +1,112 @@
+name: Skin eval nightly
+
+# Nightly evaluation of 20 plain-language design briefs through the skin-designer
+# skill and MCP tools (hivecommons/hive#23059, RFC #22969 S-57).
+#
+# The deterministic Go harness (src/cmd/skin-eval) loads each brief from
+# testdata/skin-eval/briefs/, generates a skin document per the skill's rules,
+# validates it with the skin package (Validate with coded messages), exercises
+# the admin MCP skins_validate tool surface, and records pass/fail.
+#
+# A committed baseline (testdata/skin-eval/baseline.json) tracks the expected
+# pass count. The workflow fails only on regression (fewer passing than baseline),
+# so flakes do not ping. On regression, a tracking issue is created/updated
+# with the summary (label: skin-eval-regression).
+
+on:
+  schedule:
+    # Daily at 03:17 UTC (staggered from other nightly jobs)
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the report only; do not open or update the tracking issue'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: skin-eval-nightly
+  cancel-in-progress: false
+
+env:
+  TRACKING_LABEL: skin-eval-regression
+  TRACKING_TITLE: 'Skin eval nightly: regression detected'
+
+jobs:
+  eval:
+    name: Evaluate 20 design briefs
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+
+      - name: Run skin eval
+        working-directory: src
+        run: |
+          set -euo pipefail
+          go run ./cmd/skin-eval run
+
+      - name: Upload results artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: skin-eval-results
+          path: |
+            skin-eval-results.json
+            skin-eval-summary.md
+          if-no-files-found: ignore
+
+      - name: Publish summary to job summary
+        if: always()
+        run: |
+          if [ -f skin-eval-summary.md ]; then
+            cat skin-eval-summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Skin Eval Nightly Report" >> "$GITHUB_STEP_SUMMARY"
+            echo "No summary was written; see the job log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check for regression
+        id: regression
+        run: |
+          set -euo pipefail
+          go run ./cmd/skin-eval check
+          echo "regressed=false" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update tracking issue on regression
+        if: failure() && steps.regression.outcome == 'failure' && github.event_name == 'schedule' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh label create "$TRACKING_LABEL" --repo "$GITHUB_REPOSITORY" --color c5def5 \
+            --description "Skin eval nightly regression report" 2>/dev/null || true
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label "$TRACKING_LABEL" --state open \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file skin-eval-summary.md
+            echo "Updated existing tracking issue #$number"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TRACKING_TITLE" \
+              --label "$TRACKING_LABEL" --body-file skin-eval-summary.md
+            echo "Created new tracking issue"
+          fi
+
+      - name: Report regression in job summary
+        if: failure() && steps.regression.outcome == 'failure'
+        run: |
+          echo "### ⚠️ Regression Detected" >> "$GITHUB_STEP_SUMMARY"
+          echo "Fewer briefs passing than the committed baseline." >> "$GITHUB_STEP_SUMMARY"
+          echo "A tracking issue has been created/updated with details." >> "$GITHUB_STEP_SUMMARY"

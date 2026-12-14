@@ -64,18 +64,18 @@ const ids = (gs) => gs.map(g => g.id + ':' + g.items.map(i => i.id).join(','));
   // Groups and order; Share… only with navigator.share.
   _inboxCache = ready(); navigator = { share: () => {} };
   let gs = inboxShareMenuGroups(item());
-  assert.deepStrictEqual(ids(gs), ['hive:rfc,spek,knowledge,dibs', 'link:copy,native']);
+  assert.deepStrictEqual(ids(gs), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy,native']);
   const markup = inboxShareMenuHtml(gs, 'plaud', 'r1');
   assert(markup.includes('role="menu"') && markup.includes('role="group" aria-label="Hive"') && markup.includes('aria-label="Link"'));
   assert(markup.indexOf('Hive') < markup.indexOf('>Link<'));
-  assert.strictEqual((markup.match(/role="menuitem"/g) || []).length, 6);
+  assert.strictEqual((markup.match(/role="menuitem"/g) || []).length, 7);
   navigator = {};
-  assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,knowledge,dibs', 'link:copy']);
+  assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy']);
   // Role gating: read gets only the Link group; read-write and owner get Hive too.
   window._hiveRole = 'read'; assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['link:copy']);
   assert.deepStrictEqual(inboxBulkMenuGroups(), []);
   window._hiveRole = 'read-write';
-  assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,knowledge,dibs', 'link:copy']);
+  assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy']);
   assert.deepStrictEqual(ids(inboxBulkMenuGroups()), ['hive:spek,knowledge']);
   window._hiveRole = 'owner';
   // Disabled reasons.
@@ -118,7 +118,7 @@ const ids = (gs) => gs.map(g => g.id + ':' + g.items.map(i => i.id).join(','));
   // Failed route labels a retry; dismissed items offer Back to inbox.
   _inboxCache = ready();
   hive = inboxShareMenuGroups(item({ routes: { spek_rfc: { status: 'failed' } }, dismissed: true }))[0].items;
-  assert.strictEqual(hive[0].label, 'Retry RFC…'); assert.strictEqual(hive[2].label, 'Back to inbox');
+  assert.strictEqual(hive[0].label, 'Retry RFC…'); assert.strictEqual(hive[3].label, 'Back to inbox');
   // Each entry calls its existing handler.
   _inboxCache = ready([item()]); navigator = { share: () => {} };
   await inboxShareMenuRun('hive', 'rfc', 'plaud', 'r1');
@@ -134,7 +134,7 @@ const ids = (gs) => gs.map(g => g.id + ':' + g.items.map(i => i.id).join(','));
   // Registration point: another feature adds one entry.
   const ran = [];
   inboxShareHiveActions.splice(2, 0, { id: 'extra', label: 'extra…', enabled: (it, role) => role === 'owner' ? true : false, run: it => ran.push(it.id) });
-  assert.deepStrictEqual(ids(inboxShareMenuGroups(item()))[0], 'hive:rfc,spek,extra,knowledge,dibs');
+  assert.deepStrictEqual(ids(inboxShareMenuGroups(item()))[0], 'hive:rfc,spek,extra,complete-link,knowledge,dibs');
   await inboxShareMenuRun('hive', 'extra', 'plaud', 'r1'); assert.deepStrictEqual(ran, ['r1']);
   // spek… opens the session dialog for the item, and for the selection in bulk.
   await inboxShareMenuRun('hive', 'spek', 'plaud', 'r1');

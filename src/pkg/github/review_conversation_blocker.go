@@ -234,6 +234,11 @@ func (c *Client) PostReviewConversationBlockers(ctx context.Context, prs []PullR
 		}
 		if err != nil {
 			c.logger.Warn("review conversations: could not update the PR status comment", "repo", repo, "pr", pr.Number, "error", err)
+			// GitHub rejected the credential: every remaining PR would get
+			// the same 401 and the same WARN (hivecommons/hive#21706).
+			if githubStatusError(err, http.StatusUnauthorized) {
+				return
+			}
 		}
 	}
 }

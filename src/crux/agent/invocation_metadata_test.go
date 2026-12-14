@@ -56,6 +56,13 @@ func TestInvocationMetadata(t *testing.T) {
 			wantEffort:  "",
 		},
 		{
+			name:        "copilot agent reports its own per-model effort (#23087)",
+			agent:       &AgentProcess{Name: "a", Config: config.AgentConfig{Backend: "copilot", Model: "gpt-5.6-sol", ReasoningEffort: "xhigh"}},
+			wantBackend: "copilot",
+			wantModel:   "gpt-5.6-sol",
+			wantEffort:  "xhigh",
+		},
+		{
 			name:        "agy with model resolves default effort",
 			agent:       &AgentProcess{Name: "a", Config: config.AgentConfig{Backend: "agy", Model: "gemini-3.7-flash"}},
 			wantBackend: "agy",
@@ -112,18 +119,19 @@ func TestResolveReasoningEffort(t *testing.T) {
 	cases := []struct {
 		backend, model, configured, want string
 	}{
-		// agy REQUIRES --effort whenever --model is given; with no configured
-		// effort it launches at agyDefaultEffort unless the model id carries
-		// an agy effort suffix.
+		// An unsuffixed model is sent --effort <configured> when agy accepts
+		// it, else agyDefaultEffort.
 		{"agy", "gemini-3.7-flash", "", agyDefaultEffort},
+		// A suffixed id is not sent --effort; the suffix is the effort recorded.
 		{"agy", "gemini-3.8-flash-high", "", "high"},
 		{"agy", "gemini-3.8-flash-medium", "", "medium"},
 		// A configured effort agy accepts is the one agy is launched with.
 		{"agy", "gemini-3.7-flash", "high", "high"},
-		// An effort agy rejects (codex vocabulary) falls back to the model suffix
-		// or default — reporting xhigh would advertise an effort agy never applied.
-		{"agy", "gemini-3.7-flash", "xhigh", agyDefaultEffort},
+		{"agy", "gemini-3.7-flash", "xhigh", "xhigh"},
+		// The model suffix wins over the configured effort (never sent to agy).
 		{"agy", "gemini-3.8-flash-high", "xhigh", "high"},
+		// An Orchestrator id is never sent --effort, so nothing is recorded.
+		{"agy", "gemini-pro-orchestrator-neon", "high", ""},
 		// No model means agy is given no --effort at all, so claiming one
 		// would advertise an effort agy never applied.
 		{"agy", "", "", ""},
@@ -144,6 +152,10 @@ func TestResolveReasoningEffort(t *testing.T) {
 		// the configured value is the launch-time truth.
 		{"omp", "anthropic/claude-fable-5", "max", "max"},
 		{"omp", "anthropic/claude-fable-5", "", ""},
+		// litellm sends a configured effort as reasoning_effort on every
+		// gateway request (hivecommons/hive#21416).
+		{"litellm", "gpt-6.2-sol", "high", "high"},
+		{"litellm", "gpt-6.2-sol", "", ""},
 		// Every other backend takes effort from its own config, which the hive
 		// does not resolve — "" is the honest answer, and an omitted field.
 		{"bob", "", "", ""},

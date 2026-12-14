@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
@@ -78,14 +79,30 @@ type GitHubProxy struct {
 	// localInferencePaths records CLI telemetry paths already logged once by
 	// localInferenceResponse, so per-path DEBUG lines do not repeat.
 	localInferencePaths sync.Map
-	// timeoutWarnAt holds the last WARN time per timeout message, so bursts of
-	// identical upstream timeouts emit one WARN per window (see logTimeout).
+	// timeoutWarnAt holds the last WARN time per throttle key: a fixed timeout
+	// message, or "proxy: CONNECT dial failed " plus the CONNECT host. Bursts
+	// emit one WARN per window (see allowTimeoutWarn); expired entries are
+	// pruned on insert and the map is capped so the client-chosen host cannot
+	// grow it without bound.
 	timeoutWarnMu sync.Mutex
 	timeoutWarnAt map[string]time.Time
 	listenAddr    string
 	caCert        tls.Certificate
 	caX509        *x509.Certificate
 	logger        *slog.Logger
+	// toolResultWorkspaceRoot is where per-agent workspaces live
+	// (<root>/<agent>). The inference translator spills oversized tool
+	// results into <workspace>/.hive/tool-results so the agent can read the
+	// full output on demand (hivecommons/hive#22342). Empty disables the
+	// spill and leaves truncation only. Installed once at boot with
+	// SetToolResultWorkspaceRoot, so no lock is needed on the read path.
+	toolResultWorkspaceRoot string
+	// toolResultWarned records agents already warned about a missing
+	// workspace (keyed by agent) or a failed spill (keyed by
+	// toolResultSpillFailedKey+agent), so the truncate-only fallback logs one
+	// line per agent and cause rather than one per request
+	// (hivecommons/hive#22885).
+	toolResultWarned sync.Map
 	// proseFilterOff turns off the agent-write dash filter
 	// (outbound_prose.go). Zero means on, so every proxy, test literals
 	// included, filters unless the operator set HIVE_AGENT_PROSE_FILTER=false.
@@ -160,6 +177,20 @@ type GitHubProxy struct {
 	writeSurfaceEnforced func(agent string) bool
 	writeRefusedAudit    func(agent, kind, method, path, repo string)
 
+	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
+	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
+	// plain-HTTP forward. It is always on where a sink is installed; it never
+	// refuses, delays or changes a connection, and a failing sink is logged
+	// locally only. See tunnel_egress_audit.go.
+	tunnelAuditMu     sync.RWMutex
+	tunnelEgressAudit TunnelEgressAuditFunc
+
+	// tunnelPolicy is the OPT-IN operator allow/deny policy for uninspected
+	// egress (hivecommons/hive#21081). nil (the default, and what an unset
+	// network.tunnel_egress block installs) leaves every egress path exactly
+	// as it is without it. See tunnel_egress_policy.go.
+	tunnelPolicy atomic.Pointer[tunnelEgressPolicy]
+
 	// appBotIdentity returns the App bot's user id and login for the in-pod
 	// push sign-off check (#19297): lanes on App-authored hives commit as the
 	// bot's noreply address. Nil means lanes only commit as
@@ -195,10 +226,11 @@ type GitHubProxy struct {
 	injectGHAuth bool
 
 	// laneGitHubTunnel snapshots HIVE_PROXY_LANE_GITHUB_TUNNEL at
-	// construction. Off (the default), an identified lane's GitHub-family
-	// traffic that would be tunneled goes through relayLanePushGuarded so the
-	// person's-PR rule reads its pushes (#20637). On, it is tunneled unread
-	// again; the proxy warns at boot.
+	// construction. Off (the default), github.com traffic from any caller but
+	// the hive itself that would be tunneled goes through relayLanePushGuarded
+	// so the person's-PR rule reads its pushes (#20637), and a tunneled
+	// CONNECT to :443 has its ClientHello read first (#20837). On, both are
+	// tunneled unread again; the proxy warns at boot.
 	laneGitHubTunnel bool
 
 	// agentTokenSource resolves an identified agent name to that agent's
@@ -255,6 +287,12 @@ type GitHubProxy struct {
 	// otherwise. May be nil; the host installs it with SetTokenSink.
 	tokenSink UsageSink
 
+	// wireLedger receives one metadata-only usage row per inference request
+	// (ADR-0027 P1, hive#21093). It is additive to tokenSink and changes no
+	// total. May be nil (the default); the host installs it with
+	// SetWireUsageLedger when the operator enables the knob.
+	wireLedger WireUsageLedger
+
 	// restAccounting receives one record per relayed GitHub REST response
 	// and supplies the shared core-bucket snapshot; nil until the host
 	// installs it with SetGitHubRESTAccounting.
@@ -262,6 +300,7 @@ type GitHubProxy struct {
 
 	githubBudget          *agentGitHubBudget
 	githubBudgetCap       func(agentName string) int
+	githubBudgetKey       func(agentName string) string
 	githubReserveFloor    func() int
 	githubReserveSnapshot func() (remaining int, reset time.Time, ok bool)
 	githubBudgetNudge     func(agentName, message string)
@@ -278,10 +317,27 @@ type GitHubProxy struct {
 	// without network access.
 	tunnelDial func(host string) (net.Conn, error)
 
+	// connectTunnelDial and interceptDial, when set, override the raw leg of a
+	// CONNECT tunnel (openTunnelUpstream) and the TLS leg of an intercepted
+	// CONNECT (interceptConnect) or transparent MITM (handleTransparentTLS).
+	// Test seams only; production leaves them nil.
+	connectTunnelDial func(hostport string) (net.Conn, error)
+	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
+
 	// upstream, when set, names the hosts whose upstream leg is chained
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
 	// every upstream dial direct.
 	upstream *upstreamproxy.Selector
+
+	// gheRoots contains only host-specific bundles that passed boot validation.
+	gheMu    sync.RWMutex
+	gheRoots map[string]*x509.CertPool
+	// gheTrust tracks every registered GHE host that has a CA bundle; a host
+	// not validated here is denied to guarded callers (gheRefusal).
+	gheTrust map[string]*gheHostTrust
+	gheWG    sync.WaitGroup
+	// gheAfter is the retry timer; tests replace it. nil means time.After.
+	gheAfter func(time.Duration) <-chan time.Time
 
 	canariesEnabled  bool
 	canaryFailClosed bool
@@ -363,7 +419,7 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 
 	laneGitHubTunnel := laneGitHubTunnelEnabled()
 	if laneGitHubTunnel {
-		logger.Warn("proxy: github.com is TUNNELED for identified lanes, so the person's-PR rule cannot see their pushes on pods without credential injection (#20637); unset the variable to restore the push guard",
+		logger.Warn("proxy: github.com is TUNNELED for lanes and unidentified callers, and CONNECTs by IP literal or alias are tunneled without reading their ClientHello, so the person's-PR rule cannot see those pushes on pods without credential injection (#20637, #20837); unset the variable to restore the push guard",
 			"env", laneGitHubTunnelEnv)
 	}
 
@@ -404,13 +460,15 @@ func newGitHubProxyWithCA(caCert tls.Certificate, caX509 *x509.Certificate, logg
 		githubReserveFloor:     func() int { return config.DefaultGitHubAgentReserveFloor },
 	}
 
-	// Pre-warm cert cache for known GitHub hosts to avoid startup burst
+	// Pre-warm cert cache for known GitHub hosts to avoid startup burst.
+	githubHostsMu.RLock()
 	for host := range githubHosts {
 		if cert, err := p.forgeCert(host); err == nil {
 			_ = cert
 			logger.Info("pre-warmed cert cache", "host", host)
 		}
 	}
+	githubHostsMu.RUnlock()
 
 	return p
 }

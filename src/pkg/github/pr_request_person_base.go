@@ -74,6 +74,18 @@ func (c *Client) SetRelayOpenedPRLookup(fn RelayOpenedPRLookup) {
 	c.relayOpenedPR.Store(&fn)
 }
 
+// RelayOpenedPR reports whether the installed relay record says the relay
+// itself opened repo#number for a lane. With no lookup installed it is
+// false. Active stacking reads it to trust a relay-opened prerequisite PR
+// (#22907), the same proof this gate accepts.
+func (c *Client) RelayOpenedPR(repo string, number int) bool {
+	if c == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return false
+	}
+	fn := c.relayOpenedPR.Load()
+	return fn != nil && *fn != nil && (*fn)(repo, number)
+}
+
 // personPRBaseOwnedByHive reports whether repo#number, authored by login,
 // is the hive's own PR for the person's-PR base gate: the App bot login, a
 // configured hive bot login, or a PR the relay opened. Never the token's

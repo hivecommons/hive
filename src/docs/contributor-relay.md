@@ -6,7 +6,7 @@ For labels that make work eligible or ineligible for contributors, see [Hive Lab
 
 The hive operator chooses eligible repositories, labels, and models. You choose the coding tool, model, and machine. Your provider credentials stay local; Hive supplies short-lived forge access for each assigned task.
 
-Contributor assignments support GitHub and Forgejo repositories. GitHub tasks use a GitHub App; Forgejo tasks require an HTTPS forge and an operator-configured integration scoped to the individual repository, acting as a dedicated Forgejo user (`contributor_login`) that is never the hive's own user. Before a Forgejo credential is handed out, the hub checks that it does not act as the hive and cannot write to the hive's other repositories; a credential that fails either check is never sent. A Forgejo task's PR must come from the branch `hive-task/<task id>`, which the relay names in the prompt, because every contributor on that repository shares the one Forgejo user. See [Forgejo contributor task credentials](forge-app-setup.md#contributor-task-credentials). GitLab and Gitea repositories remain excluded from the catalog and issue selection.
+Contributor assignments support GitHub and Forgejo repositories. GitHub tasks use a GitHub App; Forgejo tasks require an HTTPS forge and an operator-configured integration scoped to the individual repository, acting as a dedicated Forgejo user (`contributor_login`) that is never the hive's own user. A contributor the operator maps in `forgejo.integration.contributor_identities` gets their own Forgejo user and per-repository integration audience; everyone else keeps the shared user. A mapped user's assignment or `/claim` counts in the claim gate, because it names one person; the shared user's is still ignored, and neither login is trusted for automerge or close-on-merge. Before a Forgejo credential is handed out, the hub checks that it acts as the expected user and does not act as the hive or write to the hive's other repositories; a credential that fails any check is never sent. A Forgejo task's PR must come from the branch `hive-task/<task id>`, which the relay names in the prompt, and is credited to the `forge_login` the assignment carries. See [Forgejo contributor task credentials](forge-app-setup.md#contributor-task-credentials). GitLab and Gitea repositories remain excluded from the catalog and issue selection.
 
 When actionable issues on unsupported forges are skipped, `task_unavailable.filtered` includes `unsupported_forge` with the number skipped. An unrestricted relay receives `no_matching_work`; a relay with a selected repository scope receives `no_selected_work` and only counts matching repositories. Forgejo repositories also match existing `gitea` scope IDs on the same host. The ready queue identifies unsupported repositories as `unsupported_forge` in withheld diagnostics.
 
@@ -20,12 +20,19 @@ Forgejo tasks (`forgejo_external_execution_unsupported`).
 Forgejo assignments also require the claims ledger and its live admission
 checks to be enabled. If admission cannot be verified, the task is not
 assigned and no task credential is delivered.
+On GitHub, with the claims ledger enabled, an assignment whose contributor
+claim is refused or cannot be checked (for example while GitHub is
+rate-limiting the hive) is rolled back the same way: the relay receives
+`task_unavailable` with `filtered: {claimed_by_pr: 1}`, and no lease or
+claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)).
 
 ## Pick your route
 
 | You want to… | Read |
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
+| Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
+| Know what your trust tier allows and how to move up | [Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers) |
 | Configure or troubleshoot a running contributor | [Operator reference](#operator-reference), [CLI backends](#choosing-a-cli-backend), or [repository scope](#contributor-repository-scope) |
 | Decide what a hive offers contributors | [Admin: configuring the queue](#admin-configuring-the-queue-governor-config--hub) and [claim behavior](#how-the-hub-picks-work-for-contributors) |
 | Implement or debug a relay | [Protocol and implementation reference](#protocol-and-implementation-reference), [DECLARE](#capability-declaration-declare), and [compatibility](#protocol-compatibility) |
@@ -56,7 +63,9 @@ Before registering, have:
 - A running Docker or Podman for the recommended container route. Native `local` mode instead needs host tools including Node and tmux and the backend-specific confinement/consent requirements below; it is not equivalent to a container.
 - A hive chosen from the [Hive Hub](https://hive.hivecommons.dev). Open **that hive's `/contribute` page** for its current address and backend-specific setup instructions.
 
-If you do not already have a Hive checkout:
+If you do not already have a Hive checkout, use the standard single-relay
+setup below. For concurrent named instances, use the
+[v6 setup instructions](#concurrent-isolated-relays) instead.
 
 ```bash
 git clone --branch v5 https://github.com/hivecommons/hive.git
@@ -126,6 +135,53 @@ declaration and acknowledges it, but nothing dispatches. Closing the socket
 releases standby implicitly; `standby_release` can release lanes without closing
 the ordinary contributor connection.
 
+## Bounded batches
+
+A relay normally keeps asking for work for as long as it runs. To spend a
+fixed slice of a quota window, start it with a cap on new tasks:
+
+```bash
+HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
+```
+
+- The relay takes at most `N` new tasks. Once task `N` is assigned it stops
+  asking for new work; the task already running is not interrupted.
+- It stays connected, so the hub can still push `fix-pr` rework for the PRs
+  it opened (and any other PR the hub returns to you). Rework is never
+  counted against the cap, and a new task the hub pushes anyway is declined.
+- A hub that advertises `fix_only_ready_v1` is still asked, with a `ready`
+  that sets `fix_only: true`: it answers with a queued fix, including rework
+  queued while the relay was offline, or `task_unavailable` with reason
+  `fix_only_no_fix`, never a new issue. The relay then asks again at the poll
+  interval. An older hub is not asked at all and only pushes rework.
+- While idle, it re-reads the PRs this run opened or reworked every five
+  minutes (`HIVE_BATCH_POLL_INTERVAL`) with your own `gh` login. Once each one
+  is merged, closed, or labelled `stage/085-needs-decision`,
+  `stage/090-ready-for-human-merge` or `stage/100-merge-queue`, the relay
+  exits cleanly and the container stops. A capped run whose tasks opened no
+  PR exits at the next poll once it is idle.
+- A tracked PR that your `gh` login cannot read is logged at every poll and
+  dropped after three unreadable polls in a row, so the run cannot wait on it
+  forever.
+- A bounded run (either variable set) declines every eval task, before and
+  after the cap: evals are not counted against `HIVE_MAX_NEW_TASKS`, they are
+  simply not taken.
+
+To come back later and clear returned PRs without taking new work:
+
+```bash
+HIVE_FIX_ONLY=1 just contribute-hive claude
+```
+
+A fix-only run tracks the PRs whose rework it receives and exits once they
+clear, or after it has sat idle for `HIVE_BATCH_IDLE_TIMEOUT` (default `60m`
+for a fix-only run; unset for a capped run). The timeout takes `90m`, `6h`,
+`3600s` or a bare number of minutes; `0` disables it.
+
+The relay only sees a PR's URL when the agent reports one, so a PR it cannot
+attribute to a task is not waited on. Unset, none of these options changes
+the relay's behaviour.
+
 ## Hardened mode: the contributor container in a krun microVM
 
 Container mode can optionally run the contributor container inside a
@@ -183,9 +239,11 @@ Rootless-only mode avoids CVE-2026-84042, which affects rootful krun with
 - **local mode** — krun mode is container mode;
 - the **`pi`** backend, which needs host networking to find a local model
   server; the **`omp`** backend for the same reason, but only when you opted
-  in with `HIVE_OMP_HOST_NETWORK=1` and its primary model (`AGENT_MODEL`, else
-  `modelRoles.default` in `~/.omp/agent/config.yml`) is served on this host
-  (without the opt-in, or on a hosted model, omp runs in krun); and, with
+  in with `HIVE_OMP_HOST_NETWORK=1` and a working model (the primary model or,
+  when prewalk is enabled, its `prewalk.into` target, or a subagent model in
+  `task.agentModelOverrides`) is served on this host
+  (without the opt-in, or when both working models are hosted, omp runs in
+  krun); and, with
   `CONTRIBUTOR_MODE=headless`, any backend with no headless entry in the relay
   (for example `omp`, which runs interactively instead);
 - **macOS**, where podman's containers already run inside a Linux VM. Other
@@ -358,7 +416,7 @@ The quota guard checks your provider's remaining allowance **before accepting ne
 Read the relay's startup/hold diagnostics, not only its connected status:
 
 - `unprovisioned` means there is no usable route to a reading: **work is admitted without quota protection**, with a warning.
-- A configured reading that is missing, malformed, `unknown`, or `stale` **holds** work. A fresh publisher marker can also make a missing automatic reading hold.
+- A configured reading that is missing, malformed, `unknown`, or `stale` **holds** work. A fresh publisher marker can also make a missing automatic reading hold. In the derived default pool dir, a `stale` reading with no fresh publisher marker is a dead publisher's leftover that nothing will refresh, so it counts as `unprovisioned` and logs a one-time warning instead of holding forever ([#22729](https://github.com/hivecommons/hive/issues/22729)).
 - A `codex` API-key login has no subscription windows. When `auth.json` contains an API key, or sets Codex's own `auth_mode: "apikey"` alongside an `OPENAI_API_KEY` or `CODEX_API_KEY` environment variable, the publisher writes an `available` reading with `auth_mode: "api_key"` and no windows. The relay **admits** work with a one-time warning that each task spends metered API credits. A ChatGPT login always wins; an environment key alone does not prove the login mode, so an ambiguous failed probe still holds ([#19932](https://github.com/hivecommons/hive/issues/19932), [#19943](https://github.com/hivecommons/hive/issues/19943)).
 - A low reading names the window/reserve; a held relay retries automatically. An explicit contributor pause still wins when headroom returns.
 
@@ -367,18 +425,22 @@ With an explicitly configured shared pool, `just contribute-quota status` inspec
 ## What happens on a task
 
 1. A successful connection logs `Connected to …`, followed by `Authenticated with … as … (tier: …)`, plus `[hive: <name>]` when the hive states its display name on `auth_ok` (`hive_name`; the relay shows it lowercased with dashes, so "hivecommons hive" reads `hivecommons-hive`). A hub that sends no name leaves the relay on the short name derived from the hostname. Authentication is not yet a task assignment.
-2. The hive assigns an issue that fits your trust tier and its filters. When it assigns you nothing, the relay prints one plain sentence instead of a raw reason code. The hive's `no_matching_work` reason covers both an empty queue and a queue whose every issue was dropped for you by a filter the hive does not name on the wire (cooldown, a disabled or denied repository, an open or recently merged PR already claiming the issue, your own work, your CLI, trust tier or quota), so the relay never claims the queue is empty from it. It says `No work was assigned to you on <hive> right now. The hive may have nothing queued, or nothing that matches your setup (CLI, trust tier, repo, quota).`, then asks the hive's public `/api/contribute/status` for `actionable_items` and follows up once with either `<hive> has N actionable items, but none was assigned to you` or `<hive> reports 0 actionable items, so nothing is queued there right now`. `The queue for <hive> is empty` is printed only when the hive explicitly answers `queue_empty` (sent when no actionable item was seen at all, [#19052](https://github.com/hivecommons/hive/issues/19052)). A `no_matching_work` answer may also carry an optional `filtered` object mapping each filter that dropped candidates (`disabled_repo`, `unsupported_forge`, `missing_forgejo_credential`, `forgejo_capability_required`, `forgejo_tier_ineligible`, `forgejo_external_execution_unsupported`, `operator_hold`, `cooldown`, `no_work_verdict`, `failure_cooldown`, `reclaim_cooldown`, `in_flight`, `claimed_by_pr`, `excluded`, `role_mismatch`, `denied_by_filter`, `assigned_to_others`) to a count; relays that do not know a key may print it as is. A `no_selected_work` answer may also carry `filtered.unsupported_forge`, or one of the Forgejo keys above, when selected repositories cannot be served for that reason. The relay stays connected, says each state once, repeats only a short `Still no work assigned` line every ten minutes, backs off from checking every 30 seconds to every 5 minutes while the answer stays the same (with more than one hive the 30 second poll rotation is kept), and prints `Work available on <hive>, claiming <repo>#<n>` when work appears. Refusals that do name their filter are worded differently: `capability_mismatch` (`filter: capability`), `no_selected_work` (`filter: repo`), `tier_disabled` (`filter: level`) and `hourly_limit` / `daily_limit` / `concurrency_limit` (`filter: quota`). With several hives on one relay every line names its hive by a short public name (the name the hive states on `auth_ok`, or else the hostname with `hosted-` and the 4-character suffix stripped, for example `hosted-<name>-ab12.<domain>` shows as `<name>`), and when every enabled hive is idle one line says so (`All 3 queues are empty, nothing to do right now.` only when each is confirmed empty, otherwise `No work was assigned to you on any of the 3 hives right now`). The state is also written to the relay status file as `queue_state` (`no-match`, `queue-empty`, `filtered:<filter>`, `working`, `waiting-on-cli`), per hive as `queue_state` and `actionable_items` on each `subscriptions` entry, and shown when you attach as one compact tmux status row, for example `alpha: idle: no match | beta: empty | gamma: working #123`. The per-retry `Requesting work ...` and `Cancelled ready retry ...` bookkeeping lines are internal and only printed with `HIVE_RELAY_DEBUG=1`. Other reasons may require the hive operator, not another registration.
+2. The hive assigns an issue that fits your [trust tier](contributor-trust-and-roles.md#contributor-trust-tiers) and its filters. When it assigns you nothing, the relay prints one plain sentence instead of a raw reason code. The hive's `no_matching_work` reason covers both an empty queue and a queue whose every issue was dropped for you by a filter the hive does not name on the wire (cooldown, a disabled or denied repository, an open or recently merged PR already claiming the issue, your own work, your CLI, trust tier or quota), so the relay never claims the queue is empty from it. It says `No work was assigned to you on <hive> right now. The hive may have nothing queued, or nothing that matches your setup (CLI, trust tier, repo, quota).`, then asks the hive's public `/api/contribute/status` for `actionable_items` and follows up once with either `<hive> has N actionable items, but none was assigned to you` or `<hive> reports 0 actionable items, so nothing is queued there right now`. `The queue for <hive> is empty` is printed only when the hive explicitly answers `queue_empty` (sent when no actionable item was seen at all, [#19052](https://github.com/hivecommons/hive/issues/19052)). A `no_matching_work` answer may also carry an optional `filtered` object mapping each filter that dropped candidates (`disabled_repo`, `unsupported_forge`, `missing_forgejo_credential`, `forgejo_capability_required`, `forgejo_tier_ineligible`, `forgejo_external_execution_unsupported`, `operator_hold`, `cooldown`, `no_work_verdict`, `failure_cooldown`, `reclaim_cooldown`, `in_flight`, `claimed_by_pr`, `excluded`, `role_mismatch`, `denied_by_filter`, `assigned_to_others`) to a count; relays that do not know a key may print it as is. A `no_selected_work` answer may also carry `filtered.unsupported_forge`, or one of the Forgejo keys above, when selected repositories cannot be served for that reason. The relay stays connected, says each state once, repeats only a short `Still no work assigned` line every ten minutes, backs off from checking every 30 seconds to every 5 minutes while the answer stays the same (with more than one hive the 30 second poll rotation is kept), and prints `Work available on <hive>, claiming <repo>#<n>` when work appears. Refusals that do name their filter are worded differently: `capability_mismatch` (`filter: capability`), `no_selected_work` (`filter: repo`), `tier_disabled` (`filter: level`) and `hourly_limit` / `daily_limit` / `concurrency_limit` (`filter: quota`). With several hives on one relay every line names its hive by a short public name (the name the hive states on `auth_ok`, or else the hostname with `hosted-` and the 4-character suffix stripped, for example `hosted-<name>-ab12.<domain>` shows as `<name>`), and when every enabled hive is idle one line says so (`All 3 queues are empty, nothing to do right now.` only when each is confirmed empty, otherwise `No work was assigned to you on any of the 3 hives right now`). The state is also written to the relay status file as `queue_state` (`no-match`, `queue-empty`, `filtered:<filter>`, `working`, `waiting-on-cli`), per hive as `queue_state` and `actionable_items` on each `subscriptions` entry, and shown when you attach as one compact tmux status row, for example `alpha: idle: no match | beta: empty | gamma: working #123`. The per-retry `Requesting work ...` and `Cancelled ready retry ...` bookkeeping lines are internal and only printed with `HIVE_RELAY_DEBUG=1`. Other reasons may require the hive operator, not another registration.
 3. The relay prepares the checkout, injects a short-lived GitHub token, and drives your coding CLI. In interactive mode, use the **attach command printed by your launch** to watch the tmux session. Container mode prints the Docker/Podman form; native mode prints `tmux attach`. Headless backends have no interactive pane.
 4. Progress is reported every 2 minutes; completion/PR metadata is reported when the CLI finishes. Check the linked PR and its checks, not just a local “success” line. PRs retain the task's base branch, required hold gates, and DCO sign-off (`git commit -s`).
 5. To stop your foreground relay, press **Ctrl-C** in the terminal running it; detaching from tmux is not stopping the relay. The relay cleans up its connection. If work is in flight, it is not thereby completed: inspect the PR/worktree and the hive's recorded task state before deleting local work or starting another relay.
 
-Completed tasks that open a PR count toward automatic trust-tier promotion and the public `/leaderboard`. Once your PRs merge or close, the leaderboard also shows your MTTR (the median time from the hive assigning you an issue to your PR merging) and your rework (pushes after a red CI or a review kickback), all-time and for the last 30 days. The Rankings table on the public `/contribute/leaderboard` tab shows the 30-day values in its MTTR and Rework columns, with all-time and the sample size in the tooltip; see [Clanker MTTR and rework](operator-reference.md#clanker-mttr-and-rework). Contributors receive short-lived task credentials, not long-lived repository credentials. [Task execution reference](#task-execution-reference) explains checkout, base-branch, and recovery safeguards.
+Completed tasks that open a PR count toward automatic [trust-tier promotion](contributor-trust-and-roles.md#contributor-trust-tiers) (`newcomer` to `contributor` after 5) and the public `/leaderboard`. Once your PRs merge or close, the leaderboard also shows your MTTR (the median time from the hive assigning you an issue to your PR merging) and your rework (pushes after a red CI or a review kickback), all-time and for the last 30 days. The Rankings table on the public `/contribute/leaderboard` tab shows the 30-day values in its MTTR and Rework columns, with all-time and the sample size in the tooltip; see [Clanker MTTR and rework](operator-reference.md#clanker-mttr-and-rework). Contributors receive short-lived task credentials, not long-lived repository credentials. [Task execution reference](#task-execution-reference) explains checkout, base-branch, and recovery safeguards.
 
 ## Operator reference
 
 The first-task route ends above. The following sections cover custom launch settings, multiple sessions/hives, queue administration, and failure recovery; the wire protocol is separated below.
 
 Operators can publish a short **Help & community** list with `contribute.help_links` (Governor → Hub and `/contribute` Management). Onboarding and Operations show it, and `auth_ok` sends it for the relay to print once. Use joinable community links: Discord `https://discord.com/channels/<server>/<channel>` URLs require existing server membership; `https://hivecommons.dev/discord` lets newcomers join.
+
+## Optional local spend and egress view
+
+Because the relay runs outside any hive's proxy, a contributor who wants their own per-request spend and egress view on that machine can follow [Cortex alongside a ClankeR](integrations/clanker-cortex.md), a third-party tool Hive does not ship or require and that changes nothing about admission, task credentials or completion reporting.
 
 ## Apple MLX local inference
 
@@ -571,6 +633,17 @@ leaves the host, because the agent in that container runs third-party
 repositories' test suites for real
 ([#7836](https://github.com/hivecommons/hive/issues/7836)).
 
+**Who owns the Claude login in container mode ([#22403](https://github.com/hivecommons/hive/issues/22403)).** Claude's OAuth refresh token rotates: every refresh spends it and mints a new one. The host's `${HOME}/.claude/.credentials.json` is the one owner of your Claude login, and the host's own Claude Code is its only refresh holder. The container gets a borrowed copy:
+
+- The staged `.credentials.json` holds the `claudeAiOauth` block with the access token and its expiry. The refresh token (`refreshToken`, `refreshTokenExpiresAt`) and every other entry in the file, such as MCP server logins, stay on the host. This is the rule hive-server user sessions follow ([#18728](https://github.com/hivecommons/hive/pull/18728)).
+- The container therefore never refreshes and never rotates your login. A refresh on the host cannot log a running container out by spending a token the container also held, a container cannot leave your own Claude Code on the host at a login prompt, and two `claude` contributor instances started from one host login cannot invalidate each other. Before this change the container received the full file, and whichever side refreshed first logged the other out.
+- The borrowed access token lasts until its recorded expiry. When it runs out, the CLI in the container shows `Login expired · Please run /login`, and the relay reports `the staged claude access token expired` with the fix: restart the contributor instance on the host (`just contribute-hive claude`, or `just contribute-hive-instance <profile> claude`), which stages the host's current login. The launcher passes `HIVE_CLAUDE_LOGIN_STAGING=access-only` so the relay can name this cause. A `/login` inside the container still works, but only for that run.
+- At launch, the `#5088` gate checks the staged copy. An expired access token is not usable in the container even when the host could refresh it, so an interactive run warns and a headless run refuses. When the host's login carries a refresh token, the message says to start `claude` on the host once (it refreshes by itself, no `/login` needed) and re-run the launch.
+- Staging needs `jq` to remove the refresh token. Without `jq`, or for a file with no access token, no credential is staged (the `Staged:` line says so) rather than a full copy. No token material is printed.
+- Long tasks ([#22412](https://github.com/hivecommons/hive/issues/22412)): while the container runs, the launcher checks the host's `.credentials.json` every 60 seconds (`HIVE_CLAUDE_RESTAGE_SECONDS`; `0` turns it off). When the host holds a newer, unexpired access token, because the host's Claude Code refreshed the login, the launcher rewrites the staged copy in the same refresh-less form: a temporary file at mode `0600` renamed over the old one. The container can write to the staged `~/.claude`, so the launcher creates the temporary file one level up, in its own staging directory, which is mode `0700` and not mounted into the container. The container therefore never sees a temporary file it could replace with a symlink. If `.credentials.json` itself is a symlink or a directory, the launcher does not write through it. It skips the re-stage and prints `could not re-stage`. The staged `~/.claude` is a directory bind mount, so the new file is visible in the container, and Claude Code there rereads `.credentials.json` when its modification time changes. A task that runs past the first access token's expiry therefore continues without a login wall, and the container still never holds a refresh token. Each re-stage prints one line, `Re-staged the host's Claude login into the container: access token only, valid until <time>`, with no token material. A token the container got from its own `/login` is not overwritten by an older host token. The launcher sources the helpers from `bin/claude-login-restage.sh`.
+- The launcher never refreshes the host's login itself, because only the host's Claude Code may spend the refresh token. When the staged token is within 10 minutes of expiry (`HIVE_CLAUDE_RESTAGE_WARN_SECONDS`) and the host has nothing newer, the launcher prints one warning that names the fix. If the host's login has expired but still holds a refresh token, the fix is to start `claude` on the host once. If it has no refresh token, the fix is to run `claude` and `/login` on the host. The next check re-stages the new token. If nobody acts, the task stops at the login wall and is handed back as described above.
+- Under rootless Docker the staged tree belongs to the daemon's user namespace and the host user cannot write into it, so re-staging is off and the launch says so. Restart the instance to re-stage.
+
 **Claude's Bypass Permissions consent ([#19049](https://github.com/hivecommons/hive/issues/19049)).** The container launches `claude` with `--dangerously-skip-permissions --permission-mode bypassPermissions`, inside the sandboxed container only. Claude Code asks you to confirm that mode once per user config, and the dialog's default selection is `No, exit`, so a bare Enter makes Claude exit to the shell. Claude Code's documented switch for this is the user-scope setting `skipDangerousModePermissionPrompt` in `~/.claude/settings.json` ([permission modes](https://code.claude.com/docs/en/permission-modes)). The container entrypoint now merges `"skipDangerousModePermissionPrompt": true` into the staged `settings.json` (your other keys are kept; an unparsable file is left alone) and only when the launch is already in bypass mode, so it answers a prompt for a posture the relay already requested and grants nothing new. Your host `~/.claude/settings.json` is never modified: only the per-run staged copy is. If the dialog still appears, the relay selects `Yes, I accept` (Down, a short pause, a check that the cursor moved, then Enter) and never presses Enter while `No, exit` is selected. If Claude exits to the shell at that prompt, the relay relaunches it up to three times and reports `Claude exited at the permissions prompt` in its log and as `cli_reason` in the relay status instead of waiting silently. Workaround on an older relay: add `"skipDangerousModePermissionPrompt": true` to `~/.claude/settings.json` on the host before `just contribute-hive claude` (it is staged into the container), or run `claude --dangerously-skip-permissions` once on the host and accept the dialog. The recipe prints a
 `Staged:` line naming exactly what it copied.
 
@@ -580,6 +653,7 @@ Important environment variables:
 | --- | --- | --- |
 | `HIVE_HUB` | value from `contributor.env`, else public hub default | WebSocket hub(s) to subscribe to. Use comma-separated URLs for multi-hub mode. Direct Compose reads the registered value from the mounted config file. |
 | `HIVE_REGISTRATION_TOKEN` | value from `contributor.env` | Registration token(s), positional with `HIVE_HUB` when multiple hubs are listed. Required; run `just contribute-setup` first. |
+| `HIVE_CONTRIBUTOR_CONFIG_DIR` | `$HOME/.config/hive` | Config and relay-state directory. `just contribute-hive-instance <profile>` sets this to the profile's isolated directory; management commands honor it to keep instance status, activity, and Hive selection separate. |
 | `HIVE_REPO_SCOPE` | value from `contributor.env` (written by `hivectl`), else unset | Per-hub repository scope, positional with `HIVE_HUB` (`,` between hubs, `;` between repositories within one hub; `*` = unrestricted legacy profile). Written single-quoted by `hivectl`; the relay strips the quotes when it reads the file. |
 | `HIVE_REPO_SCOPE_VERSION` | value from `contributor.env` | Counter bumped by `hivectl` on every profile commit so the relay can tell the scope changed. |
 | `HIVE_COMMONS_STRATEGY` | `ranked` | Multi-hive routing strategy for The Commons. `ranked` solicits the first subscribed hive and falls through only when it has no work; `spread` rotates with rank weights and periodic mixing; `neediest` scores each hub's `/api/contribute/status` by `actionable_items` with a small boost for idle contributor capacity (`total_registered - active_contributors`) when those fields are present. The relay evaluates this only when it is ready for another task, never while a lease is in flight. |
@@ -587,14 +661,15 @@ Important environment variables:
 | `HIVE_COMMONS_NEEDIEST_REFRESH_MS` | `60000` | In `neediest`, how often to refresh each subscribed hub's `/api/contribute/status` cache. Set `0` to rely on auth-time/manual refreshes only. |
 | `HIVE_MAX_PARALLEL_FIXES` | `1` (clamped to 0–16) | Maximum fix-pr sessions beside the interactive agent; `0` disables parallel fixes and forces preempt mode. Set in `contributor.env` or the launcher environment; the environment wins. Restart the relay after changing it. See [fix-pr dispatch](#fix-pr-tasks). |
 | `HIVE_FIX_PR_TIMEOUT_MS` | `7200000` (2h) | Milliseconds before a headless fix-pr child is killed and the task reported failed. Same precedence as `HIVE_MAX_PARALLEL_FIXES`. |
-| `AGENT_BACKEND` | `claude` | CLI/backend to run (`claude`, `copilot`, `goose`, `bob`, `codex`, `pi`, `aider`, `litellm`, `agy`, `opencode`, `kilo`, `muse`, `omp`, `openhands`, `omnigent`, depending on image support and credentials). `omp` is interactive-only: Hive starts normal `omp --model <id>` in the prepared tmux cwd and passes no fabricated permission flags. It has no verified local confinement mechanism, so local mode refuses it without `HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1`; container mode is the supported boundary. `agy` and `omnigent` have the same confinement limit; `omnigent` is launched as `omnigent run --server local [--model <id>]` (`run` opens the agent REPL — bare `omnigent` only starts a background server — and `--server local` keeps the session off any remote server configured by `omnigent login`). `opencode`, `kilo`, `muse`, and `openhands` only run headless (`CONTRIBUTOR_MODE=headless`) — hive has no interactive-tmux wiring for them. |
+| `AGENT_BACKEND` | `claude` | CLI/backend to run (`claude`, `copilot`, `goose`, `bob`, `codex`, `pi`, `aider`, `litellm`, `agy`, `opencode`, `kilo`, `muse`, `omp`, `openhands`, `omnigent`, `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes`, depending on image support and credentials). `omp` is interactive-only: Hive starts normal `omp --model <id>` in the prepared tmux cwd and passes no fabricated permission flags. It has no verified local confinement mechanism, so local mode refuses it without `HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1`; container mode is the supported boundary. `agy` and `omnigent` have the same confinement limit; `omnigent` is launched as `omnigent run --server local [--model <id>]` (`run` opens the agent REPL — bare `omnigent` only starts a background server — and `--server local` keeps the session off any remote server configured by `omnigent login`). `opencode`, `kilo`, `muse`, `openhands`, `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, and `hermes` only run headless (`CONTRIBUTOR_MODE=headless`) — hive has no interactive-tmux wiring for them. |
 | `AGENT_MODEL` | unset (backend default) | Optional model override passed to the contributor agent (e.g. `claude-sonnet-4-6`, `gpt-4o`, `gemini-2.5-pro`). Declared to the hive when the relay connects. |
-| `AGENT_REASONING_EFFORT` | unset | Reasoning effort override. Consumed by `codex` (`-c model_reasoning_effort`), by `agy` (`--effort low\|medium\|high`, required whenever a model is set, else agy ignores the model), by `muse` (`--reasoning-effort none\|minimal\|low\|medium\|high\|xhigh\|max\|ultra`, applied with or without a model; a value outside that set is dropped rather than passed, because muse exits 2 on it), and by `claude` (`--effort low\|medium\|high\|xhigh\|max`, applied with or without a model; a value outside that set is dropped the same way, and unset leaves Claude Code at its own default - [#8377](https://github.com/hivecommons/hive/issues/8377)). Ignored by other backends, including inference routes such as `litellm` that drive the claude binary. |
+| `AGENT_MODEL_ROTATION` | unset | Optional comma-separated list of concrete models for gateway/combo backends (9Router, OmniRouter, OpenRouter, FreeLLMAPI, …). The relay launches with the next model in the list per headless dispatch (picked once at startup for interactive launches, seeded by container/session name so a fleet spreads without coordination) and reports that concrete model instead of a static router alias. Ignored when `AGENT_MODEL` is set. Each listed model must be defined in the backend's provider configuration. |
+| `AGENT_REASONING_EFFORT` | unset | Reasoning effort override. Consumed by `codex` (`-c model_reasoning_effort`), by `agy` (`--effort low\|medium\|high`, required whenever a model is set, else agy ignores the model), by `muse` (`--reasoning-effort none\|minimal\|low\|medium\|high\|xhigh\|max\|ultra`, applied with or without a model; a value outside that set is dropped rather than passed, because muse exits 2 on it), and by `claude` (`--effort low\|medium\|high\|xhigh\|max`, applied with or without a model; a value outside that set is dropped the same way, and unset leaves Claude Code at its own default - [#8377](https://github.com/hivecommons/hive/issues/8377)). Ignored by other backends, including inference routes such as `litellm` that drive the claude binary. When unset, the relay reports the effort the CLI records instead, or `default` when it records none; see [Model reporting details](#model-reporting-details) ([#21723](https://github.com/hivecommons/hive/issues/21723)). |
 | `HIVE_CONTRIBUTOR_KNOWLEDGE_EXPORT_MAX_FACTS` | `80` | Maximum entries in the `/api/knowledge/export` response when it is fetched with a contributor registration token. Owner/API-token exports remain full; contributor startup context receives a bounded summary with a truncation marker and should fetch more specific entries on demand with `hive knowledge` or the Hive MCP knowledge tool. |
 | `HIVE_CONTRIBUTOR_KNOWLEDGE_TOKEN_BUDGET` | `12000` | Estimated startup-token budget for the Hive knowledge file linked into backends that need a smaller context. Pi uses this budget for its auto-loaded `AGENTS.md`/`CLAUDE.md`: Hive keeps the full export at `~/agent.md`, writes a budgeted `agent.pi-context.md` next to the links in `HIVE_AGENT_CWD`, orders repo/task-matching entries first when those task env vars are present, appends a truncation marker when entries are omitted, and points the model at `hive knowledge` / the Hive MCP knowledge tool for on-demand lookup. |
 | `CONTRIBUTOR_MODE` | `interactive` | `interactive` keeps a tmux/TTY session. `headless` is for one-shot/no-TTY task delivery. |
 | `HIVE_AGENT_SESSION` | `contributor` | tmux session name for interactive mode. |
-| `HIVE_SESSION` | backend name (`AGENT_BACKEND`) | Optional session label for running multiple relays under one GitHub account (see [Running multiple backends under one account](#running-multiple-backends-under-one-account)). Relays with distinct labels get independent session-scoped identities (`ContributorID#session`) on the hub, so their task leases, assignment cooldowns, failure streaks, and ownership fences do not collide. Auth, trust tier, model admission, and rate-limit accounting stay per-account. Sanitized on the hub: only `[A-Za-z0-9._-]` survive, capped at 32 bytes; a label that sanitizes to empty counts as unset. Set it to the **empty string** to opt out — the relay then declares no session and keeps the bare per-account identity (the historical single-session behavior). |
+| `HIVE_SESSION` | backend name (`AGENT_BACKEND`) | Optional session label for running multiple relays under one GitHub account (see [Running multiple backends under one account](#running-multiple-backends-under-one-account)). Relays with distinct labels get independent session-scoped identities (`ContributorID#session`) on the hub, so their task leases, assignment cooldowns, failure streaks, and ownership fences do not collide. Auth, trust tier, model admission, and rate-limit accounting stay per-account: at most the tier's `max_concurrent` relays under one account hold a task at once, and the rest queue until a slot frees. Sanitized on the hub: only `[A-Za-z0-9._-]` survive, capped at 32 bytes; a label that sanitizes to empty counts as unset. Set it to the **empty string** to opt out — the relay then declares no session and keeps the bare per-account identity (the historical single-session behavior). |
 | `HIVE_CONTRIBUTOR_TEAM_METADATA` | unset | Opt in to the lightweight team-structure metadata used by `/api/leaderboard/teams` and the Leaderboard tab's team leagues. When set to `1`, `true`, `yes`, or `on`, the relay sends only distro/OS family (`/etc/os-release` ID, NAME, VERSION_ID, ID_LIKE on Linux), kernel release (`uname -r`), and agent backend. It never sends hostnames, local usernames, IPs, or hardware IDs. |
 | `HIVE_TEAM_OS_FAMILY` / `HIVE_TEAM_OS_ID` / `HIVE_TEAM_OS_NAME` / `HIVE_TEAM_OS_VERSION_ID` / `HIVE_TEAM_OS_ID_LIKE` / `HIVE_TEAM_KERNEL_RELEASE` / `HIVE_TEAM_AGENT_BACKEND` | auto-detected when team metadata is enabled | Optional overrides for the opt-in team declaration. Use these when a container should represent the host distro, a WSL relay should declare Windows/WSL, or an operator wants to join a cultural team without exposing exact release text. |
 | `HIVE_CONTRIBUTOR_QUOTA_GUARD` | `ask` | `ask` and `pause` hold new work at or below the effective reserve **when a reading source exists**. `off` is explicit session opt-out, not protection. No-source `unprovisioned` admits with a warning. See the [reader support table](#check-your-quota-protection) and [publisher mechanics](#how-the-reading-reaches-the-guard-kubestellarhive6967); Pi needs an explicit reading. |
@@ -606,7 +681,7 @@ Important environment variables:
 | `HIVE_CONTRIBUTOR_QUOTA_READING_FILE` | unset | Path to a JSON quota reading the guard evaluates: `{"state": …, "limits": [{"id": …, "kind": …, "pct_remaining": …, "resets_at": …}]}`. Re-read on each decision, so a writer refreshing the file is what lifts a hold. A missing, torn or malformed file is treated as `unknown` and **holds** work rather than crashing the relay or admitting blind — so the writer should rename atomically, since a hold is still a hold. |
 | `HIVE_CONTRIBUTOR_QUOTA_READING_JSON` | unset | The same reading supplied inline, taking precedence over `HIVE_CONTRIBUTOR_QUOTA_READING_FILE`. Intended for tests and for supervisors that already hold the reading in memory. Being a fixed launch-time value it never changes, so a hold against it cannot lift by itself — prefer the file for long-running relays. |
 | `HIVE_CONTRIBUTOR_QUOTA_RETRY_MS` | `60000` | How often a guarded relay re-reads the quota and re-advertises `ready` once every effective reserve is clear. Must be a positive integer of milliseconds. An explicit contributor pause outranks a recovered reading. |
-| `HIVE_CONTRIBUTOR_QUOTA_POOL_DIR` | derived per-install | Directory for the cross-process quota-pool store (kubestellar/hive#6953) **and** the automatically-published quota reading (kubestellar/hive#6967). When set, relays that resolve to the same pool key share one guard state through atomically-written files: a peer relay holding an in-flight task reserves the pool so a second relay on the same account cannot independently oversubscribe the reserve, and this is the directory the out-of-band `just contribute-quota …` controls write overrides into. It is also where the Go rotation probers publish a normalized reading (`<poolKey>.reading.json`, written temp-file-plus-rename so a reader never sees a torn file): a **supported** subscription backend then reads its guard reading from here without any hand-configuration. **Publishing is default-on (kubestellar/hive#6987):** when this is unset, the publisher and relay derive the same per-install directory (`$XDG_CONFIG_HOME` or the platform user-config dir, joined with `hive/contributor-quota`), so a default install of a supported backend gets a reading with no env var — setting this only overrides the location, or points a shared pool at a common path. With an **explicit** dir, a not-yet-landed or torn reading **holds** (the operator declared a publisher for the pool); with the **derived default** dir, a *present* reading is evaluated (a torn/`unknown` one still holds — fail-closed), a *missing* one holds when a fresh `<poolKey>.publisher.json` presence marker declares a live publisher for the pool (kubestellar/hive#6987 condition (b)), and only a missing reading with no fresh marker falls through to `unprovisioned`/admit, so a host with genuinely no publisher is never stranded holding forever. The cross-process store proper stays opt-in on an explicit dir. |
+| `HIVE_CONTRIBUTOR_QUOTA_POOL_DIR` | derived per-install | Directory for the cross-process quota-pool store (kubestellar/hive#6953) **and** the automatically-published quota reading (kubestellar/hive#6967). When set, relays that resolve to the same pool key share one guard state through atomically-written files: a peer relay holding an in-flight task reserves the pool so a second relay on the same account cannot independently oversubscribe the reserve, and this is the directory the out-of-band `just contribute-quota …` controls write overrides into. It is also where the Go rotation probers publish a normalized reading (`<poolKey>.reading.json`, written temp-file-plus-rename so a reader never sees a torn file): a **supported** subscription backend then reads its guard reading from here without any hand-configuration. **Publishing is default-on (kubestellar/hive#6987):** when this is unset, the publisher and relay derive the same per-install directory (`$XDG_CONFIG_HOME` or the platform user-config dir, joined with `hive/contributor-quota`), so a default install of a supported backend gets a reading with no env var — setting this only overrides the location, or points a shared pool at a common path. With an **explicit** dir, a not-yet-landed or torn reading **holds** (the operator declared a publisher for the pool); with the **derived default** dir, a *present* reading is evaluated (a torn/`unknown` one still holds — fail-closed; a `stale` one holds only while a fresh publisher marker declares a live publisher, otherwise it is a dead publisher's leftover and admits as `unprovisioned`, hivecommons/hive#22729), a *missing* one holds when a fresh `<poolKey>.publisher.json` presence marker declares a live publisher for the pool (kubestellar/hive#6987 condition (b)), and only a missing reading with no fresh marker falls through to `unprovisioned`/admit, so a host with genuinely no publisher is never stranded holding forever. The cross-process store proper stays opt-in on an explicit dir. |
 | `HIVE_CONTRIBUTOR_QUOTA_POOL_ACCOUNT` | unset | Account component of the pool key. It is **hashed** into an opaque 16-hex key and never logged raw (privacy). Two relays with the same value share one pool; unset keys the pool off the backend name alone (same-backend relays on one host share, which can only under-subscribe the true account pool, never over-subscribe). |
 | `HIVE_CONTRIBUTOR_QUOTA_PUBLISH` | on | Opt-out for the standalone contributor quota publisher (hivecommons/hive#10299). The contributor image entrypoint and `just contribute-hive <cli> local` start `hive-quota-publisher` beside the relay, so a standalone contributor feeds its own guard with no custom reading program and no local `hive` server. `0`, `false`, `off` or `no` launches without it; anything else (including unset) publishes. The publisher also stands down by itself with the guard `off`, with an explicitly configured `HIVE_CONTRIBUTOR_QUOTA_READING_FILE`/`_JSON` (it never competes with an operator-declared source), and on a backend the guard does not support — see "How the reading reaches the guard". |
 | `HIVE_CONTRIBUTOR_QUOTA_SESSION_ID` | `HIVE_SESSION` then `pid-<pid>` | Stable id for this relay session. A `disable-session` override targets it, and a session opt-out expires when the process exits (a new process gets a new id, so a stale opt-out never authorizes a later run). Never an account identifier. |
@@ -625,6 +700,13 @@ Important environment variables:
 | `HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive openhands local` to launch at all. The bare `openhands` CLI runs the agent on the host with no sandbox; `--always-approve` is approval, not a boundary, and its Docker sandbox is reachable only through `openhands serve`, not the headless one-shot path. |
 | `HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive omp local` to launch at all. OMP has no sandbox, filesystem allowlist, or command deny-list Hive can wire; local mode refuses to launch without this. |
 | `HIVE_OMNIGENT_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive omnigent local` to launch at all. Omnigent has no OS sandbox wired by Hive on the local CLI path; local mode refuses to launch without this. |
+| `HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive qwen local` to launch at all. Qwen Code's `--approval-mode yolo` is approval only, and its `--sandbox` flag is not wired as a control because an invalid sandbox value still exits 0 in 0.30.0. |
+| `HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive crush local` to launch at all. `crush run -y` skips permission prompts and blocks dangerous commands by vendor deny patterns hive cannot verify; local mode refuses to launch without this. |
+| `HIVE_DROID_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive droid local` to launch at all. `droid exec --auto high` is an autonomy level, not a sandbox; `--skip-permissions-unsafe` is never wired. |
+| `HIVE_CODEWHALE_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive codewhale local` to launch at all. `codewhale exec --auto` grants Full Access with no shell sandbox. |
+| `HIVE_KIRO_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive kiro local` to launch at all. `--trust-all-tools` removes confirmation, it is not a boundary. |
+| `HIVE_GROK_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive grok local` to launch at all. `--permission-mode bypassPermissions` turns approval off; org policy can still refuse headless runs. |
+| `HIVE_HERMES_DANGEROUSLY_RUN_UNCONFINED` | unset | **Required** for `just contribute-hive hermes local` to launch at all. `hermes -z` auto-bypasses approvals by design; `--yolo` is the explicit form of the same posture. |
 
 ### Where each backend reads its instructions
 
@@ -681,6 +763,13 @@ in `$HOME` there.
 | `muse` | `AGENTS.md`, `CLAUDE.md` |
 | `omp` | `AGENTS.md`, `CLAUDE.md` |
 | `omnigent` | `AGENTS.md`, `CLAUDE.md` |
+| `qwen` | `AGENTS.md`, `CLAUDE.md` |
+| `crush` | `AGENTS.md`, `CLAUDE.md` |
+| `droid` | `AGENTS.md`, `CLAUDE.md` |
+| `codewhale` | `AGENTS.md`, `CLAUDE.md` |
+| `kiro` | `AGENTS.md`, `CLAUDE.md` |
+| `grok` | `AGENTS.md`, `CLAUDE.md` |
+| `hermes` | `AGENTS.md`, `CLAUDE.md` |
 | anything else | `CLAUDE.md` only — the `*` fallback |
 
 A backend that reads neither `CLAUDE.md` nor one of the names above falls into
@@ -790,6 +879,13 @@ The relay speaks to whatever backend you set up — pass it to `contribute-setup
 | `agy` | Antigravity — no OS-level sandbox of its own, so container mode (default) is its only mode with any host boundary; local mode refuses without `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1`. Signs in through an interactive Google OAuth flow with no API-key mode: sign in once inside the container, or on the host first (`just contribute-hive agy` stages a signed-in `~/.gemini` into the container — unverified whether that alone re-authenticates an unattended run) |
 | `opencode` | Provider-agnostic (75+ providers); `opencode auth login` writes a credential to `~/.local/share/opencode/auth.json`. Headless-only: `opencode run "<prompt>"` is its one-shot entry point; there is no interactive-tmux launch path for it, so the relay, the container entrypoint and `just contribute-hive opencode local` all run it headless whatever `CONTRIBUTOR_MODE` says (local mode exports its `OPENCODE_PERMISSION` deny-list into the relay's environment for each `opencode run`) |
 | `kilo` | Headless-only: `kilo run "<prompt>" --auto`; set `KILO_AUTH_CONTENT` / `KILO_CONFIG_CONTENT` or `KILO_API_KEY` (optional `KILO_ORG_ID`). Hive forwards only those values and never mounts a Kilo home/config directory. `--auto` is approval, not a sandbox. |
+| `qwen` | Qwen Code (npm `@qwen-code/qwen-code`, host-installed). Headless-only: positional prompt is one-shot in 0.30.0, dispatched as `qwen --approval-mode yolo --model MODEL prompt`. Authenticate with `OPENAI_API_KEY`, `DASHSCOPE_API_KEY`, or `QWEN_API_KEY`, or `~/.qwen/settings.json`; an OpenAI-compatible gateway works via `--openai-base-url`/`--openai-api-key`. Approval is not a boundary and `--sandbox` is not claimed (an invalid value exits 0). Not in the contributor image: local mode only. |
+| `crush` | Crush (GitHub release binary, host-installed). Headless-only: `crush run -y --model provider/model prompt`. Configure a provider in `~/.config/crush/crush.json` (see `crush dirs`) or set a provider key. `-y` blocks dangerous commands by vendor patterns hive cannot verify, so no boundary is claimed. Not in the contributor image: local mode only. |
+| `droid` | Factory Droid (npm `@factory/cli`, host-installed). Headless-only: `droid exec --auto high --model MODEL prompt`. Authenticate with `FACTORY_API_KEY` or a host browser `/login`. `--skip-permissions-unsafe` is never wired. Not in the contributor image: local mode only. |
+| `codewhale` | CodeWhale (npm `codewhale`, formerly deepseek-tui; host-installed, first run downloads the Rust binary). Headless-only: `codewhale exec --auto --model provider/model prompt`. Authenticate with the active provider key (default deepseek: `DEEPSEEK_API_KEY`) or `codewhale auth set`. Not in the contributor image: local mode only. |
+| `kiro` | Kiro CLI (host-installed). Headless-only: `kiro-cli chat --no-interactive --agent-engine v3 --trust-all-tools --model MODEL prompt` (engine pinned in the spec). Authenticate with `KIRO_API_KEY` or `kiro-cli login`. Not in the contributor image: local mode only. |
+| `grok` | Grok Build CLI (host-installed). Headless-only: `grok --permission-mode bypassPermissions --model MODEL -p prompt`. Authenticate with `XAI_API_KEY` or `grok login` (device-code flow). Not in the contributor image: local mode only. |
+| `hermes` | Hermes Agent (PyPI `hermes-agent`, host-installed). Headless-only: `hermes --yolo --model MODEL -z prompt`. Configure a provider once or set a provider key (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`, and others). Not in the contributor image: local mode only. |
 | `muse` | Muse Code (`curl -fsSL https://dev.meta.ai/install.sh | bash`). Headless-only: `muse exec "<prompt>"` is its documented non-interactive sub-command. Auth is `META_API_KEY` (which muse says always takes priority) or `~/.config/muse/auth.json` written by `muse login` / `muse auth set --api-key-stdin`. Set `AGENT_MODEL` to a catalog id from `GET https://api.meta.ai/v1/models`, queried **from the machine that will run muse** — the catalog is caller-dependent (a workstation and an AWS container saw different model sets for the same key on 2026-09-08), and an id the caller cannot see fails at task time. **muse brings its own OS sandbox** (bubblewrap/seccomp on Linux, seatbelt on macOS), on by default — hive narrows it rather than refusing local launch. Installed in both images, pinned by version and per-arch SHA-256 from muse's release manifest. |
 | `omp` | Oh My Pi — **interactive-only**: Hive starts ordinary `omp --model <id>` in the prepared tmux cwd, with no fabricated permission flags; there is no headless wiring for it. Sign in once on the host (run `omp`, complete its provider setup, quit): container mode stages an allowlist of `~/.omp/agent` — only the selected provider's credential rows — into the container ([#7678](https://github.com/hivecommons/hive/issues/7678)). The container is on bridge networking, like every backend's. Host networking is **opt-in**: it needs both `HIVE_OMP_HOST_NETWORK=1` (in the environment or `contributor.env`) and a primary model (`AGENT_MODEL`, else `modelRoles.default`) served on this host: a local model provider (`ollama`, `llama.cpp`, `lm-studio`, `vllm`, `lemonade`) or a `models.yml` provider whose `baseUrl` is loopback (`localhost`, `127.0.0.0/8`, `::1`) or `0.0.0.0`. With both, the container gets pi's host-networking exception so omp can reach that server, the launch prints one line saying so, and krun mode refuses (a microVM cannot share the host network). A local primary without the flag stays on bridge networking (omp then falls back to another model) and the launch prints one line saying how to opt in; a hosted primary ignores the flag. Sharing the host's network namespace exposes every service on the host's loopback to the container (the model server's own unauthenticated API included) and host abstract UNIX sockets (X11, ICE), lets it listen on any host interface, LAN-facing ones too, and squat loopback ports, and sends its traffic from the host's address past bridge-level firewall rules; the staged throwaway `~/.omp` copy and its narrowed credentials are unchanged. On macOS under podman machine, whose host network is its Linux VM, the container keeps bridge networking and the launch says so. A hosted primary keeps bridge networking even with a local advisor. The contributor image ships a pinned, checksummed `omp` ([#7661](https://github.com/hivecommons/hive/issues/7661)) so `just contribute-hive omp` runs without an `omp` on the host. No verified local confinement mechanism, so local mode refuses without `HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1`; container mode is the supported boundary. Full setup notes: [docs/backend-setup.md](../../docs/backend-setup.md) |
 | `openhands` | OpenHands CLI (`uv tool install openhands --python 3.12`; PyPI `openhands`, MIT). Headless-only: `openhands --headless -t "<prompt>" --always-approve --override-with-envs`. Auth is `LLM_API_KEY` (plus `LLM_BASE_URL` for an OpenAI-compatible gateway) or the `~/.openhands/settings.json` an interactive first run writes; `AGENT_MODEL=provider/model` (any litellm id) is forwarded as `LLM_MODEL` — the CLI has no `--model` flag and ignores `LLM_*` without `--override-with-envs`. No sandbox on this path, so local mode refuses without `HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1`; not shipped in the contributor image (needs Python 3.12). Upstream has marked the CLI repo as no longer actively maintained in favour of Agent Canvas — T3 experimental. Full setup notes: [docs/backend-setup.md](../../docs/backend-setup.md) |
@@ -799,7 +895,7 @@ The relay speaks to whatever backend you set up — pass it to `contribute-setup
 
 One GitHub account maps to one contributor profile per hub — one `ContributorID`, one auth token, one trust tier. The hub keys assignment cooldowns, failure streaks, quota holds, and ownership fences on that identity, so without a distinguisher two relays under the same account collide on a single active-task slot. (Task leases are the exception: since [#7774](https://github.com/hivecommons/hive/issues/7774) the hub keeps one lease per task an identity holds, so an identity whose tier allows `max_concurrent > 1` can hold several tasks across its connections and a reconnect on any one of them resumes that task rather than being answered `task_revoke` because a later task had replaced its lease.)
 
-The optional `HIVE_SESSION` session label removes that limit. When a relay declares a session, the hub keys the per-identity state above on `ContributorID#session` instead, so each labeled relay holds its own task independently. Because `HIVE_SESSION` **defaults to the backend name**, the common case needs no configuration at all — this runs three concurrent relays under one account, with sessions `claude`, `agy`, and `pi`:
+The optional `HIVE_SESSION` session label removes that limit. When a relay declares a session, the hub keys the per-identity state above on `ContributorID#session` instead, so each labeled relay holds its own task independently. The relays still share the account's tier limits, though: at most `max_concurrent` of them hold a task at the same time (1 for a newcomer, 2 for a contributor, and 5 for a trusted contributor by default), and the rest queue until a slot frees. So the example below runs three relays at once only when the account's tier allows that many concurrent tasks. Because `HIVE_SESSION` **defaults to the backend name**, the common case needs no configuration at all — this runs three concurrent relays under one account, with sessions `claude`, `agy`, and `pi`:
 
 ```bash
 just contribute-hive claude   # terminal 1 — session "claude"
@@ -868,7 +964,7 @@ Two safety properties are deliberate:
 - **A failed probe never publishes a healthy reading.** A probe error is published as `state: unknown`, which the guard *holds* on — it is never turned into "plenty of headroom". Publishing an admit off a measurement that failed would be exactly the fail-open this guard exists to prevent. One deliberate exception in the publish-only manager (below): a probe that failed because the CLI is **not installed** publishes *nothing* — nothing is written, so the relay evaluates exactly what it would with no publisher, the unprovisioned admit. That is not a fail-open: an absent CLI cannot spend quota on that host, while a published `unknown` would hold a pool the host can never provision. Under operator-configured rotation, `not_installed` keeps publishing as `unknown` — there the provider was named explicitly, so it is real signal.
 - **The `unprovisioned` admit flips to a hold only on POSITIVE evidence of a publisher (kubestellar/hive#6987, condition (b)), and the remaining divergence is recorded on purpose.** #6987's title paired "make publishing default-on" with "flip `unprovisioned` to a hold". The flip is gated on the guard being able to distinguish "a publisher is expected here but has not written yet" from "nothing will ever write here" — flipping blind would strand every host with no route, the exact fleet-wide stop #6951's ruling avoided. Both previously-recorded conditions are now implemented. **Condition (a)**: the publisher no longer depends on `governor.rotation.enabled` — when rotation is disabled, `src/cmd/hive/main.go` starts a publish-only manager (`rotation.NewContributorReadingPublisher`) that probes the guard-supported providers and publishes readings without enabling failover. **Condition (b)**: the publisher writes a per-pool **presence marker** (`<poolKey>.publisher.json`, `rotation.ContributorPublisherMarkerPath`) when its probe loop starts and refreshes it atomically with every published reading; the relay judges it purely by mtime (a torn or unparsable marker can never strand a host) against the same TTL as reading staleness. A probe that fails because the CLI is **not installed** publishes nothing and *removes* the marker — an absent CLI cannot spend quota, and either a published `unknown` or a leftover marker would strand that pool on a hold. Under operator-configured rotation, `not_installed` keeps publishing `unknown` and keeps its marker — there the provider was named explicitly, so it is real signal. So the two dirs now behave like this:
   - With an **explicit** `HIVE_CONTRIBUTOR_QUOTA_POOL_DIR`, the operator has declared a publisher feeds this pool, so "no reading yet" (or a torn file) is `unknown` and **holds** while the publisher catches up — the opt-in flip #6967 already shipped for the configured case.
-  - With the **derived default** dir (no env var), a *present* reading is evaluated normally (a torn or `state: unknown` file still **holds** — fail-closed). A **missing** reading with a **fresh marker** is "publisher expected, not written yet" and **holds** — this is the #6987 flip, taken exactly where it is safe. A missing reading with **no fresh marker** — a relay-only host running no `hive` process, a dead publisher whose marker went stale, or an uninstalled CLI — falls through to `unprovisioned`/admit, so a host with genuinely no route is never stranded holding forever.
+  - With the **derived default** dir (no env var), a *present* reading is evaluated normally (a torn or `state: unknown` file still **holds** — fail-closed). The exception is a `stale` reading with no fresh marker: no live publisher will refresh it (for example one an earlier container run left behind), so it admits as `unprovisioned` with a one-time warning rather than holding forever ([#22729](https://github.com/hivecommons/hive/issues/22729)). A **missing** reading with a **fresh marker** is "publisher expected, not written yet" and **holds** — this is the #6987 flip, taken exactly where it is safe. A missing reading with **no fresh marker** — a relay-only host running no `hive` process, a dead publisher whose marker went stale, or an uninstalled CLI — falls through to `unprovisioned`/admit, so a host with genuinely no route is never stranded holding forever.
 - **An unsupported backend — one with no adapter — keeps reporting the guard unavailable and admits as before**, so making publishing default-on never strands a backend that can never obtain a reading (#6833 criterion 8).
 
 
@@ -895,6 +991,23 @@ When the hold lifts, the relay logs `Contributor quota guard released` and says 
 
 When `AGENT_MODEL` is unset, the relay reports the model the CLI is actually running where the CLI records one locally — claude, copilot and bob from their session transcripts, codex from its newest `$CODEX_HOME/sessions/**/rollout-*.jsonl` (falling back to the top-level `model` in `$CODEX_HOME/config.toml`) ([#4117](https://github.com/hivecommons/hive/issues/4117)), and omp from its own config and session records ([#7760](https://github.com/hivecommons/hive/issues/7760)). omp chooses its models in `~/.omp/agent/config.yml` rather than from a flag, so an omp contributor rarely sets `AGENT_MODEL` at all; the relay reads `modelRoles.default` (and the newest session's `model_change` record, so a mid-task `/model` switch is reflected on the next progress tick), splits the `:level` suffix off into the reasoning effort, and reports the primary as `provider/model`. When omp's `--advisor` is on — `advisor.enabled: true`, or an `__advisor.jsonl` sidecar beside the session — the advisor's `modelRoles.advisor` selection is reported too, as `advisor_model` / `advisor_reasoning_effort`, so a contributor whose work is done by one model and reviewed by another shows both: `openai-codex/gpt-5.6-terra (medium) + advisor anthropic/claude-opus-5 (high)` in the fleet view, the activity rail, the run rows, and the `-- hive:` trailer on the PRs it opens (`… model=openai-codex/gpt-5.6-terra effort=medium advisor=anthropic/claude-opus-5 advisor_effort=high`). `AGENT_MODEL` / `AGENT_REASONING_EFFORT` still win for the primary when set; the advisor has no env var and is always what omp records. A bare omp with no advisor, or any other single-model backend, reports exactly what it did before — the advisor fields are omitted, not empty. One caveat ([#7922](https://github.com/hivecommons/hive/issues/7922)): omp writes no session until its first turn, so until then `modelRoles.default` is the only source, and it says what omp is *set* to run, not what it resolved — an omp whose stored credential for that provider has been disabled (a revoked OAuth refresh token) quietly resolves some other provider's model instead. The relay therefore checks the credential store omp runs against: when the configured provider's credential is disabled, no model is reported and the relay withholds `ready` (logging the cause omp recorded and the fix — sign in again on the host and restart) rather than advertise `claude-sonnet-5` for a container that would work tasks on a local fallback model. A mid-task `Error: No API key found for <provider>. Use /login …` in the pane is classified as blocked on a human, the same as claude's `Please run /login`. When omp cannot use its configured default at all (the model is not in its catalogue, for example a local Ollama it cannot reach, or the provider has no usable credential), it says so on its pane at startup, `Warning: Default model <x> not found. Using <y>` (or `… is unavailable (…). Using <y>`), and works on `<y>`. The relay reads that warning only while omp starts, before the first task prompt reaches the pane (a line of agent output could imitate it after that), keeps the first sighting, and from then on reports `<y>`, logging that omp fell back from `<x>`; the fallback alone does not withhold `ready`, since running on `<y>` may be acceptable (the disabled-credential check above still can). A session transcript, once omp writes one, still wins.
 
+agy keeps no local record of its selected model, so the relay reads it from the footer agy draws under its input box (`Gemini 3.7 Flash · high`) at auth and on every progress tick ([#23090](https://github.com/hivecommons/hive/issues/23090)). The display name becomes the catalog stem (`gemini-3.7-flash`), and the effort is reported separately with source `observed`. Only a Gemini name on the pane's last non-blank line, directly under the box's rule, counts; anything else leaves the model unknown. The footer is a live reading, so once two captures in a row find no model, the first of them at least a minute old (half the two-minute progress interval), the relay sends `model_state: unknown` (on `task_progress`, and on the other frames that carry its model) and the hub drops the model it last received: the fleet card and the run records then say `unknown`, not the last footer model. A single miss, such as a picker drawn over the footer for a moment or a failed pane capture, keeps the last footer's model and effort, and so do several misses seconds apart: the relay also reads the footer at auth, task start and standby, so those reads can land inside one short-lived picker. No other backend sends `model_state`, and a frame that only omits the model keeps the last one.
+
+The reasoning effort follows the same rule ([#21723](https://github.com/hivecommons/hive/issues/21723)), with its provenance reported alongside it ([#22390](https://github.com/hivecommons/hive/issues/22390)): `reasoning_effort_source` on `auth_response` and `task_progress` says where the value came from: `explicit_override` (the operator's `AGENT_REASONING_EFFORT`), `observed` (the effort the CLI's own session records show), `inferred_default` (a config the CLI itself reads), or `unknown`. The precedence is exactly that order; the value and the source always agree, so an observed `medium` is never labelled inferred or vice versa. `AGENT_REASONING_EFFORT` wins when set (for agy, muse and claude, only a value the CLI accepts; agy with a model runs at `low` when none is given). When it is unset, the relay first reports the OBSERVED effort where the CLI records one: claude from the `effort` / `perTurnEffort` fields on assistant transcript entries, copilot from `session.usage_record` events in `events.jsonl`, codex from the newest rollout's `turn_context.effort` (else its `thread_settings_applied.reasoning_effort`), and omp from `thinking_level_change` records in its session. Each value is validated against the backend's effort vocabulary; an unrecognized string is never reported. Next, as a reliable inferred default: omp from the `:level` suffix described above, and codex from the top-level `model_reasoning_effort` in `$CODEX_HOME/config.toml`, the key the relay's own `-c model_reasoning_effort` flag overrides (a `[profiles.*]` table is not read, and a value outside `minimal`, `low`, `medium`, `high`, `xhigh` is ignored). When nothing is known, the relay reports `default` with source `unknown`: the backend runs at its own default. The hub then records `default` rather than a blank, and a legacy `default` with no source is displayed as `default-legacy`, never as an observed value, in the fleet, run history and per-effort stats, where a measured ranking counts `observed` and `explicit_override` records only (`?effort_source=measured|all|<provenance>` on `/api/governor/pr-models`). `default` is a report only: it never reaches the CLI as an effort flag, and against an effort floor with `contribute_reject_unknown_effort` it is treated as no effort.
+
+#### Which sources count as evidence of the served model
+
+The model is reported with its provenance, the same way the effort is ([#23358](https://github.com/hivecommons/hive/issues/23358), part of [#23356](https://github.com/hivecommons/hive/issues/23356)): `model_source` on `auth_response` and `task_progress` is one of `observed`, `configured`, `router_alias` or `unknown`. Both new fields are additive and optional; an older hub ignores them.
+
+- **Session records written by the CLI** are evidence of the served model, and are reported as `observed`: the Claude Code transcript's `message.model`, Copilot's `events.jsonl`, the Codex rollout's `turn_context.model`, and omp's session `model_change` and assistant records (also omp's own startup fallback warning, the prewalk handoff omp records, and agy's model footer, each the CLI's own report of the model it runs). `observed` applies only when that model is served by a provider the CLI ships with.
+- **Config and env** (`AGENT_MODEL`, omp's `modelRoles`, Codex's `config.toml`) are reported as `configured`. They say what the CLI is set to run, not what served the request, so they are not evidence of the served model.
+- **Router aliases** are reported as `router_alias`: the selection resolves through a user-defined provider or endpoint, such as an omp `models.yml` or pi `models.json` custom provider with its own `baseUrl`, or the `litellm` inference route. An alias such as `9router/hive-free` is not evidence of any upstream model. `resolved_model` is sent beside it only when the CLI recorded response metadata naming the upstream model that served the request (an omp assistant record's `responseModel`, or the response `model` a litellm route's Claude Code transcript records since the relay started) and that name differs from the alias. It is never sent for any other source.
+- **Names are never parsed** to guess an upstream. Whether a selection is a router alias is decided from the provider definition alone, and `resolved_model` comes only from recorded response metadata. Anything the relay cannot classify safely, including no model at all, is `unknown`.
+
+When the CLI records no upstream name for a router alias — omp through a gateway records only the alias it was given (its session `model_change` and assistant records both carry the alias), so no `resolved_model` can be sent — set `AGENT_MODEL_ROTATION` to a comma-separated list of concrete models instead of naming the alias/route in `AGENT_MODEL`. The relay then launches the backend with the next concrete model per headless dispatch (interactive launches pick once at startup, seeded by container/session name so a fleet of relays spreads across the list with no shared state), and that concrete model is what `auth_response`, `task_progress`, the completion receipt and the PR trailer report. An explicit `AGENT_MODEL` still wins and disables rotation. This reports the model the relay asked the gateway for; a gateway that itself rotates behind that model name still applies, invisibly, exactly as a router alias does today.
+
+The relay reads only the model fields and the provider's `baseUrl` key: no prompts, completions, credentials or request bodies are read or sent.
+
 ## Task execution reference
 
 Run-stage work uses per-stage git worktrees instead of sharing a dirty checkout between concurrent stages. The hub keeps a shared source clone and creates worktrees under the workspace root as `runs/<run-key>/<stage>-<generation>`, starting each from the target branch. The default live-worktree cap is eight (`runs.max_worktrees`); a ninth concurrent run-stage kick is refused and audited rather than reusing another stage's tree. Reclaiming or completing a stage removes its worktree.
@@ -920,6 +1033,10 @@ Watching the pane, the base is the thing worth a glance: it is stated in the pro
 If the hive that handed you the task sets [`project.writing_guide`](agent-configuration.md#writing-guide-how-issues-and-prs-should-read-projectwriting_guide), the assignment prompt carries it, immediately before the instruction to open the PR ([#8124](https://github.com/hivecommons/hive/issues/8124)). It is the repo owner's instruction for how the PR body should *read* — length, structure, register — and it never overrides what the repository's own `AGENTS.md` and `CONTRIBUTING` require, or what the prompt asks the body to contain.
 
 The guide belongs to the hive that owns the task, not to your relay, because `task_assign` is built by that hub. A relay subscribed to two hives therefore gets each hive's guide on that hive's tasks, which is the right shape: the owner of the repository the PR lands in is who decides how PRs there read. A hive that sets no guide ships the prompt it always has.
+
+### A decomposed root is claimed as its work package
+
+When a decomposed root's open children edit overlapping files, the hive's implementing lanes offer the family as one [work package](labels-and-control-signals/glossary-and-operations.md#non-label-equivalents) on the root ([#22364](https://github.com/hivecommons/hive/issues/22364)). A contributor relay claiming that root gets the same package ([#22408](https://github.com/hivecommons/hive/issues/22408)). Selection groups the admissible candidates with the lanes' rule (`scheduler.BundleWorkPackages`), so a root held for its open sub-issues is offered when its children bundle, and only then. `task_assign` names the root and lists the bundled children in `bundle_issues`. The prompt says the root claim covers every child, gives the dependency order and requires ONE PR carrying a `Fixes #N` keyword for every child. The task's one lease on the root holds the children too (`bundle_keys` in the lease registry, restored on resume and after a restart), so no other contributor is offered a child while the package is in flight. A bundled child is offered only through its package. A root whose children split into two file groups anchors its first package, and the other group's children are offered singly. An unbundled issue is assigned exactly as before.
 
 ### An interrupted task's uncommitted edits are stashed, not inherited
 
@@ -1006,6 +1123,161 @@ The status file's `pid`, `started_at`, and per-start `session` match the PID rec
 
 `hivectl` treats a missing, malformed, dead-process, or mismatched-session status as unknown. A saved generation remains pending until its subscription acknowledges at least that version. The snapshot contains no prompt, task payload, token, credential, or log text.
 
+### Concurrent isolated relays
+
+**v6 only.** Use this when one machine should work for two Hives at the same
+time, with a different backend or model for each. A multi-hub subscription
+shares one worker and runs tasks serially; a named instance starts a separate
+relay for **one saved profile**. The existing unnamed relay and multi-hub
+workflow remain available.
+
+#### Prepare your checkout and profiles
+
+Use a `v6` checkout and a matching v6 `hivectl`. For a new checkout:
+
+```bash
+git clone --branch v6 https://github.com/hivecommons/hive.git hive-v6
+cd hive-v6
+```
+
+Run all `just` commands from that checkout's root. Complete the
+[basic setup](#basic-setup) there if you have not already registered and created
+`~/.config/hive/gh-auth.env`. Authenticate each backend you intend to use;
+adding a profile registers with a Hive but does not log in to your AI provider.
+The `just contribute-hives` wrapper resolves `hivectl` through the usual
+[bootstrap](hivectl.md#getting-the-binary). Do not point `HIVECTL` at an older v5 binary
+or override the contributor image with a v5 image for this feature.
+
+First inspect existing names:
+
+```bash
+just contribute-hives list
+```
+
+Reuse a saved profile if the Hive is already registered. Only add profiles that
+are missing. The hosts below are placeholders: replace them with addresses
+from each Hive's `/contribute` page, and select models your provider and the
+Hive accept.
+
+```bash
+just contribute-hives add bluefin --hub wss://bluefin.example/contribute --backend claude --model opus
+just contribute-hives add hive --hub wss://hive.example/contribute --backend copilot --model claude-sonnet-4-6
+```
+
+For an existing profile, set its `backend` and `model` fields in the source
+`~/.config/hive/profiles.yml`, preserving its name, hub, token, contributor ID,
+and repository selection. Do not remove and re-register it just to choose a
+model. Stop that named instance before editing or regenerating its config.
+
+#### Start one instance per terminal
+
+In terminal 1:
+
+```bash
+just contribute-hive-instance bluefin
+```
+
+In terminal 2:
+
+```bash
+just contribute-hive-instance hive
+```
+
+Each launcher stays in the foreground, showing its relay output. Run only one
+relay per profile name, and stop it before launching that name again.
+
+The full syntax is `just contribute-hive-instance <profile> [backend] [mode]`.
+Omitting the backend uses the profile's backend; an explicit backend overrides
+that choice, **not the saved model**. Choose a compatible backend/model pair.
+If the profile has no model, the normal launcher environment/backend defaults
+apply. Mode defaults to `docker` (Docker or Podman); `local` and `krun` retain
+their usual prerequisites. To keep the saved backend while selecting local
+execution with a separate workspace:
+
+```bash
+HIVE_WORKSPACE_DIR="$HOME/workspace/bluefin" just contribute-hive-instance bluefin "" local
+```
+
+#### Watch, stop, and update one instance
+
+Use another terminal for management. These examples target only `bluefin`:
+
+| Task | Command |
+| --- | --- |
+| Watch the CLI session and relay log | `just contribute-watch bluefin` |
+| Query its configured Hive and contributor profile | `just contribute-status bluefin` |
+| Read retained task activity | `just contribute-hive-instance-command bluefin activity` |
+| Read recent audit events | `just contribute-hive-instance-command bluefin audit --since 24h` |
+| Stop its container or local relay | `just contribute-stop bluefin` |
+
+Quitting the viewer does not stop the relay. Stop can interrupt current work;
+wait for it to finish first if you want to avoid that. Instance names are
+case-insensitive, like profile names: `<profile>` here is the lowercased
+profile name, so `Acme` and `acme` address the same instance. Container
+instances are named `hive-contributor-<profile>`, and local instances use tmux
+session `hive-<profile>` with `_` encoded as `_5f` and `.` as `_2e` to avoid
+tmux target separators and name collisions. Hive addresses that session by its
+exact name, so stopping `acme` never reaches `hive-acme-2`. Use the profile
+name, in any case, in management commands. The names `.` and `..` cannot be
+used for instances; rename those source profiles first.
+
+**Always include the profile name when stopping one instance.** The legacy
+`just contribute-stop` without a name stops all contributor containers,
+including named ones, and the default local relay. It is not a scoped stop.
+Unnamed watch/status commands inspect the default config, not every instance.
+
+To change an instance's model, backend, credentials, or repository selection:
+stop that instance, update its source profile in `~/.config/hive/profiles.yml`
+(using the normal `hives` commands for supported profile operations), then run
+`just contribute-hive-instance <profile>` again. The launcher refreshes its
+private projection, provider configuration, and GitHub auth copy. Other
+instances keep running.
+Stop an old profile name before renaming or removing it.
+
+Changing the active profile with ordinary `hivectl hives use` affects the
+default relay's projection, not the running named instances. Source-profile
+changes are not automatically synchronized into them. Do not edit an
+instance's generated `contributor.env` to save a model choice: the next
+instance launch replaces it. Changes made through
+`contribute-hive-instance-command` affect the instance copy, not its source,
+and are likewise replaced on its next launch.
+
+#### Files, limits, and troubleshooting
+
+The source profiles stay in `~/.config/hive/profiles.yml`. Each instance gets
+`~/.config/hive/instances/<profile>/` (lowercased) containing its one-profile `profiles.yml`,
+generated `contributor.env`, and a copy of `gh-auth.env`. The projection also
+carries the base `HIVE_LITELLM_ENDPOINT` and, when present, `claude-config.json`
+saved by setup. Restarting refreshes these settings and removes stale copies
+if they have been removed from the base config. Other profiles' Hive tokens
+and unrelated environment keys are not projected. Its PID, status, activity,
+audit, MCP, task, and task-token files use instance-specific paths. The directory is private
+(`0700`), and the credential files are `0600`; they are not encrypted.
+Stopping an instance keeps its config and retained history. Never paste these
+credential files into an issue or attach them to a support request.
+
+Instance isolation is not a new filesystem sandbox or a separate provider
+account. Local backends still share the host user, provider configuration, and
+default workspace. Prefer containers for separate working files; if using
+local mode, choose a distinct `HIVE_WORKSPACE_DIR` for each instance. Account
+quotas still apply across all your relays.
+
+**Rootless Docker limitation:** its existing credential-staging path also
+stages the instance directory. Relay state is written to that temporary copy,
+not the host instance directory, and is removed when the launcher cleans up.
+Host watch/activity controls can therefore show unavailable state. For
+persistent host-visible instance state with a rootless runtime, use
+`HIVE_CONTAINER_RUNTIME=podman just contribute-hive-instance <profile>`.
+Scoped container stop still uses the stable container name.
+
+| Symptom | What to check |
+| --- | --- |
+| `unknown command "instance"` or missing recipe | Use the v6 checkout and matching `hivectl`; check any `HIVECTL` override. |
+| `Not set up yet` | Complete `just contribute-setup <backend>` in the v6 checkout; the launcher needs the base `gh-auth.env`. |
+| Unknown profile | Run `just contribute-hives list` and use the exact saved name. Add only a missing registration. |
+| Wrong model after a change | Update the source profile's `model`, then stop/restart that instance. A backend argument does not replace the model. |
+| Viewer finds no relay or activity is unavailable | Check that the named instance is running, use the same profile name, and check the rootless-Docker limitation above. No retained attempts can also mean activity is unavailable. |
+
 ### Local activity history (`hivectl hives activity`)
 
 The relay also keeps `relay-activity.jsonl` beside the profiles ([#13293](https://github.com/hivecommons/hive/issues/13293)): one JSON line per **terminal** task attempt, so `hivectl hives activity` can show what this machine has done. Override the path with `HIVE_RELAY_ACTIVITY_FILE`.
@@ -1035,6 +1307,10 @@ Each level includes everything below it. Set it per hive with `hivectl hives set
 - **Reading and clearing.** `hivectl hives audit [--since 24h|7d|<RFC 3339>] [--task <id>] [--level <level>] [--json]` prints the stream in file order; `--task` gives the per-task story (lifecycle, then each command with its exit and reason). `hivectl hives audit --clear --level reasoning` removes only the `reason`/`reason_source` column and keeps every row; `hivectl hives activity --clear` still deletes the whole file.
 
 The first `hivectl hives` command on a machine that still has a positional `contributor.env` migrates it in place — entries named after their hub host, the first hub still active — and leaves `contributor.env` untouched until a later command actually changes your hives. A legacy file whose three lists disagree in length is refused rather than guessed at.
+
+### Sharing console diagnostics with a hive (`HIVE_CONSOLE_DIAGNOSTICS`)
+
+The launcher's and relay's console messages can be sent, sanitized, to a hive you choose, so its operators can read them through the admin MCP and the dashboard. It is off by default, set per hive with `HIVE_CONSOLE_DIAGNOSTICS` in `contributor.env`, and separate from the audit levels above. See [Contributor console diagnostics](contributor-console-diagnostics.md) for what is captured, the redaction limits, which hive sees what, retention and the offline limitation.
 
 ### Watching a running contributor
 
@@ -1252,7 +1528,22 @@ After a contributor completes an issue, the hub keeps that issue out of the queu
 
 ### Queue hold and priority
 
-The **Operations** tab also includes a public-safe, collapsible **Most effective models** panel, collapsed by default so the work, runs, decisions and queue cards sit near the top; its header still shows the ranked-count summary once the panel has been opened. It reads the same aggregate PR rework data as the Governor PRs-by-model view plus the contributor task-run log, then ranks model + CLI pairs for `7d`, `30d`, or `all` by visible measures: merged PRs, first-pass merge rate, average review rounds, average fix attempts, verified-PR run rate, failure rate, and completed-without-PR (“nothing to ship”) rate. Rows below `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS` merged PRs (default `5`) are shown under “Not enough data yet” instead of being ranked, and the response is aggregate-only: no contributor usernames, pane output, tokens, or per-contributor breakdowns. The panel only requests `/api/contribute/effective-models` once it is expanded, and the choice is remembered in browser localStorage in both directions (`1` collapsed, `0` expanded; no stored value means the collapsed default). Run-derived rates show `—` for rows with no recorded runs (they come from the contributor task-run log only), and the runtime label reflects where inference runs: a Pi row is `local` only for a local provider such as `lemonade/` or `ollama`, `hosted` for a hosted provider prefix such as `openai-codex/`, and `unknown` otherwise. Closed PRs come from the hive's attributed PR history (`/data/attributed-pr-history.json`), which keeps every attributed PR the enumeration has seen after the bounded live scan (`HIVE_ATTRIBUTED_CLOSED_PR_LOOKBACK`, default 14 days) stops listing it, and which a one-time backfill fills back to `HIVE_ATTRIBUTED_PR_BACKFILL_LOOKBACK` (default 30 days). The response's `coverage` object states how far back that history is complete (`closed_prs_since` and `closed_pr_lookback_days`) and the oldest retained run (live log plus its rotated `.1` file), and flags windows that start before retained history as partial: `30d` until the backfill finishes, `all` unless the history reaches back to a repo's first PR. The panel shows that coverage under the table.
+The **Operations** tab also includes a public-safe, collapsible **Most effective models** panel, collapsed by default so the work, runs, decisions and queue cards sit near the top; its header still shows the ranked-count summary once the panel has been opened. It reads the same aggregate PR rework data as the Governor PRs-by-model view plus the contributor task-run log, then ranks model + CLI pairs for `7d`, `30d`, or `all` by visible measures: merged PRs, first-pass merge rate, average review rounds, average fix attempts, verified-PR run rate, failure rate, and completed-without-PR (“nothing to ship”) rate. Rows below the minimum merged PRs (`dashboard.effective_models.min_merged_prs`, else `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS`, default `5`) or the optional minimum runs (`dashboard.effective_models.min_runs`, else `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS`, default `0`) are shown under “Not enough data yet” instead of being ranked. Both this endpoint and `/api/governor/pr-models` also accept `?min_sample=N&sample_basis=runs|merged_prs` (`min_merged_prs` stays an alias for the `merged_prs` basis); when the active filter has no run data, as for hive agents, the `runs` basis falls back to `merged_prs`, and the response reports `min_sample`, `sample_basis`, `sample_fallback` and `hidden_rows`; the failure and nothing-to-ship factors of the rank score use the upper Wilson bound, so a few clean runs count for less than many. Runs the contributor's own AI account refused (quota, login), recorded with failure kind `environment`, are left out of the run counts, the failure rate and the score and are reported as `environment_failed_runs`; the response is aggregate-only: no contributor usernames, pane output, tokens, or per-contributor breakdowns. The panel only requests `/api/contribute/effective-models` once it is expanded, and the choice is remembered in browser localStorage in both directions (`1` collapsed, `0` expanded; no stored value means the collapsed default). Run-derived rates show `—` for rows with no recorded runs (they come from the contributor task-run log only), and the runtime label reflects where inference runs: a Pi row is `local` only for a local provider such as `lemonade/` or `ollama`, `hosted` for a hosted provider prefix such as `openai-codex/`, and `unknown` otherwise. Closed PRs come from the hive's attributed PR history (`/data/attributed-pr-history.json`), which keeps every attributed PR the enumeration has seen after the bounded live scan (`HIVE_ATTRIBUTED_CLOSED_PR_LOOKBACK`, default 14 days) stops listing it, and which a one-time backfill fills back to `HIVE_ATTRIBUTED_PR_BACKFILL_LOOKBACK` (default 30 days). The response's `coverage` object states how far back that history is complete (`closed_prs_since` and `closed_pr_lookback_days`) and the oldest retained run (live log plus its rotated `.1` file), and flags windows that start before retained history as partial: `30d` until the backfill finishes, `all` unless the history reaches back to a repo's first PR. The panel shows that coverage under the table.
+
+The panel also exposes the composite ranking formulas (#22335) and the optional
+recency half-life (#22346): `rank_by=success` (default), `quality` (the score
+times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert
+rates) or `cost` (the score divided by relay-reported tokens per merged PR,
+with unknown usage kept unranked), and `half_life=7d|14d|30d` or `0` (off).
+Both choices ride the request and the page URL, and every formula is documented
+in [Model rankings](model-rankings.md). A **Prewalk and advisor by executor**
+section compares each executor model's configurations side by side with the
+delta against its solo configuration (#22356), and the **split** grouping shows
+one row per model, reasoning effort and run configuration (#22318), with
+records that carry no configuration metadata in an explicit
+"configuration unknown" bucket rather than solo.
+
+Run and PR statistics are also split by **run configuration** (#21933). Each run is counted once under the versioned `run_config` its task recorded (backend, executor model and effort, prewalk planner, advisor, each with its own state and effort), and each PR once under the configuration of the verified run that produced it, or, without one, what its attribution trailer names. Solo, prewalk, advisor and prewalk+advisor runs of one executor are separate rows, and records or trailers without that metadata are `legacy`/unknown rather than solo. A role the relay did not report is `unreported`, not unknown: only the Oh My Pi relay reports prewalk/advisor states, so a Claude, Codex, Copilot, Agy or Pi run reads `roles: not reported` with mode `unreported`, never solo (#22873). `/api/contribute/run-stats` and `/api/contribute/run-stats/models` add `configurations`, `/api/contribute/effective-models` adds `configurations.ranked` and `configurations.insufficient` (same score and sample rule as the model rows), `/api/governor/pr-models` adds a `configurations` split to every bucket and `config_id`/`configuration`/`mode` to each PR of the `model=` drill-down, and each row carries a readable `configuration` line such as `omp | executor: ollama/qwen (high) | prewalk: openai-codex/luna (max) | advisor: off`. The existing per-model rows are kept and labelled `model_rollup: "model_only"`: they mix every configuration of a model and are not an unassisted-model comparison. The admin MCP reads `contributor_model_stats_read`, `effective_models_read` and `pr_models_read` return the same fields.
 
 The dashboard **Governor** card's **PRs by model** section uses that same model-effectiveness aggregation for the same `7d`, `30d`, and `all` windows. It keeps the merged/open/closed bar for PR volume, adds compact columns for merged count, first-pass merge rate, verified-PR run rate, failure rate, and “nothing to ship” rate, and badges ranked models that clear the merged-PR threshold. Operators can toggle the row order between effectiveness rank (default) and raw PR count. Clicking a column header sorts by that column instead (highest first, Model A to Z; click again to reverse).
 
@@ -1267,6 +1558,8 @@ The **Operations** tab lets an operator reorder and park individual issues in th
 | `POST /api/contribute/queue/hold/clear` | `contribute_queue_hold` | Resumes every held issue in one call. Same role gate and persistence as the single-issue endpoint. |
 
 `GET /api/contribute/queue?controls=1` adds `controls`: the stored `order` (`contribute_queue_order` as saved, including keys that are not in the queue now), `hold`, and `hold_reasons` as a list of `{"key","reason"}`. It answers owner and read-write only, like the three endpoints above. Without the parameter the GET is unchanged and public.
+
+For a signed-in contributor, `GET /api/contribute/queue` and the event stream's `hello` frame also mark each row the assigner would refuse that contributor for a hold of their own: a failure streak, a hold after a failed push to their fork, a reclaim cooldown, a contributor cool-off or a yank self-exclusion. The row carries `not_offered_reason` (the code), `not_offered_detail` (plain words) and, when known, `not_offered_until` (RFC 3339). The Operations tab shows it as `Not offered to you: <detail> (until <time>)`, sorts such rows behind the rows the contributor can be given, and never marks one of them NEXT UP. An anonymous viewer gets the shared queue unchanged.
 
 The admin MCP has the same controls and uses these same endpoints, so their role gate, audit entries and persistence apply unchanged. The `contributor_queue` read tool returns the card's rows in the card's order. The `contributor_queue.order` (the whole list, `pin` with a `position`, or `unpin`), `contributor_queue.hold` and `contributor_queue.hold_clear` write operations show the change before and after in their preview. See [Contributor queue](admin-mcp.md#contributor-queue).
 
@@ -1321,7 +1614,7 @@ Candidates dropped *before* they reach the actionable set — the governor `hold
 
 ### Held back on the lifecycle card
 
-The **Issue lifecycle** card further down the Operations tab sorts this hive's contribute issues into five columns: **Held back**, **Ready to implement**, **Implementing**, **Reviewing** and **Closed**. Held back used to be labelled "Triaging", but it lists every issue the queue is not offering to agents right now, and only a few of those are waiting for triage. Most are held back for another reason: an epic or tracker, a recent attempt, an open pull request that already covers it, an issue whose pull requests have merged but which is still open, a skip label, an assignee, or an operator hold. Admitted issues past the Contributor Queue's 150-row list are still offered to agents, so they count under Ready to implement.
+The **Issue lifecycle** card further down the Operations tab sorts this hive's contribute issues into six columns: **Held back**, **Ready to implement**, **Implementing**, **Reviewing**, **Rework** and **Closed**. Rework holds the issues whose open pull request was sent back for a fix or is being fixed by the hive (see [Rework queue](#rework-queue) below), so a PR that failed CI and waits on its author is no longer counted under Reviewing. Held back used to be labelled "Triaging", but it lists every issue the queue is not offering to agents right now, and only a few of those are waiting for triage. Most are held back for another reason: an epic or tracker, a recent attempt, an open pull request that already covers it, an issue whose pull requests have merged but which is still open, a skip label, an assignee, or an operator hold. Admitted issues past the Contributor Queue's 150-row list are still offered to agents, so they count under Ready to implement.
 
 Each Held back row carries a short tag saying why. Hover the tag for the full sentence: for a reason the Withheld list carries, the same `detail` it shows; for the card's own codes (`operator_hold`, `issue_closed` and `unrecorded`), a sentence saying what happened. The tag comes from the same admission pass that builds the queue, so it is the real reason and showing it changes nothing about what is offered.
 
@@ -1355,7 +1648,33 @@ Each Held back row carries a short tag saying why. Hover the tag for the full se
 
 A skip-label row names the label: Needs triage, Marked already done (this hive's `contribute_already_done_label`), Needs a decision, Blocked, Epic or tracker, Discussion and Question for the default skip labels, and `Label: <name>` for any other. The Needs triage hover adds that the label holds back only issues from outside authors, because an issue a trusted author filed is offered even with `needs-triage` on it. A dependency refusal's `withheld_reason` is the convergence code the Withheld list shows (`WaitingForDependency`, `DependencyUnknown` or `ObserverUnavailable`), never `dependency_blocked` or `dependency_unknown`. A Withheld row with an empty reason code reads Reason not recorded, with no `withheld_reason` or `withheld_detail`. `operator_hold` is an operator's own decision, never a withheld reason, and its hover carries the operator's note. `unrecorded` means the withheld list had already stopped at the queue's 150-row limit.
 
-`GET /api/contribute/triage` returns the column under its unchanged level key `triaging`, with the label `Held back`. Each Held back row adds `withheld_reason`, `withheld_tag` and `withheld_detail`. Rows in the other columns are unchanged.
+`GET /api/contribute/triage` returns the column under its unchanged level key `triaging`, with the label `Held back`. Each Held back row adds `withheld_reason`, `withheld_tag` and `withheld_detail`. The Rework column has the level key `rework`; each of its rows adds `rework_group`, the Rework queue group its pull request sits in (`waiting`, `reworking` or `hive`), shown as the row's tag. Rows in the other columns are unchanged.
+
+### Rework queue
+
+The **Rework queue** card on the Operations tab, below the Ready-work queue, lists every open pull request at a rework stage: `stage/070-fixing`, `stage/071-needs-author`, `stage/072-returned-to-contributor` and `stage/074-adopted-by-hive`. A PR returned to its author is listed as soon as it is returned, whether or not anyone is working on it yet. Fleet work's **Reworking PRs** filter, by contrast, shows only the repairs an agent is running right now.
+
+The PRs are grouped three ways:
+
+| Group | What is in it |
+| --- | --- |
+| **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
+| **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
+| **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
+
+Each row shows:
+
+- the PR and the issues it closes;
+- who owes the fix: the author's clanker, the author themselves, or the hive;
+- who is reworking it now, which can be someone else: the session listed under Fleet work (contributor login, hive, backend and model, with a **Fleet work** button that opens that row), a relay that took the fix task, or one of the hive's own agents. A PR nobody is working on reads **nobody yet**;
+- why it came back: CI failed (with the failing checks), merge conflicts, needs rebase, changes requested, commit sign-off missing, or the lane's own reason;
+- how long it has waited and how many nudges went out;
+- when the hive takes it over, and whether the author is online or offline;
+- the rework state the Activity monitor tracks (`requested`, `acknowledged`, `in_progress` or `pushed`).
+
+The card's **All contributors** / **Mine** chips are the same scope as Fleet work's, so choosing one sets both cards. Mine lists only the pull requests you authored. Owners and read-write operators get **Adopt now** on the rows where the Activity monitor offers it. It sends the same decision the monitor's row menu sends.
+
+`GET /api/contribute/rework` serves the card. It is read-only and is built from the stage tracker's cached payload, the fleet snapshot and the busy agents in the status payload, so it makes no GitHub call. The response has `available` (false until the hive has published its stage tracker), `total`, and `groups`. Each group has `group`, `label`, `count` and `rows`, and lists at most 60 rows. A row carries `repo`, `number`, `title`, `url`, `author`, `issues`, `stage`, `group`, `owed_by`, `reworker` (absent when nobody is reworking), `why`, `why_text`, `checks_failing`, `since`, `nudges`, `takeover_at`, `takeover_due`, `presence`, `rework_state` and `adopt_now`. Like the other `/api/contribute` reads it is public, but a caller without a dashboard role sees only the hive's public repositories.
 
 ### Explicit acceptance
 
@@ -1383,7 +1702,7 @@ Relays also report their reasoning effort (`reasoning_effort` on `auth_response`
 | Control | Config key | Behavior |
 |---|---|---|
 | **Effort floor** | `contribute_min_reasoning_effort` | Minimum reasoning effort on the ladder `minimal < low < medium < high < xhigh < max`. **Empty = no floor.** A relay whose effort ranks below the floor is rejected **at connect time** with an `auth_failed` message that echoes the floor (`min_reasoning_effort`). The comparison is per backend, not a raw string compare: a floor above a backend's highest level is met by that backend's highest level (e.g. a `max` floor is met by codex at `xhigh` and agy at `high`). Invalid values are rejected by `PUT /api/config/governor/hub` and ignored (with a warning) when loaded from YAML. |
-| **Reject Unknown Effort** | `contribute_reject_unknown_effort` | Only applies when a floor is set. When on, a relay whose effort is empty, unrecognised, or not valid for its backend is rejected; when off (default) it is admitted. |
+| **Reject Unknown Effort** | `contribute_reject_unknown_effort` | Only applies when a floor is set. When on, a relay whose effort is empty, `default` (no effort set, the backend's own default, [#21723](https://github.com/hivecommons/hive/issues/21723)), unrecognised, or not valid for its backend is rejected; when off (default) it is admitted. |
 
 A single ordered floor was chosen over a per-backend allow-list because effort vocabularies differ per backend (codex `model_reasoning_effort`, claude `--effort`, …): one floor on a shared ladder says "at least this much reasoning" once for every backend. Both keys are returned by `GET /api/config/governor` (alongside `contribute_reasoning_effort_ladder`) and on the contribute admission policy (`min_reasoning_effort`, `reject_unknown_effort`) so relays can pre-check before connecting.
 
@@ -1619,7 +1938,7 @@ A contributor can narrow which of a hive's repositories it is offered work from 
 - **Acknowledgement.** The hub answers `{"type":"repo_scope_ack","scope_version":N,"accepted":true,"mode":"selected","unknown":[…]}`. `unknown` lists well-formed ids this hive does not offer; they are kept but never match. A malformed scope (non-positive version, unknown mode, more than 1000 ids, or an id that is not four non-empty `/`-separated segments) is answered with `accepted:false` and a `reason` (`invalid_scope_version`, `invalid_mode`, `too_many_repositories`, `invalid_repository_id`). The hub then **fails closed**: the connection is served nothing — `task_unavailable` with reason `repo_scope_invalid` — until a valid scope is acknowledged.
 - **Version fencing.** `ready` may carry `scope_version`. The hub selects only when it equals the acknowledged version; otherwise it answers `task_unavailable` with reason `no_selected_work` and the relay waits for its `repo_scope_ack`. This closes the race where a relay reloads its scope while a `ready` is in flight.
 - **Filtering.** Repositories outside an acknowledged `selected` scope are skipped while candidates are collected — before any lease is taken or task token minted — so an out-of-scope item is never leased for this connection and stays available to other contributors. A restricted contributor is therefore served its selected lower-priority work instead of being offered the hive's top out-of-scope item. When nothing admissible remains inside the scope, the reason is `no_selected_work` rather than `no_matching_work`. Queued fix-pr tasks for the contributor's own red PRs are not scope-filtered. The hub owns offering fix-pr for the contributor's own PRs regardless of scope; the relay owns applying the contributor's current selection, and declines an out-of-scope fix-pr with `out_of_contributor_scope`, which the hub treats like any other scope decline.
-- **Assignment identity.** Every `task_assign` (issue and fix-pr) carries `forge` and `host` beside `repo`, taken from the same source as the advertised ids (`github` with the hive's configured GitHub host, or `forgejo` with the repository's `forge_url` host), so a relay can build the full `forge/host/owner/name` id without inferring it from the URL. Forgejo assignments also carry `forge_url` (the HTTPS forge root) and `forge_login` (the `contributor_login` user the task credential acts as; the relay credits a PR to the task only when that user opened it from `hive-task/<task id>`). All are optional and omitted by older hubs.
+- **Assignment identity.** Every `task_assign` (issue and fix-pr) carries `forge` and `host` beside `repo`, taken from the same source as the advertised ids (`github` with the hive's configured GitHub host, or `forgejo` with the repository's `forge_url` host), so a relay can build the full `forge/host/owner/name` id without inferring it from the URL. Forgejo assignments also carry `forge_url` (the HTTPS forge root) and `forge_login` (the Forgejo user the task credential acts as: the shared `contributor_login`, or the contributor's own login from `forgejo.integration.contributor_identities`; the relay credits a PR to the task only when that user opened it from `hive-task/<task id>`). All are optional and omitted by older hubs.
 - **Decline.** If an out-of-scope offer still arrives (for example a scope change racing an assignment), the relay sends `task_declined` with `reason: "out_of_contributor_scope"` before the credential is delivered. The hub revokes the lease, clears the release cooldown and hands back the hourly/daily rate-window slot, so the decline books no failure, streak or cooldown and consumes no allowance. Like the quota-preflight decline, it is honoured only while the credential is still withheld, i.e. when the relay also advertises `quota_preflight_v1` or the hive requires explicit acceptance.
 
 ### Protocol compatibility
@@ -1655,6 +1974,22 @@ The shipped relay declares `environment` only where the cause is unambiguous (CL
 The failure *reason* is acted on in exactly two cases, and both are bounded because they can only cost the relay that sent the reason. A fork push failure holds that contributor out of one repository, at once when the reason carries workflow-scope evidence and on the second report within 24 hours when it does not (see [Held: that repository, for that contributor](#a-blocked-verdict-is-held-for-the-full-cooldown-and-marked-on-the-issue)); the report that books the hold gives the issue the ten-minute release cooldown instead of a counted failure, and a report that books none leaves the issue's cooldown booked as usual. A provider-quota refusal holds that contributor out of all work for at least fifteen minutes, and the issue gets the ten-minute release cooldown instead of a counted failure (see [The hub holds a contributor whose provider is out of quota](#the-hub-holds-a-contributor-whose-provider-is-out-of-quota)). The old worry, that a relay could keep an issue permanently hot by labelling its failures, does not apply to either: wording a failure as quota takes the sender out of the queue and wording it as a refused push takes the sender out of the repository, the issue still waits its ten minutes before anyone is offered it, and what the sender avoids is only the quarantine count, at the price of doing no work at all.
 
 Whether the hub should ever *act* on client declarations — the ROUTE half of [#2547](https://github.com/hivecommons/hive/issues/2547) — remains an open maintainer decision, and needs task-side requirements metadata that does not exist yet.
+
+### Token usage
+
+The terminal `task_complete` / `task_failed` frames may carry an optional `usage` object with the per-role token counts of the run ([#22331](https://github.com/hivecommons/hive/issues/22331), [#22349](https://github.com/hivecommons/hive/issues/22349)):
+
+```json
+"usage": {
+  "executor":  {"input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 20, "cache_write_tokens": 10},
+  "prewalk":   {"input_tokens": 200},
+  "advisor":   {"input_tokens": 50}
+}
+```
+
+Each role is omitted when the backend's transcript exposed no token fields for it, and the whole object is omitted for backends with no usage reader and for runs whose start time is unknown. The shipped relay reads the counts from the same local session transcripts model auto-detection uses (the claude projects tree, omp's sessions and its `__advisor.jsonl` sidecar), summing only the turns written since the task was assigned, and sends nothing but the token-count fields - never prompt text, never cost, which the hub derives from its own price tables where it renders it.
+
+The hub bounds the object on receipt: only the three role keys are kept, and a field survives only as a non-negative integer within a fixed ceiling. Unknown roles, negative, fractional, non-numeric or absurd values are dropped without failing the frame. A run that reports no usage is stored without the field and reads as *unknown* everywhere it is shown, never as a measured zero, so the effective-models token columns (`median_tokens_per_run`, `cost_per_merged_pr_usd`, each split by role, with `usage_known_runs` and `usage_coverage`) can say how much of a row's history actually reported usage. The hub also derives the per-role totals (`token_usage`) from the detailed report at the record boundary, which feeds `tokens_per_merged_pr` and the `rank_by=cost` composite.
 
 ### A PR the agent researched is not a PR it opened
 
@@ -1711,7 +2046,7 @@ Evidence, strongest first, and what each buys:
 | A `no_work_needed` verdict with no verifiable citation ([#3987](https://github.com/hivecommons/hive/issues/3987)) | hub | `no_work_needed` completion; offer-pool suppression until newer activity or the window ends. If it was marked already-done but cited nothing or verification failed, the issue gets a comment saying the contributor *reports* it may already be resolved with no verifiable PR or commit (retried on a later pass, like the label removal, when GitHub fails it, but only while the hold it announces is still in force), no `contribute_already_done_label` is applied, the run is marked `already-done-unverified`, and the longer `contribute_already_done_hold_days` window is used. A retried removal or comment does not count as the newer activity that lifts the hold, but activity by anyone else before the retry still does. |
 | A `blocked` verdict — nothing in the repo can move until something outside it lands ([#7924](https://github.com/hivecommons/hive/issues/7924)) | hub + relay | `blocked` completion: the **full with-PR cooldown** at once (not the 4h ladder), a marked ledger row carrying the reason, no settle attempt from it. The relay, with the task credential, applies the repo's `blocked` label so the admission gate holds the issue until a human clears it. |
 | A `wrong_base` verdict naming a `vN` branch that GitHub confirms exists ([#13146](https://github.com/hivecommons/hive/issues/13146)) | hub | Short cooldown plus durable routing memory; the issue remains offerable and its next prompt bases and targets the validated branch. No settlement scan, `hive/already-done`, or close path. A missing/unverifiable branch becomes a central-stage-engine `Parked` fact and a one-line `stage/045-needs-decision` note quoting the agent's reason. Offered only to tasks with a declared `vN` base. |
-| A PR-less `complete` from a relay that said how it decided (`completion_signal` = `verdict` or `chrome_idle`; [#6723](https://github.com/hivecommons/hive/issues/6723), [#7862](https://github.com/hivecommons/hive/issues/7862)) | hub `isEvidenceLessCompletion` | **Evidence-less**: the flat `completedNoPRCooldownHours` cooldown only, no escalation, no `TasksCompleted++`. |
+| A PR-less `complete` from a relay that said how it decided (`completion_signal` = `verdict` or `chrome_idle`; [#6723](https://github.com/hivecommons/hive/issues/6723), [#7862](https://github.com/hivecommons/hive/issues/7862)) | hub `isEvidenceLessCompletion` | **Evidence-less**: no escalation, no `TasksCompleted++`. From a known contributor it is booked like `task_failed`: the 10-minute hold, one step toward quarantine, and that contributor's reclaim cooldown (see *One contributor's idle drop holds the issue from that contributor* below). Otherwise the flat `completedNoPRCooldownHours` cooldown. |
 | A PR-less `complete` with `completion_signal` = `unknown` (a relay predating [#5376](https://github.com/hivecommons/hive/issues/5376), or the headless path) | hub | Booked as a completion — the deliberate compatibility exception: the hub changes behaviour only for a relay that has told it how the task ended. Upgrading the relay closes it. |
 
 **When the hub cannot look the PR up.** The hub's check is one REST read of the reported pull request (`VerifyReportedPR`). When that read fails, the completion is booked as if no PR had been reported: `pr_verified` is false, there is no PR credit, the run stays open, and nothing checks again later. That is deliberate for a pull request the hive cannot see, a GitHub server error, a network failure and a secondary (abuse) rate limit.
@@ -1759,6 +2094,17 @@ A task that ends with no pull request and no `no_work_needed` / `blocked` / `wro
 - **Where it shows.** The Withheld list ends a `cooldown` row with `— last relay: <reason>`. The Activity monitor's issue row carries the same clause as `last_idle` (`text`, `reason`, `contributor`, `at`) while that completion cooldown is still running and no pull request covers the issue: the dashboard shows it in the row's tooltip, and `stage_tracker_read` returns it in both views. Once the cooldown lapses the note leaves the row, so it never describes an old completion; with the completion cooldown switched off (`contribute_cooldown_enabled: false`) neither surface shows it, and the reason is still in the hub log and the run record.
 
 The reason is explanation only. It does not change the cooldown, the no-PR streak or what [#6723](https://github.com/hivecommons/hive/issues/6723) decided: an evidence-less completion still books the flat short cooldown and never escalates.
+
+### One contributor's idle drop holds the issue from that contributor
+
+The no-PR completion cooldown (`completedNoPRCooldownHours`, 4h, doubling up to the with-PR cooldown) is there so the contributor who dropped an issue is not handed it straight back. It used to hold the issue from **every** contributor, so one relay exiting a minute after its claim withheld a freshly filed issue from the whole fleet for four hours, while idle relays answered `no matching work` ([#23906](https://github.com/hivecommons/hive/issues/23906)). An idle no-PR completion that the relay itself reported, with no pull request reported at all, now books (`markIdleNoPRCompletionFor`):
+
+- the **reclaim cooldown** for the contributor that dropped it (`governor.claims.reclaim_cooldown_s`, default 6h), the same per-contributor hold a failure, abandon or lease revoke books. Other contributors are unaffected;
+- a **10-minute** hold (`failedTaskCooldownMinutes`) for everyone else;
+- the escalating hold only once **different** contributors have dropped the issue: the second distinct account books 4h, each further one doubles it, capped at the with-PR cooldown. The no-PR streak records which accounts dropped it, and repeat drops by one account do not climb it;
+- for an exit with no conclusion (an evidence-less completion, above): no ladder step, but one step toward consecutive-failure quarantine, as `task_failed` takes.
+
+A verdict the hub demoted to idle (a tooling `blocked`, a gate park), a completion whose reported PR did not verify, and a hub with `reclaim_cooldown_s` negative (off) keep the global no-PR cooldown, because they have no per-contributor hold to lean on or need the longer hold to avoid a duplicate PR. A report that books a push hold still releases the issue as described under the push hold.
 
 ### The issue author's answer ends the no-PR cooldown
 
@@ -1901,11 +2247,14 @@ Set `HIVE_MAX_PARALLEL_FIXES=0` in `~/.config/hive/contributor.env` and restart 
 - `mode=preempt`, interactive pane: `task_accepted`, then the pane receives an `INTERRUPT (hive fix-pr, preempt mode)` prompt telling the agent to park the current issue (commit/stash WIP; the claim stays alive), fix the PR, print exactly `HIVE_FIX_PR_DONE <task_id>` (or `HIVE_FIX_PR_FAILED <task_id> <reason>`), then resume. The progress tick reads the marker off the pane and reports `task_complete`/`task_failed` for the fix's `task_id`. Only one fix preempts at a time; more are queued locally.
 - `mode=preempt`, headless primary: there is no pane to interrupt, so the fix is deferred (`task_accepted` immediately) and runs before the relay's next `ready` — "fix what you broke before taking new work" holds on the client too.
 - With no task running, a `fix-pr` is just the next task.
+- Before starting a held or deferred GitHub fix, the relay checks its queued head against the live PR. It returns `task_declined` instead of starting an agent if the PR closed, the head moved, a CI-only fix has no failing checks, or it cannot verify the PR. Green CI does not cancel a review ask. The decline names the affected PR so the hub can keep other fixes in the same assignment.
 - One `fix-pr` task runs in one place. A second `task_assign` with a `task_id` the relay is already running — as its primary task, in a parallel session, as the preempting fix, or deferred — is ignored, and the log says where it is already running.
 
 The hub records the mode it used in the nudge comment's marker (`mode=spawn|preempt|queued|comment`) and exposes queue depth / in-flight as `fix_queue` on the contributor profile API.
 
 **Only open PRs are dispatched.** Right before a queued fix is handed out, the hub checks that its PR is still open: from the state cache when it holds the repo (free while the cached copy is inside its freshness bound, otherwise one re-read), else with one PR read tagged `hive:contribute_fix_dispatch`. A PR that has merged or closed leaves the queue with a `fix queue: dropped a PR that is no longer open` log line, and no relay is sent to rework it. When the state cannot be read, the fix is not dispatched that tick: it stays queued and the next one asks again, and a relay asking for its next task gets ordinary work meanwhile instead of waiting idle. Queued fixes carry the repo as `owner/name` even on a hive that lists its repos without the org, so the fix task's `repo` and the PR leaving stage 072 both match the queued entry.
+
+For a CI failure pinned to a head, the hub uses a live PR read rather than the cached open state. If the head no longer matches, the hub drops that nudge, including when it was recovered from stage 072 after a restart.
 
 **When the relay fails the task.** `task_failed` for a fix's `task_id` does not settle it as done: its PRs go back in the hub's queue (same place by age) and are not interrupted back in for 5 minutes, though the relay's next `ready` serves them at once. After three failed dispatches a PR leaves the fix queue and the stage engine's re-nudge / adoption path takes over. A dispatch the relay fails within one second of the nudge is not reported as delivered: the nudge comment reads `mode=queued`, says the relay could not take the task (quoting the relay's `message`/`reason`), and the stage log carries `relay_failed=true` (hivecommons/hive#14668).
 
@@ -1934,6 +2283,29 @@ Each row of the "Connected contributor agents (ClankeR)" list on `/contribute/op
 | `pending_rework_blocked` | Why the pending rework is not on its way to the relay right now, in the dispatcher's own order: relay offline, no `fix_pr_interrupt_v1` capability, repository scope not acknowledged, not in this hub's fix queue, an earlier fix dispatch still booked on a dropped connection, retry backoff, focus window, slots busy, or simply waiting for the relay's next `ready`. Printed in place of the old *not yet dispatched*. Empty when nothing pends. |
 
 `kind: rework` means the item repairs one of the contributor's own PRs: any `fix-pr` task, or a task whose target the stage store has in a repair stage (`070-fixing`, `071-needs-author`, `072-returned-to-contributor`, `074-adopted-by-hive`). Everything else is `new`. `pending_rework` is derived without a GitHub call: the stage-label store (which remembers each PR's author) ∪ the fix queue, minus the fix tasks in flight on any of the contributor's connections, minus any PR the status snapshot shows as merged or closed. A stage record can outlive its PR when the stage sweep never saw it close, so a PR is dropped when its repo's open-PR list is complete (enumerated, not paused, not incomplete, stale or carrying unlisted PRs) and does not include it. That list is only as new as the enumeration it was built from, so it cannot overrule newer evidence that the PR is open. A PR stays when its fix was queued after that enumeration ran, or when its stage record is at `071` or `072` and a stage pass saw it after that enumeration ran. A brand-new PR that is returned to its author before the next enumeration lists it is therefore kept. A PR that really closed stops being seen by the stage pass, so the next enumeration drops it. Until that listing is complete (for example in the first minutes after a hub restart) a stage record counts only if a stage pass saw its PR within the last 24 hours (the `072` stalled dwell). The stage pass sees every open PR on each sweep, so a freshly returned PR still shows, while a PR a person closed or merged days ago does not. A record the store marks superseded (the hive's copy merged, or the original was closed in favour of its copy) never counts. Where the snapshot cannot vouch for a repo, the forge cache the hive already holds decides when it knows the PR. A PR in `074-adopted-by-hive` is the hive's and never counts. A non-zero `pending_rework` on an idle row is the signal to look at — `pending_rework_blocked` names the cause (typically a relay that did not advertise `fix_pr_interrupt_v1`, a preempt-mode relay inside its `contribute.min_focus_window`, a fix dispatched to a socket that dropped before the relay reported on it, or a contributor who is offline). A queued fix whose PR turns out merged or closed leaves the fix queue instead of being handed to the relay, and a fix booked in flight that no live connection holds is released at the relay's next `ready`.
+
+#### Fleet work card: contributor and hive rows
+
+The **Fleet work** card on the Operations tab lists work in flight from two sources ([#23606](https://github.com/hivecommons/hive/issues/23606)). Each row's who column says **Contributor** (with the GitHub login) or **Hive**.
+
+- **Contributor rows** are the relay-connected contributor agents' tasks and dispatched `fix-pr` repairs, as before.
+- **Hive rows** are the hive's own agents, shown only while an agent holds a specific issue or PR: a review the review planner dispatched to it, a fix dispatched after a changes-requested verdict, or a working agent whose current round acted on one item (claimed it, opened its PR, commented, labelled, reviewed). An idle or paused agent, an agent whose last item is from an earlier round, and roles that sweep a whole repo (supervisor, strategist, telemetry, operations and similar) are not shown, as rows or as a count.
+
+A hive row is a sanitized projection on the public `/api/contribute/fleet` `work[]` array: `who: "hive"`, `agent_name`, `agent_role`, `repo`, `number`, `url`, `activity` (`fixing`, `reviewing`, `rework` or `ci_repair`), `started_at`, `cli_backend` and `model`. It never carries prompts, kick logs, pane output, summaries or tokens; those stay on the operator-only APIs. A hive row for a repository outside the hive's public repositories is shown only to callers holding a dashboard role; anonymous callers see hive rows for public repositories only. Contributor rows carry `who: "contributor"`.
+
+Scope chips: **Everyone** (the default, formerly *All contributors*; still `data-scope="all"`) shows both kinds of row, **Hive** shows only hive rows, **Contributor** shows only contributor rows (every status filter applies, including **Done**), and **Mine** is unchanged and never matches a hive row. The status filters include hive work: **Active** includes every hive row, **Reworking PRs** includes hive rework and CI repair and a hive agent fixing a PR at `stage/070-fixing` or `stage/074-adopted-by-hive`, and **Review requests** includes hive reviewer work. **Done** still lists contributor completions only.
+
+### eval tasks
+
+An eval task is the same issue run by two or more relay configurations so their results can be compared ([#22316](https://github.com/hivecommons/hive/issues/22316)). An operator queues issues with `POST /api/contribute/eval/tasks`, each pinned to a `base_sha` ([#22339](https://github.com/hivecommons/hive/issues/22339)).
+
+**Opt-in.** A relay opts in on `auth_response` with `capabilities.eval: {"opt_in": true, "max_per_day": N}`. Without it the hub never offers an eval task. `max_per_day` defaults to 1 and is capped at 100. The hub also counts eval tasks it handed each relay identity over a rolling 24 hours, and that count survives reconnects and restarts.
+
+**Lowest priority.** The hub considers the eval queue only after production selection found nothing for the relay (`no_matching_work` or `queue_empty`). A fix task, an issue, or any other refusal wins. Role-mode, standby, quota-held and busy-elsewhere relays are never offered one.
+
+**Distinct configurations.** The configuration is `backend/model/effort` from the relay's handshake. Each entry goes to `wanted_configurations` (default 2) different configurations, never twice to the same one, and retires once that many results are recorded.
+
+**The frame.** An eval dispatch is an `eval_assign` frame, not `task_assign`, carrying `eval_id`, `repo`, `number` and `base_sha`. It holds no claim, lease or scoped token. The hub never claims, assigns, labels or comments on the GitHub issue for it, and the relay must not push, open a PR or comment while it runs.
 
 ## Reconnecting without losing in-flight work
 
@@ -2682,8 +3054,10 @@ to a single `0600` file (`GH_TOKEN_CACHE`, overridable with
 A Forgejo task credential is kept apart from GitHub tooling, in
 `<GH_TOKEN_CACHE>.forgejo` (also `0600`, replaced on refresh); the task
 prompt refers to it as `${HIVE_FORGEJO_TOKEN_CACHE}`. It carries
-`write:repository`, `read:issue` and `read:user` only, so the relay writes
-no issue comment or label on a Forgejo task.
+`write:repository` and `read:issue` only, so the relay writes no issue
+comment or label on a Forgejo task. A credential limited to its repository
+cannot read `GET /user`, which is why `task_assign` names the user it acts as
+in `forge_login`.
 
 **Refresh.** On every heartbeat the hub checks whether the active task's token
 was minted at least **50 minutes** ago (`wsTokenRefreshPeriod`) and, if so,

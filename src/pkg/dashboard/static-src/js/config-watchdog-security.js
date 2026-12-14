@@ -111,6 +111,14 @@
     function watchdogActivitySparkSvg(a) {
       const daily = Array.isArray(a.daily) ? a.daily : [];
       if (daily.length < 2) return '';
+      // RFC #22969 S-15: a skin may switch the watchdog activity sparkline
+      // to another chart kind; the default (the axis sparkline below)
+      // renders exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('watchdog.activity', {
+        values: daily.map((d) => d.count || 0),
+        times: daily.map((d) => Date.parse(d.date + 'T00:00:00Z'))
+      }, { ariaLabel: 'Watchdog actions per day' });
+      if (skinned) return skinned;
       const color = watchdogActivityColor(a);
       const verb = a.acting ? 'taken' : 'would have been taken';
       return axisSparkSvg(daily, d => d.count || 0, d => Date.parse(d.date + 'T00:00:00Z'), fmtSparkVal, color,
@@ -903,10 +911,12 @@
       const causeText = causes.map(c => esc(c) + ' ' + esc(String(n(byCause[c])))).join(', ');
       const unscored = total - n(data.scored);
       const pct = Math.round(unscored * 100 / total);
+      // A skip is withheld under fail closed and passed on under fail open (#23735).
+      const skipDetail = (count, withheld) => esc(String(withheld)) + ' withheld (fail closed), ' + esc(String(count - withheld)) + ' passed on unscored';
       const rows = [
         ['Scored', n(data.scored), ''],
-        ['Skipped: per-pass call limit (budget_exhausted)', n(data.skippedCallLimit), 'passed on unscored'],
-        ['Skipped: daily quota', n(data.skippedDailyQuota), 'passed on unscored'],
+        ['Skipped: per-pass call limit (budget_exhausted)', n(data.skippedCallLimit), skipDetail(n(data.skippedCallLimit), n(data.skippedCallLimitWithheld))],
+        ['Skipped: daily quota', n(data.skippedDailyQuota), skipDetail(n(data.skippedDailyQuota), n(data.skippedDailyQuotaWithheld))],
         ['Failed', n(data.failed), (causeText ? causeText + '; ' : '') + esc(String(n(data.failedClosed))) + ' withheld (fail closed)'],
       ];
       if (n(data.other) > 0) rows.push(['Other', n(data.other), '']);
@@ -949,6 +959,8 @@
       const classifierSetting = sec.ioscanClassifierSetting || '';
       const classifierFailSetting = sec.ioscanClassifierFailModeSetting || '';
       const classifierBackend = String(sec.ioscanClassifierBackend || '').trim();
+      const classifierReasoningEffort = String(sec.ioscanClassifierReasoningEffort || '').trim().toLowerCase();
+      const classifierReasoningEffortOptions = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const classifierControls = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifierSetting')
         ? `<div class="config-field" data-setting-key="ioscan.classifier.enabled">
           <label>Semantic classifier ${settingHelpMark('ioscan', '', 'Semantic classifier', `A model scores the untrusted text the rules let through. The default is on at ACMM L4–L6 and off below. It needs a model gateway or the claude CLI backend. Switching it off takes effect on the next pass; switching it on takes effect after a restart.`)}</label>
@@ -976,16 +988,24 @@
             ${classifierBackend !== '' && classifierBackend !== 'claude' && classifierBackend !== 'copilot' && classifierBackend !== 'omp' ? `<option value="${esc(classifierBackend)}" selected>${esc(classifierBackend)} — refused at boot</option>` : ''}
           </select>
         </div>
+        <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
+          <label>Endpoint reasoning effort ${settingHelpMark('ioscan', '', 'Endpoint reasoning effort', `Model endpoint only (no CLI backend). Sent as reasoning_effort on every classifier request while keeping the 180-token output cap. Set to none for a reasoning model that would otherwise spend those tokens thinking and return an incomplete reply. Empty omits it so the endpoint default applies.`)}</label>
+          <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierReasoningEffort" data-arg-types="s,s,v">
+            <option value="" ${classifierReasoningEffort === '' ? 'selected' : ''}>endpoint default (omit reasoning_effort)</option>
+            ${classifierReasoningEffortOptions.map((v) => `<option value="${v}" ${classifierReasoningEffort === v ? 'selected' : ''}>${v}${v === 'none' ? ' — turn off thinking' : ''}</option>`).join('')}
+            ${classifierReasoningEffort !== '' && !classifierReasoningEffortOptions.includes(classifierReasoningEffort) ? `<option value="${esc(classifierReasoningEffort)}" selected>${esc(classifierReasoningEffort)}</option>` : ''}
+          </select>
+        </div>
         <div class="config-field-row">
-          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass; text beyond it passes on unclassified with a budget_exhausted skip. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass; text beyond it is skipped (budget_exhausted): withheld when the classifier fails closed, passed on unclassified when it fails open. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
           <div class="config-field" data-setting-key="ioscan.classifier.timeout_s"><label>Endpoint timeout (seconds) ${settingHelpMark('ioscan', '', 'Endpoint timeout (seconds)', `Model endpoint only (no CLI backend). How long one classifier request may take before it fails as a timeout; with the classifier failing closed that text is withheld. Raise it for a slow or busy local model. 0 uses the default, 20. 1 to 300.`)}</label><input type="number" min="0" max="300" value="${Number(sec.ioscanClassifierTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierTimeoutS" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass; text beyond it passes on unclassified. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day; once reached, text passes on unclassified until the next UTC day. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass; text beyond it is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day; once reached, until the next UTC day text is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
         </div>`
         : '';
 
       const inputDefense = `
-        <p class="config-help">YAML keys: <code>ioscan.enabled</code>, <code>ioscan.fail_mode</code>, <code>ioscan.canaries</code>, <code>ioscan.classifier.enabled</code>, <code>ioscan.classifier.fail_mode</code>, <code>ioscan.classifier.model</code>, <code>ioscan.classifier.backend</code>, <code>ioscan.classifier.cli_budget_per_eval</code>, <code>ioscan.classifier.cli_daily_quota</code>, <code>ioscan.classifier.endpoint_calls_per_eval</code>, <code>ioscan.classifier.timeout_s</code>, <code>ioscan.classifier.warn_threshold</code>, <code>ioscan.classifier.block_threshold</code>.</p>
+        <p class="config-help">YAML keys: <code>ioscan.enabled</code>, <code>ioscan.fail_mode</code>, <code>ioscan.canaries</code>, <code>ioscan.classifier.enabled</code>, <code>ioscan.classifier.fail_mode</code>, <code>ioscan.classifier.model</code>, <code>ioscan.classifier.backend</code>, <code>ioscan.classifier.reasoning_effort</code>, <code>ioscan.classifier.cli_budget_per_eval</code>, <code>ioscan.classifier.cli_daily_quota</code>, <code>ioscan.classifier.endpoint_calls_per_eval</code>, <code>ioscan.classifier.timeout_s</code>, <code>ioscan.classifier.warn_threshold</code>, <code>ioscan.classifier.block_threshold</code>.</p>
         <div class="config-toggle" data-setting-key="ioscan.enabled">
           <div class="config-toggle-switch ${sec.ioscanEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="ioscanEnabled"></div>
           <span class="config-toggle-label">Input/Output scanning (ioscan) ${settingHelpMark('ioscan', '', 'Input/Output scanning (ioscan)', `Scan untrusted issue/PR text for prompt-injection and dangerous directives before agent kicks.`)}</span>
@@ -1003,7 +1023,7 @@
         </div>
         ${classifierControls}
         <div class="qa-schedule" id="ioscan-classifier-outcomes">
-          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text passed on unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up. Failed calls are split by cause; with the classifier failing closed their text was withheld.`)}</div>
+          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text went unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up; with the classifier failing closed it was withheld, failing open it was passed on. Failed calls are split by cause; with the classifier failing closed their text was withheld.`)}</div>
           <div class="qa-note">Endpoint request timeout: ${esc(String(Number(sec.ioscanClassifierEffectiveTimeoutS || sec.ioscanClassifierTimeoutS || 20)))}s per call (timeouts are counted under Failed as timeout).</div>
           <div id="ioscan-classifier-outcomes-host"><div class="qa-note">Loading…</div></div>
         </div>
@@ -1065,7 +1085,6 @@
         <div class="config-field"><label>Sandbox image ${yamlHint('agent_sandbox.image')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox image', `Default container image for sandboxed kicks. Agents can override it.`)}</label><input type="text" value="${esc(sec.agentSandboxImage || '')}" placeholder="container image" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxImage" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Sandbox runtime ${yamlHint('agent_sandbox.runtime')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox runtime', `podman runs a rootless container on the hive node; job runs a Kubernetes Job.`)}</label><input type="text" value="${esc(sec.agentSandboxRuntime || '')}" placeholder="podman (default) or job" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxRuntime" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Network mode ${yamlHint('agent_sandbox.network_mode')} ${settingHelpMark('settings', 'security-and-access', 'Network mode', `Network access for sandboxed kicks.`)}</label><input type="text" value="${esc(sec.agentSandboxNetworkMode || '')}" placeholder="none (default) or restricted" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxNetworkMode" data-arg-types="s,s,v"></div>
-        <div class="config-field"><label>Timeout (seconds) ${yamlHint('agent_sandbox.timeout_s')} ${settingHelpMark('settings', 'security-and-access', 'Timeout (seconds)', `Per-kick sandbox timeout. 0 uses the default.`)}</label><input type="number" min="0" value="${Number(sec.agentSandboxTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="agentSandboxTimeoutS" data-arg-types="s,v"></div>
         <div class="config-field"><label>Workspace dir ${yamlHint('agent_sandbox.workspace_dir')} ${settingHelpMark('settings', 'security-and-access', 'Workspace dir', `Directory mounted as the sandbox workspace.`)}</label><input type="text" value="${esc(sec.agentSandboxWorkspaceDir || '')}" placeholder="default workspace dir" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxWorkspaceDir" data-arg-types="s,s,v"></div>
         <div class="config-field"><label>Env allowlist ${yamlHint('agent_sandbox.env_allowlist[]')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox env allowlist', `Environment variable names passed into the sandbox. One per line.`)}</label><textarea rows="3" class="mono" data-change-action="markSecurityLines" data-arg0="agentSandboxEnvAllowlist" data-arg-types="s,v">${esc((sec.agentSandboxEnvAllowlist || []).join('\n'))}</textarea></div>
         <div class="config-field"><label>Job service account ${yamlHint('agent_sandbox.job.service_account')} ${settingHelpMark('settings', 'security-and-access', 'Job service account', `Kubernetes service account for sandbox Jobs.`)}</label><input type="text" value="${esc(sec.agentSandboxJobServiceAccount || '')}" placeholder="service account name" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxJobServiceAccount" data-arg-types="s,s,v"></div>
@@ -1159,12 +1178,33 @@
         <div class="config-field-row">
           <div class="config-field"><label>Exempt logins ${yamlHint('sentinel.exempt_logins[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Exempt logins', `Comma-separated GitHub logins never flagged (e.g. the org's release bot). Use sparingly — maintainers should still be reviewed when touching OWNERS.`)}</label><input type="text" value="${esc((sn.exemptLogins || []).join(', '))}" placeholder="release-bot" data-change-action="gh84" ${sn.enabled ? '' : 'disabled'}></div>
           <div class="config-field"><label>Repos (optional allow-list) ${yamlHint('sentinel.repos[]')}</label><input type="text" value="${esc((sn.repos || []).join(', '))}" placeholder="all project repos" data-change-action="gh85" ${sn.enabled ? '' : 'disabled'}></div>
+        </div>
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${sn.autoRefineEnabled ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelAutoRefine"></div>
+          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair that maintainers released as reviewed-benign at the configured number of distinct heads is refined automatically, without a per-pair confirmation. Behavior-class detections are never eligible, every automatic refinement is journaled with its supporting releases under Rule refinements below, and Revert there restores the alert.`)}</span>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Releases at distinct heads (N) ${yamlHint('sentinel.auto_refine.min_releases')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Releases at distinct heads', `How many maintainer releases of the same (path, shape), each at a different head SHA, auto-refinement needs. Re-releasing one head counts once. Default 3, at least 2.`)}</label><input type="number" min="2" max="100" value="${Number(sn.autoRefineMinReleases) || 3}" data-change-action="markSentinelDirty" data-arg0="autoRefineMinReleases" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
+          <div class="config-field"><label>Max auto-refined pairs ${yamlHint('sentinel.auto_refine.max_shapes')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Max auto-refined pairs', `Hard cap on how many (path, shape) pairs auto-refinement may suppress at once. Pairs past the cap wait for a maintainer's confirmation. Default 5, never above ${Number(sn.autoRefineMaxShapesCeiling) || 20}.`)}</label><input type="number" min="1" max="${Number(sn.autoRefineMaxShapesCeiling) || 20}" value="${Number(sn.autoRefineMaxShapes) || 5}" data-change-action="markSentinelDirty" data-arg0="autoRefineMaxShapes" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
         </div>`;
       setTimeout(loadSentinelFindings, 0);
       const suspiciousFindings = `
         <div class="qa-schedule" id="sentinel-findings">
           <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime, including findings the write-back containment gate kept off GitHub (ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access). Suppressed findings exist only here and in /api/sentinel.`)}</div>
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
+        </div>`;
+
+      /* Release feedback (#22246, #22247): when a maintainer releases a
+         sentinel hold as reviewed-benign, Hive records the flagged path and
+         the normalized shape of its change; the panel below proposes "do
+         not alert on <shape> under <path>" for a maintainer to confirm
+         (written to sentinel.refinements and revertable here) or dismiss.
+         Loaded asynchronously, like the findings table above. */
+      setTimeout(loadSentinelRefinements, 0);
+      const releaseFeedback = `
+        <div class="qa-schedule" id="sentinel-refinements">
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on: then a pair released at N distinct heads is refined automatically (up to the cap), listed here with its supporting releases, and Revert restores the alert.`)}</div>
+          <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
       return `
@@ -1175,7 +1215,7 @@
         ${renderSecuritySection('Access', renderGovAccess())}
         ${renderSecuritySection('Input Defense', inputDefense)}
         ${renderSecuritySection('Merge Gates', mergeGates)}
-        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings)}
+        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings + releaseFeedback)}
         ${renderSecuritySection('Isolation', isolation)}
         ${renderSecuritySection('Write Surface', writeSurface)}
         ${renderSecuritySection('Prompt sources', promptSources)}

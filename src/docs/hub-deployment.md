@@ -305,8 +305,8 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   its PVC. When another process holds the lock at boot, the hub retries the
   open with doubling backoff for up to `HIVE_HUB_CUSTOMER_STORE_LOCK_WAIT`
   (default `2m`; `0` means one attempt), logging
-  `hub customer store: colony.db locked by another process; retrying` on each
-  try, and stays in `json` only if the lock is still held after that
+  `hub customer store: colony.db locked by another process; retrying` at Warn
+  on the first try and at Debug on repeats, and stays in `json` only if the lock is still held after that
   ([#20103](https://github.com/hivecommons/hive/issues/20103)). A boot can
   wait up to the setting plus one 5-second attempt. The open runs before the
   hub serves HTTP, so the pod is not Ready while it waits: give the hub a
@@ -426,7 +426,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no
@@ -495,7 +499,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no
@@ -559,13 +567,15 @@ shown as "no cited answer" with a docs link.
 
 Hosted hives ask through the hub: with Ask on, the hub also serves
 `POST /api/hub/ask/relay`, authenticated with each hive's per-hive heartbeat
-bearer, so the key stays on the hub. It serves hosted hives only in this round
+bearer, so the key stays on the hub. It serves hosted hives by default
 (`HIVE_ASK_RELAY_HIVES`, default `hosted`; `none` turns the relay off;
-`registered` is accepted and treated as `hosted` until self-hosted hives are
-approved), refuses hives listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges
-each hive at most 60 relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`)
-inside the hub-wide limits. See [Ask AI help](ask-ai-help.md) for the hive
-side.
+`registered` also serves self-hosted hives registered with this hub, which opt
+in on their side with `ask.enabled: true` and `ask.mode: hub`), refuses hives
+listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges each hive at most 60
+relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`), or 20 for a
+registered self-hosted hive (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`), inside
+the hub-wide limits. Each relayed request is audit-logged by hive id. See
+[Ask AI help](ask-ai-help.md) for the hive side.
 
 Limits (env overrides in [Environment variables](env-vars.md)): per person 3 a
 minute, 20 an hour and one in flight; hub-wide 4 a minute (a fifth of the
@@ -579,7 +589,7 @@ counters at `GET /api/ask/stats`.
 
 ### Reserved `byo-` hive IDs (credential fence)
 
-Hive IDs that start with `byo-` are reserved for hives that their owners run and register themselves ([#18060](https://github.com/hivecommons/hive/issues/18060)). A hub lists such a hive as directory metadata only, so its heartbeat response never carries hub-held credentials or management actions, whatever key the spoke authenticated with. The hub withholds these fields: the GitHub App config (including cluster, secondary and webhook relay keys), the pending gateway, the claimed project config, the cluster ID, the authorized-user list, visibility, upgrade and branch-switch instructions, the upgrade announcement and policy, spoke restarts, agent-restart resets, fleet-breaker instructions, and self-experiment flags. Display-only data such as admin banners still flows. When the fence withholds a field, the hub logs `heartbeat: credential fence withheld fields from self-service hive` with the field names, never the values. Do not give an operator-provisioned hive a `byo-` ID.
+Hive IDs that start with `byo-` are reserved for hives that their owners run and register themselves ([#18060](https://github.com/hivecommons/hive/issues/18060)). A hub lists such a hive as directory metadata only, so its heartbeat response never carries hub-held credentials or management actions, whatever key the spoke authenticated with. The hub withholds these fields: the GitHub App config (including cluster, secondary and webhook relay keys), the pending gateway, the claimed project config, the cluster ID, the authorized-user list, upgrade and branch-switch instructions, the upgrade announcement and policy, spoke restarts, agent-restart resets, fleet-breaker instructions, and self-experiment flags. Display-only data such as admin banners still flows, and so does the public-directory flag (`IsPublic`): its value comes from the owner's own choice on the hub record, not from hub policy. When the fence withholds a field, the hub logs `heartbeat: credential fence withheld fields from self-service hive` with the field names, never the values. Do not give an operator-provisioned hive a `byo-` ID.
 
 ### Self-service registration
 
@@ -604,7 +614,7 @@ All of them are listed with the other hub variables in [env-vars.md](env-vars.md
 
 1. The user is signed in through the hub's GitHub OAuth, so the hub holds their encrypted GitHub token. Without a stored token or a GitHub login the request is refused.
 2. The user supplies a short name, an org, up to 20 `owner/name` repos and an `https` dashboard URL. The hub builds the ID as `byo-<github login>--<name>`; the double hyphen keeps IDs unambiguous, since logins may contain `-` but never `--`, and a name may not start with `-`. Nothing the user sends can produce an ID outside the `byo-` prefix, and a name that would borrow another namespace (such as `hosted-`) is refused.
-3. For every repo the hub calls GitHub with the user's own token and requires `permissions.admin`. `maintain` and `write` are not enough. One failing repo refuses the whole request with `403` naming that repo, and nothing is stored.
+3. For every repo the hub calls GitHub with the user's own token and requires `permissions.admin`. `maintain` and `write` are not enough. The sign-in token carries no scope, so GitHub hides private and org-restricted repos, or the user's role on them, from it. For such a repo the hub asks a GitHub App whose key it holds, when that App is installed on the repo, for the `admin` permission of the account the sign-in token belongs to (`GET /user`, then `GET /repos/{owner}/{repo}/collaborators/{login}/permission` with an installation token minted for that repo only with `metadata: read`, never stored) ([#21468](https://github.com/hivecommons/hive/issues/21468)). A real `permissions.admin: false` from the sign-in token is final and the App is not asked. One failing repo refuses the whole request with `403` naming that repo, and nothing is stored: `reason: not_admin` when GitHub says the user is not an admin, `reason: admin_unverifiable` when neither the sign-in token nor an installed App could show the role (the message says to install the Hive GitHub App on the repo).
 4. The hub checks the per-user cap and that the ID is not already taken, in the registry or by a hub-provisioned hive.
 5. The hub mints a random heartbeat key, stores only its hash in `/data/hub-selfservice.json`, and returns the raw key in the `201` response together with Compose, Podman and Kubernetes snippets. The raw key appears nowhere else: not in the list route, not in a log line, not on disk.
 
@@ -652,6 +662,23 @@ A spoke may send `protocol: {"version": 1, "features": [...]}` in its heartbeat 
 - **No offer, or the flag off:** the response is exactly what it was before, with no `protocol` field.
 - **Unknown version** (below `1`): the beat is still accepted, every requested feature is listed under `ignored`, and `unsupported_version` echoes what the spoke sent. A version above the hub's is answered with the hub's version, so a newer spoke can fall back to it.
 - **Bounds:** at most 32 features are evaluated per beat. Names must be lowercase letters, digits, `_`, `-` or `.`, start with a letter and be at most 64 bytes; anything else is not echoed back.
+
+#### Desired-permissions manifest
+
+The hub can publish the GitHub App's desired permission set as a versioned manifest ([#22483](https://github.com/hivecommons/hive/issues/22483), part of [#22480](https://github.com/hivecommons/hive/issues/22480)), so a new requirement reaches the fleet without waiting for every hive to upgrade. The hub reads it from `/data/saas/app-permissions-manifest.json`, or from the path in `HIVE_HUB_PERMISSIONS_MANIFEST` (for example a mounted ConfigMap), at startup and every minute after:
+
+```json
+{"app_slug": "my-hive-app", "version": 3, "permissions": [
+  {"name": "workflows", "level": "write", "feature": "merging workflow edits",
+   "min_hive_version": "v6.1.0", "rationale": "the contributor lane merges .github/workflows changes", "since": "2026-12-08"}
+]}
+```
+
+- **Served:** every heartbeat response carries `permissions_manifest_version`. A hive fetches the full manifest from `GET /api/hub/permissions-manifest` with its heartbeat bearer and `X-Hive-ID`. The response has an `ETag` of the version, and the endpoint answers `404` when no manifest is configured.
+- **Recheck signal:** when the hub has recorded the hive's installation grant from the App's installation webhooks ([#22482](https://github.com/hivecommons/hive/issues/22482)) and that grant is below the manifest, the heartbeat response also carries `permission_recheck: {manifest_version, installation_id, missing: [{name, required, granted}]}`. It is sent only when the hive reports the manifest's App slug and that installation, the grant belongs to the hive's org and is not suspended, and at least one permission is short.
+- **Refusals keep the last good manifest:** the hub keeps serving the manifest already in force when a reload finds a file that is unreadable, larger than 256 KiB, not JSON, or invalid. Invalid means: an `app_slug` that is not a GitHub App slug, a `version` below 1, no permissions, more than 100 permissions, a duplicate or malformed name, or a `level` other than `read`, `write` or `admin`. A lower `version` than the one in force is also refused, and so is changed content without a version bump. It logs each distinct refusal reason once. A missing file means no manifest until one has loaded; after that, a missing file is a refusal too.
+- **Fleet report:** when a heartbeat's recorded grant is below the manifest, the hub also files one GitHub issue per App slug, permission and manifest version ([#22485](https://github.com/hivecommons/hive/issues/22485)), so the App owner sees a single report instead of one banner per hive. It is filed in `hivecommons/hive`, or in the `owner/repo` named by `HIVE_HUB_PERMISSIONS_REPORT_REPO`, with the hub's existing issue-filing path: the self-report relay's fingerprint search and issue create, and an App token minted for a registered hive of the report repo's org (falling back to the hive that found the gap). No new credential is needed. The issue lists the installations short when it is filed (account, installation ID, granted level); an installation found later is added to the hub's single seen-log comment on that issue. Queued gaps are published once a minute.
+  - **Dedupe:** the hub searches the issue's fingerprint marker before it creates anything, so another hive, a repeat heartbeat or a hub restart never files a second issue for the same key. A closed report is final for its manifest version, including one a maintainer closes while the hub is running (the hub reads a known report's state before each write); publishing a new manifest `version` that is still short files a new report. A failed search files nothing and is retried after 10 minutes.
 
 #### Rotation
 

@@ -166,12 +166,23 @@ func (s *Server) handleAuthorizedUsersList(w http.ResponseWriter, r *http.Reques
 		out = append(out, userView{Username: name, Role: role, DisplayName: strings.TrimSpace(names[name])})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })
-	jsonResponse(w, map[string]any{
+	resp := map[string]any{
 		// enforced == this is a direct-route spoke that gates logins by this list
 		// (the heartbeat-only cluster); false means hub-proxied (the hub-reachable cluster), where nginx gates instead.
 		"users":    out,
 		"enforced": len(entries) > 0,
-	})
+	}
+	// A hub-linked hive says where the list is changed, here so the Access
+	// view and settings_read section authorized_users give the same answer.
+	// A standalone hive gets none of these keys.
+	if myHivesURL(s.deps.Config) != "" {
+		resp["managed_on"] = "hub"
+		resp["managed_note"] = accessManagedNote
+		if link := manageAccessURL(s.deps.Config); link != "" {
+			resp["manage_access_url"] = link
+		}
+	}
+	jsonResponse(w, resp)
 }
 
 // decodeVariableDef validates the variable name and decodes a dashboard

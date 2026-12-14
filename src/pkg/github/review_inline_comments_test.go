@@ -201,6 +201,7 @@ func TestPartitionInlineCommentsNilClient(t *testing.T) {
 // carrying comments get a 422.
 type inlineReviewServer struct {
 	filesStatus int
+	postStatus  int
 	rejectFirst int
 	posts       []gh.PullRequestReviewRequest
 	fileGets    int
@@ -226,6 +227,10 @@ func (s *inlineReviewServer) start(t *testing.T) *httptest.Server {
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &body)
 			s.posts = append(s.posts, body)
+			if s.postStatus != 0 {
+				w.WriteHeader(s.postStatus)
+				return
+			}
 			if len(body.Comments) > 0 && s.rejectFirst > 0 {
 				s.rejectFirst--
 				w.Header().Set("Content-Type", "application/json")
@@ -259,6 +264,8 @@ func TestReviewRequestWatcher_InlineCommentsOneReview(t *testing.T) {
 	srv := s.start(t)
 	defer srv.Close()
 	c := reviewTestClient(t, srv.URL)
+	var actions []AgentAction
+	c.SetAgentActionHook(func(a AgentAction) { actions = append(actions, a) })
 	dir := withReviewDir(t)
 	reqPath, err := WriteReviewRequest(dir, inlineReviewRequest())
 	if err != nil {
@@ -268,6 +275,9 @@ func TestReviewRequestWatcher_InlineCommentsOneReview(t *testing.T) {
 
 	if len(s.posts) != 1 {
 		t.Fatalf("want exactly one create-review call, got %d", len(s.posts))
+	}
+	if len(actions) != 1 || actions[0].Agent != "reviewer" || actions[0].Kind != "review" || actions[0].Repo != "o/r" || actions[0].Number != 9 || actions[0].At.IsZero() {
+		t.Errorf("review action = %+v", actions)
 	}
 	p := s.posts[0]
 	if len(p.Comments) != 1 || p.Comments[0].GetPath() != "f.go" || p.Comments[0].GetLine() != 11 || p.Comments[0].GetSide() != "RIGHT" {
@@ -284,6 +294,27 @@ func TestReviewRequestWatcher_InlineCommentsOneReview(t *testing.T) {
 	}
 	if _, err := os.Stat(reqPath); !os.IsNotExist(err) {
 		t.Errorf("request should be consumed")
+	}
+}
+
+func TestReviewRequestWatcher_FailedReviewDoesNotNotify(t *testing.T) {
+	s := &inlineReviewServer{postStatus: http.StatusInternalServerError}
+	srv := s.start(t)
+	defer srv.Close()
+	c := reviewTestClient(t, srv.URL)
+	var actions []AgentAction
+	c.SetAgentActionHook(func(a AgentAction) { actions = append(actions, a) })
+	dir := withReviewDir(t)
+	path, err := WriteReviewRequest(dir, inlineReviewRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessReviewRequestsOnce(context.Background())
+	if len(s.posts) != 1 || readReviewResult(t, path).OK {
+		t.Fatalf("expected failed review submission, posts=%d", len(s.posts))
+	}
+	if len(actions) != 0 {
+		t.Errorf("failed review notified actions: %+v", actions)
 	}
 }
 

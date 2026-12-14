@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -266,5 +267,77 @@ func TestAllowDurableErrOncePerWindowPerEvent(t *testing.T) {
 	}
 	if !s.allowDurableErr("pull_request_review", now.Add(integrationDurableErrWindow)) {
 		t.Fatal("must log again after window")
+	}
+}
+
+// Regression for #22635: integrationStore caches a SetPolicies failure from
+// the journal index bound, and integrationRelease used to return that cached
+// error before the bound-safe release could reach the store.
+func TestIntegrationReleaseSurvivesPolicyRefusalAtJournalBound(t *testing.T) {
+	s := orchestrationServer(t, config.IntegrationEnforce)
+	now := time.Now().UTC()
+	f, err := os.Create(s.integration.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := bufio.NewWriter(f)
+	write := func(e integration.Event) {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"o/r#1", "o/r#2"} {
+		r := integration.Reservation{Key: key, Claim: "contributor/alice", ClaimGeneration: 7, IntentGeneration: 1, ExpiresAt: now.Add(time.Hour)}
+		write(integration.Event{Version: integration.SchemaVersion, ID: "reserve/" + key, At: now, Reservation: &r})
+	}
+	// The journal holds no policy set, so initialization must try to persist
+	// one and is refused at the 100,000-record index bound.
+	for n := 2; n < 100000; n++ {
+		c := integration.Coverage{Repo: "o/r", Base: "v5", From: now.Add(-time.Hour), Through: now, Complete: true, Source: "github-actions"}
+		write(integration.Event{Version: integration.SchemaVersion, ID: fmt.Sprintf("coverage/%d", n), At: now, Coverage: &c})
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := s.integrationStore()
+	if err == nil || store == nil {
+		t.Fatalf("policy persistence at the index bound: store=%v err=%v, want readable store and error", store, err)
+	}
+	size := func() int64 {
+		info, err := os.Stat(s.integration.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	before := size()
+	s.integrationRelease("o/r#9", "contributor/alice", 7, "test")
+	s.integrationRelease("o/r#2", "contributor/alice", 6, "test")
+	if size() != before {
+		t.Fatal("non-matching release grew the journal past the index bound")
+	}
+	s.integrationRelease("o/r#1", "contributor/alice", 7, "test")
+	if _, held := store.Reservation("o/r#1", now); held {
+		t.Fatal("matching release did not reach the store")
+	}
+	if _, held := store.Reservation("o/r#2", now); !held {
+		t.Fatal("non-matching generation released a reservation")
+	}
+	reopened, err := integration.Open(s.integration.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, held := reopened.Reservation("o/r#1", now); held {
+		t.Fatal("released reservation replayed as held")
+	}
+	if err := s.integrationLease("o/r#3", "o/r", "bob", 1, now.Add(time.Hour), now, false); err == nil {
+		t.Fatal("admission succeeded although the current policy set was not persisted")
 	}
 }

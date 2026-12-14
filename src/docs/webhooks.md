@@ -28,6 +28,85 @@ Governor card, to see which of the two cases below applies to you.
 Hive never shares its own webhook secret. Every hive verifies deliveries with
 a key that belongs to it alone.
 
+### Dashboard banners for missing or dead webhooks
+
+The dashboard raises a warning in the `systemAlerts` list of `/api/status` in
+two cases, so a hive cannot quietly poll its way through its API budget:
+
+- **Webhooks not configured** (`webhook-not-configured`) — the hive has neither
+  a per-hive secret nor a hub relay key, so every delivery would be rejected.
+- **Webhooks configured but not delivering** (`webhook-no-deliveries`) — the
+  hive can verify deliveries but has accepted none for 30 minutes
+  (`webhookNoDeliveriesAfter`), so it has fallen back to polling.
+
+Both banners carry the setup steps inline and clear automatically: the first
+accepted delivery, or a healthy webhook window, clears the no-deliveries
+banner, and configuring a secret (or receiving a relay key) clears the
+not-configured banner.
+
+A hive that cannot receive webhooks at all — behind NAT, on a private
+tailnet, anywhere GitHub cannot reach it — declares that instead of being
+warned forever:
+
+```yaml
+github:
+  webhooks:
+    polling_only: true
+```
+
+While `github.webhooks.polling_only` is set, neither banner is raised (and a
+banner raised before it was set clears on the next cycle), the default
+unchanged. Polling is not silent about it: `/api/status.webhooks` reports
+`mode: polling` with `mode_reason_code: owner_chose_polling` and
+`mode_reason: polling (owner chose polling) — …`, the health checks pass
+naming the owner's choice, and Settings → GitHub → Webhooks reads "polling
+(owner chose polling)" and stops offering one-click hook creation. The
+API-budget cost of polling stays visible in the rate-limit views; unset the
+key and the banners come back.
+
+Most such hives never need the key. A hive detects that GitHub cannot reach
+it (#23269) when both hold:
+
+- it has **never** accepted a delivery: the first accepted delivery writes
+  `/data/github-webhook-delivered`, so the fact survives restarts, and a
+  delivery that reached the receiver but was rejected counts as reachable;
+- the payload URL (`dashboard.public_url`, else the hub dashboard URL) names a
+  host GitHub cannot reach: a private (10/8, 172.16/12, 192.168/16, fc00::/7),
+  loopback, link-local or CGNAT (100.64/10, Tailscale) address, or a
+  `*.ts.net`, `*.local`, `localhost`, `*.internal`, `*.home.arpa` or
+  single-label name. Only the literal host is read; no DNS lookup is made.
+  A Tailscale Funnel host is public under the same `*.ts.net` name a
+  tailnet-only host has, so for a `*.ts.net` host Settings → GitHub →
+  Webhooks still offers one-click webhook creation: its first delivery
+  marks the hive reachable and clears the classification.
+
+Such a hive raises neither banner. `/api/status.webhooks` reports
+`mode_reason_code: not_reachable` and `mode_reason: polling (webhooks not
+reachable from GitHub: payload URL host … is …)`, the health checks pass with
+that reason, and Settings → GitHub → Webhooks stops offering one-click hook
+creation. A hive whose deliveries worked and then stopped keeps the
+`webhook-no-deliveries` banner whatever its payload host: that is the
+fixable outage.
+
+- The secret is **per-hive**. Generate it with `POST
+  /api/config/github/webhooks/secret` (the **Generate secret** button). It is
+  written only to this hive's own `/data/github-webhook-secret.key` and shown
+  once; it is never a fleet-shared value, and no config-layering key carries
+  one. (`webhook_secret_env` names an environment variable for the separate
+  mentions/forge webhooks; it is not an App webhook secret and cannot be a
+  shared value.)
+- "Send me everything" is acceptable. The receiver acts on the events listed
+  below and ignores unknown event types, so subscribing to all events is not a
+  problem.
+- A direct GitHub delivery is verified as `github-signed` with the per-hive
+  secret; a hub-relayed hive uses `relay (hub-signed)` and needs no local
+  secret.
+
+While a hive polls, it enumerates every managed repository on each eval cycle.
+A verified delivery keeps it event-driven (`governor.eval_interval_webhook_s`,
+default 900 s) and costs one confirming `GET`, which is why the banner states
+the API-budget cost of staying in polling.
+
 ### Hosted hive (hub-managed)
 
 Nothing to do. GitHub sends App deliveries to the hub, the hub verifies them
@@ -50,6 +129,13 @@ uses a secret only you hold.
    (regenerate to rotate). If you prefer to manage it yourself, set
    `GITHUB_WEBHOOK_SECRET` in the hive's environment instead — the button then
    reports that the environment variable is in charge.
+
+   The secret is per hive, never fleet-shared: it lives only in this hive's
+   `/data/github-webhook-secret.key`, and `hive.yaml` has no key for it (a
+   `github.webhook_secret` key is ignored). If you set
+   `GITHUB_WEBHOOK_SECRET`, give every hive its own value — never mount one
+   Secret into several hives, because anyone holding one hive's secret could
+   then sign deliveries for all of them.
 2. **Create the webhook.** If the section offers **Create webhook for me**,
    click it: the hive's GitHub App installation holds `organization_hooks` or
    `repository_hooks` write permission and the hive creates the hook with the
@@ -75,6 +161,18 @@ The payload URL comes from `dashboard.public_url`; if the section shows no URL
 or the wrong one, set that key (or the hub-reported dashboard URL) to the
 address GitHub can reach.
 
+**@-mentions ride the same webhook.** With `github.mentions.enabled: true`,
+every delivery to `/api/webhook/github` that passes signature verification and
+is an `issue_comment` or `pull_request_review_comment` (`created`) or an
+`issues` (`opened`) event for a managed repo also triggers an early mention
+poll of that repo (hivecommons/hive#21459). The poll applies the mention
+pipeline's usual summoner authorization, rate limits and dedup, and webhook
+polls of one repo are spaced by `github.mentions.webhook_min_gap`, so no second
+webhook or secret is needed. A delivery that fails verification is rejected
+before it reaches the mention pipeline. The standalone
+`/api/github/mentions/webhook` endpoint (`github.mentions.webhook_enabled` and
+`webhook_secret_env`) keeps working for a separate repo or org webhook.
+
 ### Troubleshooting
 
 | Symptom (GitHub → Settings → Webhooks → Recent deliveries) | Cause | Fix |
@@ -92,6 +190,50 @@ accepted, duplicates are dropped by delivery id. Only one is needed. A
 self-hosted hive with a private dashboard URL cannot receive relays and must
 use a direct hook.
 
+## App-level installation events
+
+`installation` (created, deleted, suspend, unsuspend,
+new_permissions_accepted) and `installation_repositories` (added, removed)
+are **App-level** events. GitHub delivers them only to the webhook URL
+configured on the GitHub App itself, which for a hub-linked fleet is the hub
+(`POST /api/github/webhook`). They are never delivered to an org or
+repository webhook, so a per-hive hook set up as described above never
+carries them, and subscribing it to them has no effect. The hub handles them
+itself and does not relay them to hives.
+
+The hub uses them to record each installation's granted permissions
+([#22482](https://github.com/hivecommons/hive/issues/22482)), compare them
+with its desired-permissions manifest, answer a short hive's heartbeat with
+`permission_recheck`, and file one fleet report per App slug, permission and
+manifest version ([#22485](https://github.com/hivecommons/hive/issues/22485)).
+
+For this signal webhooks are an optimization, not a requirement: every hive
+re-reads its installation's grant every 10 minutes on its own, so a revoked or
+newly required grant is visible on every hive within 10 minutes even with no
+hub and no webhooks. See
+[Fleet-wide permission changes](github-app-setup.md#fleet-wide-permission-changes-hub-manifest).
+
+## GitLab and Gitea webhooks
+
+A hive whose repositories are on GitLab or Gitea receives that forge's
+webhooks too ([#22087](https://github.com/hivecommons/hive/issues/22087)).
+Point the webhook at `https://<your-hive>/api/webhook/gitlab` or
+`/api/webhook/gitea` and set the matching secret env var on the hive:
+`GITLAB_WEBHOOK_SECRET` (GitLab sends it back verbatim in `X-Gitlab-Token`)
+or `GITEA_WEBHOOK_SECRET` (Gitea HMAC-signs the delivery in
+`X-Gitea-Signature`). Custom env var names: `gitlab.webhook_secret_env` /
+`gitea.webhook_secret_env`. Without a secret the receiver answers
+`503 webhooks disabled: no secret configured`; with a wrong one, `401`.
+
+The GitLab/Gitea receiver is deliberately smaller than the GitHub one: it
+verifies the delivery, ignores repos the hive does not manage, and wakes the
+governor cycle (same debounce) when an issue, merge/pull request, comment or
+push changes work state. It does not patch a PR cache, because a forge-only
+hive re-enumerates through its forge adapter on the wake; there is no per-item
+confirming GET and no delivery-id ledger. Setup for the forge side, including
+the sign-in provider on the same page, is in
+[Forges](integrations/forges.md#webhooks-and-dashboard-sign-in).
+
 ## Polling cadence vs webhook patch vs reconcile
 
 Three writers feed one snapshot per repository. A fourth path writes PR
@@ -108,7 +250,7 @@ readers use that ledger to keep covered issues out of the offerable set.
 Where they live:
 
 - Reconcile — the governor's `EnumerateActionable` pass (`src/pkg/github/client.go:1430` records the newest `updated_at` it listed, see [fallback](#fallback-when-webhooks-degrade)) and the ForgeState `Reconcile` writer (`src/pkg/forgestate/reconcile.go:18`), whose per-repo `interval` shortens while drift is high (`src/pkg/forgestate/reconcile.go:18`).
-- Webhook patch — the legacy snapshot's `ApplyWebhookItem` (`src/pkg/github/webhook_item_patch.go:291`) fed by `FetchWebhookItemSnapshot` (`src/pkg/github/webhook_item_refresh.go:75`), and ForgeState's `ApplyWebhook` (`src/pkg/forgestate/webhook.go:38`) with its `supersedes` monotonic check (`src/pkg/forgestate/store.go:400`).
+- Webhook patch — the legacy snapshot's `ApplyWebhookItem` (`src/pkg/github/webhook_item_patch.go:335`) fed by `FetchWebhookItemSnapshot` (`src/pkg/github/webhook_item_refresh.go:75`), and ForgeState's `ApplyWebhook` (`src/pkg/forgestate/webhook.go:38`) with its `supersedes` monotonic check (`src/pkg/forgestate/store.go:400`).
 - Write-through — ForgeState's `WriteThrough` (`src/pkg/forgestate/writethrough.go:38`).
 - PR claim ledger — `ClaimLedger.ApplyPRDelivery` in `src/pkg/github/webhook_pr_claims.go`, wired by `prClaimsHookFor` in `src/cmd/hive/webhook_pr_claims.go`.
 
@@ -174,7 +316,7 @@ These are the acceptance criteria of #13373 and the tests that hold them.
 
 | Guarantee | How | Where |
 | --- | --- | --- |
-| **Closed on GitHub → gone within ≤ 10 s** | a `closed`/`merged` delivery triggers the confirming `GET`; the re-read removes the item from the activity monitor and the governor's snapshot; the debounce is `dashboard.stage_tracker.webhook_refresh_debounce_ms` (default `2000`); the re-read is remembered for `dashboard.stage_tracker.webhook_refresh_replay_window_s` (default `1800`) and re-applied to every status snapshot published meanwhile, so an eval cycle that enumerated the item open before the close cannot bring the row back | `src/pkg/forgestate/webhook.go:38`, `src/pkg/github/webhook_item_patch.go:291` |
+| **Closed on GitHub → gone within ≤ 10 s** | a `closed`/`merged` delivery triggers the confirming `GET`; the re-read removes the item from the activity monitor and the governor's snapshot; the debounce is `dashboard.stage_tracker.webhook_refresh_debounce_ms` (default `2000`); the re-read is remembered for `dashboard.stage_tracker.webhook_refresh_replay_window_s` (default `1800`) and re-applied to every status snapshot published meanwhile, so an eval cycle that enumerated the item open before the close cannot bring the row back | `src/pkg/forgestate/webhook.go:38`, `src/pkg/github/webhook_item_patch.go:335` |
 | **Closed in the payload → gone on that delivery, read or no read** | every `issues`, `issue_comment` and `pull_request*` payload embeds the item with its `state`; a closed or merged state evicts the activity-monitor row and the governor's copy at once on *any* action (a `labeled`/`unlabeled`/`created` for an already-closed item says closed too), before and independently of the confirming `GET`, which a critical budget or the rate-limit caution window may refuse. Open-side fields (title, labels, bucket) still come only from the `GET`. Backstop: on each status publish, at most every `dashboard.stage_tracker.closed_sweep_interval_s` (default `300`) one `state=closed&since=` list per repo evicts rows GitHub reports closed (hivecommons/hive#14159, #14064) | `src/pkg/dashboard/webhook_tracker_refresh.go`, `src/pkg/dashboard/stage_tracker_closed_sweep.go`, `src/pkg/github/closed_since.go` |
 | **Out-of-order deliveries are safe** | upserts compare `updated_at` (and head SHA for PRs); an older read never replaces a newer copy; a removal leaves a tombstone so a late "open" read cannot resurrect it | `src/pkg/forgestate/store.go:400` |
 | **403 mid-reconcile keeps last-good + `stale`** | a refused reconcile marks the repo `stale` and keeps the previous snapshot, patches included; counts are never published as zero | `src/pkg/forgestate/reconcile.go:146`, `src/pkg/github/enumerate_lastgood.go:39` |
@@ -188,6 +330,7 @@ These are the acceptance criteria of #13373 and the tests that hold them.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `github.webhooks.polling_only` | `false` | the owner declares this hive cannot receive webhooks at all, so polling is by design: neither webhook banner is raised and `/api/status` reports `mode_reason_code: owner_chose_polling` instead (#23188). Most such hives need not set it: one that never had a delivery and whose payload URL GitHub cannot reach is detected (`not_reachable`, #23269); the key stays the override for cases the detection misses |
 | `governor.eval_interval_s` | `300` | legacy polling cadence; the base tick in polling mode |
 | `governor.eval_interval_webhook_s` | `900` | the base tick in webhook mode; `0` disables webhook mode (always poll) |
 | `governor.eval_interval_max_s` | `1800` | cap on either tick after the API-budget stretch |
@@ -240,7 +383,7 @@ forgestate:
 
 Webhook mode is only safe while deliveries actually arrive. The governor
 therefore keeps a small cadence **mode** machine on top of the raw health
-window (`src/pkg/github/webhook_mode.go:149`, `observe`) and recomputes it
+window (`src/pkg/github/webhook_mode.go:155`, `observe`) and recomputes it
 wherever it recomputes the eval interval
 (`evalIntervalAndModeForConfig`, `src/cmd/hive/api_budget_decision.go:115`),
 including the re-check timer that fires as the health window closes
@@ -258,13 +401,13 @@ States and transitions:
     (plus a 30 s clock-skew allowance, `webhookActivityClockSkew`,
     `src/pkg/github/webhook_mode.go:44`). The reconcile pass reports that
     newest `updated_at` through `RecordGitHubActivity`
-    (`src/pkg/github/webhook_mode.go:232`). Silence alone — a quiet
+    (`src/pkg/github/webhook_mode.go:238`). Silence alone — a quiet
     repository overnight — is **not** degradation and keeps the stretched
     tick; or
   - deliveries are failing: the receiver saw a delivery (direct or relayed
     by the hub) whose signature did not verify or whose payload did not
     decode, newer than the last good delivery and inside the window
-    (`RecordWebhookDeliveryFailure`, `src/pkg/github/webhook_mode.go:251`,
+    (`RecordWebhookDeliveryFailure`, `src/pkg/github/webhook_mode.go:257`,
     called from `src/pkg/dashboard/api_github_webhook.go:84`). A wrong
     `GITHUB_WEBHOOK_SECRET` on a spoke therefore shows up as polling mode
     with `mode_reason: deliveries failing verification`, not as a silent
@@ -294,7 +437,8 @@ The dashboard reads the same machine:
   work at all; `mode_reason_code` (`no_secret`, `signature_failed`,
   `deliveries_rejected`, `no_deliveries`, and for hub-relayed deliveries
   `relay_signature_invalid`, `relay_timestamp_stale`,
-  `relay_delivery_replayed`, `relay_delivery_missing`) whenever it is
+  `relay_delivery_replayed`, `relay_delivery_missing`; `owner_chose_polling`
+  and `not_reachable` when polling is by design) whenever it is
   polling for a reason; `verification` (`github-signed`,
   `relay (hub-signed)` or `none`) says how deliveries are authenticated; `rejected_1h` and `last_rejected_at` for deliveries the receiver
   turned away; `healthy_windows` while recovering
@@ -304,7 +448,7 @@ The dashboard reads the same machine:
   but trusted" and `healthy: true, mode: polling` reads "recovering".
 - `/api/status.evalMode` (`webhook` | `poll`) and `evalIntervalS` are the
   loop's view of the same decision, and the governor card's next-kick
-  estimate uses it (`src/pkg/dashboard/status_builder.go:2193`).
+  estimate uses it (`src/pkg/dashboard/status_builder.go:2205`).
 
 What stays on the raw window: the per-repo PR-detail cache TTL extension
 and the "skip the repo's re-enrichment" shortcut still require a delivery
@@ -328,7 +472,10 @@ Operator checks:
    not a secret mismatch); `deliveries_rejected` means signed
    payloads did not decode; `no_deliveries` means the secret is set but
    nothing verified has arrived, so look at the App webhook URL or the hub
-   relay. `GET /api/health/deep` carries the same cause as a `webhooks`
+   relay; `not_reachable` means no delivery has ever arrived and the payload
+   URL names a host GitHub cannot reach, so polling is by design (see
+   [the banner section](#dashboard-banners-for-missing-or-dead-webhooks)).
+   `GET /api/health/deep` carries the same cause as a `webhooks`
    warning.
 2. `grep 'webhooks degraded' hive.log` — one line per outage with the
    reason; the matching `webhooks healthy; webhook cadence engaged` closes

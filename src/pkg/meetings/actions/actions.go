@@ -295,7 +295,10 @@ type Service struct {
 	drafts map[string]Draft
 	// announcer may be set after the live runner starts.
 	announcer Announcer
-	wg        sync.WaitGroup
+	// onDone observes a draft that reached StatusDone (the gap loop closes
+	// a knowledge gap when the item filing it is created).
+	onDone func(Draft)
+	wg     sync.WaitGroup
 }
 
 type storeFile struct {
@@ -373,6 +376,15 @@ func (s *Service) SetAnnouncer(a Announcer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.announcer = a
+}
+
+// SetOnDone installs an observer of a draft that reached StatusDone, called
+// with the draft as it ended. The gap loop uses it to resolve the knowledge
+// gap a filed item closes.
+func (s *Service) SetOnDone(fn func(Draft)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onDone = fn
 }
 
 // Settings returns the current settings.
@@ -690,8 +702,11 @@ func (s *Service) execute(ctx context.Context, d Draft) Draft {
 	if serr := s.saveLocked(); serr != nil {
 		s.log.Warn("[meetings] saving meeting draft", "error", serr)
 	}
-	ann := s.announcer
+	ann, done := s.announcer, s.onDone
 	s.mu.Unlock()
+	if err == nil && done != nil {
+		done(cur)
+	}
 	if err != nil || ann == nil {
 		return cur
 	}

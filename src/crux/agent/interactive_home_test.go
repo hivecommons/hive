@@ -243,27 +243,33 @@ func TestSetupAgentXDGDirs_RetiresLegacyBridgeAndSharesOnlyNamedEntries(t *testi
 	if _, err := os.Stat(filepath.Join(shared, ".local", "share", "goose", "sessions")); err != nil {
 		t.Errorf("shared goose sessions were disturbed: %v", err)
 	}
-	// The one named credential entry is bridged back to the shared tree.
-	link := filepath.Join(agentXDGDataHome(home), "opencode")
+	// Only the login file is bridged; the opencode dir itself is per agent so
+	// opencode.db and log/ are never shared across UIDs (#21372).
+	ocDir := filepath.Join(agentXDGDataHome(home), "opencode")
+	if info, err := os.Lstat(ocDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		t.Fatalf("opencode dir must be a real per-agent dir: info=%v err=%v", info, err)
+	}
+	link := filepath.Join(ocDir, "auth.json")
+	wantTarget := filepath.Join(shared, ".local", "share", "opencode", "auth.json")
 	target, err := os.Readlink(link)
 	if err != nil {
 		t.Fatalf("opencode credential bridge missing: %v", err)
 	}
-	if want := filepath.Join(shared, ".local", "share", "opencode"); target != want {
-		t.Errorf("opencode bridge -> %q, want %q", target, want)
+	if target != wantTarget {
+		t.Errorf("opencode bridge -> %q, want %q", target, wantTarget)
 	}
-	// The bridge must not dangle: opencode creates .../opencode/log with a
-	// non-recursive mkdir at startup, so the shared target has to exist and be
-	// group-writable and setgid for every agent UID to write through it.
-	info, serr := os.Stat(link)
+	info, serr := os.Stat(filepath.Dir(wantTarget))
 	if serr != nil || !info.IsDir() {
-		t.Fatalf("opencode bridge dangles (shared target missing): info=%v err=%v", info, serr)
-	}
-	if err := os.Mkdir(filepath.Join(link, "log"), 0o755); err != nil {
-		t.Errorf("mkdir through opencode bridge failed: %v", err)
+		t.Fatalf("shared opencode dir missing: info=%v err=%v", info, serr)
 	}
 	if perm := info.Mode(); perm&0o070 != 0o070 || perm&os.ModeSetgid == 0 {
 		t.Errorf("shared opencode dir mode = %v, want group-rwx + setgid", perm)
+	}
+	if err := os.WriteFile(filepath.Join(ocDir, "opencode.db"), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shared, ".local", "share", "opencode", "opencode.db")); !os.IsNotExist(err) {
+		t.Errorf("opencode state leaked into the shared dir (err=%v)", err)
 	}
 
 	// Idempotent: a second provisioning keeps the real dir and the bridge.
@@ -271,7 +277,7 @@ func TestSetupAgentXDGDirs_RetiresLegacyBridgeAndSharesOnlyNamedEntries(t *testi
 	if info, err := os.Lstat(local); err != nil || info.Mode()&os.ModeSymlink != 0 {
 		t.Errorf(".local regressed to a bridge on re-provision: info=%v err=%v", info, err)
 	}
-	if target, err := os.Readlink(link); err != nil || target != filepath.Join(shared, ".local", "share", "opencode") {
+	if target, err := os.Readlink(link); err != nil || target != wantTarget {
 		t.Errorf("opencode bridge not stable: target=%q err=%v", target, err)
 	}
 }
@@ -710,5 +716,69 @@ func TestSweepOrphanedClaudeTmp(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Errorf("real .claude.json must survive the sweep: %v", err)
+	}
+}
+
+func TestSetupInteractiveHome_PrecreatesOpencodeLogDir(t *testing.T) {
+	withSharedAgentHome(t)
+	m := interactiveHomeTestManager(t)
+	ap := &AgentProcess{Name: "scanner", UID: 1001, Config: config.AgentConfig{Backend: "opencode"}}
+
+	m.setupInteractiveHome(ap, "opencode")
+
+	logDir := filepath.Join(agentXDGDataHome(interactiveHomePath("scanner")), opencodeLogDataRel)
+	if info, err := os.Stat(logDir); err != nil || !info.IsDir() {
+		t.Fatalf("opencode log dir not pre-created at %s: %v", logDir, err)
+	}
+}
+
+// An agent home created before the auth.json-only layout has a real .local
+// but a whole-directory opencode symlink into the shared tree. Provisioning
+// must replace it with a per-agent dir bridging only auth.json, without
+// touching the shared data (#22032).
+func TestSetupAgentXDGDirs_MigratesLegacyOpencodeDirBridge(t *testing.T) {
+	shared := withSharedAgentHome(t)
+	m := interactiveHomeTestManager(t)
+	ap := &AgentProcess{Name: "scanner", UID: 1001, Config: config.AgentConfig{Backend: "opencode"}}
+	home := interactiveHomePath("scanner")
+
+	sharedOC := filepath.Join(shared, ".local", "share", "opencode")
+	if err := os.MkdirAll(sharedOC, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"auth.json", "opencode.db"} {
+		if err := os.WriteFile(filepath.Join(sharedOC, f), []byte(f), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataHome := agentXDGDataHome(home)
+	if err := os.MkdirAll(dataHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ocDir := filepath.Join(dataHome, "opencode")
+	if err := os.Symlink(sharedOC, ocDir); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ {
+		m.setupInteractiveHome(ap, "opencode")
+
+		if info, err := os.Lstat(ocDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			t.Fatalf("pass %d: legacy opencode bridge not migrated: info=%v err=%v", i, info, err)
+		}
+		if target, err := os.Readlink(filepath.Join(ocDir, "auth.json")); err != nil || target != filepath.Join(sharedOC, "auth.json") {
+			t.Errorf("pass %d: auth.json bridge = %q (err=%v), want %q", i, target, err, filepath.Join(sharedOC, "auth.json"))
+		}
+		if _, err := os.Lstat(filepath.Join(ocDir, "opencode.db")); !os.IsNotExist(err) {
+			t.Errorf("pass %d: shared opencode.db still visible in per-agent dir (err=%v)", i, err)
+		}
+		if info, err := os.Stat(filepath.Join(ocDir, "log")); err != nil || !info.IsDir() {
+			t.Errorf("pass %d: per-agent opencode log dir missing: %v", i, err)
+		}
+		for _, f := range []string{"auth.json", "opencode.db"} {
+			if _, err := os.Stat(filepath.Join(sharedOC, f)); err != nil {
+				t.Errorf("pass %d: shared %s was disturbed: %v", i, f, err)
+			}
+		}
 	}
 }

@@ -186,6 +186,14 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 		if it.OpenChildren > 0 {
 			return set(StageActorNone, "", stageTrackerTrackingWhy(it.OpenChildren))
 		}
+		if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" {
+			return set(StageActorHuman, "", reason)
+		}
+		if it.FiledForHelp != "" {
+			// The filer-only claim block (#17299): other agents may still
+			// claim it, so the next move stays the hive's.
+			return set(StageActorHive, "", "filed by "+it.FiledForHelp+", which will not be handed it back; other agents may claim it")
+		}
 		return set(StageActorHive, "", "waiting for the scanner to pick it up")
 	case stagelabels.TriageNeeded:
 		return set(StageActorHuman, "", "no maintainer has triaged it yet")
@@ -259,6 +267,10 @@ func stageTrackerHumanReason(it StageTrackerItem, a *StageTrackerActor) string {
 	}
 	stage := stageByNumber(it.Stage)
 	switch stage {
+	case stagelabels.Actionable:
+		if stageTrackerFiledForHelpStuckReason(it) != "" {
+			return stageTrackerFiledForHelpHumanReason
+		}
 	case stagelabels.NeedsDecision, stagelabels.IssueNeedsDecision:
 		if step, _ := stageTrackerUnauthorized(it.Reason); step != "" {
 			return stageTrackerClipReason("hive may not " + step)
@@ -499,6 +511,9 @@ func stageTrackerResolveActors(items []StageTrackerItem) {
 				lead = lp
 				break
 			}
+		}
+		if lead.StageActor == nil && it.Actor == "its PR" && it.Stage == stagelabels.Actionable.Number() && prs[it.Repo+"#"+strconv.Itoa(lead.Number)] == nil {
+			it.StageActor = &StageTrackerActor{Kind: StageActorNone, Since: it.StageSince, Why: "covered by PR #" + strconv.Itoa(lead.Number) + ", which is not in this snapshot"}
 		}
 		if lead.StageActor != nil {
 			cp := *lead.StageActor

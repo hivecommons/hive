@@ -165,6 +165,14 @@ var escalationIssueLabelDefinitions = map[string]issueLabelDefinition{
 		color:       VerifyCloseLabelColor,
 		description: VerifyCloseLabelDescription,
 	},
+	WaitingOnPRLabel: {
+		color:       WaitingOnPRLabelColor,
+		description: WaitingOnPRLabelDescription,
+	},
+	BlockedLabel: {
+		color:       BlockedLabelColor,
+		description: BlockedLabelDescription,
+	},
 	"meta": {
 		color:       "5319e7",
 		description: "Tracker for multiple open items sharing one root cause",

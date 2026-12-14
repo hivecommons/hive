@@ -56,3 +56,11 @@ func (c *Client) reviewLabelGateAdmits(ctx context.Context, repo string, number 
 	}
 	return config.ReviewConfig{RequireLabels: required}.AdmitsPRLabels(labelNames(pr.Labels)), nil
 }
+
+// ReviewLabelGateAdmits is reviewLabelGateAdmits for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074), so a review that
+// posts to a forge is held to the same review.require_labels gate one bound
+// for GitHub is.
+func (c *Client) ReviewLabelGateAdmits(ctx context.Context, repo string, number int) (bool, error) {
+	return c.reviewLabelGateAdmits(ctx, repo, number)
+}

@@ -35,12 +35,13 @@ function load(responses) {
   const factory = new Function(
     'fetch', 'setTimeout', 'clearTimeout', 'document', 'window', 'console', 'CLI_BACKENDS', 'BACKEND_MODELS',
     'MODEL_REASONING_EFFORTS', 'reconcileModelsAfterDiscovery', 'renderConfigTab',
+    'MODEL_DEFAULT_REASONING_EFFORTS', 'modelDisplayName',
     'let CONFIG_BACKEND_OPTIONS = [];\n' + block +
     '\nreturn { fetchBackendsConfig, notices: BACKEND_MODEL_NOTICES };',
   );
   const quiet = { warn: () => {}, log: () => {}, error: () => {} };
   const api = factory(fakeFetch, fakeSetTimeout, fakeClearTimeout, doc, { _lastAgents: [] }, quiet,
-    ['claude', 'copilot'], env.BACKEND_MODELS, env.MODEL_REASONING_EFFORTS, () => {}, () => {});
+    ['claude', 'copilot'], env.BACKEND_MODELS, env.MODEL_REASONING_EFFORTS, () => {}, () => {}, {}, (backend, model) => model);
   env.fetchBackendsConfig = api.fetchBackendsConfig;
   env.notices = api.notices;
   env.label = id => (env.BACKEND_MODELS[id] || [])[0] && env.BACKEND_MODELS[id][0].label;

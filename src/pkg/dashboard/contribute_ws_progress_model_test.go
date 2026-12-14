@@ -176,3 +176,35 @@ func TestTaskProgressStaleGenerationDoesNotUpdateModel(t *testing.T) {
 		t.Fatalf("model unexpectedly changed to %q", model)
 	}
 }
+
+// TestHelloWithoutModelClearsStaleProfileModel covers hivecommons/hive#21982:
+// a relay that once reported a model and effort, then reconnects without
+// either (agy with AGENT_MODEL dropped), must not leave the old pair on the
+// saved profile — contributors_list and the profile API would otherwise claim
+// a model the contributor is no longer running.
+func TestHelloWithoutModelClearsStaleProfileModel(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+
+	conn, reg := authWithModel(t, s, ts, "staleagy", "deepseek/deepseek-v4.1-flash-1017", "low")
+	id := reg["contributor_id"]
+	waitForContributorProfile(t, id, "first hello records the model", func(p *ContributorProfile) bool {
+		return p.Model == "deepseek/deepseek-v4.1-flash-1017" && p.ReasoningEffort == "low"
+	})
+	conn.Close()
+
+	conn2, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn2.Close()
+	readMsg(t, conn2) // auth_challenge
+	conn2.WriteJSON(WSMessage{Type: "auth_response", RegistrationToken: reg["registration_token"], CLIBackend: "agy"})
+	if reply := readMsg(t, conn2); reply.Type != "auth_ok" {
+		t.Fatalf("second hello: got %s (%s), want auth_ok", reply.Type, reply.Reason)
+	}
+
+	waitForContributorProfile(t, id, "second hello without a model clears the saved pair", func(p *ContributorProfile) bool {
+		return p.Model == "" && p.ReasoningEffort == ""
+	})
+}

@@ -198,6 +198,12 @@ type IssueFacts struct {
 	// claim or covering PR stages it as on any issue
 	// (hivecommons/hive#17150, hivecommons/hive#18141).
 	DiscussionLabel string
+	// OperationalAlert is set when the issue is an infrastructure alert the
+	// operations-family lanes file ("Workflow failure: …", "Startup Failure
+	// Patrol"). Such an alert is operational work, not a question for a
+	// person: it derives 010-actionable and a `needs-human` /
+	// `needs-decision` label added later never parks it at 045.
+	OperationalAlert bool
 	// TriageAwaiting is why an actionable issue is still untriaged (015):
 	// the reporter-trust awaiting label an untrusted author's issue carries
 	// or the gate's reporter_triage bucket.
@@ -229,6 +235,18 @@ type IssueFacts struct {
 	// it: the evidence is its listing, so an out-of-cycle fact keeps the
 	// label as found.
 	StaleOpenPRLabel string
+	// RemainderCovered says the workable remainder is empty: every item the
+	// issue tracks is delivered, closed or brought by an open or merged
+	// pull request (a release or port tracker fully picked up,
+	// hivecommons/hive#22571). Such an issue rests at 040-covered-by-pr -
+	// waiting on its items, offering no work - instead of falling back to
+	// 010-actionable when the covering PRs merge, where it flapped between
+	// the two stages, agents claimed it with nothing to do, and one was
+	// advertised as a good first issue. The enumeration sets it from the
+	// tracker evidence reads (pkg/github's withTrackerRemainderCovered); a
+	// live claim still stages 020/030, so the fact only changes where an
+	// unclaimed issue rests.
+	RemainderCovered bool
 }
 
 // ClaimFact is the live claim on an issue.
@@ -409,6 +427,13 @@ type PRPassFacts struct {
 	// decides instead of the row claiming "Fixing" (or 074 adopted-by-hive)
 	// with nobody on it (hivecommons/hive#15744).
 	FixerExhausted int
+	// HumanDecisionBlocked is set when the PR's fixer is exhausted but
+	// what holds the PR is a person's decision (a requires_human verdict,
+	// a decision question, a decision lane reason, or a needs-decision
+	// label): the spent attempts do not count, so the PR parks at 085 for
+	// the decision instead of being re-authored or closed as superseded
+	// (hivecommons/hive#21806).
+	HumanDecisionBlocked bool
 	// Reauthoring is the issue the hive is re-authoring this PR for after
 	// its fixer gave up: the PR is closed as superseded and a fresh hive
 	// PR opens for that issue from the current base, so the PR stays on
@@ -451,6 +476,7 @@ type PriorStage struct {
 
 // ReviewFacts is THE "what counts as reviewed" fact (ADR-0025 Decision §6).
 type ReviewFacts struct {
+	ReviewPaused  bool
 	State         stagelabels.VerdictState // folded for HeadSHA
 	Verdict       string                   // raw swarm verdict, "" when none
 	VerdictKnown  bool

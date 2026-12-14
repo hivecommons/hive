@@ -505,6 +505,17 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		c.failPRRequest(path, req, err, nowFn)
 		return
 	}
+	owner, name := c.prRequestRepo(req.Repo)
+	target, filer, err := PRFiledForHelpTarget(ctx, c.client, owner+"/"+name, req.Title+"\n"+req.Body, func() string { return req.Agent }, c.filedForHelpReleased(nowFn()), req.IssueN...)
+	if err != nil {
+		c.failPRRequest(path, req, err, nowFn)
+		return
+	}
+	if filer != "" {
+		_, after := c.filedForHelpRelease()
+		c.rejectPRRequest(path, req, "claim", target+": "+FiledForHelpRefusal(filer, req.Agent, false, after, time.Time{}, time.Time{}), nowFn)
+		return
+	}
 	// #10527: an authorized PR request naming an issue is the agent's start
 	// signal on it, whether or not the claim gates below let the PR open.
 	for _, n := range req.IssueN {
@@ -530,6 +541,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	// the request can make safe. Both run because a request can be honest about
 	// a branch that is still unpublishable.
 	if err := c.validatePRRequestContent(ctx, req); err != nil {
+		var sameBranch *prSameBranchError
+		if errors.As(err, &sameBranch) {
+			c.rejectPRRequest(path, req, "head", sameBranch.Error(), nowFn)
+			return
+		}
 		if reason, policy := prContentMetadataReason(err); policy {
 			c.rejectPRRequest(path, req, "content", reason, nowFn)
 			return
@@ -539,11 +555,6 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		// shrink the divergence — only re-cutting the branch can.
 		if reason, policy := prBaseDriftReason(err); policy {
 			c.rejectPRRequest(path, req, "base-drift", reason, nowFn)
-			return
-		}
-		// A base branch that does not exist can never be fixed by retrying.
-		if reason, policy := missingBaseReason(err); policy {
-			c.rejectPRRequest(path, req, "base", reason, nowFn)
 			return
 		}
 		c.failPRRequest(path, req, err, nowFn)
@@ -596,6 +607,17 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		body = AppendTrailer(body, meta)
 	}
 
+	// Per-repo path ignore list (#21574): refuse a PR whose every changed
+	// path is out of scope. Checked before the signed-commit rewrite and
+	// CreatePR because both are writes; an all-ignored change should create
+	// nothing. A PR that also touches an in-scope path is left alone, so this
+	// never changes the agent's claim or merge eligibility for real work. An
+	// unreadable diff is not a refusal.
+	if reason := c.PRPathIgnoreRefusal(ctx, req.Repo, req.Base, req.Head); reason != "" {
+		c.rejectPRRequest(path, req, GatePathIgnore, reason, nowFn)
+		return
+	}
+
 	// Signed commits (github.app_signed_commits): re-author the head branch
 	// through createCommitOnBranch so the PR's commit is GitHub-signed and
 	// authored by the App bot. After every gate above — they judged the branch
@@ -618,7 +640,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		}
 	}
 
-	res, err := c.CreatePR(ctx, req.Repo, req.Head, req.Base, title, body)
+	// Draft-first (hivecommons/hive#22937): on an opted-in repo the PR is
+	// born a draft with the marker the ready sweep keys on. Off, this is
+	// CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(req.Repo, body)
+	res, err := create(ctx, req.Repo, req.Head, req.Base, title, body)
 	resp := PRResponse{
 		At:            nowFn().UTC().Format(time.RFC3339),
 		SignedCommit:  signed.OID,
@@ -870,7 +896,16 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 // failPRRequest records a transient validation or PR-creation failure. The
 // request remains queued and is retried with the same bounded backoff used for
 // all other forge failures.
+//
+// A missing base branch is not transient: no retry or push can create it, so
+// it is rejected here whichever gate hit it. The title-artifact gate compares
+// against the base before the content gate does, and a request with a wrong
+// base reached the retry loop through it (hivecommons/hive#22746).
 func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func() time.Time) {
+	if reason, missingBase := missingBaseReason(err); missingBase {
+		c.rejectPRRequest(path, req, "base", reason, nowFn)
+		return
+	}
 	resp := PRResponse{OK: false, Error: err.Error(), At: nowFn().UTC().Format(time.RFC3339)}
 	c.writePRResult(path, resp)
 
@@ -906,6 +941,23 @@ func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func
 			c.logger.Info("pr-request watcher: head branch still not on the remote, retrying", attrs...)
 		}
 	}
+	var compareNotFound *errCompareNotFound
+	ambiguousCompare := errors.As(err, &compareNotFound)
+	if ambiguousCompare {
+		// Classified failure: first sighting is ERROR (one fleet observation
+		// per request), retries stay at INFO, below the fleet feed floor.
+		attempt := c.prRetries.attempts(path) + 1
+		attrs := []any{
+			slog.String("repo", req.Repo), slog.String("head", req.Head),
+			slog.Int("attempt", attempt), slog.String("agent", req.Agent),
+			slog.String("error", err.Error()),
+		}
+		if attempt == 1 {
+			c.logger.Error("pr-request watcher: compare returned 404 although head and base exist", attrs...)
+		} else {
+			c.logger.Info("pr-request watcher: compare still returns 404, retrying", attrs...)
+		}
+	}
 	if c.prRetries.noteFailure(path, nowFn()) {
 		_ = os.Rename(path, path+".failed")
 		c.prRetries.clear(path)
@@ -916,7 +968,7 @@ func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func
 	}
 	// The specific error above already reports this failure to the fleet.
 	// Avoid a second, unclassified report for the same retry.
-	if missingHead {
+	if missingHead || ambiguousCompare {
 		return
 	}
 	c.logger.Warn("pr-request watcher: request failed, will retry with backoff",

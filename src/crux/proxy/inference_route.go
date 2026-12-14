@@ -45,6 +45,18 @@ type InferenceRoute struct {
 	// retry (hive#18532). nil keeps APIKey fixed (vllm/llm-d, watsonx tokens).
 	// Shared by every copy of the route.
 	KeyResolver *InferenceKeyResolver
+	// ReasoningEffort is the agent's chosen reasoning effort, sent as the
+	// OpenAI `reasoning_effort` field on every upstream request. Empty (the
+	// default) omits the field so the gateway applies its own default
+	// (hivecommons/hive#21416).
+	ReasoningEffort string
+	// ToolResultMaxBytes caps one tool_result block on a request the proxy
+	// builds for this route, measured on the serialized content
+	// (hivecommons/hive#22342). 0 uses the hive-wide
+	// governor.inference_resilience.tool_result_max_bytes, then
+	// DefaultToolResultMaxBytes. Set from a named gateway's
+	// tool_result_max_bytes, so a backend can be tuned on its own.
+	ToolResultMaxBytes int
 }
 
 // DefaultInferencePreamble is injected at the top of the system prompt when

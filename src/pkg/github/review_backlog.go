@@ -233,12 +233,6 @@ func (c *Client) fileOutOfScopeReviewBacklog(ctx context.Context, req ReviewRequ
 // step's, and the items filed (or found already tracked) are listed in it,
 // edited in place, instead of in a once-per-PR summary comment.
 func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now time.Time, posted *gh.PullRequestReview) error {
-	outOfScopeEnabled, outOfScopeCap := c.reviewBacklogConfig()
-	routing, routed := c.reviewBacklogRoutingConfig()
-	belowLine := routing.belowLineBacklogEnabled()
-	if (!outOfScopeEnabled || outOfScopeCap <= 0) && !belowLine {
-		return nil
-	}
 	if strings.TrimSpace(req.Report) == "" {
 		return nil
 	}
@@ -248,6 +242,19 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 	}
 	reports, decided := c.acceptedReviewBacklogReports(req, reports)
 	if len(reports) == 0 {
+		return nil
+	}
+	// Items already blocked on this PR are re-checked whether or not
+	// filing new ones is still on (hivecommons/hive#23071).
+	c.recordReviewBacklogRechecks(ctx, req, reports, posted, now)
+	outOfScopeEnabled, outOfScopeCap := c.reviewBacklogConfig()
+	routing, routed := c.reviewBacklogRoutingConfig()
+	belowLine := routing.belowLineBacklogEnabled()
+	// botNotes files the low and info notes on a dependency bot's PR
+	// (reviewBacklogBotNote) under the same switch and cap as out-of-scope
+	// findings: both are work outside the PR's branch.
+	botNotes := outOfScopeEnabled && outOfScopeCap > 0
+	if !botNotes && !belowLine {
 		return nil
 	}
 	reviewBacklogLedgerMu.Lock()
@@ -289,10 +296,14 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 			if outOfScope && !outOfScopeEnabled {
 				continue
 			}
-			if !outOfScope && (!belowLine || !ReviewFindingBelowLine(finding, routing.Severity.BlockAt)) {
+			botNote := !outOfScope && botNotes && reviewBacklogBotNote(ctx, baseProbe, report, finding, routing.Severity.BlockAt)
+			if !outOfScope && !botNote && (!belowLine || !ReviewFindingBelowLine(finding, routing.Severity.BlockAt)) {
 				continue
 			}
-			if ReviewFindingBelowMinSeverity(finding, minSeverity) {
+			// A low note on a bot's PR is an item whatever min_severity
+			// says: the Follow-ups comment would sit on a branch nobody
+			// in the hive fixes.
+			if ReviewFindingBelowMinSeverity(finding, minSeverity) && (!botNote || finding.Severity != outputschema.SeverityLow) {
 				held = append(held, reviewBacklogHeldFinding{Perspective: report.Perspective, Finding: finding})
 				continue
 			}
@@ -389,7 +400,8 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 				listed = append(listed, reviewBacklogFiled{number: known.ItemNumber, key: known.ItemKey, url: known.ItemURL, title: reviewBacklogIssueTitle(report.Perspective, finding), status: reviewBacklogListedUpdated})
 				continue
 			}
-			pending = append(pending, reviewBacklogPending{perspective: report.Perspective, finding: finding, key: key, fp: fp, record: record, outOfScope: outOfScope})
+			// A bot note counts with the out-of-scope findings (botNotes).
+			pending = append(pending, reviewBacklogPending{perspective: report.Perspective, finding: finding, key: key, fp: fp, record: record, outOfScope: outOfScope || botNote})
 		}
 	}
 	for _, group := range groupReviewBacklogPending(pending) {
@@ -514,6 +526,17 @@ func (c *Client) acceptedReviewBacklogReports(req ReviewRequest, reports []revie
 		accepted = append(accepted, report)
 	}
 	return accepted, decided
+}
+
+// reviewBacklogBotNote reports whether an in-scope finding is a
+// non-blocking note (review.NonBlockingNote) on a dependency bot's PR. The
+// aggregation no longer lets such a note hold the PR, and the bot rewrites
+// its branch on each run, so a "fix it on main" note would otherwise reach
+// nobody the hive can hand it to: it is filed as a follow-up item the hive
+// can work instead (hivecommons/hive#23644). The PR is read only for a
+// finding that could qualify.
+func reviewBacklogBotNote(ctx context.Context, probe *reviewBacklogBaseProbe, report review.PerspectiveReport, f outputschema.Finding, blockAt string) bool {
+	return review.NonBlockingNote(report, f, blockAt) && probe.DependencyBotPR(ctx)
 }
 
 func findingHasEvidence(f outputschema.Finding) bool {

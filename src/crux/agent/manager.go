@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/claude"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
@@ -316,8 +317,11 @@ type AgentProcess struct {
 	// with m.mu HELD for the entire delivery, so a poller that had to take
 	// m.mu to read this would serialize behind the very delivery it is trying
 	// to observe.
-	kickDelivering   atomic.Bool
-	lastTokenRestart time.Time // cooldown for auto-restart after token detection
+	kickDelivering atomic.Bool
+	// Inference prompt dismissal single-flight and timeout-WARN dedupe; see dismissInferencePrompts.
+	promptDismissRunning       atomic.Bool
+	promptDismissTimeoutWarned atomic.Bool
+	lastTokenRestart           time.Time // cooldown for auto-restart after token detection
 	// Last prompt-timeout WARN pane dump (UnixNano) and dumps demoted to INFO
 	// since; atomics as concurrent kick waits run without m.mu (#19376).
 	promptTimeoutDumpAt          atomic.Int64
@@ -633,6 +637,7 @@ type Manager struct {
 	claudeAuthToken           string
 	claudeOperatorToken       string                   // HIVE_CLAUDE_OAUTH_TOKEN, read once at construction; a dashboard sign-in never replaces it
 	claudeOperatorModeLogOnce sync.Once                // one-time "re-bridge and watchdog suspended" log for operator-token mode (claude_operator_token_mode.go)
+	plukLogsDirDeniedWarned   atomic.Bool              // errPlukLogsDirDenied already reported at WARN (pluk_dirs.go, #21173)
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)
 	uidMap                    *UIDMap
@@ -837,8 +842,18 @@ type Manager struct {
 	oomKillsPrimed       bool
 	crashOOMSuspect      map[string]bool
 	oomKillFilesOverride []string
+	// Per-agent memory/CPU cgroups (resource_limits.go, #22206).
+	resourceLimitsOnce   sync.Once
+	resourceLimits       *agentlimits.Controller
+	resourceLimitsWarn   sync.Once
+	resourceLimitsAgents atomic.Int64
 	sandboxConfig        config.AgentSandboxConfig
 	sandboxLauncher      sandbox.Launcher
+	// sandboxActive counts sandbox kicks whose workspace currently exists.
+	// Guarded by m.mu. It drives agent_sandbox.max_concurrent: a kick that
+	// would exceed the cap is queued instead of stacking another tree on
+	// /data (hivecommons/hive#21499).
+	sandboxActive int
 	// sandboxJobLauncherFactory builds the Kubernetes Job launcher for an
 	// agent on sandbox.runtime: job (#6311). Nil means the real in-cluster
 	// launcher; tests inject a fake through setSandboxJobLauncherFactoryForTest.
@@ -998,6 +1013,7 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 		}
 		m.idToName[agentID] = name
 	}
+	m.noteAgentCountLocked()
 
 	return m
 }
@@ -1116,6 +1132,10 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	// AgentProcess fields (they read only immutable Name/UID/tmuxSession/
 	// tmuxSocket and Config), so running them lock-free is race-free.
 	if err := m.awaitUIDIsolation(ctx, agent); err != nil {
+		return err
+	}
+
+	if err := m.ensureAgentIdentityForStart(ctx, name, agent); err != nil {
 		return err
 	}
 
@@ -1458,6 +1478,7 @@ func (m *Manager) Stop(name string) error {
 func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	cfg = withTaskMCPConnection(cfg, m.project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 
 	if !AgentAvailableAtACMMLevel(name, m.project.ACMMLevel) {
@@ -1509,16 +1530,12 @@ func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 }
 
 func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
+	defer m.noteAgentCountLocked()
 	for name, existing := range m.agents {
 		if AgentAvailableAtACMMLevel(name, level) {
 			continue
 		}
-		if existing.cancel != nil {
-			existing.cancel()
-		}
-		_ = m.tmuxCmd(existing, "kill-session", "-t", existing.tmuxSession).Run()
-		delete(m.idToName, existing.ID)
-		delete(m.agents, name)
+		m.removeAgentLocked(name, existing, true)
 		m.logger.Info("audit: agent removed by ACMM gate", "name", name, "id", existing.ID, "level", level, "session", existing.tmuxSession)
 	}
 }
@@ -1529,6 +1546,7 @@ func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
 func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	var added []string
 	allowedConfigs := make(map[string]config.AgentConfig, len(configs))
 
@@ -1593,32 +1611,35 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 		if _, ok := allowedConfigs[name]; ok {
 			continue
 		}
-		if existing.cancel != nil {
-			existing.cancel()
-		}
-		_ = m.tmuxCmd(existing, "kill-session", "-t", existing.tmuxSession).Run()
-		delete(m.idToName, existing.ID)
-		delete(m.agents, name)
+		m.removeAgentLocked(name, existing, true)
 		m.logger.Info("audit: agent removed by reconcile", "name", name, "id", existing.ID, "session", existing.tmuxSession)
 	}
 	return added
 }
 
+func (m *Manager) removeAgentLocked(name string, agent *AgentProcess, killSession bool) {
+	if agent.cancel != nil {
+		agent.cancel()
+	}
+	if killSession {
+		_ = m.tmuxCmd(agent, "kill-session", "-t", agent.tmuxSession).Run()
+	}
+	delete(m.idToName, agent.ID)
+	delete(m.agents, name)
+	m.clearCondition(crux.ClassCavemanPluginMissing, name)
+}
+
 func (m *Manager) RemoveAgent(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 
 	agent, ok := m.agents[name]
 	if !ok {
 		return
 	}
 
-	if agent.cancel != nil {
-		agent.cancel()
-	}
-
-	delete(m.idToName, agent.ID)
-	delete(m.agents, name)
+	m.removeAgentLocked(name, agent, false)
 	m.logger.Info("audit: agent removed", "name", name, "id", agent.ID)
 	m.audit(AuditAgentRemoved, name, auditFields(
 		"outcome", "success",
@@ -1626,24 +1647,4 @@ func (m *Manager) RemoveAgent(name string) {
 		"model", agent.effectiveModel(),
 		"id", agent.ID,
 	))
-}
-
-func (m *Manager) bobPreflightUnlocked(agent *AgentProcess) {
-	if agent == nil {
-		return
-	}
-	backend := agent.Config.Backend
-	if agent.BackendOverride != "" {
-		backend = agent.BackendOverride
-	}
-	if backend != bobBackend || m.bobAPIKey() == "" {
-		return
-	}
-	// Bob shared-home repair and readability probes touch /data/home and run
-	// subprocesses. Keep them in unlocked prep phases so a slow PVC or UID
-	// probe cannot block AllStatuses()/heartbeat while boot launches stagger
-	// across the agent fleet.
-	m.ensureBobAuthSettings(agent.Name, bobSharedHome)
-	m.verifyBobKeyReadable(agent.Name, m.bobKeyFilePath(), agent.UID)
-	_ = m.verifyBobStateDirsWritable(agent.Name, bobStateHome(agent.Name, agent.UID, backend), m.workDir+"/"+agent.Name, agent.UID)
 }

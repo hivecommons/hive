@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // hivecommons/hive#12443: the reconciler logged "removed stage/020-claimed"
@@ -261,5 +263,103 @@ func TestRemoveInProgressLabel_ObservedKeyedPerPayload(t *testing.T) {
 	}
 	if len(f.labels) != 0 {
 		t.Fatalf("item carries %v", f.labels)
+	}
+}
+
+// TestStageLabeler_PublishesDCOVerdictWhenStageLabelsSuppressed covers the
+// gate exception for the hive-owned DCO pair. The stage-label gate holds
+// every stage, role and ownership label off a person's PR that has not
+// opted in, but the DCO pair is a factual commit-check verdict the merge
+// workflow reads. Prow's dco plugin no longer publishes it for
+// hivecommons, so suppressing it here left green PRs with no DCO signal at
+// all (hivecommons/hive#22842).
+func TestStageLabeler_PublishesDCOVerdictWhenStageLabelsSuppressed(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	labels := []string{"bug", stagelabels.DCONo.Label()}
+	updated := now
+	var adds [][]string
+	var deletes []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widgets/issues/7", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]any{
+			"number":       7,
+			"updated_at":   updated.Format(time.RFC3339),
+			"pull_request": map[string]any{},
+			"user":         map[string]string{"login": "visitor"},
+			"created_at":   now.Add(time.Minute).Format(time.RFC3339),
+			"labels":       []map[string]string{},
+		}
+		for _, l := range labels {
+			out["labels"] = append(out["labels"].([]map[string]string), map[string]string{"name": l})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("/repos/acme/widgets/issues/7/labels", func(w http.ResponseWriter, r *http.Request) {
+		var body []string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		defer mu.Unlock()
+		adds = append(adds, body)
+		labels = append(labels, body...)
+		updated = updated.Add(time.Minute)
+		_, _ = w.Write([]byte(`[]`))
+	})
+	mux.HandleFunc("/repos/acme/widgets/issues/7/labels/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/7/labels/")
+		mu.Lock()
+		defer mu.Unlock()
+		deletes = append(deletes, name)
+		var keep []string
+		for _, l := range labels {
+			if l != name {
+				keep = append(keep, l)
+			}
+		}
+		labels = keep
+		updated = updated.Add(time.Minute)
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
+	gate := a1Gate(t, writeback.Config{}, map[string]int{"acme/widgets": 6}, &bytes.Buffer{}, now)
+	gate.ObserveRepo("acme/widgets")
+	c.SetWritebackGate(gate)
+
+	l := c.StageLabeler()
+	ctx := context.Background()
+	if _, err := l.Labels(ctx, "acme", "widgets", 7); err != nil {
+		t.Fatal(err)
+	}
+	// The stage pass's plan for a now-signed head: drop no-dco, add the
+	// stage, role and dco labels. Every stage/role label is gated; the DCO
+	// pair is not.
+	if err := l.RemoveLabel(ctx, "acme", "widgets", 7, stagelabels.DCONo.Label()); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AddLabels(ctx, "acme", "widgets", 7, []string{
+		stagelabels.ReviewPending.Label(), stagelabels.RoleContributor.Label(), stagelabels.DCOYes.Label(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AddLabels(ctx, "acme", "widgets", 7, []string{stagelabels.ReviewPending.Label()}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(deletes, ",") != stagelabels.DCONo.Label() {
+		t.Fatalf("deletes = %v, want the stale no-dco removed", deletes)
+	}
+	if len(adds) != 1 || strings.Join(adds[0], ",") != stagelabels.DCOYes.Label() {
+		t.Fatalf("adds = %v, want only the dco verdict published", adds)
+	}
+	if got := strings.Join(labels, ","); got != "bug,dco" {
+		t.Fatalf("item carries %v, want bug,dco", got)
 	}
 }

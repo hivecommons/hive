@@ -34,6 +34,8 @@ const (
 	MeetingsActionsTypesEnv                = "HIVE_MEETINGS_PERSONA_ACTIONS_TYPES"
 	MeetingsActionsDefaultRepoEnv          = "HIVE_MEETINGS_PERSONA_ACTIONS_DEFAULT_REPO"
 	MeetingsActionsAutoApproveKnowledgeEnv = "HIVE_MEETINGS_PERSONA_ACTIONS_AUTO_APPROVE_KNOWLEDGE"
+	MeetingsActionsSpekJamEnv              = "HIVE_MEETINGS_PERSONA_ACTIONS_SPEK_JAM"
+	MeetingsActionsSpekJamVendorEnv        = "HIVE_MEETINGS_PERSONA_ACTIONS_SPEK_JAM_VENDOR"
 )
 
 // MeetingsPersonaActions is meetings.persona.actions.
@@ -51,6 +53,15 @@ type MeetingsPersonaActions struct {
 	// AutoApprove turns on approval-free creation per type. Only knowledge
 	// may be true; every type defaults false.
 	AutoApprove map[string]bool `yaml:"auto_approve,omitempty" json:"auto_approve,omitempty"`
+	// SpekJam runs an approved Spek session as a shared jam session in the
+	// dashboard (the Betty ↔ Spek relay) instead of handing it to a headless
+	// hive agent: the room watches the session live, Betty relays its turns
+	// back into the meeting and the speaker's answers into the session. The
+	// session is residual and stays after the meeting ends. Nil defaults
+	// false.
+	SpekJam *bool `yaml:"spek_jam,omitempty" json:"spek_jam,omitempty"`
+	// SpekJamVendor is the CLI the jam session runs; empty means copilot.
+	SpekJamVendor string `yaml:"spek_jam_vendor,omitempty" json:"spek_jam_vendor,omitempty"`
 }
 
 // ResolvedMeetingsActions is the effective meetings.persona.actions.
@@ -60,6 +71,10 @@ type ResolvedMeetingsActions struct {
 	DefaultRepo string
 	// AutoApprove holds every type, false unless turned on.
 	AutoApprove map[string]bool
+	// SpekJam and SpekJamVendor resolve the jam-session toggle: off unless
+	// turned on, vendor default copilot.
+	SpekJam       bool
+	SpekJamVendor string
 }
 
 // IsEnabled reports whether action requests are on: env, then config,
@@ -95,13 +110,22 @@ func (a MeetingsPersonaActions) Resolve() ResolvedMeetingsActions {
 	if v, ok := parseBoolEnv(MeetingsActionsAutoApproveKnowledgeEnv); ok {
 		auto[MeetingsActionKnowledge] = v
 	}
+	spekJam := a.SpekJam != nil && *a.SpekJam
+	if v, ok := parseBoolEnv(MeetingsActionsSpekJamEnv); ok {
+		spekJam = v
+	}
 	return ResolvedMeetingsActions{
-		Enabled:     a.IsEnabled(),
-		Types:       allowed,
-		DefaultRepo: strings.Trim(meetingsEnvString(MeetingsActionsDefaultRepoEnv, a.DefaultRepo, ""), "/"),
-		AutoApprove: auto,
+		Enabled:       a.IsEnabled(),
+		Types:         allowed,
+		DefaultRepo:   strings.Trim(meetingsEnvString(MeetingsActionsDefaultRepoEnv, a.DefaultRepo, ""), "/"),
+		AutoApprove:   auto,
+		SpekJam:       spekJam,
+		SpekJamVendor: strings.ToLower(meetingsEnvString(MeetingsActionsSpekJamVendorEnv, a.SpekJamVendor, DefaultMeetingsSpekJamVendor)),
 	}
 }
+
+// DefaultMeetingsSpekJamVendor is the CLI a jam session runs.
+const DefaultMeetingsSpekJamVendor = "copilot"
 
 // Allows reports whether an action type is on.
 func (r ResolvedMeetingsActions) Allows(t string) bool {
@@ -118,6 +142,9 @@ func (r ResolvedMeetingsActions) Allows(t string) bool {
 
 // meetingsRepoShape is owner/repo.
 var meetingsRepoShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// spekJamVendorShape is a vendor id such as copilot or claude.
+var spekJamVendorShape = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // Validate checks meetings.persona.actions as written and with env.
 func (a MeetingsPersonaActions) Validate() error {
@@ -146,6 +173,14 @@ func (a MeetingsPersonaActions) Validate() error {
 		if _, ok := parseBoolEnv(MeetingsActionsAutoApproveKnowledgeEnv); !ok {
 			return fmt.Errorf("%s=%q is not a boolean", MeetingsActionsAutoApproveKnowledgeEnv, raw)
 		}
+	}
+	if raw := strings.TrimSpace(os.Getenv(MeetingsActionsSpekJamEnv)); raw != "" {
+		if _, ok := parseBoolEnv(MeetingsActionsSpekJamEnv); !ok {
+			return fmt.Errorf("%s=%q is not a boolean", MeetingsActionsSpekJamEnv, raw)
+		}
+	}
+	if v := meetingsEnvString(MeetingsActionsSpekJamVendorEnv, a.SpekJamVendor, ""); v != "" && !spekJamVendorShape.MatchString(strings.ToLower(v)) {
+		return fmt.Errorf("meetings.persona.actions.spek_jam_vendor %q is not a vendor id such as copilot or claude", v)
 	}
 	return nil
 }

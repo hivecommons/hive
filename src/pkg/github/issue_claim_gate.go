@@ -8,7 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // ClaimBlockReasonPullRequest is the IssueClaimBlockReason for a number that
@@ -37,7 +40,7 @@ const (
 // issue the requesting agent itself filed WITHOUT --claim
 // (hivecommons/hive#17299): filing it unclaimed asked for outside help, so
 // the filer does not start it later and race a contributor who took it up.
-// The reason ends with the filing agent's name.
+// The prefix is followed by the filing agent's name.
 const ClaimBlockReasonFiledForHelpPrefix = "filed for outside help by "
 
 const filedForHelpMarkerPrefix = "<!-- hive:filed-for-help "
@@ -93,6 +96,98 @@ func withFiledForHelpMarker(body, agent string) string {
 		return FiledForHelpMarker(agent)
 	}
 	return body + "\n\n" + FiledForHelpMarker(agent)
+}
+
+// SetFiledForHelpRelease installs project.filed_for_help_release_after
+// (hivecommons/hive#23105). off stops the issue-request watcher writing the
+// filed-for-help marker and lets a filer claim an issue that still carries
+// one; otherwise after > 0 admits the filer's own claim once the issue is
+// that old, and after <= 0 keeps the binding until a maintainer removes the
+// marker (#17299).
+func (c *Client) SetFiledForHelpRelease(off bool, after time.Duration) {
+	if c == nil {
+		return
+	}
+	switch {
+	case off:
+		c.filedForHelpReleaseNanos.Store(-1)
+	case after > 0:
+		c.filedForHelpReleaseNanos.Store(int64(after))
+	default:
+		c.filedForHelpReleaseNanos.Store(0)
+	}
+}
+
+// FiledForHelpRelease is filedForHelpRelease for the auto-merge engine's
+// filed-for-help park, which reads it through its transport.
+func (c *Client) FiledForHelpRelease() (off bool, after time.Duration) {
+	return c.filedForHelpRelease()
+}
+
+// filedForHelpReleased is FiledForHelpReleased under the installed setting,
+// for PRFiledForHelpTarget.
+func (c *Client) filedForHelpReleased(now time.Time) func(createdAt time.Time) bool {
+	off, after := c.filedForHelpRelease()
+	return func(createdAt time.Time) bool { return FiledForHelpReleased(off, after, createdAt, now) }
+}
+
+// filedForHelpRelease returns what SetFiledForHelpRelease installed.
+func (c *Client) filedForHelpRelease() (off bool, after time.Duration) {
+	if c == nil {
+		return false, 0
+	}
+	n := c.filedForHelpReleaseNanos.Load()
+	if n < 0 {
+		return true, 0
+	}
+	return false, time.Duration(n)
+}
+
+// FiledForHelpReleased reports whether project.filed_for_help_release_after
+// (off, after) hands a filed-for-help issue filed at createdAt back to its
+// filer at now (hivecommons/hive#23105). The age counts from the filing,
+// which is when the marker was written; a claim another holder still has on
+// the issue is refused by the claim ledger on its own, so the filer only
+// gets an issue nobody else is working. A zero createdAt (unknown) never
+// releases.
+func FiledForHelpReleased(off bool, after time.Duration, createdAt, now time.Time) bool {
+	if off {
+		return true
+	}
+	if after <= 0 || createdAt.IsZero() {
+		return false
+	}
+	return now.Sub(createdAt) >= after
+}
+
+// FiledForHelpRefusal is the refusal for agent's claim of an issue whose
+// filed-for-help marker names filedBy, or "" when the claim may go ahead:
+// no marker, the marker names someone else (compared by replica base), or
+// the release setting has handed the issue back (FiledForHelpReleased).
+// When a release duration is set and the filing time is known, the refusal
+// names the release time and asks the agent to wait rather than ask a
+// maintainer to remove the marker.
+func FiledForHelpRefusal(filedBy, agent string, off bool, after time.Duration, createdAt, now time.Time) string {
+	filedBy, agent = strings.TrimSpace(filedBy), strings.TrimSpace(agent)
+	if filedBy == "" || agent == "" || !strings.EqualFold(claims.ReplicaBase(filedBy), claims.ReplicaBase(agent)) {
+		return ""
+	}
+	if FiledForHelpReleased(off, after, createdAt, now) {
+		return ""
+	}
+	if after > 0 && !createdAt.IsZero() {
+		// The hive hands the issue back on its own, so the refusal says when
+		// and tells the agent not to ask a maintainer to remove the marker:
+		// that owner-ask is the toil the setting exists to end
+		// (hivecommons/hive#23105).
+		return fmt.Sprintf("%s%s; it was filed without --claim, so it is open for others until %s, when project.filed_for_help_release_after (%s) hands it back to you if nobody else has claimed it. Wait for that; do not ask a maintainer to remove the filed-for-help marker",
+			ClaimBlockReasonFiledForHelpPrefix, filedBy, createdAt.Add(after).UTC().Format(time.RFC3339), after)
+	}
+	reason := ClaimBlockReasonFiledForHelpPrefix + filedBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
+	if after > 0 {
+		reason += fmt.Sprintf(" or it is %s old with no other taker (project.filed_for_help_release_after)", after)
+	}
+	return reason
 }
 
 // umbrellaLabels is the never-claim set the pure derivation (IssueStageFor)
@@ -173,8 +268,18 @@ func issueUmbrellaLabel(labels []string, spekUmbrella bool) string {
 // to start fresh work uses IssueDispatchBlockReason, which adds the open-PR
 // guard (hivecommons/hive#14799).
 func (c *Client) IssueClaimBlockReason(ctx context.Context, repo string, number int) (string, error) {
+	return c.IssueAgentClaimBlockReason(ctx, repo, number, "")
+}
+
+// IssueAgentClaimBlockReason checks a PR-backed start without asking whether
+// an open PR covers the issue: that PR can be the agent's own.
+func (c *Client) IssueAgentClaimBlockReason(ctx context.Context, repo string, number int, agent string) (string, error) {
 	gate, err := c.issueClaimGate(ctx, repo, number)
-	return gate.reason, err
+	if err != nil || gate.reason != "" {
+		return gate.reason, err
+	}
+	off, after := c.filedForHelpRelease()
+	return FiledForHelpRefusal(gate.filedForHelpBy, agent, off, after, gate.createdAt, time.Now()), nil
 }
 
 // issueClaimGateResult is what one issue read told the claim gate: the
@@ -187,6 +292,8 @@ type issueClaimGateResult struct {
 	// filedForHelpBy is the agent named by the issue body's filed-for-help
 	// marker, "" when there is none.
 	filedForHelpBy string
+	// body is the issue body as read, for the release's marker strip.
+	body string
 	// author, association and createdAt describe who filed the issue and
 	// when, for the contributor grace window (hivecommons/hive#18898).
 	author      string
@@ -220,6 +327,7 @@ func (c *Client) issueClaimGate(ctx context.Context, repo string, number int) (i
 		labels:         extractLabels(issue.Labels),
 		closed:         strings.EqualFold(issue.GetState(), "closed"),
 		filedForHelpBy: ParseFiledForHelpMarker(issue.GetBody()),
+		body:           issue.GetBody(),
 		author:         safeGetLogin(issue.GetUser()),
 		association:    strings.TrimSpace(issue.GetAuthorAssociation()),
 		createdAt:      issue.GetCreatedAt().Time,
@@ -259,7 +367,8 @@ func (c *Client) IssueDispatchBlockReason(ctx context.Context, repo string, numb
 // it also refuses an issue that same agent
 // filed for outside help (ClaimBlockReasonFiledForHelpPrefix,
 // hivecommons/hive#17299). A maintainer lets the filer take it after all by
-// removing the marker from the issue body.
+// removing the marker from the issue body, and project.filed_for_help_release_after
+// hands it back on its own (hivecommons/hive#23105).
 func (c *Client) IssueStartBlockReason(ctx context.Context, repo string, number int, agent string) (string, error) {
 	return c.issueDispatchBlockReason(ctx, repo, number, agent)
 }
@@ -295,8 +404,9 @@ func (c *Client) dispatchBlockReason(ctx context.Context, repo string, number in
 			return reason, nil
 		}
 	}
-	if agent = strings.TrimSpace(agent); agent != "" && strings.EqualFold(gate.filedForHelpBy, agent) {
-		return ClaimBlockReasonFiledForHelpPrefix + gate.filedForHelpBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker", nil
+	off, after := c.filedForHelpRelease()
+	if reason := FiledForHelpRefusal(gate.filedForHelpBy, agent, off, after, gate.createdAt, now); reason != "" {
+		return reason, nil
 	}
 	// The same read says whether the issue is still open: a closing keyword
 	// on a PR that merged since the snapshot was listed closes it, and a
@@ -308,6 +418,65 @@ func (c *Client) dispatchBlockReason(ctx context.Context, repo string, number in
 	// cycle's claim ledger learns of a hand-opened PR one scan late; this
 	// reads the forge now.
 	return c.openPRLinkBlockReason(ctx, repo, number, gate.labels), nil
+}
+
+// filedForHelpReleaseNote is the one line posted when the release setting
+// admits the filer's claim.
+func filedForHelpReleaseNote(after time.Duration) string {
+	if after > 0 {
+		return fmt.Sprintf("The hive released this issue to its filer after the configured wait (%s), so it dropped the filed-for-help marker.", after)
+	}
+	return "The hive released this issue to its filer, so it dropped the filed-for-help marker."
+}
+
+// ReleaseFiledForHelpForClaim drops the filed-for-help marker and posts the
+// release note once agent's claim of repo#number has actually landed (a new
+// ledger claim, or the relay's own claim when no ledger is wired), never from
+// the admission gate: a caller may still refuse the claim after the gate
+// admits it (a person's claim, the verification cooldown, a held bundle root),
+// and a refused claim must leave the marker and post nothing. It re-reads the
+// issue so the strip edits the body as it is now. A no-op when no release is
+// configured. Best effort: a failure is logged.
+func (c *Client) ReleaseFiledForHelpForClaim(ctx context.Context, repo string, number int, agent string) {
+	off, after := c.filedForHelpRelease()
+	if !off && after <= 0 {
+		return
+	}
+	gate, err := c.issueClaimGate(ctx, repo, number)
+	if err != nil {
+		c.logger.Warn("filed-for-help release: reading the issue failed", "repo", repo, "issue", number, "error", err)
+		return
+	}
+	c.releaseFiledForHelp(ctx, repo, number, agent, gate, off, after, time.Now())
+}
+
+// releaseFiledForHelp strips the filed-for-help marker and posts a one-line
+// note when agent's claim was admitted BECAUSE project.filed_for_help_release_after
+// released the issue (the marker names agent's replica base), not because the
+// marker names someone else (hivecommons/hive#23286). Best effort: a failed
+// edit or comment is logged and never blocks the claim.
+func (c *Client) releaseFiledForHelp(ctx context.Context, repo string, number int, agent string, gate issueClaimGateResult, off bool, after time.Duration, now time.Time) {
+	filedBy, agent := strings.TrimSpace(gate.filedForHelpBy), strings.TrimSpace(agent)
+	if filedBy == "" || agent == "" || !strings.EqualFold(claims.ReplicaBase(filedBy), claims.ReplicaBase(agent)) {
+		return
+	}
+	if !FiledForHelpReleased(off, after, gate.createdAt, now) {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	item := c.WritebackItemForIssue(Issue{Number: number, Author: gate.author, Labels: gate.labels, CreatedAt: gate.createdAt})
+	note := filedForHelpReleaseNote(after)
+	if d := c.WritebackAllowed(owner+"/"+name, item, writeback.KindGateComment, note); !d.Allowed {
+		return
+	}
+	body := stripFiledForHelpMarker(gate.body)
+	if _, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(body)}); err != nil { // writeback:gated
+		c.logger.Warn("filed-for-help release: dropping the marker failed", "repo", repo, "issue", number, "error", err)
+		return
+	}
+	if err := c.CreateIssueComment(ctx, owner+"/"+name, number, note); err != nil { // writeback:gated
+		c.logger.Warn("filed-for-help release: posting the note failed", "repo", repo, "issue", number, "error", err)
+	}
 }
 
 // issueIsPullRequest reports whether repo#number is a pull request. The

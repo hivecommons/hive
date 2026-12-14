@@ -74,7 +74,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' || (
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'v5' )
+      github.event.workflow_run.head_branch == 'v6' )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -97,7 +97,7 @@ jobs:
           # this one. A run whose own gate skipped promote still concludes
           # "success", and a sibling whose jobs are about to be skipped is
           # briefly "in_progress"; counting those let skip-only runs chain
-          # every <30 min on a busy v5 and starved promotion for ~10h (#11196).
+          # every <30 min on a busy v6 and starved promotion for ~10h (#11196).
           recent=0
           for id in $ids; do
             ran=$(gh api "repos/${REPO}/actions/runs/${id}/jobs" \

@@ -90,6 +90,11 @@ Community members can contribute compute to any hive through ClankeR: it hands
 tasks from a hive's backlog to the CLI agent running on your own machine, under
 the hive's prompts and limits, with no repo permissions and no shared secrets.
 
+Every contributor starts at the `newcomer` trust tier, with low rate limits, and
+is promoted to `contributor` automatically after 5 tasks that opened a PR.
+[Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers)
+lists every tier, how it is reached and what it allows.
+
 Start with [contributor-relay.md](contributor-relay.md) or the
 [Hive Hub contribute page](https://hive.hivecommons.dev).
 

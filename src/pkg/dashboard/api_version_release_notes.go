@@ -199,10 +199,11 @@ func (s *Server) handleVersionReleaseNotes(w http.ResponseWriter, r *http.Reques
 		writeReleaseNotes(w, cached)
 		return
 	}
-	if hubResp, attempted := s.fetchHubReleaseNotes(r.Context(), from, toSHA); attempted {
-		if hubResp.Source == "changelog" {
-			storeReleaseNotes(key, hubResp, releaseNotesNow())
-		}
+	// A hub that answers is preferred so hosted spokes share its cache. When
+	// it cannot (a self-hosted hive's proof is not one the hub issued, so it
+	// answers 401), fall back to building from the public changelog below.
+	if hubResp, attempted := s.fetchHubReleaseNotes(r.Context(), from, toSHA); attempted && hubResp.Source == "changelog" {
+		storeReleaseNotes(key, hubResp, releaseNotesNow())
 		writeReleaseNotes(w, hubResp)
 		return
 	}

@@ -101,6 +101,13 @@ type PRFeedback struct {
 	// read did not report it (the REST fallback). The stranded hand-off reads
 	// it to tell a person a newer commit exists (Danathar/zfs-aurora-complex#404).
 	HeadCommittedAt time.Time
+	// AuthorLogin is the PR author's forge login, "" when the read did not
+	// report it. It is evidence the review-feedback kick quotes so a careful
+	// agent can verify who opened the PR (hivecommons/hive#21102).
+	AuthorLogin string
+	// Body is the PR description. The kick reads the `-- hive: agent=` trailer
+	// from it as authorship evidence (hivecommons/hive#21102).
+	Body string
 	// LastHiveReplyAt is when the hive's identity last commented, reviewed or
 	// replied in a thread on the PR, ignoring the sweep's own notes (needs
 	// human, review-rule notices). Zero when it never has.
@@ -128,17 +135,23 @@ type PRFeedback struct {
 	// reviews whose every point the hive has handled
 	// (hivecommons/hive#19538): the sweep re-requests those reviewers.
 	AddressedChangeRequests []AddressedChangeRequest
+	// StaleApprovals are the people's approvals that predate the head
+	// (hivecommons/hive#22901): an APPROVED review on an earlier commit, or
+	// an lgtm a later push took away. The sweep re-requests those reviewers.
+	StaleApprovals []StaleApproval
 }
 
 // Open reports whether the PR can still take a revision.
 func (f PRFeedback) Open() bool { return f.State == feedbackStateOpen }
 
 type rawPRFeedback struct {
-	State       string `json:"state"`
-	IsDraft     bool   `json:"isDraft"`
-	Merged      bool   `json:"merged"`
-	HeadRefName string `json:"headRefName"`
-	HeadRefOid  string `json:"headRefOid"`
+	State       string              `json:"state"`
+	IsDraft     bool                `json:"isDraft"`
+	Merged      bool                `json:"merged"`
+	HeadRefName string              `json:"headRefName"`
+	HeadRefOid  string              `json:"headRefOid"`
+	Body        string              `json:"body"`
+	Author      *rawPRCommentAuthor `json:"author"`
 	Commits     struct {
 		Nodes []struct {
 			Commit struct {
@@ -151,6 +164,12 @@ type rawPRFeedback struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	// TimelineItems are the PR's label events, for the lgtm path of
+	// StaleApprovals (hivecommons/hive#22901). The REST fallback leaves them
+	// empty.
+	TimelineItems struct {
+		Nodes []rawLabelEvent `json:"nodes"`
+	} `json:"timelineItems"`
 	rawPRConversation
 }
 
@@ -165,11 +184,19 @@ func (r *rawPRFeedback) headCommittedAt() time.Time {
 var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      state isDraft merged headRefName headRefOid
+      state isDraft merged headRefName headRefOid body
+      author { __typename login }
       commits(last: 1) { nodes { commit { committedDate } } }
       labels(first: 50) { nodes { name } }
+      timelineItems(last: %d, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+        nodes {
+          __typename
+          ... on LabeledEvent { createdAt actor { __typename login } label { name } }
+          ... on UnlabeledEvent { createdAt actor { __typename login } label { name } }
+        }
+      }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
-      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
+      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } commit { oid } } }
       reviewThreads(last: %d) {
         nodes {
           id isResolved isOutdated path line
@@ -178,7 +205,11 @@ var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $numbe
       }
     }
   }
-}`, prCommentsConversationWindow, prCommentsReviewWindow, prCommentsThreadWindow, prCommentsPerThreadWindow)
+}`, prFeedbackLabelEventWindow, prCommentsConversationWindow, prCommentsReviewWindow, prCommentsThreadWindow, prCommentsPerThreadWindow)
+
+// prFeedbackLabelEventWindow bounds the label events the feedback read
+// fetches; stage labels churn, so it is GraphQL's page maximum.
+const prFeedbackLabelEventWindow = 100
 
 // FetchPRFeedback returns the unanswered human feedback on repo#number. It
 // reads through GraphQL first (one call, carries thread resolution, and has
@@ -235,6 +266,8 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		HeadRef:                 raw.HeadRefName,
 		HeadSHA:                 raw.HeadRefOid,
 		HeadCommittedAt:         raw.headCommittedAt(),
+		AuthorLogin:             rawAuthorLogin(raw.Author),
+		Body:                    raw.Body,
 		LastHiveReplyAt:         LastHiveReplyAt(raw.rawPRConversation, c.isHiveAuthor),
 		Items:                   items,
 		Source:                  source,
@@ -242,6 +275,7 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		AgentReplies:            HiveFeedbackReplies(raw.rawPRConversation, c.isHiveAuthor),
 		RuleCandidates:          RuleCandidates(raw.rawPRConversation, c.isHumanFeedbackAuthor),
 		AddressedChangeRequests: AddressedChangeRequests(raw.rawPRConversation, raw.HeadRefOid, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
+		StaleApprovals:          StaleApprovals(raw.rawPRConversation, staleApprovalInput{Head: raw.HeadRefOid, HeadCommittedAt: raw.headCommittedAt(), Labels: labels, LabelEvents: raw.TimelineItems.Nodes}, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
 	}, nil
 }
 
@@ -541,6 +575,15 @@ func RuleCandidates(raw rawPRConversation, isHuman func(*rawPRCommentAuthor) boo
 	return out
 }
 
+// rawAuthorLogin is the author login the feedback read reported, "" when the
+// read carried no author.
+func rawAuthorLogin(a *rawPRCommentAuthor) string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.Login)
+}
+
 // fetchPRFeedbackREST assembles the same raw shape from the REST list
 // endpoints. Thread resolution is not exposed over REST, so every thread reads
 // as unresolved; the sweep's handled-id store keeps that from looping.
@@ -550,7 +593,9 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 	if err != nil {
 		return nil, err
 	}
-	raw := &rawPRFeedback{State: strings.ToUpper(pr.GetState()), IsDraft: pr.GetDraft(), Merged: pr.GetMerged() || !pr.GetMergedAt().IsZero(), HeadRefName: pr.GetHead().GetRef(), HeadRefOid: pr.GetHead().GetSHA()}
+	raw := &rawPRFeedback{State: strings.ToUpper(pr.GetState()), IsDraft: pr.GetDraft(), Merged: pr.GetMerged() || !pr.GetMergedAt().IsZero(),
+		HeadRefName: pr.GetHead().GetRef(), HeadRefOid: pr.GetHead().GetSHA(), Body: pr.GetBody(),
+		Author: &rawPRCommentAuthor{Typename: pr.GetUser().GetType(), Login: pr.GetUser().GetLogin()}}
 	for _, l := range pr.Labels {
 		raw.Labels.Nodes = append(raw.Labels.Nodes, struct {
 			Name string `json:"name"`
@@ -581,7 +626,8 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 		}
 		for _, r := range rs {
 			raw.Reviews.Nodes = append(raw.Reviews.Nodes, rawPRComment{DatabaseID: r.GetID(), URL: r.GetHTMLURL(), Body: r.GetBody(),
-				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User)})
+				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User),
+				Commit: &rawPRReviewCommit{OID: r.GetCommitID()}})
 		}
 		page = resp.NextPage
 	}

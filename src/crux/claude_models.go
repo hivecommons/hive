@@ -88,6 +88,18 @@ func ClaudeLaunchModel(id string) string {
 	return id
 }
 
+// claudeCLIAliases are the bare names the Claude CLI resolves itself.
+var claudeCLIAliases = map[string]bool{
+	"opus": true, "sonnet": true, "haiku": true, "fable": true,
+	"opusplan": true, "best": true, "default": true,
+}
+
+// isClaudeAlias reports whether id is a Claude CLI alias, with or without the
+// [1m] long-context suffix (sonnet[1m]).
+func isClaudeAlias(id string) bool {
+	return claudeCLIAliases[strings.ToLower(strings.TrimSuffix(id, "[1m]"))]
+}
+
 // ModelForBackend re-spells a stored model id for backend after an agent's
 // backend changes. ok is false when the id cannot be launched on backend and
 // has no equivalent there, so the caller should drop it and let the agent
@@ -96,7 +108,9 @@ func ClaudeLaunchModel(id string) string {
 //   - claude: the Copilot dotted spelling becomes the Claude CLI id
 //     (ClaudeLaunchModel). A dotted claude- id with no known equivalent, or a
 //     non-Claude model from the Copilot catalog (gpt-…, gemini-…), is not
-//     launchable on the Claude CLI, so ok is false.
+//     launchable on the Claude CLI, so ok is false. So is any other id that
+//     is neither a claude- id nor a Claude CLI alias (opencode/…, a vendor
+//     model), which the Claude CLI refuses at launch.
 //   - copilot: a Claude CLI id becomes the Copilot spelling, then the
 //     Copilot separator canonicalization applies. Unknown ids pass through,
 //     as they do at Copilot launch.
@@ -111,10 +125,8 @@ func ModelForBackend(model, backend string) (string, bool) {
 		if strings.HasPrefix(out, "claude-") && strings.Contains(out, ".") {
 			return "", false
 		}
-		if !strings.HasPrefix(out, "claude-") {
-			if _, known := copilotModelByKey[copilotModelKey(out)]; known {
-				return "", false
-			}
+		if !strings.HasPrefix(out, "claude-") && !isClaudeAlias(out) {
+			return "", false
 		}
 		return out, true
 	case "copilot":

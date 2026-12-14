@@ -11,6 +11,7 @@
       const attrib = (_configState.data || {}).attribution || {};
       const genAdv = (_configState.data || {}).general_advanced || {};
       const attribOn = genAdv.attribution_trailer !== undefined ? genAdv.attribution_trailer !== false : attrib.attributionTrailer !== false; // default on
+      const plainFooterOn = genAdv.plain_text_agent_footer === true; // default off
       const evalInterval = genAdv.eval_interval_s || 0;
       const explainMode = genAdv.explain_mode || '';
       return `
@@ -51,6 +52,10 @@
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
         </div>
         ${renderGovWriteForFloorTier(genAdv)}
+        <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
+          <div class="config-toggle-switch ${plainFooterOn ? 'on' : ''}" data-action="togglePlainTextAgentFooter" data-arg-types="t"></div>
+          <span class="config-toggle-label">Plain-text agent footer (no emoji) ${yamlHint('project.plain_text_agent_footer')} ${settingHelpMark('settings', 'general', 'Plain-text agent footer (no emoji)', `Write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text. Hive-wide: one setting for all agents. New agent sessions read it at launch, so no restart is needed.`)}</span>
+        </div>
         ${renderGovLoopPacing(genAdv)}`;
     }
 
@@ -227,6 +232,25 @@
       }
     }
 
+    async function togglePlainTextAgentFooter(el) {
+      const turningOn = !el.classList.contains('on');
+      el.classList.toggle('on');
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ plain_text_agent_footer: turningOn }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        showToast('Plain-text agent footer ' + (turningOn ? 'enabled' : 'disabled') + ' for new agent sessions');
+      } catch (err) {
+        el.classList.toggle('on'); // revert on failure
+        showToast('Failed to update plain-text agent footer: ' + err.message, 'error');
+      }
+    }
+
     async function toggleApiBudgetPacing(el) {
       const turningOn = !el.classList.contains('on');
       el.classList.toggle('on');
@@ -314,6 +338,16 @@
       }
     }
 
+    // Mode, cadence and queue-effect category (hivecommons/hive#22462) side
+    // by side, so the operator sees which agents produce, drain or gate work
+    // next to how and how often they run.
+    function govAgentModeCadenceHtml(name, cfg, live) {
+      const a = Object.assign({ name }, typeof cfg === 'object' && cfg ? cfg : {}, live || {});
+      const mode = a.mode ? esc(a.mode) : '—';
+      const cadence = a.cadence ? esc(a.cadence) : '—';
+      return ` <span class="gov-agent-meta" data-gov-agent-meta="${esc(name)}"><span class="gov-agent-mode" title="Mode">${mode}</span> · <span class="gov-agent-cadence" title="Cadence">${cadence}</span> · ${queueEffectLabelHTML(a)}</span>`;
+    }
+
     function renderGovAgents(agents) {
       const sec = (_configState.data || {}).security || {};
       const backendPolicy = (_configState.data || {}).backends || {};
@@ -324,13 +358,14 @@
         const name = typeof a === 'string' ? a : (a && a.name) || '';
         const sandboxed = (liveMap[name] && liveMap[name].sandboxed) || false;
         const badge = sandboxed ? ' <span class="status-badge done" title="This agent is opted into the sandbox and the global sandbox gate is on">sandboxed</span>' : '';
-        return govBulkRowHtml(name, badge);
+        return govBulkRowHtml(name, badge + govAgentModeCadenceHtml(name, a, liveMap[name]));
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`
         : 'Sandbox global gate is off — per-agent opt-ins are staged but not active.';
       return `
         <p class="fs-sm text-muted mb-4">Managed agents. Click name to configure.</p>
+        ${drainControlHtml()}
         <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
         ${govBulkToolbarHtml()}
         <ul class="config-agent-list">${list}</ul>
@@ -818,6 +853,100 @@
         .map(r => `<option value="${esc(r)}" selected>${esc(r)}</option>`).join('');
     }
 
+    // Label-to-priority mapping (hivecommons/hive#22215):
+    // governor.labels.priority decides which labels admit a human-filed
+    // issue to tier 0 and how they rank inside it. State lives in
+    // _configState.data.labelPriority (null = absent: the legacy seeding
+    // from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order) and every
+    // edit re-stages the WHOLE array under dirty.labels.label_priority,
+    // because the server replaces the list when the key is present.
+    const LABEL_PRIORITY_SCALE = ['urgent', 'high', 'medium', 'low', 'none'];
+
+    function labelPriorityDefaults() {
+      return ((_configState.data || {}).labelPriorityDefaults || []).map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+    }
+
+    function labelPriorityConfigured() {
+      return Array.isArray((_configState.data || {}).labelPriority);
+    }
+
+    function labelPriorityState() {
+      const dirty = ((_configState.dirty.labels || {}).label_priority);
+      if (dirty !== undefined) return Array.isArray(dirty) ? dirty : [];
+      if (labelPriorityConfigured()) {
+        return _configState.data.labelPriority.map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+      }
+      // Absent: show the default mapping the effective ranking is seeded
+      // with, so the operator sees the real rows without saving anything.
+      return labelPriorityDefaults();
+    }
+
+    function stageLabelPriority(entries) {
+      if (!_configState.data) _configState.data = {};
+      _configState.data.labelPriority = entries;
+      markDirty('labels', 'label_priority', entries);
+    }
+
+    function labelPriorityEdit(idx, field, value) {
+      const entries = labelPriorityState().map(e => Object.assign({}, e));
+      if (!entries[idx]) return;
+      entries[idx][field] = field === 'priority' ? String(value || 'none').toLowerCase() : String(value || '').trim();
+      stageLabelPriority(entries);
+    }
+
+    function labelPriorityAdd() {
+      stageLabelPriority(labelPriorityState().concat([{ label: '', priority: 'none' }]));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRemove(idx) {
+      stageLabelPriority(labelPriorityState().filter((_, i) => i !== idx));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRestoreDefaults() {
+      stageLabelPriority(labelPriorityDefaults());
+      renderConfigTab(_configState.tab);
+    }
+
+    // govLabelPriorityErrors validates the staged table before save, the
+    // same rules the server enforces: non-empty unique labels, the five
+    // scale names, and never `hold` (a hold is hands-off, not a ranking).
+    function govLabelPriorityErrors() {
+      const seen = new Set();
+      for (const e of labelPriorityState()) {
+        const label = String(e.label || '').trim();
+        if (!label) return 'Every label priority row needs a label name.';
+        if (label.toLowerCase() === 'hold') return '"hold" is never a priority label: a hold is hands-off.';
+        if (seen.has(label.toLowerCase())) return `Label "${label}" appears more than once in the label priorities.`;
+        seen.add(label.toLowerCase());
+        if (!LABEL_PRIORITY_SCALE.includes(String(e.priority || '').toLowerCase())) {
+          return `Priority for "${label}" must be one of ${LABEL_PRIORITY_SCALE.join(', ')}.`;
+        }
+      }
+      return null;
+    }
+
+    function renderLabelPriorityTable() {
+      const entries = labelPriorityState();
+      const staged = ((_configState.dirty.labels || {}).label_priority) !== undefined;
+      const options = (selected) => LABEL_PRIORITY_SCALE.map(p =>
+        `<option value="${p}" ${String(selected || 'none') === p ? 'selected' : ''}>${p === 'none' ? 'none (tier 0, unranked)' : p}</option>`).join('');
+      const rows = entries.map((e, i) => `<tr>
+          <td><input type="text" value="${esc(e.label || '')}" placeholder="label name" title="GitHub label name" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="label" data-arg-types="j,s,w"></td>
+          <td><select title="Resolved priority" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="priority" data-arg-types="j,s,v">${options(e.priority)}</select></td>
+          <td><button class="remove-item" data-action="labelPriorityRemove" data-arg0="${i}" data-arg-types="j" title="Remove this mapping row">✕</button></td>
+        </tr>`).join('');
+      return `<div class="config-table-wrap mb-2">
+          <table class="config-table"><thead><tr><th>Label ${yamlHint('governor.labels.priority[].label')}</th><th>Priority ${yamlHint('governor.labels.priority[].priority')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        </div>
+        <div class="config-list-add mb-2">
+          <button class="hv-btn btn-primary" data-action="labelPriorityAdd" title="Add a mapping row">+ Add label</button>
+          <button class="hv-btn" data-action="labelPriorityRestoreDefaults" title="Replace the table with the default mapping">Restore defaults</button>
+        </div>
+        ${staged || labelPriorityConfigured() ? '<div class="fs-xs text-muted mb-4">An empty list turns the tier-0 ranking off (membership keeps its legacy source). Applies without restart.</div>' : '<div class="fs-xs text-muted mb-4">Not set in hive.yaml: the table shows the default mapping (seeded from the legacy surfaces below); the first edit writes it explicitly. Applies without restart.</div>'}`;
+    }
+
     function renderGovLabels(labels, holdLabels, requireLabels) {
       const permanentLabels = (holdLabels || []).concat(['do-not-merge']);
       const staticList = permanentLabels.map(l =>
@@ -845,6 +974,7 @@
       const stageDwell = (_configState.dirty.labels && _configState.dirty.labels.stage_dwell !== undefined)
         ? _configState.dirty.labels.stage_dwell
         : (_configState.data.stageLabelsDwell || '');
+      const stageLabelsDebounce = _configState.dirty.labels?.stage_labels_debounce ?? _configState.data.stageLabelsDebounce ?? '';
       const stageNudgeOn = (_configState.dirty.labels && _configState.dirty.labels.stage_nudge_enabled !== undefined)
         ? _configState.dirty.labels.stage_nudge_enabled
         : (_configState.data.stageNudgeEnabled !== false);
@@ -854,6 +984,9 @@
       const nudgeRepeatAfter = (_configState.dirty.labels && _configState.dirty.labels.nudge_repeat_after !== undefined)
         ? _configState.dirty.labels.nudge_repeat_after
         : (_configState.data.nudgeRepeatAfter || '');
+      const filedForHelpReleaseAfter = (_configState.dirty.labels && _configState.dirty.labels.filed_for_help_release_after !== undefined)
+        ? _configState.dirty.labels.filed_for_help_release_after
+        : (_configState.data.filedForHelpReleaseAfter || '');
       const stageNudgeCICooldown = (_configState.dirty.labels && _configState.dirty.labels.stage_nudge_ci_failure_cooldown !== undefined)
         ? _configState.dirty.labels.stage_nudge_ci_failure_cooldown
         : (_configState.data.stageNudgeCICooldown || '');
@@ -946,6 +1079,9 @@
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="labels" data-arg1="require" data-arg2="cfg-require-label-input" title="Add this label to the required (allow) list">+ Add</button>
           </div>
         </div>
+        <h4 class="mt-6 mb-3">Label priorities</h4>
+        <p class="fs-sm text-muted mb-2">Maps GitHub labels to the normalised priority scale shared with Jira and Projects ${yamlHint('governor.labels.priority')} ${settingHelpMark('settings', 'labels', 'Label priorities', `Which labels admit a human-filed issue to the front of the kick list (tier 0) and how they rank inside it. urgent ranks first, then high, medium, low; rows with the same priority keep their table order; everything else inside tier 0 is oldest first. none keeps a label in tier 0 without ranking it. Replaces the legacy governor.labels.priority_order[] key and the HIVE_ACTIONABLE_PRIORITY_LABELS env var (both still honoured when this key is absent; a conflict logs a boot warning). Beads filed for issues with a mapped label get the mapped priority deterministically.`)}</p>
+        ${renderLabelPriorityTable()}
         <h4 class="mt-6 mb-3">Auto-merge queue label</h4>
         <div class="config-field">
           <label for="cfg-automerge-label">Queue label ${yamlHint('governor.labels.automerge')} ${settingHelpMark('settings', 'labels', 'Auto-merge queue label', `The label a merger or owner queue action applies to a PR to queue it for auto-merge. Configurable because the label lives in the managed repository, where a convention may already exist (Prow-style projects use lgtm). Empty uses the default.`)}</label>
@@ -959,6 +1095,11 @@
           <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (Activity tracker strip, /api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
           <select id="cfg-stage-engine-mode" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_engine_mode" data-arg-types="s,s,v">${stageEngineModeOptions}</select>
           <div class="config-help"><code>enforce</code> is the default. <code>shadow</code> pauses every stage write (dry run). No restart needed.</div>
+        </div>
+        <div class="config-field">
+          <label for="cfg-stage-labels-debounce">Stage label debounce ${yamlHint('governor.labels.stage.debounce')}</label>
+          <input type="text" id="cfg-stage-labels-debounce" value="${esc(stageLabelsDebounce)}" placeholder="Off" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_labels_debounce" data-arg-types="s,s,w">
+          <div class="config-help">Wait for a PR's next stage to stay stable before changing its GitHub stage label, so brief flips don't repeatedly trigger label-based workflows. The stage itself still changes immediately. Enter a Go duration such as <code>15m</code> (maximum <code>1h</code>); blank or <code>0</code> turns the delay off.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-dwell">Dwell overrides ${yamlHint('governor.labels.stage.dwell.<key>')}</label>
@@ -975,6 +1116,11 @@
           <label for="cfg-nudge-repeat-after">Re-nudge after ${yamlHint('auto_merge.nudge_repeat_after')}</label>
           <input type="text" id="cfg-nudge-repeat-after" value="${esc(nudgeRepeatAfter)}" placeholder="72h" data-change-action="markDirty" data-arg0="labels" data-arg1="nudge_repeat_after" data-arg-types="s,s,w">
           <div class="config-help">How long a contributor PR must stay red for the same reason before its one <code>hive:contributor-nudge</code> comment is rewritten a second (and last) time; empty = 72h.</div>
+        </div>
+        <div class="config-field">
+          <label for="cfg-filed-for-help-release-after">Release filed-for-help issues after ${yamlHint('project.filed_for_help_release_after')}</label>
+          <input type="text" id="cfg-filed-for-help-release-after" value="${esc(filedForHelpReleaseAfter)}" placeholder="unset (keep the marker)" data-change-action="markDirty" data-arg0="labels" data-arg1="filed_for_help_release_after" data-arg-types="s,s,w">
+          <div class="config-help">An issue an agent filed without a claim is left for outside help and the filing agent may not claim it. A Go duration such as <code>24h</code> hands it back to the filer once the issue is that old; <code>off</code> never marks self-filed issues; empty keeps the marker until a maintainer removes it.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-nudge-ci-cooldown">CI-failure nudge cooldown ${yamlHint('governor.labels.stage.contributor_nudge.ci_failure_cooldown')}</label>
@@ -1332,9 +1478,18 @@
             <div class="config-field"><label>Approval labels ${settingHelpMark('maintainer-commands', 'label-driven-repositories', 'Approval labels', 'Comma-separated labels whose trusted addition approves an issue on this repo. Empty inherits the all-repos default (' + esc(ldDefaultLabels.join(', ')) + ').')}</label><input type="text" ${ldLocked ? 'disabled' : ''} value="${esc((ld.approvalLabels || []).join(', '))}" placeholder="${esc(ldDefaultLabels.join(', '))}" data-change-action="setRepoLabelDrivenLabels" data-arg0="${esc(r)}" data-arg-types="s,v"></div>
             <p class="config-help">Opt-in: <code>${esc((ld.effectiveLabels || ldDefaultLabels).join('</code>, <code>'))}</code> applied by a trusted triager/org member releases parked issues and counts as human sign-off. <a href="${esc(dashboardDocsHref('maintainer-commands', 'label-driven-repositories'))}" target="_blank" rel="noopener noreferrer" data-docs-page="maintainer-commands" data-docs-anchor="label-driven-repositories" data-action="gh3" data-stop="1">How label-driven repositories work</a></p>` : ''}
           </div>`;
+        // Per-repo path ignore list (#21574). One gitignore-style pattern per
+        // line; empty means every path in the repo is in scope, which is the
+        // default and the empty state the box names.
+        const ipEntry = (_configState.data.repoIgnorePaths || {})[r] || {};
+        const ipPatterns = ipEntry.patterns || [];
+        const ipLocked = !dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
+        const baseChecks = (_configState.data.repoWaitForBaseChecks || {})[r] || [];
+        const dependencyRow = `<p class="config-help">Depends-on after merge ${yamlHint('repos.<key>.dependencies.wait_for_base_checks[]')}: ${baseChecks.length ? 'wait for ' + esc(baseChecks.join(', ')) : 'no base-branch workflows required'}</p>`;
+        const ipSub = repoIgnorePathsEditorHtml(r, ipPatterns, ipLocked, ipEntry.filePatterns || []);
         // Fully forge-qualified so the row is unambiguous: github.ibm.com/org/repo.
         const displayName = ghHost + '/' + r;
-        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + ldSub + renderRepoWorkflowRow(r);
+        return `<div class="config-list-item config-repo-row" style="align-items:center;gap:var(--sp-3)"><span data-action="setDefaultRepo" data-arg0="${esc(r)}" style="${starStyle}" title="${starTitle}">${isDefault ? '★' : '☆'}</span><span class="config-repo-name" title="${esc(displayName)}">${esc(displayName)}</span><label class="rt-check" title="${holdTitle}"><input type="checkbox" ${effectiveHold ? 'checked' : ''} ${selfAuthEnvLocked ? 'disabled' : ''} data-change-action="toggleRepoSelfAuthHold" data-arg0="${esc(r)}" data-arg-types="s,c"> Hold hive-authored PRs for human sign-off (#5117)</label>${inheritButton}${rtRow}${cbRow}${opRow}<span style="${pillBase}" title="${pillTitle}">${pillLabel}</span><button class="remove-item" data-action="removeListItem" data-arg0="repos" data-arg1="list" data-arg2="${i}" data-arg-types="s,s,j">&#x2715;</button></div>` + dependencyRow + ipSub + ldSub + renderRepoWorkflowRow(r);
       }).join('');
       const hostNote = isGHE
         ? ` on <strong style="color:var(--indigo)">${esc(ghHost)}</strong> (GitHub Enterprise)`
@@ -1418,6 +1573,58 @@
             </div>
           </div>
         </div>`;
+    }
+
+    /* Per-repo path ignore list (#21574): a textarea under the repo row, one
+       gitignore-style pattern per line. Empty is the default and the empty
+       state says so in words, not just a placeholder. Everything from config
+       is escaped. filePatterns are the extra patterns the repo's committed
+       .hiveignore adds (#22189); they are listed read-only because only a
+       commit to the repo changes them. */
+    function repoIgnorePathsEditorHtml(repo, patterns, locked, filePatterns) {
+      const list = Array.isArray(patterns) ? patterns : [];
+      const fileList = Array.isArray(filePatterns) ? filePatterns : [];
+      const fileHtml = fileList.length
+        ? `<p class="config-help">Also out of scope from the repo's committed <code>.hiveignore</code> (read-only, edit the file in the repo): ${fileList.map(p => '<code>' + esc(p) + '</code>').join(', ')}</p>`
+        : '';
+      const help = list.length
+        ? list.length + ' pattern(s) out of scope - .github/** and root metadata stay in scope.'
+        : 'No patterns: every path in this repo is in scope.';
+      return `<div class="config-list-item repo-ignore-paths" data-ignore-repo="${esc(repo)}">
+            <div class="config-field">
+              <label>Ignore paths ${yamlHint('project.repo_policies[].ignore_paths[]')} ${settingHelpMark('settings', 'repos', 'Ignore paths', `Paths this hive treats as out of scope in this repo even though the repo is watched. One gitignore-style pattern per line: a bare name matches at any depth, a pattern with a slash is relative to the repo root, ** crosses directories, and a trailing slash names a directory. Lanes skip ignored paths when listing files and building context, do not file issues about them, and do not open a PR whose diff touches only them. .github/** and root metadata (README, LICENSE, SECURITY, CODEOWNERS, ...) are never ignored, and a pattern that would match the whole tree is refused. Leave empty and every path in the repo is in scope.`)}</label>
+              <textarea rows="${Math.min(Math.max(list.length, 2), 8)}" spellcheck="false" ${locked ? 'disabled' : ''} placeholder="None - every path in this repo is in scope" data-change-action="setRepoIgnorePaths" data-arg0="${esc(repo)}" data-arg-types="s,v">${esc(list.join('\n'))}</textarea>
+              <p class="config-help">${esc(help)} Saving applies on the next kick or sweep, without a restart.</p>${fileHtml}
+            </div>
+          </div>`;
+    }
+
+    /* Per-repo path ignore list (#21574). The textarea saves on change with
+       its complete new list; the server re-validates every pattern and
+       refuses an overbroad or protected one, and its message is shown
+       as-is. An error repaints the tab so the box shows what was actually
+       stored. */
+    async function setRepoIgnorePaths(repo, value) {
+      const paths = String(value || '').split('\n').map(s => s.trim()).filter(Boolean);
+      try {
+        const resp = await fetch('/api/repos/ignore-paths', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repo: repo, paths: paths })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+        if (_configState.data.repoIgnorePaths) {
+          _configState.data.repoIgnorePaths[repo] = { patterns: data.patterns || [], filePatterns: data.filePatterns || [] };
+        }
+        showToast(paths.length
+          ? ('Out of scope in ' + repo + ': ' + (data.patterns || []).length + ' pattern(s)')
+          : ('Every path in ' + repo + ' is in scope again'), 'success');
+        noteStatusMutation(data.minStatusSeq);
+      } catch (e) {
+        showToast('Ignore paths not saved: ' + (e && e.message ? e.message : 'network error'), 'error', true);
+        renderConfigTab('Repos');
+      }
     }
 
     /* Reference repos editor (#18136): project.reference_repos, loaded from
@@ -2307,7 +2514,7 @@
     // below names its docs page and anchor literally (settings_help test).
     function channelsToggle(group, key, on, label, yamlKey, mark) {
       return `<div class="config-toggle mt-3">
-          <div class="config-toggle-switch ${on ? 'on' : ''}" data-action="toggleChannelsFlag" data-arg0="${group}" data-arg1="${key}" data-arg-types="t,s,s" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+          <div class="config-toggle-switch ${on ? 'on' : ''}" data-action="toggleChannelsFlag" data-arg1="${group}" data-arg2="${key}" data-arg-types="t,s,s" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
           <span class="config-toggle-label">${label} ${yamlHint(yamlKey)} ${mark}</span>
         </div>`;
     }

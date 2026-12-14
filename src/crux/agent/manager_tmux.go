@@ -272,6 +272,7 @@ func validateTmuxKillSessionArgs(args []string) error {
 
 func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 	if m.tmuxSessionExistsForAgent(agent) {
+		m.applyResourceLimits(agent)
 		return nil
 	}
 
@@ -361,6 +362,10 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 
 	m.logger.Info("tmux session created", "name", agent.Name, "session", agent.tmuxSession, "uid", agent.UID, "socket", agent.tmuxSocket)
 
+	// After the respawn above: the fresh pane shell is the process every
+	// CLI launched by send-keys is forked from.
+	m.applyResourceLimits(agent)
+
 	// Attach pluk publisher if available — streams structured events
 	// from the agent's tmux output to a JSONL log for subscribers.
 	if plukPath, err := exec.LookPath("pluk"); err == nil {
@@ -377,11 +382,9 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 		logFile, err := ensurePlukLogFile(plukRunDir, agent.tmuxSession)
 		if err != nil {
 			// Non-fatal, and deliberately not a reason to skip the attach: the
-			// shell's own `>>` will still create the file. It may land 0600 under
-			// a tight umask, which costs peer readability but not the agent's own
-			// logging, and that is strictly better than no publisher at all.
-			m.logger.Warn("pluk log file setup failed; peer agents may not be able to read this session's log",
-				"agent", agent.Name, "error", err)
+			// shell's own `>>` will still create the file, and the pipe-pane
+			// command's umask keeps it peer-readable.
+			m.logPlukLogSetupFailure(agent, err)
 			logFile = plukSessionLogPath(plukRunDir, agent.tmuxSession)
 		}
 		pipePaneCmd := plukPipePaneCmd(plukPath, agent.tmuxSession, backend, logFile)

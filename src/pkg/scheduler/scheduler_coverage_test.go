@@ -70,6 +70,9 @@ func TestFormatIssueList_IncludesMergedClaimContext(t *testing.T) {
 	if !strings.Contains(result, "do NOT re-verify, implement the rest") {
 		t.Fatalf("verified-open issue must tell the agent to implement, not re-verify: %s", result)
 	}
+	if want := github.VerificationMarker(github.VerificationVerdictComplete, 99); !strings.Contains(result, want) {
+		t.Fatalf("verified-open issue must tell the agent to end with %s when nothing remains: %s", want, result)
+	}
 	if strings.Contains(result, "verify once") {
 		t.Fatalf("verified-open issue must not ask for another verification: %s", result)
 	}
@@ -272,6 +275,39 @@ func TestFormatPRList_AnnotatesConflictWithoutYoursMarker(t *testing.T) {
 	}
 	if strings.Contains(result, "[CONFLICT, yours]") {
 		t.Fatalf("unexpected own conflict marker in output: %s", result)
+	}
+}
+
+func TestFormatPRList_AnnotatesOwnChangesRequestedPR(t *testing.T) {
+	s := newScheduler()
+	pr := github.PullRequest{
+		Repo:        "repo1",
+		Number:      102,
+		Title:       "fix review",
+		Author:      "app/kubestellar-hive",
+		AppAuthored: true,
+		Labels:      []string{"agent/scanner"},
+		Protection:  &github.ProtectionFacts{ReviewDecision: github.ReviewDecisionChangesRequested},
+	}
+	list := func(pr github.PullRequest, agent string) string {
+		result, _ := s.formatPRListWithPolicyForAgent(&github.ActionableResult{
+			PRs: github.PRResult{Count: 1, Items: []github.PullRequest{pr}},
+		}, agent)
+		return result
+	}
+	if result := list(pr, "scanner"); !strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("missing own changes-requested marker: %s", result)
+	}
+	if result := list(pr, "outreach"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("marker leaked to another lane: %s", result)
+	}
+	pr.Protection = &github.ProtectionFacts{ReviewDecision: github.ReviewDecisionChangesRequested, LatestHumanReviewAddressed: true}
+	if result := list(pr, "scanner"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("addressed review must not be marked: %s", result)
+	}
+	pr.Protection = nil
+	if result := list(pr, "scanner"); strings.Contains(result, "[CHANGES REQUESTED, yours]") {
+		t.Fatalf("no review state must not be marked: %s", result)
 	}
 }
 
@@ -722,6 +758,26 @@ func TestBuildGenericMessage_WithIssues(t *testing.T) {
 	}
 	if !strings.Contains(msg, "r#1") {
 		t.Error("expected issue reference")
+	}
+}
+
+// A human-filed issue ranked by governor.labels.priority_order names the
+// label and its resolved priority in its kick marker
+// (hivecommons/hive#21461, #22215).
+func TestIssuePriorityMarker_NamesPriorityLabel(t *testing.T) {
+	github.SetActionablePriorityOrder(nil)
+	github.SetLabelPriorityMapping(nil)
+	t.Cleanup(func() {
+		github.SetActionablePriorityOrder(nil)
+		github.SetLabelPriorityMapping(nil)
+	})
+	urgent := github.Issue{Repo: "repo", Number: 1, Author: "alice", AuthorIsHuman: true, Labels: []string{"bug", "priority/critical-urgent"}}
+	if got := issuePriorityMarker(urgent); got != "[human, priority/critical-urgent, urgent]" {
+		t.Fatalf("marker = %q, want [human, priority/critical-urgent, urgent]", got)
+	}
+	plain := github.Issue{Repo: "repo", Number: 2, Author: "bob", AuthorIsHuman: true, Labels: []string{"bug"}}
+	if got := issuePriorityMarker(plain); got != "[human]" {
+		t.Fatalf("marker = %q, want [human]", got)
 	}
 }
 

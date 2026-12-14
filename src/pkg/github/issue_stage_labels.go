@@ -62,6 +62,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"sort"
@@ -190,7 +191,10 @@ type IssueStageInput struct {
 	// Title is the issue title; the only derivation that reads it is the
 	// RFC-title discussion signal ("[RFC]" / "RFC:" opener stages an
 	// unlabelled RFC 018, hivecommons/hive#18141).
-	Title     string
+	Title string
+	// Body is the issue body when enumerated; used to parse a referenced
+	// GitHub Actions run URL without an extra issue read (hivecommons/hive#23245).
+	Body      string
 	Bucket    string // "" for an issue still in the actionable set
 	Reason    string // the bucket's reason; for "filtered", the label that parked it
 	ClaimKind string
@@ -205,6 +209,13 @@ type IssueStageInput struct {
 	// DelegatesWork mirrors the watcher's unchecked issue-task predicate.
 	// Unlike Children, it includes body-only delegation without ledger entries.
 	DelegatesWork bool
+	// RemainderCovered says the workable remainder is empty: every item the
+	// issue tracks is delivered by an open or merged PR. The stage engine
+	// rests such an issue at 040-covered-by-pr instead of 010-actionable
+	// (hivecommons/hive#22571); withTrackerRemainderCovered sets it from the
+	// tracker evidence for an issue that would otherwise derive an
+	// unclaimed stage.
+	RemainderCovered bool
 	// TrackerSignal is set when the issue announces itself as a tracker or
 	// umbrella (label, title, task list or close_when checklist), the only
 	// issues the trackers_too auto-close policy reads (hivecommons/hive#19071).
@@ -473,18 +484,50 @@ func issueDiscussionSignal(labels []string, title string) string {
 
 // isRFCTitle reports whether title opens with "[RFC]" or "RFC:"
 // (case-insensitive) once any leading emoji, punctuation or whitespace is
-// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count.
+// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count. A leading filer
+// tag such as "[dashboard] " (the origin CreateIssue prefixes) is skipped
+// too, so an RFC published from the dashboard still reads as one
+// (hivecommons/hive#23558).
 func isRFCTitle(title string) bool {
-	rest := strings.TrimLeftFunc(title, func(r rune) bool {
-		return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	rest = strings.ToLower(rest)
+	trim := func(s string) string {
+		return strings.TrimLeftFunc(s, func(r rune) bool {
+			return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+	}
+	rest := strings.ToLower(trim(title))
+	if tagged, ok := stripFilerTag(rest); ok {
+		rest = trim(tagged)
+	}
 	for _, p := range rfcTitlePrefixes {
 		if strings.HasPrefix(rest, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// stripFilerTag returns s without one leading filer tag: a bracketed
+// identifier (letters, digits, '-', '_', '.', '/') followed by a space, as
+// in "[dashboard] RFC: ...". "[rfc] " is the RFC marker itself, never a
+// filer tag, so it is left in place.
+func stripFilerTag(s string) (string, bool) {
+	if !strings.HasPrefix(s, "[") {
+		return s, false
+	}
+	end := strings.IndexByte(s, ']')
+	if end <= 1 || !strings.HasPrefix(s[end+1:], " ") {
+		return s, false
+	}
+	tag := s[1:end]
+	if strings.EqualFold(tag, "rfc") {
+		return s, false
+	}
+	for _, r := range tag {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' && r != '/' {
+			return s, false
+		}
+	}
+	return s[end+1:], true
 }
 
 // issueAuthorKind is the stage input's author kind from the enumeration's
@@ -518,7 +561,7 @@ func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
 
 // issueStageInputFrom is the stage input for one actionable issue.
 func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
 }
 
 // IssueStageInputs flattens an enumeration result into one row per open
@@ -557,7 +600,7 @@ func IssueStageInputs(result *ActionableResult) []IssueStageInput {
 			if row.Number <= 0 {
 				continue
 			}
-			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
+			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
 		}
 	}
 	return out
@@ -639,12 +682,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	seen := map[string]bool{}
 	legacyCarriers := map[string]int{}
 	reposSeen := map[string]bool{}
+	marks := newRemainderMarks(result)
 	var pending []issueStagePending
-	linkRateLimited := false
+	linkPaused := false
+	linkPauseReason := ""
 	linkSkipped := 0
 	defer func() {
-		if linkRateLimited && logger != nil {
-			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep, GitHub rate limit exceeded; retrying next sweep", "skipped_pairs", linkSkipped)
+		if linkPaused && logger != nil {
+			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep; retrying next sweep", "reason", linkPauseReason, "skipped_pairs", linkSkipped)
 		}
 	}()
 	for _, in := range IssueStageInputs(result) {
@@ -665,12 +710,22 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		res.ClaimedByHealed += healBackendClaimedByLabels(ctx, client, in, logger)
 		if reconcileDoneVerdictLabels(ctx, client, in, logger) {
 			res.Writes++
+		} else if reconcileAlreadyDoneCheckFailure(ctx, client, in, logger) {
+			res.Writes++
+			res.Comments++
+			in.Labels = removeIssueLabel(removeIssueLabel(in.Labels, client.configuredAlreadyDoneLabel()), AlreadyDoneLabel)
+			in.Labels = removeIssueLabel(in.Labels, LikelyDoneLabel)
 		}
 		res.ClaimedByLapsed += removeLapsedClaimedByLabels(ctx, client, in, policy.AgentNames, now, logger)
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
 		awaitingChildren := false
+		// Tick the parent's checklist box for each child that closed as
+		// completed (hivecommons/hive#23562), before a possible close.
+		if in.Children != nil && in.Children.Completed > 0 && client.tickParentChecklist(ctx, in, key, logger) {
+			res.Writes++
+		}
 		if in.Children != nil && in.Children.Total > 0 {
 			if in.Children.AllClosed() && client.closeDecomposedParent(ctx, in, store, key, logger) {
 				res.ParentsClosed++
@@ -691,6 +746,16 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.Writes++
 			res.Comments++
 			continue
+		}
+		// A tracker whose every item is delivered rests at 040 rather than
+		// falling back to 010 when its referencing PRs merge
+		// (hivecommons/hive#22571). Learned before the merged-PR handling
+		// so its "back to the actionable lane" note is suppressed for an
+		// issue that is not going back there, and marked back onto the
+		// payload so the good-first-issue sweep never advertises it.
+		in = client.withTrackerRemainderCovered(ctx, in, key, now, logger)
+		if in.RemainderCovered {
+			marks.mark(in)
 		}
 		if closed, commented := handleMergedPRIssueStage(ctx, client, in, logger); closed {
 			res.MergedPRIssuesClosed++
@@ -772,13 +837,19 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		// stage-entry comment. An issue the reporter-trust gate holds gets
 		// neither: its covering PR is only stage evidence (withLedgerCover),
 		// and the hive writes nothing on an untrusted reporter's held issue
-		// beyond its stage label.
-		if (stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR) && in.Bucket != workBucketReporterTriage {
+		// beyond its stage label. Neither does an issue resting at 040 on
+		// its covered remainder: no single PR covers it, so the link note
+		// would name a cover that is not one (hivecommons/hive#22571).
+		if (stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR) && in.Bucket != workBucketReporterTriage && !in.RemainderCovered {
 			var edited, commented bool
-			if linkRateLimited {
+			if linkPaused {
 				linkSkipped++
 			} else {
-				edited, commented, linkRateLimited = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
+				var pauseReason string
+				edited, commented, linkPaused, pauseReason = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
+				if linkPaused {
+					linkPauseReason = pauseReason
+				}
 			}
 			if edited {
 				res.PRBodiesEdited++
@@ -914,7 +985,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 // sweep's own Observe (which runs whether or not a label write follows):
 // the ledger's claiming PR while the issue is at 040, nothing otherwise.
 func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, in IssueStageInput, stage stagelabels.Stage) {
-	if stage != stagelabels.CoveredByPR {
+	// A 040 that rests on the tracker's items names no single covering PR,
+	// and the merged claim's PR must not be remembered as one.
+	if stage != stagelabels.CoveredByPR || in.RemainderCovered {
 		store.SetCoveringPR(key, "")
 		return
 	}
@@ -988,6 +1061,13 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 		return false, false
 	}
 	if in.Claim.Reference {
+		if in.RemainderCovered {
+			// The merged Refs PR delivered every item this tracker lists:
+			// the issue rests at 040 (hivecommons/hive#22571), so the note
+			// below would say it is going back to the actionable lane when
+			// it is not.
+			return false, false
+		}
 		if !issueHasLabel(in.Labels, stagelabels.PRInProgress.Label()) && !issueHasLabel(in.Labels, stagelabels.CoveredByPR.Label()) {
 			return false, false
 		}
@@ -1066,15 +1146,15 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 	return true, commented
 }
 
-func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, rateLimited bool) {
+func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, paused bool, pauseReason string) {
 	if client == nil || client.client == nil || in.Claim == nil || in.Claim.PRNumber <= 0 {
-		return false, false, false
+		return false, false, false, ""
 	}
 	// Older tests and payloads may carry only a PR number. Real claim rows
 	// include URL/repo/grade metadata; require at least one such field before
 	// spending a PR lookup.
 	if in.Claim.PRURL == "" && in.Claim.PRRepo == "" && in.Claim.PRAuthor == "" && !in.Claim.Closing && !in.Claim.Reference {
-		return false, false, false
+		return false, false, false, ""
 	}
 	claim := in.Claim
 	if claim.Reference && (in.DelegatesWork || in.Children != nil && in.Children.Open() > 0 || issueHasLabel(in.Labels, PartiallyAddressedLabel)) {
@@ -1089,25 +1169,30 @@ func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageIn
 		if isSearchRateLimit(err) {
 			// The client short-circuits locally while limited; every
 			// further pair would fail identically. Stop for this sweep.
-			return false, false, true
+			return false, false, true, "GitHub search rate limit"
+		}
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) {
+			// DNS failure affects all GitHub lookups, not just this pair.
+			return false, false, true, "DNS lookup failure"
 		}
 		if logger != nil {
 			logger.Warn("issue stage labels: PR issue-link safeguard failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}
-		return false, false, false
+		return false, false, false, ""
 	}
 	if link.EditedBody {
 		if logger != nil {
 			logger.Info("issue stage labels: appended closing keyword to Hive-authored PR body for GitHub issue link", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "base", link.Base)
 		}
-		return true, false, false
+		return true, false, false, ""
 	}
 	if strings.TrimSpace(link.StageComment) == "" {
-		return false, false, false
+		return false, false, false, ""
 	}
 	rec, ok := store.Get(key)
 	if !ok || rec.EntryCommented {
-		return false, false, false
+		return false, false, false, ""
 	}
 	if _, err := client.PostInformationalIssueNote(ctx, in.Repo, in.Number, prstatus.KeyIssuePRLink, link.StageComment, func(ctx context.Context) error {
 		return client.CreateIssueComment(ctx, in.Repo, in.Number, link.StageComment)
@@ -1117,15 +1202,15 @@ func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageIn
 			if logger != nil {
 				logger.Debug("issue stage labels: repository is archived and read-only, skipping PR link stage comment", "repo", in.Repo, "issue", in.Number)
 			}
-			return false, false, false
+			return false, false, false, ""
 		}
 		if logger != nil {
 			logger.Warn("issue stage labels: PR link stage comment failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}
-		return false, false, false
+		return false, false, false, ""
 	}
 	store.MarkEntryCommented(key, "")
-	return false, true, false
+	return false, true, false, ""
 }
 
 // ensureStageLabelFamily provisions (or recolours) the stage/author label

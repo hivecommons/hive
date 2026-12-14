@@ -6,7 +6,7 @@ raw pkg/github/advisory_forgestate.go 1
 raw pkg/github/attribution.go 1
 raw pkg/github/automerge/automerge_adoption_orphan.go 3
 raw pkg/github/automerge/automerge_bot_takeover.go 2
-raw pkg/github/automerge/automerge_contributor_adopt.go 15
+raw pkg/github/automerge/automerge_contributor_adopt.go 13
 raw pkg/github/automerge/automerge_contributor_held_runs.go 1
 raw pkg/github/automerge/automerge_contributor_lane.go 3
 raw pkg/github/automerge/automerge_contributor_nudge.go 1
@@ -30,6 +30,7 @@ raw pkg/github/gfi_forge.go 1
 raw pkg/github/hard_suppress_reconcile.go 2
 raw pkg/github/human_decision_label.go 1
 raw pkg/github/human_merge_paths.go 2
+raw pkg/github/issue_bundle_stamp.go 1
 raw pkg/github/issue_close.go 5
 raw pkg/github/issue_recheck_soak.go 1
 raw pkg/github/issue_request_review.go 1
@@ -58,7 +59,7 @@ wrap cmd/hive/claimswire.go 3
 wrap cmd/hive/forge_enumerate.go 1
 wrap cmd/hive/forgewire.go 2
 wrap cmd/hive/github_client_provider.go 2
-wrap cmd/hive/main_sweeps.go 6
+wrap cmd/hive/main_sweeps.go 5
 wrap cmd/hive/review_queue.go 1
 wrap cmd/hive/rfccoverage_wire.go 1
 wrap pkg/convergence/publish/channel.go 1
@@ -81,7 +82,6 @@ wrap pkg/dashboard/plan_mirror.go 1
 wrap pkg/dashboard/rebase_merge_followthrough.go 2
 wrap pkg/forge/gitea_forge.go 2
 wrap pkg/forge/github_forge.go 3
-wrap pkg/forge/gitlab_forge.go 2
 wrap pkg/gfi/gfi.go 3
 wrap pkg/github/automerge/automerge_stage_labels.go 1
 wrap pkg/github/claimed_by_human_migration.go 2

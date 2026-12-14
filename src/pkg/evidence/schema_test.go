@@ -170,7 +170,17 @@ func TestBundleMatchesSchema(t *testing.T) {
 	if err := Seal(shadowed, nil); err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed} {
+	warnings := 2
+	measured := sample()
+	measured.ComplexityDelta = &ComplexityDelta{
+		Threshold: 15, Files: 3, BaseMaxCyclo: 12, HeadMaxCyclo: 18, MaxCycloDelta: 6, OverThresholdDelta: 1,
+		WarningsDelta: &warnings, WarningsDeltaByTool: map[string]int{"go vet": 2},
+		Crossed: []ComplexityFunction{{File: "pkg/a/a.go", Name: "T.Run", Cyclo: 18}},
+	}
+	if err := Seal(measured, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed, "complexity delta": measured} {
 		t.Run(name, func(t *testing.T) {
 			if errs := validateSchema(root, root, toGeneric(t, b), "$"); len(errs) > 0 {
 				t.Fatalf("bundle does not validate against schema/v1.json:\n%s", strings.Join(errs, "\n"))

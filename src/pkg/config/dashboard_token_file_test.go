@@ -81,3 +81,43 @@ func TestDashboardOverlayBytesScrubsFileSourcedAuthToken(t *testing.T) {
 		t.Fatalf("live config token mutated to %q", cfg.Dashboard.AuthToken)
 	}
 }
+
+// A dashboard token sourced from the environment with a trailing newline (a
+// Secret built from `echo token | base64`) must be trimmed like the token
+// file, or net/http rejects it as an X-Hive-Internal header value and the
+// chat service's dashboard SSE stream never connects (#22450).
+func TestDashboardAuthTokenEnvIsTrimmed(t *testing.T) {
+	for _, envVar := range []string{"DASHBOARD_AUTH_TOKEN", "HIVE_DASHBOARD_TOKEN"} {
+		t.Run(envVar, func(t *testing.T) {
+			t.Setenv("DASHBOARD_AUTH_TOKEN", "")
+			t.Setenv("HIVE_DASHBOARD_TOKEN", "")
+			t.Setenv("DASHBOARD_AUTH_TOKEN_FILE", "")
+			setDashboardAuthTokenFileForTest(t, filepath.Join(t.TempDir(), "missing"))
+			t.Setenv(envVar, "env-token\n")
+
+			cfg, err := Load(writeTempConfig(t, minimalValidYAML("acme", "ghp_test")))
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.Dashboard.AuthToken != "env-token" {
+				t.Fatalf("Dashboard.AuthToken was not trimmed (len %d)", len(cfg.Dashboard.AuthToken))
+			}
+		})
+	}
+}
+
+// A whitespace-only env token must not shadow the token file.
+func TestDashboardAuthTokenBlankEnvFallsBackToFile(t *testing.T) {
+	t.Setenv("DASHBOARD_AUTH_TOKEN", " \n")
+	t.Setenv("HIVE_DASHBOARD_TOKEN", "")
+	t.Setenv("DASHBOARD_AUTH_TOKEN_FILE", "")
+	setDashboardAuthTokenFileForTest(t, writeDashboardTokenFile(t, "file-token\n"))
+
+	cfg, err := Load(writeTempConfig(t, minimalValidYAML("acme", "ghp_test")))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Dashboard.AuthToken != "file-token" {
+		t.Fatalf("Dashboard.AuthToken = %q, want file token", cfg.Dashboard.AuthToken)
+	}
+}

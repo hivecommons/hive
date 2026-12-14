@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +52,16 @@ func TestCavemanInstallArgvSharedUIDStaysDirect(t *testing.T) {
 func TestCavemanInstallArgvUnsupportedBackend(t *testing.T) {
 	if argv := cavemanInstallArgv("mystery", "full", "hive-x"); argv != nil {
 		t.Errorf("unsupported backend must return nil, got %v", argv)
+	}
+}
+
+func TestCavemanInstallerUsesCommitArchive(t *testing.T) {
+	archive := regexp.MustCompile(`^https://codeload\.github\.com/JuliusBrussee/caveman/tar\.gz/[0-9a-f]{40}$`)
+	for _, backend := range []string{"claude", "copilot", "gemini"} {
+		argv := cavemanInstallArgv(backend, "minimal", "")
+		if len(argv) < 3 || !archive.MatchString(argv[2]) {
+			t.Errorf("%s: npx must fetch a pinned HTTPS archive without invoking Git, got %v", backend, argv)
+		}
 	}
 }
 
@@ -113,5 +125,53 @@ func TestCavemanNpmCachePathFallsBackWhenRemovalFails(t *testing.T) {
 	want := fmt.Sprintf("%s-u%d", cache, foreignUID)
 	if got != want {
 		t.Errorf("unremovable foreign cache must fall back to a per-UID path: got %q want %q", got, want)
+	}
+}
+
+func TestCavemanUninstallArgv(t *testing.T) {
+	got := strings.Join(cavemanUninstallArgv("hive-x"), " ")
+	if want := "su-exec hive-x claude plugin uninstall caveman@caveman"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+	got = strings.Join(cavemanUninstallArgv(""), " ")
+	if want := "claude plugin uninstall caveman@caveman"; got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+}
+
+func TestProbeAndRepairCavemanOrdering(t *testing.T) {
+	cases := []struct {
+		name        string
+		probes      [][2]bool // successive (missing, healthy) results
+		allowRepair bool
+		wantCalls   string
+		wantMissing bool
+		wantHealthy bool
+		wantRepair  bool
+	}{
+		{"healthy", [][2]bool{{false, true}}, true, "probe", false, true, false},
+		{"missing, repair disabled", [][2]bool{{true, false}}, false, "probe", true, false, false},
+		{"repair restores hook", [][2]bool{{true, false}, {false, true}}, true, "probe,repair,probe", false, true, true},
+		{"repair fails", [][2]bool{{true, false}, {true, false}}, true, "probe,repair,probe", true, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			n := 0
+			probe := func() (bool, bool) {
+				calls = append(calls, "probe")
+				r := tc.probes[n]
+				n++
+				return r[0], r[1]
+			}
+			repair := func() { calls = append(calls, "repair") }
+			missing, healthy, repaired := probeAndRepairCaveman(probe, repair, tc.allowRepair)
+			if got := strings.Join(calls, ","); got != tc.wantCalls {
+				t.Errorf("calls = %q, want %q", got, tc.wantCalls)
+			}
+			if missing != tc.wantMissing || healthy != tc.wantHealthy || repaired != tc.wantRepair {
+				t.Errorf("got (%v,%v,%v), want (%v,%v,%v)", missing, healthy, repaired, tc.wantMissing, tc.wantHealthy, tc.wantRepair)
+			}
+		})
 	}
 }

@@ -222,6 +222,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"ComponentReach":               mirrorFieldMirrored,
 	"Compliance":                   mirrorFieldMirrored,
 	"Evidence":                     mirrorFieldMirrored,
+	"Improve":                      mirrorFieldMirrored,
 	// Audit-log hash chain head (#19439): a seq and a public SHA-256, no
 	// secret. A mirror holding it is one more copy a spoke-side writer cannot
 	// rewrite.
@@ -249,6 +250,11 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"Activity": mirrorFieldDropped,
 	// Dropped: consent to receive flags, which only the primary may deliver.
 	"SelfExperimentsOptIn": mirrorFieldDropped,
+	// Dropped: skin marketplace reports (RFC #22969): installed skins, active
+	// usage and apply results are counted against the primary hub's catalogue;
+	// a mirrored copy would double-count them.
+	"Skins":       mirrorFieldDropped,
+	"SkinApplies": mirrorFieldDropped,
 }
 
 // heartbeatMirrorResponseHarmless names the HeartbeatResponse fields that
@@ -267,6 +273,8 @@ var heartbeatMirrorResponseHarmless = map[string]bool{
 	"SigVersion":        true,
 	"ActivityETag":      true,
 	"ActivityEventsAck": true,
+	// A version number only; the full manifest is fetched from the primary.
+	"PermissionsManifestVersion": true,
 }
 
 // mirrorHubConfig is the mirror's effective configuration, read from the

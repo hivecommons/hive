@@ -61,8 +61,8 @@ func groupWallModelStatsByCanonical(rows []WallModelStats) []WallModelStats {
 		g := by[canonical]
 		if g.Runs > 0 {
 			g.VerifiedPRShare = float64(g.verifiedRuns) / float64(g.Runs)
-			g.FailureRate = float64(g.failedRuns) / float64(g.Runs)
 		}
+		g.FailureRate = modelFailureRate(g.failedRuns, g.Runs, g.FailureKinds.Environment)
 		sort.SliceStable(g.RawModels, func(i, j int) bool {
 			if g.RawModels[i].Runs != g.RawModels[j].Runs {
 				return g.RawModels[i].Runs > g.RawModels[j].Runs

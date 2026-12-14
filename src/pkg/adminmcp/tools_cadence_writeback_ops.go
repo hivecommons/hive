@@ -48,10 +48,11 @@ type writebackKindPolicyOp struct{}
 var agentCadenceModes = []string{"surge", "busy", "quiet", "idle"}
 
 // agentCadenceRequest is one requested cadence: seconds between kicks, 0 for
-// pause.
+// pause, or continuous (the agent takes another work prompt after each turn).
 type agentCadenceRequest struct {
-	seconds int64
-	label   string
+	continuous bool
+	seconds    int64
+	label      string
 }
 
 // agentCadenceSecondsLabel spells seconds the way the cadence endpoint stores
@@ -72,17 +73,19 @@ func agentCadenceSecondsLabel(seconds int64) string {
 func parseAgentCadenceRequest(raw any, field string) (agentCadenceRequest, error) {
 	s, ok := raw.(string)
 	if !ok {
-		return agentCadenceRequest{}, fmt.Errorf("%s must be a duration such as 1h or 90m, or pause", field)
+		return agentCadenceRequest{}, fmt.Errorf("%s must be a duration such as 1h or 90m, or pause, or continuous", field)
 	}
 	s = strings.ToLower(strings.TrimSpace(s))
 	var req agentCadenceRequest
 	switch s {
+	case config.CadenceModeContinuous:
+		req = agentCadenceRequest{continuous: true, label: config.CadenceModeContinuous}
 	case "pause", "paused", "off":
 		req = agentCadenceRequest{seconds: 0, label: "pause"}
 	default:
 		d, err := time.ParseDuration(s)
 		if err != nil || d <= 0 {
-			return agentCadenceRequest{}, fmt.Errorf("%s: %q is not a positive duration such as 1h or 90m, or pause", field, s)
+			return agentCadenceRequest{}, fmt.Errorf("%s: %q is not a positive duration such as 1h or 90m, pause, or continuous", field, s)
 		}
 		if d%time.Second != 0 {
 			return agentCadenceRequest{}, fmt.Errorf("%s: %q must be whole seconds", field, s)
@@ -205,12 +208,12 @@ func readAgentCadenceState(ctx context.Context, provider Provider, agent string)
 
 func (agentCadencesOp) Name() string { return WriteOpAgentCadences }
 func (agentCadencesOp) Description() string {
-	return "Set one agent's cadence in one or more governor modes (governor.modes.<mode>.<agent>: surge, busy, quiet, idle) through PUT /api/config/agent/{name}/cadences, the endpoint the agent's Cadences settings save through. Each mode takes a duration such as 1h or 90m, or pause; modes you do not name keep their cadence. The preview reads the current cadences, shows each mode before → after, and says when the agent would run more often (more spend). Each mode set becomes operator-owned, as a dashboard edit does, so a later ACMM level change or pack apply no longer resets it. write_confirm is refused if the agent's cadences changed since the preview. Owner only: the endpoint refuses any other role. Time-of-day and cron schedules stay on the dashboard."
+	return "Set one agent's cadence in one or more governor modes (governor.modes.<mode>.<agent>: surge, busy, quiet, idle) through PUT /api/config/agent/{name}/cadences, the endpoint the agent's Cadences settings save through. Each mode takes a duration such as 1h or 90m, pause, or continuous (another work prompt after each turn plus continuous_cooldown, bounded by continuous_budget_pct; the preview discloses it as widening); modes you do not name keep their cadence. The preview reads the current cadences, shows each mode before → after, and says when the agent would run more often (more spend). Each mode set becomes operator-owned, as a dashboard edit does, so a later ACMM level change or pack apply no longer resets it. write_confirm is refused if the agent's cadences changed since the preview. Owner only: the endpoint refuses any other role. Time-of-day and cron schedules stay on the dashboard."
 }
 func (agentCadencesOp) InputSchema() map[string]any {
 	modes := map[string]any{}
 	for _, m := range agentCadenceModes {
-		modes[m] = map[string]any{"type": "string", "description": "Time between kicks in " + m + " mode: a duration such as 15m, 1h or 90m, or pause."}
+		modes[m] = map[string]any{"type": "string", "description": "Time between kicks in " + m + " mode: a duration such as 15m, 1h or 90m, pause, or continuous."}
 	}
 	return map[string]any{"type": "object", "properties": map[string]any{
 		"agent": map[string]any{"type": "string", "minLength": 1},
@@ -267,13 +270,23 @@ func (agentCadencesOp) PreviewWithProvider(ctx context.Context, args map[string]
 		}
 		raw, present := st.Cadences[mode]
 		before := readAgentCadenceCell(raw, present)
-		if before.kind == "interval" && before.seconds == want.seconds {
+		if want.continuous && before.kind == "continuous" {
 			continue
 		}
-		body[mode] = want.seconds
+		if !want.continuous && before.kind == "interval" && before.seconds == want.seconds {
+			continue
+		}
+		if want.continuous {
+			body[mode] = config.CadenceModeContinuous
+		} else {
+			body[mode] = want.seconds
+		}
 		owned = append(owned, mode)
 		c := settingChange{Field: mode, Before: before.label, After: want.label}
 		switch {
+		case want.continuous:
+			c.Note = "continuous: " + agent + " takes another work prompt after each turn plus continuous_cooldown (default 60s), bounded by continuous_budget_pct"
+			widen = append(widen, agent+" runs continuously in "+mode+": more spend (another work prompt after each turn plus continuous_cooldown, default 60s, bounded by continuous_budget_pct; was "+before.label+")")
 		case want.seconds == 0:
 			c.Note = "paused: the governor no longer kicks " + agent + " on a cadence in " + mode
 			narrow = append(narrow, agent+" stops running on a cadence in "+mode)

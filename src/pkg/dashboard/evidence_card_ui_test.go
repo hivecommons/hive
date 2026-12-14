@@ -255,8 +255,8 @@ func TestEvidenceMaintainabilityRendering(t *testing.T) {
 	var source strings.Builder
 	source.WriteString(jsFunc(t, html, "formatNumber"))
 	source.WriteByte('\n')
-	source.WriteString("const EV_PALETTE_SIZE = 6, EV_SVG_W = 320, EV_TOP_REASONS = 3;\nconst EV_WRITE_TIERS = ['ADVISORY', 'ISSUES_ONLY', 'ISSUES_AND_PRS', 'ISSUES_PRS_MERGE'];\nlet evLast = null;\nlet evConfidenceSeries = 'self-reported';\nconst evWindowLabel = () => 'all time';\nconst evWindowControls = () => '';\nconst evExplainerHtml = () => ({ button: '', body: '' });\nconst EV_CALIB_MIN_BUCKET_N = 5, EV_GRADE_MIN_N = 20;\nconst evDetails = {};\nlet evFetch = null, evFetchError = null, evLoadedKey = 'k';\nconst evSelectionKey = () => 'k';\nconst renderEvidenceStatus = () => { throw new Error('status view drawn for loaded data'); };\nconst EV_OM_DRAIN_MAX = 1, EV_OM_SCOUT_MIN = 1, EV_OM_SCOUT_MAX = 2, EV_OM_PARITY_TOLERANCE = 0.25, EV_OM_ROLLING_DAYS = 30, EV_OM_SPARK_TRAIL_DAYS = 7, EV_OM_BAR_MAX_RATIO = 3, EV_OM_SPARK_MAX_RATIO = 3;\nconst EV_OM_STATUS = { in_band: 'in band', above: 'backlog growing', below: 'scouting below cadence', no_data: 'no data' };\n")
-	for _, name := range []string{"escapeHtml", "evRate", "evPanel", "evServerCard", "evCalibrationSeries", "evCalibrationControls", "evSelectConfidence", "evOutcomesSvg", "evOutcomesByModelHtml", "evControlArmHtml", "evCalibrationSvg", "evAccuracySvg", "evShadowGateSvg", "evClaimVsVerdictSvg", "evWriteActivitySvg", "evCIGateHtml", "evCIRecoveryHtml", "evGateGrade", "evConvergenceGrade", "evConvergenceSvg", "evPct", "evWindowHint", "evSentinelSparkline", "evWorkBalanceSvg", "evMaintainabilityRows", "evMaintainabilitySvg", "evGradeLine", "evIssueReopenRatesHtml", "evOmStatusLabel", "evOmRatioText", "evOmVerdict", "evOmSparkline", "evOpensMergesHtml", "evRender", "evStatusHtml", "renderEvidenceSummary"} {
+	source.WriteString("const EV_PALETTE_SIZE = 6, EV_SVG_W = 320, EV_TOP_REASONS = 3;\nconst EV_WRITE_TIERS = ['ADVISORY', 'ISSUES_ONLY', 'ISSUES_AND_PRS', 'ISSUES_PRS_MERGE'];\nlet evLast = null;\nlet evConfidenceSeries = 'self-reported';\nconst evWindowLabel = () => 'all time';\nconst evWindowControls = () => '';\nconst DASHBOARD_HELP_CLICK_LINE = 'Click for more';\nlet settingHelpSeq = 0;\nconst evExplainerHtml = () => ({ button: '', body: '' });\nconst EV_CALIB_MIN_BUCKET_N = 5, EV_GRADE_MIN_N = 20;\nconst evDetails = {};\nlet evFetch = null, evFetchError = null, evLoadedKey = 'k';\nconst evSelectionKey = () => 'k';\nconst renderEvidenceStatus = () => { throw new Error('status view drawn for loaded data'); };\nconst EV_OM_DRAIN_MAX = 1, EV_OM_SCOUT_MIN = 1, EV_OM_SCOUT_MAX = 2, EV_OM_PARITY_TOLERANCE = 0.25, EV_OM_ROLLING_DAYS = 30, EV_OM_SPARK_TRAIL_DAYS = 7, EV_OM_BAR_MAX_RATIO = 3, EV_OM_SPARK_MAX_RATIO = 3;\nconst EV_OM_STATUS = { in_band: 'in band', above: 'backlog growing', below: 'scouting below cadence', no_data: 'no data' };\n")
+	for _, name := range []string{"esc", "dashboardDocsHref", "settingHelpMark", "escapeHtml", "evRate", "evPanel", "evServerCard", "evCalibrationSeries", "evCalibrationControls", "evSelectConfidence", "evOutcomesSvg", "evOutcomesByModelHtml", "evControlArmHtml", "evCalibrationSvg", "evAccuracySvg", "evShadowGateSvg", "evClaimVsVerdictSvg", "evWriteActivitySvg", "evCIGateHtml", "evCIRecoveryHtml", "evGateGrade", "evConvergenceGrade", "evConvergenceSvg", "evPct", "evWindowHint", "evSentinelSparkline", "evWorkBalanceSvg", "evMaintainabilityRows", "evMaintainabilitySvg", "evGradeLine", "evIssueReopenRatesHtml", "evOmStatusLabel", "evOmRatioText", "evOmVerdict", "evOmSparkline", "evOpensMergesHtml", "evRender", "evStatusHtml", "evHeadHelpMark", "renderEvidenceSummary"} {
 		source.WriteString(jsFunc(t, html, name))
 		source.WriteByte('\n')
 	}
@@ -318,6 +318,9 @@ const PRT_WINDOWS = [], prtHours = 0;
 const card = {innerHTML: '', querySelector() { return null; }, setAttribute() {}};
 const document = {getElementById() { return card; }};
 renderEvidenceSummary({...dto, all_time: true});
+// The card header carries the same "?" help mark as every section header (linking to How to read the Evidence card).
+// The real settingHelpMark/dashboardDocsHref render it, so this pins the shipped link, not a stub.
+assert.match(card.innerHTML, /<div class="lc-window">🔬 Evidence · all time<a class="config-info section-help-mark" href="https:\/\/github\.com\/hivecommons\/hive\/blob\/v5\/src\/docs\/review-evidence\.md#how-to-read-the-evidence-card" data-docs-page="review-evidence" data-docs-anchor="how-to-read-the-evidence-card" target="_blank" rel="noopener noreferrer" data-action="gh3" data-stop="1" title="" aria-label="Help: Evidence" aria-describedby="setting-help-tip-\d+">\?<span id="setting-help-tip-\d+" class="config-tooltip" role="tooltip">What the review evidence recorded[^<]*<span class="section-help-tip-action">Click for more<\/span><\/span><\/a><span class="ev-n"/);
 assert.match(card.innerHTML, /data-ev-panel="maintainability" open><summary>Maintainability trend<span[^>]*>n=1/);
 assert.ok(card.innerHTML.indexOf('data-ev-panel="maintainability"') < card.innerHTML.indexOf('data-ev-panel="shadow-gates"'));
 // The "what this does not show" note is handed to the ⓘ explainer (stubbed here), never rendered inline.
@@ -421,6 +424,7 @@ func TestEvidenceCardUIHasNoUndefinedCallees(t *testing.T) {
 		"fetchEvidenceSummary",
 		"renderEvidenceSummary",
 		"renderEvidenceStatus",
+		"evHeadHelpMark",
 		"evRender",
 		"evStatusHtml",
 		"evSelectionKey",
@@ -618,7 +622,7 @@ func TestEvidenceCardLoadStates(t *testing.T) {
 		}
 	}
 	var source strings.Builder
-	source.WriteString("const EV_FETCH_TIMEOUT_MS = 90000, EV_MS_PER_SECOND = 1000;\nlet evLast = null, evLoadedKey = '', evFetch = null, evFetchError = null;\nlet evWindow = {hours: 24};\nlet prtRepo = '';\nconst evWindowControls = () => '<span class=\"pills\"></span>';\nconst evWindowLabel = () => 'last 24h';\nconst evWindowQuery = () => `hours=${evWindow.hours}`;\nlet rendered = [];\nfunction renderEvidenceSummary(dto) { evLast = dto || {}; rendered.push(dto); card.innerHTML = 'CARDS n=' + (dto.n || 0) + ' ' + evStatusHtml(true); }\n")
+	source.WriteString("const EV_FETCH_TIMEOUT_MS = 90000, EV_MS_PER_SECOND = 1000;\nlet evLast = null, evLoadedKey = '', evFetch = null, evFetchError = null;\nlet evWindow = {hours: 24};\nlet prtRepo = '';\nconst evWindowControls = () => '<span class=\"pills\"></span>';\nconst evWindowLabel = () => 'last 24h';\nconst evHeadHelpMark = () => '';\nconst evWindowQuery = () => `hours=${evWindow.hours}`;\nlet rendered = [];\nfunction renderEvidenceSummary(dto) { evLast = dto || {}; rendered.push(dto); card.innerHTML = 'CARDS n=' + (dto.n || 0) + ' ' + evStatusHtml(true); }\n")
 	for _, name := range []string{"escapeHtml", "evSelectionKey", "evRender", "evFetchStatusText", "evStatusHtml", "renderEvidenceStatus", "retryEvidenceSummary", "fetchEvidenceSummary"} {
 		source.WriteString(jsFunc(t, html, name))
 		source.WriteByte('\n')

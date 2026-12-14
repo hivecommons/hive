@@ -36,7 +36,7 @@ on:
   # to bypass missing green evidence. The paths filter mirrors pull_request, so
   # this adds a run only where the suite is relevant.
   push:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     paths:
       - 'src/**'
       - 'bin/**'
@@ -49,7 +49,7 @@ on:
       - '.github/workflows/**'
       - '.github/scripts/**'
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below decide whether
     # to run the expensive shards or report success for out-of-scope diffs.
@@ -342,7 +342,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -359,7 +375,7 @@ jobs:
           restore-keys: |
             hive-go-build-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.select.outputs.run == 'true'
         with:
           node-version: '22'
@@ -633,7 +649,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -650,7 +682,7 @@ jobs:
           restore-keys: |
             hive-go-build-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.select.outputs.run == 'true'
         with:
           node-version: '22'
@@ -898,6 +930,32 @@ jobs:
         with:
           cache: false
           go-version-file: src/go.mod
+      # The caveman hook inspector shells out to node, so the agent shard needs
+      # Node even on runner images without a preinstalled copy (#23155).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.select.outputs.run == 'true'
+        with:
+          node-version: '22'
+      - name: Guard shared node tool cache (repair a half-written entry)
+        # setup-node reports "Found in cache" for a node/<ver>/x64 entry whose
+        # .complete marker exists but bin/npm does not (#10505, #10518). The
+        # canary repairs this too, but its cron is starved to a ~5h cadence, so
+        # heal the node from the hot path: drop the marker (never the directory,
+        # a sibling job may be mid-run) so the next job re-extracts.
+        if: ${{ steps.select.outputs.run == 'true' && (always()) }}
+        run: |
+          set -u
+          command -v npm >/dev/null 2>&1 && exit 0
+          for marker in "${RUNNER_TOOL_CACHE:-/nonexistent}"/node/*/x64.complete; do
+            [ -e "$marker" ] || continue
+            dir="${marker%.complete}"
+            [ -x "$dir/bin/npm" ] && continue
+            echo "::warning::node tool cache $dir has a .complete marker but no executable bin/npm; removing the marker so the next job on $RUNNER_NAME rebuilds it"
+            rm -f "$marker"
+          done
+          echo "::error::npm is not on PATH after actions/setup-node on $RUNNER_NAME (half-written shared tool cache, see #10518); marker removed, re-run this job"
+          exit 1
+
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
@@ -912,7 +970,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -1255,7 +1329,7 @@ jobs:
                 # affected-go-packages.sh); a failure here falls back to the
                 # unnarrowed selection.
                 if go list ./crux/... \
-                     ./internal/... ./pkg/config ./pkg/rotation > ../crux-pkgs.txt 2>/dev/null \
+                     ./internal/... ./pkg/config ./pkg/rotation ./pkg/writeback > ../crux-pkgs.txt 2>/dev/null \
                    && [ -s ../crux-pkgs.txt ]; then
                   grep -Fx -f ../crux-pkgs.txt "$sel" > "$sel.crux" || true
                   echo "crux-only diff: narrowing $(grep -c . "$sel" || true) selected packages to $(grep -c . "$sel.crux" || true) Crux/always-on packages; hub, dashboard and scheduler slices and the dashboard shuffle lane will not run"
@@ -1375,6 +1449,7 @@ jobs:
               */pkg/fleetreport) echo 11 ;;
               */pkg/hivectl/commands) echo 10 ;;
               */pkg/stageengine) echo 10 ;;
+              */pkg/writeback) echo 10 ;;
               */pkg/apphealth)  echo 9 ;;
               */pkg/rotation)   echo 9 ;;
               */pkg/beads)      echo 8 ;;
@@ -1439,10 +1514,26 @@ jobs:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
           PKGS: ${{ matrix.pkgs }}
         run: |
+          # Trim whitespace from inputs (defensive: matrix values may carry spaces)
+          SELECTION="${SELECTION#"${SELECTION%%[![:space:]]*}"}"
+          SELECTION="${SELECTION%"${SELECTION##*[![:space:]]}"}"
+          PKGS="${PKGS#"${PKGS%%[![:space:]]*}"}"
+          PKGS="${PKGS%"${PKGS##*[![:space:]]}"}"
+          # When selection is partial and this bucket has no packages, the shard
+          # has nothing to do; report success without running tests. This is the
+          # "computed and empty" case: the dependency analysis ran and found no
+          # affected packages in this bucket (e.g. a docs-only or workflow-only PR
+          # whose changed files map to other lanes).
           if [ "$SELECTION" = partial ] && [ -z "$PKGS" ]; then
             echo "Affected-package selection: no affected package landed in this bucket; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
+            # Any other case runs the lane. This includes:
+            # - SELECTION=full (push, schedule, or analysis fallback): always run
+            # - SELECTION=partial with non-empty PKGS: affected packages exist
+            # - SELECTION=partial with empty PKGS but selection could not be
+            #   computed (should not happen; analysis failures fall back to full)
+            # - Unexpected SELECTION values: fail closed toward testing
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -1464,7 +1555,7 @@ jobs:
           cache: false
           go-version-file: src/go.mod
       # Dashboard tests execute JavaScript even on runners without preinstalled Node.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.select.outputs.run == 'true'
         with:
           node-version: '22'
@@ -1501,7 +1592,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -1691,7 +1798,7 @@ jobs:
           cache: false
           go-version-file: src/go.mod
       # Dashboard tests execute JavaScript even on runners without preinstalled Node.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.select.outputs.run == 'true'
         with:
           node-version: '22'
@@ -1728,7 +1835,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -2044,15 +2167,109 @@ jobs:
         if: ${{ needs.required-context-scope.result == 'success' && needs.required-context-scope.outputs.run-tests != 'true' }}
         run: echo "No v2 coverage paths changed; reporting required coverage context success."
 
-      - name: Fail if scope failed or a required test shard did not complete
-        if: ${{ needs.required-context-scope.result != 'success' || (needs.required-context-scope.outputs.run-tests == 'true' && (needs.test-hub.result != 'success' || needs.test-sliced.result != 'success' || needs.test-agent.result != 'success' || needs.test-rest.result != 'success')) }}
+      # A shard that FAILED, was SKIPPED, or reported an unknown state is a real
+      # failure: coverage cannot be scored, and the message names the shards
+      # with the same `Failing shard(s):` / `Skipped shard(s):` wording the
+      # `test` aggregate job uses. ci-infra-rerun classifies that wording as
+      # `derived`, so a run whose shard actually died on the runner is rerun
+      # instead of being recorded as a `code` failure on the coverage gate
+      # (#21797).
+      #
+      # A shard that was CANCELLED (a superseded PR run, a runner shutdown) ran
+      # no tests, so it is NOT evidence of a coverage shortfall. The `test`
+      # aggregate reports a cancelled-only result as an infrastructure
+      # cancellation, and this gate mirrors that: warn, skip scoring, and leave
+      # the run's own cancellation as the signal instead of painting a
+      # misleading "coverage" red across every PR that pushed twice (#21797).
+      - name: Classify test shard results before scoring
+        id: shard-check
+        if: ${{ needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true' }}
+        env:
+          SCOPE_RESULT: ${{ needs.required-context-scope.result }}
+          TEST_HUB_RESULT: ${{ needs.test-hub.result }}
+          TEST_SLICED_RESULT: ${{ needs.test-sliced.result }}
+          TEST_AGENT_RESULT: ${{ needs.test-agent.result }}
+          TEST_REST_RESULT: ${{ needs.test-rest.result }}
         run: |
-          if [ "${{ needs.required-context-scope.result }}" != success ]; then
+          set -euo pipefail
+
+          if [ "${SCOPE_RESULT:-}" != success ]; then
             echo "::error::required-context-scope failed; refusing to report coverage success without a diff verdict"
             exit 1
           fi
-          echo "::error::Coverage requires successful test shards (hub=${{ needs.test-hub.result }}, sliced=${{ needs.test-sliced.result }}, agent=${{ needs.test-agent.result }}, rest=${{ needs.test-rest.result }})"
-          exit 1
+
+          # Shards that emit a coverage profile. `test-dashboard-shuffle` emits
+          # none, so it is not required to score coverage — the `test` aggregate
+          # still fail-closes on it.
+          names=(test-hub test-sliced test-agent test-rest)
+          results=(
+            "${TEST_HUB_RESULT:-}"
+            "${TEST_SLICED_RESULT:-}"
+            "${TEST_AGENT_RESULT:-}"
+            "${TEST_REST_RESULT:-}"
+          )
+
+          failures=()
+          skipped=()
+          cancelled=()
+          unknown=()
+          for i in "${!names[@]}"; do
+            printf '%-15s %s\n' "${names[$i]}:" "${results[$i]:-<missing>}"
+            case "${results[$i]:-}" in
+              success) ;;
+              failure) failures+=("${names[$i]}") ;;
+              skipped) skipped+=("${names[$i]}") ;;
+              cancelled) cancelled+=("${names[$i]}") ;;
+              *) unknown+=("${names[$i]}=${results[$i]:-<missing>}") ;;
+            esac
+          done
+
+          join_by_comma() {
+            local IFS=', '
+            echo "$*"
+          }
+
+          if [ "${#failures[@]}" -gt 0 ] || [ "${#skipped[@]}" -gt 0 ] || [ "${#unknown[@]}" -gt 0 ]; then
+            if [ "${#failures[@]}" -gt 0 ]; then
+              echo "::error::Failing shard(s): $(join_by_comma "${failures[@]}"). Coverage cannot be scored until every test shard passes; fix the failing test, not the coverage floor."
+            fi
+            if [ "${#skipped[@]}" -gt 0 ]; then
+              echo "::error::Skipped shard(s): $(join_by_comma "${skipped[@]}"). A skipped shard means tests may not have run, so coverage cannot be scored."
+            fi
+            if [ "${#unknown[@]}" -gt 0 ]; then
+              echo "::error::Unknown shard result(s): $(join_by_comma "${unknown[@]}")."
+            fi
+            if [ "${#cancelled[@]}" -gt 0 ]; then
+              echo "Cancelled shard(s) were also present: $(join_by_comma "${cancelled[@]}"). They do not mask the failed, skipped, or unknown result above."
+            fi
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "## Coverage gate: shards did not complete"
+                echo ""
+                echo "Coverage was not scored. This is a test-shard problem, not a coverage shortfall; the per-package floor was never evaluated."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 1
+          fi
+
+          # `tests/skip-coverage-on-cancelled` — generate-integration-ci.py
+          # appends a hard failure to this branch for candidate CI, where every
+          # shard must complete (see the `test` job's candidate override).
+          if [ "${#failures[@]}" -eq 0 ] && [ "${#skipped[@]}" -eq 0 ] && [ "${#unknown[@]}" -eq 0 ] && [ "${#cancelled[@]}" -gt 0 ]; then
+            message="Coverage not scored: shard(s) did not complete: $(join_by_comma "${cancelled[@]}"). No test failure was observed, so this is an infrastructure cancellation (for example a superseded PR run), not a coverage shortfall. This run is not complete coverage evidence."
+            echo "::warning title=Infrastructure cancellation::$message"
+            echo "skip_scoring=true" >> "$GITHUB_OUTPUT"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "## Coverage gate: not scored"
+                echo ""
+                echo "⚠️ $message"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+
+          echo "All coverage-producing shards succeeded."
 
       # Affected-package selection (#12454). On a partial PR run only the
       # selected packages produced profiles, so only they are scored — each
@@ -2076,7 +2293,7 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
@@ -2085,10 +2302,10 @@ jobs:
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         with:
           # This job only lists packages and scores uploaded profiles. Saving
           # the runners' shared multi-GB module/build caches adds a serial
@@ -2099,11 +2316,11 @@ jobs:
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
       - name: Download Go modules (retry transient proxy resets)
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         uses: ./.github/actions/go-mod-download-retry
 
       - name: List packages present in checkout
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         working-directory: src
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}
@@ -2128,7 +2345,7 @@ jobs:
           fi
 
       - name: Download shard coverage artifacts
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-shard-*
@@ -2136,7 +2353,7 @@ jobs:
           merge-multiple: true
 
       - name: Check per-package coverage
-        if: ${{ steps.cov-scope.outputs.score == 'true' }}
+        if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
         working-directory: shards
         env:
           SELECTION: ${{ needs.list-packages.outputs.selection }}

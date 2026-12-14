@@ -237,6 +237,7 @@ func (h *ContributeWSHub) unverifiedAlreadyDoneCleanupLoop(interval time.Duratio
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(context.Background(), interval)
 			h.sweepUnverifiedAlreadyDoneCleanups(ctx, time.Now())
+			h.sweepAwaitingNextRunVerdicts(ctx, time.Now())
 			cancel()
 		}
 	}

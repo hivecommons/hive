@@ -74,7 +74,7 @@
         // SAME agent config dialog they do — enabling is one field inside it, not a
         // one-click flip — and a bare "Enable…" read as a state toggle, so nobody
         // discovered that a disabled agent is fully configurable before it runs.
-        return `<div class="oc-nav-item disabled-agent" data-agent-nav="${esc(a.name)}" title="${esc(title)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot off"></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${modeHtml}<button class="oc-enable-agent" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" data-tab="General" title="Configure ${esc(label)} — review its settings and enable it from the General tab">⚙ Enable…</button><span class="oc-nav-actions"><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></div>`;
+        return `<div class="oc-nav-item disabled-agent" data-agent-nav="${esc(a.name)}" title="${esc(title)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot off"></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${queueEffectBadgeHTML(a)}${modeHtml}<button class="oc-enable-agent" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" data-tab="General" title="Configure ${esc(label)} — review its settings and enable it from the General tab">⚙ Enable…</button><span class="oc-nav-actions"><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></div>`;
       }
       const isOnDemand = a.onDemand === true;
       // Manual/persisted pause wins over offByCadence — see the agent-detail
@@ -108,7 +108,10 @@
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      return `<a class="oc-nav-item${isActive}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      // #22459: while Drain mode is engaged, producers are dimmed so the
+      // paused set is obvious. The badge itself is agent-queue-effect.js.
+      const drainPaused = !!(window._drainState && window._drainState.engaged && agentQueueEffect(a) === 'produces');
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -651,6 +654,10 @@
       }
 
       tree.innerHTML = html;
+      // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
+      // the rows in place; hidden rows keep their DOM for drag ordering.
+      agentQueueEffectRenderChips(agents);
+      agentQueueEffectApplyFilter(tree, agentMap);
       const collapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       tree.querySelectorAll('.oc-sidebar-group[data-group-name]').forEach(g => {
         const name = g.dataset.groupName;
@@ -662,6 +669,113 @@
         }
       });
       _sidebarAttachDragHandlers();
+      // Refresh Drain mode state (throttled) so an automatic expiry release is
+      // reflected here without its own poller.
+      ocRefreshDrainState(false);
+      if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
+    }
+
+    // ── Drain mode (#22459) ────────────────────────────────────────────────
+    let _drainStateFetchedAt = 0;
+
+    // Every .oc-drain root (left menu and Settings → Agents header) is painted
+    // from the server state in window._drainState, never from the click.
+    function ocDrainRender() {
+      const roots = document.querySelectorAll('.oc-drain');
+      const st = window._drainState || {};
+      const engaged = st.engaged === true;
+      roots.forEach(el => {
+        const toggle = el.querySelector('.oc-drain-toggle input');
+        if (!toggle) return;
+        toggle.checked = engaged;
+        el.classList.toggle('drain-engaged', engaged);
+        const until = el.querySelector('.oc-drain-until');
+        if (until) {
+          if (engaged) {
+            until.hidden = false;
+            until.textContent = st.until ? ('until ' + ocDrainFormatUntil(st.until)) : 'until off';
+          } else {
+            until.hidden = true;
+            until.textContent = '';
+          }
+        }
+      });
+    }
+
+    // The same control for the Settings → Agents header (no ids, so the
+    // sidebar copy keeps its own).
+    function drainControlHtml() {
+      const st = window._drainState || {};
+      const on = st.engaged === true;
+      const until = on ? (st.until ? 'until ' + ocDrainFormatUntil(st.until) : 'until off') : '';
+      return `<div class="oc-drain oc-drain-settings${on ? ' drain-engaged' : ''}" data-drain-settings="1">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producing agent in every governor mode. Resume restores their saved cadences.">
+          <input type="checkbox"${on ? ' checked' : ''} data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
+          <span class="oc-drain-text">Drain mode</span>
+          <span class="oc-drain-until"${on ? '' : ' hidden'}>${esc(until)}</span>
+        </label>
+        <div class="oc-drain-controls">
+          <select title="How long producers stay paused" aria-label="Drain duration"><option value="7200">2h</option><option value="28800">8h</option><option value="0">until off</option></select>
+          <input type="text" placeholder="reason (optional)" aria-label="Drain reason" maxlength="200" />
+        </div>
+      </div>`;
+    }
+
+    function ocDrainFormatUntil(iso) {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      return formatDashboardDateTime(d, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, iso);
+    }
+
+    async function ocRefreshDrainState(force) {
+      const now = Date.now();
+      if (!force && now - _drainStateFetchedAt < 60000) return;
+      _drainStateFetchedAt = now;
+      try {
+        window._drainState = await (await fetch('/api/producers/hold')).json();
+      } catch (_) {
+        return;
+      }
+      ocDrainRender();
+      if (window._lastAgents) ocUpdateSidebarAgents();
+    }
+
+    async function toggleDrainMode(el) {
+      const engaged = el.checked;
+      const root = (el.closest && el.closest('.oc-drain')) || document;
+      const durationEl = root.querySelector('select');
+      const reasonEl = root.querySelector('input[type="text"]');
+      let body;
+      if (engaged) {
+        body = { action: 'hold' };
+        const forS = parseInt((durationEl && durationEl.value) || '0', 10);
+        if (forS > 0) body.for_s = forS;
+        const reason = ((reasonEl && reasonEl.value) || '').trim();
+        if (reason) body.reason = reason;
+      } else {
+        body = { action: 'release' };
+      }
+      el.disabled = true;
+      try {
+        const resp = await fetch('/api/producers/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        window._drainState = await resp.json();
+        showToast(engaged ? 'Drain mode engaged — producers paused' : 'Drain mode released — producers resumed', 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Drain mode failed: ' + (err && err.message ? err.message : err), 'error');
+        // Re-sync the checkbox to the server's truth rather than the click.
+        await ocRefreshDrainState(true);
+        return;
+      } finally {
+        el.disabled = false;
+        ocDrainRender();
+        if (window._lastAgents) ocUpdateSidebarAgents();
+      }
     }
 
     function _sidebarAgents() {
@@ -676,4 +790,6 @@
     }
 
     applyLayout(getLayout());
+    // Paint Drain mode's persisted state on first load.
+    ocRefreshDrainState(true);
 

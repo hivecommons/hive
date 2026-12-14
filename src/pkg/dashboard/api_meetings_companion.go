@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -43,6 +44,16 @@ type CompanionMeetingsService interface {
 	EndCompanion(ctx context.Context, id, user string, asOwner bool) (any, error)
 }
 
+// CompanionTurnService is the optional check behind the companion's
+// additive smart-turn signal (hivecommons/hive#22308). CompanionTurn
+// resolves companion meeting id for user, answering the same errors as the
+// other companion calls (ErrMeetingNotFound for an unknown meeting); it
+// must not end a turn or change the meeting. A service without it accepts
+// every well-formed hint.
+type CompanionTurnService interface {
+	CompanionTurn(ctx context.Context, id, user string, asOwner bool, channel string, seq int, probability float64) error
+}
+
 // ErrMeetingForbidden is another person's companion meeting.
 var ErrMeetingForbidden = errors.New("this companion meeting belongs to someone else")
 
@@ -66,6 +77,7 @@ func (s *Server) registerCompanionRoutes() {
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/audio", s.handleCompanionAudio)
 	s.mux.HandleFunc("GET /api/companion/meetings/{id}/replies", s.handleCompanionReplies)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/end", s.handleCompanionEnd)
+	s.mux.HandleFunc("POST /api/companion/meetings/{id}/turn", s.handleCompanionTurn)
 }
 
 // companionService admits owner or read-write and returns the companion
@@ -216,4 +228,47 @@ func (s *Server) handleCompanionEnd(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditFromRequest(r, "meeting_companion_end", auditDetail("meeting", id), "")
 	jsonResponse(w, m)
+}
+
+// handleCompanionTurn accepts the companion's additive smart-turn signal
+// ?channel=call|mic&seq=N&probability=P (quorum-companion#100): the
+// probability that the speaker on channel finished their turn at chunk seq.
+// The hint is only recorded in the log and answered 204; it never ends a
+// turn, and whether to use it waits on the real-fixture scorecard of
+// hivecommons/hive#21472.
+func (s *Server) handleCompanionTurn(w http.ResponseWriter, r *http.Request) {
+	cs, ok := s.companionService(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	channel := q.Get("channel")
+	if channel != "call" && channel != "mic" {
+		jsonError(w, "channel must be call or mic", http.StatusBadRequest)
+		return
+	}
+	seq, err := strconv.Atoi(q.Get("seq"))
+	if err != nil || seq < 0 {
+		jsonError(w, "seq must be a non-negative integer", http.StatusBadRequest)
+		return
+	}
+	probability, err := strconv.ParseFloat(q.Get("probability"), 64)
+	if err != nil || math.IsNaN(probability) || probability < 0 || probability > 1 {
+		jsonError(w, "probability must be a number from 0 to 1", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if ts, ok := cs.(CompanionTurnService); ok {
+		ctx, cancel := context.WithTimeout(r.Context(), meetingsCallTimeout)
+		defer cancel()
+		if err := ts.CompanionTurn(ctx, id, requestUser(r), requestIsOwner(r), channel, seq, probability); err != nil {
+			s.companionError(w, r, err)
+			return
+		}
+	}
+	if s.logger != nil {
+		s.logger.Debug("[meetings] companion turn hint", "meeting", id, "channel", channel, "seq", seq, "probability", probability)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }

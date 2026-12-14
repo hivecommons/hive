@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -416,5 +417,81 @@ func TestVerdictSettle_OpenPRClaimOnParentIsUnchanged(t *testing.T) {
 	defer p.mu.Unlock()
 	if len(p.fx.recorded) != 1 || p.claim != 1 || p.done != 0 {
 		t.Fatalf("open PR claim: recorded=%d covered-label calls=%d already-done calls=%d, want 1/1/0", len(p.fx.recorded), p.claim, p.done)
+	}
+}
+
+// Contributor bundle claims (hivecommons/hive#22408): a decomposed root whose
+// open children edit the same file is offered as ONE work package - the
+// root claim, one lease holding the children, a Fixes keyword per child -
+// exactly as the hive's implementing lanes bundle it.
+func bundleHub(t *testing.T, childBodies map[int]string) (*ContributeWSHub, *Server) {
+	t.Helper()
+	hub, s := parentHub(t, map[string]any{"total": float64(len(childBodies)), "completed": float64(0)}, false)
+	s.statusMu.Lock()
+	issues := s.status.Repos[0].ActionableIssues
+	for _, n := range []int{602, 603} {
+		body, ok := childBodies[n]
+		if !ok {
+			continue
+		}
+		issues = append(issues, map[string]any{
+			"number": float64(n),
+			"title":  "child work",
+			"body":   body + "\n\n<!-- hive:parent 601 -->",
+			"url":    "https://github.com/acme/widgets/issues/" + strconv.Itoa(n),
+			"author": "alice",
+		})
+	}
+	s.status.Repos[0].ActionableIssues = issues
+	s.statusMu.Unlock()
+	return hub, s
+}
+
+func TestBundleClaim_RootWithSameFileChildrenIsOfferedAsWorkPackage(t *testing.T) {
+	const file = "src/pkg/widgets/pipeline.go"
+	hub, _ := bundleHub(t, map[int]string{602: "threshold in " + file, 603: "rows split in " + file})
+
+	msg := hub.selectTask(depTestConn())
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("selectTask = %+v, want a task_assign", msg)
+	}
+	if msg.Number != 601 {
+		t.Fatalf("assigned #%d, want the family root #601", msg.Number)
+	}
+	if len(msg.BundleIssues) != 2 || msg.BundleIssues[0] != 602 || msg.BundleIssues[1] != 603 {
+		t.Fatalf("bundle_issues = %v, want [602 603]", msg.BundleIssues)
+	}
+	for _, want := range []string{"WORK PACKAGE", "Fixes #602, Fixes #603", "gh issue view 603 --repo acme/widgets --comments", file} {
+		if !strings.Contains(msg.Prompt, want) {
+			t.Errorf("prompt is missing %q:\n%s", want, msg.Prompt)
+		}
+	}
+	// One lease on the root holds the whole bundle for everyone else.
+	held := hub.leasedIssueKeys("someone-else", time.Now())
+	for _, key := range []string{parentKey, "acme/widgets#602", "acme/widgets#603"} {
+		if !held[key] {
+			t.Errorf("lease does not hold %s; held %v", key, held)
+		}
+	}
+	hub.leaseMu.Lock()
+	leases := len(hub.leases)
+	hub.leaseMu.Unlock()
+	if leases != 1 {
+		t.Errorf("leases = %d, want one lease covering the bundle", leases)
+	}
+}
+
+func TestBundleClaim_UnrelatedChildrenStaySingleAndRootStaysHeld(t *testing.T) {
+	hub, _ := bundleHub(t, map[int]string{602: "edit src/pkg/a/one.go", 603: "edit src/pkg/b/two.go"})
+
+	msg := hub.selectTask(depTestConn())
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("selectTask = %+v, want a task_assign", msg)
+	}
+	if msg.Number != 602 {
+		t.Fatalf("assigned #%d, want the first child #602 as a single task (root held for open sub-issues)", msg.Number)
+	}
+	if len(msg.BundleIssues) != 0 || strings.Contains(msg.Prompt, "WORK PACKAGE") {
+		t.Fatalf("a single task must not carry a work package: bundle_issues=%v", msg.BundleIssues)
 	}
 }

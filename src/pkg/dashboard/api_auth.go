@@ -553,7 +553,16 @@ func (s *Server) handleGHUserAuthSession(w http.ResponseWriter, r *http.Request)
 	// completed. The per-user session cookie was already set by the poll
 	// handler; we never mint a session here (doing so from a shared secret or a
 	// disk token file would grant any caller a valid session).
-	http.Redirect(w, r, "/", http.StatusFound)
+	//
+	// A deployment return path takes the person back to the deep link they
+	// opened before signing in (#21120, an advisory digest's CSV export).
+	// Only a same-origin path is honored, so this cannot become an open
+	// redirect; everything else lands on the dashboard root as before.
+	target := "/"
+	if next := r.URL.Query().Get("next"); isSafeLocalNext(next) {
+		target = next
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (s *Server) handleGHRateLimits(w http.ResponseWriter, r *http.Request) {

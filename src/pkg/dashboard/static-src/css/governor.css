@@ -2,6 +2,8 @@
        the reorder/collapse container so it does not draw a second frame. */
     .governor { margin-bottom: var(--sp-8); }
     .gov-title { font-size: var(--fs-lg); font-weight: 700; margin-bottom: var(--sp-4); }
+    .gov-boost { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0; }
+    .gov-boost-active { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--green); border-radius: 6px; }
     .gov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4); }
     .gov-stat { font-size: 0.85rem; }
     .gov-stat .label {
@@ -46,15 +48,20 @@
     .gov-pr-models-toggle { display:flex; gap:var(--sp-2); }
     .gov-pr-models-toggle button { border:1px solid var(--border); border-radius:var(--r-pill); background:var(--bg); color:var(--muted); padding:3px 8px; font-size:var(--fs-xs); cursor:pointer; }
     .gov-pr-models-toggle button.active { color:var(--text); border-color:var(--amber); background:color-mix(in srgb, var(--amber) 14%, transparent); }
+    /* Minimum sample + grouping controls (#22320). */
+    .gov-pr-models-sample { flex-wrap:wrap; align-items:center; margin-bottom:var(--sp-2); font-size:var(--fs-xs); color:var(--muted); }
+    .gov-pr-models-sample label { display:inline-flex; align-items:center; gap:var(--sp-1); }
+    .gov-pr-models-sample-group { display:inline-flex; gap:var(--sp-1); }
+    .gov-pr-models-sample-custom { width:6em; }
     .gov-pr-models-empty { color:var(--muted); font-size:var(--fs-sm); padding:var(--sp-4) var(--sp-0); }
-    .gov-pr-model-row { display:grid; grid-template-columns:minmax(120px, 1.2fr) minmax(140px, 2fr) minmax(240px, 2fr) 92px; gap:10px; align-items:center; margin:7px 0; font-size:0.78rem; }
+    .gov-pr-model-row { display:grid; grid-template-columns:minmax(120px, 1.2fr) minmax(140px, 2fr) minmax(440px, 3.5fr) 92px; gap:10px; align-items:center; margin:7px 0; font-size:0.78rem; }
     .gov-pr-model-row > * { min-width: 0; }
     .gov-pr-model-name { overflow-wrap:anywhere; color:var(--text); font-weight:600; }
     .gov-pr-model-sub { overflow-wrap:anywhere; color:var(--muted); font-size:var(--fs-xs); font-weight:400; }
     @container (max-width: 42rem) {
       .gov-pr-model-row { grid-template-columns: minmax(0, 1fr); }
       .gov-pr-model-head { display: none; }
-      .gov-pr-model-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .gov-pr-model-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
       .gov-pr-model-row:not(.gov-pr-model-head) .gov-pr-model-metric::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.06em; }
       .gov-pr-model-share { justify-self: start; }
     }
@@ -64,8 +71,9 @@
     .gov-pr-model-seg.merged { background:var(--green); }
     .gov-pr-model-seg.open { background:var(--blue); }
     .gov-pr-model-seg.closed { background:var(--yellow); }
-    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(5, minmax(42px, 1fr)); gap:5px; }
+    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(11, minmax(36px, 1fr)); gap:5px; }
     .gov-pr-model-metric { color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
+    .gov-pr-model-ci { display:block; color:var(--muted); font-size:var(--fs-2xs); white-space:nowrap; }
     /* Column labels live once in the sticky header row; per-cell data-label is
        surfaced only at the narrow breakpoint where the header is hidden. */
     .gov-pr-model-head { position:sticky; top:0; z-index:1; margin:0 0 var(--sp-1); padding-block:var(--sp-1); background:var(--surface-3); border-bottom:1px solid var(--border); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; font-weight:700; }
@@ -82,7 +90,27 @@
     .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-help { display:inline-flex; align-items:center; justify-content:center; width:11px; height:11px; margin-left:3px; border:1px solid var(--border); border-radius:var(--r-pill); font-size:var(--fs-2xs); line-height:1; text-transform:none; letter-spacing:0; vertical-align:middle; }
     .gov-pr-model-row.unattributed { opacity:0.6; }
+    .gov-pr-model-effort { margin-left:var(--sp-2); padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); font-weight:500; }
     .gov-pr-model-row.unattributed .gov-pr-model-name { color:var(--muted); font-weight:500; }
+    .gov-pr-model-tier { padding:var(--sp-3) 0 var(--sp-1); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:1px solid var(--border); }
+    /* PRs by model verdict summary (#22628). */
+    .gov-pr-verdict-group { border-left:3px solid var(--border); padding-left:var(--sp-2); margin-top:var(--sp-3); }
+    .gov-pr-verdict-group.verdict-good { border-left-color:var(--green); }
+    .gov-pr-verdict-group.verdict-mixed { border-left-color:var(--amber); }
+    .gov-pr-verdict-group.verdict-poor { border-left-color:var(--red); }
+    .gov-pr-verdict-head { padding:var(--sp-1) 0; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; }
+    .gov-pr-verdict-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:var(--sp-3); align-items:center; width:100%; padding:var(--sp-2) 0; background:none; border:0; border-top:1px solid var(--border); color:inherit; font:inherit; text-align:left; cursor:pointer; }
+    .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
+    .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
+    .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-reason { white-space:normal; }
+    @media (max-width: 620px) {
+      .gov-pr-verdict-row { grid-template-columns:1fr; }
+      .gov-pr-verdict-colhead { display:none; }
+      .gov-pr-verdict-nums { grid-auto-flow:row; grid-auto-columns:auto; grid-template-columns:repeat(2, minmax(0, 1fr)); text-align:left; }
+      .gov-pr-verdict-nums > div::before { content:attr(data-label) " "; color:var(--muted); }
+    }
+    .gov-pr-model-evidence { margin-top:2px; }
     .gov-pr-model-rank.unattributed { background:transparent; color:var(--muted); border:1px solid var(--border); text-transform:uppercase; letter-spacing:0.06em; font-size:var(--fs-2xs); font-weight:600; }
     .gov-pr-model-backend { display:inline-block; margin:2px 4px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); }
     .gov-pr-model-share { color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; text-align:right; }
@@ -90,6 +118,10 @@
     .gov-pr-model-table th, .gov-pr-model-table td { padding:5px 6px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; }
     .gov-pr-model-table th:first-child, .gov-pr-model-table td:first-child { text-align:left; }
     .gov-pr-model-table th { color:var(--muted); font-size:0.64rem; text-transform:uppercase; letter-spacing:0.08em; }
+    .gov-pr-model-sort { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; text-align:inherit; white-space:normal; cursor:pointer; }
+    .gov-pr-model-sort:hover, .gov-pr-model-sort.active { color:var(--text); }
+    .gov-pr-model-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-reworked { margin-top:var(--sp-5); padding-top:10px; border-top:1px solid var(--border); }
     .gov-pr-model-reworked-title { color:var(--amber); font-size:var(--fs-xs); font-weight:800; letter-spacing:0.1em; text-transform:uppercase; margin-bottom:var(--sp-3); }
     .gov-pr-model-reworked ol { margin:var(--sp-0); padding-left:18px; color:var(--muted); font-size:0.74rem; }

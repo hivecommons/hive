@@ -37,7 +37,7 @@ func TestStageTrackerRepoGroupingWiring(t *testing.T) {
 		`function hamGroup(value)`,
 		`if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();`,
 		`if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };`,
-		`? { key: e.group.key, html: stageTrackerGroupHeaderHtml(e.group, stages, ctx) }`,
+		`? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }`,
 		`.ham-repo-chip {`,
 		`.ham-repo-chip.ham-repo-primary {`,
 		`.ham-group {`,
@@ -59,7 +59,7 @@ func TestStageTrackerRepoGroupingWiring(t *testing.T) {
 		}
 	}
 	// The chip and group CSS rides tokens only (ADR-0018): no literal colour.
-	start := strings.Index(html, "/* Repo chip before the number:")
+	start := strings.Index(html, ".ham-repo-chip { flex: 0 0 auto;")
 	end := strings.Index(html, ".ham-badges { position: absolute;")
 	if start < 0 || end < start {
 		t.Fatal("repo chip CSS block not found")

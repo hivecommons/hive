@@ -10,6 +10,8 @@ inference, deployment, contributor, and legacy helper-script variables, see
 
 For where the file lives and how to apply changes, see [Editing `hive.yaml`](editing-hive-yaml.md).
 
+Where a setting has a dashboard control, [Dashboard settings explained](settings.md) names the control path first and the `hive.yaml` key is the file-level equivalent. A setting with no dashboard control is marked as such in the pages below.
+
 
 The reference is organized into the sections below. Existing links to this page remain available here.
 
@@ -17,6 +19,8 @@ The reference is organized into the sections below. Existing links to this page 
 - [Agent Go toolchain shim](operator-reference/README.md#agent-go-toolchain-shim)
 <a id="abandoned-contributor-prs"></a>
 - [Abandoned contributor PRs](operator-reference/README.md#abandoned-contributor-prs)
+<a id="forgejo-contributor-identities"></a>
+- [Forgejo contributor identities](operator-reference/README.md#forgejo-contributor-identities)
 <a id="clanker-mttr-and-rework"></a>
 - [Clanker MTTR and rework](operator-reference/README.md#clanker-mttr-and-rework)
 <a id="minimum-required-configuration"></a>

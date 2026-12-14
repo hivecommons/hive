@@ -23,9 +23,9 @@ const (
 )
 
 // sandboxKickLogBody renders a sandboxed run's captured output as the body of
-// a kick log: a short outcome block, then stdout and stderr verbatim. The
-// transcript is already token-scrubbed by the executor; this adds no new
-// text from the agent.
+// a kick log: a short outcome block, then stdout and stderr verbatim, then the
+// workspace agent log's tail when the run left one (#22528). The transcript is
+// already token-scrubbed by the executor; this adds no new text from the agent.
 func sandboxKickLogBody(runtime string, res SandboxKickResult, runErr error) string {
 	var b strings.Builder
 	exitCode := strconv.Itoa(res.Sandbox.ExitCode)
@@ -57,6 +57,23 @@ func sandboxKickLogBody(runtime string, res SandboxKickResult, runErr error) str
 	if runErr != nil {
 		fmt.Fprintf(&b, "error: %s\n", runErr.Error())
 	}
+	switch {
+	case res.UncommittedUnknown:
+		// A refused or failed read is not a clean workspace.
+		b.WriteString("uncommitted: unknown\n")
+	case res.TimedOut || res.UncommittedTotal > 0:
+		// With commits: above, this says whether work was lost at the kill.
+		fmt.Fprintf(&b, "uncommitted: %d\n", res.UncommittedTotal)
+	}
+	if len(res.Uncommitted) > 0 {
+		b.WriteString("\n---- uncommitted ----\n")
+		for _, entry := range res.Uncommitted {
+			b.WriteString(entry + "\n")
+		}
+		if more := res.UncommittedTotal - len(res.Uncommitted); more > 0 {
+			fmt.Fprintf(&b, "... and %d more\n", more)
+		}
+	}
 	b.WriteString("\n---- stdout ----\n")
 	b.WriteString(res.Sandbox.Stdout)
 	if !strings.HasSuffix(res.Sandbox.Stdout, "\n") {
@@ -66,6 +83,16 @@ func sandboxKickLogBody(runtime string, res SandboxKickResult, runErr error) str
 	b.WriteString(res.Sandbox.Stderr)
 	if !strings.HasSuffix(res.Sandbox.Stderr, "\n") {
 		b.WriteString("\n")
+	}
+	if res.AgentLog != "" {
+		// The workspace's streamed agent log (#22527): the same output the
+		// container log carried, kept when that log was empty (a kick killed
+		// at its deadline) or lost with the pod (#22528).
+		b.WriteString("\n---- agent log ----\n")
+		b.WriteString(res.AgentLog)
+		if !strings.HasSuffix(res.AgentLog, "\n") {
+			b.WriteString("\n")
+		}
 	}
 	for _, v := range res.Verify {
 		verdict := "passed"

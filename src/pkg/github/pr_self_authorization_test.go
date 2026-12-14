@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // selfAuthIssue is one issue the fake forge serves.
@@ -580,6 +581,12 @@ func TestPRRequestWatcher_HoldGatedLevelSkipsTheLookup(t *testing.T) {
 	c := testClient(t, srv.start(t).URL)
 	c.SetAppBotLogin(botLogin)
 	c.prHoldLabel = func(agent, repo string) bool { return true }
+	// The claim-target gate's owner-claim check reads the same comments
+	// (hivecommons/hive#22153). Settle its verdict up front so listCalls
+	// counts only the self-authorization gate's lookups.
+	c.humanClaims.verdicts = map[string]humanClaimCacheEntry{
+		"o/r#581|quality": {expires: time.Now().Add(time.Hour)},
+	}
 
 	dir := t.TempDir()
 	prRequestDirForTest = dir

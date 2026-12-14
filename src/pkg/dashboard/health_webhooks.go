@@ -34,6 +34,15 @@ func webhookHealth(snap github.WebhookHealth) (status, detail string) {
 	}
 	rejected := fmt.Sprintf("%d rejected in the last hour", snap.Rejected1h)
 	switch snap.ReasonCode {
+	case github.WebhookReasonOwnerChosePolling:
+		// The owner declared polling-only (#23188): polling is by design for
+		// a hive GitHub cannot reach, so it passes — the choice itself is
+		// stated in the detail and stays visible in /api/status.
+		return "pass", webhookOwnerChosePollingReason
+	case github.WebhookReasonNotReachable:
+		// Never delivered and the payload host is out of GitHub's reach
+		// (#23269): polling is by design, the detected cause is the detail.
+		return "pass", snap.Reason
 	case github.WebhookReasonRelaySignatureFailed:
 		return "warn", "polling — hub-relayed deliveries fail the relay signature: this spoke's relay key does not match the hub's (" + rejected + ")"
 	case github.WebhookReasonRelayStale:
@@ -63,9 +72,10 @@ func webhookHealth(snap github.WebhookHealth) (status, detail string) {
 	return "pass", "polling" + via + " — verified deliveries arriving; webhook mode engages at the next eval cycle"
 }
 
-// webhookHealthCheck grades the live webhook tracker.
-func webhookHealthCheck() (status, detail string, snap github.WebhookHealth) {
-	snap = github.WebhookHealthSnapshot()
+// webhookHealthCheck grades the live webhook tracker, stamped with the
+// owner_chose_polling cause on a polling-only hive (#23188).
+func (s *Server) webhookHealthCheck() (status, detail string, snap github.WebhookHealth) {
+	snap = s.webhookHealthSnapshot()
 	status, detail = webhookHealth(snap)
 	return status, detail, snap
 }

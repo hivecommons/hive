@@ -47,8 +47,16 @@ type routeParityException struct {
 var routeParityExceptions = []routeParityException{
 	{
 		method: "GET", path: "/api/health",
-		reason: "Kubernetes readiness probe. Returns a bare {\"status\":...} " +
-			"liveness signal, not a documented client-facing data operation.",
+		reason: "Kubernetes startupProbe target and legacy health signal. " +
+			"Returns a bare {\"status\":...} boot signal, not a documented " +
+			"client-facing data operation.",
+	},
+	{
+		method: "GET", path: "/api/readyz",
+		reason: "Kubernetes readinessProbe target (see readiness.go for why it " +
+			"is distinct from /api/health: readiness must mean the hive can " +
+			"serve, not that its HTTP server is wired). Probe endpoint, not a " +
+			"client data operation.",
 	},
 	{
 		method: "GET", path: "/api/health/deep",

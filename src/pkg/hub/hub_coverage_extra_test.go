@@ -1260,12 +1260,47 @@ func TestStartAndShutdown(t *testing.T) {
 		errCh <- srv.Start(0) // port 0 = random
 	}()
 
-	// Give it a moment to start
-	time.Sleep(100 * time.Millisecond)
+	// Wait for Start to publish its server rather than relying on scheduling.
+	deadline := time.After(2 * time.Second)
+	for {
+		srv.httpMu.Lock()
+		started := srv.httpServer != nil
+		srv.httpMu.Unlock()
+		if started {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("Start did not publish its server")
+		case <-time.After(time.Millisecond):
+		}
+	}
 
 	// Shutdown
 	if err := srv.Shutdown(2 * time.Second); err != nil {
 		t.Errorf("Shutdown failed: %v", err)
+	}
+	if err := <-errCh; err != http.ErrServerClosed {
+		t.Errorf("Start returned %v, want http.ErrServerClosed", err)
+	}
+	select {
+	case <-srv.hostedPodWorkersDone:
+	default:
+		t.Error("Shutdown returned before hosted pod workers stopped")
+	}
+}
+
+func TestShutdownWaitsForHostedPodWorkers(t *testing.T) {
+	srv := newHubServerForTest(t)
+	done := make(chan struct{})
+	srv.httpServer = &http.Server{}
+	srv.hostedPodWorkersDone = done
+	if err := srv.Shutdown(0); err != context.DeadlineExceeded {
+		t.Errorf("Shutdown with a running worker = %v, want deadline exceeded", err)
+	}
+	close(done)
+	if err := srv.Shutdown(time.Second); err != nil {
+		t.Errorf("Shutdown after workers stop = %v", err)
 	}
 }
 

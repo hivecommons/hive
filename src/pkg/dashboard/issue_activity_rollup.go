@@ -134,7 +134,10 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	since := now.Add(-issueActivityLookback)
 	var fetched []ghpkg.IssueActivity
 	var covered []string
-	for _, repo := range repos {
+	for i, repo := range repos {
+		if i > 0 && !mc.pauseBetweenRepos(ctx) {
+			break
+		}
 		got, err := gh.IssueActivitySince(ctx, repo, since)
 		if err != nil {
 			mc.logger.Warn("issue activity fetch skipped", "repo", repo, "error", err)

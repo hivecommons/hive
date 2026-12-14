@@ -95,6 +95,7 @@ func ParseSelfReport(title, body string) (SelfReport, bool) {
 // importing that package's dependency tree into this leaf.
 var selfreportOpsRemedies = map[string]string{
 	"agent_login_required":                   "re-authenticate the agent provider (run the provider's login on the spoke so the agent CLI has a current session)",
+	"agent_login_restart_gave_up":            "sign in to the backend named in the report's diagnosis on the spoke, then reset the affected agents' restart counts so the token-restart heal can run again (restarting alone cannot clear a login prompt the shared credential does not satisfy)",
 	"inference_auth_failed":                  "renew the inference credentials or API key the spoke's agents use",
 	"inference_backend_auth_failure":         "check and renew the inference backend credential configured on the spoke",
 	"data_disk_pressure":                     "free or grow the data disk on the spoke",
@@ -103,7 +104,7 @@ var selfreportOpsRemedies = map[string]string{
 	"github_app_not_installed":               "install the GitHub App on the organisation or repositories the spoke serves",
 	"github_app_repo_not_covered":            "add the repository to the GitHub App installation the spoke uses",
 	"github_app_alerts_permission_missing":   "grant Dependabot alerts read-only in the GitHub App settings and re-accept the permission on its installation",
-	"github_app_statuses_permission_missing": "grant Commit statuses read & write in the GitHub App settings and re-accept the permission on its installation",
+	"github_app_statuses_permission_missing": "upgrade to a hive release that degrades without Commit statuses write (it skips the prow/lgtm commit status and keeps the lgtm label plus a PR comment, #22303); the App needs no new permission (#22015)",
 	"proxy_connect_dial_failed":              "restore the spoke's outbound proxy or network path",
 	"proxy_plain_forward_failed":             "check the requested HTTP host, DNS and outbound network path on the spoke",
 	"proxy_tls_handshake_failed":             "fix the spoke's proxy TLS trust (certificate or CA bundle)",
@@ -115,6 +116,8 @@ var selfreportOpsRemedies = map[string]string{
 	"inference_caller_unidentified":          "set the inference caller identity in the spoke's configuration",
 	"label_provisioning_failed":              "grant the spoke's GitHub identity the label-admin permission it lacks",
 	"shared_ci_rerun_forbidden":              "grant the spoke's GitHub identity the actions permission needed to re-run shared CI",
+	"sandbox_job_never_started":              "check the node named in the report: its container runtime sandbox or its volume mounts (the NFS/PVC backend behind the workspace claim) did not let the kick pod start, so the node needs draining or the storage backend fixing",
+	"sandbox_job_start_stalled":              "check the images the kick pod pulls on the node named in the report: a cold pull of a large image or a registry auth/back-off (a missing job.image_pull_secrets entry) kept it pulling past the extended start grace, so pre-pull the hive and backend images on the sandbox nodes or fix the pull secret",
 }
 
 // selfreportOpsClass reports whether a self-report class is an operator's to

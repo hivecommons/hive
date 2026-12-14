@@ -256,8 +256,8 @@ func TestNewGitHubProxyWiresPlainForwardEscapeHatch(t *testing.T) {
 // evaluates an upstream proxy's address.
 func TestPlainForwardTransportIgnoresProxyEnvironment(t *testing.T) {
 	for _, guard := range []bool{true, false} {
-		if newPlainForwardTransport(guard).Proxy != nil {
-			t.Errorf("newPlainForwardTransport(%v).Proxy is set, want nil", guard)
+		if newPlainForwardTransport(guard, nil).Proxy != nil {
+			t.Errorf("newPlainForwardTransport(%v, nil).Proxy is set, want nil", guard)
 		}
 	}
 

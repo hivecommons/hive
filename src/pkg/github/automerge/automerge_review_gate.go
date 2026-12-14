@@ -25,6 +25,7 @@ const (
 const (
 	ReviewGateOutcomeNoBundle         = prstage.ReviewGateOutcomeNoBundle
 	ReviewGateOutcomeAwaiting         = prstage.ReviewGateOutcomeAwaiting
+	ReviewGateOutcomeDispatchDisabled = prstage.ReviewGateOutcomeDispatchDisabled
 	ReviewGateOutcomeChangesRequested = prstage.ReviewGateOutcomeChangesRequested
 	ReviewGateOutcomeApproved         = "approved"
 	ReviewGateOutcomeHumanApproved    = "human-approved"
@@ -112,6 +113,13 @@ type ReviewGate struct {
 	Shadow func() bool
 	// Verdict resolves the swarm verdict for a head. nil reads as no bundle.
 	Verdict ReviewGateVerdictFunc
+	// DispatchEnabled reports whether the review planner is dispatching for
+	// new heads at all. nil is treated as true so existing callers keep the
+	// historical no-review-bundle wording. When it returns false and the head
+	// has no verdict, the outcome is review-dispatch-disabled: the gate still
+	// holds, but the reason says reviewing is not running rather than implying
+	// a review is on its way.
+	DispatchEnabled func() bool
 	// RecordShadow persists a would-have-held observation on the head's
 	// evidence bundle. Recording only; nil disables it.
 	RecordShadow func(fullRepo string, number int, head string, gate evidence.ShadowGate)
@@ -248,6 +256,13 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		verdict = gate.Verdict(fullRepo, number, head)
 	}
 	outcome := reviewGateOutcome(verdict)
+	// A missing bundle is only a review-in-progress while the planner is
+	// dispatching. With review dispatch off, no artifact can ever appear for
+	// this head: say so, so an operator is not left waiting for a review that
+	// cannot arrive. The gate still holds either way.
+	if outcome == ReviewGateOutcomeNoBundle && gate.DispatchEnabled != nil && !gate.DispatchEnabled() {
+		outcome = ReviewGateOutcomeDispatchDisabled
+	}
 	// The trusted-bot lane records the swarm verdict but never holds on it
 	// while auto_merge.trusted_bot_skip_review is on: CI is its safety gate.
 	enforce := mode == ReviewGateModeEnforce && !c.trustedBotReviewAdvisory(lane)
@@ -260,6 +275,24 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		approver, ok := priorApprover, priorApprover != ""
 		if !priorChecked {
 			approver, ok = c.latestTrustedHumanApproval(ctx, owner, repo, number, head)
+		}
+		if !ok && (outcome == ReviewGateOutcomeRequiresHuman || strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested)) {
+			// A recorded `/hive decision approve`, or a `/hive approve`
+			// the verdict gate recorded this pass, answers requires_human on
+			// the head as an APPROVED review does (hivecommons/hive#21785),
+			// and since hivecommons/hive#22430 a reject / changes_requested
+			// on the same head too (the maintainer decision, option A): the
+			// text form of a person's head-pinned approval reaches the same
+			// result the live review form already did.
+			approver, ok = c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
+		}
+		if !ok && (outcome == ReviewGateOutcomeNoBundle || outcome == ReviewGateOutcomeDispatchDisabled) {
+			// The hive's own base refresh moved the PR to a head the swarm
+			// has not reviewed, and delta review skips a head whose only
+			// change is that merge (hivecommons/hive#23185). An owner
+			// approval carried onto it answers the head as it answered the
+			// decided one (hivecommons/hive#23353).
+			approver, ok = c.carriedHumanApprovalForHead(ctx, owner, repo, number, head, gate.Verdict)
 		}
 		if ok {
 			humanApprover = approver
@@ -381,6 +414,53 @@ func (c *Engine) recordedHumanApprovalForHead(ctx context.Context, owner, repo s
 		return "", false
 	}
 	login := strings.ToLower(strings.TrimSpace(req.Actor))
+	c.noteStageTrustedHumanApproval(owner, repo, number, head, login)
+	return login, true
+}
+
+// carriedHumanApprovalForHead is a `/hive decision approve` carried onto
+// head over the hive's own base refresh (CarriedFromHead set, see
+// hgithub.DecisionCarrier.Carry: a verified App merge of the base that left
+// the PR's diff untouched) when that approval cleared the gate on the head
+// it was decided on: the swarm's verdict there is requires_human or
+// changes_requested, the outcomes a recorded approval answers. The new head
+// then counts as human-approved, as the decided head did, instead of
+// waiting forever for a review the delta planner never dispatches for a
+// base-merge-only change (hivecommons/hive#23353). An approval recorded
+// without a swarm verdict on the decided head never cleared it there, so it
+// does not clear the refreshed head either. An approval the owner then
+// records on the refreshed head directly does not shadow the carried one
+// (hivecommons/hive#23370): the carried record is read under the same
+// conditions, and the direct approval alone still does not count.
+func (c *Engine) carriedHumanApprovalForHead(ctx context.Context, owner, repo string, number int, head string, verdict ReviewGateVerdictFunc) (string, bool) {
+	if c == nil || c.humanChangeRequests == nil || verdict == nil || strings.TrimSpace(head) == "" {
+		return "", false
+	}
+	req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", head)
+	if !ok || !req.IsApproval() {
+		return "", false
+	}
+	if strings.TrimSpace(req.CarriedFromHead) == "" {
+		carried, ok := c.humanChangeRequests.(review.HumanChangeRequestCarriedStore)
+		if !ok {
+			return "", false
+		}
+		if req, ok = carried.CarriedFor(owner+"/"+repo, number, head); !ok || !req.IsApproval() {
+			return "", false
+		}
+	}
+	from := strings.TrimSpace(req.CarriedFromHead)
+	if from == "" || from == strings.TrimSpace(head) {
+		return "", false
+	}
+	decided := reviewGateOutcome(verdict(owner+"/"+repo, number, from))
+	if decided != ReviewGateOutcomeRequiresHuman && !strings.HasPrefix(decided, ReviewGateOutcomeChangesRequested) {
+		return "", false
+	}
+	login := strings.ToLower(strings.TrimSpace(req.Actor))
+	if login == "" {
+		return "", false
+	}
 	c.noteStageTrustedHumanApproval(owner, repo, number, head, login)
 	return login, true
 }

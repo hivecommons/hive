@@ -190,11 +190,13 @@ jobs:
       run: bash deploy/test_entrypoint_uid_stable.sh
     - name: Entrypoint replica agent names (#13166)
       run: bash deploy/test_entrypoint_replica_names.sh
+    - name: Entrypoint reserved agent names (#21648)
+      run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
-    - name: PR Verifier reports on the PR, not on registry reachability (#6085)
+    - name: The hive is the only source of the PR-contents gate (#19040)
       run: bash deploy/test_pr_verifier_advisory.sh
     - name: Supply-chain pin guard
       run: bash deploy/test_supply_chain_pins.sh
@@ -362,7 +364,7 @@ jobs:
         sudo apt-get install -y -qq python3-yaml && exit 0
         python3 -m pip install --user -q --break-system-packages pyyaml \
           || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -401,6 +403,7 @@ jobs:
         bash -n bin/contributor-relay.sh
         node bin/contributor-relay.test.js
         node --test bin/mlx-backend.test.js
+        node --test bin/model-rotation.test.js
     - name: vibe-kanban mirror tests
       working-directory: .
       run: |
@@ -451,6 +454,9 @@ jobs:
     - name: ttyd attaches a user session read-only without its write token
       working-directory: .
       run: bash src/deploy/test_ttyd_session_readonly_attach.sh
+    - name: ttyd-tmux.sh keeps terminal options while any viewer remains (#23428)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_multi_viewer_options.sh
     - name: hive-discord.service does not execute planted code (#5435)
       working-directory: .
       run: bash src/deploy/test_hive_discord_unit_contract.sh
@@ -487,6 +493,9 @@ jobs:
           PY=python3
         fi
         "$PY" src/deploy/test_isolated_contributor_compose.py
+    - name: Ceph usage report logic (#20927)
+      working-directory: .
+      run: python3 -m unittest discover -s src/deploy/vllm-d/ceph-usage-report -p 'test_*.py' -v
     - name: Contributor containers enforce resource limits (#6485)
       working-directory: .
       env:
@@ -497,11 +506,21 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_runtime_selection.sh
+    - name: Launcher failure diagnostics reach the console-diagnostics spool (#22606)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_console_launcher_capture.sh
     - name: Contributor containers stage only the Claude credential and settings (#7836)
       working-directory: .
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_claude_staging.sh
+    - name: Contributor containers do not stage the Copilot MCP writer lock (#21895)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_copilot_staging.sh
     - name: A skip is fatal where the caller guarantees the precondition (#5388)
       working-directory: .
       run: bash src/deploy/test_skip_discipline.sh

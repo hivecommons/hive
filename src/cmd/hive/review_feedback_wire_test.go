@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fleetreport"
+	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/reviewfeedback"
 )
@@ -444,5 +450,119 @@ func TestReviewFeedbackSweep_CommandRequestAnsweredNotKicked(t *testing.T) {
 	}
 	if res.Kicked != 0 || len(kicker.kicks) != 0 {
 		t.Fatalf("res = %+v kicks = %v; a command request must not reach the drafter", res, kicker.kicks)
+	}
+}
+
+type busyTestKicker struct {
+	attempts map[string]int
+	kicks    map[string][]string
+	err      map[string]error
+}
+
+func (k *busyTestKicker) Kick(agent, message string) error {
+	if k.attempts == nil {
+		k.attempts = map[string]int{}
+	}
+	k.attempts[agent]++
+	if err := k.err[agent]; err != nil {
+		return err
+	}
+	if k.kicks == nil {
+		k.kicks = map[string][]string{}
+	}
+	k.kicks[agent] = append(k.kicks[agent], message)
+	return nil
+}
+
+// Active-turn deferrals (crux.ErrAgentBusy) and shared-pool contention must log
+// at INFO without feeding slogfeed's agent_pane_timeout self-report, while
+// genuine kick failures remain at WARN. Once an agent reports backpressure in a
+// pass, other PRs for that same agent in the same pass are deferred without
+// hammering SendKick repeatedly (#23575).
+func TestReviewFeedbackSweep_BusyKickLogsBelowWarnAndDefersSamePassAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		err         error
+		wantLevel   string
+		wantReports int
+		wantClass   string
+		wantAttempt int
+	}{
+		{
+			name:        "agent turn in progress",
+			err:         fmt.Errorf("%w: agent ci-maintainer CLI did not reach input prompt", crux.ErrAgentBusy),
+			wantLevel:   "INFO",
+			wantReports: 0,
+			wantAttempt: 1,
+		},
+		{
+			name:        "shared session pool busy",
+			err:         errors.New("auto-start stopped agent for kick: acquire shared CLI session slot: shared session pool is busy: context deadline exceeded"),
+			wantLevel:   "INFO",
+			wantReports: 0,
+			wantAttempt: 1,
+		},
+		{
+			name:        "genuine prompt timeout",
+			err:         errors.New("agent ci-maintainer CLI did not reach input prompt"),
+			wantLevel:   "WARN",
+			wantReports: 2,
+			wantClass:   fleetreport.ClassAgentPaneTimeout,
+			wantAttempt: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			src := &fakeFeedbackSource{byKey: map[string]github.PRFeedback{
+				"marinatedconcrete/config#1435": openDraftFeedback(),
+				"marinatedconcrete/config#1436": openDraftFeedback(),
+				"marinatedconcrete/config#1437": openDraftFeedback(),
+			}}
+			kicker := &busyTestKicker{err: map[string]error{"ci-maintainer": tc.err}}
+			var logs bytes.Buffer
+			var classes []string
+			logger := slog.New(slogfeed.NewWithObserver(slog.NewJSONHandler(&logs, nil),
+				func(class, _, _, _ string) { classes = append(classes, class) }))
+			store, _ := reviewfeedback.Open(t.TempDir())
+			s := reviewFeedbackSweep{
+				Source: src,
+				Store:  store,
+				Kicker: kicker,
+				Route:  func(owner string) reviewFeedbackRoute { return reviewFeedbackRoute{Agent: owner} },
+				Now:    now,
+				Logger: logger,
+				Limits: wireTestLimits,
+				Owners: map[string]string{
+					"marinatedconcrete/config#1435": "ci-maintainer",
+					"marinatedconcrete/config#1436": "ci-maintainer",
+					"marinatedconcrete/config#1437": "scanner",
+				},
+			}
+
+			res := s.run(context.Background(), parseReviewFeedbackKey)
+			if res.Kicked != 1 || len(kicker.kicks["scanner"]) != 1 {
+				t.Fatalf("res = %+v kicks = %v, want scanner kicked once", res, kicker.kicks)
+			}
+			if got := kicker.attempts["ci-maintainer"]; got != tc.wantAttempt {
+				t.Fatalf("ci-maintainer attempts = %d, want %d", got, tc.wantAttempt)
+			}
+			if len(classes) != tc.wantReports {
+				t.Fatalf("slogfeed reports = %v, want %d", classes, tc.wantReports)
+			}
+			if tc.wantClass != "" && classes[0] != tc.wantClass {
+				t.Fatalf("slogfeed class = %q, want %q", classes[0], tc.wantClass)
+			}
+			if !strings.Contains(logs.String(), `"level":"`+tc.wantLevel+`"`) || !strings.Contains(logs.String(), "review feedback: kick undeliverable, retrying next pass") {
+				t.Fatalf("missing log at %s: %s", tc.wantLevel, logs.String())
+			}
+
+			// Clearing the condition lets both deferred PRs be kicked on the next pass.
+			delete(kicker.err, "ci-maintainer")
+			s.Now = now.Add(time.Minute)
+			res = s.run(context.Background(), parseReviewFeedbackKey)
+			if res.Kicked != 2 || len(kicker.kicks["ci-maintainer"]) != 2 {
+				t.Fatalf("deferred PRs not retried on next pass: res = %+v kicks = %v", res, kicker.kicks)
+			}
+		})
 	}
 }

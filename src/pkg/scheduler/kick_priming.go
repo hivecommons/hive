@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/evidence/complexity"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/knowledge"
@@ -231,12 +232,12 @@ var skillsRegistryDir = "/data/skills"
 // issue/PR lists; without a cap one long skill file could crowd out the actual
 // work queue. Skills are dropped whole (never truncated mid-body) so an agent
 // never receives half an instruction.
-const maxSkillsInjectionBytes = 8192
+const maxSkillsInjectionBytes = skillreg.MaxInjectionBytes
 
-// primeSkills resolves the skills agentName declares in config against the
-// host-local skill registry, falling back to repo-local AGENTS.md skills, and
-// renders them for injection into the kick. A registry skill wins when both
-// sources define the same name.
+// primeSkills resolves the hive-wide default skills (skills.default) plus the
+// skills agentName declares in config against the host-local skill registry,
+// falling back to repo-local AGENTS.md skills, and renders them for injection
+// into the kick. A registry skill wins when both sources define the same name.
 //
 // It is tolerant at every step: no declared skills, missing registry or repo
 // files, and names with no matching skill all yield "" rather than an error, so
@@ -271,6 +272,7 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 			requested = spec.Skills
 		}
 	}
+	requested = s.cfg.Skills.EffectiveSkills(requested)
 	if len(requested) == 0 {
 		return ""
 	}
@@ -421,6 +423,19 @@ func (s *Scheduler) PrimeWorkflowDispatch(msg KickMessage, d github.WorkflowDisp
 		msg.Message = inj.Section + "\n\n" + msg.Message
 	}
 	return msg
+}
+
+// PrimeComplexityDelta prepends the advisory complexity and static-warning
+// delta for the PR's head (hivecommons/hive#21516) to a reviewer or author
+// kick, so both sides see what the change did to the touched Go files. It
+// is information only: no gate reads it. A nil or empty delta leaves the
+// message unchanged.
+func PrimeComplexityDelta(message string, d *complexity.Delta) string {
+	section := d.Section()
+	if section == "" {
+		return message
+	}
+	return section + "\n" + message
 }
 
 func (s *Scheduler) primeKnowledgeStatsForWorkflow(agentName string, issues []github.Issue, workflow string) knowledgeInjection {

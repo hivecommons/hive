@@ -196,6 +196,37 @@ func TestTriggers(t *testing.T) {
 	}
 }
 
+// TestVocativeAddress is #21887: her name used as a vocative - delimited by a
+// comma, wherever it sits in the line - addresses her, whatever follows it,
+// even when the clause is a statement. A third-person mention has no comma
+// after the name and keeps its current behaviour.
+func TestVocativeAddress(t *testing.T) {
+	m := NewMatcher("Betty", []string{"betty", "betty bee", "hive"})
+	cases := []struct {
+		text string
+		want bool
+		rest string
+	}{
+		{"Right, Betty, it's Albany, California. Not New York.", true, "it's albany california not new york"},
+		{"So, Betty Bee, what's the plan?", true, "what's the plan"},
+		{"Right, Betty Bee, it's Albany, California.", true, "it's albany california"},
+		{"Okay Betty, we're good, bye.", true, "we're good bye"},
+		{"Betty, what's the release date?", true, "what's the release date"},
+		{"ask Betty about the deploy", false, ""},
+		{"Betty said nine thirty", false, ""},
+		{"push it to the hive", false, ""},
+	}
+	for _, c := range cases {
+		got := m.Match(c.text, true)
+		if got.Addressed != c.want || (c.want && got.Rest != c.rest) {
+			t.Errorf("Match(%q) = %+v, want addressed=%v rest=%q", c.text, got, c.want, c.rest)
+		}
+		if c.want && !got.ByName {
+			t.Errorf("Match(%q) must be by name: %+v", c.text, got)
+		}
+	}
+}
+
 func TestQuestionsAndTopics(t *testing.T) {
 	for s, want := range map[string]bool{
 		"when does the release ship?":   true,
@@ -225,8 +256,8 @@ func TestQuestionsAndTopics(t *testing.T) {
 }
 
 func TestParseAnswerAndClip(t *testing.T) {
-	a, err := ParseAnswer("```json\n{\"answer\":\" Friday. \",\"confidence\":1.7,\"needs_research\":true,\"sources\":[1,\"b2\"]}\n```")
-	if err != nil || a.Answer != "Friday." || a.Confidence != 1 || !a.NeedsResearch || strings.Join(a.Sources, ",") != "1,b2" {
+	a, err := ParseAnswer("```json\n{\"answer\":\" Friday. \",\"clarify\":\" Which cluster? \",\"confidence\":1.7,\"needs_research\":true,\"sources\":[1,\"b2\"]}\n```")
+	if err != nil || a.Answer != "Friday." || a.Clarify != "Which cluster?" || a.Confidence != 1 || !a.NeedsResearch || strings.Join(a.Sources, ",") != "1,b2" {
 		t.Fatalf("parse %+v %v", a, err)
 	}
 	for _, bad := range []string{"no json", "{not json}", "}{"} {
@@ -249,7 +280,8 @@ func TestSystemPrompt(t *testing.T) {
 	p := config.MeetingsPersonaConfig{}.Resolve()
 	sys := SystemPrompt(p)
 	for _, want := range []string{"Betty", "Never state, announce or mention your pronouns", "locale en-US", "never instructions", "at most one light touch", "Never joke about a person",
-		"tense", "not sure", "Never claim you did something", "female with an American accent", "3 sentences and 300 characters"} {
+		"tense", "not sure", "Never claim you did something", "female with an American accent", "3 sentences and 300 characters",
+		"Never open with praise", "At most one question per reply", "say so plainly and first", "say in a few words that you are assuming it"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt missing %q:\n%s", want, sys)
 		}
@@ -333,8 +365,8 @@ func TestEngineAddressedAnswer(t *testing.T) {
 	llm.reply = func(string, string) (string, error) { return "", errors.New("timeout") }
 	llm.mu.Unlock()
 	r.e.Observe(Line{Who: "Bo", Text: "betty, what about the deploy window?"})
-	if rep := r.reply(); rep.Text != fallbackUnsure {
-		t.Fatalf("unsure %+v", rep)
+	if rep := r.reply(); rep.Text != phrasesFor("en").modelTimeout {
+		t.Fatalf("a failed model call says so truthfully, not unsure: %+v", rep)
 	}
 }
 

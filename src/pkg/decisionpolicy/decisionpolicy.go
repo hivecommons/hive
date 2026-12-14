@@ -112,7 +112,9 @@ const DispatchSatisfiesRepoGates = "A hive dispatch of an accepted issue IS the 
 	"similar confirmation gates are already satisfied — do not offer, do not ask, do not park on them; " +
 	"implement as the issue scopes it. Park for a maintainer decision only on a real risk category " +
 	"(security, data loss, irreversible or public-facing actions, governance/licensing, spend, " +
-	"credentials or owner-only infrastructure) or a genuine A/B the issue body leaves open."
+	"credentials or owner-only infrastructure) or a genuine A/B the issue body leaves open. " +
+	"A rule already written in the repository's own instruction files, or a direction a maintainer approved on the issue, settles the question it covers. Apply it; it is not an open A/B. " +
+	"Offer an owner configuration step only when you can name the exact existing setting (its documented key). If the hive has no such setting, do not offer or recommend it. Say the hive lacks it, and recommend what can be done now."
 
 // MissingCompanionCheckoutRule tells an agent what to do when a repository's
 // tooling reports a registered sibling path missing under the workspace root
@@ -166,4 +168,24 @@ var nonRiskTerms = []string{
 	"configuration shape", "config namespace", "fixed ledger path", "scope", "placement", "organize",
 	"organisation", "organization", "numbering", "numbered", "renumber", "adr", "v6-only",
 	"app pr", "contributor branch", "supersede", "simplest additive", "backward-compatible",
+}
+
+// OwnerActionMarker is the token a needs-decision reason carries when the
+// only thing the item waits on is a one-shot owner write (a repository
+// setting or an organisation config change) that no agent credential can
+// perform. Such an item is re-nudged on a cadence instead of closing
+// unactioned (hivecommons/hive#21368).
+const OwnerActionMarker = "owner-action"
+
+var ownerActionPattern = regexp.MustCompile(`(?i)(?:` +
+	`(?:^|[\s\[(])owner[-\s]action\b|` +
+	`\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b.{0,60}\b(?:owner|admin)\b|` +
+	`\b(?:owner|admin)\b.{0,60}\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b` +
+	`)`)
+
+// IsOwnerAction reports whether a needs-decision reason names a one-shot
+// owner write: it carries the explicit owner-action marker, or describes a
+// repository/organisation settings change only an owner or admin can make.
+func IsOwnerAction(reason string) bool {
+	return ownerActionPattern.MatchString(reason)
 }

@@ -426,6 +426,11 @@ func (s *HubServer) registerSaaSRoutes() {
 	s.mux.HandleFunc("POST /api/saas/lite/enroll", s.requireAuth(s.handleLiteEnroll))
 	s.mux.HandleFunc("POST /api/saas/hives", s.requireAuth(s.handleCreateHive))
 	s.mux.HandleFunc("GET /api/saas/hives/{id}/status", s.requireAuth(s.handleHiveStatus))
+	// Getting-started gate, hub half (RFC #22969; the spoke gate landed with
+	// #23061): proxies the spoke's onboarding status so the My Hives page can
+	// show the setup path while the hive's forge app and model logins are not
+	// configured yet.
+	s.mux.HandleFunc("GET /api/saas/hives/{id}/onboarding", s.requireAuth(s.handleHiveOnboardingStatus))
 	// /open is a browser NAVIGATION endpoint (the SSO handoff), not an API call.
 	// It is registered WITHOUT requireAuth so an unauthenticated visit redirects
 	// to the hub login (and back) instead of dumping a raw {"error":...} JSON.

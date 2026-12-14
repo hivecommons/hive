@@ -232,7 +232,7 @@ func TestCustomersSweepMakesNoGitHubCall(t *testing.T) {
 		t.Fatal("no customers service")
 	}
 	t.Cleanup(stop)
-	b.customers = svc
+	b.customers.Store(svc)
 
 	for i := 0; i < 2; i++ {
 		b.runCustomersSweep(context.Background(), src.cfg)
@@ -276,7 +276,7 @@ func TestCustomersSweepMakesNoGitHubCall(t *testing.T) {
 	if len(store.People()) != 4 {
 		t.Fatal("a sweep ran with customers.enabled off")
 	}
-	b.customers = nil
+	b.customers.Store(nil)
 	b.runCustomersSweep(context.Background(), src.cfg) // no store: must not panic
 	b.runCustomersSweep(context.Background(), nil)
 }

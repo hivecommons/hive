@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -321,7 +322,7 @@ func TestAgentAuthState_CopilotCredentials(t *testing.T) {
 	if len(paths) < 4 || paths[0] != cfg {
 		t.Fatalf("agentCopilotConfigPaths should prefer HOME config; got %v, want first %q", paths, cfg)
 	}
-	if !containsPath(paths, sharedCopilotConfigPath) {
+	if !slices.Contains(paths, sharedCopilotConfigPath) {
 		t.Fatalf("agentCopilotConfigPaths should retain shared fallback; got %v", paths)
 	}
 

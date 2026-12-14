@@ -339,6 +339,11 @@ type Options struct {
 	// BaseSyncEnabled reports whether the owner enabled
 	// review.contributor_prs.base_sync for a repo. Nil is disabled.
 	BaseSyncEnabled func(repo string) bool
+	// BaseSyncSuperseded reports whether an open hive adoption copy
+	// supersedes repo#number (stagelabels.Store.BaseSyncSupersededBy):
+	// the hive then never updates the PR's branch itself
+	// (hivecommons/hive#23328). Nil reads as never.
+	BaseSyncSuperseded func(repo string, number int) bool
 	// BranchUpdater is the GitHub write surface used for owner-gated fork
 	// base sync and stale-head notes. Nil makes Route fall back to comments
 	// and kicks only.
@@ -699,6 +704,25 @@ func baseSyncEnabled(opts Options, repo string) bool {
 func tryOwnerGatedBaseSync(ctx context.Context, env *turn.SessionEnvelope, pr *github.PullRequest, opts Options, now time.Time, delta *Stats) (*Outcome, bool) {
 	if !pr.FromFork || !needsBaseSync(pr) || !baseSyncEnabled(opts, pr.Repo) || !pr.MaintainerCanModify || opts.BranchUpdater == nil {
 		return nil, false
+	}
+	if opts.BaseSyncSuperseded != nil && opts.BaseSyncSuperseded(pr.Repo, pr.Number) {
+		return nil, false
+	}
+	// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated base
+	// the merge queue re-tests on the current base, so the owner-gated sync
+	// would only restart the PR's CI; enforce leaves the branch behind and
+	// the ordinary follow-up events carry on. Like the push relay's guard
+	// (#22648) the writer consults the verdict only in enforce, the only
+	// mode that refuses a base sync.
+	if qs, ok := opts.BranchUpdater.(interface {
+		QueueAwareBaseSyncEnforced() bool
+		ShouldSkipBaseSync(context.Context, github.BaseSyncCandidate) github.BaseSyncDecision
+	}); ok && qs.QueueAwareBaseSyncEnforced() {
+		if d := qs.ShouldSkipBaseSync(ctx, github.BaseSyncCandidate{
+			Repo: pr.Repo, Base: pr.BaseRef, Number: pr.Number, MergeState: pr.MergeableState,
+		}); d.Skip {
+			return nil, false
+		}
 	}
 	if env.Variables[varBaseSyncSuccessPrefix+baseHeadKey(pr)] != "" || env.Variables[varBaseSyncConflictPrefix+pr.BaseSHA] != "" || env.Variables[varBaseSyncStalePrefix+baseHeadKey(pr)] != "" {
 		return nil, false

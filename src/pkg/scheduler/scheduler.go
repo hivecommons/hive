@@ -19,6 +19,15 @@ import (
 
 type Scheduler struct {
 	surgeDuration func() (time.Duration, bool)
+	// nativeStacks reports whether GitHub native stacks are available
+	// (SetNativeStacksAvailable); nil means unavailable, so dependent work
+	// is held as before (hivecommons/hive#22846).
+	nativeStacks func() bool
+	// relayOpened reports whether the relay's ownership record says the
+	// relay opened repo#number (SetRelayOpenedPRLookup); nil means no
+	// record, so only App-authored PRs are stack prerequisites
+	// (hivecommons/hive#22907).
+	relayOpened func(repo string, number int) bool
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).
@@ -54,6 +63,8 @@ type Scheduler struct {
 	agentsMdWarned            sync.Map
 	auditFunc                 AuditFunc
 	advisoryFunc              AdvisoryFunc
+	classifierAdvisoryFunc    ClassifierAdvisoryFunc
+	classifierVerdicts        classifierVerdictCache
 	classifierUnavailableFunc func(error)
 	// classifierBlockedKickFunc is told the agent whose kick fail-closed
 	// withheld while the classifier was failing, so the dashboard alert can
@@ -73,6 +84,9 @@ type Scheduler struct {
 	// classifierPassTimeouts counts timeouts in a row this pass; at
 	// classifierPassStopTimeouts it sets classifierPassErr.
 	classifierPassTimeouts int
+	// classifierBudgetWarned is set once this pass logged the WARN for a spent
+	// per-pass call limit; resetClassifierBudget clears it (#23722).
+	classifierBudgetWarned bool
 	// classifierQuotaWarnedDay is the UTC day the daily-quota WARN was last
 	// logged, so it is logged once per day.
 	classifierQuotaWarnedDay string
@@ -87,6 +101,9 @@ type Scheduler struct {
 	// atomic for the same reason as newReleases.
 	reviewDispatch atomic.Pointer[reviewDispatchHolder]
 	prAuthors      PRAuthorLookup
+	// timeoutLookup feeds the recent-timed-out-runs postmortem
+	// (kick_timeouts.go). Nil disables the section.
+	timeoutLookup TimeoutLookup
 	// newReleases feeds ${NEW_RELEASES} (new_releases.go); atomic because
 	// template substitution may run with s.mu held.
 	newReleases atomic.Pointer[newReleasesHolder]
@@ -107,7 +124,7 @@ type Scheduler struct {
 	deferredKicks      map[string]func(string)
 	firstScanDeferred  map[string]bool
 	ioscanWarned       sync.Map
-	lastClassifierErr  atomic.Value // string: latest fail-closed classifier error
+	lastClassifierErr  atomic.Value // classifierErrState: latest fail-closed classifier error
 
 	// supervisorLastKicks is keyed by cadence target and guarded by mu.
 	supervisorLastKicks map[string]supervisorKick
@@ -117,6 +134,14 @@ type Scheduler struct {
 	sourceMemory     *ioscan.SourceMemory
 	sourceMemoryOnce sync.Once
 	mu               sync.RWMutex
+
+	// bundleLedger holds the living work bundles renewed at each kick
+	// (workbundle_lease.go, #22411); it guards itself, never with mu.
+	bundleLedger bundleLedger
+	// familyStacks remembers the family sibling offered as the next stack
+	// layer until its PR is open (stack_family.go, #22848); it guards
+	// itself, never with mu.
+	familyStacks familyStackLedger
 }
 
 // SetRunTriageDeps attaches the narrow surfaces the scheduler needs for the

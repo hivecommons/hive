@@ -1,0 +1,104 @@
+# Daily CephFS usage report (hivecommons/hive#20927). Read-only by default;
+# see README.md for apply, verify and every knob.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ceph-usage-report
+  namespace: hive-ceph-report
+  labels:
+    owner: hive
+    app.kubernetes.io/name: ceph-usage-report
+spec:
+  schedule: "23 6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ceph-usage-report
+        spec:
+          serviceAccountName: ceph-usage-report
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: report
+              # Rewritten by kustomization.yaml `images:`; set it to the image
+              # of the rook-ceph-tools deployment (README.md).
+              image: ceph-tools
+              command: ["python3", "/opt/report/report.py"]
+              env:
+                - name: HOME
+                  value: /tmp
+                # Read natively by the ceph CLI: authenticate as the read-only
+                # report user with the keyring from the Secret.
+                - name: CEPH_ARGS
+                  value: "--conf /etc/ceph-report/ceph.conf --keyring /etc/ceph-report/keyring --id hive-usage-report"
+                - name: REPORT_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: REPORT_CONFIGMAP
+                  value: ceph-usage-report
+                - name: CEPH_FS
+                  value: ""
+                - name: TOP_NAMESPACES
+                  value: "15"
+                - name: OSD_WARN_PERCENT
+                  value: "75"
+                # Off by default. When "true", removes orphan subvolumes that
+                # hold 0 bytes and are older than ORPHAN_MIN_AGE_DAYS (never
+                # below 7). Needs a keyring with `mgr 'allow rw'`.
+                - name: DELETE_EMPTY_ORPHANS
+                  value: "false"
+                - name: ORPHAN_MIN_AGE_DAYS
+                  value: "7"
+                - name: NTFY_SERVER
+                  valueFrom:
+                    secretKeyRef:
+                      name: ceph-usage-report-ntfy
+                      key: server
+                      optional: true
+                - name: NTFY_TOPIC
+                  valueFrom:
+                    secretKeyRef:
+                      name: ceph-usage-report-ntfy
+                      key: topic
+                      optional: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/report
+                  readOnly: true
+                - name: ceph
+                  mountPath: /etc/ceph-report
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: ceph-usage-report-script
+            - name: ceph
+              secret:
+                secretName: ceph-usage-report-keyring
+                defaultMode: 0440
+            - name: tmp
+              emptyDir: {}

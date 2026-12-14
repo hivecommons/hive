@@ -216,6 +216,19 @@ func TestPlukPipePaneCmdOmpPointsAtShippedPatterns(t *testing.T) {
 	}
 }
 
+func TestPlukPipePaneCmdPiPointsAtShippedPatterns(t *testing.T) {
+	logFile := plukSessionLogPath(plukRunDir, "hive-pi")
+	cmd := plukPipePaneCmd("/usr/bin/pluk", "hive-pi", "pi", logFile)
+
+	want := "--patterns-dir=" + shellQuote(plukPatternsDir)
+	if !strings.Contains(cmd, want) {
+		t.Fatalf("pi command lacks the shell-quoted %s operand: %s", want, cmd)
+	}
+	if !strings.HasSuffix(cmd, ">> "+shellQuote(logFile)) {
+		t.Fatalf("the redirect must stay last: %s", cmd)
+	}
+}
+
 func TestPlukPipePaneCmdOtherBackendsOmitPatternsDir(t *testing.T) {
 	cmd := plukPipePaneCmd("/usr/bin/pluk", "s", "claude", "/var/run/pluk/logs/s.jsonl")
 	if strings.Contains(cmd, "--patterns-dir") {

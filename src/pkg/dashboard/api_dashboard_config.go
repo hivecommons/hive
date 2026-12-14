@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,25 @@ type dashboardSettingsPayload struct {
 	IssueBands              dashboardIssueBandsPayload   `json:"issue_bands"`
 	StageTracker            dashboardStageTrackerPayload `json:"stage_tracker"`
 	Sessions                dashboardSessionsPayload     `json:"sessions"`
+	// SkinsPolicy is the owner-facing half of dashboard.skins (RFC #22969
+	// S-11): viewer choice, allowed sources, tier, channel and auto-update.
+	// The saved documents and selections are edited through /api/skins, so a
+	// policy save can never disturb a stored look.
+	SkinsPolicy dashboardSkinsPolicyPayload `json:"skins_policy"`
+	// EffectiveModels is dashboard.effective_models (#21606).
+	EffectiveModels dashboardEffectiveModelsPayload `json:"effective_models"`
+}
+
+// dashboardSkinsPolicyPayload is dashboard.skins' policy block as the Skins
+// tab reads and writes it. The values are the CONFIGURED ones, not the
+// ...OrDefault resolutions, so an unset field keeps following its default and
+// the tab shows the default beside the empty control.
+type dashboardSkinsPolicyPayload struct {
+	ViewerChoice   *bool    `json:"viewer_choice"`
+	AllowedSources []string `json:"allowed_sources"`
+	MinTier        string   `json:"min_tier"`
+	Channel        string   `json:"channel"`
+	AutoUpdate     string   `json:"auto_update"`
 }
 
 type dashboardIssueBandsPayload struct {
@@ -48,6 +68,16 @@ type dashboardSessionsPayload struct {
 	// Autostart is dashboard.sessions.autostart (the SAVED value; an unset key
 	// reads as its default, on). HIVE_SESSIONS_AUTOSTART overrides it.
 	Autostart *bool `json:"autostart"`
+	// Publish is dashboard.sessions.publish (the SAVED value; an unset key
+	// reads as its default, off). Owner-only like every field here.
+	// HIVE_SESSIONS_PUBLISH overrides it (#23355).
+	Publish *bool `json:"publish"`
+	// PublishEffective and PublishSource are response-only: the value the
+	// publish routes enforce and what decided it (config.SessionsPublishSource*:
+	// "env", "config" or "default"), so neither the dialog nor the admin MCP
+	// presents a saved value the variable overrides as the one in effect.
+	PublishEffective bool   `json:"publish_effective"`
+	PublishSource    string `json:"publish_source,omitempty"`
 	// EnvOverride is response-only: true when HIVE_SESSIONS_ENABLED holds a
 	// recognised boolean, so the saved toggle is not what decides.
 	EnvOverride bool `json:"env_override,omitempty"`
@@ -56,13 +86,17 @@ type dashboardSessionsPayload struct {
 func dashboardSessionsResponse(cfg *config.Config) dashboardSessionsPayload {
 	s := cfg.Dashboard.Sessions
 	enabled, maxSessions, maxPerUser, idle := s.EnabledOrDefault(), s.MaxSessions, s.MaxPerUser, s.IdleTTLHours
-	autostart := s.AutostartOrDefault()
+	autostart, publish := s.AutostartOrDefault(), s.PublishOrDefault()
+	publishEffective, publishSource := cfg.SessionsPublishSetting()
 	return dashboardSessionsPayload{
-		Autostart:    &autostart,
-		Enabled:      &enabled,
-		MaxSessions:  &maxSessions,
-		MaxPerUser:   &maxPerUser,
-		IdleTTLHours: &idle,
+		Autostart:        &autostart,
+		Publish:          &publish,
+		PublishEffective: publishEffective,
+		PublishSource:    publishSource,
+		Enabled:          &enabled,
+		MaxSessions:      &maxSessions,
+		MaxPerUser:       &maxPerUser,
+		IdleTTLHours:     &idle,
 		// HIVE_SESSIONS_ENABLED is the only thing that can make the effective
 		// value differ from the saved one (config.SessionsEnabled).
 		EnvOverride: cfg.SessionsEnabled() != enabled,
@@ -92,6 +126,13 @@ func applyDashboardSessionsSettings(next *config.DashboardConfig, body *dashboar
 	if body.Autostart != nil {
 		autostart := *body.Autostart
 		next.Sessions.Autostart = &autostart
+	}
+	// publish_effective and publish_source are response-only and ignored here.
+	// The publish routes read the live config, so a saved change applies to
+	// the next publish request without a restart.
+	if body.Publish != nil {
+		publish := *body.Publish
+		next.Sessions.Publish = &publish
 	}
 	if body.MaxSessions != nil {
 		next.Sessions.MaxSessions = *body.MaxSessions
@@ -133,9 +174,47 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 			DoneLabels:    append([]string{}, d.IssueBands.DoneLabels...),
 			StaleDays:     d.IssueBands.StaleDays,
 		},
-		StageTracker: dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
-		Sessions:     dashboardSessionsResponse(cfg),
+		StageTracker:    dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
+		Sessions:        dashboardSessionsResponse(cfg),
+		SkinsPolicy:     dashboardSkinsPolicyResponse(cfg),
+		EffectiveModels: dashboardEffectiveModelsResponse(cfg),
 	}
+}
+
+// dashboardSkinsPolicyResponse copies the configured dashboard.skins policy
+// fields; nil pointers and empty strings mean "the documented default".
+func dashboardSkinsPolicyResponse(cfg *config.Config) dashboardSkinsPolicyPayload {
+	if cfg == nil {
+		return dashboardSkinsPolicyPayload{}
+	}
+	s := cfg.Dashboard.Skins
+	return dashboardSkinsPolicyPayload{
+		ViewerChoice:   s.ViewerChoice,
+		AllowedSources: append([]string{}, s.AllowedSources...),
+		MinTier:        s.MinTier,
+		Channel:        s.Channel,
+		AutoUpdate:     s.AutoUpdate,
+	}
+}
+
+// applyDashboardSkinsPolicySettings copies the fields present in body onto
+// next and validates the result the way config.Validate enforces at boot, so
+// the dialog cannot save a policy the next start would reject.
+func applyDashboardSkinsPolicySettings(next *config.DashboardConfig, body *dashboardSkinsPolicyPayload) error {
+	if body == nil {
+		return nil
+	}
+	if body.ViewerChoice != nil {
+		viewerChoice := *body.ViewerChoice
+		next.Skins.ViewerChoice = &viewerChoice
+	}
+	if body.AllowedSources != nil {
+		next.Skins.AllowedSources = trimNonEmpty(body.AllowedSources)
+	}
+	next.Skins.MinTier = strings.TrimSpace(body.MinTier)
+	next.Skins.Channel = strings.TrimSpace(body.Channel)
+	next.Skins.AutoUpdate = strings.TrimSpace(body.AutoUpdate)
+	return config.ValidateDashboardSkinsPolicy(next.Skins)
 }
 
 func (s *Server) handleDashboardSettingsGet(w http.ResponseWriter, r *http.Request) {
@@ -150,19 +229,21 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var body struct {
-		Port                    *int                          `json:"port"`
-		AgentPollIntervalS      *int                          `json:"agent_poll_interval_s"`
-		ExperimentLab           *bool                         `json:"experiment_lab"`
-		StrategyLab             *bool                         `json:"strategy_lab"`
-		SubscriptionGaugeHeader *bool                         `json:"subscription_gauge_header"`
-		AuthToken               *string                       `json:"auth_token"`
-		AuthorizedUsers         []string                      `json:"authorized_users"`
-		AuthorizedUserNames     map[string]string             `json:"authorized_user_names"`
-		HubProxied              *bool                         `json:"hub_proxied"`
-		GitHubSignIn            *bool                         `json:"github_sign_in"`
-		IssueBands              *dashboardIssueBandsPayload   `json:"issue_bands"`
-		StageTracker            *dashboardStageTrackerPayload `json:"stage_tracker"`
-		Sessions                *dashboardSessionsPayload     `json:"sessions"`
+		Port                    *int                             `json:"port"`
+		AgentPollIntervalS      *int                             `json:"agent_poll_interval_s"`
+		ExperimentLab           *bool                            `json:"experiment_lab"`
+		StrategyLab             *bool                            `json:"strategy_lab"`
+		SubscriptionGaugeHeader *bool                            `json:"subscription_gauge_header"`
+		AuthToken               *string                          `json:"auth_token"`
+		AuthorizedUsers         []string                         `json:"authorized_users"`
+		AuthorizedUserNames     map[string]string                `json:"authorized_user_names"`
+		HubProxied              *bool                            `json:"hub_proxied"`
+		GitHubSignIn            *bool                            `json:"github_sign_in"`
+		IssueBands              *dashboardIssueBandsPayload      `json:"issue_bands"`
+		StageTracker            *dashboardStageTrackerPayload    `json:"stage_tracker"`
+		Sessions                *dashboardSessionsPayload        `json:"sessions"`
+		SkinsPolicy             *dashboardSkinsPolicyPayload     `json:"skins_policy"`
+		EffectiveModels         *dashboardEffectiveModelsPayload `json:"effective_models"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -248,13 +329,28 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if err := applyDashboardSkinsPolicySettings(&next, body.SkinsPolicy); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := applyDashboardEffectiveModelsSettings(&next, body.EffectiveModels); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	publishBefore := cfg.Dashboard.Sessions.PublishOrDefault()
 	cfg.Dashboard = next
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after dashboard settings update", "error", err)
 		jsonError(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
-	s.auditFromRequest(r, "config_dashboard_settings", auditDetail("section", "dashboard"), "")
+	detail := auditDetail("section", "dashboard")
+	if publishAfter := next.Sessions.PublishOrDefault(); publishAfter != publishBefore {
+		// Session publishing lets the hive act with its own GitHub credential,
+		// so the audit entry names the change rather than only the section.
+		detail = auditDetail("section", "dashboard", "sessions.publish", strconv.FormatBool(publishAfter))
+	}
+	s.auditFromRequest(r, "config_dashboard_settings", detail, "")
 	if body.StageTracker != nil {
 		// The tracker payload carries the toast knobs; drop the memoised
 		// body so the next poll sees the new durations.

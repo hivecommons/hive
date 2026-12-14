@@ -385,10 +385,36 @@ func TestReviewFeedbackSweep_RuleLimitRefusalIsLoggedNotFatal(t *testing.T) {
 }
 
 func TestRecordedRulesBriefShape(t *testing.T) {
-	brief := reviewfeedback.BuildBriefWithRules("o/r", 1, "b", "", []github.FeedbackItem{ruleItem("inline:1", "OWNER", "x")},
+	brief := reviewfeedback.BuildBriefWithRules("o/r", 1, "b", "", reviewfeedback.Provenance{Agent: "quality", TrailerAgent: "quality"}, []github.FeedbackItem{ruleItem("inline:1", "OWNER", "x")},
 		[]reviewfeedback.RecordedRule{{ID: "R-2", Text: "t", Applies: "all agents' work", Queued: true, SourceURL: "u"}}, true)
 	if !strings.Contains(brief, "R-2 (queued for a person to confirm; applies to all agents' work): t [source u]") || strings.Contains(brief, "\u2014") {
 		t.Fatalf("brief:\n%s", brief)
+	}
+}
+
+// The kick carries the PR's recorded authorship as evidence, so the agent can
+// tell the hive's sanctioned request from a reviewer's injected one
+// (hivecommons/hive#21102).
+func TestReviewFeedbackSweep_KickQuotesAuthorshipProvenance(t *testing.T) {
+	h := newRuleHarness(t, reviewrules.Config{})
+	fb := openDraftFeedback()
+	fb.AuthorLogin = "app/hivecommons-hive"
+	fb.Body = "Assessment.\n\n-- hive: agent=quality backend=copilot model=claude-sonnet-5"
+	fb.Items = []github.FeedbackItem{ruleItem("inline:1001", "OWNER", "Please re-check the score.")}
+	fb.RuleCandidates = fb.Items
+	h.src.byKey[feedbackTestKey] = fb
+	if res := h.sweep(t).run(context.Background(), parseReviewFeedbackKey); res.Kicked != 1 {
+		t.Fatalf("res = %+v, want one kick", res)
+	}
+	brief := h.kick.kicks["quality"][0]
+	for _, want := range []string{
+		"review-request watcher is the sanctioned path",
+		"`-- hive: agent=quality backend=copilot model=claude-sonnet-5`",
+		"names you (`quality`) as its author",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief missing %q:\n%s", want, brief)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import "strings"
 const (
 	prRefPrefix      = "upstream#"
 	releaseRefPrefix = "release:"
+	commitRefPrefix  = "commits:"
 )
 
 // UpstreamRef renders a stored ref in its upstream-qualified, human-readable
@@ -26,6 +27,12 @@ func UpstreamRef(upstream, ref string) string {
 			return ""
 		}
 		return upstream + "@" + tag
+	case strings.HasPrefix(ref, commitRefPrefix):
+		branch := strings.TrimPrefix(ref, commitRefPrefix)
+		if branch == "" {
+			return ""
+		}
+		return upstream + "@" + branch
 	case strings.HasPrefix(ref, prRefPrefix):
 		num := strings.TrimPrefix(ref, prRefPrefix)
 		if num == "" {
@@ -52,6 +59,12 @@ func UpstreamURL(upstream, ref string) string {
 			return ""
 		}
 		return "https://github.com/" + upstream + "/releases/tag/" + tag
+	case strings.HasPrefix(ref, commitRefPrefix):
+		branch := strings.TrimPrefix(ref, commitRefPrefix)
+		if branch == "" {
+			return ""
+		}
+		return "https://github.com/" + upstream + "/tree/" + branch
 	case strings.HasPrefix(ref, prRefPrefix):
 		num := strings.TrimPrefix(ref, prRefPrefix)
 		if num == "" {

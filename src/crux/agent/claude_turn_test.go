@@ -467,7 +467,7 @@ func TestDeliverKickLocked_ClaudeHeadlessRoutesToTurnRunner(t *testing.T) {
 		var typed []string
 		termSeams(m).sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
 
-		if err := m.deliverKickLocked(agent, "analyze coverage", "send-kick"); err != nil {
+		if err := deliverKickHeld(m, agent, "analyze coverage", "send-kick"); err != nil {
 			t.Fatalf("clear=%v: deliverKickLocked: %v", clear, err)
 		}
 		if len(typed) != 1 {
@@ -512,7 +512,7 @@ func TestDeliverKickLocked_ClaudeHeadlessFollowsPaneAfterLiveToggleOff(t *testin
 	var typed []string
 	termSeams(m).sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
 
-	if err := m.deliverKickLocked(agent, "analyze coverage", "send-kick"); err != nil {
+	if err := deliverKickHeld(m, agent, "analyze coverage", "send-kick"); err != nil {
 		t.Fatalf("deliverKickLocked: %v", err)
 	}
 	if len(typed) != 1 || !strings.Contains(typed[0], " "+ClaudeTurnSubcommand+" ") {
@@ -545,7 +545,7 @@ func TestDeliverKickLocked_ClaudeHeadlessRefusesUnbuiltCommand(t *testing.T) {
 	termSeams(m).sendKeys = func(_ *AgentProcess, keys ...string) { typed = append(typed, keys...) }
 	termSeams(m).sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
 
-	err := m.deliverKickLocked(agent, "analyze coverage", "send-kick")
+	err := deliverKickHeld(m, agent, "analyze coverage", "send-kick")
 	if !errors.Is(err, errClaudeHeadlessNotLaunched) {
 		t.Fatalf("deliverKickLocked err = %v, want errClaudeHeadlessNotLaunched", err)
 	}

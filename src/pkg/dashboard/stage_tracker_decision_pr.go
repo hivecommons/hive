@@ -575,16 +575,11 @@ func decisionLeadFixerExhaustedContributor(opts []StageTrackerDecisionOption) []
 }
 
 // decisionFixerExhaustedFinding is the reviewer's last finding in one line
-// for the fixer-exhausted question: the verdict's human summary or
-// question, else the caption's dash clause.
+// for the fixer-exhausted question: the verdict's blocking summary or
+// finding, else the caption's dash clause.
 func decisionFixerExhaustedFinding(it StageTrackerItem, verdict *review.Aggregate) string {
-	if verdict != nil {
-		if s := decisionFirstNonEmpty(verdict.HumanSummaries); s != "" {
-			return stageTrackerFirstLine(s)
-		}
-		if q := strings.TrimSpace(verdict.DecisionQuestion); q != "" {
-			return stageTrackerFirstLine(q)
-		}
+	if s := stageTrackerFixerExhaustedSummary(verdict); s != "" {
+		return s
 	}
 	if _, after, ok := strings.Cut(it.Caption, " — "); ok {
 		return strings.TrimSpace(after)

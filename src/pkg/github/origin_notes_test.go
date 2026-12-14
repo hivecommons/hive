@@ -24,6 +24,7 @@ func TestOriginFooterNote(t *testing.T) {
 		ok   bool
 	}{
 		{"plain note with footer", "Looked at this; the flake is in the retry loop." + testOriginFooter, "Looked at this; the flake is in the retry loop.", true},
+		{"plain identity note with footer", "Looked at this." + strings.Replace(testOriginFooter, "🐝 **Hive Agent**", "**Hive Agent**", 1), "Looked at this.", true},
 		{"multi-line note", "First line.\n\nSecond paragraph." + testOriginFooter, "First line.\n\nSecond paragraph.", true},
 		{"crlf body", strings.ReplaceAll("Note here."+testOriginFooter, "\n", "\r\n"), "Note here.", true},
 		{"no footer", "Just a comment.", "", false},

@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +57,65 @@ func TestContributorDisconnect_ReleasesIssueClaim(t *testing.T) {
 	}
 	if lease.claimedBy != "" || !lease.claimExpiresAt.IsZero() || lease.claimPosted {
 		t.Fatalf("lease still mirrors a released claim: by=%q until=%v posted=%v", lease.claimedBy, lease.claimExpiresAt, lease.claimPosted)
+	}
+}
+
+// disconnectReleaseLevels records the level of every "task released on
+// disconnect" log line.
+type disconnectReleaseLevels struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (r *disconnectReleaseLevels) Enabled(context.Context, slog.Level) bool { return true }
+func (r *disconnectReleaseLevels) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *disconnectReleaseLevels) WithGroup(string) slog.Handler            { return r }
+func (r *disconnectReleaseLevels) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message == "[contribute-ws] task released on disconnect" {
+		r.mu.Lock()
+		r.levels = append(r.levels, rec.Level)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+// A disconnect release that survives the grace window is the relay failing
+// to come back, not a hub fault (#4260), and the booking is recorded in the
+// activity feed, audit log and run log. It must log below Warn: at Warn the
+// fleet self-report feed filed it as unclassified_error_repeated whenever
+// one contributor flapped (10 releases in 10m, #23496), even though #19357
+// had already kept resumed flaps out of the warning. The booking itself is
+// unchanged.
+func TestContributorDisconnect_ReleaseLogsBelowWarn(t *testing.T) {
+	runLog := shortDisconnectGrace(t, 0)
+	hub, s, _ := claimsHub(t)
+	drainGraceBookings(t, hub)
+	setStatusIssues(s, intgIssue(7, "flappy", "someone", nil))
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "repires", ContributorID: "c-repires", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Number != 7 {
+		t.Fatalf("assignment = %+v, want #7", msg)
+	}
+	task := &WSTaskAssign{TaskID: msg.TaskID, Repo: "myorg/repo1", Number: 7, Key: "myorg/repo1#7"}
+
+	levels := &disconnectReleaseLevels{}
+	hub.logger = slog.New(levels)
+	hub.bookAbandonmentAfterGrace(c, task, time.Now().Add(-time.Minute))
+
+	levels.mu.Lock()
+	got := append([]slog.Level(nil), levels.levels...)
+	levels.mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("disconnect release logged %d time(s) at %v, want exactly once", len(got), got)
+	}
+	if got[0] >= slog.LevelWarn {
+		t.Fatalf("disconnect release logged at %v, want below Warn so the self-report feed does not file it", got[0])
+	}
+	if n := abandonedRowsFor(t, runLog, task.TaskID); n != 1 {
+		t.Fatalf("abandoned run rows = %d, want 1: the booking must survive the demotion", n)
 	}
 }
 

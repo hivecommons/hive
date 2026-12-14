@@ -221,8 +221,8 @@ func TestSSEHandlerEmitsGapFrameAfterDrops(t *testing.T) {
 
 	// Two events the client will never see. broadcast is synchronous, so both
 	// drops are recorded by the time addActivity returns.
-	hub.addActivity("lost-one", "picked up", "contributor", "claude", "sonnet", "", "acme/repo#1")
-	hub.addActivity("lost-two", "picked up", "contributor", "claude", "sonnet", "", "acme/repo#2")
+	hub.addActivity("lost-one", "picked up", "contributor", "claude", "sonnet", "", "", "acme/repo#1")
+	hub.addActivity("lost-two", "picked up", "contributor", "claude", "sonnet", "", "", "acme/repo#2")
 	if got := sub.dropped.Load(); got != 2 {
 		t.Fatalf("dropped = %d after two broadcasts into a full channel, want 2", got)
 	}
@@ -393,8 +393,8 @@ func TestSSEHealthyStreamCarriesSeqAndNoGap(t *testing.T) {
 
 	// Two events BEFORE anyone connects, so the hello frame has a non-zero
 	// position to report.
-	hub.addActivity("early", "joined", "contributor", "claude", "sonnet", "", "")
-	hub.addActivity("early", "left", "contributor", "claude", "sonnet", "", "")
+	hub.addActivity("early", "joined", "contributor", "claude", "sonnet", "", "", "")
+	hub.addActivity("early", "left", "contributor", "claude", "sonnet", "", "", "")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -407,7 +407,7 @@ func TestSSEHealthyStreamCarriesSeqAndNoGap(t *testing.T) {
 	}()
 	waitFor(t, func() bool { return hub.sse.count() == 1 }, "subscriber to register")
 
-	hub.addActivity("live", "picked up", "contributor", "claude", "sonnet", "", "acme/repo#7")
+	hub.addActivity("live", "picked up", "contributor", "claude", "sonnet", "", "", "acme/repo#7")
 	waitFor(t, func() bool { return strings.Contains(rec.BodyString(), `"username":"live"`) }, "the live event to stream")
 
 	frames := sseFrames(t, rec.BodyString())

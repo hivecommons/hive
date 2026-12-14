@@ -15,6 +15,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/issueshape"
 )
 
 // acmmEvalTestLogger returns a quiet logger for these tests.
@@ -1408,6 +1409,129 @@ func TestUniversalCriteria_CodeStyleConfigNames(t *testing.T) {
 		cache := map[string]map[string]bool{"": {name: true}, "config/checkstyle": {}}
 		if !s.checkCriterion(context.TODO(), "o", "r", c, cache) {
 			t.Errorf("%s should satisfy the code style criterion", name)
+		}
+	}
+}
+
+// acmmTestCriterion returns the universal criterion with id.
+func acmmTestCriterion(t *testing.T, id string) *ACMMCriterion {
+	t.Helper()
+	for i := range universalCriteria {
+		if universalCriteria[i].ID == id {
+			return &universalCriteria[i]
+		}
+	}
+	t.Fatalf("criterion %s missing from universalCriteria", id)
+	return nil
+}
+
+// TestACMMIssueContent_GuidesContributorAgent (#22275): a gap issue names one
+// recommended file, says what must not change, gives a check the agent can
+// run, and still passes CreateIssue's placeholder guard (#22269).
+func TestACMMIssueContent_GuidesContributorAgent(t *testing.T) {
+	for _, tc := range []struct {
+		id, file string
+	}{
+		{"acmm:prereq-code-style", ".editorconfig"},
+		{"acmm:prereq-pr-template", ".github/pull_request_template.md"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			c := acmmTestCriterion(t, tc.id)
+			title, body := acmmIssueContent(c)
+
+			if !strings.HasPrefix(body, "**Summary:** ") {
+				t.Errorf("body does not open with a one-line summary:\n%s", body)
+			}
+			if i, j := strings.Index(body, "**Summary:**"), strings.Index(body, "## ACMM Gap:"); i < 0 || j < 0 || i > j {
+				t.Errorf("summary must come before the ACMM metadata:\n%s", body)
+			}
+			if got := strings.Count(body, "**Recommended file:**"); got != 1 {
+				t.Errorf("body names %d recommended files, want 1:\n%s", got, body)
+			}
+			if !strings.Contains(body, "**Recommended file:** `"+tc.file+"`") {
+				t.Errorf("body does not recommend %s:\n%s", tc.file, body)
+			}
+			// The full pattern list is kept, folded away.
+			if !strings.Contains(body, "<details>") || !strings.Contains(body, "</details>") {
+				t.Errorf("pattern list is not folded into a <details> block:\n%s", body)
+			}
+			for _, p := range c.Patterns {
+				if !strings.Contains(body, "`"+p+"`") {
+					t.Errorf("body lost pattern %q", p)
+				}
+			}
+
+			i := strings.Index(body, "### Do not change")
+			if i < 0 {
+				t.Fatalf("body has no \"Do not change\" section:\n%s", body)
+			}
+			doNotChange := body[i:]
+			if end := strings.Index(doNotChange[len("### Do not change"):], "### "); end >= 0 {
+				doNotChange = doNotChange[:len("### Do not change")+end]
+			}
+			for _, want := range []string{".github/workflows/", "Existing files", "Other files from the ACMM pattern list"} {
+				if !strings.Contains(doNotChange, want) {
+					t.Errorf("\"Do not change\" section lacks %q:\n%s", want, doNotChange)
+				}
+			}
+
+			if !strings.Contains(body, "### Check") || !strings.Contains(body, "git status --short") {
+				t.Errorf("body has no git status --short check step:\n%s", body)
+			}
+
+			for _, text := range []string{title, body} {
+				if span, ok := issueshape.UnsubstitutedTemplatePlaceholder(text); ok {
+					t.Errorf("gap issue carries placeholder %q that CreateIssue refuses", span)
+				}
+			}
+		})
+	}
+
+	codeStyle := acmmTestCriterion(t, "acmm:prereq-code-style")
+	if _, body := acmmIssueContent(codeStyle); !strings.Contains(body, "linter or formatter") {
+		t.Errorf("code-style gap issue does not warn off linter and formatter configs:\n%s", body)
+	}
+	prTemplate := acmmTestCriterion(t, "acmm:prereq-pr-template")
+	if _, body := acmmIssueContent(prTemplate); !strings.Contains(body, "**The hive reads this file.**") ||
+		!strings.Contains(body, "do not invent commands") {
+		t.Errorf("PR-template gap issue does not say the hive reads it:\n%s", body)
+	}
+	if _, body := acmmIssueContent(codeStyle); strings.Contains(body, "**The hive reads this file.**") {
+		t.Errorf("code-style gap issue says the hive reads a file it does not read")
+	}
+}
+
+// TestACMMIssueRecommendationsSatisfyCriterion: an agent that adds exactly
+// the recommended file must close the gap, and the file must not be a
+// workflow, which agents cannot push.
+func TestACMMIssueRecommendationsSatisfyCriterion(t *testing.T) {
+	for id, rec := range acmmIssueRecommendations {
+		c := acmmTestCriterion(t, id)
+		matched := false
+		for _, p := range c.Patterns {
+			if p == rec.file || (strings.HasSuffix(p, "/") && strings.HasPrefix(rec.file, p)) {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("%s: recommended file %s matches none of its patterns %v", id, rec.file, c.Patterns)
+		}
+		if strings.HasPrefix(rec.file, ".github/workflows/") {
+			t.Errorf("%s: recommends workflow %s, which agents cannot push", id, rec.file)
+		}
+	}
+}
+
+// TestACMMIssueContent_EveryGapIssueHasDoNotChangeAndCheck: the standard
+// sections appear on every gap issue, not only the recommended ones.
+func TestACMMIssueContent_EveryGapIssueHasDoNotChangeAndCheck(t *testing.T) {
+	for i := range universalCriteria {
+		c := &universalCriteria[i]
+		_, body := acmmIssueContent(c)
+		for _, want := range []string{"**Summary:** ", "### Do not change", ".github/workflows/", "git status --short"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: gap issue lacks %q", c.ID, want)
+			}
 		}
 	}
 }

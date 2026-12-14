@@ -44,10 +44,13 @@ func TestStartProvisionWatcher(t *testing.T) {
 		ID: "prov1", Owner: "alice", Status: "provisioning", ClusterID: "hive-oke",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
-	// A timed-out provisioning hive -> should flip to error.
+	// A provisioning hive whose attempt ran and is past the timeout -> error.
+	// The attempt marker is what makes it eligible for the timeout: a
+	// never-attempted record is requeued instead (see the recovery tests).
 	saveSaaSHive(&SaaSHive{
 		ID: "prov-timeout", Owner: "alice", Status: "provisioning", ClusterID: "hive-oke",
-		CreatedAt: time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
+		CreatedAt:          time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
+		ProvisionAttemptAt: time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
 	})
 
 	s := &HubServer{logger: slog.Default(), clusters: map[string]ClusterConfig{"hive-oke": {ID: "hive-oke", InCluster: true}}}

@@ -100,6 +100,23 @@ func TestSweepIssueUnparkCommandsListIssuesError(t *testing.T) {
 	}
 }
 
+// A repository whose issue list returns 404 (deleted, renamed or no longer
+// readable) is skipped without failing the pass (hivecommons/hive#22706).
+func TestSweepIssueUnparkCommandsListIssuesNotFoundIsSkipped(t *testing.T) {
+	s := &unparkFailServer{failPath: "issues", failMethod: http.MethodGet, failStatus: http.StatusNotFound,
+		issue: parkedIssue(1), permission: "write"}
+	server := newUnparkFailServer(t, s)
+	c := newTestClient(t, server, "org", []string{"repo"})
+
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
+	if err != nil {
+		t.Fatalf("a missing repository must not fail the pass, got %v", err)
+	}
+	if result == nil || result.Seen != 0 {
+		t.Fatalf("expected an empty result, got %+v", result)
+	}
+}
+
 // One repository whose open-issue list fails must not hold up label
 // approval in the repositories configured after it, and the pass still
 // reports the failure so the scheduler logs it.

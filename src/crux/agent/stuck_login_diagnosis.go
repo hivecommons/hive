@@ -2,10 +2,63 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux/claude"
 )
+
+// logTokenRestartGiveUp latches the token-restart give-up, records the
+// diagnosis as the agent's LastError and logs the WARN that feeds the
+// agent_login_restart_gave_up selfreport.
+//
+// The WARN carries the evidence a reader of that report cannot fetch
+// (#23412): the login line the detector matched and a bounded tail of the
+// pane it was matched in. The diagnosis alone ended in "check the CLI's own
+// output in the agent terminal", which nobody triaging a fleet report can
+// open, so a report whose credential files both look correct said nothing
+// about what the CLI actually printed. The slog feed scrubs and bounds the
+// attributes before storage; `token=` query values are redacted here as well
+// because the local log line is not stored through that feed.
+func (m *Manager) logTokenRestartGiveUp(agent *AgentProcess, tail []string, now time.Time) {
+	agent.tokenRestartGaveUp = true
+	diag := m.diagnoseStuckLogin(agent)
+	agent.LastError = diag
+	loginLine, _ := loginPromptLine(tail)
+	m.logger.Warn("giving up on token-triggered restart: the agent is still at a login prompt",
+		"agent", agent.Name,
+		"backend", effectiveBackend(agent),
+		"attempts", agent.tokenRestartAttempts,
+		"restarts_24h", agent.tokenRestartsInWindow(now),
+		"window_max", tokenRestartWindowMax,
+		"login_line", redactTokenQueryValues(strings.TrimSpace(loginLine)),
+		"diagnosis", diag,
+		"pane_tail", redactTokenQueryValues(truncateTail(strings.Join(tail, "\n"), startupKickDropPaneTailRunes)),
+	)
+}
+
+// claudeProviderCheckSentence states the provider's last live verdict on
+// credPath (#18732's per-file cache), so a diagnosis of "both files look
+// correct" also says whether the server accepted the token, could not be
+// asked, or has not been asked. It reports only what the cache recorded and
+// draws no conclusion from it.
+func (m *Manager) claudeProviderCheckSentence(credPath string) string {
+	m.mu.RLock()
+	var verdict claude.CredentialVerdict
+	var detail string
+	checked := false
+	if entry := m.claudeLogin.verified[credPath]; entry != nil && !entry.at.IsZero() {
+		verdict, detail, checked = entry.verdict, entry.detail, true
+	}
+	m.mu.RUnlock()
+	if !checked {
+		return " No live provider check of this credential is on record."
+	}
+	if detail == "" {
+		return fmt.Sprintf(" The provider's last live check of this credential was %s.", verdict)
+	}
+	return fmt.Sprintf(" The provider's last live check of this credential was %s (%s).", verdict, detail)
+}
 
 // diagnoseStuckLogin explains why an agent is still sitting at a login prompt
 // after the token-triggered restart has been tried and has not worked.
@@ -79,8 +132,8 @@ func (m *Manager) diagnoseStuckLogin(agent *AgentProcess) string {
 				"by the hive process (normal when the agent's CLI owns it at 0600), so whether it carries "+
 				"a signed-in identity cannot be determined from here — the agent itself may read it fine. "+
 				"Check the agent terminal before treating this as a permission problem. "+
-				"See hivecommons/hive#4596",
-			credPath, session.Path)
+				"See hivecommons/hive#4596.",
+			credPath, session.Path) + m.claudeProviderCheckSentence(credPath)
 
 	case credValid && session.State == claudeSessionSignedIn:
 		// Both files look right, so the cause is elsewhere (a CLI that read
@@ -90,14 +143,15 @@ func (m *Manager) diagnoseStuckLogin(agent *AgentProcess) string {
 		return fmt.Sprintf(
 			"credential at %s is valid and the session state at %s carries a signed-in identity, yet the "+
 				"agent is still at a login prompt after %d restarts. Both files look correct, so the cause "+
-				"is not on-disk state; check the CLI's own output in the agent terminal",
-			credPath, session.Path, tokenRestartMaxAttempts)
+				"is not on-disk state; check the CLI's own output in the agent terminal (the give-up log line "+
+				"carries the login line the detector matched and the pane tail).",
+			credPath, session.Path, tokenRestartMaxAttempts) + m.claudeProviderCheckSentence(credPath)
 
 	case credValid:
 		return fmt.Sprintf(
 			"credential at %s is present and valid, but the Claude session state at %s could not be "+
-				"classified (%s). The agent is still at a login prompt after %d restarts",
-			credPath, session.Path, session.State, tokenRestartMaxAttempts)
+				"classified (%s). The agent is still at a login prompt after %d restarts.",
+			credPath, session.Path, session.State, tokenRestartMaxAttempts) + m.claudeProviderCheckSentence(credPath)
 
 	default:
 		// configHasTokens() gated the restart on the SHARED path, which this

@@ -70,6 +70,19 @@ type sessionSeed struct {
 	user    string
 	files   []sessionSeedFile
 	waiting []inbox.Item
+	// repo is the repository a session created for this seed opens in,
+	// when the items unanimously name a managed one (their spek_rfc route
+	// repository): sessionSeedDefaultRepo. Empty means no default, and
+	// the create falls back to the hive's configured workspace repo.
+	repo string
+	// guidance is the spek guidance Send (api_sessions_guidance.go) of a
+	// session created with this seed. It is sent in the same Send as the
+	// seed instruction, ahead of it, so the agent's first message already
+	// names the source material (#21996): queued on its own it reached the
+	// agent first, alone, and the agent asked the person what to spec before
+	// the Inbox item arrived. Empty for a seed into a session that is
+	// already running.
+	guidance string
 }
 
 func (sd *sessionSeed) waitingKeys() []string {
@@ -130,6 +143,7 @@ func (s *Server) prepareSessionSeed(w http.ResponseWriter, r *http.Request, user
 		byKey[it.Key()] = it
 	}
 	seed := &sessionSeed{user: user}
+	var itemRepos []string
 	seen := map[string]bool{}
 	now := time.Now().UTC()
 	for _, ref := range refs {
@@ -155,6 +169,9 @@ func (s *Server) prepareSessionSeed(w http.ResponseWriter, r *http.Request, user
 			jsonError(w, msg, http.StatusNotFound)
 			return nil, false
 		}
+		if st := it.Routes[inbox.DestSpekRFC]; st != nil && strings.TrimSpace(st.Repo) != "" {
+			itemRepos = append(itemRepos, st.Repo)
+		}
 		c, err := svc.Content(ctx, it)
 		if err != nil {
 			jsonError(w, "reading "+key+": "+err.Error(), http.StatusBadGateway)
@@ -177,7 +194,33 @@ func (s *Server) prepareSessionSeed(w http.ResponseWriter, r *http.Request, user
 		}
 		seed.files = append(seed.files, s.renderSessionSeedFile(it, c, user, now))
 	}
+	seed.repo = s.sessionSeedDefaultRepo(itemRepos)
 	return seed, true
+}
+
+// sessionSeedDefaultRepo returns the one repository every seeded item
+// names (its spek_rfc route repository) when that repository is one the
+// hive offers sessions in, in the hive's canonical spelling. Items that
+// name no repository do not block a default; items that disagree, or name
+// a repository the hive does not manage, yield "" so the create keeps its
+// configured default rather than guessing.
+func (s *Server) sessionSeedDefaultRepo(repos []string) string {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	canonical := ""
+	for _, repo := range repos {
+		managed, ok := s.deps.Config.NormalizeSessionsWorkspaceRepo(repo)
+		if !ok {
+			return ""
+		}
+		if canonical == "" {
+			canonical = managed
+		} else if canonical != managed {
+			return ""
+		}
+	}
+	return canonical
 }
 
 // sessionSeedCanWait reports whether an item without text will get one from
@@ -247,11 +290,19 @@ func (s *Server) deliverSessionSeedFiles(rt SessionRuntime, st *sessionStore, id
 			return sessionSeedResult{}, fmt.Errorf("writing %s into the session: %w", f.rel, err)
 		}
 	}
-	text, err := crux.SanitizeUserSessionInput(inbox.SessionInstruction(seed.rels()))
+	instruction := inbox.SessionInstruction(seed.rels())
+	if seed.guidance != "" {
+		instruction = seed.guidance + " " + instruction
+	}
+	text, err := crux.SanitizeUserSessionInput(instruction)
 	if err != nil {
 		return sessionSeedResult{}, err
 	}
-	item, pos, ok := s.enqueueSessionInput(rec.ID, sessionQueueItem{User: seed.user, Text: text, Submit: true})
+	// A seed is a person's request that arrives unattended, so its Send also
+	// takes the first ready prompt the startup detector reports
+	// (StartupReady) instead of waiting out the fail-open deadline behind a
+	// pane the idle heuristic cannot read; it still fails open, never drops.
+	item, pos, ok := s.enqueueSessionInput(rec.ID, sessionQueueItem{User: seed.user, Text: text, Submit: true, StartupReady: true})
 	if !ok {
 		return sessionSeedResult{}, errSessionSeedQueueFull
 	}
@@ -259,6 +310,11 @@ func (s *Server) deliverSessionSeedFiles(rt SessionRuntime, st *sessionStore, id
 	s.touchSession(st, rec.ID)
 	if svc := s.deps.Inbox; svc != nil {
 		for _, f := range seed.files {
+			if f.item.Source == "" || f.item.ID == "" {
+				// A jam session's seed file (api_sessions_jam.go) has no
+				// Inbox item behind it to mark or share.
+				continue
+			}
 			if err := svc.MarkSession(f.item, rec.ID, rec.Name); err != nil && s.logger != nil {
 				s.logger.Warn("sessions: marking inbox item routed failed", "item", f.item.Key(), "session", rec.ID, "error", err)
 			}

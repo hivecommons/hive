@@ -29,6 +29,7 @@ type evidenceServer struct {
 	failPR       bool
 	failFiles    bool
 	failReviews  bool
+	issueStatus  map[string]int // "owner/repo#n" -> forced HTTP error status
 }
 
 func (s *evidenceServer) client(t *testing.T) *github.Client {
@@ -84,6 +85,10 @@ func (s *evidenceServer) client(t *testing.T) *github.Client {
 				return
 			}
 			key := fmt.Sprintf("%s/%s#%d", owner, repo, n)
+			if status, forced := s.issueStatus[key]; forced {
+				http.Error(w, `{"message":"issue boom"}`, status)
+				return
+			}
 			issue, ok := s.issues[key]
 			if !ok {
 				http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
@@ -302,18 +307,37 @@ func TestFetchIntentIssueTexts_InvalidDefaultRepoSkipsRef(t *testing.T) {
 	}
 }
 
+func TestFetchIntentIssueTexts_MissingIssueSkipped(t *testing.T) {
+	srv := &evidenceServer{
+		issues: map[string]map[string]any{
+			"acme/widgets#12": {"number": 12, "title": "later", "body": "ok"},
+			// acme/widgets#99 intentionally missing -> 404
+		},
+		issueStatus: map[string]int{"acme/widgets#98": http.StatusGone},
+	}
+	client := srv.client(t)
+
+	out, err := fetchIntentIssueTexts(context.Background(), client, "acme/widgets", "Fixes #99, refs #98, refs #12")
+	if err != nil {
+		t.Fatalf("fetchIntentIssueTexts: %v", err)
+	}
+	if len(out) != 1 || out[0].Title != "later" {
+		t.Errorf("out = %+v, want the issue after the skipped refs", out)
+	}
+}
+
 func TestFetchIntentIssueTexts_LookupErrorReturnsPartial(t *testing.T) {
 	srv := &evidenceServer{
 		issues: map[string]map[string]any{
 			"acme/widgets#12": {"number": 12, "title": "first", "body": "ok"},
-			// acme/widgets#99 intentionally missing -> 404
 		},
+		issueStatus: map[string]int{"acme/widgets#99": http.StatusInternalServerError},
 	}
 	client := srv.client(t)
 
 	out, err := fetchIntentIssueTexts(context.Background(), client, "acme/widgets", "Fixes #12, refs #99")
 	if err == nil {
-		t.Fatal("expected error for missing linked issue, got nil")
+		t.Fatal("expected error for failed linked issue lookup, got nil")
 	}
 	if len(out) != 1 || out[0].Title != "first" {
 		t.Errorf("out = %+v, want the one successfully fetched issue", out)

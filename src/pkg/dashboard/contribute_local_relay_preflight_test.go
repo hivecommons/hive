@@ -65,6 +65,71 @@ func writeFakeBin(t *testing.T, dir, name, body string) {
 	}
 }
 
+func TestInstanceTmuxSessionNamesAvoidTargetSeparatorsAndCollisions(t *testing.T) {
+	seen := map[string]string{}
+	for _, name := range []string{"bluefin", "acme.prod", "acme_prod", "acme_2eprod", "acme_5fprod"} {
+		out, code := runLocalRelayLib(t, "", `hive_instance_tmux_session "`+name+`"`)
+		session := strings.TrimSpace(out)
+		if code != 0 || !strings.HasPrefix(session, "hive-") || strings.ContainsAny(session, ".:") {
+			t.Fatalf("instance %q produced unusable session %q (exit %d)", name, session, code)
+		}
+		if previous, ok := seen[session]; ok {
+			t.Fatalf("instances %q and %q share session %q", previous, name, session)
+		}
+		seen[session] = name
+	}
+}
+
+// Profile names are unique case-insensitively, so every spelling must address
+// one instance: one config dir, container and tmux session.
+func TestInstanceNamesAreValidatedAndLowercased(t *testing.T) {
+	for _, name := range []string{"Acme.Prod", "ACME.prod", "acme.prod"} {
+		out, code := runLocalRelayLib(t, "", `hive_instance_name "`+name+`"`)
+		if code != 0 || strings.TrimSpace(out) != "acme.prod" {
+			t.Fatalf("hive_instance_name %q = %q (exit %d), want acme.prod", name, strings.TrimSpace(out), code)
+		}
+	}
+	for _, name := range []string{"", ".", "..", "acme/prod", "acme prod", strings.Repeat("a", 65)} {
+		out, code := runLocalRelayLib(t, "", `hive_instance_name "`+name+`"`)
+		if code == 0 || !strings.Contains(out, "Invalid hive profile name") {
+			t.Fatalf("hive_instance_name %q accepted (exit %d, output %q)", name, code, out)
+		}
+	}
+}
+
+// Every named-instance recipe derives its paths and names from
+// hive_instance_name, and the local branch addresses its tmux session exactly:
+// tmux falls back to prefix matching, so `-t hive-acme` reaches hive-acme-2.
+func TestInstanceRecipesUseNormalisedNamesAndExactTmuxTargets(t *testing.T) {
+	src := justfileSource(t)
+	for _, recipe := range []string{
+		"contribute-hive-instance", "contribute-status", "contribute-watch",
+		"contribute-hive-instance-command", "contribute-stop",
+	} {
+		start := justRecipeStart(src, recipe)
+		if start < 0 {
+			t.Fatalf("%s recipe not found in the Justfile", recipe)
+		}
+		body := src[start+1:]
+		if end := strings.Index(body, "\n\n"); end >= 0 {
+			body = body[:end]
+		}
+		if !strings.Contains(body, `hive_instance_name "{{`) {
+			t.Errorf("%s does not normalise its instance name with hive_instance_name", recipe)
+		}
+		for _, raw := range []string{"instances/{{instance}}", "instances/{{profile}}", "hive-contributor-{{instance}}"} {
+			if strings.Contains(body, raw) {
+				t.Errorf("%s uses the typed name in %q", recipe, raw)
+			}
+		}
+	}
+	for _, line := range strings.Split(src, "\n") {
+		if strings.Contains(line, "tmux ") && strings.Contains(line, `-t "$TMUX_SESSION"`) {
+			t.Errorf("tmux call targets the relay session by prefix: %s", strings.TrimSpace(line))
+		}
+	}
+}
+
 func TestLocalSandboxPreflightFailsOnAppArmorRestrictedHost(t *testing.T) {
 	bin := t.TempDir()
 	argsLog := filepath.Join(bin, "bwrap.args")
@@ -221,8 +286,8 @@ func TestContributeStopStopsTheRecordedLocalRelayAndItsTmuxSession(t *testing.T)
 		t.Fatalf("pid record still present after stop: %v", err)
 	}
 	raw, _ := os.ReadFile(tmuxLog)
-	if !strings.Contains(string(raw), "kill-session -t hive-claude-9dc7") {
-		t.Fatalf("tmux session was not killed; tmux calls: %q", raw)
+	if !strings.Contains(string(raw), "kill-session -t =hive-claude-9dc7") {
+		t.Fatalf("tmux session was not killed by its exact name; tmux calls: %q", raw)
 	}
 
 	// Nothing recorded: reports not-running and touches nothing.
@@ -303,7 +368,7 @@ func TestLocalRelayRecipesUseThePreflightAndStopHelpers(t *testing.T) {
 		t.Errorf("the sandbox preflight must run before the relay starts and readiness is printed (preflight=%d relay=%d ready=%d)", preflight, relayStart, ready)
 	}
 
-	start := strings.Index(src, "\ncontribute-stop:")
+	start := justRecipeStart(src, "contribute-stop")
 	if start < 0 {
 		t.Fatal("contribute-stop recipe not found in the Justfile")
 	}

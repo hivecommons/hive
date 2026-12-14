@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
@@ -37,8 +38,11 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 			return "", fmt.Errorf("forge issue %s#%d no longer open", repo, number)
 		}
 		if fresh {
-			if !contributor && holder != "" && strings.EqualFold(github.ParseFiledForHelpMarker(issue.Body), holder) {
-				return github.ClaimBlockReasonFiledForHelpPrefix + holder, nil
+			if !contributor && holder != "" {
+				off, after := cfg.Project.EffectiveFiledForHelpRelease()
+				if github.FiledForHelpRefusal(github.ParseFiledForHelpMarker(issue.Body), holder, off, after, issue.CreatedAt, time.Now()) != "" {
+					return github.ClaimBlockReasonFiledForHelpPrefix + holder, nil
+				}
 			}
 			prs, err := adapter.ListOpenChangeRequests(ctx, repo)
 			if err != nil {
@@ -77,16 +81,19 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 				return claims.HumanClaimReason("human claim label", ""), nil
 			}
 		}
-		// Every contributor on this repository shares one Forgejo user
-		// (forgejo.integration.contributor_login), and the relay never
-		// assigns or comments /claim as it. A claim by that user is any
-		// contributor's, so it is ignored rather than allowed to block the
-		// issue for everyone.
-		shared := ""
-		if cfg.Forgejo.Integration != nil {
-			shared = strings.TrimSpace(cfg.Forgejo.Integration.ContributorLogin)
+		// A per-contributor Forgejo user
+		// (forgejo.integration.contributor_identities) names one person, so
+		// their assignment or /claim is a real signal and counts (#21125).
+		// The shared contributor_login is any contributor's, so it is still
+		// ignored rather than allowed to block the issue for everyone.
+		sharedLogin := ""
+		if in := cfg.Forgejo.Integration; in != nil {
+			sharedLogin = strings.TrimSpace(in.ContributorLogin)
 		}
-		isShared := func(login string) bool { return shared != "" && strings.EqualFold(strings.TrimSpace(login), shared) }
+		isShared := func(login string) bool {
+			login = strings.TrimSpace(login)
+			return login != "" && sharedLogin != "" && strings.EqualFold(login, sharedLogin)
+		}
 		for _, assignee := range issue.Assignees {
 			if !isShared(assignee) {
 				return claims.HumanClaimReason("assignee", assignee), nil

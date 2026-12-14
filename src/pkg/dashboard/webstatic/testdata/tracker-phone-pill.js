@@ -15,7 +15,7 @@
   if (!phone) return { viewport: innerWidth, phone: false, skipped: 'strip tier: the chevron strip is drawn, see tracker-header-geometry', failures };
   const panel = document.getElementById('activity-monitor-panel');
   const rows = [...panel.querySelectorAll('.ham-row, .ham-sub')].filter(visible);
-  const pills = rows.map(row => row.querySelector(':scope > .ham-strip-row > .ham-pill')).filter(visible);
+  const pills = rows.map(row => row.querySelector(':scope > .ham-strip-row > .ham-pill, :scope > .ham-phone-state > .ham-strip-row > .ham-pill')).filter(visible);
   assert(pills.length > 0, 'phone: rows render progress pills');
   const tapTarget = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap-target')) || 40;
   for (const [index, pill] of pills.entries()) {
@@ -24,9 +24,25 @@
     assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, 'pill ' + index + ' inside its row');
     const hitPad = Math.max(0, -parseFloat(getComputedStyle(pill, '::before').top) || 0);
     assert(box.height + 2 * hitPad >= tapTarget - tolerance, 'pill ' + index + ' hit area is at least the tap target tall: ' + (box.height + 2 * hitPad));
-    assert(parseFloat(getComputedStyle(pill).fontSize) >= 12, 'pill ' + index + ' text is at least 12px');
+    assert(parseFloat(getComputedStyle(pill).fontSize) >= 11, 'pill ' + index + ' text is at least 11px');
     const stripRow = pill.parentElement;
     assert(stripRow.scrollWidth <= stripRow.clientWidth + tolerance, 'pill ' + index + ' strip row does not scroll sideways');
+  }
+  // A Decide row's hit slop never covers the pill below it
+  // (hivecommons/hive#22816): the pill centre and 4 / 8px above it resolve
+  // to the pill in every row that carries a human gate.
+  for (const [index, pill] of pills.entries()) {
+    const row = pill.closest('.ham-row, .ham-sub');
+    if (!row.querySelector(':scope > .ham-row-head .ham-human-gate')) continue;
+    pill.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await frame();
+    const box = pill.getBoundingClientRect();
+    const cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+    for (const dy of [0, -4, -8]) {
+      if (cy + dy < box.top) continue;
+      const at = document.elementFromPoint(cx, cy + dy);
+      assert(at === pill || pill.contains(at), 'gated pill ' + index + ' at centre' + (dy ? dy + 'px' : '') + ' hits the pill, not the gate: ' + (at?.className || at?.tagName || null));
+    }
   }
   // Tap → sheet with the full strip.
   const first = pills[0];

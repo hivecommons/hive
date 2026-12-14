@@ -472,6 +472,47 @@ func (h *ContributeWSHub) observeCandidateDependencies(sweep *contributorAdmissi
 	return obs
 }
 
+// withGitHubNativeDependencies folds a GitHub-backed candidate's native
+// "blocked by" edges (#9839) into its bead-ledger observation (#22618). The
+// enumerator already read those edges from GitHub, so a missing bead record
+// must not erase them: with no record the candidate's own identity becomes the
+// observed record, which is what keeps convergence.Evaluate from admitting it
+// as declaring no dependencies.
+//
+// An edge whose key is not a readable "repo#N" issue identity is UNKNOWN, not
+// satisfied: the candidate is withheld with dependency_unknown naming that
+// edge, and the next enumeration (which re-reads the blocker list) is what
+// clears it. A candidate with no native edges is returned untouched.
+func withGitHubNativeDependencies(obs convergence.Observation, candidate contributorAdmissionCandidate) convergence.Observation {
+	if len(candidate.dependsOn) == 0 {
+		return obs
+	}
+	if !obs.Found {
+		obs.Found = true
+		obs.RecordID = candidate.repoFull + "#" + strconv.Itoa(candidate.number)
+	}
+	for i, edge := range candidate.dependsOn {
+		id := strings.TrimSpace(edge.Key)
+		status := convergence.ConditionFalse
+		detail := "GitHub blocked-by issue is still open"
+		if edge.Resolved {
+			status = convergence.ConditionTrue
+			detail = "GitHub blocked-by issue is closed"
+		}
+		if normalizeIssueIdentity(id) == "" {
+			status = convergence.ConditionUnknown
+			detail = "GitHub blocked-by edge has no readable issue identity"
+			if id == "" {
+				id = "blocked-by[" + strconv.Itoa(i) + "]"
+			}
+		}
+		obs.Dependencies = append(obs.Dependencies, convergence.Dependency{
+			ID: id, Status: status, Detail: detail,
+		})
+	}
+	return obs
+}
+
 // beadSatisfied reports whether a dependency bead is in a terminal state.
 //
 // This is the deliberately narrow legacy projection the design contract calls

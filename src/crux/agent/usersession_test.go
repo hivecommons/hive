@@ -317,8 +317,12 @@ func TestUserSessionStartLaunchesBareCLIWithoutBypassFlagsOrShell(t *testing.T) 
 			t.Fatalf("%s: respawn has no -- separator: %v", v.id, respawn)
 		}
 		argv := respawn[idx+1:]
-		if len(argv) != 1 || argv[0] != "/usr/bin/"+v.binary {
-			t.Errorf("%s: pane command = %v, want only the bare binary", v.id, argv)
+		want := []string{"/usr/bin/" + v.binary}
+		if v.id == "codex" {
+			want = append(want, "-c", codexNoDaemonConfig)
+		}
+		if strings.Join(argv, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: pane command = %v, want %v", v.id, argv, want)
 		}
 		for _, a := range respawn {
 			if strings.Contains(a, "allow-all") || strings.Contains(a, "bypass") || strings.Contains(a, "yolo") ||
@@ -415,6 +419,24 @@ func TestUserSessionProbe(t *testing.T) {
 	}
 	if p := r.Probe("not-an-id"); p.Exists {
 		t.Errorf("invalid id probed as existing")
+	}
+}
+
+// A probe that fails for any reason other than tmux saying the session is gone
+// must be unknown, so reconcile never ends a live session on a transient error.
+func TestUserSessionProbeTransientFailureIsUnknown(t *testing.T) {
+	f := &fakeTmux{handler: func(args []string) ([]byte, error) {
+		return []byte("tmux display-message: server busy\n"), errors.New("signal: killed")
+	}}
+	r := newTestSessionRuntime(t, f, nil)
+	if p := r.Probe(testSessionID); !p.Unknown {
+		t.Errorf("timed-out probe not reported as unknown: %+v", p)
+	}
+	f.handler = func(args []string) ([]byte, error) {
+		return nil, errors.New("tmux display-message: exit status 1: can't find session: " + UserSessionTmuxName(testSessionID))
+	}
+	if p := r.Probe(testSessionID); p.Unknown || p.Exists {
+		t.Errorf("confirmed-absent session not reported as gone: %+v", p)
 	}
 }
 

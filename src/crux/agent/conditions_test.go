@@ -4,6 +4,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/config"
 )
 
 // conditionObservation is one Observe call the runtime forwarded to its
@@ -92,6 +95,35 @@ func recordConditions(t *testing.T, m *Manager) *conditionRecorder {
 	m.SetConditionReporter(rec)
 	t.Cleanup(func() { m.SetConditionReporter(nil) })
 	return rec
+}
+
+func TestRemovedAgentsClearCavemanCondition(t *testing.T) {
+	for _, reconcile := range []bool{false, true} {
+		name := "remove"
+		if reconcile {
+			name = "reconcile"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
+			m := NewManager(map[string]config.AgentConfig{
+				"scanner": {Backend: "claude"},
+				"quality": {Backend: "claude"},
+			}, discardLogger(), ProjectContext{})
+			rec := recordConditions(t, m)
+			m.observeCondition(crux.ClassCavemanPluginMissing, "scanner", "missing", "")
+			m.observeCondition(crux.ClassCavemanPluginMissing, "quality", "missing", "")
+
+			if reconcile {
+				m.ReconcileAgents(map[string]config.AgentConfig{"quality": {Backend: "claude"}})
+			} else {
+				m.RemoveAgent("scanner")
+			}
+			active := rec.active(crux.ClassCavemanPluginMissing)
+			if len(active) != 1 || active[0].Key != "quality" {
+				t.Fatalf("remaining caveman conditions = %+v", active)
+			}
+		})
+	}
 }
 
 func TestConditionReporterNilDropsAndRedacts(t *testing.T) {

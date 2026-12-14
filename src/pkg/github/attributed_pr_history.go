@@ -110,12 +110,29 @@ type attributedPRRecord struct {
 	Backend    string        `json:"backend,omitempty"`
 	Model      string        `json:"model,omitempty"`
 	Effort     string        `json:"effort,omitempty"`
+	Advisor    string        `json:"advisor,omitempty"`
+	AdvisorEff string        `json:"advisor_effort,omitempty"`
+	PWPlanner  string        `json:"prewalk_planner,omitempty"`
+	PWPlanEff  string        `json:"prewalk_planner_effort,omitempty"`
+	PWExec     string        `json:"prewalk_executor,omitempty"`
+	PWExecEff  string        `json:"prewalk_executor_effort,omitempty"`
+	OrPlanner  string        `json:"orchestrator_planner,omitempty"`
+	OrPlanEff  string        `json:"orchestrator_planner_effort,omitempty"`
+	OrExec     string        `json:"orchestrator_executor,omitempty"`
+	OrExecEff  string        `json:"orchestrator_executor_effort,omitempty"`
 	State      string        `json:"state,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitzero"`
 	ClosedAt   time.Time     `json:"closed_at,omitzero"`
 	MergedAt   time.Time     `json:"merged_at,omitzero"`
 	Supersedes int           `json:"supersedes,omitempty"`
+	Reverts    string        `json:"reverts,omitempty"`
 	Rework     PRReworkStats `json:"rework,omitzero"`
+	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
+	// fetch reported it (SizeKnown); older records leave them unknown.
+	Additions    int  `json:"additions,omitempty"`
+	Deletions    int  `json:"deletions,omitempty"`
+	ChangedFiles int  `json:"changed_files,omitempty"`
+	SizeKnown    bool `json:"size_known,omitempty"`
 	// ReworkKnown marks Rework as the closed PR's measurement (from the
 	// rework cache or a backfill fetch), not a zero left by a failed fetch.
 	ReworkKnown bool `json:"rework_known,omitempty"`
@@ -137,22 +154,37 @@ func (r *attributedPRRecord) reworkPending() bool {
 
 func (r *attributedPRRecord) pullRequest() PullRequest {
 	return PullRequest{
-		Repo:           r.Repo,
-		Number:         r.Number,
-		Title:          r.Title,
-		URL:            r.URL,
-		Labels:         append([]string(nil), r.Labels...),
-		CreatedAt:      r.CreatedAt,
-		ClosedAt:       r.ClosedAt,
-		MergedAt:       r.MergedAt,
-		State:          r.State,
-		HiveAttributed: true,
-		HiveAgent:      r.Agent,
-		HiveBackend:    r.Backend,
-		HiveModel:      r.Model,
-		HiveEffort:     r.Effort,
-		Supersedes:     r.Supersedes,
-		Rework:         r.Rework,
+		Repo:                           r.Repo,
+		Number:                         r.Number,
+		Title:                          r.Title,
+		URL:                            r.URL,
+		Labels:                         append([]string(nil), r.Labels...),
+		CreatedAt:                      r.CreatedAt,
+		ClosedAt:                       r.ClosedAt,
+		MergedAt:                       r.MergedAt,
+		State:                          r.State,
+		HiveAttributed:                 true,
+		HiveAgent:                      r.Agent,
+		HiveBackend:                    r.Backend,
+		HiveModel:                      r.Model,
+		HiveEffort:                     r.Effort,
+		HiveAdvisor:                    r.Advisor,
+		HiveAdvisorEffort:              r.AdvisorEff,
+		HivePrewalkPlanner:             r.PWPlanner,
+		HivePrewalkPlannerEffort:       r.PWPlanEff,
+		HivePrewalkExecutor:            r.PWExec,
+		HivePrewalkExecutorEffort:      r.PWExecEff,
+		HiveOrchestratorPlanner:        r.OrPlanner,
+		HiveOrchestratorPlannerEffort:  r.OrPlanEff,
+		HiveOrchestratorExecutor:       r.OrExec,
+		HiveOrchestratorExecutorEffort: r.OrExecEff,
+		Supersedes:                     r.Supersedes,
+		Reverts:                        r.Reverts,
+		Rework:                         r.Rework,
+		DiffAdditions:                  r.Additions,
+		DiffDeletions:                  r.Deletions,
+		DiffChangedFiles:               r.ChangedFiles,
+		DiffSizeKnown:                  r.SizeKnown,
 	}
 }
 
@@ -167,12 +199,28 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		Backend:    pr.HiveBackend,
 		Model:      pr.HiveModel,
 		Effort:     pr.HiveEffort,
+		Advisor:    pr.HiveAdvisor,
+		AdvisorEff: pr.HiveAdvisorEffort,
+		PWPlanner:  pr.HivePrewalkPlanner,
+		PWPlanEff:  pr.HivePrewalkPlannerEffort,
+		PWExec:     pr.HivePrewalkExecutor,
+		PWExecEff:  pr.HivePrewalkExecutorEffort,
+		OrPlanner:  pr.HiveOrchestratorPlanner,
+		OrPlanEff:  pr.HiveOrchestratorPlannerEffort,
+		OrExec:     pr.HiveOrchestratorExecutor,
+		OrExecEff:  pr.HiveOrchestratorExecutorEffort,
 		State:      pr.State,
 		CreatedAt:  utcOrZero(pr.CreatedAt),
 		ClosedAt:   utcOrZero(pr.ClosedAt),
 		MergedAt:   utcOrZero(pr.MergedAt),
 		Supersedes: pr.Supersedes,
+		Reverts:    pr.Reverts,
 		Rework:     pr.Rework,
+
+		Additions:    pr.DiffAdditions,
+		Deletions:    pr.DiffDeletions,
+		ChangedFiles: pr.DiffChangedFiles,
+		SizeKnown:    pr.DiffSizeKnown,
 	}
 }
 
@@ -388,7 +436,14 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 			h.dirty = true
 			continue
 		}
+		if !rec.SizeKnown && old.SizeKnown {
+			rec.Additions, rec.Deletions, rec.ChangedFiles, rec.SizeKnown = old.Additions, old.Deletions, old.ChangedFiles, true
+		}
 		if !old.closed() && !rec.closed() {
+			if rec.SizeKnown && !sameAttributedPRSize(old, rec) {
+				old.Additions, old.Deletions, old.ChangedFiles, old.SizeKnown = rec.Additions, rec.Deletions, rec.ChangedFiles, true
+				h.dirty = true
+			}
 			if now.Sub(old.LastSeenAt) >= attributedPRHistoryOpenSeenRefresh {
 				old.LastSeenAt = now.UTC()
 				h.dirty = true
@@ -408,6 +463,10 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 			h.dirty = true
 		}
 	}
+}
+
+func sameAttributedPRSize(a, b *attributedPRRecord) bool {
+	return a.SizeKnown == b.SizeKnown && a.Additions == b.Additions && a.Deletions == b.Deletions && a.ChangedFiles == b.ChangedFiles
 }
 
 func sameAttributedPRRecord(a, b *attributedPRRecord) bool {
@@ -803,6 +862,7 @@ func (c *Client) recordAttributedPRHistory(repo string, prs []PullRequest, rewor
 	if reworkCache == nil {
 		reworkCache = loadPRReworkCache()
 	}
+	c.stampAttributedPRDiffSizes(prs)
 	h.upsert(prs, reworkCache, time.Now())
 }
 
@@ -1028,4 +1088,31 @@ func (c *Client) backfillAttributedPRRework(ctx context.Context, h *attributedPR
 		h.setRework(key, rework, true)
 	}
 	return budget, false, cacheChanged
+}
+
+// stampAttributedPRDiffSizes fills each PR's diff size from the PR detail
+// cache EnrichCIStatus keeps, when the PR does not carry one yet. It makes no
+// GitHub call: a PR never fetched one by one keeps an unknown size, and the
+// history then keeps the size an earlier pass recorded.
+func (c *Client) stampAttributedPRDiffSizes(prs []PullRequest) {
+	if c == nil {
+		return
+	}
+	for i := range prs {
+		if prs[i].DiffSizeKnown || !prs[i].HiveAttributed {
+			continue
+		}
+		if full, ok := c.cachedPRDetailAnyAllowUnknown(prs[i].Repo, prs[i].Number); ok {
+			stampPRDiffSize(&prs[i], full)
+		}
+	}
+}
+
+// stampPRDiffSize copies a single-PR GET's size onto pr; a payload without
+// all three counts (a list payload) leaves pr unchanged.
+func stampPRDiffSize(pr *PullRequest, full *gh.PullRequest) {
+	if pr == nil || full == nil || full.ChangedFiles == nil || full.Additions == nil || full.Deletions == nil {
+		return
+	}
+	pr.DiffAdditions, pr.DiffDeletions, pr.DiffChangedFiles, pr.DiffSizeKnown = full.GetAdditions(), full.GetDeletions(), full.GetChangedFiles(), true
 }

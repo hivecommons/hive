@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // sharedBridgeTargetMode is the mode of a shared XDG bridge target: group-
@@ -34,4 +35,31 @@ func (m *Manager) ensureSharedBridgeTarget(agentName, shared string) {
 		m.logger.Warn("failed to set mode on shared XDG bridge target",
 			"agent", agentName, "dir", shared, "error", err)
 	}
+}
+
+// bridgeXDGDataFile shares one file under the per-agent XDG data home with
+// the shared home, keeping its parent directory per agent.
+func (m *Manager) bridgeXDGDataFile(agentName, home, name string, uid int) {
+	dir := filepath.Dir(name)
+	sharedDir := filepath.Join(agentXDGDataHome(sharedAgentHome), dir)
+	agentDir := filepath.Join(agentXDGDataHome(home), dir)
+	m.ensureSharedBridgeTarget(agentName, sharedDir)
+	if info, err := os.Lstat(agentDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// Legacy whole-directory bridge: it shared the CLI's database and
+		// logs across UIDs. Removing the link touches nothing it pointed at.
+		if rerr := os.Remove(agentDir); rerr != nil {
+			m.logger.Warn("failed to retire legacy shared XDG data bridge",
+				"agent", agentName, "link", agentDir, "error", rerr)
+			return
+		}
+	}
+	if err := mkdirAllNoFollow(sharedAgentHome, agentDir, interactiveHomeDirMode); err != nil {
+		m.logger.Warn("failed to create per-agent XDG data dir",
+			"agent", agentName, "dir", agentDir, "error", err)
+		return
+	}
+	m.ownAgentDir(agentName, agentDir, uid)
+	m.bridgeHomeEntry(agentName,
+		filepath.Join(agentXDGDataHome(home), name),
+		filepath.Join(agentXDGDataHome(sharedAgentHome), name))
 }

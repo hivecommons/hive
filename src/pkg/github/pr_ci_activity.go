@@ -24,6 +24,11 @@ type PRCIActivity struct {
 	// WorkflowApproval names workflow runs on this head that GitHub holds
 	// behind its approve-workflows gate; nil when none were observed.
 	WorkflowApproval *PRWorkflowApproval `json:"workflow_approval,omitempty"`
+	// WorkflowStartupFailures names workflow runs on this head that GitHub
+	// refused to start (startup_failure): they create no check runs, so a
+	// required check they produce is absent for good, not merely not yet
+	// triggered (hivecommons/hive#22916). Nil when none were observed.
+	WorkflowStartupFailures []PRWorkflowStartupFailure `json:"workflow_startup_failures,omitempty"`
 }
 
 type PRActivityCheck struct {

@@ -1,6 +1,8 @@
 package config
 
-import "time"
+import (
+	"time"
+)
 
 // AgentRuntimeConfig is the top-level hive.yaml surface owned by the agent
 // runtime (Crux, hivecommons/hive#13536, stage 1): the agent definitions,
@@ -51,6 +53,9 @@ type AgentRuntimeConfig struct {
 	// RepeatFailure switches on the monitor-only repeated-failing-command
 	// check (#14550). Nil or enabled false leaves it off.
 	RepeatFailure *RepeatFailureConfig `yaml:"repeat_failure,omitempty" json:"repeat_failure,omitempty"`
+	// Skills holds hive-wide skill settings. Zero value: no default skills,
+	// so every agent gets exactly the skills it declares.
+	Skills SkillsConfig `yaml:"skills,omitempty" json:"skills,omitempty"`
 }
 
 // AgentRuntimeGovernorConfig is the slice of `governor:` the agent runtime
@@ -247,6 +252,13 @@ type AgentConfig struct {
 
 	// Phase 2: config-driven agent behavior fields
 	Role string `yaml:"role" json:"role,omitempty"`
+	// QueueEffect is this agent's queue category — produces, resolves or
+	// gates (hivecommons/hive#22460). Empty inherits, in order: its base
+	// agent's queue_effect (replicas, review heads), the built-in default for
+	// its base agent name, then the built-in default for its role (see
+	// Config.AgentQueueEffect). Governor mode policies, Drain mode and the
+	// auto-balancer act on the effective category.
+	QueueEffect string `yaml:"queue_effect,omitempty" json:"queue_effect,omitempty"`
 	// Engine names the experimentation engine an agent with role
 	// experimenter runs (RFC #11585 part 5). Empty on an experimenter means
 	// DefaultExperimentEngine (nous); it is rejected on any other role. See
@@ -439,10 +451,13 @@ type AgentBobConfig struct {
 // reach a different image, a node with accelerator hardware, and operator
 // secrets by reference; Job holds its settings.
 type AgentSandboxConfig struct {
-	Enabled      bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	Image        string            `yaml:"image,omitempty" json:"image,omitempty"`
-	EnvAllowlist []string          `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
-	NetworkMode  string            `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	Enabled      bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Image        string   `yaml:"image,omitempty" json:"image,omitempty"`
+	EnvAllowlist []string `yaml:"env_allowlist,omitempty" json:"env_allowlist,omitempty"`
+	NetworkMode  string   `yaml:"network_mode,omitempty" json:"network_mode,omitempty"`
+	// TimeoutS bounds one whole sandbox kick (setup, agent turn, publish).
+	// Zero uses DefaultSandboxTimeoutS (45m) or AgentSandboxTimeoutEnv; it is
+	// NOT job.ttl_seconds, which only keeps a finished Job for inspection.
 	TimeoutS     int               `yaml:"timeout_s,omitempty" json:"timeout_s,omitempty"`
 	WorkspaceDir string            `yaml:"workspace_dir,omitempty" json:"workspace_dir,omitempty"`
 	Runtime      string            `yaml:"runtime,omitempty" json:"runtime,omitempty"`
@@ -454,9 +469,12 @@ type AgentSandboxConfig struct {
 	// Publish gates what a sandboxed run may publish; see SandboxPublishConfig.
 	Publish *SandboxPublishConfig `yaml:"publish,omitempty" json:"publish,omitempty"`
 	// Preflight (node health) and Setup (workspace setup) run before the agent on the job runtime.
-	Preflight *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
-	Setup     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
-	PidsLimit int                     `yaml:"pids_limit,omitempty" json:"pids_limit,omitempty"` // Podman --pids-limit; <=0 keeps the 4096 default (#19479)
+	Preflight                 *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
+	Setup                     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
+	PidsLimit                 int                     `yaml:"pids_limit,omitempty" json:"pids_limit,omitempty"` // Podman --pids-limit; <=0 keeps the 4096 default (#19479)
+	MaxConcurrent             int                     `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
+	FailedWorkspaceRetentionS int                     `yaml:"failed_workspace_retention_s,omitempty" json:"failed_workspace_retention_s,omitempty"`
+	VenvCache                 *SandboxVenvCacheConfig `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
 }
 
 // SandboxPublishConfig is the deterministic preflight hive runs before it
@@ -505,6 +523,8 @@ type AgentSandboxOverride struct {
 	// Preflight and Setup, when set, replace the global block for this agent; empty lists turn it off.
 	Preflight *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
 	Setup     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
+	// VenvCache overrides the global cache-key files for this agent.
+	VenvCache *SandboxVenvCacheOverride `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
 }
 
 // BobConfig configures the IBM bobshell ("bob") CLI backend. Only the
@@ -617,6 +637,12 @@ type GatewayConfig struct {
 	// hivecommons/hive#18464). YAML-only; omitempty keeps existing files
 	// byte-identical.
 	TrainsOnInputs bool `yaml:"trains_on_inputs,omitempty" json:"trains_on_inputs,omitempty"`
+	// ToolResultMaxBytes caps one tool_result block on a proxy-built inference
+	// request routed through this gateway, measured on the serialized content
+	// (hivecommons/hive#22342). 0 uses the hive-wide
+	// governor.inference_resilience.tool_result_max_bytes, then 32 KiB, so an
+	// existing gateway stays byte-identical.
+	ToolResultMaxBytes int `yaml:"tool_result_max_bytes,omitempty" json:"tool_result_max_bytes,omitempty"`
 }
 
 // GatewayPrices is a gateway's configured price, USD per 1M tokens. The
@@ -709,6 +735,20 @@ type RotationConfig struct {
 	// AgentTiers maps agent name → capability tier ("T1","T2","T3").
 	// Rotation stays within tiers; drops only when nothing has headroom.
 	AgentTiers map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AuthFailover configures opt-in, authentication-triggered backend
+	// failover (#21110). It is independent of Enabled above: quota rotation
+	// and auth failover are separate reasons and each needs its own opt-in.
+	AuthFailover AuthFailoverConfig `yaml:"auth_failover,omitempty" json:"auth_failover,omitempty"`
+	// FallbackLadder lists operator-chosen backend/model targets, in
+	// preference order, that rotation steps an agent down when its provider
+	// is exhausted and no probed provider has headroom (#21342). A target
+	// needs no headroom probe: it counts as available until its own agents
+	// start failing. Empty keeps the previous strand-only behavior.
+	FallbackLadder []RotationFallbackTarget `yaml:"fallback_ladder,omitempty" json:"fallback_ladder,omitempty"`
+	// FallbackHoldS is how long (seconds) an agent stays on a fallback
+	// ladder target before its own backend and model are restored. Default
+	// 3600.
+	FallbackHoldS int `yaml:"fallback_hold_s,omitempty" json:"fallback_hold_s,omitempty"`
 }
 
 // ProviderRotationConfig describes one provider in the rotation set.

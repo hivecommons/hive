@@ -1,0 +1,18 @@
+{
+  "name": "weather question, model call failed on the fallback backend (provider failure, not a knowledge gap)",
+  "meeting_id": "mtg-ec17e317f0bf",
+  "platform": "discord",
+  "question": "what's the weather today in Carmel, New York?",
+  "answer": "Sorry, I'm not sure about that one.",
+  "kind": "voice",
+  "answered": false,
+  "has_context": false,
+  "model_failed": true,
+  "model_ms": 2900,
+  "outcomes": [
+    {"source": "web", "hits": 0, "outcome": "miss"}
+  ],
+  "expected_reason": "provider_failure",
+  "expected_record": true,
+  "expected_file": false
+}

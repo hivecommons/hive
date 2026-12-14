@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/sandbox"
@@ -342,5 +343,58 @@ func TestManagerSandboxKickMessageDirectiveDoesNotAddVerify(t *testing.T) {
 	waitIdle(t, m, "quality")
 	if got := rec.verifyCommands(); len(got) != 0 {
 		t.Fatalf("verify commands = %q, want none", got)
+	}
+}
+
+// hangingVerifyLauncher blocks every verify command until its context ends,
+// standing in for a preflight that never finishes.
+type hangingVerifyLauncher struct {
+	mu   sync.Mutex
+	cmds []string
+}
+
+func (l *hangingVerifyLauncher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Result, error) {
+	l.mu.Lock()
+	l.cmds = append(l.cmds, spec.Command[len(spec.Command)-1])
+	l.mu.Unlock()
+	<-ctx.Done()
+	return sandbox.Result{Stdout: "still collecting\n"}, ctx.Err()
+}
+
+// A verify command that outlives spec.VerifyTimeout must withhold the PR with
+// a "timed out" reason rather than the launcher error, and a blank entry in
+// the list must be skipped without launching anything.
+func TestRunPublishVerifyTimeoutWithholds(t *testing.T) {
+	launcher := &hangingVerifyLauncher{}
+	exec := &SandboxExecutor{Runner: &verifyAwareRunner{}, Launcher: launcher}
+	var res SandboxKickResult
+	reason := exec.runPublishVerify(context.Background(), SandboxKickSpec{
+		Agent: "quality", PublishVerify: []string{"   ", "hang"}, VerifyTimeout: 20 * time.Millisecond,
+	}, t.TempDir(), "basesha", &res)
+
+	if want := "verify failed (2/2): hang timed out after 20ms"; !strings.HasPrefix(reason, want) {
+		t.Fatalf("reason = %q, want prefix %q", reason, want)
+	}
+	if !strings.Contains(reason, "still collecting") {
+		t.Errorf("reason %q does not quote the command output", reason)
+	}
+	if len(launcher.cmds) != 1 || launcher.cmds[0] != "hang" {
+		t.Fatalf("launched %q, want only \"hang\" (blank entry skipped)", launcher.cmds)
+	}
+	if len(res.Verify) != 1 || !res.Verify[0].TimedOut || res.Verify[0].Passed() {
+		t.Fatalf("Verify = %+v, want one timed-out failed result", res.Verify)
+	}
+}
+
+func TestTailRunes(t *testing.T) {
+	if got := tailRunes("short", 10); got != "short" {
+		t.Errorf("tailRunes under max = %q, want unchanged", got)
+	}
+	if got := tailRunes("exact", 5); got != "exact" {
+		t.Errorf("tailRunes at max = %q, want unchanged", got)
+	}
+	// Counts runes, not bytes: a multi-byte tail must not be split.
+	if got := tailRunes("abcdé日本", 3); got != "…é日本" {
+		t.Errorf("tailRunes over max = %q, want %q", got, "…é日本")
 	}
 }

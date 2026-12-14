@@ -38,6 +38,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -196,6 +197,10 @@ func ETagCacheSnapshot() ETagCacheInfo {
 		Evictions:  c.evictions.Load(),
 	}
 }
+
+// ETagCacheEvictions is the number of entries the shared cache has evicted
+// to stay within its bounds since the process started.
+func ETagCacheEvictions() int64 { return sharedETagCache.evictions.Load() }
 
 // ETagCacheUsage reports how full the shared cache is against its bounds:
 // bytes held (compressed), the byte cap and the entry cap. An operator whose
@@ -490,4 +495,25 @@ func (t *etagCacheTransport) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 	return resp, nil
+}
+
+// SetSharedETagCacheStateForTest fills the shared cache to maxEntries and sets
+// its eviction counter, returning a restore func. For cross-package tests.
+func SetSharedETagCacheStateForTest(maxEntries int, evictions int64) (restore func()) {
+	c := sharedETagCache
+	c.mu.Lock()
+	oldEntries, oldMax, oldBytes := c.entries, c.maxEntries, c.totalBytes
+	c.entries = make(map[string]*etagEntry, maxEntries)
+	c.maxEntries, c.totalBytes = maxEntries, 0
+	for i := 0; i < maxEntries; i++ {
+		c.entries[fmt.Sprintf("test-%d", i)] = &etagEntry{}
+	}
+	c.mu.Unlock()
+	old := c.evictions.Swap(evictions)
+	return func() {
+		c.mu.Lock()
+		c.entries, c.maxEntries, c.totalBytes = oldEntries, oldMax, oldBytes
+		c.mu.Unlock()
+		c.evictions.Store(old)
+	}
 }

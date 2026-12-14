@@ -137,7 +137,18 @@ author_login_for_commit() {
     printf '%s' "$mapped"
     return 0
   fi
-  github_api_author_login "$sha_arg" || true
+  api_login=$(github_api_author_login "$sha_arg" || true)
+  if [ -n "$api_login" ]; then
+    printf '%s' "$api_login"
+    return 0
+  fi
+  # A GitHub noreply author address encodes the account structurally, so a
+  # rate-limited or tokenless commits API must not erase it. Without this
+  # fallback the pre-merge gate's degraded path reads a provable mismatch as
+  # "cannot tell", and a different person's sign-off rides a squash onto
+  # protected history (the squash of #21104 landed that way, #21119).
+  author_email=$(git log -1 --format=%ae "$sha_arg" 2>/dev/null || true)
+  github_noreply_login "$author_email" 2>/dev/null || true
 }
 
 # Print the GitHub login encoded in a noreply address: both the plain

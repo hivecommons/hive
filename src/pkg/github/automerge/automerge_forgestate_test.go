@@ -405,3 +405,18 @@ func TestPullRequestFromItem(t *testing.T) {
 		t.Fatal("labels not readable through labelNames")
 	}
 }
+
+// A repo the App cannot see answers /pulls with 404; the lanes skip it
+// instead of failing the whole sweep.
+func TestOpenPullRequestsSkipsRepoThatListsAsNotFound(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(api.Close)
+	c := newAutoMergeSweepClient(api.URL)
+
+	prs, skip, err := c.openPullRequests(context.Background(), "acme", "widget", nil)
+	if err != nil || len(prs) != 0 || skip != autoMergeReasonRepoNotFound {
+		t.Fatalf("prs=%v skip=%q err=%v, want a repo-not-found skip", prs, skip, err)
+	}
+}

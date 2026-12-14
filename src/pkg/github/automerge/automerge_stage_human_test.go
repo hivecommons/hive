@@ -56,6 +56,34 @@ func stageOf(t *testing.T, store *stagelabels.Store, number int) stagelabels.Sta
 	return rec.Stage
 }
 
+func TestPausedReviewerHandoffDoesNotAskForAPRDecision(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC)}
+	verdict := &ContributorLaneVerdict{Configured: true, ReviewPaused: true}
+	e, store := humanStageEngine(t, api.url, clock, verdict, 0)
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget",
+		stagePR(9, "role/contributor", "author/human", "stage/090-ready-for-human-merge"),
+		contributorLaneReasonClaimTier, false, nil)
+	e.noteStageRole("acme", "widget", 9, stagelabels.RoleContributor)
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := stageOf(t, store, 9); got != stagelabels.ReviewPending {
+		t.Fatalf("paused reviewer handoff stage = %s, want %s", got, stagelabels.ReviewPending)
+	}
+	obs := stageObservation{Lane: stageLaneContributor, Display: "acme/widget", Owner: "acme", Repo: "widget", Number: 9, HeadSHA: "sha", Reason: contributorLaneReasonClaimTier, LaneReason: contributorLaneReasonClaimTier}
+	ev := e.humanEvidence(context.Background(), e.stageTrackerOrShared(), stageKey("acme", "widget", 9), obs, stagelabels.CauseTrust, clock.now())
+	if route := stagelabels.RouteHuman(ev); route.Stage != stagelabels.ReviewPending || !slices.Contains(route.Reasons, stagelabels.ReviewersPausedReason) {
+		t.Fatalf("paused reviewer route = %+v", route)
+	}
+	for _, comment := range api.comments {
+		if strings.Contains(comment, "no reviewer agent is configured") || strings.HasPrefix(comment, stagelabels.DecisionCommentMarker) {
+			t.Fatalf("login pause must not ask for a PR decision: %s", comment)
+		}
+	}
+}
+
 // TestHumanHandoffRoutesByEvidence drives one contributor PR whose only lane
 // objection is trust through every head picture and checks where it lands
 // (hivecommons/hive#12528).

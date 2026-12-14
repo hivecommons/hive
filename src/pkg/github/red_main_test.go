@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
 
@@ -292,6 +293,130 @@ func TestRedMainPRRequestPauseAndResume(t *testing.T) {
 	c.StampRedMain(actionable, nil, now)
 	if actionable.RedMain != nil {
 		t.Errorf("green main still stamped: %+v", actionable.RedMain)
+	}
+}
+
+// Active stacking on the fix-main PR (hivecommons/hive#22889): under mode
+// dependent or family, a new PR whose base is the head branch of the hive's
+// own fix-main PR opens while main is red. Mode off, a person's fix PR or
+// any other base keeps the pause.
+func TestRedMainPRRequestStackedOnFix(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	stacked := PRRequest{Repo: "widget", Head: "hive/new-thing", Base: "hive/fix-unit", Title: "feat: new thing", Body: "Fixes #9\n\nStacked on #77"}
+	stamp := func(c *Client, appAuthored bool) {
+		actionable := &ActionableResult{PRs: PRResult{Items: []PullRequest{
+			{Repo: "acme/widget", Number: 77, Labels: []string{"fixes-main"}, HeadRef: "hive/fix-unit", AppAuthored: appAuthored},
+		}}}
+		c.StampRedMain(actionable, nil, now)
+	}
+	policy := func(mode string) func(string) config.StackedPRsPolicy {
+		return func(repo string) config.StackedPRsPolicy {
+			pol := config.StackedPRsConfig{}.PolicyFor(repo)
+			pol.Mode = mode
+			return pol
+		}
+	}
+
+	c := redMainTestClient(now)
+	stamp(c, true)
+	if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+		t.Fatal("mode off must keep refusing a PR stacked on the fix")
+	}
+	for _, mode := range []string{config.StackModeDependent, config.StackModeFamily} {
+		c.SetStackedPRsPolicy(policy(mode))
+		if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r != "" {
+			t.Errorf("mode %s: a layer on the hive's fix-main PR must open: %s", mode, r)
+		}
+	}
+	other := stacked
+	other.Base = "main"
+	if r := c.redMainPRRequestRefusal(context.Background(), other, now); r == "" {
+		t.Error("a new PR on the red default branch must still be refused")
+	}
+	other.Base = ""
+	if r := c.redMainPRRequestRefusal(context.Background(), other, now); r == "" {
+		t.Error("a new PR with the default base must still be refused")
+	}
+
+	person := redMainTestClient(now)
+	person.SetStackedPRsPolicy(policy(config.StackModeDependent))
+	stamp(person, false)
+	if r := person.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+		t.Error("a PR stacked on a person's fix-main PR must still be refused")
+	}
+}
+
+// A relay-recorded, non-App fix-main PR is a valid stacked base too
+// (hivecommons/hive#22910); a person's PR without a record, a fork and mode
+// off are still refused.
+func TestRedMainPRRequestStackedOnRelayRecordedFix(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	stacked := PRRequest{Repo: "widget", Head: "hive/new-thing", Base: "hive/fix-unit", Title: "feat: new thing", Body: "Fixes #9\n\nStacked on #77"}
+	build := func(fork bool, mode string, recorded bool) *Client {
+		c := redMainTestClient(now)
+		if mode != "" {
+			c.SetStackedPRsPolicy(func(repo string) config.StackedPRsPolicy {
+				pol := config.StackedPRsConfig{}.PolicyFor(repo)
+				pol.Mode = mode
+				return pol
+			})
+		}
+		if recorded {
+			c.SetRelayOpenedPRLookup(func(repo string, number int) bool { return repo == "acme/widget" && number == 77 })
+		}
+		c.StampRedMain(&ActionableResult{PRs: PRResult{Items: []PullRequest{
+			{Repo: "acme/widget", Number: 77, Labels: []string{"fixes-main"}, HeadRef: "hive/fix-unit", FromFork: fork},
+		}}}, nil, now)
+		return c
+	}
+	if r := build(false, config.StackModeDependent, true).redMainPRRequestRefusal(context.Background(), stacked, now); r != "" {
+		t.Errorf("a layer on a relay-recorded fix must open: %s", r)
+	}
+	for name, c := range map[string]*Client{
+		"no record":     build(false, config.StackModeDependent, false),
+		"fork":          build(true, config.StackModeDependent, true),
+		"mode off":      build(false, "", true),
+		"mode off, set": build(false, config.StackModeOff, true),
+	} {
+		if r := c.redMainPRRequestRefusal(context.Background(), stacked, now); r == "" {
+			t.Errorf("%s: must still be refused", name)
+		}
+	}
+}
+
+// A fix PR carried by an open stack PR is sidelined out of Items and Held,
+// but it stays the fix for a red main: the stamp keeps it, records the
+// stack that carries it, and the pause and the fix-main task then target
+// the stack, not a second fix (hivecommons/hive#22656).
+func TestStampRedMainKeepsCarriedFixPR(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	c := redMainTestClient(now)
+	actionable := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
+		"widget": {PRs: []RepoWorkPR{
+			{Repo: "acme/widget", Number: 76, Bucket: workBucketPRDraft, Reason: "Draft", Labels: []string{"fixes-main"}},
+			{Repo: "acme/widget", Number: 77, Bucket: workBucketPRCarried, Reason: carriedReason(80), Labels: []string{"fixes-main"}, HeadSHA: "h77", URL: "https://github.test/acme/widget/pull/77"},
+			{Repo: "acme/widget", Number: 78, Bucket: workBucketPRCarried, Reason: "Carried in ?", Labels: []string{"fixes-main"}},
+			{Repo: "acme/other", Number: 79, Bucket: workBucketPRCarried, Reason: carriedReason(80), Labels: []string{"fixes-main"}},
+		}},
+	}}
+	c.StampRedMain(actionable, nil, now)
+	f := RedMainFactFor(actionable.RedMain, "widget")
+	if f == nil || len(f.FixPRs) != 1 {
+		t.Fatalf("stamped red-main = %+v, want only the carried fix #77", actionable.RedMain)
+	}
+	fix := f.FixPRs[0]
+	if fix.Number != 77 || fix.CarriedBy != 80 || fix.Via != redmain.ViaLabel || fix.WaitingOn != "stack #80" {
+		t.Fatalf("carried fix = %+v", fix)
+	}
+	if got := f.FixMainTask(); !strings.Contains(got, "the fix #77 is the bottom of stack #80") {
+		t.Errorf("fix-main task must land the stack: %q", got)
+	}
+
+	reason := c.redMainPRRequestRefusal(context.Background(), PRRequest{Repo: "widget", Title: "feat: new thing"}, now)
+	for _, want := range []string{"#77", "carried by stack #80", "help the stack land"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("refusal missing %q: %s", want, reason)
+		}
 	}
 }
 

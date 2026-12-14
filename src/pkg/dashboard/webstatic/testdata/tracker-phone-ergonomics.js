@@ -28,8 +28,12 @@
   const inlineText = el => (getComputedStyle(el).display === 'inline' && el.matches('a, button.ham-decision-trigger'))
     || el.matches('a.ham-ref, a.ham-pr-ref');
   const stripCell = el => el.matches('.ham-chevron-info, .ham-chevron-decision, .ham-chevron-copy .ham-decision-trigger');
+  // Preparation fronts keep the cross-row rail layout and its legacy compact
+  // step pill; the stacked row (hivecommons/hive#22814) owns the 44px badge
+  // target everywhere else.
+  const prepRailPill = el => el.matches('.ham-pill') && !!el.closest('.ham-preparation-member');
   const controls = [...section.querySelectorAll('button, a[href], input, select, summary, [role="button"], [role="menuitem"], [tabindex]:not([tabindex="-1"]):not(.ham-row):not(.ham-sub)')]
-    .filter(el => visible(el) && !inlineText(el) && !stripCell(el));
+    .filter(el => visible(el) && !inlineText(el) && !stripCell(el) && !prepRailPill(el));
   // A compact control may extend its hit area with an absolutely positioned
   // empty ::before or ::after (the progress pill, #17183; the inline repo
   // chip and lead action on phone card rows, #17161): negative insets grow
@@ -56,16 +60,17 @@
     if (r.width + tolerance < 44 || r.height + tolerance < 44) small.push(`${el.tagName.toLowerCase()}.${[...el.classList].join('.')} ${Math.round(r.width)}×${Math.round(r.height)}`);
   }
   assert(small.length === 0, `${small.length} control(s) under 44×44 at 390×844: ${[...new Set(small)].slice(0, 12).join(', ')}`);
-  // Row tools live in the row header, not the (hidden) left gutter.
-  const row = section.querySelector('.ham-row');
-  const tools = row && row.querySelector(':scope > .ham-row-tools');
-  const head = row && row.querySelector(':scope > .ham-row-head');
-  assert(!!(tools && head), 'first row has .ham-row-tools and .ham-row-head');
-  if (tools && head) {
-    const t = tools.getBoundingClientRect(), h = head.getBoundingClientRect(), rr = row.getBoundingClientRect();
+  // The stacked row carries one kebab beside the action; the checkbox is
+  // revealed only after "Select multiple rows" (hivecommons/hive#22814).
+  const row = section.querySelector('.ham-row-phone') || section.querySelector('.ham-row');
+  const tools = row && row.querySelector('.ham-row-tools');
+  const actions = row && row.querySelector(':scope > .ham-phone-actions');
+  assert(!!(tools && actions), 'first phone row has .ham-phone-actions with one .ham-row-tools');
+  if (tools && actions) {
+    const t = tools.getBoundingClientRect(), a = actions.getBoundingClientRect(), rr = row.getBoundingClientRect();
     assert(t.left >= rr.left - tolerance, `row tools start inside the row (left ${Math.round(t.left)} vs row ${Math.round(rr.left)})`);
     assert(t.right <= rr.right + tolerance, 'row tools end inside the row');
-    assert(t.top >= rr.top - tolerance && t.top <= h.bottom + tolerance, 'row tools sit on the row header line');
+    assert(t.top >= a.top - tolerance && t.bottom <= a.bottom + tolerance, 'the kebab sits in the action row');
     for (const b of tools.querySelectorAll('.ham-sel, .ham-kebab')) assert(parseFloat(getComputedStyle(b).opacity) === 1, `${b.className} is always visible on a phone`);
   }
   // ⋯ opens as a .hive-dialog.modal-sheet (not the anchored popover).
@@ -74,7 +79,7 @@
   // thumb takes.
   let kebab = null;
   if (typeof stageTrackerMenuTargets === 'function') {
-    for (const k of section.querySelectorAll('.ham-row > .ham-row-tools > .ham-kebab')) {
+    for (const k of section.querySelectorAll('.ham-row-phone .ham-row-tools > .ham-kebab, .ham-row > .ham-row-tools > .ham-kebab')) {
       let t = null;
       try { t = stageTrackerMenuTargets(k); } catch (e) { t = null; }
       if (t && t.items && t.items.length) { kebab = k; break; }

@@ -27,7 +27,10 @@ func TestReviewEvidenceSettings(t *testing.T) {
 	if got.Policy.SentinelConfigHash == "" || got.Policy.SentinelConfigHash != sentinelConfigHash(cfg.Sentinel) {
 		t.Fatalf("sentinel hash = %q", got.Policy.SentinelConfigHash)
 	}
-	if other := reviewEvidenceSettings(cfg, "o/other"); other.Policy.HumanMergePaths != nil {
+	if !got.Complexity || got.StaticAnalysis {
+		t.Fatalf("complexity/static analysis = %v/%v, want the defaults true/false", got.Complexity, got.StaticAnalysis)
+	}
+	if other := reviewEvidenceSettings(cfg, "o/other");other.Policy.HumanMergePaths != nil {
 		t.Fatalf("other repo human merge paths = %v, want none", other.Policy.HumanMergePaths)
 	}
 

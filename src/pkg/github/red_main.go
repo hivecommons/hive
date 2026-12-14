@@ -2,11 +2,13 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
 
@@ -19,8 +21,11 @@ import (
 //     concluded red, the run URL, the files the failing run's annotations
 //     name, and the open `[shared-ci] <check> failing across <owner/repo>`
 //     tracking issue. The tracker dates each check's red from its first
-//     sighting since it was last green; a check whose tip run has not
-//     completed keeps its previous state, so a push does not reset the clock.
+//     sighting since it was last green. A check whose tip run has not
+//     settled (still running, or cancelled by the next merge) takes its
+//     newest settled result within the branch's last commits
+//     (base_settled.go), and with none keeps its previous state, so a push
+//     does not reset the clock and a cancelled run never counts as red.
 //   - StampRedMain turns the tracker into per-repo facts on the actionable
 //     snapshot, with the open PRs that fix main (the fixes-main label, a
 //     closing reference to the tracking issue, or changed files overlapping
@@ -47,12 +52,20 @@ const redMainMaxAnnotatedPaths = 50
 type redMainState struct {
 	tracker   *redmain.Tracker
 	threshold func(repo string) time.Duration
+	// cancelledIsRed and settledLookback resolve red_main_cancelled_is_red
+	// and red_main_settled_lookback per repo (base_settled.go).
+	cancelledIsRed  func(repo string) bool
+	settledLookback func(repo string) int
 	// fixes are the fix PRs StampRedMain last detected, per repo key, so the
 	// PR-request refusal can name the fix PR.
 	fixes map[string][]redmain.FixPR
 	// paths caches the annotated files of a failing run by run ID; a run's
 	// annotations never change once it has concluded.
 	paths map[int64][]string
+	// settled caches the settled check results of base commits whose runs
+	// have all completed, by "owner/repo@sha", for the base-red and red-main
+	// lookback (base_settled.go).
+	settled map[string]map[string]baseSettledRun
 	// ciFailed is the ci.failed trigger hook and its dedupe state
 	// (red_main_ci_failed.go).
 	ciFailed ciFailedState
@@ -166,7 +179,7 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			res.Skipped++
 			continue
 		}
-		runs, settled, err := c.redCheckRunsForRef(ctx, owner, name, branch)
+		runs, settled, tipRuns, err := c.redCheckRunsForRef(ctx, owner, name, branch)
 		if err != nil {
 			c.logger.Debug("red-main: default branch check runs unavailable; keeping previous observation", "repo", key, "error", err)
 			res.Skipped++
@@ -178,22 +191,40 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			res.Skipped++
 			continue
 		}
-		// A required check with no completed run on the tip yet (a push
-		// whose CI is still running) is pending: it neither clears nor
-		// re-dates a red entry.
+		// A required check with no settled run on the tip yet (a push whose
+		// CI is still running, or a run the next merge cancelled) takes its
+		// newest settled result on the branch (base_settled.go); with none in
+		// the lookback window it is pending: it neither clears nor re-dates a
+		// red entry.
 		pending := map[string]bool{}
 		for check, required := range rules.Required {
-			if required && !settled[check] {
+			if required && !settled[check] && runs[check] == nil {
 				pending[check] = true
+			}
+		}
+		redRuns := make(map[string]*gh.CheckRun, len(runs))
+		for check, cr := range runs {
+			redRuns[check] = cr
+		}
+		if len(pending) > 0 {
+			resolved, err := c.newestSettledBaseChecks(ctx, owner, name, branch, tipRuns, pending)
+			if err != nil {
+				c.logger.Debug("red-main: lookback for settled checks failed; unresolved checks stay pending", "repo", key, "error", err)
+			}
+			for check, res := range resolved {
+				delete(pending, check)
+				if res.red {
+					redRuns[check] = res.run
+				}
 			}
 		}
 		tracker := c.redMainTracker()
 		red := map[string]redmain.RedRun{}
-		for check, cr := range runs {
+		for check, cr := range redRuns {
 			if !rules.Required[check] {
 				continue
 			}
-			run := redmain.RedRun{URL: cr.GetHTMLURL(), Paths: c.redMainAnnotatedPaths(ctx, owner, name, cr.GetID())}
+			run := redmain.RedRun{URL: cr.GetHTMLURL(), SHA: cr.GetHeadSHA(), Paths: c.redMainAnnotatedPaths(ctx, owner, name, cr.GetID())}
 			if cr.CompletedAt != nil {
 				run.CompletedAt = cr.GetCompletedAt().Time
 			}
@@ -220,23 +251,17 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 }
 
 // redCheckRunsForRef returns the latest red check run per name on ref
-// (meta checks excluded) — baseCheckStatesForRef's red runs, kept — and the
-// names whose latest runs have all completed (red or not). A name missing
-// from settled has a run still queued or in progress.
-func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string) (map[string]*gh.CheckRun, map[string]bool, error) {
-	var all []*gh.CheckRun
-	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
-	for {
-		runs, resp, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, ref, opts)
-		if err != nil {
-			return nil, nil, err
-		}
-		all = append(all, runs.CheckRuns...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+// (meta checks excluded) — baseCheckStatesForRef's red runs, kept — the
+// names whose latest runs have all settled (red or not), and every run
+// listed. A name missing from settled has a run still queued or in progress,
+// or cancelled: a cancelled base run was superseded and is unknown, not red
+// (baseConclusionIsRed), unless red_main_cancelled_is_red is set.
+func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string) (map[string]*gh.CheckRun, map[string]bool, []*gh.CheckRun, error) {
+	all, err := c.listAllCheckRunsForRef(ctx, owner, repo, ref)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	cancelledIsRed := c.baseCancelledIsRed(owner, repo)
 	red := map[string]*gh.CheckRun{}
 	settled := map[string]bool{}
 	running := map[string]bool{}
@@ -245,19 +270,19 @@ func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string
 		if name == "" || isMetaCheck(name) {
 			continue
 		}
-		if cr.GetStatus() != "completed" {
+		if !baseRunSettled(cr, cancelledIsRed) {
 			running[name] = true
 			continue
 		}
 		settled[name] = true
-		if checkConclusionIsRed(cr.GetConclusion()) {
+		if baseConclusionIsRed(cr.GetConclusion(), cancelledIsRed) {
 			red[name] = cr
 		}
 	}
 	for name := range running {
 		delete(settled, name)
 	}
-	return red, settled, nil
+	return red, settled, all, nil
 }
 
 // redMainAnnotatedPaths returns the files a failing run's annotations name,
@@ -382,13 +407,21 @@ func RedMainFixPR(fact *redmain.Fact, pr PullRequest, paths []string) (redmain.F
 	if !ok {
 		return redmain.FixPR{}, false
 	}
-	return redmain.FixPR{
+	fix := redmain.FixPR{
 		Number:    pr.Number,
 		URL:       pr.URL,
 		Via:       via,
 		Confirmed: redmain.Confirmed(fact, in),
 		WaitingOn: redMainWaitingOn(pr),
-	}, true
+	}
+	if !pr.FromFork {
+		if pr.AppAuthored {
+			fix.HeadRef = strings.TrimSpace(pr.HeadRef)
+		} else {
+			fix.RelayHeadRef = strings.TrimSpace(pr.HeadRef)
+		}
+	}
+	return fix, true
 }
 
 // redMainWaitingOn names who a fix PR is waiting on, for the repo card.
@@ -439,11 +472,60 @@ func DetectRedMainFixPRs(fact *redmain.Fact, prs []PullRequest, changedPaths fun
 	return out
 }
 
+// DetectRedMainCarriedFixPRs returns the fix PRs among a repo's carried
+// work rows (stacked_prs.go): a PR carried by an open stack PR is sidelined
+// out of Items and Held, but it stays the fix for a red main, and the
+// fix-main task then lands its stack (hivecommons/hive#22656). A carried
+// fix cannot be Confirmed here (its CI gates on the stack PR, and a work
+// row carries no CI state), so it sorts with the unconfirmed fixes.
+func DetectRedMainCarriedFixPRs(fact *redmain.Fact, rows []RepoWorkPR, changedPaths func(fullRepo string, number int, headSHA string) []string) []redmain.FixPR {
+	if fact == nil {
+		return nil
+	}
+	var out []redmain.FixPR
+	for i := range rows {
+		row := &rows[i]
+		if row.Bucket != workBucketPRCarried || row.Number <= 0 || !repoRefsMatch(row.Repo, fact.Repo) {
+			continue
+		}
+		stack, carried := carriedStackOf(row)
+		if !carried || stack <= 0 {
+			continue
+		}
+		var paths []string
+		if changedPaths != nil {
+			paths = changedPaths(fact.Repo, row.Number, row.HeadSHA)
+		}
+		in := redmain.PRInput{Labels: row.Labels, Paths: paths}
+		for _, li := range row.LinkedIssues {
+			if li.Via == "" || li.Via == PRLinkViaFixes {
+				in.ClosingIssues = append(in.ClosingIssues, li.Number)
+			}
+		}
+		for _, li := range row.ReferencedIssues {
+			if li.Via == PRLinkViaFixes {
+				in.ClosingIssues = append(in.ClosingIssues, li.Number)
+			}
+		}
+		if via, ok := redmain.FixesMain(fact, in); ok {
+			out = append(out, redmain.FixPR{
+				Number:    row.Number,
+				URL:       row.URL,
+				Via:       via,
+				CarriedBy: stack,
+				WaitingOn: fmt.Sprintf("stack #%d", stack),
+			})
+		}
+	}
+	return out
+}
+
 // StampRedMain sets actionable.RedMain to the red-main fact of every active
 // repo whose breaker is tripped at now, with the fix PRs among the
-// snapshot's open PRs, and remembers those fix PRs for the PR-request
-// refusal. A repo whose main went green drops out, which is what lifts the
-// pause and the fix-first ordering.
+// snapshot's open PRs (carried ones included, so a fix that is the bottom
+// of a stack stays the fix), and remembers those fix PRs for the
+// PR-request refusal. A repo whose main went green drops out, which is what
+// lifts the pause and the fix-first ordering.
 func (c *Client) StampRedMain(actionable *ActionableResult, changedPaths func(fullRepo string, number int, headSHA string) []string, now time.Time) {
 	if c == nil || actionable == nil {
 		return
@@ -460,6 +542,8 @@ func (c *Client) StampRedMain(actionable *ActionableResult, changedPaths func(fu
 			continue
 		}
 		fact.FixPRs = DetectRedMainFixPRs(fact, prs, changedPaths)
+		fact.FixPRs = append(fact.FixPRs, DetectRedMainCarriedFixPRs(fact, actionable.WorkDetailsByRepo[repo].PRs, changedPaths)...)
+		redmain.SortFixPRs(fact.FixPRs)
 		facts[key] = fact
 		fixes[strings.ToLower(key)] = fact.FixPRs
 	}
@@ -496,7 +580,37 @@ func (c *Client) redMainPRRequestRefusal(ctx context.Context, req PRRequest, now
 	if c.redMainLiveTrackingIssue(ctx, fact, named) > 0 {
 		return ""
 	}
+	if c.redMainStackedOnFix(fact, req) {
+		return ""
+	}
 	return fact.PauseReason()
+}
+
+// redMainStackedOnFix reports whether req opens a native-stack layer on the
+// hive's own fix-main PR under active stacking (hivecommons/hive#22889): its
+// base is the head branch of a detected, uncarried, App-authored same-repo
+// fix PR, and governor.stacked_prs.mode is dependent or family. Such a PR
+// tests on the fixed base and lands after the fix, so it is not refused.
+// A same-repo fix PR that is not App-authored counts too when the relay's own
+// record says it opened it (hivecommons/hive#22910), the proof the person's-PR
+// base gate and the scheduler's layer planner already accept.
+func (c *Client) redMainStackedOnFix(fact *redmain.Fact, req PRRequest) bool {
+	base := strings.TrimSpace(req.Base)
+	if fact == nil || base == "" {
+		return false
+	}
+	if mode := c.stackedPRsPolicy(fact.Repo).Mode; mode != config.StackModeDependent && mode != config.StackModeFamily {
+		return false
+	}
+	for _, fix := range fact.FixPRs {
+		if fix.CarriedBy == 0 && fix.HeadRef != "" && fix.HeadRef == base {
+			return true
+		}
+		if fix.CarriedBy == 0 && fix.RelayHeadRef != "" && fix.RelayHeadRef == base && c.RelayOpenedPR(fact.Repo, fix.Number) {
+			return true
+		}
+	}
+	return false
 }
 
 // redMainRequestIssues returns the same-repo issues a PR request names in

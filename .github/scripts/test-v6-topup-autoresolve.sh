@@ -63,16 +63,12 @@ case_all_known() {
   echo v5bot > discord/bot.go
   printf '# Changelog\n\n## Unreleased\n\n## 1.1.0 (v5)\n\n- v5 entry\n\n## 1.0.0\n\n- base\n' > CHANGELOG.md
   echo v5 > src/scripts/b.sh
-  echo A5 > src/pkg/dashboard/static-src/a.html
-  printf 'A5\nB\n' > src/pkg/dashboard/static/index.html
   git add -A && git commit -qm v5 && finish_pin v5
   # v6 side
   git checkout -q v6
   printf '# Changelog\n\n## Unreleased\n\n## 6.1.0 (v6)\n\n- v6 entry\n\n## 1.0.0\n\n- base\n' > CHANGELOG.md
   echo v6 > src/scripts/c.sh
   echo 'package config // v6 slim' > src/pkg/config/config.go
-  echo B6 > src/pkg/dashboard/static-src/b.html
-  printf 'A\nB6\n' > src/pkg/dashboard/static/index.html
   git add -A && git commit -qm v6 && finish_pin v6
   git merge --no-ff -q v5 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
   bash "$RESOLVER"
@@ -81,9 +77,31 @@ case_all_known() {
   grep -q 'v6 slim' src/pkg/config/config.go || { echo "config.go lost v6's one-sided edit"; return 1; }
   grep -q '6.1.0 (v6)' CHANGELOG.md && grep -q '1.1.0 (v5)' CHANGELOG.md || { echo "changelog lost a side"; return 1; }
   ! grep -qE '^(<<<<<<<|=======|>>>>>>>)' CHANGELOG.md .github/scripts/integration-governance.cjs || { echo "markers left"; return 1; }
-  [ "$(cat src/pkg/dashboard/static/index.html)" = "$(printf 'A5\nB6')" ] || { echo "index not regenerated"; return 1; }
   grep -qF "$(pin_line "$(git rev-parse HEAD:src/scripts)")" .github/scripts/integration-governance.cjs || { echo "pin not merged tree"; return 1; }
   grep -q 'const OTHER = 1;' .github/scripts/integration-governance.cjs || { echo "pin file lost lines"; return 1; }
+}
+
+# index.html is generated, and since #23619 not by plain concatenation, so a
+# conflict there must go to a human even when every other conflict is known.
+case_index_conflict_refused() {
+  new_repo "$WORK/index" && cd "$WORK/index"
+  echo A5 > src/pkg/dashboard/static-src/a.html
+  printf 'A5\nB\n' > src/pkg/dashboard/static/index.html
+  printf '# Changelog\n\n## Unreleased\n\n## 1.1.0 (v5)\n\n- v5 entry\n\n## 1.0.0\n\n- base\n' > CHANGELOG.md
+  git commit -qam v5
+  git checkout -q v6
+  echo B6 > src/pkg/dashboard/static-src/b.html
+  printf 'A\nB6\n' > src/pkg/dashboard/static/index.html
+  printf '# Changelog\n\n## Unreleased\n\n## 6.1.0 (v6)\n\n- v6 entry\n\n## 1.0.0\n\n- base\n' > CHANGELOG.md
+  git commit -qam v6
+  git merge --no-ff -q v5 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  local out rc=0
+  out="$(bash "$RESOLVER" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  [ "$rc" -ne 0 ] || return 0
+  git status --porcelain | grep -q '^UU src/pkg/dashboard/static/index.html$' || { echo "index.html was resolved"; return 0; }
+  printf '%s\n' "$out" | grep -q 'make dashboard-gen' || { echo "no regenerate hint"; return 0; }
+  return 1
 }
 
 case_unknown_conflict() {
@@ -131,6 +149,7 @@ case_config_real_field() {
 }
 
 expect all-known-patterns-resolve ok case_all_known
+expect index-html-conflict-refused fail case_index_conflict_refused
 expect config-go-real-field-refused fail case_config_real_field
 expect unknown-conflict-refused fail case_unknown_conflict
 expect pin-file-real-edit-refused fail case_pin_file_real_edit

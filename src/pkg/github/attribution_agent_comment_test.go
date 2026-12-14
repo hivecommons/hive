@@ -37,10 +37,10 @@ func TestStampAgentComment(t *testing.T) {
 			t.Errorf("trailer count = %d", n)
 		}
 	})
-	t.Run("keeps a trailer the comment already has", func(t *testing.T) {
-		in := "Fixed.\n\n-- hive: agent=scanner backend=x model=y"
-		if got := c.StampAgentComment("quality", in); got != in {
-			t.Errorf("got %q, want unchanged", got)
+	t.Run("replaces a trailer naming another agent", func(t *testing.T) {
+		got := c.StampAgentComment("quality", "Fixed.\n\n-- hive: agent=scanner backend=x model=y")
+		if want := "Fixed.\n\n" + trailer; got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 	t.Run("goes above the identity footer and idempotent with it", func(t *testing.T) {
@@ -57,6 +57,17 @@ func TestStampAgentComment(t *testing.T) {
 		}
 		if meta, ok := ParseAttributionTrailer(got); !ok || meta.Agent != "quality" {
 			t.Errorf("trailer not parseable above the footer: %+v %v", meta, ok)
+		}
+	})
+	t.Run("plain identity footer remains terminal", func(t *testing.T) {
+		footer := strings.Replace(testReplyFooter, "🐝 **Hive Agent**", "**Hive Agent**", 1)
+		got := c.StampAgentComment("quality", "Fixed."+footer)
+		want := "Fixed.\n\n" + trailer + footer
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		if again := c.StampAgentComment("quality", got); again != got {
+			t.Errorf("re-stamp changed %q to %q", got, again)
 		}
 	})
 	t.Run("empty body and unknown agent pass through", func(t *testing.T) {

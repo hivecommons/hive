@@ -19,7 +19,11 @@ import (
 
 const maxPRReviewPages = 3
 const PRReworkCacheFile = "pr-rework-cache.json"
-const prReworkCacheSchemaVersion = 2
+
+// prReworkCacheSchemaVersion is bumped whenever PRReworkStats gains a field a
+// cached row cannot carry: 3 adds FirstPushCIPassed and MaintainerCommitsKnown
+// (#22347), which rows cached under 2 would report as unknown forever.
+const prReworkCacheSchemaVersion = 3
 
 var (
 	PRReworkCachePath = filepath.Join(ReviewLinksDir, PRReworkCacheFile)
@@ -104,13 +108,32 @@ func (c *Client) cachedPRRework(ctx context.Context, repo string, number int, me
 	if cached, ok := cache[key]; ok {
 		return cached, nil
 	}
-	rework, err := c.fetchPRRework(ctx, PullRequest{Repo: repo, Number: number, MergedAt: mergedAt})
+	rework, err := c.fetchPRRework(ctx, c.prReworkSubject(ctx, repo, number, mergedAt))
 	if err != nil {
 		return PRReworkStats{}, err
 	}
 	cache[key] = rework
 	storePRReworkCache(cache)
 	return rework, nil
+}
+
+// prReworkSubject returns the PR the rework measurement reads, with the
+// author and creation time the quality columns need: without them the
+// maintainer-edit count is unknown and the first-push head cannot be told
+// apart (#22347). A failed read leaves them empty, as before.
+func (c *Client) prReworkSubject(ctx context.Context, repo string, number int, mergedAt time.Time) PullRequest {
+	pr := PullRequest{Repo: repo, Number: number, MergedAt: mergedAt}
+	if c == nil || c.client == nil {
+		return pr
+	}
+	owner, repoName := c.splitRepo(repo)
+	got, _, err := c.client.PullRequests.Get(ctx, owner, repoName, number)
+	if err != nil || got == nil {
+		return pr
+	}
+	pr.Author = safeGetLogin(got.GetUser())
+	pr.CreatedAt = got.GetCreatedAt().Time
+	return pr
 }
 
 func (c *Client) fetchPRRework(ctx context.Context, pr PullRequest) (PRReworkStats, error) {
@@ -126,7 +149,9 @@ func (c *Client) fetchPRRework(ctx context.Context, pr PullRequest) (PRReworkSta
 	if err != nil {
 		return PRReworkStats{}, err
 	}
-	return BuildPRReworkStatsWithComments(pr, reviews, comments, commits), nil
+	stats := BuildPRReworkStatsWithComments(pr, reviews, comments, commits)
+	stats.FirstPushCIPassed = c.firstPushCIPassed(ctx, pr, commits)
+	return stats, nil
 }
 
 func (c *Client) listPRReviewEvents(ctx context.Context, repo string, number int) ([]prReviewEvent, error) {
@@ -259,6 +284,7 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 		stats.TimeToMergeMinutes = int(pr.MergedAt.Sub(pr.CreatedAt).Minutes())
 	}
 	stats.FirstPass = !pr.MergedAt.IsZero() && stats.ReviewRounds == 0 && stats.FixAttempts == 0 && stats.FollowUpCommits == 0
+	applyPRQualityStats(&stats, pr, commits)
 	return stats
 }
 

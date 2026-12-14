@@ -504,6 +504,30 @@ function claudeBypassConsent(text) {
   return { present, acceptSelected: present && CLAUDE_BYPASS_CONSENT_ACCEPT_SELECTED_RE.test(recent) };
 }
 
+// Claude Code's fullscreen-renderer upsell, drawn after the trust and
+// Bypass Permissions gates while ~/.claude.json's fullscreenUpsellSeenCount is
+// below its cap (hivecommons/hive#22725):
+//
+//   Try the new fullscreen renderer?
+//   ...
+//   ❯ 1. Yes, try it
+//     2. Not now
+//   Enter to confirm · Esc to cancel
+//
+// The modal hides the footer chrome classifyReadiness reads as ready, so
+// unrecognised it fell through to 'starting' and the relay waited silently
+// for CLI_READY_TIMEOUT_MS. The answer is always "Not now": switching the
+// agent (and, in local mode, the contributor's shared config) to another
+// renderer is not the relay's call. Title and both options are required so a
+// transcript that merely quotes the title cannot match.
+const CLAUDE_FULLSCREEN_UPSELL_TAIL_LINES = 25;
+function claudeFullscreenUpsell(text) {
+  const recent = paneTail(text, CLAUDE_FULLSCREEN_UPSELL_TAIL_LINES);
+  return /Try the new fullscreen renderer\?/.test(recent) &&
+    /\d\.\s*Yes, try it/.test(recent) &&
+    /2\.\s*Not now/.test(recent);
+}
+
 function blockingPromptKey(text, backend) {
   // codex: "Do you trust the contents of this directory?" → 1. Yes, continue
   if (/Do you trust the contents of this directory/.test(text)) return '1';
@@ -522,6 +546,8 @@ function blockingPromptKey(text, backend) {
   if (backend === 'claude') {
     const consent = claudeBypassConsent(text);
     if (consent.present) return consent.acceptSelected ? null : 'Down';
+    // The fullscreen-renderer upsell: option 2 is "Not now".
+    if (claudeFullscreenUpsell(text)) return '2';
   }
   const recent = paneTail(text, 15);
   // claude: the folder trust prompt opens with the cursor on "No, exit", so a
@@ -574,6 +600,7 @@ function classifyReadiness(text, backend) {
       if (/Select login method/.test(text)) return 'needs-login';
       if (/Choose the text style|trust this folder/.test(text)) return 'onboarding';
       if (claudeBypassConsent(text).present) return 'onboarding';
+      if (claudeFullscreenUpsell(text)) return 'onboarding';
       // The first alternation below is startup-only: a welcome banner, the
       // account line printed just after login, the first-run tip. That made
       // claude readiness a one-shot property of the SPLASH SCREEN — and
@@ -806,9 +833,69 @@ const HUMAN_REQUIRED_BLOCKING_PATTERNS = [
   /\b(?:Paste|Enter).*(?:API key|token|code|password)\b/i,
 ];
 
+// OMP structured Ask modal (hivecommons/hive#21991). When an omp agent calls
+// its `ask` tool the turn is SUSPENDED on a bordered radio-choice dialog:
+//
+//   ╭─ Ask ─────────────────────────────────────╮
+//   │ Other open PRs already cover this. Stand down? │
+//   │ ❯ ◉ Stand down and discard local edits     │
+//   │   ○ Stand down and keep local edits        │
+//   │   Submit                                   │
+//   ╰────────────────────────────────────────────╯
+//     ⎋ Deciding whether to open a redundant PR
+//   ❓ > model > cwd ───────────20%───
+//   ╰─
+//
+// The activity row ("⎋ …") stays on screen while the dialog waits, so the
+// omp branch of classifyPane read the pane as WORKING and the task never
+// raised the blocked/attention signal. None of the generic detectors below
+// match it either: the line above the prompt is footer chrome, not a "?", and
+// the choices are radio rows, not a numbered menu.
+//
+// Only a LIVE dialog counts: the heading, a cursor-selected radio row and the
+// Submit row must sit in the recent tail, and everything after the Submit row
+// must be the short run of dialog border / activity row / footer that omp
+// draws under it, carrying the ❓ waiting icon. An answered Ask that scrolled
+// up above later output, or prose quoting the dialog, fails one of those.
+const OMP_ASK_TAIL_LINES = 20;
+const OMP_ASK_MAX_TRAILING_LINES = 6;
+function stripOmpAskChrome(line) {
+  return line.replace(/^[│\s]+/, '').replace(/[│\s]+$/, '');
+}
+function paneShowsOmpAskModal(text) {
+  const lines = String(text || '').split('\n').filter(line => line.trim()).slice(-OMP_ASK_TAIL_LINES);
+  let heading = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^\s*╭─+\s*Ask\b/.test(lines[i])) { heading = i; break; }
+  }
+  if (heading < 0) return false;
+  const body = lines.slice(heading + 1).map(stripOmpAskChrome);
+  let submit = -1;
+  for (let i = body.length - 1; i >= 0; i--) {
+    if (/^(?:❯\s*)?\[?\s*Submit\s*\]?$/.test(body[i])) { submit = i; break; }
+  }
+  if (submit < 0) return false;
+  const choices = body.slice(0, submit);
+  const radioRows = choices.filter(line => /^(?:❯\s*)?[◉○]\s+\S/.test(line));
+  if (radioRows.length < 2 || !radioRows.some(line => /^❯\s*[◉○]/.test(line))) return false;
+  const trailing = body.slice(submit + 1);
+  return trailing.length <= OMP_ASK_MAX_TRAILING_LINES && trailing.some(line => line.includes('❓'));
+}
+
 // classifyBlockedOnHumanReason returns one of the BLOCKED_REASON_* constants,
 // or null when the pane is not blocked at all.
 function classifyBlockedOnHumanReason(text) {
+  // A live omp Ask dialog is a selection widget: typed prose would land in it
+  // as keystrokes and Enter would accept whatever default is highlighted
+  // (possibly destructive). So it is never a nudge-eligible QUESTION; the
+  // human-required veto still wins when its wording asks for one (#21991).
+  if (paneShowsOmpAskModal(text)) {
+    const recent = recentPaneLines(text, OMP_ASK_TAIL_LINES).join('\n');
+    if (HUMAN_REQUIRED_BLOCKING_PATTERNS.some(re => re.test(recent))) {
+      return BLOCKED_REASON_HUMAN_REQUIRED;
+    }
+    return BLOCKED_REASON_MENU;
+  }
   const lines = recentPaneLines(text);
   if (lines.length === 0) return null;
   const recent = lines.join('\n');
@@ -1353,6 +1440,104 @@ function classifyPane(text, backend, deps = {}) {
   return PANE_STATE_WORKING;
 }
 
+// ── Failure-reason classification (hivecommons/hive#22321, part of #22313) ───
+//
+// A task_failed the relay already declares failure_kind "environment" can say
+// WHICH environment failed through a closed failure_reason code, so the hub's
+// model rankings can stop charging harness, credential and provider failures
+// to the model without echoing client free text. environmentFailureReason
+// reads the failure's pane tail (the same capture failCurrentTask sends as
+// tmux_output) and returns one of the seven codes, or null when the tail shows
+// none of them — the caller then reports only what it knows from the exit
+// condition.
+//
+// Precision over recall, exactly like the detectors above: an agent WORKING ON
+// this very repository can print every string in these lists inside its task
+// output, so worded patterns are gated on the CLI's own error chrome ("API
+// Error:", a leading ● / ■ / ⚠ bullet, or an "ERROR:" / "Error:" prefix) and
+// status codes additionally require the "API Error:" chrome with whole-token
+// matching. Ordering matters and runs cheapest-signal-first: a login wall
+// beats credentials beats quota beats a provider 5xx, so a line carrying both
+// a 401 and an "API Error:" prefix lands on auth_required, not provider_5xx.
+const FAILURE_REASON_TAIL_LINES = 15;
+// The CLI's own error rendering. Two independent signals — chrome plus a
+// known pattern — are what keep task output that merely QUOTES a refusal from
+// being classified as the run's own failure.
+const FAILURE_REASON_LINE_CHROME_RE = /^\s*(?:[●■⚠✖]|ERROR:|Error:)/;
+const FAILURE_REASON_API_CHROME = 'api error:';
+const FAILURE_REASON_AUTH_PATTERNS = [
+  'please run /login',
+  'use /login',
+  'not logged in',
+  'login expired',
+  'oauth session expired',
+  'oauth token has expired',
+  'failed to authenticate',
+];
+const FAILURE_REASON_CREDENTIAL_PATTERNS = [
+  'no api key found for',
+  'invalid api key',
+  'missing api key',
+  'missing credential',
+  'api key not set',
+  'api key is required',
+];
+const FAILURE_REASON_QUOTA_PATTERNS = [
+  'usage limit',
+  'spend limit',
+  'spending limit',
+  'budget_exceeded',
+  'budget has been exceeded',
+  'out of usage credits',
+  'quota reached',
+  'quota exhausted',
+  'quota exceeded',
+  'rate limit',
+  'rate limited',
+];
+// Whole tokens only, so a request id or token count under the same chrome
+// cannot trip it (same rule as TRANSIENT_API_ERROR_STATUS_RE).
+const FAILURE_REASON_QUOTA_STATUS_RE = /\b429\b/;
+// 401 under the API-error chrome is authentication: /login fixes it (#4400).
+const FAILURE_REASON_AUTH_STATUS_RE = /\b401\b/;
+const FAILURE_REASON_5XX_PATTERNS = [
+  'overloaded_error',
+  'bad gateway',
+  'service unavailable',
+  'internal server error',
+];
+const FAILURE_REASON_5XX_STATUS_RE = /\b(?:500|502|503|504|529)\b/;
+const FAILURE_REASON_TOOLCHAIN_PATTERNS = [
+  'no space left on device',
+  'cannot connect to the docker daemon',
+  'is the docker daemon running',
+  'oci runtime',
+  'no such file or directory',
+];
+
+function environmentFailureReason(text) {
+  const lines = paneTail(String(text || ''), FAILURE_REASON_TAIL_LINES).split('\n');
+  for (const line of lines) {
+    const lower = line.toLowerCase();
+    const chromed = FAILURE_REASON_LINE_CHROME_RE.test(line);
+    const apiChrome = lower.includes(FAILURE_REASON_API_CHROME);
+    if (!chromed && !apiChrome) continue;
+    if (FAILURE_REASON_AUTH_PATTERNS.some((pat) => lower.includes(pat))) return 'auth_required';
+    if (apiChrome && FAILURE_REASON_AUTH_STATUS_RE.test(line)) return 'auth_required';
+    if (FAILURE_REASON_CREDENTIAL_PATTERNS.some((pat) => lower.includes(pat))) return 'missing_credentials';
+    if (FAILURE_REASON_QUOTA_PATTERNS.some((pat) => lower.includes(pat))) return 'quota_or_rate_limit';
+    if (apiChrome && FAILURE_REASON_QUOTA_STATUS_RE.test(line)) return 'quota_or_rate_limit';
+    if (FAILURE_REASON_5XX_PATTERNS.some((pat) => lower.includes(pat))) return 'provider_5xx';
+    if (apiChrome && FAILURE_REASON_5XX_STATUS_RE.test(line)) return 'provider_5xx';
+    if (FAILURE_REASON_TOOLCHAIN_PATTERNS.some((pat) => lower.includes(pat))) return 'container_or_toolchain';
+  }
+  // omp's "Error: No API key found for <provider>. Use /login, ..." is two
+  // signals on one line and lands above; codex's ■ banner and agy's ⚠ banner
+  // carry their own chrome. A quota banner with NO chrome at all is not
+  // classified from text: better an unspecified failure than a guess.
+  return null;
+}
+
 module.exports = {
   PANE_STATE_WORKING,
   PANE_STATE_BLOCKED_ON_HUMAN,
@@ -1370,6 +1555,7 @@ module.exports = {
   recentPaneLines,
   classifyBlockedOnHumanReason,
   paneLooksBlockedOnHuman,
+  paneShowsOmpAskModal,
   paneTail,
   // An input widget still holding an unsubmitted prompt (#6717).
   PASTE_PLACEHOLDER_PATTERNS,
@@ -1386,5 +1572,7 @@ module.exports = {
   CLAUDE_LIMIT_RESET_MAX_MS,
   paneShowsLoginRequiredError,
   paneUnknownAPIErrorLine,
+  // Failure-reason classification for task_failed (#22321, part of #22313).
+  environmentFailureReason,
   classifyPane,
 };

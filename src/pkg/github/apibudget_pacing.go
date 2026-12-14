@@ -257,15 +257,9 @@ func (s *restAccountingStore) chargedBurn(now time.Time, span, minHistory time.D
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(now)
-	if len(s.events) == 0 {
+	span, ok := s.burnSpanLocked(now, span, minHistory)
+	if !ok {
 		return 0, false
-	}
-	history := now.Sub(s.events[0].at)
-	if history < minHistory || history <= 0 {
-		return 0, false
-	}
-	if history < span {
-		span = history
 	}
 	cutoff := now.Add(-span)
 	calls := 0
@@ -276,6 +270,20 @@ func (s *restAccountingStore) chargedBurn(now time.Time, span, minHistory time.D
 		}
 	}
 	return float64(calls) / span.Minutes(), true
+}
+
+// burnSpanLocked is the span a burn rate is measured over: span, cut to the
+// recorded history when that is shorter. It reports false until the store
+// holds minHistory of calls. The caller prunes and holds s.mu.
+func (s *restAccountingStore) burnSpanLocked(now time.Time, span, minHistory time.Duration) (time.Duration, bool) {
+	if len(s.events) == 0 {
+		return 0, false
+	}
+	history := now.Sub(s.events[0].at)
+	if history < minHistory || history <= 0 {
+		return 0, false
+	}
+	return min(span, history), true
 }
 
 type apiBudgetPacer struct {

@@ -576,6 +576,11 @@
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
       window._lastStatus = data;
       applyDashboardFeatureVisibility();
+      // Getting-started gate and experience layer ride every status frame, so
+      // a step finishing opens the dashboard without a reload and an ACMM
+      // change re-resolves sections on the same tick.
+      if (typeof hiveApplyOnboardingGate === 'function') hiveApplyOnboardingGate(data.onboarding);
+      if (typeof hiveApplyExperienceLayer === 'function') hiveApplyExperienceLayer(data);
       // The tracker's hop cue reads which agent is on which item from this
       // payload; redraw the rows when that set changes (no extra fetch).
       if (typeof stageTrackerWorkers === 'function' && JSON.stringify(stageTrackerWorkers(data)) !== prevWorkers && typeof renderStageTracker === 'function') {
@@ -608,12 +613,14 @@
       // Update Light health badge with hover detail
       renderNavbarHealthBadge(document.getElementById('oc-health'), data);
       renderProviderStrip(document.getElementById('oc-providers'), data.providers);
+      renderSettingsSkillsWarning(document.getElementById('oc-settings-skills-warn'), (data.platform || {}).skills);
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       renderGhRateLimits(data.ghRateLimits || {});
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);
       renderCodeScanningBanner(data);

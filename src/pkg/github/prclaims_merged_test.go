@@ -547,10 +547,11 @@ func TestFilterClaimedIssuesReferenceClaimStillHonorsRedStale(t *testing.T) {
 	}
 }
 
-// TestMergedClaimScanTimeoutLoggedOncePerRepo pins that a deadline/cancel on
-// the merged-PR scan is classified as transient (Info, not Warn) and logged
-// once per repo until a scan succeeds.
-func TestMergedClaimScanTimeoutLoggedOncePerRepo(t *testing.T) {
+// TestClaimScanTimeoutLoggedOncePerRepo pins that a deadline/cancel on the
+// open-PR (#20976) and merged-PR (#16244) claim scans is classified as
+// transient (Info, not Warn) and logged once per scan and repo until that scan
+// succeeds.
+func TestClaimScanTimeoutLoggedOncePerRepo(t *testing.T) {
 	srv := mergedClaimServer(t, nil, nil)
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -565,11 +566,13 @@ func TestMergedClaimScanTimeoutLoggedOncePerRepo(t *testing.T) {
 		}
 	}
 	out := buf.String()
-	if strings.Contains(out, "level=WARN msg=\"merged-pr-claim scan failed") {
-		t.Errorf("transient merged scan error logged as WARN:\n%s", out)
-	}
-	if n := strings.Count(out, "merged-pr-claim scan timed out (transient)"); n != 1 {
-		t.Errorf("transient message logged %d times, want 1:\n%s", n, out)
+	for _, scan := range []string{"pr-claim", "merged-pr-claim"} {
+		if strings.Contains(out, "level=WARN msg=\""+scan+" scan failed") {
+			t.Errorf("transient %s error logged as WARN:\n%s", scan, out)
+		}
+		if n := strings.Count(out, "msg=\""+scan+" scan timed out (transient)"); n != 1 {
+			t.Errorf("transient %s message logged %d times, want 1:\n%s", scan, n, out)
+		}
 	}
 
 	if _, err := c.FetchClaims(context.Background(), identity); err != nil {
@@ -579,7 +582,59 @@ func TestMergedClaimScanTimeoutLoggedOncePerRepo(t *testing.T) {
 	cancel2Ctx, cancel2 := context.WithCancel(context.Background())
 	cancel2()
 	_, _ = c.FetchClaims(cancel2Ctx, identity)
-	if !strings.Contains(buf.String(), "merged-pr-claim scan timed out (transient)") {
-		t.Errorf("transient message not re-logged after a successful scan:\n%s", buf.String())
+	for _, scan := range []string{"pr-claim", "merged-pr-claim"} {
+		if !strings.Contains(buf.String(), "msg=\""+scan+" scan timed out (transient)") {
+			t.Errorf("transient %s message not re-logged after a successful scan:\n%s", scan, buf.String())
+		}
+	}
+}
+
+// TestClaimScanNetworkFailureLoggedOncePerRepo pins that a claim scan which
+// cannot reach GitHub at all (here: connection refused, the same class as the
+// DNS "no such host" failure in hivecommons/hive#22832) is transient: Info,
+// not Warn, once per scan and repo, so it never crosses the self-report
+// repeat threshold as unclassified_error_repeated.
+func TestClaimScanNetworkFailureLoggedOncePerRepo(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close() // nothing listens there now: every request is refused
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c := NewClientForTest(url, "torch-spyre", []string{"spyre-inference"}, logger)
+	identity := HiveIdentity{AppLogin: "kubestellar-hive[bot]"}
+
+	for i := 0; i < 3; i++ {
+		if _, err := c.FetchClaims(context.Background(), identity); err == nil {
+			t.Fatal("FetchClaims: want error from unreachable server")
+		}
+	}
+	out := buf.String()
+	for _, scan := range []string{"pr-claim", "merged-pr-claim"} {
+		if strings.Contains(out, "level=WARN msg=\""+scan+" scan failed") {
+			t.Errorf("network-level %s failure logged as WARN:\n%s", scan, out)
+		}
+		if n := strings.Count(out, "msg=\""+scan+" scan could not reach GitHub (transient)"); n != 1 {
+			t.Errorf("network-level %s message logged %d times, want 1:\n%s", scan, n, out)
+		}
+	}
+}
+
+// TestClaimScanNonNetworkFailureStaysWarn pins that an API-level failure (a
+// 422 from GitHub, not a network failure) is still a reportable Warn.
+func TestClaimScanNonNetworkFailureStaysWarn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"boom"}`, http.StatusUnprocessableEntity)
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c := NewClientForTest(srv.URL, "torch-spyre", []string{"spyre-inference"}, logger)
+	if _, err := c.FetchClaims(context.Background(), HiveIdentity{AppLogin: "kubestellar-hive[bot]"}); err == nil {
+		t.Fatal("FetchClaims: want error from failing server")
+	}
+	if !strings.Contains(buf.String(), "level=WARN msg=\"merged-pr-claim scan failed for repo\"") {
+		t.Errorf("non-network merged-pr-claim failure not logged as WARN:\n%s", buf.String())
 	}
 }

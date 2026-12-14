@@ -1,0 +1,18 @@
+{
+  "name": "product question, model call failed (provider failure, not a knowledge gap)",
+  "meeting_id": "mtg-ec17e317f0bf",
+  "platform": "discord",
+  "question": "tell me what hive is all about",
+  "answer": "Sorry, I'm not sure about that one.",
+  "kind": "voice",
+  "answered": false,
+  "has_context": false,
+  "model_failed": true,
+  "model_ms": 2900,
+  "outcomes": [
+    {"source": "product", "hits": 0, "outcome": "miss"}
+  ],
+  "expected_reason": "provider_failure",
+  "expected_record": true,
+  "expected_file": false
+}

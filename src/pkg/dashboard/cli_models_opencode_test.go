@@ -16,17 +16,24 @@ func TestParseOpencodeModels(t *testing.T) {
 }
 
 func TestDiscoverOpencodeModelsFallback(t *testing.T) {
-	prev := runOpencodeModelsProbe
-	defer func() { runOpencodeModelsProbe = prev }()
-	s := &Server{}
-
-	runOpencodeModelsProbe = func() ([]string, error) { return nil, errors.New("no binary") }
-	if r := s.discoverOpencodeModels(); !r.fallback || len(r.models) != 0 {
-		t.Fatalf("probe error must serve fallback, got %+v", r)
+	tests := []struct {
+		name     string
+		probe    func() ([]string, error)
+		fallback bool
+		models   []string
+	}{
+		{"probe error", func() ([]string, error) { return nil, errors.New("no binary") }, true, nil},
+		{"empty probe", func() ([]string, error) { return nil, nil }, true, nil},
+		{"live probe", func() ([]string, error) { return []string{"opencode/a", "opencode/a", "x/b"}, nil }, false, []string{"opencode/a", "x/b"}},
 	}
-	runOpencodeModelsProbe = func() ([]string, error) { return []string{"opencode/a", "opencode/a", "x/b"}, nil }
-	r := s.discoverOpencodeModels()
-	if r.fallback || len(r.models) != 2 {
-		t.Fatalf("live probe must be authoritative and deduped, got %+v", r)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := &Server{}
+			r := s.discoverOpencodeModels(tt.probe)
+			if r.fallback != tt.fallback || !reflect.DeepEqual(r.models, tt.models) {
+				t.Fatalf("got %+v, want fallback=%t models=%v", r, tt.fallback, tt.models)
+			}
+		})
 	}
 }

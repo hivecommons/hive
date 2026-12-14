@@ -37,6 +37,7 @@ type AgentSummary struct {
 	CanOpenPR            bool                  `json:"canOpenPR,omitempty"`
 	CanMerge             bool                  `json:"canMerge,omitempty"`
 	Backend              string                `json:"backend,omitempty"`
+	Model                string                `json:"model,omitempty"`
 	Enabled              bool                  `json:"enabled,omitempty"`
 	StartBlockedReason   string                `json:"startBlockedReason,omitempty"`
 	StartFailureReason   string                `json:"startFailureReason,omitempty"`
@@ -81,6 +82,7 @@ type AgentActivity struct {
 	CanOpenPR            bool
 	CanMerge             bool
 	Backend              string
+	Model                string
 	Enabled              bool
 	StartBlockedReason   string
 	StartFailureReason   string
@@ -114,6 +116,7 @@ func NewAgentSummary(name, state, mode string, act AgentActivity) AgentSummary {
 		CanOpenPR:            act.CanOpenPR,
 		CanMerge:             act.CanMerge,
 		Backend:              act.Backend,
+		Model:                act.Model,
 		Enabled:              act.Enabled,
 		Restarts:             act.Restarts,
 		StartBlockedReason:   act.StartBlockedReason,
@@ -383,6 +386,9 @@ type HeartbeatPayload struct {
 	FreshAgentStats              bool                            `json:"fresh_agent_stats,omitempty"`
 	Compliance                   *HeartbeatCompliance            `json:"compliance,omitempty"`
 	Evidence                     *HeartbeatEvidence              `json:"evidence,omitempty"`
+	// Improve is the optional Betty improvement summary; absent from older
+	// spokes and from hives whose loop is off.
+	Improve *HeartbeatImprove `json:"improve,omitempty"`
 	// SelfExperimentsOptIn is local consent; absent or false means opted out.
 	SelfExperimentsOptIn bool `json:"self_experiments_opt_in,omitempty"`
 	// Activity is the optional bounded activity digest (#15861/#15951).
@@ -393,6 +399,33 @@ type HeartbeatPayload struct {
 	// from older spokes; answered only while HIVE_HUB_HEARTBEAT_PROTOCOL is
 	// on (heartbeat_protocol.go).
 	Protocol *HeartbeatProtocol `json:"protocol,omitempty"`
+	// Skins is the spoke's installed marketplace skin report (RFC #22969
+	// S-35): id, version and channel per skin, at most 32 entries, so the
+	// hub can answer skin_updates on the same beat. Absent from older or
+	// skinless spokes; entries are re-sanitized here whatever the spoke sent.
+	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are the skin apply results the spoke reports on this beat:
+	// {id@version, ok, reason}. Failures block channel promotion and notify
+	// authors; successes just confirm. Absent from older spokes.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result a spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// HeartbeatSkinReport is one installed marketplace skin a spoke reports.
+type HeartbeatSkinReport struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel,omitempty"`
+	// ActiveHives is the number of viewers using this skin on the spoke
+	// (report_usage aggregates; 0 = not reported).
+	ActiveHives int `json:"active_hives,omitempty"`
 }
 
 const (
@@ -466,6 +499,18 @@ type HeartbeatProjectConfig struct {
 	DashboardURL string                    `json:"dashboard_url,omitempty"`
 	GitHubAPIURL string                    `json:"github_api_url,omitempty"`
 	IssueFilter  *config.IssueFilterConfig `json:"issue_filter,omitempty"`
+	// Forge names the forge family of the claimed project when it is not
+	// GitHub: "forgejo" today (#22076, phase 1 of the forge-parity epic
+	// #22066). Empty means GitHub or "the hub is not speaking to this field",
+	// so the every-beat echo can never flip a GitHub hive's project.forge.
+	// Keep the JSON tags in step with spoke.HeartbeatProjectConfig, which is
+	// what actually decodes the wire body.
+	Forge string `json:"forge,omitempty"`
+	// ForgejoURL is the Forgejo instance root ("https://codeberg.org") a
+	// Forgejo claim adopts as forgejo.forgejo_url. It travels with Forge and
+	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
+	// forgejo.forgejo_url unchanged.
+	ForgejoURL string `json:"forgejo_url,omitempty"`
 }
 
 type HeartbeatGatewayConfig struct {
@@ -533,6 +578,28 @@ type HeartbeatResponse struct {
 	// ignored features (#19237). Nil (absent) when the spoke made no offer
 	// or HIVE_HUB_HEARTBEAT_PROTOCOL is off.
 	Protocol *HeartbeatProtocolAck `json:"protocol,omitempty"`
+	// PermissionsManifestVersion is the version of the hub's
+	// desired-permissions manifest (#22483); the full manifest is at GET
+	// /api/hub/permissions-manifest. 0/absent = no manifest configured.
+	PermissionsManifestVersion int `json:"permissions_manifest_version,omitempty"`
+	// PermissionRecheck is set when the hub's recorded grant for this hive's
+	// installation is below the manifest: the hive should re-run its App
+	// permission preflight now instead of waiting for its poll.
+	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
+	// SkinUpdates is the skin_updates callback (RFC #22969 S-35): for each
+	// skin the spoke reported, the newest version published on the spoke's
+	// channel (or better) that the spoke does not have yet. The spoke
+	// verifies the bundle signature and digest before applying anything.
+	SkinUpdates []HeartbeatSkinUpdate `json:"skin_updates,omitempty"`
+}
+
+// HeartbeatSkinUpdate is one available skin update riding a heartbeat.
+type HeartbeatSkinUpdate struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+	Digest  string `json:"digest"`
+	Tier    string `json:"tier,omitempty"`
 }
 
 // HubBanner is a message from the hub admin displayed on spoke dashboards.

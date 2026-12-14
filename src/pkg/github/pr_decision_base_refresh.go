@@ -634,6 +634,12 @@ func (d *DecisionCarrier) Carry(ctx context.Context, owner, repo string, number 
 	carried := prev
 	carried.HeadSHA = head
 	carried.CarriedFromHead = prev.HeadSHA
+	if from := strings.TrimSpace(prev.CarriedFromHead); from != "" {
+		// A record already carried keeps naming the head the person
+		// decided on, so a second refresh does not lose it
+		// (hivecommons/hive#23353).
+		carried.CarriedFromHead = from
+	}
 	if err := d.Store.Record(carried); err != nil {
 		if d.Logger != nil {
 			d.Logger.Warn("decision could not be carried over base refresh", "repo", fullRepo, "pr", number, "from_head", prev.HeadSHA, "head", head, "error", err)

@@ -2,18 +2,27 @@
 
 > **Read this first.** On **GitHub.com and GitHub Enterprise** the Forge App is a
 > GitHub App and everything works — see [GitHub App setup](github-app-setup.md).
-> On **GitLab, Gitea, and Forgejo** it does not. The adapters exist in the source
-> tree and are tested, but they are **still not on a path a non-GitHub hive can
-> reach**. Two callers now construct an adapter from `project.forge` — the
-> governor's escalation writes ([#5259](https://github.com/hivecommons/hive/issues/5259))
-> and the hold guard's re-hold. A hive whose repositories are all on GitLab,
-> Gitea or Forgejo now enumerates its work through the adapters
-> ([#19669](https://github.com/hivecommons/hive/issues/19669)), so those writes
-> are reached. Stage labels, merging, agent execution and mixed GitHub hives are
-> still missing. The operation list per adapter is on
-> [Forges: GitLab, Gitea and Forgejo](integrations/forges.md). There is no
-> non-GitHub setup path to follow yet, and this page exists so you can establish
-> that in one read instead of discovering it after an install.
+> On **GitLab, Gitea, and Forgejo** support is partial and differs per forge. A
+> hive whose repositories are all on one of them boots without GitHub
+> credentials and enumerates its work through the adapters
+> ([#19669](https://github.com/hivecommons/hive/issues/19669)), and a mixed
+> hive lists each non-GitHub repository through its own forge. **Forgejo** is
+> furthest along: on a forge-only hive, agents clone, push, open pull requests
+> and read reviews and CI through the hive's relays, and the automerge sweep
+> merges; see
+> [Forgejo](integrations/forgejo.md). **Gitea** can file issues, open pull
+> requests and merge through its adapter, and sandbox Job kicks clone and push
+> there, but a pod-run agent has no clone relay and there are no review or CI
+> reads.
+> **GitLab** can list, comment, label, hold and merge, but cannot file issues or
+> open merge requests. On all three, agents still run through the `gh` CLI
+> wrapper, and the stage engine, advisory report and merge gate are
+> GitHub-only. The operation list per adapter is on
+> [Forges: GitLab, Gitea and Forgejo](integrations/forges.md), and the
+> remaining work is tracked in
+> [#22066](https://github.com/hivecommons/hive/issues/22066). This page lets you
+> establish what works on your forge in one read instead of discovering it
+> after an install.
 
 ## Terminology
 
@@ -29,32 +38,39 @@ this page is the difference.
 | --- | --- | --- | --- | --- | --- | --- |
 | GitHub.com | Yes | Yes | Yes | Yes | Yes | Yes |
 | GitHub Enterprise | Yes | Yes | Yes | Yes | Yes | Yes |
-| GitLab (SaaS or self-managed) | **No** | Adapter only, unwired | Wired but unreachable | **Not implemented** | Adapter only, unwired | **No** |
-| Gitea | **No** | Adapter only, unwired | Wired but unreachable | **Not implemented** | **Not implemented** | **No** |
-| Forgejo | **No** | Adapter only, unwired | Wired but unreachable | **Not implemented** | **Not implemented** | **No** |
+| GitLab (SaaS or self-managed) | **No**: no clone or push, and agents' requests are refused | Work discovery only | Governor writes only | **Not implemented** | Adapter, used by a mixed hive's merge relay | **No** |
+| Gitea | **Partial**: sandbox Job kicks and dashboard Sessions clone and push; no clone relay for pod-run agents | Work discovery only | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Adapter, used by a mixed hive's merge relay | **No** |
+| Forgejo | **Partial**, on a forge-only hive: clone, push, open pull requests, read reviews and CI | Yes | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Yes: the automerge sweep and a mixed hive's merge relay | **No** |
 
-"Adapter only, unwired" means the Go code is written and covered by tests, but no
-running code path calls it. "Wired but unreachable" is the narrower state the
-comment/label column is now in: two production callers — the governor's
-escalation sweep and the hold guard — select their adapter from `project.forge`.
-They would post the evidence comment and the `needs-human` label, or the drift
-comment and a re-applied `hold` label, to your forge. Both are driven by the
-governor's enumeration. On a forge-only hive that enumeration now runs through
-the adapter, so they fire; in a hive with any repository on GitHub, a repository
-on another forge is still enumerated through GitHub and finds nothing. Gitea and Forgejo are separate
-kinds (`gitea` and `forgejo`) that share one REST client, so a call that differs
-between them can change in one kind without touching the other. Forgejo has its
-own kind, config block and adapter type. It is no further along than Gitea.
+Every non-GitHub operation in the table runs through a `pkg/forge` adapter,
+chosen from `project.forge` or per repository from `project.repo_policies[]`
+(`src/cmd/hive/forgewire.go`). "Work discovery only" means the governor lists
+open issues and change requests through the adapter, but there are no pull
+request, review or CI reads. "Governor writes only" means the governor's
+escalation sweep and hold guard post their comments and labels through the
+adapter, while agents' comment and label requests are refused. On a forge-only
+hive, the forge request relay serves agents' `hive-open-pr`, issue, comment and
+label requests through the adapter; on GitLab it refuses them, because its
+adapter cannot create issues or merge requests. A forge-only hive does not serve
+agents' merge requests yet. The forge relays run only when every repository is
+off GitHub; in a mixed hive, agents' requests still go to GitHub. Gitea and
+Forgejo are separate kinds (`gitea` and `forgejo`) that share one REST client,
+so a call that differs between them can change in one kind without touching the
+other. Forgejo adds its own reads, sweeps, git credentials and relays on top of
+that client, which is why it is further along than Gitea.
 
-**A hive cannot presently run against GitLab, Gitea, or Forgejo.** If that is
-your forge, there is nothing to install and no configuration that will make
-agents work.
+**A hive cannot yet run the full loop on GitLab, Gitea, or Forgejo.** On GitLab
+no configuration makes agents work, because they cannot clone or push. On a
+forge-only Gitea hive, sandbox Job kicks clone, push and open pull requests,
+but a pod-run agent has no clone relay and there are no review or CI reads
+([#22079](https://github.com/hivecommons/hive/issues/22079)). On a forge-only
+Forgejo hive, the hive finds work and agents clone, push
+and open pull requests, within the gaps listed on
+[Forgejo](integrations/forgejo.md).
 
-This is the state the [roadmap](roadmap.md) records for the abstraction: the
-adapters are built, the first production caller is behind the seam, and what
-remains is the read path — neutralizing enumeration, which today owns hold-label
-filtering, issue filters and SLA tracking inside `pkg/github`. The design
-rationale is [ADR-0005](adr/0005-forge-abstraction.md).
+The design rationale for the abstraction is
+[ADR-0005](adr/0005-forge-abstraction.md). What remains is listed under
+[What full support would require](#what-full-support-would-require).
 
 ## Why: the agent execution path is GitHub-only
 
@@ -76,30 +92,43 @@ and executes with an App installation token. The GitHub MCP server's write tools
 are explicitly denied for the same reason, so that route is closed too.
 
 So the write path that matters — open an issue, push a branch, open a PR, merge
-it — is GitHub-shaped end to end, independently of anything `project.forge` says.
+it — is GitHub-shaped end to end. On a forge-only hive the same request files
+are consumed by forge relays instead of the GitHub ones, and they reach only as
+far as each adapter does: Forgejo serves clone, push, `hive-open-pr`, issue,
+comment and label requests and `hive-gh` reads; Gitea serves the push,
+issue, comment, label and `hive-open-pr` requests and `hive-gh` reads, but
+not clone requests; GitLab serves none.
+Agents still run the same `gh`-shaped tools on every forge, and making that path
+forge-neutral is
+[#22085](https://github.com/hivecommons/hive/issues/22085).
 
 Three further consequences follow, and each is load-bearing:
 
 - **Authentication.** Every credential path is a GitHub App: App ID, private key,
-  installation ID, per-tier minted installation tokens. GitLab and Gitea have no
-  GitHub App, so none of that machinery has an analogue. The adapters authenticate
-  with a plain personal access token instead, which is why they could never simply
-  inherit the existing credential plumbing.
+  installation ID, per-tier minted installation tokens. GitLab, Gitea and Forgejo
+  have no GitHub App, so none of that machinery has an analogue. The GitLab and
+  Gitea adapters authenticate with a plain personal access token. Forgejo can mint
+  a short-lived JWT per tier for git, and one for REST when
+  `forgejo.integration.rest_audience` is set; see
+  [Forgejo git credentials](#forgejo-git-credentials-one-short-lived-token-per-tier).
 - **Dashboard login.** Signing in uses GitHub OAuth or a configured OIDC provider.
-  There is no GitLab or Gitea login provider, including for a hive whose
+  There is no GitLab, Gitea or Forgejo login provider, including for a hive whose
   `project.forge` names one.
 - **Webhooks.** Both forge webhook receivers verify `X-Hub-Signature-256` and read
-  `X-GitHub-Event`. There is no GitLab (`X-Gitlab-Token`) or Gitea receiver.
+  `X-GitHub-Event`. There is no GitLab (`X-Gitlab-Token`), Gitea or Forgejo
+  receiver, so a non-GitHub hive learns of changes only by polling
+  ([#22087](https://github.com/hivecommons/hive/issues/22087)).
 
 ## Why the adapters exist anyway
 
 `src/pkg/forge` is a genuine, tested abstraction, written so Hive is not
 permanently welded to GitHub. It defines a forge-neutral `Forge` interface plus
 neutral types — note `ChangeRequest` rather than "pull request", since that is a
-GitHub term — and three adapters: GitHub (wrapping `pkg/github`), GitLab (REST
-v4), and Gitea/Forgejo (REST v1).
+GitHub term — and adapters for GitHub (wrapping `pkg/github`), GitLab (REST v4),
+and Gitea and Forgejo (one shared REST v1 client, with a Forgejo adapter type on
+top).
 
-All three implement the same operation set:
+All of them implement the same operation set:
 
 | Operation | Meaning |
 | --- | --- |
@@ -112,32 +141,50 @@ All three implement the same operation set:
 
 What is deliberately **absent** matters as much as what is present:
 
-- **Merge is optional and partial.** `Merger` is an optional extension interface
-  kept off `Forge`, because merge semantics diverge across forges — strategy
-  names, gate checks, MR-versus-PR. Only the GitLab adapter implements it so far
-  (accept the MR with `merge`, `squash` or `rebase`, a head-SHA guard and branch
-  removal). No production caller uses it yet; routing the merge gate by forge
-  kind is [#14113](https://github.com/hivecommons/hive/issues/14113).
+- **Merge is optional.** `Merger` is an optional extension interface kept off
+  `Forge`, because merge semantics diverge across forges — strategy names, gate
+  checks, MR-versus-PR. Every adapter implements it. GitLab accepts the MR with
+  `merge`, `squash` or `rebase`, a head-SHA guard and branch removal. Gitea and
+  Forgejo refuse a held or changes-requested pull request and honour a head-SHA
+  guard. GitHub's delegates to the client's merge, which production GitHub merges
+  call directly. Two production callers use it: a mixed hive's merge relay sends
+  a merge request for a GitLab, Gitea or Forgejo repository to that forge's
+  adapter, and Forgejo's automerge sweep merges through it. A forge-only hive
+  does not serve agents' merge requests yet
+  ([#22074](https://github.com/hivecommons/hive/issues/22074)), and moving the
+  merge gate itself off GitHub is
+  [#22086](https://github.com/hivecommons/hive/issues/22086).
 - **Creation is partial.** Gitea and Forgejo implement `CreateIssue` and
   `CreateChangeRequest` through optional seams (`forge.IssueSeam`,
   `forge.ChangeRequestCreator`), and on a forge-only hive the forge request
   relay uses them for agents' `hive-open-pr`, issue, comment and label requests
   ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab has
-  neither seam, and the `Forge` interface itself still has no create methods.
+  neither seam ([#22081](https://github.com/hivecommons/hive/issues/22081)), and
+  the `Forge` interface itself still has no create methods.
+- **Richer reads are not Forgejo-only; the sweeps still are, for Gitea.**
+  `forge.ReadAPI` (one pull request or issue, reviews, comments, CI status and
+  logs) is implemented on the REST client the Gitea family shares, so the Gitea
+  and Forgejo kinds get the same reads ([#22079](https://github.com/hivecommons/hive/issues/22079)),
+  and separately by the GitLab adapter. It feeds the `hive-gh` read relay and
+  the CI status and mergeability work discovery reports for a Gitea or Forgejo
+  pull request. `forge.SweepAPI` (the automerge and close-on-merge sweeps) is
+  implemented by the Forgejo and GitLab adapters, not Gitea's.
 
-That second point is the ceiling on this path: the abstraction was scoped to the
-read path plus light write operations, not to the create-and-merge lifecycle an
-agent needs.
+That is the ceiling on this path: the base interface covers the read path plus
+light write operations, and the create, merge and richer read operations an
+agent needs live on optional seams that not every adapter implements.
 
 ## The configuration surface that exists
 
 These keys parse and validate today. They are documented here because they are
 real and you will find them in the source — **not** because setting them makes a
-non-GitHub hive work. They have two consumers: the dashboard, whose Platform card
-and Projects cards read them to display the forge name and instance host, and
-the governor's escalation and hold-guard writes, which build an adapter from them
-(see the table above for why those callers are not reached on a non-GitHub hive
-today).
+non-GitHub hive fully work. Their consumers are the dashboard, whose Platform
+card and Projects cards read them to display the forge name and instance host;
+the governor, whose work discovery, escalation and hold-guard writes build an
+adapter from them; the forge request relay on a forge-only hive; a mixed hive's
+merge relay; the push and read relays on Gitea and Forgejo repositories; and,
+on Forgejo, the sweeps and the clone relay.
+The [table above](#what-is-supported-today) says how far each forge gets.
 
 ```yaml
 project:
@@ -182,6 +229,21 @@ Notes that will save you a wrong guess:
   Forgejo automerge and close-on-merge sweeps. The request carries the
   `gitea.token_env` token only where that token may go (the `forge_url` host
   rule below).
+- GitLab repos get the same automerge and close-on-merge sweeps as Forgejo
+  ([#22114](https://github.com/hivecommons/hive/issues/22114)), every two
+  minutes, with the `gitlab` token. The automerge sweep merges an open,
+  non-draft merge request that carries `governor.labels.automerge` and no
+  blocking label, when the label was last added (`resource_label_events`) by
+  someone other than the author whose project membership is Developer or
+  higher, no push (a new merge request version) followed it, GitLab reports
+  it `mergeable`, and every commit status at the head succeeded (a skipped
+  job does not count, an allowed failure does not block). The merge is pinned
+  to that head. The close-on-merge sweep closes an issue a merged merge
+  request names with a closing keyword that GitLab left open, for a merge
+  request by the token's own user or a Developer or higher; it needs that
+  user to be a Developer or higher on the project too. Membership is read from
+  `GET /projects/:id/members/all/:user_id`, so inherited group membership
+  counts, and a Reporter, Guest or pending member is never trusted.
 - A single repo can live on a different forge from the rest of the project with
   `project.repo_policies[].forge` and `forge_url` (bare instance root; inherits
   `gitlab_url` / `gitea_url` / `forgejo_url` when omitted). Unlike
@@ -201,6 +263,29 @@ project:
       forge: gitea
       forge_url: https://codeberg.org
 ```
+
+### Gitea git credentials: one shared access token
+
+A sandbox Job kick, a dashboard Session and a forge-only hive's push relay
+clone from and push to a Gitea repo's own host: its `forge_url`, or
+`gitea.gitea_url`, which must agree with it
+([#22079](https://github.com/hivecommons/hive/issues/22079)). The URL must use
+https, except for a loopback host. Git sends the `gitea.token_env` (or
+`gitea.token_file`) access token only to that host. The token is sent as an
+HTTP Basic credential scoped to the remote URL. Gitea reads the password as
+the token and ignores the user name.
+
+Gitea has no counterpart to Forgejo's authorized integrations, so there is no
+short-lived token per tier. Every tier uses that one token, the read-only
+advisor and shared-uid-read tiers included, and the hive needs it to have
+write access to push. The read-only tiers can therefore push with it. Hive
+logs a warning at boot while any repo is on Gitea, and no setting clears it.
+Limit what the token can reach instead. Create it for a dedicated Gitea user
+that is a collaborator on the hive's repositories only, because a Gitea access
+token cannot be limited to chosen repositories itself.
+
+The clone relay a pod-run agent uses (`hive-clone`) serves Forgejo repos only
+for now; the `hive-gh` read relay serves Gitea repos.
 
 ### Forgejo git credentials: one short-lived token per tier
 
@@ -318,6 +403,24 @@ forgejo:
   login: hive-bot
 ```
 
+The sweeps also read the collaborator permission endpoint,
+`GET /repos/<owner>/<repo>/collaborators/<login>/permission`, to judge who
+may release a merge or close an issue. Forgejo answers it for the caller's
+own login to any collaborator, but for another login only to a repository or
+site admin, so a hive user with write but not admin access gets 403 for
+every other author ([#19914](https://github.com/hivecommons/hive/issues/19914)).
+The automerge sweep then falls back to the repo's assignee list: a labeller
+on it may release a merge, because adding the automerge label already takes
+write on pull requests. The close-on-merge sweep refuses that fallback, a
+decision recorded in [#22075](https://github.com/hivecommons/hive/issues/22075):
+the assignee list also holds members of a team with write on any one unit,
+or with read on pull requests, and a merged pull request only proves its
+author could open one, which takes no write. On such a hive it honours
+closing keywords only from the hive's own user, and logs one WARN per
+refused author naming the access requirement. To honour other authors'
+closing keywords, give the hive's Forgejo user repository admin (or site
+admin), which lets the sweep read every author's permission.
+
 To move the REST calls to a short-lived token as well, create one more
 authorized integration for the hive's own identity and put its audience under
 `rest_audience`:
@@ -368,7 +471,9 @@ for example an unreadable key file, builds no REST client and names
   - A 403 from the collaborator permission endpoint makes the automerge
     sweep read the repo's assignee list instead, as it does for an access
     token with write but not admin access. The lane checks that list
-    answers 200.
+    answers 200. The close-on-merge sweep never uses the list: it refuses
+    assignee-list authors and honours only the hive's own user's closing
+    keywords on such a credential ([#22075](https://github.com/hivecommons/hive/issues/22075)).
   - A 403 from `GET /user` makes the close-on-merge sweep use
     `forgejo.login`. Without `forgejo.login` the sweep skips the repo with
     an error that names `forgejo.login`. If Forgejo refuses `read:user` on
@@ -396,8 +501,10 @@ integration for **each** repository.
    needed for contributor work. The claim rule is
    `sub=hive:relay-contributor`, which no hive tier token carries.
    A contributor task clones, pushes a branch and opens a pull request, so
-   it needs `write:repository`, `read:issue` to read the issue it works on,
-   and `read:user` for the identity check below. Do not grant `write:issue`:
+   it needs `write:repository` and `read:issue` to read the issue it works
+   on. Do not add `read:user`: Forgejo accepts only repository and issue
+   scopes on an integration limited to repositories and refuses to create
+   one with any other. Do not grant `write:issue` either:
    the task never comments on or labels issues, so a `blocked` or
    already-done verdict leaves its label to the hive or a person, and the
    relay keeps unaddressed advisor notes in its log instead of posting them
@@ -405,7 +512,7 @@ integration for **each** repository.
 
    ```sh
    forgejo admin user create-authorized-integration --username relay-bot --name hive-contributor-repo \
-     --issuer https://keys.example.com --scope write:repository,read:issue,read:user \
+     --issuer https://keys.example.com --scope write:repository,read:issue \
      --repo <owner/repo> --claim-eq sub=hive:relay-contributor
    ```
 
@@ -433,11 +540,18 @@ Forgejo. Any failure, including a network error, means no credential is
 handed out and the task is not assigned.
 
 - **Identity.** The hub reads the hive's own user through the `forgejo.login`
-  binding (`GET /user` with the hive's token). It then calls `GET /user` with
-  the contributor credential. The answer must be `contributor_login` and must
-  not be the hive's user. The contributor integration therefore needs
-  `read:user`: a credential that cannot read `GET /user` is refused, because
-  it could be acting as the hive's user.
+  binding (`GET /user` with the hive's token), then proves which user the
+  contributor credential acts as. The answer must be `contributor_login` and
+  must not be the hive's user. When the credential can read `GET /user`, that
+  answer is used. A credential limited to its repository cannot (Forgejo
+  answers 403 for want of `read:user`), so the hub reads
+  `GET /repos/<repo>/collaborators/<user>/permission` on the credential's own
+  repository instead. Forgejo answers that only for the caller's own user,
+  unless the caller is a site or repository administrator. The read of the
+  hive's user must be refused (403), which rules out the hive's user and any
+  administrator, and the read of `contributor_login` must answer 200 and name
+  that user. Any other answer to either read, or to `GET /user`, refuses the
+  credential, because it could be acting as the hive's user.
 - **Repository scope.** Forgejo has no API that reports an integration's
   repositories. The hub therefore reads each of the hive's other Forgejo
   repositories, the other `contributor_audiences` repositories, and every
@@ -483,14 +597,18 @@ not a fork, so also:
 
 Contributor work is credited only through review: a Forgejo
 task's reported PR is never verified against GitHub, so it earns no
-PR-gated trust credit. An assignment or `/claim` comment by
+PR-gated trust credit. An assignment or `/claim` comment by the shared
 `contributor_login` is ignored by the claim gate, since any contributor
-could have made it. For the same reason the Forgejo automerge sweep never
-counts an automerge label added by `contributor_login` as a release, and
-the close-on-merge sweep does not trust a PR it authored, whatever its
-repository permission. The scope probes count only repositories on the
-credential's own Forgejo host (plus every `contributor_scope_probe_repos`
-entry), since a repository on another host answers 404 whatever the scope.
+could have made it. A *mapped* per-contributor login is different: it
+names one person, so its assignment or `/claim` counts as a claim
+([#21125](https://github.com/hivecommons/hive/issues/21125)). Neither
+login is trusted for merge: the Forgejo automerge sweep never counts an
+automerge label (or approving review) added by a contributor login as a
+release, and the close-on-merge sweep does not trust a PR one authored,
+whatever its repository permission. The scope probes count only
+repositories on the credential's own Forgejo host (plus every
+`contributor_scope_probe_repos` entry), since a repository on another host
+answers 404 whatever the scope.
 
 **What it cannot check.** The probe covers only the repositories the hive
 knows about. A repository the contributor user can write to that is not in
@@ -499,6 +617,123 @@ is why the contributor user should have access to nothing else. The relay
 keeps its own Forgejo API calls on the task's repository, but the agent on
 the contributor's machine holds the credential for up to an hour, so the
 Forgejo-side restriction is the real boundary.
+
+#### Per-contributor Forgejo identities
+
+The shared `contributor_login` above is the default and keeps working. To let
+Forgejo attribute each contributor's push, pull request and comment to a
+distinct user, bind a contributor to their own Forgejo user and to one
+integration per repository created for that user
+([#20827](https://github.com/hivecommons/hive/issues/20827)):
+
+```yaml
+forgejo:
+  login: hive-bot
+  integration:
+    contributor_login: relay-bot          # shared fallback
+    contributor_audiences:
+      "my-org/my-repo": "<shared repository integration audience>"
+    contributor_identities:
+      alice:                              # the relay's hive login (GitHubUsername)
+        login: alice-forgejo              # a Forgejo user, never hive-bot or relay-bot
+        audiences:
+          "my-org/my-repo": "<integration audience created for alice-forgejo>"
+      bob:
+        login: bob-forgejo
+        audiences:
+          "my-org/my-repo": "<integration audience created for bob-forgejo>"
+```
+
+Create each user and each integration the same way as step 1 and step 2,
+always for that contributor's user and exactly one repository. The audience
+must differ from every tier, REST, shared and other per-contributor audience;
+`hive validate` enforces that, along with distinct logins that are neither
+`forgejo.login` nor `contributor_login`. Forgejo acts on an integration JWT as
+the integration's user, so the credential is per-contributor because the
+audience is.
+
+- **Resolution.** A contributor is matched by hive login, case-insensitively.
+  A mapped contributor's credential is minted for their audience, the
+  identity check above must prove their `login`, and the same
+  repository-scope checks run. The
+  `task_assign` `forge_login` is their login, so the relay credits a PR only
+  when that user opened it from `hive-task/<task id>`.
+- **No mapping.** A contributor with no entry keeps the shared
+  `contributor_login` and `contributor_audiences`, unchanged from before
+  #20827. A mapped contributor whose entry has no audience for the repository
+  is refused rather than silently demoted to the shared identity, because the
+  operator intended per-person attribution.
+- **Strict mode.** Set `require_contributor_identity: true` to refuse any
+  contributor without a per-contributor entry instead of using the shared
+  identity. Off by default, preserving today's behavior.
+- **Revocation.** Revoking one contributor is deleting or disabling that
+  contributor's integration (and Forgejo user); the others keep working.
+  Rotating an integration means replacing its audience in that
+  contributor's `audiences` entry. `hive forge contributor-identity` below
+  makes both config changes and checks a new audience before writing it.
+- **Claims and assignment.** A mapped contributor's Forgejo user counts. An
+  assignment or `/claim` comment by their login blocks the issue for others
+  in the claim gate, because the login names that person
+  ([#21125](https://github.com/hivecommons/hive/issues/21125)). The shared
+  `contributor_login` stays ignored.
+- **Merge trust.** A contributor login, mapped or shared, is still a relay
+  account: its automerge label and approving review are never a release, and
+  its authored PR is not trusted for close-on-merge. That holds on the
+  contributor's own PR too, so a mapped user cannot approve itself into a
+  merge. Forgejo records *who* acted, but merge trust stays with a
+  maintainer.
+
+**Provisioning, checking and rotating with `hive forge contributor-identity`**
+([#21072](https://github.com/hivecommons/hive/issues/21072)). Forgejo has no
+API that creates an authorized integration, so each user and integration is
+still created with `forgejo admin user create` and
+`forgejo admin user create-authorized-integration` (or in the Forgejo UI), one
+integration per contributor and repository:
+
+```sh
+forgejo admin user create-authorized-integration --username alice-forgejo --name hive-contributor-my-repo \
+  --issuer https://keys.example.com --scope write:repository,read:issue \
+  --repo my-org/my-repo --claim-eq sub=hive:relay-contributor
+```
+
+The command prints the integration's `audience`. Everything after that runs
+against the hive's config (`-config`, default `HIVE_CONFIG` or
+`/etc/hive/hive.yaml`), with the hive's signing key and Forgejo token, so run
+it where the hive runs (in Kubernetes, `kubectl exec` into the hive pod):
+
+```sh
+# Add or rotate: mint a credential for the new audience, run the hub's
+# identity and scope checks on it, and write it only if they pass.
+hive forge contributor-identity set -contributor alice -login alice-forgejo \
+  -repo my-org/my-repo -audience <audience>
+
+# Check every configured identity (and the shared contributor_login) the way
+# the hub checks a credential before handing it out; exit 1 on any refusal.
+hive forge contributor-identity check
+hive forge contributor-identity check -contributor alice   # what the hub resolves for alice, per repository
+hive forge contributor-identity check -contributor alice -repo my-org/my-repo -audience <audience>   # a candidate, nothing written
+
+# Revoke: after deleting the integration (or the user) in Forgejo.
+hive forge contributor-identity remove -contributor alice -repo my-org/my-repo
+hive forge contributor-identity remove -contributor alice
+```
+
+- `set` never writes an audience whose credential fails a check, never moves
+  a mapped contributor to another Forgejo user (their other audiences belong
+  to the old user's integrations; `remove` them first), and validates the
+  config as `hive validate` does. To rotate, create the new integration, `set`
+  its audience, then delete the old integration `set` names. A task
+  credential lives up to an hour and the hub re-mints it from the config, so
+  deleting the old integration at once cuts off tasks in flight.
+- `remove -repo` keeps the contributor mapped, so the hub refuses them on
+  that repository. `remove` without `-repo` drops the mapping; the
+  contributor then gets the shared `contributor_login` unless
+  `require_contributor_identity` is on. Either way, revoke the integration in
+  Forgejo, which is what stops a credential already handed out.
+- `set` and `remove` save the config the way a dashboard settings save does,
+  and the running hive reloads it. When the config is generated elsewhere
+  (GitOps, a read-only ConfigMap with no runtime copy), use `check -audience`
+  to vet the new audience and change the source instead.
 
 #### Pod-run agents clone through the hive
 
@@ -710,7 +945,7 @@ likely way to break a working hive:
 
 | Key | Meaning | Values |
 | --- | --- | --- |
-| `project.forge` | Which forge **family** a spoke executes against — selects the `pkg/forge` adapter (read by the dashboard and by the governor's escalation and hold-guard writes; see above) | `github`, `gitlab`, `gitea`, `forgejo` |
+| `project.forge` | Which forge **family** a spoke executes against — selects the `pkg/forge` adapter (read by the dashboard, the governor, the forge relays and the merge relay; see above) | `github`, `gitlab`, `gitea`, `forgejo` |
 | `github.forge` | Which GitHub **instance** this hive's App and repos live on — drives App ID, app slug, and API URL | a GitHub host label |
 
 `github.forge` is part of the GitHub App identity system and is fully live. Do
@@ -719,9 +954,8 @@ is not that kind of setting.
 
 ## If you evaluate the adapters anyway
 
-Should you exercise `pkg/forge` directly — from a test or your own program, which
-is still the only way to reach most of it — the tokens it expects are ordinary
-access tokens, not apps:
+Should you exercise `pkg/forge` directly — from a test or your own program — the
+tokens it expects are ordinary access tokens, not apps:
 
 | Forge | Credential | Sent as |
 | --- | --- | --- |
@@ -733,34 +967,58 @@ issues and merge/pull requests, plus write access to issue comments and labels i
 you intend to exercise the comment/label/hold operations. A token may be omitted
 entirely for unauthenticated reads of public projects; private projects and all
 writes require one. Use a throwaway token — this is an evaluation path, not a
-supported deployment.
+supported deployment. A hive on Forgejo can use short-lived JWTs instead; see
+[Forgejo git credentials](#forgejo-git-credentials-one-short-lived-token-per-tier).
 
 One further caveat if you do: Hive's egress proxy enforces ACMM policy only on
-hosts registered for mode enforcement, which today are GitHub hosts and the
-Linear API. A GitLab or Gitea host is not among them, so its traffic is tunneled
-without request-level ACMM enforcement. An advisory-tier hive would not have its
-writes to such a host gated the way it would on GitHub — another reason this path
-is not deployment-ready.
+hosts registered for mode enforcement, which today are GitHub hosts, the Linear
+API, and the hosts of every configured GitLab, Gitea and Forgejo repository
+(`gitlab.gitlab_url`, `gitea.gitea_url`, `forgejo.forgejo_url` and each
+`repo_policies[].forge_url`), where the per-forge hard denies apply too
+([#22087](https://github.com/hivecommons/hive/issues/22087)). A host your
+config never names is still tunneled without request-level ACMM enforcement.
 
 ## What full support would require
 
-Listed so the size of the gap is legible, not as a plan of record:
+Listed so the size of the gap is legible, not as a plan of record. Each item
+links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/22066).
 
-1. Forge-neutral enumeration for mixed hives. A forge-only hive now enumerates
-   through the adapters ([#19669](https://github.com/hivecommons/hive/issues/19669)),
-   with the label gates and issue filter applied above the forge boundary. A
-   hive with any repository on GitHub still starts at
-   `github.Client.EnumerateActionable` for every repository.
-2. Create seams on GitLab, and the create relay for repositories on another
-   forge inside a hive that also has GitHub repositories. Gitea and Forgejo
-   have `CreateIssue` and `CreateChangeRequest` (`forge.IssueSeam`,
-   `forge.ChangeRequestCreator`), served to agents on a forge-only hive.
-3. A forge-neutral agent execution path, since agents reach their forge through
-   the `gh` CLI wrapper rather than through `pkg/forge`.
-4. Credential plumbing for token-based forges alongside the GitHub App minting
-   machinery, including per-tier scoping.
-5. A GitLab/Gitea dashboard login provider.
-6. Egress-proxy mode enforcement registration for the non-GitHub hosts.
+1. Per-repository routing of agent requests in a mixed hive. A hive with any
+   repository on GitHub enumerates each repository on another forge through
+   that forge's adapter and merges it through the adapter, but its agents'
+   other requests still go to GitHub
+   ([#22084](https://github.com/hivecommons/hive/issues/22084)).
+2. The rest of the request relay on a forge-only hive: claim, close, PR-edit,
+   review-posting and merge requests
+   ([#22074](https://github.com/hivecommons/hive/issues/22074)).
+3. Parity with Forgejo on the other forges: the sweeps and the clone relay on
+   Gitea, which already clones, pushes, answers `hive-gh` reads and is
+   registered with the egress proxy
+   ([#22079](https://github.com/hivecommons/hive/issues/22079)); create seams on
+   GitLab ([#22081](https://github.com/hivecommons/hive/issues/22081)), then clone,
+   push, review and pipeline reads and sweeps
+   ([#22082](https://github.com/hivecommons/hive/issues/22082)).
+4. A forge-neutral agent execution path, since agents reach their forge through
+   the `gh` CLI wrapper rather than through `pkg/forge`
+   ([#22085](https://github.com/hivecommons/hive/issues/22085)).
+5. The stage engine, advisory report and merge gate moved off GitHub-only code
+   ([#22086](https://github.com/hivecommons/hive/issues/22086)).
+6. Credential plumbing for token-based forges alongside the GitHub App minting
+   machinery, including per-tier scoping. Forgejo mints a short-lived token per
+   tier for git and one for REST; GitLab and Gitea use one access token for
+   everything, Gitea git on every tier included (see
+   [Gitea git credentials](#gitea-git-credentials-one-shared-access-token)).
+7. Webhook receivers and dashboard login providers for the non-GitHub forges,
+   and egress-proxy registration for GitLab hosts: landed for GitLab and Gitea
+   ([#22087](https://github.com/hivecommons/hive/issues/22087)); a
+   `project.forge: gitlab` or `gitea` hive offers an OAuth sign-in with that
+   forge's identity when `gitlab.oauth_client_id` / `gitea.oauth_client_id` is
+   configured. Forgejo keeps its proxy registration only.
+8. Nightly workflows against real instances: the full governor loop on Forgejo
+   ([#22078](https://github.com/hivecommons/hive/issues/22078)), and smoke workflows for
+   Gitea
+   ([#22080](https://github.com/hivecommons/hive/issues/22080)) and GitLab
+   ([#22083](https://github.com/hivecommons/hive/issues/22083)).
 
 ## See also
 

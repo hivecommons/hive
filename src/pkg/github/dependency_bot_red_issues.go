@@ -1272,6 +1272,25 @@ func (c *Client) DependencyBotRedIssueOpen(ctx context.Context, repo string, num
 	return strings.EqualFold(issue.GetState(), "open"), nil
 }
 
+// DependencyBotRedIssueClosedCompleted reports whether issue number in repo
+// is closed as completed (one call): the repository fix it asked for has
+// landed. An open issue, one closed as not planned or a duplicate, and one
+// that is gone (404, 410) are not.
+func (c *Client) DependencyBotRedIssueClosedCompleted(ctx context.Context, repo string, number int) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	issue, _, err := c.client.Issues.Get(WithRESTCaller(ctx, "hive:dependency_bot_red_issue"), owner, name, number)
+	if err != nil {
+		if DependencyBotRedNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, number, err)
+	}
+	return strings.EqualFold(issue.GetState(), "closed") && strings.EqualFold(issue.GetStateReason(), "completed"), nil
+}
+
 // FileDependencyBotRedIssue files the issue in repo through the write-back
 // gate (kind issue_file, as every hive-authored new issue) and CreateIssue
 // with governor origin. It adds no label of its own; CreateIssue adds the

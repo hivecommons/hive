@@ -139,7 +139,7 @@ func TestBuildSandboxRunCarriesPRWithheld(t *testing.T) {
 		PRWithheld:  "agent report status=failed: " + strings.Repeat("x", sandboxRunSummaryMax*2),
 		Report:      &outputschema.AgentReport{Summary: "rpm install failed", Status: outputschema.StatusFailed},
 	}
-	run := buildSandboxRun("job", started, started.Add(time.Minute), res, errors.New("sandbox run reported failure"))
+	run := buildSandboxRun("job", "deps", "", 0, started, started.Add(time.Minute), res, errors.New("sandbox run reported failure"))
 	if run.Succeeded || run.PRURL != "" {
 		t.Fatalf("withheld run must not look successful: %+v", run)
 	}

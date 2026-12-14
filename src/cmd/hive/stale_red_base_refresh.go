@@ -87,6 +87,20 @@ func refreshStaleRedBehindPRs(
 	if cfg == nil || refresher == nil || actionable == nil {
 		return nil
 	}
+	// CI pressure (#22650): enforce parks the stale-red refresh on each repo
+	// whose queue is busy or worse: every refresh merges the base into a
+	// red PR, a full CI run. A parked PR spends no memo. When every PR's
+	// repo is parked the pass returns before spending the pass clock, so
+	// the refresh runs on the first cycle after the level drops; otherwise
+	// the parked repos wait for the next pass.
+	gate := newCIPressureGate(cfg, "stale_red_base_refresh", logger)
+	prRepos := make([]string, 0, len(actionable.PRs.Items))
+	for _, pr := range actionable.PRs.Items {
+		prRepos = append(prRepos, fullRepoName(pr.Repo, cfg.Project.Org))
+	}
+	if gate.allParked(prRepos) {
+		return nil
+	}
 	st := staleRedRefresh
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -125,9 +139,15 @@ func refreshStaleRedBehindPRs(
 			}
 			bots.noteGreen(repo, pr)
 		}
+		if gate.parked(repo) {
+			continue
+		}
 		skip := staleRedRefreshSkip(pr)
 		botBranch := skip == "dependency-bot-branch"
 		if skip != "" && !botBranch {
+			continue
+		}
+		if baseRefreshSupersededSkip(repo, pr.Number) != "" {
 			continue
 		}
 		if botBranch {
@@ -326,6 +346,23 @@ func staleRedOnlyNonRequiredRed(pr github.PullRequest) bool {
 		}
 	}
 	return true
+}
+
+// baseRefreshStageStore is where the base refresh reads the hive's
+// adoption records; tests inject their own.
+var baseRefreshStageStore = stagelabels.Shared
+
+// baseRefreshSupersededSkip names why the hive must not update repo#number's
+// branch because an open hive adoption copy supersedes it, or "" when none
+// does (stagelabels.Store.BaseSyncSupersededBy, hivecommons/hive#23328). It
+// is read from the stage record, not the labels: the original may sit at
+// 072, which the stale-red refresh otherwise lets through. The stale-red
+// and the missing-check base refresh share it.
+func baseRefreshSupersededSkip(repo string, number int) string {
+	if baseRefreshStageStore().BaseSyncSupersededBy(repo, number) > 0 {
+		return "superseded-by-adoption-copy"
+	}
+	return ""
 }
 
 // baseRefreshBranchOwnerSkip names why the hive must not update pr's branch

@@ -115,3 +115,30 @@ func TestUnwindAndOverflowLogTheirReasons(t *testing.T) {
 		t.Fatalf("a dispatch handed out carries no reason: %+v", ev)
 	}
 }
+
+// hivecommons/hive#22629: a declined dispatch is settled without requeueing
+// its items or counting an attempt, and the drop says why.
+func TestDropSettlesWithoutRequeue(t *testing.T) {
+	s := New(Options{})
+	got := captureEvents(s)
+	s.Enqueue("ann", Item{Repo: "acme/widgets", Number: 1})
+	d := s.Dispatch("ann", Capacity{Parallel: true, Max: 2})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	if out := s.Drop("ann", d.ID); len(out) != 1 || out[0].Key() != "acme/widgets#1" {
+		t.Fatalf("Drop = %+v, want acme/widgets#1", out)
+	}
+	if len(s.InFlight("ann")) != 0 || len(s.Queued("ann")) != 0 {
+		t.Fatalf("after Drop: in flight %+v, queued %+v; want neither", s.InFlight("ann"), s.Queued("ann"))
+	}
+	if ev := lastEvent(t, *got, "drop"); ev.reason != ReasonRelayDeclined || len(ev.prs) != 1 {
+		t.Fatalf("drop event = %+v, want reason %q", ev, ReasonRelayDeclined)
+	}
+	if out := s.Drop("ann", d.ID); out != nil {
+		t.Fatalf("second Drop = %+v, want nil", out)
+	}
+	if out := s.Drop("nobody", "x"); out != nil {
+		t.Fatalf("Drop for unknown user = %+v, want nil", out)
+	}
+}

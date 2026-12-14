@@ -177,15 +177,14 @@ func ReadBranchRules(ctx context.Context, client *gh.Client, owner, repo, branch
 // It also remembers "branch not protected" as gh.ErrBranchNotProtected, the
 // answer for every branch of a repo that uses rulesets and no classic
 // protection, for the shorter HIVE_CLASSIC_NOT_PROTECTED_TTL (default 15m; 0
-// turns it off). Only ReadBranchRules and nativeObservationRequired use that
-// entry: both read the rulesets on every call and treat a failed rules read
-// as unknown, so a remembered answer gives exactly the live result. The
-// required-check policy (requiredStatusChecksFromProtectionEndpoint) never
-// uses it, because there a failed rules read after "not protected" counts as
-// known-empty. Classic protection added within the TTL is seen when it runs
-// out; GitHub enforces it at merge time meanwhile. Rate-limit errors are not
-// *gh.ErrorResponse values and other errors are not 403/404, so neither is
-// cached.
+// turns it off). ReadBranchRules, nativeObservationRequired,
+// RequiredStatusCheckPolicy and classicRequiresConversationResolution all
+// share that entry: each still reads the rulesets on every call and never
+// treats a rules-read error as "nothing required". Classic protection added
+// within the TTL is seen when it runs out (or immediately when a
+// branch_protection_rule webhook arrives); GitHub enforces it at merge time
+// meanwhile. Rate-limit errors are not *gh.ErrorResponse values and other
+// errors are not 403/404, so neither is cached.
 type branchRulesClassicCache struct {
 	mu              sync.Mutex
 	entries         map[string]branchRulesClassicEntry
@@ -229,15 +228,18 @@ func (c *branchRulesClassicCache) get(key string) error {
 // put remembers err for key: "branch not protected" for notProtectedTTL,
 // anything else for ttl. A TTL of 0 or less remembers nothing.
 func (c *branchRulesClassicCache) put(key string, err error) {
-	ttl := c.ttl
-	if errors.Is(err, gh.ErrBranchNotProtected) {
-		ttl = c.notProtectedTTL
-	}
-	if ttl <= 0 || err == nil {
+	if err == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	ttl := c.ttl
+	if errors.Is(err, gh.ErrBranchNotProtected) {
+		ttl = c.notProtectedTTL
+	}
+	if ttl <= 0 {
+		return
+	}
 	now := c.now()
 	for k, ent := range c.entries {
 		if now.After(ent.until) {
@@ -245,6 +247,50 @@ func (c *branchRulesClassicCache) put(key string, err error) {
 		}
 	}
 	c.entries[key] = branchRulesClassicEntry{until: now.Add(ttl), err: err}
+}
+
+// invalidateNotProtectedRepo drops every client's and branch's remembered
+// "branch not protected" entry for fullName (owner/repo): a classic
+// branch_protection_rule can match a pattern, not just one branch. Remembered
+// 403/404 permission entries are left intact.
+func (c *branchRulesClassicCache) invalidateNotProtectedRepo(fullName string) {
+	marker := ":" + strings.ToLower(strings.TrimSpace(fullName)) + "#"
+	if marker == ":#" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, ent := range c.entries {
+		if errors.Is(ent.err, gh.ErrBranchNotProtected) && strings.Contains(key, marker) {
+			delete(c.entries, key)
+		}
+	}
+}
+
+// ResetClassicNotProtectedCacheForTest installs a fresh classic-protection
+// cache clock and not-protected TTL (clearing cached entries) and returns a
+// restore function, so tests in other packages can verify TTL expiry
+// deterministically without sleeping.
+func ResetClassicNotProtectedCacheForTest(now func() time.Time, notProtectedTTL time.Duration) func() {
+	if now == nil {
+		now = time.Now
+	}
+	c := sharedBranchRulesClassicCache
+	c.mu.Lock()
+	prevNow := c.now
+	prevTTL := c.notProtectedTTL
+	prevEntries := c.entries
+	c.now = now
+	c.notProtectedTTL = notProtectedTTL
+	c.entries = map[string]branchRulesClassicEntry{}
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		c.now = prevNow
+		c.notProtectedTTL = prevTTL
+		c.entries = prevEntries
+		c.mu.Unlock()
+	}
 }
 
 // isClassicBranchNotProtected reports the classic required_status_checks
@@ -271,9 +317,9 @@ const classicBranchNotProtectedMessage = "Branch not protected"
 
 // rememberClassicNotProtected records a "branch not protected" answer for key
 // in sharedBranchRulesClassicCache and reports whether err was one. The entry
-// is the gh.ErrBranchNotProtected sentinel whatever form err took. Only
-// readers that treat a failed rules read as unknown may use it
-// (branchRulesClassicCache).
+// is the gh.ErrBranchNotProtected sentinel whatever form err took. Callers
+// still read rulesets on every lookup and must not treat a rules-read error as
+// "nothing required" (branchRulesClassicCache).
 func rememberClassicNotProtected(key string, err error) bool {
 	if !isClassicBranchNotProtected(err) {
 		return false

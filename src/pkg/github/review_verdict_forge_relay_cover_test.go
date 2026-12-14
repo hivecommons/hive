@@ -133,6 +133,8 @@ func TestServeRecordVerdictAcceptsEventCaseInsensitively(t *testing.T) {
 	withVerdictDispatchState(t, review.DispatchState{})
 	reportDir := withForgeVerdictReportDir(t)
 	c := forgeVerdictClient(&fakeReviewedPRReader{pr: ReviewedPR{HeadSHA: headMoveH2, Title: "t", Body: "b"}})
+	var actions []AgentAction
+	c.SetAgentActionHook(func(a AgentAction) { actions = append(actions, a) })
 	req := forgeVerdictRequest(t, "reviewer")
 	req.Event = "  RECORD_VERDICT "
 
@@ -143,6 +145,9 @@ func TestServeRecordVerdictAcceptsEventCaseInsensitively(t *testing.T) {
 	}
 	if got := recordedReports(t, reportDir); len(got) != 1 {
 		t.Fatalf("recorded %d reports, want 1", len(got))
+	}
+	if len(actions) != 1 || actions[0].Agent != "reviewer" || actions[0].Kind != "review" || actions[0].Repo != "o/r" || actions[0].Number != 1 || !actions[0].At.Equal(forgeVerdictRelayNow) {
+		t.Errorf("verdict action = %+v", actions)
 	}
 }
 
@@ -327,6 +332,8 @@ func TestServeRecordVerdictAnswersOKWhenWriterDiscards(t *testing.T) {
 	withVerdictDispatchState(t, review.DispatchState{})
 	reportDir := withForgeVerdictReportDir(t)
 	c := forgeVerdictClient(&fakeReviewedPRReader{pr: ReviewedPR{HeadSHA: headMoveH2, Title: "t", Body: "b"}})
+	var actions []AgentAction
+	c.SetAgentActionHook(func(a AgentAction) { actions = append(actions, a) })
 
 	out := c.ServeRecordVerdict(context.Background(), forgeVerdictRequest(t, "docs-writer"), 0, allowAgent, forgeVerdictRelayNow)
 
@@ -335,5 +342,8 @@ func TestServeRecordVerdictAnswersOKWhenWriterDiscards(t *testing.T) {
 	}
 	if got := recordedReports(t, reportDir); len(got) != 0 {
 		t.Fatalf("non-reviewer advisory verdict was recorded: %+v", got)
+	}
+	if len(actions) != 0 {
+		t.Errorf("discarded verdict notified actions: %+v", actions)
 	}
 }

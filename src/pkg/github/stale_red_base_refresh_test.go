@@ -261,3 +261,48 @@ func TestRefreshStaleRedPR(t *testing.T) {
 		}
 	})
 }
+
+// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated base the
+// stale-red refresh is skipped in enforce and still runs in shadow and on an
+// ungated base.
+func TestRefreshStaleRedPRQueueGatedBase(t *testing.T) {
+	pr := PullRequest{Repo: "acme/widgets", Number: 7, Author: "contributor", HeadSHA: "head1", BaseRef: "main",
+		MergeableState: "behind", CIStatus: "failure", FailingChecks: []string{"pytest"}, FromFork: true, MaintainerCanModify: true}
+	base := StaleRedBaseState{SHA: "base1", Completed: map[string]bool{"pytest": true}, Red: map[string]bool{}}
+	fullGate := writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"acme/widgets": {Mode: writeback.RepoModeFull}}}, writeback.Deps{}, "")
+	for _, tc := range []struct {
+		name        string
+		mode        string
+		gated       bool
+		wantUpdates int
+	}{
+		{"enforce on a gated base skips the refresh", QueueAwareBaseSyncEnforce, true, 0},
+		{"shadow on a gated base still refreshes", QueueAwareBaseSyncShadow, true, 1},
+		{"enforce on an ungated base still refreshes", QueueAwareBaseSyncEnforce, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &staleRedRefreshFake{behindBy: 3}
+			srv := httptest.NewServer(fake.handler(t))
+			defer srv.Close()
+			c := newTestClient(t, srv, "acme", []string{"widgets"})
+			c.SetWritebackGate(fullGate)
+			p, _, _ := fakeQueueGateProbe(tc.mode, tc.gated)
+			c.queueGateOnce.Do(func() { c.queueGate = p })
+			got, err := c.RefreshStaleRedPR(context.Background(), pr, base)
+			if err != nil {
+				t.Fatalf("RefreshStaleRedPR: %v", err)
+			}
+			if len(fake.updates) != tc.wantUpdates {
+				t.Fatalf("update-branch calls = %v, want %d", fake.updates, tc.wantUpdates)
+			}
+			if tc.wantUpdates == 0 {
+				if !got.Settled || got.Skipped != "queue-gated-base" {
+					t.Fatalf("outcome = %+v, want settled and skipped for the queue-gated base", got)
+				}
+				if len(fake.compares) != 0 {
+					t.Fatalf("compares = %v, want none before the skip", fake.compares)
+				}
+			}
+		})
+	}
+}

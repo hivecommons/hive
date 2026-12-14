@@ -147,6 +147,7 @@ const (
 	DefaultKnowledgePrimerMaxFacts      = 25
 	DefaultKnowledgePrimerMaxBytes      = 8192
 	DefaultKnowledgePrimerMergeStrategy = "precedence"
+	DefaultKnowledgePrimerMMRLambda     = 0.7
 	DefaultKnowledgeAdvisorMaxPerKick   = 3
 )
 
@@ -220,6 +221,11 @@ func ValidateKnowledgePipeline(k KnowledgeConfig) error {
 		if f.v < 0 || f.v > 1 {
 			return fmt.Errorf("%s must be between 0 and 1", f.field)
 		}
+	}
+	// mmr_lambda 0 means "use the default"; anything else must be a usable
+	// trade-off, so 0 is excluded from the valid range.
+	if v := k.Primer.MMRLambda; v != 0 && (v < 0 || v > 1) {
+		return fmt.Errorf("knowledge.primer.mmr_lambda must be 0 (default) or between 0 and 1")
 	}
 	type intField struct {
 		field string
@@ -332,6 +338,11 @@ type KnowledgePrimer struct {
 	// dropped whole and a marker says so. Zero takes the knowledge package
 	// default (8192).
 	MaxBytes int `yaml:"max_bytes"`
+	// MMRLambda is λ in the maximal-marginal-relevance selection the primer
+	// uses to diversify the kick (#22340): higher favors relevance, lower
+	// favors a different source over a restatement. Zero takes the knowledge
+	// package default (0.7); otherwise it must lie in (0, 1].
+	MMRLambda float64 `yaml:"mmr_lambda"`
 }
 
 // KnowledgeAgentScope is one `knowledge.agent_scopes` entry. Each field is an

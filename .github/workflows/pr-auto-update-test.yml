@@ -8,7 +8,6 @@ on:
       - '.github/workflows/pr-auto-update*.yml'
       - '.github/scripts/native-queue-*.cjs'
       - '.github/scripts/diagnose-dco-provider*.cjs'
-      - '.github/scripts/pr-verifier*.cjs'
       - '.github/scripts/integration-governance.cjs'
       - '.github/scripts/refresh-only-head.sh'
       - '.github/scripts/test-refresh-only-head.sh'
@@ -20,19 +19,17 @@ on:
       - '.github/workflows/v2-ci.yml'
       - '.github/workflows/v2-tests.yml'
       - '.github/workflows/go-security-analysis.yml'
-      - '.github/workflows/pr-verifier.yml'
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/workflows/*.yml'
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
     paths:
       - '.github/scripts/pr-auto-update.sh'
       - '.github/scripts/test_pr-auto-update.sh'
       - '.github/workflows/pr-auto-update*.yml'
       - '.github/scripts/native-queue-*.cjs'
       - '.github/scripts/diagnose-dco-provider*.cjs'
-      - '.github/scripts/pr-verifier*.cjs'
       - '.github/scripts/integration-governance.cjs'
       - '.github/scripts/refresh-only-head.sh'
       - '.github/scripts/test-refresh-only-head.sh'
@@ -44,14 +41,13 @@ on:
       - '.github/workflows/v2-ci.yml'
       - '.github/workflows/v2-tests.yml'
       - '.github/workflows/go-security-analysis.yml'
-      - '.github/workflows/pr-verifier.yml'
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/workflows/*.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -66,13 +62,11 @@ jobs:
         run: bash .github/scripts/test_pr-auto-update.sh
       - name: Refresh-only head detector answers false on every doubt
         run: bash .github/scripts/test-refresh-only-head.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Exercise native queue policy with mocked APIs
         run: node --test .github/scripts/native-queue-policy.test.cjs .github/scripts/native-queue-settings.test.cjs .github/scripts/native-queue-tracker.test.cjs .github/scripts/diagnose-dco-provider.test.cjs
-      - name: PR Verifier records completed PR Type / PR Issue results (#18764)
-        run: node --test .github/scripts/pr-verifier.test.cjs
       - name: Ensure YAML parser for workflow contracts
         run: |
           python3 -c 'import yaml' 2>/dev/null && exit 0

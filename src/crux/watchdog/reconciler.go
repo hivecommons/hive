@@ -300,6 +300,8 @@ type agentRecord struct {
 	// observeDecision rate-limits observe-mode would-restart/would-pause
 	// reports for an agent that stays dead (#19393).
 	observeDecision observeDecisionLog
+	// unobservable rate-limits the Observe-failure WARN (#23690).
+	unobservable unobservableLog
 	// Conditions is the agent's published condition set.
 	Conditions []Condition
 }
@@ -566,13 +568,14 @@ type authVerdict struct {
 func (r *Reconciler) reconcileAgent(ctx context.Context, name string, now time.Time, authCache map[string]authVerdict) {
 	obs, err := r.fleet.Observe(name)
 	if err != nil {
-		r.logger.Warn("watchdog: agent unobservable", "agent", name, "error", err)
+		r.reportUnobservable(name, err, now)
 		return
 	}
 	paused := r.fleet.IsPaused(name)
 
 	r.mu.Lock()
 	rec := r.recordLocked(name)
+	clearUnobservableLocked(rec)
 	cls := r.classifyLocked(rec, obs, now)
 	if cls.Class != rec.LastClass {
 		r.logger.Info("watchdog: liveness transition",

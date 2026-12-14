@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/review/autoscale"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -123,7 +124,7 @@ var cardBandDefs = map[string]cardBandDef{
 		rule: "Add the admission label to let agents work on it, or close it."},
 	cardBandTurnOther: {label: "Other reason", group: cardGroupYourTurn, hideZero: true,
 		rule:   "Needs a person for a known reason that has no band of its own; the export's card_reason names it.",
-		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, or a required check GitHub still shows unfinished though its job finished; the export's card_reason names it."},
+		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, a required check GitHub still shows unfinished though its job finished, or a PR ready for a person's merge whose merge state was not read yet, or one whose only blocker is CI still pending; the export's card_reason names it."},
 	cardBandCheckFinished: {label: "Check if finished", group: cardGroupYourTurn, hideZero: true,
 		rule: "Several PRs merged or were closed on it and it is still open. Close it if it is done, or add " + churnTriagedMarker + " so agents keep going."},
 	cardBandToClose: {label: "Yours to close", group: cardGroupYourTurn,
@@ -240,6 +241,9 @@ type OverviewCardTileRow struct {
 	Issues int    `json:"issues"`
 	PRs    int    `json:"prs"`
 	Keep   bool   `json:"keep"`
+	// Waits splits the Agents are working it row by what each item waits
+	// on (overview_card_waits.go); nil on every other row.
+	Waits []OverviewCardWaitRow `json:"waits,omitempty"`
 }
 
 // OverviewCardTile is one of the six term tiles. Breakdown lists the tile's
@@ -325,6 +329,9 @@ type cardInputs struct {
 	dispatchLoaded bool
 	// laneCanOpenPR reports whether a routed lane may open PRs in a repo.
 	laneCanOpenPR func(lane, repo string) bool
+	// reviewers is the reviewer autoscaler's snapshot; nil when autoscale
+	// is off. Only the working row's review sub-row reads it.
+	reviewers *autoscale.Status
 }
 
 // overviewCardInputs copies the card's inputs from the leaf caches. Callers
@@ -339,6 +346,11 @@ func (s *Server) overviewCardInputs(now time.Time) cardInputs {
 	}
 	in.stash = s.cardStashSnapshot()
 	in.dispatch, in.dispatchLoaded = s.cardDispatchCached()
+	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
+		if st := s.deps.ReviewerAutoscaleStatus(); st.Enabled {
+			in.reviewers = &st
+		}
+	}
 	return in
 }
 
@@ -461,6 +473,9 @@ type cardPRRow struct {
 	sidelinedDraft  bool
 	suppressedStage string
 	ownership       *Ownership
+	// carried is the work row of a PR an open stack PR carries (bucket
+	// "carried", hivecommons/hive#22615); nil otherwise.
+	carried *github.RepoWorkPR
 }
 
 // cardDecisionBucket is the decision park's canonical label.
@@ -496,7 +511,12 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // failed required check (bot_pr_review_rerun), which a person re-runs. A PR whose required check
 // GitHub still reports unfinished after its job finished
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
-// nothing to review. A verb the card does not
+// nothing to review. A hand merge GitHub blocks until a maintainer approves
+// the workflow runs on its head (hand_merge_runs_awaiting_approval) is Other:
+// the first step is the approval, not the merge. So is one GitHub blocks on a
+// required check that never reported (hand_merge_required_check_missing), and so is a review the
+// person already answered whose required check still has not reported
+// (review_answered_required_check_missing, #23468). A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -514,7 +534,9 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandHandMerge
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
-			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled:
+			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
+				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
+				OwnershipReasonReviewAnsweredCheckMissing:
 				return cardBandTurnOther
 			}
 		}
@@ -573,6 +595,9 @@ func cardParkingFor(cfg *config.Config) ownershipEnv {
 // the row (decideIssueOwnership rule 5).
 func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 	env := cardParkingFor(cfg)
+	if row.held && issueDecisionGateOnly(row.labels(), row.holdSources) {
+		return config.DefaultNeedsDecisionLabel
+	}
 	if !row.nonActionable {
 		return env.parkingBucket(row.labels())
 	}
@@ -590,6 +615,10 @@ func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 func decideIssueCard(row cardIssueRow, in cardInputs) OverviewCardBand {
 	o := row.ownership
 	if band, ok := cardOwnershipBand(o, ownershipKindIssue); ok {
+		// A decision-needed hold (#21667) says why and what holds it.
+		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && issueDecisionGateOnly(row.labels(), row.holdSources) {
+			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(row.labels(), false, "", row.holdSources))
+		}
 		return band
 	}
 	if o != nil && o.WaitingElsewhere {
@@ -640,6 +669,8 @@ func cardIssueWaitingBand(row cardIssueRow, o *Ownership, in cardInputs) Overvie
 		return cardBand(cardBandReporterConfirm, code, "The fix landed; the person who filed it has not confirmed yet.")
 	case cardWaitMaintainerReply:
 		return cardBand(cardBandWaitingOnItem, code, nonEmpty(o.Reason, "A maintainer replied last; it waits on a reply."))
+	case cardWaitTriageAccepted:
+		return cardBand(cardBandWaitingOnItem, code, "A maintainer accepted triage; the hive re-evaluates it on its next pass.")
 	}
 	// The stored decision says someone else has the next move, but the row
 	// changed since it was made (a webhook patch between publishes): display
@@ -691,6 +722,10 @@ func cardIssueBucketBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 		return cardBand(cardBandAdmit, code, "The reporter is not trusted; add an admission label to let agents work on it.")
 	case cardBucketPendingRelease:
 		return cardBand(cardBandDecide, code, "The hive parked it for the owner's release step.")
+	case github.ClosesOnNextRunBucket:
+		// A self-closing workflow issue whose fix merged: the repository's
+		// workflow closes it after its next passing run (#21670).
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case cardBucketActionable:
 		// The claim guard lists an issue it keeps actionable here as well
 		// as on the actionable list; the first copy wins, so this row is
@@ -834,10 +869,13 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	r := item.Reason
 	code := "verdict:" + r
 	switch r {
-	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable:
+	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"
 		if r == withheldReasonRepoUnmintable {
 			what = "Its repository is excluded after a GitHub App token mint failure"
+		}
+		if r == withheldReasonLiveGate {
+			what = "Refused by the live check moments ago"
 		}
 		reason := what + "; it comes back to the queue on its own."
 		if t, err := time.Parse(time.RFC3339, item.CooldownUntil); err == nil {
@@ -860,6 +898,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandCoveredByPR, code, "A merged fix is recorded for it; the issue waits to be closed.")
 	case contributorAdmissionReasonCoveringPRStalled:
 		return cardBand(cardBandCoveredByPR, code, "PR"+cardClaimPRRef(item)+" stalled; its own row asks you to close it or take it over.")
+	case contributorAdmissionReasonClosesOnNextRun:
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case contributorAdmissionReasonMergedClaimStale:
 		return cardBand(cardBandToClose, code, "A merged PR already fixed it and it is still open; close it or say what remains.")
 	case withheldReasonNoWorkNeeded:
@@ -1115,7 +1155,14 @@ func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 		return band
 	}
 	if band, ok := cardOwnershipBand(o, ownershipKindPR); ok {
+		// A decision-needed hold (#21667) says why and what holds it.
+		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && prDecisionGateOnly(pr.Labels, pr.HoldSources) {
+			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(pr.Labels, pr.HiveAttributed, in.hiveID, pr.HoldSources, pr.ReporterTrustReason))
+		}
 		return band
+	}
+	if row.carried != nil {
+		return cardBand(cardBandWaitingOnItem, "bucket:carried", row.carried.Reason+"; the stack PR takes its fixes and its merge.")
 	}
 	if pr.Draft || row.sidelinedDraft {
 		return cardBand(cardBandDraft, "flags:draft", "A draft; its author must mark it ready for review.")
@@ -1174,6 +1221,12 @@ func cardStageCode(stage int, what string) string {
 }
 
 func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
+	if o.ReasonCode == OwnershipReasonHandMergeNotMergeable {
+		// A hand merge GitHub refuses for a cause its author fixes (a
+		// conflict, a failing required check): the author updates it
+		// first (ownership_hand_merge_blocked.go).
+		return cardBand(cardBandAuthorUpdate, "wait:"+o.ReasonCode, o.Reason)
+	}
 	if kind, ok := hivePRFixDeferredWaiting(o); ok {
 		// A stalled 070 hive PR whose red is deferred to an open shared-CI
 		// incident or to external CI (ownership_hive_fix_stalled.go): the
@@ -1269,14 +1322,73 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	case trackerNumberAdopted:
 		return cardBand(cardBandWorking, cardStageCode(stage, "adopted"), "The hive adopted it and is finishing it.")
 	case trackerNumberNeedsDecision, trackerNumberReadyForHuman:
+		// A contributor's 090 PR the stage keeps for its author tier while
+		// a required check the base is known to require is red (or it
+		// conflicts): no merge rule claims it, since GitHub refuses the
+		// merge, so it waits on its author as a hand merge GitHub refuses
+		// does (ownership_hand_merge_blocked.go), never on No rule matched
+		// (hivecommons/hive#21753).
+		if stage == trackerNumberReadyForHuman && kind != cardAuthorHive {
+			if cause := handMergeBlockedCause(pr); cause != "" {
+				return cardBand(cardBandAuthorUpdate, cardStageCode(stage, "not_mergeable"), "Not mergeable: "+cause+"; it waits until its author updates the PR.")
+			}
+		}
+		// A 090 PR whose merge verdict or GitHub mergeability this pass did
+		// not read (a GitHub read failed, such as a secondary rate limit or a
+		// restart's cold cache, or GitHub is still computing it): nothing yet
+		// says whether a person merges it or its author updates it first, so
+		// it is named as not read rather than No rule matched, and the next
+		// refresh that reads it places it (hivecommons/hive#22405).
+		if stage == trackerNumberReadyForHuman && cardPRMergeStateUnread(row) {
+			return cardBand(cardBandTurnOther, cardStageCode(stage, "merge_state_unread"), cardMergeStateUnreadReason)
+		}
+		// A 090 PR whose merge state was read and whose only blocker is CI
+		// still pending (blocked — CI pending): a restart's cold cache
+		// leaves exactly this verdict, with no conflict and no red required
+		// check for the #21753 rule above to catch. It is not the author's
+		// to fix and not unread; it resolves when the checks report, so it
+		// is named as pending rather than No rule matched
+		// (hivecommons/hive#22582). In a repo whose auto-merge is off the
+		// classifier marks this verdict a hand merge, so it is already
+		// Merge by hand by this point.
+		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
+			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
+		}
+		held := cardHeldBackStage(row, stage, facts, hasFacts)
+		// A PR the hive parked at 085 whose label the write-back gate kept
+		// off GitHub waits on a person's decision, as the Activity monitor
+		// says (waiting_on_you): never No rule matched, even when the
+		// snapshot's your-turn decision did not see the park
+		// (hivecommons/hive#22488).
+		if stage == trackerNumberNeedsDecision && held != "" {
+			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
-		if row.suppressedStage != "" {
-			reason += " The hive holds it at " + row.suppressedStage + "; the write-back gate kept the label off GitHub."
+		if held != "" {
+			reason += " The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 		}
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
 	return cardUnexplained("stage_unknown", fmt.Sprintf("At stage %03d, which the card does not know for a PR.", stage))
 }
+
+// cardMergeStateUnreadReason is the card reason of a 090 PR whose merge
+// state was not read (cardPRMergeStateUnread).
+const cardMergeStateUnreadReason = "Ready for a person's merge, but its merge state was not read on this refresh (a GitHub read failed or GitHub is still computing it); the next refresh says whether a person merges it or its author updates it first."
+
+// cardPRMergeStateUnread reports a PR row with no merge verdict, an unknown
+// one, or GitHub's mergeability unknown.
+func cardPRMergeStateUnread(row cardPRRow) bool {
+	if v := row.verdict; v == nil || v.State == "" || v.State == github.MergeVerdictUnknown {
+		return true
+	}
+	return row.pr.Mergeable == github.MergeableUnknown
+}
+
+// cardMergeCIPendingReason is the card reason of a 090 PR whose merge state
+// was read and whose only blocker is CI still pending
+// (MergeVerdict.BlockedOnPendingCI).
+const cardMergeCIPendingReason = "GitHub has not allowed the merge yet because CI is still pending on this head (checks running or not yet reported); it moves on once they report."
 
 // cardAuthorStageBand is 071/072: the author must push, unless this
 // repository's person takeover is on and the hive posted its notice.
@@ -1377,6 +1489,34 @@ func cardRepoFull(rowRepo, repoName string) string {
 	return repoName
 }
 
+// cardHeldBackStage is the stage label the hive holds row's PR at but the
+// write-back gate kept off GitHub: the snapshot's stamp, or else the stage
+// facts the card stashed with the snapshot, when they hold this stage with
+// the gate's refusal and the PR carries no stage label of its own.
+func cardHeldBackStage(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool) string {
+	if row.suppressedStage != "" {
+		return row.suppressedStage
+	}
+	if !hasFacts || !facts.LabelsSuppressed || !facts.Stage.Applies(stagelabels.PRItem) || facts.Stage.Number() != stage {
+		return ""
+	}
+	if cardPRStageNumber(row.pr.Labels) != 0 {
+		return ""
+	}
+	return facts.Stage.Label()
+}
+
+// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
+// whose label the gate held back: the question the Activity monitor asks
+// (stage_tracker_decision_pr.go), and where the label went.
+func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
+	clause := "the hive parked it"
+	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
+		clause = decisionPlainReason(facts.Reason)
+	}
+	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
+}
+
 // overviewCardResult is one classification of a snapshot: each row's band
 // and the card block counted from them.
 type overviewCardResult struct {
@@ -1399,10 +1539,12 @@ type cardTally struct {
 	issues, prs             map[string]int
 	notInInbox, unexplained OverviewCardKinds
 	issueRows, prRows       int
+	// waits counts the working band's rows per sub-row (cardWorkingWait).
+	waits map[string]*cardWaitTally
 }
 
 func newCardTally() *cardTally {
-	return &cardTally{issues: map[string]int{}, prs: map[string]int{}}
+	return &cardTally{issues: map[string]int{}, prs: map[string]int{}, waits: map[string]*cardWaitTally{}}
 }
 
 func (t *cardTally) add(kind string, band OverviewCardBand, o *Ownership) {
@@ -1421,6 +1563,10 @@ func (t *cardTally) add(kind string, band OverviewCardBand, o *Ownership) {
 	}
 	t.issues[band.Key]++
 	t.issueRows++
+	if band.Key == cardBandWorking {
+		// An issue an agent works has no entry time on its row.
+		t.addWait(cardWaitClaimed, time.Time{})
+	}
 	if notInInbox {
 		t.notInInbox.Issues++
 	}
@@ -1542,8 +1688,25 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 				}
 				row := cardPRRow{repoFull: cardRepoFull(entry.pr.Repo, repoName), pr: entry.pr, verdict: entry.verdict, held: held,
 					suppressedStage: entry.wire.SuppressedStage, ownership: ownershipFor(repo.Ownership, ownershipKindPR, entry.pr.Number)}
-				record(ownershipKindPR, row.repoFull, entry.pr.Number, decidePRCard(row, in), row.ownership)
+				band := decidePRCard(row, in)
+				record(ownershipKindPR, row.repoFull, entry.pr.Number, band, row.ownership)
+				if band.Key == cardBandWorking {
+					tally.addWait(cardWorkingWait(row, band), cardPRWaitSince(row, in))
+				}
 			}
+		}
+		// Carried PRs first, so a carried draft waits on its stack rather
+		// than on its author (hivecommons/hive#22615).
+		for _, raw := range repo.NonActionablePrs {
+			w, ok := repoWorkPR(raw)
+			if !ok || w.Bucket != repoWorkBucketCarried || !first(ownershipKindPR, w.Number) {
+				continue
+			}
+			row := cardPRRow{repoFull: cardRepoFull(w.Repo, repoName), carried: &w,
+				pr: github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: append([]string(nil), w.Labels...),
+					Draft: w.Draft, URL: w.URL, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed},
+				ownership: ownershipFor(repo.Ownership, ownershipKindPR, w.Number)}
+			record(ownershipKindPR, row.repoFull, w.Number, decidePRCard(row, in), row.ownership)
 		}
 		for _, entry := range frontendRepoDraftPRs(repo) {
 			if !first(ownershipKindPR, entry.pr.Number) {
@@ -1556,6 +1719,7 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 	}
 	res.issueRows, res.prRows = tally.issueRows, tally.prRows
 	res.card = buildOverviewCard(tally, overviewTotals(status), in.stash)
+	res.card.attachWorkingWaits(tally, in)
 	return res
 }
 

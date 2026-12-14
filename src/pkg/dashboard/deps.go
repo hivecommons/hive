@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 	"log/slog"
 	"net/http"
 	"os"
@@ -37,11 +36,13 @@ import (
 	"github.com/hivecommons/hive/pkg/review/eventdispatch"
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/skinlib"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/workflowmodel/checksfile"
 	"github.com/hivecommons/hive/pkg/workflowmodel/ingest/cluster"
+	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
 
 type ChatOutbound struct {
@@ -66,6 +67,9 @@ type Dependencies struct {
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
+	// SkinLibrary is the installed-skin store behind the marketplace install,
+	// rollback and auto-update routes (RFC #22969 S-38). Nil disables them.
+	SkinLibrary *skinlib.Store
 	// WorkflowRepoFiles fetches a repository's default-branch CI definition
 	// files (repo-relative slash path -> contents) and the ref read, for
 	// POST /api/workflows/ingest. Nil disables ingest from a repository.
@@ -161,11 +165,15 @@ type Dependencies struct {
 	// (hivecommons/hive#14685) for /api/status.reviewerAutoscale. nil, or a
 	// Status with Enabled=false, leaves the block out.
 	ReviewerAutoscaleStatus func() autoscale.Status
-	Tokens                  *tokens.Collector
-	Knowledge               *knowledge.KnowledgeAPI
-	Nous                    *NousState
-	Scheduler               SchedulerControl
-	MetricsCollector        *MetricsCollector
+	// ScannerAutoscaleStatus reports the scanner-lane autoscaler
+	// (hivecommons/hive#21236) for /api/status.scannerAutoscale. nil, or a
+	// Status with Enabled=false, leaves the block out.
+	ScannerAutoscaleStatus func() autoscale.Status
+	Tokens                 *tokens.Collector
+	Knowledge              *knowledge.KnowledgeAPI
+	Nous                   *NousState
+	Scheduler              SchedulerControl
+	MetricsCollector       *MetricsCollector
 	// KnowledgePrimer builds, publishes and reports the scheduler's kick
 	// primer — the one thing knowledge.enabled actually gates (#9231). Nil
 	// (bare test deps) means the toggle can only persist the flag, so it
@@ -390,6 +398,12 @@ type Dependencies struct {
 	// MentionWebhook is the public GitHub mention webhook accelerator. It is
 	// HMAC-verified by pkg/mention and only triggers a poll cycle.
 	MentionWebhook http.Handler
+	// MentionEvent receives every delivery to the main GitHub App webhook
+	// that passed signature verification and names a managed repo, so one
+	// App webhook also drives the mention pipeline (hivecommons/hive#21459).
+	// It reports whether a mention poll was scheduled. Never called with an
+	// unverified payload. Nil installs no receiver.
+	MentionEvent func(event string, body []byte) bool
 	// MentionStore is shared by GitHub mention polling and Actions dispatch so
 	// run_id/run_attempt dedupe is transport-independent.
 	MentionStore *mention.Store
@@ -828,6 +842,11 @@ type SchedulerControl interface {
 	// the prompt editor and the general-settings guard (#7390).
 	ResolveTemplate(agentName string) scheduler.TemplateResolution
 	TemplateExists(templateName string) (source string, ok bool)
+	// ForContributor drops in-pod-only PR commands from a rendered kick
+	// (#21713).
+	ForContributor(kick string) string
+	// ForContributorGuidance is ForContributor for a role-guidance prompt.
+	ForContributorGuidance(kick string) string
 }
 
 // KnowledgePrimerStatus reports whether kicks are primed with knowledge

@@ -107,14 +107,41 @@ type session struct {
 	heard []heardLine
 	// leaveTried is when leaving an unreachable meeting was last tried.
 	leaveTried time.Time
+	// Health signals (health.go): voiceOK and ttsFailing track the last
+	// spoken delivery, sawSegment/lastSegmentAt track transcription, and
+	// sttNoticed/sttNoticeSent gate the one-line transcription notice.
+	voiceOK, ttsFailing       bool
+	sawSegment                bool
+	lastSegmentAt             time.Time
+	sttNoticed, sttNoticeSent bool
 	// spekQueue keeps Spek's asks and chat offers in order while an ask is
 	// being restyled by the persona off the session goroutine; restyled
 	// carries the results back.
 	spekQueue []queuedSpek
 	nextSeq   int
 	restyled  chan restyledAsk
+	// The jam relay (jam.go): jams carries a newly started shared design
+	// session, jamEvents its tail's turns and summaries; jamStop ends the
+	// current jam's tail; jamAnswerUntil is when plain speech stops
+	// counting as an answer to the session's last question.
+	jams           chan JamInfo
+	jamEvents      chan jamEvent
+	jamStop        chan struct{}
+	jamAnswerUntil time.Time
 	// warmedAt is when the research pool was last warmed.
 	warmedAt time.Time
+	// participants receives the meeting's current participant list, fetched
+	// off the loop (refreshParticipants) for the persona's 1:1 detection;
+	// participantsAt throttles the fetch.
+	participants   chan []meetings.Person
+	participantsAt time.Time
+
+	// ctx is the run loop's context: the deep dive progress animation
+	// stops with it, so no line is edited after the meeting ends
+	// (progress.go). progress maps a persona deep dive's RID to its live
+	// chat line.
+	ctx      context.Context
+	progress map[string]*researchProgress
 
 	updates  chan meetings.Update
 	signals  chan ResearchSignal
@@ -127,17 +154,21 @@ type session struct {
 func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	s := &session{
 		r: r, id: m.ID, spek: spek,
-		rate:     rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
-		burst:    answerBurst(r.opts.Policy),
-		updates:  make(chan meetings.Update, sessionInbox),
-		signals:  make(chan ResearchSignal, sessionInbox),
-		approves: make(chan approveReq),
-		snaps:    make(chan chan State),
-		restyled: make(chan restyledAsk, sessionInbox),
-		skipWake: make(chan struct{}, 1),
-		outDone:  make(chan outDone, sessionInbox),
-		ended:    make(chan struct{}),
-		done:     make(chan struct{}),
+		rate:         rateLimiter{n: r.opts.Policy.ChatPostsPerMinute, window: rateWindow},
+		burst:        answerBurst(r.opts.Policy),
+		updates:      make(chan meetings.Update, sessionInbox),
+		signals:      make(chan ResearchSignal, sessionInbox),
+		approves:     make(chan approveReq),
+		snaps:        make(chan chan State),
+		restyled:     make(chan restyledAsk, sessionInbox),
+		jams:         make(chan JamInfo, 4),
+		jamEvents:    make(chan jamEvent, 16),
+		skipWake:     make(chan struct{}, 1),
+		outDone:      make(chan outDone, sessionInbox),
+		participants: make(chan []meetings.Person, 1),
+		progress:     map[string]*researchProgress{},
+		ended:        make(chan struct{}),
+		done:         make(chan struct{}),
 	}
 	if err := r.opts.Store.LoadDoc(m.ID, StateDoc, &s.state); err != nil && !errors.Is(err, meetings.ErrNotFound) {
 		r.log.Warn("[meetings] live state unreadable; starting fresh", "meeting", m.ID, "error", err)
@@ -152,6 +183,10 @@ func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	}
 	if s.persona != nil {
 		s.state.Persona = s.persona.Name()
+		// A reconnect in the same meeting keeps the explicit mode a person
+		// asked for (betty/mode.go).
+		s.persona.RestoreMode(s.state.PersonaMode)
+		s.wireStreamSpeak()
 		if s.state.BudgetExhausted {
 			s.persona.SetExhausted()
 		}
@@ -200,6 +235,7 @@ func (s *session) save() {
 // run is the session goroutine.
 func (s *session) run(ctx context.Context) {
 	defer close(s.done)
+	s.ctx = ctx
 	lines := s.spek.Lines()
 	ending := false
 	if spekUnsupported(s.spek) {
@@ -216,6 +252,11 @@ func (s *session) run(ctx context.Context) {
 		defer s.persona.Close()
 		replies = s.persona.Replies()
 	}
+	// A jam session that outlived a restart resumes its tail.
+	if s.state.SpekJam != nil && !s.state.SpekJam.Ended && s.r.jamRelayOf() != nil {
+		s.jamStop = make(chan struct{})
+		s.startJamTail(ctx)
+	}
 	tick := time.NewTicker(s.r.opts.ResearchCheckEvery)
 	defer tick.Stop()
 	for {
@@ -225,6 +266,9 @@ func (s *session) run(ctx context.Context) {
 				if s.persona != nil {
 					s.checkDeepDives(ctx)
 					s.warmResearch(ctx)
+					s.refreshParticipants(ctx)
+					s.checkTranscribeSilence()
+					s.refreshHealth(ctx)
 				}
 				s.checkReach(ctx)
 			}
@@ -232,6 +276,14 @@ func (s *session) run(ctx context.Context) {
 			s.onSkips(ctx)
 		case d := <-s.outDone:
 			d.job.after(ctx, d.res)
+		case info := <-s.jams:
+			if !ending {
+				s.onJamStart(ctx, info)
+			}
+		case ev := <-s.jamEvents:
+			if !ending {
+				s.onJamEvent(ctx, ev)
+			}
 		case rep := <-replies:
 			if !ending {
 				s.onPersonaReply(ctx, rep)
@@ -247,6 +299,9 @@ func (s *session) run(ctx context.Context) {
 			}
 			if u.Meeting.State.Terminal() {
 				ending = true
+				// The meeting is over: its explicit mode does not carry into
+				// a later one.
+				s.state.PersonaMode = ""
 				close(s.ended)
 				if s.spekGone {
 					s.save()
@@ -257,7 +312,7 @@ func (s *session) run(ctx context.Context) {
 				go s.spek.Close(map[string]string{"type": "end"})
 				continue
 			}
-			s.onUpdate(u)
+			s.onUpdate(ctx, u)
 		case line, ok := <-lines:
 			if !ok {
 				if ending {
@@ -282,6 +337,14 @@ func (s *session) run(ctx context.Context) {
 			if !ending {
 				s.onRestyled(ctx, rs)
 			}
+		case ps := <-s.participants:
+			if !ending && s.persona != nil {
+				names := make([]string, len(ps))
+				for i, p := range ps {
+					names[i] = p.Name
+				}
+				s.persona.ObserveParticipants(names)
+			}
 		case sig := <-s.signals:
 			s.onSignal(ctx, sig)
 		case a := <-s.approves:
@@ -295,6 +358,43 @@ func (s *session) run(ctx context.Context) {
 // researchWarmEvery is how often a running meeting re-warms the research
 // pool (a no-op while its agents run).
 const researchWarmEvery = time.Minute
+
+// participantsEvery is how often a running meeting re-reads its participant
+// list for the persona's 1:1 detection; participantsTimeout bounds the
+// meeting.status call, made off the session goroutine.
+const (
+	participantsEvery   = 15 * time.Second
+	participantsTimeout = 5 * time.Second
+)
+
+// refreshParticipants re-reads who is in the meeting (meeting.status) off
+// the loop, so the persona can tell a 1:1 from a group. A Meetings that
+// cannot list participants, or a failed read, keeps the last list the
+// persona saw.
+func (s *session) refreshParticipants(ctx context.Context) {
+	lister, ok := s.r.opts.Meetings.(ParticipantLister)
+	if !ok || s.persona == nil {
+		return
+	}
+	now := s.now()
+	if !s.participantsAt.IsZero() && now.Sub(s.participantsAt) < participantsEvery {
+		return
+	}
+	s.participantsAt = now
+	id := s.id
+	go func() {
+		cctx, cancel := context.WithTimeout(ctx, participantsTimeout)
+		defer cancel()
+		st, err := lister.Status(cctx, id)
+		if err != nil {
+			return
+		}
+		select {
+		case s.participants <- st.Participants:
+		default:
+		}
+	}()
+}
 
 // warmResearch boots the research agents when the dispatcher can, at most
 // once per researchWarmEvery.
@@ -327,13 +427,16 @@ func (s *session) emit(ev Event) {
 // onUpdate forwards people's final segments and chat lines to Spek and the
 // persona (without blocking) and matches replies to open asks. Hive's own
 // lines never reach here: the manager drops them before notifying.
-func (s *session) onUpdate(u meetings.Update) {
+func (s *session) onUpdate(ctx context.Context, u meetings.Update) {
 	ev := u.Event
 	if ev == nil {
 		return
 	}
 	switch {
 	case ev.Type == meetings.EventSegment && ev.Final, ev.Type == meetings.EventChat:
+		if ev.Type == meetings.EventSegment {
+			s.noteSegment()
+		}
 	case ev.Type == meetings.EventSegment:
 		// A partial transcript only lets the persona acknowledge a
 		// request early; Spek and open asks wait for the final line.
@@ -358,6 +461,12 @@ func (s *session) onUpdate(u meetings.Update) {
 		}
 	}
 	s.noteHeard(ev.Text)
+	// The jam relay takes the line first when it is the design session's:
+	// addressed to the persona, or answering the session's last question.
+	if s.relayJamLine(ctx, ev) {
+		s.matchAnswer(ev)
+		return
+	}
 	if s.persona != nil {
 		s.persona.Observe(betty.Line{Who: ev.Who(), Text: ev.Text, Spoken: ev.Type == meetings.EventSegment})
 	}
@@ -711,6 +820,9 @@ func (s *session) dispatch(ctx context.Context, it *ResearchItem) {
 	it.Waiting = busy
 	s.r.registerKick(kick, s.id)
 	s.update(it, ResearchQueued, "")
+	// The live chat indicator starts with the research: one "Looking."
+	// line whose dots advance until the answer replaces it (progress.go).
+	s.startProgress(ctx, it)
 	if busy && it.Betty && s.persona != nil {
 		// Every research agent has work: the request waits its turn, and
 		// she says so rather than fail it or leave the room guessing.
@@ -763,17 +875,32 @@ func (s *session) onSignal(ctx context.Context, sig ResearchSignal) {
 		s.update(it, ResearchRunning, text)
 	case SignalComplete:
 		it.Summary = text
+		it.Truncated, it.TruncatedReason = sig.Truncated, sig.TruncatedReason
 		s.update(it, ResearchDone, text)
 		if !it.Posted {
 			it.Posted = true
 			summary := text
+			res := betty.ResearchResult{Truncated: sig.Truncated, TruncatedReason: sig.TruncatedReason, TruncatedLimit: sig.TruncatedLimit}
 			if summary == "" && len(it.Findings) > 0 {
+				// A finding stands in for the missing summary; a "no
+				// summary" flag does not describe it.
 				summary = it.Findings[len(it.Findings)-1]
+				res = betty.ResearchResult{}
 			}
+			res.Summary = summary
 			if it.Betty && s.persona != nil {
 				// Exactly one follow-up, restyled by the persona off the
-				// session goroutine; it comes back as a persona reply.
-				s.persona.FollowUpIn(it.Query, summary, it.Voice)
+				// session goroutine; it comes back as a persona reply. Its
+				// latency (heard to summary) feeds the improvement loop's
+				// follow-up signal; a cut-off summary is recorded as a
+				// research-truncation outcome, not a knowledge gap.
+				latency := time.Duration(0)
+				if it.HeardAt != nil {
+					latency = s.now().Sub(*it.HeardAt)
+				}
+				// The RID lets the session replace this dive's live
+				// progress line with the answer (progress.go).
+				s.persona.FollowUpResultFor(it.RID, it.Query, res, it.Voice, latency)
 			} else {
 				text := fmt.Sprintf("Research on %q: %s", it.Query, summary)
 				s.send(ctx, &line{rep: own(TriggerResearch, betty.KindChat, text, betty.SourceResearch), text: text})
@@ -848,6 +975,31 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 			s.send(ctx, &line{rep: rep, text: text, rate: rateChat, quiet: true})
 		}
 		return
+	case betty.TriggerPause, betty.TriggerResume, betty.TriggerMode:
+		// Stock lines: the pause acknowledgement, the resume hello, the
+		// 1:1 transition notes. No model call made them, so none is
+		// charged; spoken when the meeting can hear her, else chat. A
+		// spoken mode note in a chat-only channel is recorded as a mild
+		// channel-mismatch signal for the improvement loop.
+		if rep.Trigger == betty.TriggerMode && rep.Kind == betty.KindVoice && s.persona != nil {
+			if reason, _ := s.voiceOff(); reason == speakVoiceDisabled {
+				s.persona.RecordChannelMismatch()
+			}
+		}
+		if rep.Trigger == betty.TriggerMode && rep.Mode != "" {
+			// An explicit mode command: keep it for a reconnect in this
+			// meeting (betty/mode.go).
+			if rep.Mode == betty.ModeAuto {
+				s.state.PersonaMode = ""
+			} else {
+				s.state.PersonaMode = rep.Mode
+			}
+			s.save()
+		}
+		if !s.state.BudgetExhausted {
+			s.send(ctx, &line{rep: rep, text: text, voice: voice})
+		}
+		return
 	case betty.TriggerAck:
 		if s.state.BudgetExhausted {
 			return
@@ -860,6 +1012,22 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		// In the channel the question was asked in: spoken when it was
 		// spoken and the meeting can hear her, else chat.
 		s.followUpTiming(&rep)
+		if rep.RID != "" {
+			if s.progress[rep.RID] != nil {
+				if !voice && s.replaceProgress(ctx, rep.RID, text) {
+					// The live "Looking." line became the answer: no
+					// second line, and the reply is recorded as delivered
+					// so timing and the panel stay truthful.
+					s.record(rep, outcome{channel: betty.KindChat, text: text})
+					s.state.PersonaReplies++
+					s.save()
+					return
+				}
+				// A spoken answer (or an edit that did not land) means the
+				// line is left as "Done." and the answer goes out normally.
+				s.stopProgress(rep.RID)
+			}
+		}
 		s.sendReply(ctx, &line{rep: rep, text: text, voice: voice})
 		s.save()
 		return
@@ -877,12 +1045,42 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		s.save()
 		return
 	}
+	// A deep dive whose reply is only the short "Looking." ack: when the
+	// meeting has a live progress line (chat.post message id + chat.edit),
+	// that line stands in for the ack, so the room sees one line that
+	// becomes the answer rather than a line and an indicator.
+	if rep.AckOnly && strings.TrimSpace(rep.Research) != "" && !voice && s.progressCapable() {
+		s.cancelAcks()
+		// The model answer made the deep dive, so it is charged like any
+		// other persona reply even though its short ack is the live line.
+		s.account(ctx, intent{Type: intentPersona})
+		it := s.deepDive(ctx, rep, voice || rep.VoiceWanted)
+		if it != nil && it.Status != ResearchFailed && s.progress[it.RID] != nil {
+			s.save()
+			return
+		}
+		if it != nil && it.Status == ResearchFailed {
+			// The failure notice already went out; no "Looking." after it.
+			s.save()
+			return
+		}
+		// No live line (over the meeting's research cap, or the platform
+		// cannot edit): fall back to posting the short ack.
+		s.sendReply(ctx, &line{rep: rep, text: text, rate: rateAnswer})
+		s.save()
+		return
+	}
 	dive := func(accepted bool) {
 		if accepted && strings.TrimSpace(rep.Research) != "" {
 			s.deepDive(ctx, rep, voice || rep.VoiceWanted)
 		}
 	}
 	switch {
+	case voice && rep.Streamed:
+		// The sentences already went out through the streaming path: record
+		// the answer, post its links, and put the full text in chat when it
+		// went on past the spoken caps. Never say it again.
+		s.completeStreamed(ctx, rep, text)
 	case voice:
 		// Spoken with the other answers ready now, shortest first
 		// (flushVoice), falling back to chat.
@@ -902,10 +1100,10 @@ const bettyRIDPrefix = "betty-"
 // deepDive starts the persona's research on an addressed question through
 // the meeting's research path (same cap and approval as Spek's research),
 // marked betty=1.
-func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) {
+func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) *ResearchItem {
 	if s.state.BudgetDegraded {
 		s.drop("budget_degraded")
-		return
+		return nil
 	}
 	query := rep.Research
 	n := 1
@@ -927,9 +1125,20 @@ func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) {
 	}
 	if overCap {
 		s.update(it, ResearchPendingApproval, "")
-		return
+		return it
 	}
 	s.dispatch(ctx, it)
+	return it
+}
+
+// progressCapable reports whether the meeting can post a line whose id it
+// knows and edit it later (Quorum's chat.post message_id and chat.edit).
+func (s *session) progressCapable() bool {
+	if _, ok := s.r.opts.Meetings.(ProgressPoster); !ok {
+		return false
+	}
+	_, ok := s.r.opts.Meetings.(ChatEditor)
+	return ok
 }
 
 // researchFailReason is the sayable cause of a dispatch failure: the
@@ -955,6 +1164,9 @@ func (s *session) deepDiveFailed(ctx context.Context, it *ResearchItem, reason s
 		return
 	}
 	it.Posted = true
+	// The live line stops being an animation before the failure notice
+	// goes out; it is left as "Done." rather than a stale "Looking.".
+	s.stopProgress(it.RID)
 	s.sayLine(ctx, TriggerResearchFailed, it.Voice, s.persona.ResearchFailedText(reason))
 }
 
@@ -990,7 +1202,12 @@ func (s *session) checkDeepDives(ctx context.Context) {
 			changed = true
 		case age >= s.r.opts.ResearchProgressAfter && !it.ProgressSent:
 			it.ProgressSent = true
-			s.sayLine(ctx, TriggerProgress, it.Voice, s.persona.ResearchProgressText())
+			// A voice question still gets the short spoken "Still
+			// looking."; a chat question already has the live indicator,
+			// so a second chat line would only add noise.
+			if it.Voice {
+				s.sayLine(ctx, TriggerProgress, true, s.persona.ResearchProgressText())
+			}
 			changed = true
 		}
 	}

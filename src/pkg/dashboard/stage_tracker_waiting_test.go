@@ -157,8 +157,8 @@ func TestStageTrackerWaitingOnHuman_AuthorWaitIsNotTheOperators(t *testing.T) {
 		{Repo: "projectbluefin/server", Number: 704, Kind: "pr", Stage: stagelabels.NeedsAuthor.Number(), Author: "jeefy", AuthorKind: authorKindHuman, Finisher: finisherPerson},
 		// control: the grace ran out, so the operator is the fallback.
 		{Repo: "projectbluefin/server", Number: 702, Kind: "pr", Stage: stagelabels.NeedsAuthor.Number(), Author: "jeefy", AuthorKind: authorKindHuman, Takeover: &StageTrackerTakeover{GraceElapsed: true}},
-		// control: a filed-for-help issue still reaches the operator through the fallback.
-		{Repo: "projectbluefin/server", Number: 9, Kind: "issue", FiledForHelp: "outreach"},
+		// control: an owner-blocked issue still reaches the operator through the fallback.
+		{Repo: "projectbluefin/server", Number: 9, Kind: "issue", BlockedOwnerReason: "needs an owner action: set the topics"},
 	}
 	stageTrackerHumanCounts(items)
 	for _, i := range []int{0, 1, 2, 3} {
@@ -184,5 +184,20 @@ func TestStageTrackerWaitingOnHuman_AuthorWaitIsNotTheOperators(t *testing.T) {
 		if _, flagged := want[it.Number]; it.WaitingOnYou != flagged {
 			t.Errorf("#%d: waiting_on_you = %v, want %v (wait_kind %q)", it.Number, it.WaitingOnYou, flagged, it.WaitKind)
 		}
+	}
+}
+
+// The inbox's your-turn set (Finisher person) is the Waiting on you set: a
+// bot PR returned for changes at 050 carries no needs-human flag yet counts
+// (hivecommons/hive#23669), while a hold or an advisory still does not.
+func TestStageTrackerWaitingOnHuman_FollowsYourTurnFinisher(t *testing.T) {
+	items := []StageTrackerItem{
+		{Repo: "o/r", Number: 1013, Kind: "pr", Stage: 50, Finisher: finisherPerson, FinisherReason: "bot_pr_review_changes"},
+		{Repo: "o/r", Number: 1014, Kind: "pr", Stage: 50, Finisher: finisherHive},
+		{Repo: "o/r", Number: 1015, Kind: "pr", Stage: 50, Finisher: finisherPerson, Advisory: &StageTrackerAdvisory{}},
+	}
+	got := stageTrackerWaitingOnHuman(items)
+	if got.Count != 1 || got.Items[0].Number != 1013 || !items[0].WaitingOnYou || items[1].WaitingOnYou || items[2].WaitingOnYou {
+		t.Fatalf("waiting = %+v", got)
 	}
 }

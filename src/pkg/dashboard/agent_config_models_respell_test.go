@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // A PUT that names only the backend the agent already runs on still makes
@@ -110,5 +111,78 @@ func TestClaudeLaunchModelTargetsInClaudeLists(t *testing.T) {
 		if !contains(claudeStaticModels, got) {
 			t.Errorf("ClaudeLaunchModel(%q) = %q, which claudeStaticModels does not list", id, got)
 		}
+	}
+}
+
+// A foreign id carried onto the claude backend (opencode/…, a vendor model)
+// is cleared on the switch, not kept for the Claude CLI to refuse (#21343).
+func TestHandleAgentConfigModels_SwitchToClaudeClearsForeignModel(t *testing.T) {
+	for _, foreign := range []string{"opencode/hy4-flash-free", "muse-spark-1.3-contributor"} {
+		t.Run(foreign, func(t *testing.T) {
+			s, deps := apiServer(t)
+			writableConfig(t, deps.Config)
+			rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "opencode", "model": foreign})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("opencode save: status = %d: %s", rec.Code, rec.Body.String())
+			}
+
+			rec = doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "claude", "model": ""})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("claude switch: status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if got := deps.Config.Agents["scanner"].Model; got != "" {
+				t.Errorf("config model = %q, want it cleared", got)
+			}
+			proc, _ := deps.AgentMgr.GetStatus("scanner")
+			if proc == nil || proc.ModelOverride != "" {
+				t.Errorf("live ModelOverride kept a model the Claude CLI cannot run: %+v", proc)
+			}
+		})
+	}
+}
+
+// "model": null and "model": "default" reset the agent to the backend
+// default: the saved model, the live override and the operator ownership go.
+func TestHandleAgentConfigModels_ExplicitClearResetsToBackendDefault(t *testing.T) {
+	for name, clear := range map[string]any{"null": nil, "default": "default"} {
+		t.Run(name, func(t *testing.T) {
+			s, deps := apiServer(t)
+			writableConfig(t, deps.Config)
+			rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "claude", "model": "opus"})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("save: status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if got := deps.Config.Agents["scanner"]; got.Model != "opus" || got.ModelOwner != config.FieldOwnerOperator {
+				t.Fatalf("setup: model %q owner %q", got.Model, got.ModelOwner)
+			}
+
+			rec = doPut(s, "/api/config/agent/scanner/models", map[string]any{"model": clear})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("clear: status = %d: %s", rec.Code, rec.Body.String())
+			}
+			got := deps.Config.Agents["scanner"]
+			if got.Model != "" || got.ModelOwner == config.FieldOwnerOperator {
+				t.Errorf("config model %q owner %q, want cleared and not operator-owned", got.Model, got.ModelOwner)
+			}
+			proc, _ := deps.AgentMgr.GetStatus("scanner")
+			if proc == nil || proc.ModelOverride != "" {
+				t.Errorf("live ModelOverride survived the clear: %+v", proc)
+			}
+		})
+	}
+}
+
+// An absent or empty model still means "leave unchanged".
+func TestHandleAgentConfigModels_EmptyModelLeavesModelUnchanged(t *testing.T) {
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
+	if rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"backend": "claude", "model": "opus"}); rec.Code != http.StatusOK {
+		t.Fatalf("save: status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := doPut(s, "/api/config/agent/scanner/models", map[string]any{"model": ""}); rec.Code != http.StatusOK {
+		t.Fatalf("empty: status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Agents["scanner"].Model; got != "opus" {
+		t.Errorf("config model = %q, want opus kept", got)
 	}
 }

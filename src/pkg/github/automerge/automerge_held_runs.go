@@ -735,6 +735,31 @@ func headOlderThan(now func() time.Time, headPushedAt time.Time, grace time.Dura
 	return now().Sub(headPushedAt) > grace
 }
 
+// requiredCheckSkippedReason refines a `required-check-missing:<ctx>` lane
+// reason to `required-check-skipped:<ctx>` when the job that produces ctx
+// concluded `skipped` on the head (hivecommons/hive#22898). Such a context
+// never reports: a re-run repeats the skip and, on a fork pull request, no
+// push or label the hive can make changes the job's condition, so the PR
+// parks at 085 for a person instead of waiting at 060 forever. Any other
+// reason, or a missing context no skipped job accounts for, comes back
+// unchanged.
+func (c *Engine) requiredCheckSkippedReason(displayRepo string, number int, headSHA string, st hgithub.CommitCIState, reason string) string {
+	missing, ok := strings.CutPrefix(reason, requiredCheckMissingPrefix)
+	if !ok {
+		return reason
+	}
+	producer := st.SkippedProducer(missing)
+	if producer == "" {
+		return reason
+	}
+	refined := requiredCheckSkippedPrefix + missing
+	if c != nil {
+		c.info("automerge required check's producing job was skipped on head; a person must act",
+			"repo", displayRepo, "pr", number, "sha", headSHA, "context", missing, "skipped_job", producer, "reason", refined)
+	}
+	return refined
+}
+
 // isTerminalRequiredCheckHold reports whether reason is a hold polling cannot
 // cure (held for approval, runs never created, never-ran after a bot
 // takeover, or never-ran on an autofix-pushed Dependabot head).

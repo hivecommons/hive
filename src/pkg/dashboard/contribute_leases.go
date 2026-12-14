@@ -106,6 +106,11 @@ type taskLease struct {
 	// (#9143).
 	stageRetries     int
 	stageEscalatedAt time.Time
+	// bundleKeys are the bundled children a bundle claim covers
+	// (hivecommons/hive#22408): one lease on the root holds the whole family,
+	// so leasedIssueKeys withholds each child exactly as it withholds key.
+	// Persisted, so the hold survives a restart with the lease.
+	bundleKeys []string
 }
 
 // leaseTTL is how long a hub-issued task lease remains re-adoptable after the last
@@ -763,8 +768,10 @@ func (h *ContributeWSHub) completeImplementStage(identity, taskID string, now ti
 // lease whose reported PR did NOT verify (#10090): the lease is revoked so the
 // relay cannot re-adopt it and the per-stage worktree is removed because nothing
 // owns it any more, but no stage_completed event fires — the run stays open for
-// a later generation to finish it properly.
-func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID string) {
+// a later generation to finish it properly. reason is the release reason the
+// claim ledger posts (completionReleaseReason), so a normal PR-less completion
+// is not recorded as a revocation (hivecommons/hive#22741).
+func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID, reason string) {
 	if h == nil || identity == "" || taskID == "" {
 		return
 	}
@@ -775,7 +782,7 @@ func (h *ContributeWSHub) releaseImplementStageUnverified(identity, taskID strin
 		released = &copied
 	}
 	h.leaseMu.Unlock()
-	h.revokeLease(identity, taskID)
+	h.revokeLeaseWithReason(identity, taskID, reason)
 	if released == nil || released.stage == "" {
 		return
 	}
@@ -963,7 +970,35 @@ func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
 // resurrected from client fields. Only that task's entry goes; the identity's other
 // leases are untouched (#7774). An empty taskID revokes every lease the identity
 // holds — no production path passes one today, but the meaning is kept explicit.
+// The claim ledger records the release as leaseRevokedReason; task_complete
+// passes its own reason through revokeLeaseWithReason.
 func (h *ContributeWSHub) revokeLease(identity, taskID string) {
+	h.revokeLeaseWithReason(identity, taskID, leaseRevokedReason)
+}
+
+// leaseRevokedReason is the release reason for a lease the hub withdrew: the
+// TTL backstop, a refused resume, a failure, a disconnect or an operator
+// requeue.
+const leaseRevokedReason = "lease revoked"
+
+// completionReleaseReason is the release reason for a lease that ended because
+// the relay reported task_complete without a PR that kept the claim
+// (hivecommons/hive#22741). verdict is the normalized completion verdict; a bare
+// return to idle has no verdict worth naming.
+func completionReleaseReason(verdict string) string {
+	verdict = strings.TrimSpace(verdict)
+	if verdict == "" || verdict == completionVerdictIdle {
+		return "task completed without a PR"
+	}
+	return "task completed: " + verdict
+}
+
+// revokeLeaseWithReason is revokeLease with the release reason the integration
+// store and the claim ledger record. An empty reason means leaseRevokedReason.
+func (h *ContributeWSHub) revokeLeaseWithReason(identity, taskID, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		reason = leaseRevokedReason
+	}
 	if identity == "" {
 		return
 	}
@@ -1007,11 +1042,11 @@ func (h *ContributeWSHub) revokeLease(identity, taskID string) {
 	h.leaseMu.Unlock()
 	for _, l := range releasedLeases {
 		if h.server != nil {
-			h.server.integrationRelease(leaseClaimKey(&l), "contributor/"+identity, l.gen, "lease revoked")
+			h.server.integrationRelease(leaseClaimKey(&l), "contributor/"+identity, l.gen, reason)
 		}
 	}
 	for _, key := range releasedKeys {
-		h.releaseClaimForLease(identity, key, "lease revoked")
+		h.releaseClaimForLease(identity, key, reason)
 	}
 }
 
@@ -1126,6 +1161,9 @@ type persistedLease struct {
 	AssignedAt *time.Time `json:"assigned_at,omitempty"`
 	// Retirement tombstones share the atomic lease ledger, but never expire.
 	RetiredReason string `json:"retired_reason,omitempty"`
+	// BundleKeys (#22408); omitempty keeps a single-issue lease's record
+	// unchanged.
+	BundleKeys []string `json:"bundle_keys,omitempty"`
 }
 
 // setLeaseClaim records an issue claim on an existing lease (#8380). A lease
@@ -1239,6 +1277,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			ClaimedBy:       l.claimedBy,
 			ClaimPosted:     l.claimPosted,
 			StageRetries:    l.stageRetries,
+			BundleKeys:      l.bundleKeys,
 		}
 		if !l.claimExpiresAt.IsZero() {
 			exp := l.claimExpiresAt
@@ -1413,6 +1452,7 @@ func (h *ContributeWSHub) loadLeases() {
 			claimedBy:       rec.ClaimedBy,
 			claimPosted:     rec.ClaimPosted,
 			stageRetries:    rec.StageRetries,
+			bundleKeys:      rec.BundleKeys,
 		}
 		if rec.ClaimExpiresAt != nil {
 			l.claimExpiresAt = *rec.ClaimExpiresAt
@@ -1701,8 +1741,35 @@ func (h *ContributeWSHub) leasedIssueKeys(exceptIdentity string, now time.Time) 
 		if l.key != "" {
 			keys[l.key] = true
 		}
+		for _, child := range l.bundleKeys {
+			keys[child] = true
+		}
 	}
 	return keys
+}
+
+// attachLeaseBundle extends the task's lease to cover a bundle claim's
+// children (hivecommons/hive#22408) and persists it. A bundle hold that did
+// not reach disk is withdrawn and the error returned, so the caller refuses
+// the grant rather than hand out a package the next process would not know
+// it holds (the #8287 rule for the lease itself).
+func (h *ContributeWSHub) attachLeaseBundle(identity, taskID string, childKeys []string) error {
+	if h == nil || identity == "" || taskID == "" || len(childKeys) == 0 {
+		return nil
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil {
+		return fmt.Errorf("no lease for %s to attach the bundle to", taskID)
+	}
+	prev := l.bundleKeys
+	l.bundleKeys = append([]string(nil), childKeys...)
+	if err := h.saveLeasesLocked(); err != nil {
+		l.bundleKeys = prev
+		return fmt.Errorf("persisting bundle lease for %s: %w", taskID, err)
+	}
+	return nil
 }
 
 // leaseItemKey is the canonical repo#number key: lower-cased, with a bare
@@ -1805,7 +1872,7 @@ func (h *ContributeWSHub) reclaimExpiredLeases(now time.Time) int {
 		)
 		h.recordTaskDecision(username, decisionLeaseExpired, &tgt.task,
 			"lease went unrenewed for "+wsTaskTimeout.String()+"; task auto-released and revoked")
-		h.addActivity(username, "lease expired: auto-released", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.task.TaskID)
+		h.addActivity(username, "lease expired: auto-released", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID, tgt.conn.modelSourceInfo())
 		h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskAbandoned, &tgt.task,
 			"last_progress_at", tgt.lastProgress.UTC().Format(time.RFC3339))
 		if tgt.conn.ws != nil {

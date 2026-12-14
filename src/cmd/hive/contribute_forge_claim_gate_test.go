@@ -39,7 +39,12 @@ func TestForgeClaimGate(t *testing.T) {
 	defer server.Close()
 	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
 	cfg := forgejoOnlyConfig(server.URL)
-	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{ContributorLogin: "relay-bot"}
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		ContributorLogin: "relay-bot",
+		ContributorIdentities: map[string]config.ForgejoContributorIdentityConfig{
+			"alice": {Login: "alice-forgejo", Audiences: map[string]string{"acme/widgets": "alice-aud"}},
+		},
+	}
 	gate := contributeForgeClaimGate(cfg)
 	check := func(fresh bool) (string, error) {
 		return gate(context.Background(), "acme/widgets", 42, "worker", fresh, true)
@@ -83,6 +88,18 @@ func TestForgeClaimGate(t *testing.T) {
 	comments = `[{"id":1,"user":{"login":"relay-bot"},"body":"/claim"}]`
 	if reason, err := check(false); err != nil || reason != "" {
 		t.Fatalf("shared contributor user's claim blocked the issue: %q, %v", reason, err)
+	}
+	// A per-contributor identity names one person, so their assignment or
+	// /claim counts (#21125).
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[{"login":"alice-forgejo"}]}`
+	comments = `[]`
+	if reason, err := check(false); err != nil || !strings.Contains(reason, "alice-forgejo") {
+		t.Fatalf("mapped contributor's assignee = %q, %v; want it to count as a claim", reason, err)
+	}
+	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
+	comments = `[{"id":1,"user":{"login":"alice-forgejo"},"body":"/claim"}]`
+	if reason, err := check(false); err != nil || !strings.Contains(reason, "alice-forgejo") {
+		t.Fatalf("mapped contributor's /claim = %q, %v; want it to count as a claim", reason, err)
 	}
 	issue = `{"number":42,"state":"open","labels":[],"assignees":[]}`
 	comments = `[{"id":1,"user":{"login":"alice"},"body":"/claim"}]`

@@ -57,6 +57,7 @@ func TestGovernorPRModelsColumnSortOrders(t *testing.T) {
 const assert = require('node:assert/strict');
 let govPRModelsSort = 'effectiveness';
 let govPRModelsColumnSort = { key: '', dir: 'desc' };
+let govPRModelsSplitEffort = false;
 const renders = [];
 const window = { _lastStatus: { governor: {}, cadenceMatrix: [] } };
 function renderGovernor() { renders.push(govPRModelsColumnSort.key + ':' + govPRModelsColumnSort.dir); }

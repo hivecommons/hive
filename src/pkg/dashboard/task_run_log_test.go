@@ -793,7 +793,8 @@ func TestHandleContributeRunStats_ModelsCarryScenarioSplit(t *testing.T) {
 			t.Errorf("scenarios[%q] = %#v on the model, %d on the backend", k, sc[k], v)
 		}
 	}
-	if m["abandoned"] != 1.0 || m["failure_rate"] != 1.0/3.0 {
-		t.Errorf("abandoned/failure_rate = %#v/%#v, want 1 and 1/3", m["abandoned"], m["failure_rate"])
+	// #21751: the only failure is an environment one, which failure_rate omits.
+	if m["abandoned"] != 1.0 || m["failure_rate"] != 0.0 {
+		t.Errorf("abandoned/failure_rate = %#v/%#v, want 1 and 0", m["abandoned"], m["failure_rate"])
 	}
 }

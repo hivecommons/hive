@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,16 +20,17 @@ import (
 // must weigh before it is allowed to call PUT /merge.
 type ciFixture struct {
 	// heads maps PR number to head SHA; defaultHead applies otherwise.
-	heads       map[int]string
-	defaultHead string
-	author      string
-	authorType  string
-	headRepo    string
-	headRef     string
-	baseRepo    string
-	statuses    []ciStatus
-	checks      []ciCheck
-	runs        []ciRun
+	heads          map[int]string
+	defaultHead    string
+	mergeableState string
+	author         string
+	authorType     string
+	headRepo       string
+	headRef        string
+	baseRepo       string
+	statuses       []ciStatus
+	checks         []ciCheck
+	runs           []ciRun
 	// branchProtectionStatus is the HTTP status for GET
 	// /branches/{base}/protection. Zero means 200 protected.
 	branchProtectionStatus int
@@ -117,6 +119,9 @@ func (f *ciFixture) serveCI(w http.ResponseWriter, r *http.Request) bool {
 			"user":   map[string]any{"login": author, "type": authorType},
 			"head":   map[string]any{"sha": head, "ref": f.headRef, "repo": map[string]any{"full_name": headRepo}},
 			"base":   map[string]any{"ref": "main", "repo": map[string]any{"full_name": baseRepo}},
+		}
+		if f.mergeableState != "" {
+			pr["mergeable_state"] = f.mergeableState
 		}
 		if f.updatedAt != "" {
 			pr["updated_at"] = f.updatedAt
@@ -1257,5 +1262,40 @@ func TestMergeCIGate_ReasonsCarryPrefix(t *testing.T) {
 				t.Fatalf("reason %q must start with %q", why, mergeRequestCIGateReasonPrefix)
 			}
 		})
+	}
+}
+
+// A head with no CI evidence that exhausts its retries is target-repo
+// configuration, not a hive defect (#22684): it is quarantined with a
+// classified INFO line, never the generic "giving up after max attempts"
+// WARN that fleet self-reporting files as unclassified_error_repeated.
+func TestMergeCIGate_ZeroCheckRunsExhaustionLogsClassifiedInfo(t *testing.T) {
+	f := &ciFixture{defaultHead: "abc"}
+	var merges atomic.Int32
+	srv := ciGateServer(t, f, &merges)
+	defer srv.Close()
+	c := testMergeClient(t, srv.URL)
+	var logs strings.Builder
+	c.logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	reqPath, _ := WriteMergeRequest(t.TempDir(), MergeRequest{Repo: "o/r", Number: 42, ExpectSHA: "abc", Agent: "scanner"})
+	if hooks := driveToExhaustion(t, c, reqPath); hooks != 0 {
+		t.Fatalf("no-CI refusal must not re-engage the fix loop, got %d calls", hooks)
+	}
+	mustNotExist(t, reqPath, "request still pending after the final attempt")
+	mustExist(t, reqPath+".exhausted", "quarantined no-CI request")
+	resp := readMergeResult(t, reqPath)
+	if resp.OK || resp.Attempts != mergeRequestMaxAttempts || !strings.Contains(resp.Error, "absent CI is not passing") {
+		t.Fatalf("exhaustion must keep the absent-CI reason, got %+v", resp)
+	}
+	out := logs.String()
+	if !strings.Contains(out, `level=INFO msg="merge-request watcher: no CI evidence on head after retries; request quarantined"`) {
+		t.Fatalf("expected the classified INFO quarantine line, got:\n%s", out)
+	}
+	// The per-attempt "REFUSED to merge, CI not confirmed" WARN stays: it is
+	// an operator diagnostic that slogfeed already keeps out of fleet
+	// self-reporting. Only the exhaustion outcome itself must not WARN.
+	if strings.Contains(out, "giving up after max attempts") || strings.Contains(out, `level=WARN msg="merge-request watcher: no CI evidence`) {
+		t.Fatalf("no-CI exhaustion must not log a WARN, got:\n%s", out)
 	}
 }

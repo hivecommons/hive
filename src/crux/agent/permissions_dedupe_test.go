@@ -129,6 +129,8 @@ func unfixableEntry(t *testing.T, dir string) (string, os.FileInfo) {
 func TestFixEntryUnfixableChownWarnsOnce(t *testing.T) {
 	resetPermWarnDedupe()
 	t.Cleanup(resetPermWarnDedupe)
+	resetPermChownGaveUp()
+	t.Cleanup(resetPermChownGaveUp)
 
 	path, fi := unfixableEntry(t, t.TempDir())
 	h := &recordingHandler{}
@@ -158,6 +160,8 @@ func TestFixEntryUnfixableChownWarnsOnce(t *testing.T) {
 func TestFixEntryDedupesPerPath(t *testing.T) {
 	resetPermWarnDedupe()
 	t.Cleanup(resetPermWarnDedupe)
+	resetPermChownGaveUp()
+	t.Cleanup(resetPermChownGaveUp)
 
 	pathA, fiA := unfixableEntry(t, t.TempDir())
 	pathB, fiB := unfixableEntry(t, t.TempDir())
@@ -206,6 +210,8 @@ func TestFixEntryHealthyMappedEntryIsSilent(t *testing.T) {
 func TestFixEntryWarnRefiresAfterOwnershipChanges(t *testing.T) {
 	resetPermWarnDedupe()
 	t.Cleanup(resetPermWarnDedupe)
+	resetPermChownGaveUp()
+	t.Cleanup(resetPermChownGaveUp)
 
 	path, fi := unfixableEntry(t, t.TempDir())
 	h := &recordingHandler{}

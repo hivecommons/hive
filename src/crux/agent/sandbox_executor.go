@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/cline"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
-	"github.com/hivecommons/hive/crux/internal/textutil"
 	"github.com/hivecommons/hive/crux/kubejob"
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/crux/outputschema"
@@ -72,6 +72,9 @@ type SandboxKickSpec struct {
 	Branch       string
 	WorkspaceDir string
 	RunKey       string
+	// KickID names the Job runtime's streamed agent log,
+	// .hive/agent-<KickID>.log (#22527). Empty generates one.
+	KickID       string
 	Stage        string
 	Generation   uint64
 	MaxWorktrees int
@@ -80,9 +83,32 @@ type SandboxKickSpec struct {
 	EnvAllowlist []string
 	NetworkMode  string
 	Timeout      time.Duration
+	// TeardownOnSuccess removes the per-kick workspace as soon as the kick's
+	// artifacts are collected. Failed workspaces are left for the workspace
+	// sweep, which keeps them for the configured debugging TTL.
+	TeardownOnSuccess bool
+	// SparseCheckout are the non-cone sparse-checkout patterns that leave the
+	// repo's ignore paths out of the kick's checkout (hivecommons/hive#22190),
+	// set by the manager from ProjectContext.SparseCheckoutPatterns. Empty
+	// (the default; ci-maintainer and test lanes) is a full checkout, and a
+	// review kick ignores them: a PR's changed files must all be on disk
+	// (#22244, #22388). A run-stage worktree applies them to itself only, so
+	// other lanes' worktrees of the shared source clone stay full (#22198).
+	SparseCheckout []string
+	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
+	// disables the shared cache for this kick (the runtime cannot mount it).
+	VenvCacheDir string
+	// VenvExtraKeyFiles are workspace-relative runtime dependency files.
+	VenvExtraKeyFiles []string
+	// venvDir is the cache entry this kick's .venv links to, set by workspace
+	// prep. Unexported: it is derived, never configured.
+	venvDir string
 	// PidsLimit is passed to every launch (agent run and publish.verify);
 	// zero keeps sandbox.DefaultPidsLimit (config agent_sandbox.pids_limit).
 	PidsLimit int
+	// Limits are the per-agent memory/CPU limits passed to every launch as
+	// podman --memory/--memory-swap/--cpus (#22206); zero fields pass none.
+	Limits agentlimits.Limits
 	// PublishVerify are the deterministic preflight commands run in the
 	// sandbox before the run's commits are pushed (config
 	// sandbox.publish.verify). Any non-zero exit withholds the push and the PR.
@@ -111,11 +137,18 @@ type SandboxKickSpec struct {
 	// from config (hivecommons/hive#19549). Non-nil prepends the
 	// [hive:sandbox-environment] section to the prompt.
 	Environment *sandboxEnvironment
+	// SetupConfigured is whether this kick runs sandbox.setup before the
+	// agent. It only words the timeout record's phase, which otherwise
+	// cannot tell a run that never started from one that hung mid-turn.
+	SetupConfigured bool
 	// InferenceRouted marks a Job kick on a model gateway backend whose CLI
 	// reaches hive's translator through the inference listener (#19619).
 	InferenceRouted bool
 	// ClaudeContextEnv holds per-kick context and compaction settings.
 	ClaudeContextEnv map[string]string
+	// SubstrateBroker is hive's phase-3 broker when this agent opts in and
+	// one is running (#17933); nil runs phase 2.
+	SubstrateBroker *SubstrateBrokerInstall
 
 	// Trusted host App identity, captured at kick creation; never from the
 	// sandbox's git configuration.
@@ -169,27 +202,31 @@ type SandboxKickResult struct {
 	// TargetPR is the existing PR the run's commits were pushed to, or 0.
 	TargetPR int
 	TimedOut bool
+	// TimeoutPhase says what the run was doing when its deadline fired:
+	// "preparing workspace", "setting up then running agent", "running agent",
+	// "verifying (publish gate)" or "publishing". Empty when not timed out.
+	TimeoutPhase string
+	// LastAction is the last meaningful line of the transcript at the
+	// deadline, bounded; the operator's clue to the blocker that hung.
+	LastAction string
+	// Uncommitted lists the workspace's uncommitted entries (`git status
+	// --porcelain` lines, hive's own .hive/ files excluded) after a run that
+	// timed out or failed, bounded by sandboxUncommittedMax; UncommittedTotal
+	// is the full count. Together with CommitCount they say whether work was
+	// lost at the kill (#22526). UncommittedUnknown marks a read that was
+	// refused (hostile workspace config) or failed: the count is then not 0
+	// but unknown.
+	Uncommitted        []string
+	UncommittedTotal   int
+	UncommittedUnknown bool
+	// AgentLog is the bounded tail of the workspace's streamed agent log
+	// (.hive/agent-<KickID>.log, #22527), captured on every terminal path so
+	// the kick archive keeps the agent's own output even when the container
+	// log was empty (a kick killed at its deadline) or lost with the pod
+	// (#22528). Empty when the tee never ran: another runtime, or a pod whose
+	// container never started.
+	AgentLog string
 	Error    string
-}
-
-// SandboxVerifyResult is one publish.verify command's outcome.
-type SandboxVerifyResult struct {
-	Command  string
-	ExitCode int
-	Output   string
-	Err      string
-	TimedOut bool
-}
-
-// Passed reports whether the command ran to completion with exit 0. A
-// launcher that returned no error but could not read the exit code back
-// (a Complete Job whose pod is already gone) counts as passed too: the
-// Job's own success condition is the fact, the missing code is not a failure.
-func (v SandboxVerifyResult) Passed() bool {
-	if v.Err != "" || v.TimedOut {
-		return false
-	}
-	return v.ExitCode == 0 || v.ExitCode == kubejob.ExitCodeUnknown
 }
 
 type SandboxExecutor struct {
@@ -221,8 +258,7 @@ type SandboxExecutor struct {
 	onStarted      func()
 }
 
-func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (SandboxKickResult, error) {
-	var res SandboxKickResult
+func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (res SandboxKickResult, runErr error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
 	}
@@ -244,6 +280,36 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		return res, err
 	}
 	res.Workspace, res.Branch, res.BaseSHA = workspace, spec.Branch, baseSHA
+	// Share one content-addressed .venv across kicks for the same
+	// repo+lockfile instead of building ~53k files per kick (#21499). A
+	// failure here only loses the cache: the kick still runs.
+	if strings.TrimSpace(spec.Stage) == "" {
+		e.prepareVenvForKick(&spec, workspace)
+	}
+	// One writer per cache entry: concurrent kicks for the same repo+lockfile
+	// must not populate the same venv at once.
+	if spec.venvDir != "" {
+		releaseVenv := sandbox.LockVenv(spec.venvDir)
+		defer releaseVenv()
+	}
+	// Keep the workspace and its cache entry out of both reapers while the
+	// kick runs. A long kick must never be deleted by an age-based sweep.
+	sandbox.MarkActive(workspace)
+	defer sandbox.ClearActive(workspace)
+	if spec.venvDir != "" {
+		sandbox.MarkActive(spec.venvDir)
+		defer sandbox.ClearActive(spec.venvDir)
+	}
+	// Teardown is driven by the kick's own end, not by mtime guessing. It is
+	// registered after the liveness defers so it runs BEFORE they release the
+	// paths (defers are LIFO), keeping the tree protected through removal.
+	if spec.TeardownOnSuccess && strings.TrimSpace(spec.Stage) == "" {
+		defer func() {
+			if runErr == nil {
+				e.teardownWorkspace(spec, res)
+			}
+		}()
+	}
 	if strings.TrimSpace(spec.Stage) != "" {
 		source := runStageSourceRepo(spec)
 		defer func() {
@@ -259,6 +325,13 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	// review or target-PR section.
 	spec.Message = sandboxEnvironmentPromptSection(spec.Environment) + spec.Message
 	if err := writeSandboxPrompt(workspace, spec.Message); err != nil {
+		res.Error = err.Error()
+		return res, err
+	}
+	// Resolve the kick ID before the command is built, so the Job command's
+	// tee and the agent-log tail read after the run always name the same
+	// .hive/agent-<KickID>.log file (#22527, #22528).
+	if spec.KickID, err = resolveKickID(spec.KickID); err != nil {
 		res.Error = err.Error()
 		return res, err
 	}
@@ -292,6 +365,7 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
+	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
 	var notifyStarted func()
@@ -299,19 +373,28 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		var once sync.Once
 		notifyStarted = func() { once.Do(e.onStarted) }
 	}
+	launchEnv := mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec))
+	launchEnv = mergeSandboxEnv(launchEnv, sandboxVenvEnv(spec))
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
+		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		WorkDir:        sandbox.DefaultWorkspaceMount,
-		Command:        command,
-		Env:            mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv),
-		EnvAllowlist:   spec.EnvAllowlist,
-		NetworkMode:    spec.NetworkMode,
-		PidsLimit:      spec.PidsLimit,
-		ClineProvider:  provider,
-		OnStarted:      notifyStarted,
+		// Only this kick's cache entry is mounted, at the same absolute path
+		// in the sandbox, so the workspace's .venv symlink resolves there.
+		VenvEntryDir:  spec.venvDir,
+		WorkDir:       sandbox.DefaultWorkspaceMount,
+		Command:       command,
+		Env:           launchEnv,
+		EnvAllowlist:  spec.EnvAllowlist,
+		NetworkMode:   spec.NetworkMode,
+		PidsLimit:     spec.PidsLimit,
+		MemoryLimit:   spec.Limits.MemoryMax,
+		MemorySwap:    sandboxMemorySwap(spec.Limits),
+		CPUs:          spec.Limits.CPUs,
+		ClineProvider: provider,
+		OnStarted:     notifyStarted,
 		// hive-review and the other sandbox-safe relays come from hive, not
 		// the project image (#18512).
 		Relays: true,
@@ -320,6 +403,10 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	// run was accepted; do not infer acceptance from queueing alone.
 	if runErr == nil && notifyStarted != nil {
 		notifyStarted()
+	}
+	// Deferred so publish verify below still sees the venv (#21499).
+	if strings.TrimSpace(spec.Stage) == "" && runCtx.Err() == nil && ctx.Err() == nil {
+		defer e.pruneFinishedKick(spec.Agent, workspace)
 	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
@@ -343,14 +430,13 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	sres.Stdout = logscrub.ScrubString(sres.Stdout, logscrub.WithMarkers())
 	sres.Stderr = logscrub.ScrubString(sres.Stderr, logscrub.WithMarkers())
 	res.Sandbox = sres
+	// The workspace's agent log (#22527) is the durable twin of the container
+	// log: read its bounded tail on every terminal path, so the archive the
+	// manager writes carries it even when the container log was empty or lost
+	// (#22528). A kick whose tee never ran has no file, and skips cleanly.
+	res.AgentLog = logscrub.ScrubString(readSandboxAgentLogTail(workspace, spec.KickID), logscrub.WithMarkers())
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		res.TimedOut = true
-		timeoutErr := fmt.Errorf("sandbox kick timed out after %s", spec.Timeout)
-		if provider != nil {
-			runErr = errors.Join(timeoutErr, runErr)
-		} else {
-			runErr = timeoutErr
-		}
+		runErr = res.noteTimeout(spec, sres, provider != nil, runErr)
 	}
 	res.TranscriptPath = filepath.Join(workspace, sandboxTranscriptRelPath)
 	_ = writeTranscript(res.TranscriptPath, sres)
@@ -358,6 +444,9 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	headSHA, count, commitErr := e.commitsSince(ctx, workspace, baseSHA)
 	res.HeadSHA, res.CommitCount = headSHA, count
 	if runErr != nil {
+		var known bool
+		res.Uncommitted, res.UncommittedTotal, known = e.uncommittedEntries(ctx, workspace)
+		res.UncommittedUnknown = !known
 		res.Error = runErr.Error()
 		return res, runErr
 	}
@@ -408,6 +497,12 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		res.Error = err.Error()
 		return res, err
 	}
+	// What the broker published during the run (#17933), if anything.
+	brokerTip, brokerPushed, brokerPR, brokerPRAttributed := brokerState.snapshot()
+	if brokerPushed != "" && spec.TargetPR > 0 {
+		// The PR's head is now what the broker pushed.
+		spec.targetHead = brokerPushed
+	}
 	if spec.TargetPR > 0 {
 		// The PR may have closed, changed hands or moved while the sandbox
 		// ran: ask again, and push nothing unless it is still this agent's
@@ -418,9 +513,21 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 			return res, err
 		}
 	}
+	if brokerPushed != "" && headSHA != brokerTip && brokerTip != brokerPushed {
+		res.PRWithheld = errBrokerRewrote.Error()
+		err := fmt.Errorf("%w; %d commit(s) not pushed", errBrokerRewrote, count)
+		res.Error = err.Error()
+		return res, err
+	}
 	var appBotUserID int64
 	if spec.appBotUserID != nil {
 		appBotUserID = spec.appBotUserID()
+	}
+	lease := spec.targetHead
+	if lease == "" {
+		// A branch the broker already published is only ever moved forward
+		// from what it pushed.
+		lease = brokerPushed
 	}
 	broker := &pushbroker.Broker{
 		Workspace:    workspace,
@@ -435,12 +542,19 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		Runner:       e.runner(),
 		Logger:       e.Logger,
 		Mutation:     e.Mutation,
-		LeaseSHA:     spec.targetHead,
+		LeaseSHA:     lease,
 		// The workspace was cloned from this forge; the broker pushes to it
 		// and nowhere else.
 		RemoteBaseURL: spec.ForgeBaseURL,
 	}
-	bres, brokerErr := broker.Run(ctx)
+	var bres pushbroker.Result
+	var brokerErr error
+	if brokerPushed != "" && headSHA == brokerTip {
+		// Nothing new since the broker published the branch.
+		bres = pushbroker.Result{Workspace: workspace, Repo: broker.Repo, Branch: spec.Branch, Remote: broker.Remote, Commit: brokerPushed, Pushed: true}
+	} else {
+		bres, brokerErr = broker.Run(ctx)
+	}
 	res.Broker = &bres
 	if brokerErr != nil {
 		res.Error = brokerErr.Error()
@@ -451,6 +565,11 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 		// open, and the PR's credit was recorded when it was opened.
 		res.TargetPR = spec.TargetPR
 		res.PR = &crux.PRResult{Number: spec.TargetPR, URL: spec.targetURL, AlreadyExisted: true}
+		return res, nil
+	}
+	if brokerPR != nil {
+		// The actor opened its PR through the broker during the run.
+		res.PR, res.PRAttributed = brokerPR, brokerPRAttributed
 		return res, nil
 	}
 	if e.PRClient != nil && bres.Pushed {
@@ -472,59 +591,23 @@ func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (Sandbo
 	return res, nil
 }
 
-// sandboxPRText resolves the title and body for the PR the executor opens on
-// the agent's behalf. Precedence: files the agent wrote into .hive/ in the
-// workspace, then the HEAD commit's subject and body, then a generic
-// placeholder naming the agent. The Job never holds a GitHub credential, so
-// this is the only channel through which the agent's own PR description can
-// reach the PR (hivecommons/hive#14691 follow-up).
-func (e *SandboxExecutor) sandboxPRText(ctx context.Context, workspace, agent string) (string, string) {
-	title := readWorkspaceText(filepath.Join(workspace, sandboxPRTitleRelPath), sandboxPRTitleMaxLen)
-	body := readWorkspaceText(filepath.Join(workspace, sandboxPRBodyRelPath), sandboxPRBodyMaxLen)
-	if title == "" || body == "" {
-		if out, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "log", "-1", "--format=%s%n%n%b", "HEAD"); err == nil {
-			subject, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-			if title == "" {
-				title = truncateRunes(strings.TrimSpace(subject), sandboxPRTitleMaxLen)
-			}
-			if body == "" {
-				body = truncateRunes(strings.TrimSpace(rest), sandboxPRBodyMaxLen)
-			}
-		}
-	}
-	if title == "" {
-		title = fmt.Sprintf("[%s] sandbox changes", agent)
-	}
-	if body == "" {
-		body = fmt.Sprintf("Changes produced by hive agent `%s` in a credential-free sandbox run.", agent)
-	}
-	return title, body
-}
-
-// readWorkspaceText returns the trimmed contents of path, bounded to max
-// runes, or "" when the file is absent or unreadable. The title file is
-// reduced to its first line so a stray paragraph cannot become a PR title.
-func readWorkspaceText(path string, max int) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	text := strings.TrimSpace(string(data))
-	if filepath.Base(path) == filepath.Base(sandboxPRTitleRelPath) {
-		text, _, _ = strings.Cut(text, "\n")
-		text = strings.TrimSpace(text)
-	}
-	return truncateRunes(text, max)
-}
-
-func truncateRunes(s string, max int) string { return textutil.Runes(s, max) }
-
 func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
+	cmd, err := sandboxCLICommand(cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
+}
+
+// sandboxCLICommand is the shell command line that runs the agent CLI, before
+// its stdin redirect. stream asks a claude CLI for stream-json output, which
+// the Job runtime tees to the agent log while it runs (#22527).
+func sandboxCLICommand(cfg configSnapshot, stream bool) (string, error) {
 	if cfg.Backend == "cline" {
-		return nil, fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
+		return "", fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
 	}
 	if strings.TrimSpace(cfg.LaunchCmd) != "" {
-		return []string{"sh", "-lc", cfg.LaunchCmd + " < " + shellQuote(promptRel)}, nil
+		return cfg.LaunchCmd, nil
 	}
 	backend := cfg.Backend
 	if backend == "" {
@@ -532,7 +615,7 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 	}
 	binary, err := sandboxBackendBinary(backend)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var cmd string
 	switch backend {
@@ -571,9 +654,12 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 			// host-state commands stay denied (#10054). Denials still apply
 			// under --dangerously-skip-permissions.
 			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON) + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
+			if stream {
+				cmd += sandboxClaudeStreamFlags
+			}
 		}
 	}
-	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
+	return cmd, nil
 }
 
 // HeadlessPromptCommand returns the same backend-specific unattended launch
@@ -632,34 +718,6 @@ func writeTranscript(path string, res sandbox.Result) error {
 // can tell "the agent said its run failed" from an infrastructure error.
 var ErrSandboxRunReportedFailure = errors.New("sandbox run reported failure")
 
-// sandboxPublishWithheld returns why the run's commits must not be published,
-// or "" when the gate is open. The order matters for the message an operator
-// reads: the agent's own words first, the exit code second.
-// tailRunes keeps the last max runes of s.
-func tailRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return "…" + string(r[len(r)-max:])
-}
-
-func sandboxPublishWithheld(res SandboxKickResult) string {
-	if res.ReportStatus.PublishBlocked() {
-		reason := "agent report status=" + string(res.ReportStatus)
-		if res.Report != nil && strings.TrimSpace(res.Report.Summary) != "" {
-			reason += ": " + truncateRunes(strings.TrimSpace(res.Report.Summary), sandboxWithheldReasonMax)
-		}
-		return reason
-	}
-	// A completed Job whose pod could not be read has no exit code; that is
-	// not a failure, and the guessed 0 it used to carry was not a fact either.
-	if code := res.Sandbox.ExitCode; code != 0 && code != kubejob.ExitCodeUnknown {
-		return fmt.Sprintf("sandbox exited %d", res.Sandbox.ExitCode)
-	}
-	return ""
-}
-
 // collectAgentReport finds the agent's report in the workspace. The third
 // value is the report's status: from the validated report when it parses,
 // else read straight from the JSON so an agent that wrote
@@ -699,6 +757,15 @@ func collectAgentReport(workspace string) (string, *outputschema.AgentReport, ou
 		}
 	}
 	return "", nil, ""
+}
+
+// sandboxVenvEnv points uv at the shared cache entry even if a setup command
+// replaces the .venv symlink (#21499).
+func sandboxVenvEnv(spec SandboxKickSpec) map[string]string {
+	if spec.venvDir == "" {
+		return nil
+	}
+	return map[string]string{sandbox.VenvProjectEnvironmentEnv: spec.venvDir}
 }
 
 func (e *SandboxExecutor) launcher() sandbox.Launcher {

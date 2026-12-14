@@ -192,9 +192,14 @@ func (m *Manager) ApproveRequest(ctx context.Context, id string, voice bool) (Me
 		return mt, err
 	}
 	capable := voice || m.opts.VoiceOnAddress
-	res, err := m.opts.Quorum.Join(ctx, JoinArgs{
-		DisplayName: m.opts.BotName, Platform: mt.Platform, GuildID: mt.GuildID, ChannelID: mt.ChannelID, Voice: capable,
-	})
+	var res JoinResult
+	release, err := m.claimChannel(mt, nil)
+	if err == nil {
+		defer release()
+		res, err = m.opts.Quorum.Join(ctx, JoinArgs{
+			DisplayName: m.opts.BotName, Platform: mt.Platform, GuildID: mt.GuildID, ChannelID: mt.ChannelID, Voice: capable,
+		})
+	}
 	if err != nil {
 		// The request stays open so the owner can approve again once the
 		// cause is fixed (a missing Discord permission, say); the reason is

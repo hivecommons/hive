@@ -54,6 +54,10 @@ type SharedCIRerunOptions struct {
 	// non-positive means DefaultSharedCIRerunLookback.
 	Lookback time.Duration
 	Audit    func(SharedCIRerunEvent)
+	// SkipRepo, when set, leaves a repository out of the pass before any
+	// API call: the CI pressure gate parks re-runs on a repo whose queue is
+	// busy or worse (hivecommons/hive#22650).
+	SkipRepo func(repo string) bool
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -146,6 +150,9 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 	for _, repo := range c.getRepos() {
 		if len(result.Rerun) >= maxPRs {
 			break
+		}
+		if opts.SkipRepo != nil && opts.SkipRepo(repo) {
+			continue
 		}
 		owner, repoName := c.splitRepo(repo)
 		incs := &sharedCIRerunIncidents{listed: map[int]map[int]bool{}}
@@ -409,6 +416,12 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 	if labels := labelNames(pr.Labels); c.isHeld(labels) || c.isExempt(labels) {
 		return SharedCIRerunEvent{}, false, nil
 	}
+	if _, carried := c.CarriedIn(repo, pr.GetNumber(), pr.GetHead().GetSHA()); carried {
+		// Carried by an open stack PR: re-run the stack, not the
+		// constituent (hivecommons/hive#22615). Not memoised, so the PR is
+		// looked at again once its stack is gone.
+		return SharedCIRerunEvent{}, false, nil
+	}
 	// The memo is keyed on the incidents over for this PR's own base, not
 	// the repo's: a PR seen while its base was still red must be looked at
 	// again once that base goes green, though nothing else changed.
@@ -478,6 +491,11 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 		return SharedCIRerunEvent{}, false, nil
 	}
 
+	if saturated, queued := c.rerunQueueSaturated(ctx, owner, repoName); saturated {
+		// Not memoised: the next pass retries once the runner queue drains.
+		c.logger.Info("shared-ci rerun deferred: runner queue saturated", "repo", repo, "pr", pr.GetNumber(), "queued", queued)
+		return SharedCIRerunEvent{}, false, nil
+	}
 	event := SharedCIRerunEvent{Repo: repo, Number: pr.GetNumber(), HeadSHA: sha, Incidents: incidents}
 	var rerun []*gh.WorkflowRun
 	blocked := false

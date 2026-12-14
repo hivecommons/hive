@@ -39,8 +39,11 @@ func repoListSet(repos []string) map[string]bool {
 // pinned model is returned so the caller can still name it, but the review
 // should be marked for a person instead of dispatched as independent.
 type ReviewModelSelection struct {
-	Backend       string
-	Model         string
+	Backend string
+	Model   string
+	// Effort is the chosen pool entry's reasoning effort; empty under a
+	// fallback, which runs the reviewer's own model as launched.
+	Effort        string
 	Fallback      bool
 	Skip          bool
 	RequiresHuman bool
@@ -51,25 +54,49 @@ type ReviewModelSelection struct {
 // annotation does. pinnedBackend/pinnedModel are the reviewer agent's own
 // launch backend and model, returned under the "pinned" (default) fallback.
 // Author and candidate models are compared normalized (modelfamily.Normalize),
-// and family on the vendor prefix (modelfamily.Family). An empty pool with no
-// exclusions configured still returns the pinned model as a fallback, so a
-// caller that wants "no instruction" must check Configured() first.
+// and family independence uses modelfamily.SameFamily so an unknown author or
+// candidate family (such as "auto" or an agy Orchestrator id) fails closed to
+// the configured fallback when ExcludeAuthorFamily is enabled. An empty pool
+// with no exclusions configured still returns the pinned model as a fallback,
+// so a caller that wants "no instruction" must check Configured() first.
 //
 // A package function rather than a method because ReviewModelsConfig is
 // defined in the stdlib-only pkg/crux/config leaf and the model-family
 // normalizer lives on the Hive side (hivecommons/hive#13536).
 func SelectReviewModel(r ReviewModelsConfig, authorModel, pinnedBackend, pinnedModel string) ReviewModelSelection {
+	return SelectReviewModelForRun(r, authorModel, "", "", pinnedBackend, pinnedModel)
+}
+
+// SelectReviewModelForRun is SelectReviewModel with the author run's
+// recorded agy Orchestrator pair (hivecommons/hive#23577): authorPlanner
+// and authorExecutor are the trailer's orchestrator_* models, empty or
+// "unknown" when the run recorded none. Family exclusion then compares
+// the candidate against the run's family set (modelfamily.RunFamilies):
+// a Claude candidate is excluded when either member of the pair is
+// Claude, a Gemini candidate only when both members are Gemini, and an
+// unknown pair fails closed exactly like an unknown author family.
+func SelectReviewModelForRun(r ReviewModelsConfig, authorModel, authorPlanner, authorExecutor, pinnedBackend, pinnedModel string) ReviewModelSelection {
 	author := modelfamily.Normalize(authorModel)
-	authorFamily := modelfamily.Family(author)
+	authorFamilies := modelfamily.RunFamilies(authorModel, authorPlanner, authorExecutor)
 	for _, entry := range r.Pool {
 		candidate := modelfamily.Normalize(entry.Model)
 		if r.ExcludeAuthorModelEnabled() && candidate == author {
 			continue
 		}
-		if r.ExcludeAuthorFamily && modelfamily.Family(candidate) == authorFamily {
-			continue
+		if r.ExcludeAuthorFamily {
+			candidateFamily := modelfamily.Family(candidate)
+			same := false
+			for _, f := range authorFamilies {
+				if f == candidateFamily {
+					same = true
+					break
+				}
+			}
+			if candidateFamily == modelfamily.Unknown || len(authorFamilies) == 0 || same {
+				continue
+			}
 		}
-		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model)}
+		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model), Effort: strings.TrimSpace(entry.Effort)}
 	}
 	switch r.EffectiveFallback() {
 	case ReviewModelsFallbackSkip:
@@ -90,6 +117,45 @@ func ValidateReviewModelsFallback(v string) bool {
 	}
 }
 
+// FinalReviewConfig is review.final_review, the opt-in last pass before merge
+// (hivecommons/hive#21582). Backend/Model/Effort pin the model the final pass
+// runs with, the same way a review.perspective_models entry does (and they
+// take precedence over a perspective_models entry for final_review). Model
+// empty runs it on the reviewer's own pool or model; the focus text is the
+// built-in one unless review.perspective_prompts.final_review overrides it.
+type FinalReviewConfig struct {
+	Enabled bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// FinalReviewPerspective is the perspective name review.final_review adds.
+// pkg/review defines the same constant (PerspectiveFinalReview); pkg/config
+// cannot import it.
+const FinalReviewPerspective = "final_review"
+
+// EffectivePerspectiveModels is review.perspective_models with the
+// review.final_review pin applied: when final review is on and names a
+// model, its entry replaces any perspective_models entry for final_review.
+// The result is a copy; the configured map is never modified.
+func (r ReviewConfig) EffectivePerspectiveModels() map[string]ReviewModelPoolEntry {
+	f := r.FinalReview
+	if !f.Enabled || strings.TrimSpace(f.Model) == "" {
+		return r.PerspectiveModels
+	}
+	out := make(map[string]ReviewModelPoolEntry, len(r.PerspectiveModels)+1)
+	for k, v := range r.PerspectiveModels {
+		out[k] = v
+	}
+	out[FinalReviewPerspective] = ReviewModelPoolEntry{
+		Backend: strings.TrimSpace(f.Backend),
+		Model:   strings.TrimSpace(f.Model),
+		Effort:  strings.TrimSpace(f.Effort),
+	}
+	return out
+}
+
 // ReviewConfig gates the optional structured review-swarm merge gate. The zero
 // value preserves existing behavior: merge eligibility does not require a
 // review-verdicts.json aggregate approval unless an operator opts in.
@@ -100,19 +166,38 @@ type ReviewConfig struct {
 	// blocks a merge and never weakens an enabled require_approval.
 	Shadow bool `yaml:"shadow,omitempty" json:"shadow,omitempty"`
 	FanOut bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
+	// fanOutImplied records that applyDefaults turned fan-out on because
+	// require_approval was on. It is process-local and never serialised: the
+	// resolved config carries FanOut=true, so every consumer agrees without
+	// changing the operator's saved YAML.
+	fanOutImplied bool
+	// dispatchImplied records that applyDefaults turned the review swarm on
+	// because governor.review_gate.mode is enforce and a reviewer is
+	// configured. Process-local and never serialised, like fanOutImplied.
+	dispatchImplied bool
 	// EventDriven lets pull_request webhooks trigger review dispatches when
 	// the review swarm is otherwise enabled. Nil keeps the safe derived default.
 	EventDriven *bool `yaml:"event_driven,omitempty" json:"event_driven,omitempty"`
 	// EventDebounceS is the per-PR quiet period before webhook-triggered
 	// dispatch. Zero uses DefaultReviewEventDebounceS.
 	EventDebounceS int `yaml:"event_debounce_s,omitempty" json:"event_debounce_s,omitempty"`
+	// SpareCIPending decides whether an otherwise idle review slot may go to
+	// a PR head whose CI is still running (hivecommons/hive#21829): always
+	// (unset), never, or when_headroom_above:<pct>; see
+	// review_spare_ci_pending.go.
+	SpareCIPending SpareCIPending `yaml:"spare_ci_pending,omitempty" json:"spare_ci_pending,omitempty"`
 	// AnalysisFactCheck is the independent fact-check pass for analysis and
 	// report PRs (hivecommons/hive#19074); see review_factcheck.go. Off by
 	// default.
-	AnalysisFactCheck  AnalysisFactCheckConfig `yaml:"analysis_factcheck,omitempty" json:"analysis_factcheck,omitempty"`
-	MaxParallelReviews int                     `yaml:"max_parallel_reviews,omitempty" json:"max_parallel_reviews,omitempty"`
-	ReviewerAgents     []string                `yaml:"reviewer_agents,omitempty" json:"reviewer_agents,omitempty"`
-	FixerAgent         string                  `yaml:"fixer_agent,omitempty" json:"fixer_agent,omitempty"`
+	AnalysisFactCheck AnalysisFactCheckConfig `yaml:"analysis_factcheck,omitempty" json:"analysis_factcheck,omitempty"`
+	// FinalReview is the opt-in last pass before merge (review.final_review,
+	// hivecommons/hive#21582). The swarm holds it back until every other
+	// perspective has approved the head, and an aggregate is approve only
+	// once final_review has approved too.
+	FinalReview        FinalReviewConfig `yaml:"final_review,omitempty" json:"final_review,omitzero"`
+	MaxParallelReviews int               `yaml:"max_parallel_reviews,omitempty" json:"max_parallel_reviews,omitempty"`
+	ReviewerAgents     []string          `yaml:"reviewer_agents,omitempty" json:"reviewer_agents,omitempty"`
+	FixerAgent         string            `yaml:"fixer_agent,omitempty" json:"fixer_agent,omitempty"`
 	// FixerFallbackAgents opts into routing repairs around an undeliverable
 	// fixer, in list order. Empty preserves the historical delivery behavior.
 	FixerFallbackAgents []string `yaml:"fixer_fallback_agents,omitempty" json:"fixer_fallback_agents,omitempty"`
@@ -258,6 +343,9 @@ type ReviewConfig struct {
 	// PRs. Zero value is deliberately off: only an owner who opts in may let
 	// Hive ask GitHub to sync a fork PR branch with the base branch.
 	ContributorPRs ContributorPRsConfig `yaml:"contributor_prs,omitempty" json:"contributor_prs,omitempty"`
+	// OwnThreads governs how the hive treats its own inline review threads
+	// (hivecommons/hive#21663). Zero value is off.
+	OwnThreads OwnThreadsConfig `yaml:"own_threads,omitempty" json:"own_threads,omitempty"`
 	// AcknowledgeNoFindings makes a clean review leave a one-line record
 	// instead of nothing. Silence keeps a PR uncluttered but is
 	// indistinguishable from a reviewer that never ran, so where review
@@ -310,6 +398,12 @@ type ReviewConfig struct {
 	// may be re-sent when it posts no verdict (agents.<name>.review_heads,
 	// hivecommons/hive#13542). 0 means max_redispatch applies.
 	HeadMaxRetries int `yaml:"head_max_retries,omitempty" json:"head_max_retries,omitempty"`
+	// StallReportCycles is how many consecutive cycles a head may wait for a
+	// free reviewer before the hive files its own self-report. 0 means
+	// review.DefaultReviewStallSelfReportCycles. A head held with every
+	// reviewer busy is work with no visible path to clearing; the report is
+	// how it stops being silent (hivecommons/hive#22933).
+	StallReportCycles int `yaml:"stall_report_cycles,omitempty" json:"stall_report_cycles,omitempty"`
 	// BotAuthors lists PR author logins whose PRs are reviewed with
 	// BotAuthorModel instead of the reviewer's usual model. Entries match
 	// case-insensitively; a leading `*` matches any login with that suffix
@@ -456,6 +550,19 @@ type ContributorPRsConfig struct {
 	// BaseSync enables automatic update-branch attempts for fork PRs that are
 	// behind and have "allow edits by maintainers" on. Default off.
 	BaseSync bool `yaml:"base_sync,omitempty" json:"base_sync,omitempty"`
+}
+
+// OwnThreadsConfig is review.own_threads, the owner-only switches for the
+// hive's own inline review threads.
+type OwnThreadsConfig struct {
+	// ResolveFixedBlocking lets the hive resolve its own blocking note
+	// (marked medium, high or critical) on a base that requires conversation
+	// resolution once GitHub reports the thread outdated and the hive's
+	// review of the current head approved it. While it is on, every review
+	// is also asked to re-check the hive's open blocking notes, and only a
+	// review asked that way counts (hivecommons/hive#21666, #21694).
+	// Default off.
+	ResolveFixedBlocking bool `yaml:"resolve_fixed_blocking,omitempty" json:"resolve_fixed_blocking,omitempty"`
 }
 
 // PlanMatchConfig is the switch for the plan_match review perspective
@@ -645,6 +752,13 @@ type AutoMergeConfig struct {
 	// ContributorTier controls automatic contributor trust ratchets used by
 	// the contributor lane.
 	ContributorTier ContributorTierAutoMergeConfig `yaml:"contributor_tier,omitempty" json:"contributor_tier,omitempty"`
+	// ForkPRs governs the two automatic actions Hive takes on a pull request
+	// whose head lives in a fork: releasing Prow's presubmits with the
+	// `ok-to-test` label, and re-homing a PR whose only failure is the
+	// structural fork-head refusal of `native-queue-policy`. Both default ON;
+	// `auto_merge.fork_prs.*.enabled: false` turns either off, and the
+	// process-wide `HIVE_FORK_PR_AUTOMATION=0` kill switch turns both off.
+	ForkPRs ForkPRAutomationConfig `yaml:"fork_prs,omitempty" json:"fork_prs,omitempty"`
 	// HumanMergePaths maps owner/repo to glob patterns (same syntax as
 	// intent.guardrail_path_patterns) for paths a person must merge. Unset
 	// means no such paths. This key only declares the paths; enforcement
@@ -734,6 +848,15 @@ type AutoMergeConfig struct {
 	// opt-in per repo: a hive that never sets it keeps the pre-queue
 	// behaviour, including the `merge-queue-required` park.
 	NativeMergeQueue NativeMergeQueueAutoMergeConfig `yaml:"native_merge_queue,omitempty" json:"native_merge_queue,omitempty"`
+	// QueueAwareBaseSync decides whether a BEHIND pull request on a base
+	// whose merge queue re-tests the merged result skips the base sync
+	// (update-branch/rebase) that would only cost a fresh CI run
+	// (hivecommons/hive#22645): "off" keeps today's behaviour exactly,
+	// "shadow" (the default) only logs and counts each sync it would skip
+	// with an estimated runner-minute cost, "enforce" skips it. The probe
+	// runs independently of native_merge_queue.enabled and reuses
+	// native_merge_queue.probe_ttl for its cache.
+	QueueAwareBaseSync string `yaml:"queue_aware_base_sync,omitempty" json:"queue_aware_base_sync,omitempty"`
 	// HiveSuperseding is the owner's rule for the hive's own superseding
 	// copies of other PRs (@clubanderson: "if a pr is superseded by a pr
 	// that a hive agent creates, it should auto merge"). Default ON.
@@ -745,6 +868,37 @@ type AutoMergeConfig struct {
 	// repository scope: nothing is posted unless a mode is set AND the
 	// repository is listed.
 	PRGate PRGateConfig `yaml:"pr_gate,omitempty" json:"pr_gate,omitempty"`
+}
+
+// Queue-aware base sync modes (auto_merge.queue_aware_base_sync).
+const (
+	QueueAwareBaseSyncOff     = "off"
+	QueueAwareBaseSyncShadow  = "shadow"
+	QueueAwareBaseSyncEnforce = "enforce"
+)
+
+// QueueAwareBaseSyncModes lists the accepted auto_merge.queue_aware_base_sync
+// values.
+var QueueAwareBaseSyncModes = []string{QueueAwareBaseSyncOff, QueueAwareBaseSyncShadow, QueueAwareBaseSyncEnforce}
+
+// EffectiveQueueAwareBaseSync is auto_merge.queue_aware_base_sync with the
+// default applied: empty means shadow. An unknown value (Validate refuses it
+// at load) is read as shadow, which never changes what is written.
+func (a AutoMergeConfig) EffectiveQueueAwareBaseSync() string {
+	switch mode := strings.ToLower(strings.TrimSpace(a.QueueAwareBaseSync)); mode {
+	case QueueAwareBaseSyncOff, QueueAwareBaseSyncEnforce:
+		return mode
+	}
+	return QueueAwareBaseSyncShadow
+}
+
+// ValidateQueueAwareBaseSync rejects an unknown auto_merge.queue_aware_base_sync.
+func (a AutoMergeConfig) ValidateQueueAwareBaseSync() error {
+	switch strings.ToLower(strings.TrimSpace(a.QueueAwareBaseSync)) {
+	case "", QueueAwareBaseSyncOff, QueueAwareBaseSyncShadow, QueueAwareBaseSyncEnforce:
+		return nil
+	}
+	return fmt.Errorf("auto_merge.queue_aware_base_sync must be off, shadow or enforce, got %q", a.QueueAwareBaseSync)
 }
 
 // PR gate modes (auto_merge.pr_gate.mode).
@@ -978,17 +1132,18 @@ func (c SharedCIRerunConfig) IsEnabled() bool {
 const DefaultSharedCIIssuesMinPRs = 3
 
 // SharedCIIssuesConfig gates the shared-CI issue sweep
-// (github.SweepSharedCIIssues): when one check fails on min_prs or more open
-// PRs in a repository, or has tripped the red-main breaker, Hive files (or
-// keeps up to date) one `[shared-ci] <check> failing across <owner/repo>`
-// tracking issue instead of waiting for an agent to triage a red PR.
+// (github.SweepSharedCIIssues): when one check fails with the same failure
+// signature on min_prs or more open PRs in a repository, or has tripped the
+// red-main breaker, Hive files (or keeps up to date) one
+// `[shared-ci] <check> failing across <owner/repo>` tracking issue instead
+// of waiting for an agent to triage a red PR.
 type SharedCIIssuesConfig struct {
 	// Enabled is *bool so unset means on; set `shared_ci_issues.enabled:
 	// false` to disable.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	// MinPRs is the number of open PRs that must fail one check; 0 means
-	// DefaultSharedCIIssuesMinPRs. Values below 2 are raised to 2: one red
-	// PR is that PR's own business.
+	// MinPRs is the number of open PRs that must fail one check with the
+	// same failure signature; 0 means DefaultSharedCIIssuesMinPRs. Values
+	// below 2 are raised to 2: one red PR is that PR's own business.
 	MinPRs int `yaml:"min_prs,omitempty" json:"min_prs,omitempty"`
 }
 
@@ -1165,6 +1320,90 @@ func (c ContributorLaneAutoMergeConfig) EffectiveWorkflowFenceScope() string {
 		return ContributorLaneWorkflowFenceScopeHumanMergePaths
 	}
 	return ContributorLaneWorkflowFenceScopeAll
+}
+
+// DefaultForkOKToTestMinAge is how long a fork PR must exist before Hive
+// releases Prow's presubmits with `ok-to-test` when no age is configured.
+const DefaultForkOKToTestMinAge = 5 * time.Minute
+
+// DefaultForkRehomeMaxPerPass caps automatic fork-PR re-homes per sweep pass
+// when no cap is configured.
+const DefaultForkRehomeMaxPerPass = 1
+
+// ForkPRAutomationConfig is auto_merge.fork_prs.*: the two automatic actions
+// Hive may take on a pull request whose head lives in a fork. Both default
+// ON and both are independently switchable; HIVE_FORK_PR_AUTOMATION=0 is the
+// process-wide kill switch for the pair.
+type ForkPRAutomationConfig struct {
+	// OKToTest releases Prow's presubmits on a non-draft, non-held fork PR
+	// by applying the `ok-to-test` label once per head SHA.
+	OKToTest ForkOKToTestConfig `yaml:"ok_to_test,omitempty" json:"ok_to_test,omitempty"`
+	// Rehome is accepted for v5 configs and has no effect: v6 never
+	// re-homes a fork PR into the base repository (supersedeAdoptedPR).
+	Rehome ForkRehomeConfig `yaml:"rehome,omitempty" json:"rehome,omitempty"`
+}
+
+// ForkOKToTestConfig is auto_merge.fork_prs.ok_to_test.*.
+type ForkOKToTestConfig struct {
+	// Enabled turns the label on. nil/unset means ON.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MinAgeMinutes is the soak before a fork PR is labelled. 0/unset means
+	// DefaultForkOKToTestMinAge. Negative values also mean the default.
+	MinAgeMinutes int `yaml:"min_age_minutes,omitempty" json:"min_age_minutes,omitempty"`
+	// Repos restricts the label to these repositories (bare name or
+	// owner/repo). Empty means every watched repository.
+	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+}
+
+// IsEnabled reports whether ok-to-test labelling is on (default ON).
+func (c ForkOKToTestConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// EffectiveMinAge returns the configured soak, or DefaultForkOKToTestMinAge.
+func (c ForkOKToTestConfig) EffectiveMinAge() time.Duration {
+	if c.MinAgeMinutes <= 0 {
+		return DefaultForkOKToTestMinAge
+	}
+	return time.Duration(c.MinAgeMinutes) * time.Minute
+}
+
+// RepoSet normalizes Repos to a lower-cased set of bare and owner/repo names.
+func (c ForkOKToTestConfig) RepoSet() map[string]bool {
+	if len(c.Repos) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(c.Repos))
+	for _, repo := range c.Repos {
+		repo = strings.ToLower(strings.TrimSpace(repo))
+		if repo == "" {
+			continue
+		}
+		out[repo] = true
+		if _, name, ok := strings.Cut(repo, "/"); ok && name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// ForkRehomeConfig is auto_merge.fork_prs.rehome.*.
+type ForkRehomeConfig struct {
+	// Enabled turns automatic re-homing on. nil/unset means ON.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MaxPerPass caps re-homes per sweep pass. 0/unset means
+	// DefaultForkRehomeMaxPerPass.
+	MaxPerPass int `yaml:"max_per_pass,omitempty" json:"max_per_pass,omitempty"`
+}
+
+// IsEnabled reports whether automatic re-homing is on (default ON).
+func (c ForkRehomeConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// EffectiveMaxPerPass returns the configured cap, or
+// DefaultForkRehomeMaxPerPass, and never a negative value.
+func (c ForkRehomeConfig) EffectiveMaxPerPass() int {
+	if c.MaxPerPass <= 0 {
+		return DefaultForkRehomeMaxPerPass
+	}
+	return c.MaxPerPass
 }
 
 // Contributor-lane auto-promotion scopes
@@ -1632,7 +1871,133 @@ const DefaultEscalationThreshold = 3
 // here to avoid a config→review import cycle.
 const DefaultMaxParallelReviews = 5
 
-// EffectiveMaxParallelReviews resolves the review fan-out width.
+// EffectiveFanOut resolves review fan-out: review.fan_out, or review.require_approval.
+//
+// The enforcing merge gate classifies a head as no-review-bundle whenever the
+// verdict artifact has no aggregate for the current head SHA. That reason is
+// only meaningful while something is dispatching reviewers for that head. An
+// operator who sets require_approval: true and leaves fan_out unset turns the
+// gate on and the producer off: the planner dispatches nothing, so no artifact
+// can ever be written and every green head is held forever (hivecommons/hive
+// #22933). Requiring an approval therefore implies fan-out; a hive that wants
+// neither simply leaves require_approval off.
+func (r ReviewConfig) EffectiveFanOut() bool {
+	return r.FanOut || r.RequireApproval
+}
+
+// ReviewDispatchEnabled reports whether the governor eval cycle should plan
+// review kicks. It mirrors review.PlanDispatch's own gate (both knobs on) with
+// EffectiveFanOut folded in, so the planner and the merge gate cannot disagree
+// about whether reviews are running.
+func (r ReviewConfig) ReviewDispatchEnabled() bool {
+	return r.RequireApproval && r.EffectiveFanOut()
+}
+
+// ImplyReviewFanOut turns fan-out on for a config that enforces review without
+// it and logs one prominent warning naming the keys to set. It returns true
+// when it changed the resolved config. The literal YAML is untouched, so Save
+// keeps the operator's intent; every consumer of the resolved config sees
+// FanOut=true for this process and every reload repeats the warning until the
+// operator writes fan_out: true (or turns require_approval off).
+func (c *Config) ImplyReviewFanOut() bool {
+	if c == nil || !c.Review.RequireApproval || c.Review.FanOut {
+		return false
+	}
+	c.Review.FanOut = true
+	c.Review.fanOutImplied = true
+	reviewFanOutImpliedLogOnce.Do(func() {
+		log.Printf("[config] review.require_approval is on but review.fan_out is off: the merge gate would enforce a verdict that nothing is dispatching reviewers to produce, so the swarm would hold every green head as no-review-bundle forever. Fan-out is implied for this process. Set review.fan_out: true in hive.yaml to make the intent explicit (or turn require_approval off to disable review).")
+	})
+	return true
+}
+
+// ImplyReviewDispatchForEnforcingGate turns the review swarm on when
+// governor.review_gate.mode is enforce but review.require_approval is off. An
+// enforcing self-merge gate withholds every green head until a verdict exists,
+// so a hive with no review producer holds those heads forever and self-reports
+// the stall (hivecommons/hive#23201). Like require_approval implying fan-out,
+// the demand for a verdict implies the producer that can supply it. It only
+// acts when a reviewer is configured: with no reviewer the swarm could still
+// never produce a verdict, and turning review on would only move the deadlock
+// to the other lanes. It returns true when it changed the resolved config.
+func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
+	if c == nil || c.Review.ReviewDispatchEnabled() {
+		return false
+	}
+	if c.Governor.ReviewGate.ModeOrDefault() != ReviewGateModeEnforce {
+		return false
+	}
+	if !c.reviewerAgentConfigured() {
+		return false
+	}
+	c.Review.RequireApproval = true
+	c.Review.FanOut = true
+	c.Review.dispatchImplied = true
+	reviewDispatchImpliedLogOnce.Do(func() {
+		log.Printf("[config] governor.review_gate.mode is enforce but review.require_approval is off: the merge gate would hold every green head for a verdict that nothing is dispatching reviewers to produce. Review is implied for this process. Set review.require_approval: true in hive.yaml to make the intent explicit (or turn governor.review_gate.mode off to stop enforcing).")
+	})
+	return true
+}
+
+// reviewerAgentConfigured reports whether any enabled, unpaused, non-on-demand
+// agent is review-capable under the dispatcher's rule: review.reviewer_agents
+// names it, or its name/role/keywords carry the review token. It mirrors
+// review.ReviewCapable without importing the review package (which imports
+// config), so load can decide before the dispatcher is built.
+func (c *Config) reviewerAgentConfigured() bool {
+	if c == nil {
+		return false
+	}
+	allowed := map[string]bool{}
+	for _, name := range c.Review.ReviewerAgents {
+		if n := strings.TrimSpace(name); n != "" {
+			allowed[n] = true
+		}
+	}
+	for name, agent := range c.EnabledAgents() {
+		if agent.Paused || agent.OnDemand {
+			continue
+		}
+		if len(allowed) > 0 {
+			if allowed[name] || allowed[agent.ReplicaOf] {
+				return true
+			}
+			continue
+		}
+		fields := append([]string{name, agent.Role}, agent.Aliases...)
+		fields = append(fields, agent.LaneKeywords...)
+		fields = append(fields, agent.DetectKeywords...)
+		for _, field := range fields {
+			if strings.Contains(strings.ToLower(field), "review") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ReviewFanOutImplied reports whether this process implied fan-out because
+// require_approval was on. Display-only; the resolved FanOut already reads true.
+func (c *Config) ReviewFanOutImplied() bool {
+	return c != nil && c.Review.fanOutImplied
+}
+
+// ReviewDispatchImplied reports whether this process turned the review swarm
+// on because an enforcing gate required a verdict that review.require_approval
+// had left without a producer. Display-only; the resolved config already reads
+// RequireApproval and FanOut true.
+func (c *Config) ReviewDispatchImplied() bool {
+	return c != nil && c.Review.dispatchImplied
+}
+
+// reviewFanOutImpliedLogOnce keeps the warning to one line per process across
+// boot and every reload.
+var reviewFanOutImpliedLogOnce sync.Once
+
+// reviewDispatchImpliedLogOnce keeps the enforcing-gate warning to one line per
+// process across boot and every reload.
+var reviewDispatchImpliedLogOnce sync.Once
+
 func (r ReviewConfig) EffectiveMaxParallelReviews() int {
 	if r.MaxParallelReviews > 0 {
 		return r.MaxParallelReviews

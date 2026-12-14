@@ -117,6 +117,49 @@ func TestLoadWithDashboardOverlay_AdoptsReviewAndAgentSandbox(t *testing.T) {
 	}
 }
 
+// TestLoadWithDashboardOverlay_ReappliesReviewImplications pins
+// hivecommons/hive#23201: an overlay is adopted after the seed's defaults run,
+// so an overlay that saves review off must not leave an enforcing gate with no
+// producer.
+func TestLoadWithDashboardOverlay_ReappliesReviewImplications(t *testing.T) {
+	seed := `
+project:
+  org: testorg
+  repos: [repo1]
+github:
+  token: ghp_test123456789
+agents:
+  critic:
+    backend: copilot
+    enabled: true
+    role: reviewer
+governor:
+  review_gate:
+    mode: enforce
+review:
+  require_approval: true
+`
+	overlay := `
+project:
+  org: testorg
+  repos: [repo1]
+review:
+  require_approval: false
+  fan_out: false
+`
+	seedPath := setupOverlayReviewSandbox(t, seed, overlay)
+	merged, err := LoadWithDashboardOverlay(seedPath)
+	if err != nil {
+		t.Fatalf("LoadWithDashboardOverlay: %v", err)
+	}
+	if !merged.Review.ReviewDispatchEnabled() {
+		t.Fatal("overlay review off left an enforcing gate with no review dispatch")
+	}
+	if !merged.Review.RequireApproval || !merged.Review.FanOut {
+		t.Fatalf("resolved review = require %t fan_out %t, want both true", merged.Review.RequireApproval, merged.Review.FanOut)
+	}
+}
+
 // TestLoadWithDashboardOverlay_SilentOverlayKeepsSeedReviewAndAgentSandbox: an
 // overlay that carries neither block must not blank the seed's.
 func TestLoadWithDashboardOverlay_SilentOverlayKeepsSeedReviewAndAgentSandbox(t *testing.T) {

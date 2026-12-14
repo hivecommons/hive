@@ -144,7 +144,17 @@ event = {
     "op": op,
 }
 if op == "gh":
-    event["cmd"] = "gh " + shlex.join(args)
+    # Bound the event (#23387): a long --body made the file exceed the
+    # ingester's cap and the whole event was dropped. Keep the command and
+    # its leading arguments, mark the cut, and record the original length.
+    # The ingester re-enforces the line cap; this keeps the file well under it.
+    cmd = ("gh " + shlex.join(args)).encode("utf-8", "surrogateescape")
+    cmd_max = 6144
+    if len(cmd) > cmd_max:
+        event["cmd_bytes"] = len(cmd)
+        event["cmd"] = cmd[:cmd_max].decode("utf-8", "ignore") + " ...[truncated]"
+    else:
+        event["cmd"] = cmd.decode("utf-8", "surrogateescape")
 else:
     raise SystemExit(f"unsupported token-access op: {op}")
 with open(path, "w", encoding="utf-8") as f:
@@ -183,6 +193,20 @@ if ! _contributor_mode; then
     # mangled a multiline command) hung until the tool timeout and read as a
     # network failure. Fail loud and instant instead.
     export GH_PROMPT_DISABLED=1
+  elif [[ -n "${HIVE_SESSION_ID:-}" ]]; then
+    # A dashboard user session (crux/agent/usersession_home.go sets
+    # HIVE_SESSION_ID) holds no hive credential by design: its environment is
+    # an allowlist that refuses every GH_/GITHUB_ name, and no token cache is
+    # delivered to it. The person at the terminal files with their OWN login
+    # (`gh auth login`, stored in the session HOME), as the session guidance
+    # and src/docs/inception.md say. Denying here told them to report a token
+    # fault that does not exist and made that documented path impossible
+    # (#23443). Run the real gh unchanged: no hive token is injected on this
+    # path, and the agent gates below are for hive agents, not a person's own
+    # identity. Grants nothing an agent lacks: the variable only matters when
+    # no scoped token was delivered (the branch above wins otherwise), and
+    # without one the caller could equally run the real gh binary directly.
+    exec "$REAL_GH" "$@"
   elif [[ -n "${HIVE_NO_GITHUB_FORGE:-}" ]]; then
     # Every repo of this hive is on another forge (#20222), so no GitHub token
     # is ever minted and there is nothing for the operator to repair. Say so,
@@ -1349,6 +1373,18 @@ AGENT_NAME="${HIVE_AGENT:-$AGENT_ID}"
 AGENT_DISPLAY_NAME="${HIVE_AGENT_DISPLAY_NAME:-$AGENT_NAME}"
 HIVE_INSTANCE_ID="${HIVE_ID:-}"
 HIVE_SHA="${HIVE_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')}"
+# Interactive contributor CLIs survive task changes. Read the current
+# session's setting at invocation time, rather than inheriting a stale value.
+# Parallel/headless children carry their own immutable assignment setting.
+PLAIN_TEXT_AGENT_FOOTER="${HIVE_PLAIN_TEXT_AGENT_FOOTER:-false}"
+if [[ "${HIVE_CONTRIBUTOR_FOOTER_MODE:-}" != "environment" && "${HIVE_CONTRIBUTOR_MODE:-}" == "true" && -n "${HIVE_AGENT_SESSION:-}" ]]; then
+  _footer_file="${HIVE_CONTRIBUTOR_FOOTER_FILE:-/tmp/hive-contributor-footer-$(id -u)-$(printf %s "$HIVE_AGENT_SESSION" | sha256sum | cut -d ' ' -f1)}"
+  PLAIN_TEXT_AGENT_FOOTER=false
+  if [[ -r "$_footer_file" ]]; then
+    IFS= read -r PLAIN_TEXT_AGENT_FOOTER < "$_footer_file" || PLAIN_TEXT_AGENT_FOOTER=false
+  fi
+fi
+
 
 # Build identity footer for injection into issue/comment bodies.
 #
@@ -1358,7 +1394,9 @@ HIVE_SHA="${HIVE_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown'
 # It stays last so pkg/github's attributionIdentityFooter regex keeps
 # matching the whole block.
 _identity_footer() {
-  local parts="---\n🐝 **Hive Agent**:"
+  local parts="---\n"
+  [[ "$PLAIN_TEXT_AGENT_FOOTER" != "true" ]] && parts="${parts}🐝 "
+  parts="${parts}**Hive Agent**:"
   [[ -n "$AGENT_DISPLAY_NAME" ]] && parts="${parts} \`${AGENT_DISPLAY_NAME}\`"
   [[ -n "$HIVE_INSTANCE_ID" ]] && parts="${parts} | **Instance:** \`${HIVE_INSTANCE_ID}\`"
   parts="${parts} | **SHA:** \`${HIVE_SHA}\`"

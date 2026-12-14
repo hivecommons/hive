@@ -238,3 +238,27 @@ func TestPersonKey(t *testing.T) {
 		t.Fatal("a path must never be a key")
 	}
 }
+
+// TestTriggerConsentStandsInForConsentButNeverFromABody (#22099): a
+// server-side front-end's explicit trigger replaces the consent dialog for
+// both askers, and a request body can never set it.
+func TestTriggerConsentStandsInForConsentButNeverFromABody(t *testing.T) {
+	up := &fakeUpstream{answer: citedAnswer}
+	svc := newTestService(t, up, nil, generous, nil, nil)
+	if got := svc.Ask(context.Background(), Request{Person: "p", Question: "How do I add a repo?", TriggerConsent: true}).Outcome; got != OutcomeOK {
+		t.Fatalf("service with trigger consent: %s", got)
+	}
+	hub := newFakeHub(t)
+	hub.set(http.StatusOK, hubOKReply)
+	relay := newTestRelay(t, hub, nil)
+	if got := relay.Ask(context.Background(), Request{Person: "p", Question: "Where is pause?", TriggerConsent: true}).Outcome; got != OutcomeOK {
+		t.Fatalf("relay with trigger consent: %s", got)
+	}
+	if body, _ := hub.last(); len(body) != 1 || body["question"] != "Where is pause?" {
+		t.Fatalf("relay body must carry the question only, got %v", body)
+	}
+	var req Request
+	if err := json.Unmarshal([]byte(`{"question":"q?","TriggerConsent":true,"trigger_consent":true}`), &req); err != nil || req.TriggerConsent {
+		t.Fatalf("a body set TriggerConsent: %+v %v", req, err)
+	}
+}

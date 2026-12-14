@@ -118,8 +118,14 @@ workflow); `hive-panes.sh` is the reader today. The event types:
 - `error` — `data.message` describes an agent-side error.
 - `tool_call_completed` — no payload; emitted after a tool call finishes.
 
-No in-process Hive consumer tails these logs today. They exist for
-`hive-panes` and manual/operator inspection.
+The meeting persona's jam relay is an in-process consumer: a shared design
+session created for a meeting (the Betty ↔ Spek relay,
+`meetings.persona.actions.spek_jam`) is captured the same way, into
+`/var/run/pluk/logs/hive-sess-<id>.jsonl`, and the meeting engine tails that
+log to relay the session's turns into the meeting. A user session's log is
+handed to the session uid (append) and the hive's reader group (read), since
+the session uid cannot write the shared `dev:node` logs directory. Otherwise
+the logs exist for `hive-panes` and manual/operator inspection.
 
 ## How `hive-panes` reads it
 

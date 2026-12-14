@@ -578,8 +578,11 @@ func closeOnMergePRClaimsIssue(pr *gh.PullRequest, prRepo, issueRepo string, iss
 		return true
 	}
 	// A dependency bot's branch number is a version, not an issue
-	// (issueFromPRBranch), so merging a bump never closes that issue.
-	if n, ok := issueFromPRBranch(pr); ok && n == issue && strings.EqualFold(prRepo, issueRepo) {
+	// (issueFromPRBranch), so merging a bump never closes that issue. A branch
+	// whose number the PR text names against another repo is that repo's issue,
+	// not this one (branchIssueClaim; hivecommons/hive#12144, #19956).
+	if n, ok := issueFromPRBranch(pr); ok && n == issue && strings.EqualFold(prRepo, issueRepo) &&
+		!namesNumberInOtherRepo(pr.GetTitle()+"\n"+pr.GetBody(), prRepo, n) {
 		return true
 	}
 	return false
@@ -617,7 +620,11 @@ func prLeavesIssueOpen(text, prRepo, issueRepo string, issue int) bool {
 	if issue <= 0 {
 		return false
 	}
-	if _, closing := FindClosingKeywordReference(text, prRepo, issueRepo, issue); closing {
+	// A prose-only closing match next to an explicit stays-open statement
+	// ("**Review fix — #838 stays open:** `Refs #838`") closes nothing on
+	// GitHub's side; the statement wins (hivecommons/hive#23769). The
+	// GitHub-form check inside keeps a genuine `Fixes #N` closing.
+	if _, closing := FindClosingKeywordReference(text, prRepo, issueRepo, issue); closing && !bodyExplicitlyLeavesIssueOpen(text, issueRepo, issue) {
 		return false
 	}
 	for _, ref := range ParseReferencedIssues(text, prRepo) {
@@ -771,9 +778,9 @@ func (c *Client) closeIssueForMergedPRClaimWithIssue(ctx context.Context, issueR
 		}
 		return res
 	}
-	if closeOnMergeReopenedAfter(events, opts.Identity) {
+	if reopen, ok := closeOnMergeReopenEvent(events, opts.Identity); ok {
 		res.Action, res.Reason = CloseOnMergeSkipped, "reopened_after_merge"
-		body := closeOnMergeReopenedComment(pr)
+		body := closeOnMergeReopenedComment(pr, reopen)
 		if _, err := c.PostIssueNote(WithRESTCaller(ctx, "hive:close_on_merge"), issueRepo, issueNumber, prstatus.KeyIssueReopened, body, func(ctx context.Context) error {
 			_, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, issueNumber, &gh.IssueComment{Body: gh.Ptr(body)})
 			return err
@@ -1084,26 +1091,44 @@ func closeOnMergeAwaitingComment(pr *gh.PullRequest) string {
 }
 
 // closeOnMergeReopenedComment records that the issue was reopened after pr
-// merged, so later sweeps skip pr without another timeline read.
-func closeOnMergeReopenedComment(pr *gh.PullRequest) string {
-	return fmt.Sprintf("%s\nReopened by a person after #%d merged. Hive will not close this issue for #%d again; close it by hand or with a new PR.",
-		closeOnMergeReopenedMarker(pr.GetNumber()), pr.GetNumber(), pr.GetNumber())
+// merged, so later sweeps skip pr without another timeline read. reopen is
+// the reopened event: a bot reopen (a CI-alert workflow reusing one issue,
+// hivecommons/hive#23267) names the bot instead of calling it a person.
+func closeOnMergeReopenedComment(pr *gh.PullRequest, reopen IssueEvent) string {
+	return fmt.Sprintf("%s\nReopened by %s after #%d merged. Hive will not close this issue for #%d again; close it by hand or with a new PR.",
+		closeOnMergeReopenedMarker(pr.GetNumber()), closeOnMergeReopenActor(reopen), pr.GetNumber(), pr.GetNumber())
+}
+
+// closeOnMergeReopenActor words who reopened the issue: "a person" for a
+// human account, the bot's login (or "a bot") for a bot or GitHub App.
+func closeOnMergeReopenActor(reopen IssueEvent) string {
+	login := strings.TrimSpace(reopen.Actor)
+	if !reopen.ActorIsBot && !strings.HasSuffix(strings.ToLower(login), "[bot]") {
+		return "a person"
+	}
+	if login == "" {
+		return "a bot"
+	}
+	return "`" + login + "`"
 }
 
 func closeOnMergeReopenedMarker(pr int) string {
 	return fmt.Sprintf(reopenedAfterMergeMarkerFormat, pr)
 }
 
-// closeOnMergeReopenedAfter reports a reopened event among events (already
-// limited to after the PR merged) by any actor, bots such as the /reopen
-// workflow's github-actions[bot] included, except the hive itself.
-func closeOnMergeReopenedAfter(events []IssueEvent, identity HiveIdentity) bool {
+// closeOnMergeReopenEvent returns the latest reopened event among events
+// (already limited to after the PR merged) by any actor, bots such as the
+// /reopen workflow's github-actions[bot] included, except the hive itself,
+// so the marker comment can say who reopened.
+func closeOnMergeReopenEvent(events []IssueEvent, identity HiveIdentity) (IssueEvent, bool) {
+	var latest IssueEvent
+	found := false
 	for _, e := range events {
 		if e.Event == "reopened" && !identity.Matches(e.Actor) {
-			return true
+			latest, found = e, true
 		}
 	}
-	return false
+	return latest, found
 }
 
 func closeOnMergeShortSHA(sha string) string {

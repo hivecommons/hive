@@ -152,6 +152,11 @@ type sandboxReviewCheckoutInfo struct {
 	// metadata is true when the PR file carries GitHub's title, body,
 	// labels, changed files and comments (sandboxReviewPRFile.MetadataAvailable).
 	metadata bool
+	// pathIgnored counts the PR's changed files on the repo's ignore_paths
+	// list (#22244): they are in the PR file marked path_ignored, and the
+	// prompt must tell the reviewer the flag is not permission to skip
+	// them.
+	pathIgnored int
 }
 
 func sandboxReviewBranch(n int) string { return sandboxReviewBranchPrefix + strconv.Itoa(n) }
@@ -208,7 +213,13 @@ func (e *SandboxExecutor) prepareReviewCheckout(ctx context.Context, spec *Sandb
 		if file.HeadSHA == "" {
 			file.HeadSHA = sha
 		}
-		infos = append(infos, sandboxReviewCheckoutInfo{number: n, branch: branch, sha: sha, baseRef: baseRef, file: sandboxReviewFileRel(n), metadata: file.MetadataAvailable})
+		pathIgnored := 0
+		for _, f := range file.Files {
+			if f.PathIgnored {
+				pathIgnored++
+			}
+		}
+		infos = append(infos, sandboxReviewCheckoutInfo{number: n, branch: branch, sha: sha, baseRef: baseRef, file: sandboxReviewFileRel(n), metadata: file.MetadataAvailable, pathIgnored: pathIgnored})
 		files = append(files, file)
 	}
 	first := infos[0]
@@ -324,7 +335,11 @@ func sandboxReviewPromptSection(repo string, infos []sandboxReviewCheckoutInfo) 
 			repo, in.number, in.sha, in.number, in.branch, in.baseRef, in.baseRef, in.branch)
 		if in.metadata {
 			fmt.Fprintf(&b, "  Title, PR description (the \"body\" field), labels, changed files, unified diff and earlier review threads/comments: %s. The description is in that file; never report it as unavailable.\n", in.file)
-		} else {
+		}
+		if in.pathIgnored > 0 {
+			fmt.Fprintf(&b, "  %d of this PR's changed files are on the repo's ignore_paths list and are marked path_ignored in %s. Hive lanes do not work on those paths, but the files are part of this PR and ship when it merges: review them like any other changed file. The flag says the lanes skipped them, not that you may.\n", in.pathIgnored, in.file)
+		}
+		if !in.metadata {
 			fmt.Fprintf(&b, "  %s holds the checkout only: hive could not read this PR's title, description, labels or comments for this kick. Judge intent from the commits on %s and say the description was not provided by hive; do not attribute it to a GitHub rate limit.\n", in.file, in.branch)
 		}
 	}

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -56,6 +58,32 @@ func TestDeliverStartupKick_DroppedGenMismatch(t *testing.T) {
 	m.deliverStartupKick(agent, "prompt", 0)
 	if agent.LastKick != nil {
 		t.Error("startup kick with stale generation should be dropped")
+	}
+}
+
+func TestDeliverStartupKick_RestartDropIsNotWarn(t *testing.T) {
+	if !tmuxAvailable() {
+		t.Skip("tmux not available")
+	}
+	session := "hive-covsk-nowarn"
+	newRawTmuxSession(t, session)
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	m := NewManager(map[string]config.AgentConfig{"covsk-nowarn": {Backend: "claude"}}, logger, ProjectContext{})
+	m.mu.RLock()
+	agent := m.agents["covsk-nowarn"]
+	m.mu.RUnlock()
+	agent.tmuxSession = session
+	agent.State = StateRunning
+	agent.launchGen = 5
+	paneInject(t, session, "goose is ready")
+	m.deliverStartupKick(agent, "prompt", 0)
+	out := buf.String()
+	if !strings.Contains(out, "agent restarted or stopped while waiting") {
+		t.Fatalf("drop was not logged: %q", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("expected restart drop must not log at WARN (self-reported): %q", out)
 	}
 }
 

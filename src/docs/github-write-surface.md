@@ -46,7 +46,7 @@ Each relay authorizes a request in this order. It stops at the first refusal.
 | `create_issue` | `issue_request_watcher.go` kind `issue` (`.../issue-requests`) | `hive-open-issue` | `agent_issue_created` (or `agent_issue_rejected_duplicate` / `agent_issue_prior_art_refused`); a new work item filed with the `issues.write_for_floor_tier` missing-parts note also records `agent_issue_floor_tier_incomplete`. With `--claim` the create is followed by a `claim` of the new issue, gated separately on `claim` (lane allowlist, `refuseWrite`), audited as `agent_issue_claimed`, and removing `help wanted`; the create stands when the claim is refused and the result reports `claim_error` | yes | yes / issue number |
 | `comment` | `issue_request_watcher.go` kind `comment` | `hive-open-issue comment` | `agent_comment_created`; a comment that defers an open PR is also audited as `agent_pr_deferred` with the PR head, successors and reason (no extra write) | yes | yes / issue or PR number |
 | `claim` | `issue_request_watcher.go` kind `claim` | `hive-open-issue claim` | `agent_issue_claimed` (adds `hive/claimed-by-<agent>` + `hive/in-progress` and one timestamped `hive:claim` marker comment; the pr-request watcher and enumeration sweep remove `hive/in-progress`) | yes | yes / issue number |
-| `close_issue` | `issue_request_watcher.go` kind `close` | `hive-open-issue close` | `agent_issue_closed` (`pr_closed` when the number is a PR) | yes | yes / issue or PR number |
+| `close_issue` | `issue_request_watcher.go` kind `close` | `hive-open-issue close` | `agent_issue_closed` (`pr_closed` when the number is a PR); an issue close also strips stale `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and other `stage/*` labels, keeping provenance labels (`agent/*`, `kind/*`), so a verified-complete close never leaves contradictory state (hivecommons/crux#175) | yes | yes / issue or PR number |
 | `label` | `issue_request_watcher.go` kind `label` (`.../issue-requests`) | `hive-open-issue label` (also reached by `gh issue edit --add-label`/`--remove-label` and `gh pr edit --add-label`/`--remove-label`, which the `gh` wrapper translates into this relay) | `agent_label_applied` | yes | yes / issue or PR number |
 | `request_review` | `issue_request_watcher.go` kind `request_review` (`.../issue-requests`) | `hive-open-issue request-review` (also reached by `gh pr edit --add-reviewer`, which the `gh` wrapper translates into this relay) | `agent_review_requested` | yes | yes / PR number |
 | `edit_pr` | `issue_request_watcher.go` kind `edit_pr` (`.../issue-requests`), gated in `issue_request_edit_pr.go` | `hive-open-issue edit-pr` (also reached by `gh pr edit --title`/`--body`/`--body-file` from a lane under `write_surface.enforce`, which the `gh` wrapper translates into this relay) | `agent_pr_edited` (the detail names the fields edited and the written body's digest) | yes | yes / PR number |
@@ -243,7 +243,25 @@ gates are its own:
   the merge relay's CI gate in one move.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
-`--force`.
+`--force`. Git reports `(stale info)` when the checkout's view of the remote
+branch is out of date, because the agent has not fetched since the branch moved, and
+the lease refuses before the push reaches GitHub. The relay treats that as
+recoverable rather than final ([#21225](https://github.com/hivecommons/hive/issues/21225)): it
+fetches the remote branch into a hive-owned scratch repo (the fetch never
+writes into the agent's object store), then
+
+- retries with a lease naming the fetched head when that head is the local
+  commit, an ancestor of it, or a commit every one of whose authors is this
+  same lane, the lane's own newer work, which a rework may replace;
+- refuses with a named `lease rejected: remote branch <b> moved to <sha>,
+  authored by <author> … fetch and rebase` result when the remote holds a
+  commit the lane did not author, or when its commits cannot be read. It never
+  retries blind and never falls back to a plain force.
+
+A recovered retry is logged at INFO and is not a fleet report. A refusal, or a
+refresh that keeps failing to its retry budget, is logged under the
+`push_branch_lease_rejected` fleet-report class instead of
+`unclassified_error_repeated`.
 
 ## Hive-internal writes (not agent requests)
 
@@ -432,8 +450,8 @@ agent to answer. The proxy lets it answer in place, and nothing wider
 
 | Route | Allowed when |
 | --- | --- |
-| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it |
-| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, opening agent only |
+| `POST /repos/{o}/{r}/pulls/{n}/comments/{id}/replies` (also without `{n}`) | the comment's PR was opened by the hive's own agent (audit trail `agent_pr_created`, reuses and duplicate redirects excluded) and the caller is the agent that opened it, or the agent the sweep last routed the PR's review to while that kick is younger than `RoutedReplyWindow` (24 hours) |
+| `POST /repos/{o}/{r}/pulls/{n}/comments` | the same: hive-opened PR, the opening agent or the agent the review was routed to |
 | `DELETE /repos/{o}/{r}/issues/comments/{id}`, `DELETE /repos/{o}/{r}/pulls/comments/{id}` | GitHub reports the comment was written by the hive's own identity (the App bot, or a reference repo's write login), it is younger than `OwnCommentDeleteWindow` (15 minutes), and it sits on a PR the calling agent opened (read from the comment's own `pull_request_url` or `issue_url`, never the request path, and checked against the audit trail as for replies) |
 
 Every agent posts as the same App bot, so the author check alone would let one
@@ -446,6 +464,14 @@ duplicate redirect) does not make the PR that agent's, so feedback is not
 routed to an agent whose every reply the gate would refuse (on
 Danathar/zfs-kinoite-complex#678 the agent that reused the PR was kicked and
 all four of its replies were handed to a person).
+When the opener is not available (paused, or paused in every governor mode,
+like `operations` in the level-5 pack), the sweep falls back to the review
+fixer (`review.fixer_agent`, else `scanner`). It records which agent it kicked
+for the PR, and the gate lets that one agent reply on that one PR as well, so
+the fallback's replies are posted rather than all handed to a person
+([#22880](https://github.com/hivecommons/hive/issues/22880)). The record is
+replaced by the next kick and lapses after `RoutedReplyWindow`; it never
+allows a delete.
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
 agent is told to stop rather than probe another route. The exception is a

@@ -235,7 +235,7 @@ forge_kind() {
   else fail "hive-gh $* through the relay as $want" "$out / gh argv: $(tr '\n' ' ' <"$ARGV_LOG")"; fi
 }
 forge_kind reviews/50 pr reviews 50 --repo acme/widgets
-forge_kind comments/50 pr comments 50 --repo acme/widgets
+forge_kind pr-comments/50 pr comments 50 --repo acme/widgets
 forge_kind comments/3 issue comments 3 -R acme/widgets
 forge_kind run-log/12 run view 12 --log --repo acme/widgets
 forge_kind run-log-failed/12 run view 12 --log-failed --repo acme/widgets
@@ -245,7 +245,7 @@ forge_kind job-log/78 run view 12 --job=78 --log --repo acme/widgets
 echo "=== Forgejo repos: the caller's own --json / --comments still go through the read relay (#20222) ==="
 forge_kind reviews/50 pr view 50 --json reviews,state --repo acme/widgets
 forge_kind reviews/50 pr view --json=latestReviews 50 --repo acme/widgets
-forge_kind comments/50 pr view 50 --comments --repo acme/widgets
+forge_kind pr-comments/50 pr view 50 --comments --repo acme/widgets
 forge_kind comments/3 issue view 3 --json comments,title -R acme/widgets
 forge_kind pr/50 pr view 50 --json title,headRefOid --jq .title --repo acme/widgets
 forge_kind issue/3 issue view 3 --json labels --repo acme/widgets

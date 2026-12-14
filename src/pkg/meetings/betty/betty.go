@@ -22,6 +22,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/meetings"
+	"github.com/hivecommons/hive/pkg/meetings/improve"
 )
 
 // Reply kinds. A voice reply is spoken through the session's say path,
@@ -51,8 +52,18 @@ type Reply struct {
 	// loud; Text is then posted in chat once (the intro: a short spoken
 	// greeting with the full introduction in chat), never both in full.
 	Spoken string `json:"spoken,omitempty"`
+	// Streamed marks a voice reply whose sentences were already spoken
+	// through the streaming path: the session records Text as delivered
+	// without speaking it again. StreamRest posts Text in chat as well
+	// (the answer went on past the spoken caps).
+	Streamed   bool `json:"streamed,omitempty"`
+	StreamRest bool `json:"stream_rest,omitempty"`
 	// Question is the line the reply answers, when there is one.
 	Question string `json:"question,omitempty"`
+	// Mode is set on an explicit mode command's confirmation (mode.go): the
+	// sticky manual mode to persist (ModeOneOnOne, ModeGroup, ModeAuto). Auto
+	// transitions leave it empty.
+	Mode string `json:"mode,omitempty"`
 	// VoiceWanted records that the request was spoken or asked for a
 	// spoken answer (phase B).
 	VoiceWanted   bool     `json:"voice_wanted,omitempty"`
@@ -65,6 +76,13 @@ type Reply struct {
 	// query through the meeting's research path and to report back with
 	// FollowUp when it completes.
 	Research string `json:"research,omitempty"`
+	// AckOnly marks a deep-dive reply that is only the short "Looking."
+	// acknowledgement: the session lets the live chat progress line stand
+	// in for it, so the room sees one line that becomes the answer.
+	AckOnly bool `json:"ack_only,omitempty"`
+	// RID names the research item a follow-up reports, so the session can
+	// replace that dive's progress line with the answer.
+	RID string `json:"rid,omitempty"`
 	// Timing is the reply's stage timings (timing.go). Every reply has
 	// one: a model answer carries its stages, any other line when the
 	// request was heard (or the line produced) and its source.
@@ -121,6 +139,34 @@ type Settings struct {
 	// addressed by voice and will answer (meetings.listening_tone). Off in
 	// the zero value; the live wiring sets it from the config, default on.
 	ListeningTone bool
+	// StreamReplies speaks a spoken answer sentence by sentence while the
+	// model is still generating it (meetings.stream_replies). Off in the
+	// zero value; the live wiring sets it from the config, default on.
+	// A model or session that cannot stream falls back to the ordinary
+	// reply path.
+	StreamReplies bool
+	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
+	// is auto.
+	OneOnOne string
+	// WeatherSlot is how long a weather question that named no place waits
+	// for the speaker's next line to fill in the city
+	// (meetings.persona.weather_slot_s).
+	WeatherSlot time.Duration
+	// Companion marks a desktop companion meeting (the host's own mic): in
+	// auto mode it is always a 1:1.
+	Companion bool
+	// RetrievalCacheTTL and RetrievalCacheSize bound the meeting's retrieval
+	// cache (cache.go); zero means the defaults.
+	RetrievalCacheTTL  time.Duration
+	RetrievalCacheSize int
+	// DesignTurns is how many recent substantive turns a design request
+	// sees (meetings.persona.design_context_turns).
+	DesignTurns int
+	// DesignThreadIdle is how long after a design turn the conversation
+	// still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s). Past it, a later question is
+	// a new request and stale design notes are never cited.
+	DesignThreadIdle time.Duration
 }
 
 // Engine timing defaults beyond the persona config.
@@ -159,6 +205,10 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		RestyleTimeout:    DefaultRestyleTimeout,
 		RecentWindow:      DefaultRecentWindow,
 		AckDelay:          DefaultAckDelay,
+		OneOnOne:          p.OneOnOne,
+		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
+		DesignTurns:       p.DesignContextTurns,
+		DesignThreadIdle:  time.Duration(p.DesignThreadIdleS) * time.Second,
 	}
 }
 
@@ -193,6 +243,21 @@ func (s Settings) withDefaults() Settings {
 	if s.RecentWindow <= 0 {
 		s.RecentWindow = d.RecentWindow
 	}
+	if s.WeatherSlot <= 0 {
+		s.WeatherSlot = d.WeatherSlot
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = d.DesignTurns
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = DefaultDesignContextTurns
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = d.DesignThreadIdle
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = DefaultDesignThreadIdle
+	}
 	return s
 }
 
@@ -209,13 +274,32 @@ type Deps struct {
 	// CanResearch reports that the meeting has a research path, so an
 	// addressed question the model cannot answer well becomes a deep dive.
 	CanResearch bool
+	// Turns records one structured signal per turn for the continual-
+	// improvement loop (signal.go); nil records nothing. It composes with
+	// the gap store: the gap outcome is also on the turn signal.
+	Turns improve.TurnRecorder
+	// Gaps records questions she could not answer as knowledge gaps, and
+	// files the work that fills them (meetings.persona.gaps). Nil keeps the
+	// feedback loop off.
+	Gaps GapSink
+	// GapFiler opens the GitHub issue that closes a gap. Nil falls back to
+	// the meeting's action queue (the Inbox/dashboard mirror).
+	GapFiler GapFiler
+	// MeetingID is the meeting the engine answers in; a gap record carries
+	// it in the per-hive store, never on a public issue.
+	MeetingID string
+	// Platform is the meeting platform name ("discord"), safe to file.
+	Platform string
+	// HiveID identifies the hive on a filed issue; it is not sensitive.
+	HiveID string
 }
 
 // input is one queued engine input.
 type input struct {
-	line    *Line
-	partial *Line
-	offer   string
+	line         *Line
+	partial      *Line
+	offer        string
+	participants []string
 }
 
 // Engine is one meeting's persona. Observe, Offer, Restyle and Skip are
@@ -239,8 +323,18 @@ type Engine struct {
 	// degraded is set at BudgetDegradePercent of the meeting budget:
 	// shorter answers, no deep dives (budget.go).
 	degraded atomic.Bool
+	// paused is set by a pause command and cleared by her name or a resume
+	// phrase (pause.go): no replies of any kind until then.
+	paused atomic.Bool
 	// onSkip observes a question dropped for budget; set before Start.
 	onSkip func(BudgetSkip)
+	// onSpeakStream speaks one sentence of a reply mid-generation through
+	// the session's queued say; set before Start by the live session. Nil
+	// disables streaming.
+	onSpeakStream func(context.Context, string) bool
+	// health is the model path's health for the live panel (health.go): the
+	// last failure's kind and when, updated from answer workers.
+	health healthState
 
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -257,6 +351,9 @@ type Engine struct {
 	lastPost time.Time
 	total    int
 	acks     int
+	// digs rotates the short deep-dive acknowledgements ("Looking."),
+	// like acks.
+	digs int
 	// earlyAck is when each speaker was acknowledged from a partial
 	// transcript; their final line then gets no second ack.
 	earlyAck map[string]time.Time
@@ -267,8 +364,46 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// lastAnswerText is her last non-stock reply and lastAskedWho the
+	// speaker whose request produced it: a follow-up in a group must continue
+	// that reply or come from that speaker when a human-to-human exchange
+	// has happened since (followup.go).
+	lastAnswerText string
+	lastAskedWho   string
+	// askedBackAt is when her last non-stock reply ended with a question, so
+	// the next short, non-small-talk line is read as its answer for intent
+	// classification (signal.go turnIntent).
+	askedBackAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
+	// rcache reuses a retrieval for the same normalized question within its
+	// TTL (cache.go).
+	rcache *retrievalCache
+	// roster is the meeting's current non-bot participants by name
+	// (oneonone.go); oneOnOne is whether every line is addressed to her, and
+	// modeSwitchAt when the mode last switched (debounced).
+	roster       map[string]bool
+	oneOnOne     bool
+	modeSwitchAt time.Time
+	// manualMode is a sticky explicit mode command (mode.go): ModeOneOnOne or
+	// ModeGroup while the user keeps it, empty in automatic mode. It outranks
+	// the participant count and is persisted by the live session.
+	manualMode string
+	// weather is the pending weather question waiting for its place
+	// (direct_weather.go).
+	weather weatherSlot
+	// weatherThread is the place of the weather exchange in progress, so a
+	// follow-up ("what about the weekend") or a correction ("actually make
+	// that Carmel, New York") is answered for the same place
+	// (direct_weather.go).
+	weatherThread weatherThread
+	// travel is the pair of places of the distance exchange in progress,
+	// so "yeah, and how long by car" is answered for the same pair
+	// (direct_distance.go).
+	travel travelThread
+	// design is the meeting's design conversation: its recent turns and
+	// running notes (design.go).
+	design designState
 }
 
 type timedLine struct {
@@ -279,6 +414,18 @@ type timedLine struct {
 // New builds an engine; Start runs it.
 func New(s Settings, d Deps) *Engine {
 	s = s.withDefaults()
+	// A persona whose sources include the project docs answers within a
+	// wider retrieval window: the docs answer is generated on the service's
+	// side, slower than a fact API (direct_docs.go). Only a question the
+	// docs source asks about waits for it.
+	for _, r := range d.Retrievers {
+		if _, ok := r.(DocsRetriever); ok {
+			if s.RetrieveTimeout < DefaultDocsRetrieveTimeout {
+				s.RetrieveTimeout = DefaultDocsRetrieveTimeout
+			}
+			break
+		}
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -296,6 +443,8 @@ func New(s Settings, d Deps) *Engine {
 		retrieved: make(chan retrieval, inboxDepth),
 		answers:   make(chan answered, inboxDepth),
 		pending:   map[int]*pending{},
+		rcache:    newRetrievalCache(s.RetrievalCacheTTL, s.RetrievalCacheSize),
+		roster:    map[string]bool{},
 		earlyAck:  map[string]time.Time{}, lastSpoken: map[string]spokenRequest{},
 		done: make(chan struct{}),
 	}
@@ -332,6 +481,14 @@ func (e *Engine) Close() {
 
 // Replies is where the engine's replies arrive.
 func (e *Engine) Replies() <-chan Reply { return e.out }
+
+// SetStreamSpeak gives the engine the session's streaming speech path: a
+// sentence of a spoken answer is passed to fn as soon as it is generated,
+// and fn reports whether it could be spoken. nil turns streaming off. Set
+// it before Start.
+func (e *Engine) SetStreamSpeak(fn func(context.Context, string) bool) {
+	e.onSpeakStream = fn
+}
 
 // Observe queues one transcript or chat line without blocking.
 func (e *Engine) Observe(l Line) {
@@ -403,9 +560,13 @@ func (e *Engine) budgetSkip(l Line, addressed bool) {
 }
 
 // Skip reports whether a line is for the persona rather than an answer to
-// someone's question: addressed to her, or a leave command.
+// someone's question: addressed to her, a leave command, or a pause or
+// resume command (pause.go).
 func (e *Engine) Skip(text string) bool {
 	if _, ok := e.actionAddress(text); ok {
+		return true
+	}
+	if e.parsePause(text) || e.parseResume(text) || parseModeCommand(text) != "" {
 		return true
 	}
 	return e.leave.Match(text) || e.match.Match(text, false).Addressed
@@ -436,6 +597,51 @@ func (e *Engine) FollowUp(query, summary string) { e.FollowUpIn(query, summary, 
 // FollowUpIn is FollowUp in the channel the question was asked in: voice
 // (two sentences, no links) when voice is true, else chat.
 func (e *Engine) FollowUpIn(query, summary string, voice bool) {
+	e.FollowUpInAt(query, summary, voice, 0)
+}
+
+// FollowUpInAt is FollowUpIn with the deep dive's latency (from the question
+// being heard to the summary arriving), recorded on the improvement loop's
+// follow-up signal.
+func (e *Engine) FollowUpInAt(query, summary string, voice bool, latency time.Duration) {
+	e.FollowUpResult(query, ResearchResult{Summary: summary}, voice, latency)
+}
+
+// ResearchResult is a finished deep dive as the research agent reported it.
+type ResearchResult struct {
+	Summary string
+	// Truncated is the research agent's structured flag that Summary is
+	// incomplete (hivecommons/hive#21358). Gap detection and the
+	// improvement signal read it first; the summary's wording is only the
+	// fallback for results that carry no flag.
+	Truncated bool
+	// TruncatedReason says why (research.Truncated*), and TruncatedLimit is
+	// the length ceiling hit, in runes, when there was one.
+	TruncatedReason string
+	TruncatedLimit  int
+}
+
+// FollowUpResult is FollowUpInAt with the research agent's structured
+// result, so a summary it flagged as truncated is classified as such without
+// relying on the summary's text.
+func (e *Engine) FollowUpResult(query string, res ResearchResult, voice bool, latency time.Duration) {
+	e.followUpResult("", query, res, voice, latency)
+}
+
+// FollowUpResultFor is FollowUpResult for a named deep dive: the reply
+// carries the RID, so the session can replace that dive's live progress
+// line with the answer instead of posting a second line.
+func (e *Engine) FollowUpResultFor(rid, query string, res ResearchResult, voice bool, latency time.Duration) {
+	e.followUpResult(rid, query, res, voice, latency)
+}
+
+func (e *Engine) followUpResult(rid, query string, res ResearchResult, voice bool, latency time.Duration) {
+	summary := res.Summary
+	// A research follow-up that carried no usable answer is a gap of its
+	// own: a truncated summary is a pipeline defect, a "found nothing"
+	// summary is a knowledge gap (gaps.go).
+	e.recordResearchGap(query, res, voice)
+	e.recordFollowUpTurn(query, res, voice, latency)
 	kind, clipFn := KindChat, ClipChat
 	if voice {
 		kind, clipFn = KindVoice, ClipVoice
@@ -462,8 +668,13 @@ func (e *Engine) FollowUpIn(query, summary string, voice bool) {
 				text = clipFn(out)
 			}
 		}
+		if e.paused.Load() {
+			// A pause holds the report too (pause.go); the research ran.
+			e.drop("paused")
+			return
+		}
 		select {
-		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice,
+		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice, RID: rid,
 			Timing: &Timing{HeardAt: e.d.Now(), Source: SourceResearch}}:
 		case <-ctx.Done():
 		}
@@ -493,10 +704,32 @@ func shortReason(reason string) string {
 	return strings.TrimRight(clip(strings.TrimSpace(reason), maxFailReason), ". …")
 }
 
-// ResearchProgressText is the one progress note for a deep dive that runs
-// long.
+// ResearchProgressText is the short spoken progress note for a deep dive
+// that runs long.
 func (e *Engine) ResearchProgressText() string {
 	return phrasesFor(e.s.Persona.Language).still
+}
+
+// ProgressText is the live chat indicator's line with dots (1 to 3): the
+// session edits one "Looking." line while the research runs, then the
+// answer replaces it.
+func (e *Engine) ProgressText(dots int) string {
+	return phrasesFor(e.s.Persona.Language).progressText(dots)
+}
+
+// ProgressDoneText replaces the indicator when the answer is spoken or the
+// dive fails.
+func (e *Engine) ProgressDoneText() string {
+	return phrasesFor(e.s.Persona.Language).doneText()
+}
+
+// digIn is the next short deep-dive acknowledgement, rotating through the
+// persona language's list.
+func (e *Engine) digIn() string {
+	p := phrasesFor(e.s.Persona.Language)
+	line := p.digInAt(e.digs)
+	e.digs++
+	return line
 }
 
 // maxFailReason bounds the reason quoted in a failure notice.
@@ -522,6 +755,11 @@ func (e *Engine) drop(reason string) {
 }
 
 func (e *Engine) emit(r Reply) bool {
+	if e.paused.Load() && r.Trigger != TriggerPause {
+		// A pause holds every reply, in flight included (pause.go).
+		e.drop("paused")
+		return false
+	}
 	if r.Kind == "" {
 		r.Kind = KindChat
 	}
@@ -530,16 +768,39 @@ func (e *Engine) emit(r Reply) bool {
 		// action reply): heard and ready now, from no model or lookup.
 		r.Timing = fixedTiming(e.d.Now())
 	}
+	// The answer state is recorded before the reply is sent: once the
+	// receiver has the reply it may act on the follow-up guards at once
+	// (followup.go), and they must already see this answer.
+	prevAt, prevText, prevAsked := e.lastAnswerAt, e.lastAnswerText, e.askedBackAt
+	if !stockTrigger(r.Trigger) {
+		e.lastAnswerAt = e.d.Now()
+		e.lastAnswerText = r.Text
+		if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
+			// She asked the person a question: the next short, non-small-talk
+			// line is its answer, part of the same question turn
+			// (signal.go turnIntent).
+			e.askedBackAt = e.d.Now()
+		}
+	}
 	select {
 	case e.out <- r:
-		if r.Trigger != TriggerAck && r.Trigger != TriggerQueue && r.Trigger != TriggerTone {
-			e.lastAnswerAt = e.d.Now()
-		}
 		return true
 	default:
+		e.lastAnswerAt, e.lastAnswerText, e.askedBackAt = prevAt, prevText, prevAsked
 		e.drop("reply_backlog")
 		return false
 	}
+}
+
+// stockTrigger reports whether a trigger is one of the persona's stock
+// lines: not an answer, so it never counts as the last thing she answered
+// (attribution.go).
+func stockTrigger(t string) bool {
+	switch t {
+	case TriggerAck, TriggerQueue, TriggerTone, TriggerMode, TriggerPause, TriggerResume:
+		return true
+	}
+	return false
 }
 
 func (e *Engine) run() {
@@ -554,6 +815,8 @@ func (e *Engine) run() {
 				e.onLine(*in.line)
 			case in.partial != nil:
 				e.onPartial(*in.partial)
+			case in.participants != nil:
+				e.onParticipants(in.participants)
 			default:
 				e.onOffer(in.offer)
 			}
@@ -568,7 +831,7 @@ func (e *Engine) run() {
 			}
 		case r := <-e.retrieved:
 			if p := e.pending[r.id]; p != nil {
-				p.snips, p.retrieved = r.snips, true
+				p.snips, p.outcomes, p.retrieved, p.cacheHit = r.snips, r.outcomes, true, r.cache
 				p.stages.retrievedAt = e.d.Now()
 				e.proceed(p)
 			}

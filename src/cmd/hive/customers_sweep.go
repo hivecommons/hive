@@ -120,10 +120,11 @@ func (b *boot) customersSources(ctx context.Context, cfg *config.Config) custome
 
 // runCustomersSweep is one discovery pass.
 func (b *boot) runCustomersSweep(ctx context.Context, cfg *config.Config) {
-	if b.customers == nil || cfg == nil || !cfg.CustomersEnabled() {
+	c := b.customers.Load()
+	if c == nil || cfg == nil || !cfg.CustomersEnabled() {
 		return
 	}
-	res, err := b.customers.svc.Sweep(customersSweepInput(b.customersSources(ctx, cfg)))
+	res, err := c.svc.Sweep(customersSweepInput(b.customersSources(ctx, cfg)))
 	if err != nil {
 		if b.logger != nil {
 			b.logger.Warn("[customers] discovery sweep failed", "error", err)
@@ -132,7 +133,7 @@ func (b *boot) runCustomersSweep(ctx context.Context, cfg *config.Config) {
 	}
 	// The colony parity check runs after each sweep while the colony
 	// fail-safe state is in use (#19855); it logs counts only.
-	logCustomersColonyParity(b.customers.svc.Store(), b.logger, false)
+	logCustomersColonyParity(c.svc.Store(), b.logger, false)
 	if b.logger != nil && (res.Linked > 0 || res.TagsChanged > 0 || res.PrunedEdges > 0 || res.ExpiredSuggestions > 0 || res.DroppedEvidence > 0) {
 		b.logger.Info("[customers] discovery sweep", "users", res.Users, "linked", res.Linked, "edges", res.Edges,
 			"suggestions", res.Suggestions, "tags_changed", res.TagsChanged, "pruned_edges", res.PrunedEdges,

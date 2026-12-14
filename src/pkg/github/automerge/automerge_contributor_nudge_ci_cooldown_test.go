@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -210,9 +211,112 @@ func TestCINudgeDue(t *testing.T) {
 	if ciFailureSetDigest([]string{"unit", "lint"}) != ciFailureSetDigest([]string{"lint", "unit"}) || len(ciFailureSetDigest([]string{"unit"})) != 12 {
 		t.Fatal("digest must be order-independent and 12 hex chars")
 	}
-	for in, want := range map[string]bool{"check-failing:unit": true, "optional-check-failing:links": true, "required-check-failing:lint": true, "conflicting": false, "status-failure": false} {
+	for in, want := range map[string]bool{"check-failing:unit": true, "optional-check-failing:links": true, "required-check-failing:lint": true, "conflicting": false, "status-failure": true, "check-failure": true, "check-pending": false} {
 		if got := isCIFailureNudgeReason(in); got != want {
 			t.Errorf("isCIFailureNudgeReason(%q) = %v", in, got)
 		}
+	}
+}
+
+// The CI gate's bare `check-failure` token (the base's required-check set
+// unknown) and the lane's `check-failing:<name>` are one CI-failure class
+// (hivecommons/hive#22886): on PR #22867 the reason flipped between the two
+// on one unchanged head and every flip was a fresh nudge and a fresh fix-pr
+// dispatch, seconds after the previous task ended with nothing to change.
+func TestContributorNudgeBareCITokenFlapIsOneClass(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	api.statefulComments = true
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 10, 22, 48, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{outcome: ContributorNudgeOutcome{Mode: "preempt", Online: true}}
+	policy := StageLabelPolicy{Enabled: true, ContributorNudge: true, RenudgeInterval: 72 * time.Hour, CIFailureCooldown: 6 * time.Hour}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, policy)
+	e.checkSummary = func(context.Context, string, string, string) (hgithub.CommitChecksSummary, error) {
+		return hgithub.CommitChecksSummary{Total: 2, Green: 1, Red: []string{"golangci-lint"}}, nil
+	}
+	observe := func(reason string, labels ...string) {
+		t.Helper()
+		api.reset()
+		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", nudgePR(7, "9d03352f", labels...), reason, false, nil)
+		e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	observe("check-failure")
+	if got := nudgeComments(api); len(sink.nudges) != 1 || len(got) != 1 || !strings.Contains(got[0], "reason=check-failing head=9d03352f n=1 mode=preempt") || !strings.Contains(got[0], "- `golangci-lint`\n") {
+		t.Fatalf("first nudge: sink=%d comments=%v", len(sink.nudges), api.comments)
+	}
+	in072 := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+	edits := len(api.commentEdits)
+	for i, reason := range []string{"check-failing:golangci-lint", "check-failure", "required-check-failing:golangci-lint", "status-failure"} {
+		clock.advance(4 * time.Minute)
+		observe(reason, in072...)
+		if len(sink.nudges) != 1 || len(nudgeComments(api)) != 0 || len(api.commentEdits) != edits {
+			t.Fatalf("flap %d to %q on the same head: sink=%d comments=%v edits=%d, want no re-dispatch and no write", i, reason, len(sink.nudges), api.comments, len(api.commentEdits)-edits)
+		}
+	}
+	rec, _ := e.stageStore.Get(stageKey("acme", "widget", 7))
+	if rec.NudgeReason != stagelabels.NudgeReasonCIFailure || rec.NudgeReasonCount != 1 || !reflect.DeepEqual(rec.NudgeCIChecks, []string{"golangci-lint"}) {
+		t.Fatalf("ledger after the flap: %+v", rec)
+	}
+}
+
+// transientRerunClient is the real client with the transient re-run hook
+// answered by the test (hivecommons/hive#22886).
+type transientRerunClient struct {
+	*hgithub.Client
+	outcome hgithub.CIShutdownRerunOutcome
+	heads   []string
+}
+
+func (c *transientRerunClient) RerunTransientCIHead(_ context.Context, _ string, _ int, headSHA, _ string) (hgithub.CIShutdownRerunOutcome, error) {
+	c.heads = append(c.heads, headSHA)
+	return c.outcome, nil
+}
+
+// A head every failing check of which the hive triaged as transient is
+// answered with a failed-jobs re-run at the stage-072 nudge, not a fix-pr
+// task (hivecommons/hive#22886); once the re-run is refused, the nudge
+// proceeds as before.
+func TestContributorNudgeTransientTriageReRunsInsteadOfFixTask(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	api.statefulComments = true
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 10, 22, 48, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{outcome: ContributorNudgeOutcome{Mode: "preempt", Online: true}}
+	var asked []string
+	policy := StageLabelPolicy{Enabled: true, ContributorNudge: true, RenudgeInterval: 72 * time.Hour, CIFailureCooldown: 6 * time.Hour,
+		TransientCITriaged: func(repo string, number int, head string) bool {
+			asked = append(asked, fmt.Sprintf("%s#%d@%s", repo, number, head))
+			return head == "aaa"
+		}}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, policy)
+	client := &transientRerunClient{Client: e.transport.(*hgithub.Client), outcome: hgithub.CIShutdownRerunOutcome{Rerun: true}}
+	e.transport = client
+	observe := func(labels ...string) {
+		t.Helper()
+		api.reset()
+		e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", nudgePR(7, "aaa", labels...), "check-failing:golangci-lint", false, nil)
+		e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	observe()
+	if len(sink.nudges) != 0 || len(nudgeComments(api)) != 0 || len(client.heads) != 1 || client.heads[0] != "aaa" {
+		t.Fatalf("triaged head: sink=%d comments=%v reruns=%v, want one re-run and no nudge", len(sink.nudges), api.comments, client.heads)
+	}
+	if len(asked) == 0 || asked[0] != "acme/widget#7@aaa" {
+		t.Fatalf("triage asked for %v", asked)
+	}
+
+	client.outcome = hgithub.CIShutdownRerunOutcome{Skipped: "needs-opt-in-label"}
+	clock.advance(4 * time.Minute)
+	observe("stage/072-returned-to-contributor", "role/contributor", "author/clanker")
+	if len(sink.nudges) != 1 || len(nudgeComments(api)) != 1 {
+		t.Fatalf("refused re-run: sink=%d comments=%v, want the nudge to proceed", len(sink.nudges), api.comments)
 	}
 }

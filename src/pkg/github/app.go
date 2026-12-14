@@ -123,6 +123,15 @@ type AppAuth struct {
 	// tokens act as. Set via SetBotLogin at client wiring time; when non-empty,
 	// WriteAgentToken publishes it to the trusted bot-identity file (#4044).
 	botLogin string
+	// appIdentity caches GET /app (owner, slug, declared permissions) so the
+	// permission banner and the App settings link do not cost a JWT call on
+	// every preflight. Guarded by mu; see app_identity.go.
+	appIdentity   *AppIdentity
+	appIdentityAt time.Time
+	// installation caches the last GET /app/installations/{id} answer; see
+	// app_installation_cache.go. Guarded by mu.
+	installation   *InstallationInfo
+	installationAt time.Time
 }
 
 func NewAppAuth(appID, installationID int64, keyFile string, logger *slog.Logger, apiURL string) (*AppAuth, error) {
@@ -305,6 +314,11 @@ func (a *AppAuth) mintInstallationTokenWithOptions(ctx context.Context, installa
 	mintCtx, cancel := mintContext(ctx)
 	defer cancel()
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	if err := a.checkInstallationAllowed(mintCtx, jwtClient, installationID); err != nil {
+		return "", time.Time{}, err
+	}
 	installToken, _, err := jwtClient.Apps.CreateInstallationToken(mintCtx, installationID, opts)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("creating installation token: %w", err)
@@ -358,6 +372,14 @@ func (a *AppAuth) ScopedTokenForRepos(ctx context.Context, tier agentmode.TokenT
 		opts.Repositories = repos
 	}
 	jwtClient := newJWTClient(jwtToken, a.apiURL)
+	// hivecommons/hive#22836: never mint on an installation whose account
+	// is off github.allowed_installation_accounts.
+	checkCtx, checkCancel := mintContext(ctx)
+	err = a.checkInstallationAllowed(checkCtx, jwtClient, installationID)
+	checkCancel()
+	if err != nil {
+		return "", err
+	}
 	mint := func() (*gh.InstallationToken, error) {
 		mintCtx, cancel := mintContext(ctx)
 		defer cancel()
@@ -779,6 +801,8 @@ func (a *AppAuth) WriteAgentToken(ctx context.Context, agentName string, tier ag
 type InstallationInfo struct {
 	InstallationID int64
 	Account        string // login of the org/user the installation belongs to
+	AccountType    string // "User" or "Organization"; empty when GitHub did not say
+	AppSlug        string // the App's URL slug, for its Permissions & events page
 	IssuesPerm     string // granted issues permission: "read", "write", or "" (none)
 	// Permissions is the full granted permission map (name → "read" /
 	// "write" / "admin"), for the capability probe that asks whether a
@@ -825,12 +849,16 @@ func (a *AppAuth) VerifyInstallation(ctx context.Context) (*InstallationInfo, er
 		return nil, fmt.Errorf("resolving installation %d: %w", installationID, err)
 	}
 
-	return &InstallationInfo{
+	info := &InstallationInfo{
 		InstallationID: installationID,
 		Account:        inst.GetAccount().GetLogin(),
+		AccountType:    inst.GetAccount().GetType(),
+		AppSlug:        inst.GetAppSlug(),
 		IssuesPerm:     inst.GetPermissions().GetIssues(),
 		Permissions:    installationPermissionMap(inst.GetPermissions()),
-	}, nil
+	}
+	a.rememberInstallation(info)
+	return info, nil
 }
 
 // VerifyRepoRead proves the ADVISORY-TIER repository read path works for

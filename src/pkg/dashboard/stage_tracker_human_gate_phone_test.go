@@ -195,3 +195,43 @@ hamFire(g.panel, g.more, 'click');
 assert.ok(parseFloat(g.menu.style.props.top) + g.menu.offsetHeight <= window.innerHeight, 'the popover never opens below the fold: top=' + g.menu.style.props.top);
 `)
 }
+
+// TestStageTrackerPhonePillAboveGateSlop pins hivecommons/hive#22816: on
+// the phone tier a gate verb's ::before pads its hit area ~28px downward at
+// z-index 1, over the strip line that holds the step pill. The pill must
+// stack above that slop, or a tap on the visible "Step 2/8 · Needs human
+// decision" pill resolves to Decide… and starts a decision. The browser
+// geometry check lives in webstatic/testdata/tracker-phone-pill.js.
+func TestStageTrackerPhonePillAboveGateSlop(t *testing.T) {
+	html := indexHTML(t)
+	const gateSlop = `#activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1;`
+	const pillLift = `#activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }`
+	gi := strings.Index(html, gateSlop)
+	if gi < 0 {
+		t.Fatalf("index.html lacks the phone gate-segment rule %q; update this test with the gate's stacking", gateSlop)
+	}
+	pi := strings.Index(html, pillLift)
+	if pi < 0 {
+		t.Fatalf("index.html lacks the phone pill lift %q: the gate's hit slop covers the step pill", pillLift)
+	}
+	// The lift must sit in the gate rule's phone-tier media block: after
+	// that block opens and before it closes.
+	start := strings.LastIndex(html[:gi], "@media")
+	end := strings.Index(html[gi:], "\n    }\n")
+	if start < 0 || end < 0 || pi < start || pi > gi+end {
+		t.Error("the phone pill lift must sit in the same phone-tier media block as the gate-segment rule")
+	}
+	// The strip row must not become a stacking context, or the pill's
+	// z-index would only order it inside the strip row.
+	for _, bad := range []string{"isolation: isolate", "z-index"} {
+		for _, rule := range []string{".ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0;", ".ham-strip-row { position: relative;"} {
+			i := strings.Index(html, rule)
+			if i < 0 {
+				t.Fatalf("index.html lacks the strip-row rule %q", rule)
+			}
+			if body := html[i : i+strings.Index(html[i:], "}")]; strings.Contains(body, bad) {
+				t.Errorf("strip-row rule %q sets %q, trapping the pill's z-index in the strip row", rule, bad)
+			}
+		}
+	}
+}

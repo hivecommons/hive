@@ -32,6 +32,33 @@ func hubSettingsFromGet(t *testing.T, s *Server) (map[string]any, string) {
 	return resp.Hub.Settings, rec.Body.String()
 }
 
+func TestGovernorHubAnnouncementAttribution(t *testing.T) {
+	s, deps := apiServer(t)
+	put := func(user, body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, governorHubPath, strings.NewReader(body))
+		markOwnerRequest(req)
+		req.Header.Set("X-Hive-User", user)
+		rec := httptest.NewRecorder()
+		s.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("governor PUT: %d — %s", rec.Code, rec.Body.String())
+		}
+	}
+	put("alice", `{"contribute_announcement":{"text":"hello","set_by":"spoof"}}`)
+	if got := deps.Config.Hub.ContributeAnnouncement.SetBy; got != "alice" {
+		t.Fatalf("announcement author = %q, want alice", got)
+	}
+	put("bob", `{"contribute_announcement":{"text":"hello","level":"warning"}}`)
+	if got := deps.Config.Hub.ContributeAnnouncement.SetBy; got != "alice" {
+		t.Fatalf("author changed without text change: %q", got)
+	}
+	put("bob", `{"contribute_announcement":{"text":"updated"}}`)
+	if got := deps.Config.Hub.ContributeAnnouncement.SetBy; got != "bob" {
+		t.Fatalf("updated announcement author = %q, want bob", got)
+	}
+}
+
 // The scalar hub keys round-trip through PUT /api/config/governor/hub, the
 // secrets are stored but only ever reported as set, and the identity keys are
 // display-only.

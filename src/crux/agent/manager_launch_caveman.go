@@ -76,14 +76,14 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 // caveman spawns — runs as the agent user (see installCavemanForAgent for
 // why that is load-bearing).
 func cavemanInstallArgv(backend, mode, userSpec string) []string {
-	// Pinned: unpinned HEAD broke every install on 2026-07-27 when upstream
-	// removed the --mode flag. Bump deliberately, after checking `--help`.
-	// v1.9.1 IS commit 0d95a81d35a9 — the SHA form is deliberately not used
-	// because the `skills` CLI clones with `git clone --branch <ref>`, and
-	// git cannot clone a bare SHA as a branch ("Could not find remote branch
-	// 0d95a81d35a9"), which broke every install on a live hive. Tags clone
-	// cleanly; bump the tag, never a raw SHA.
-	const cavemanRef = "github:JuliusBrussee/caveman#v1.9.1"
+	// Use a commit archive so npm does not need git ls-remote or its SSH
+	// fallback to fetch the installer on hosted agents. This is v1.9.1;
+	// bump deliberately after checking --help (upstream removed --mode).
+	// Keep the skills ref on the matching tag: `skills add` uses
+	// `git clone --branch <ref>`, which cannot clone a bare commit SHA.
+	// Bump both pins together so every backend installs the same release.
+
+	const cavemanRef = "https://codeload.github.com/JuliusBrussee/caveman/tar.gz/0d95a81d35a9f2d123a5e9430d1cfc43d55f1bb0"
 	const skillsRef = "JuliusBrussee/caveman#v1.9.1"
 	// Upstream replaced `--mode full|minimal` with `--all` / `--minimal`
 	// (--all = hooks + init).
@@ -143,4 +143,59 @@ func cavemanNpmCachePath(agentDir string, uid int) string {
 		return cache
 	}
 	return fmt.Sprintf("%s-u%d", cache, uid)
+}
+
+// cavemanUninstallArgv builds the argv that drops the registered caveman
+// plugin so a reinstall repopulates a cache whose hook file is missing. A
+// non-empty userSpec runs it as the agent user for the same reason the
+// installer does.
+func cavemanUninstallArgv(userSpec string) []string {
+	argv := []string{"claude", "plugin", "uninstall", "caveman@caveman"}
+	if userSpec != "" {
+		argv = append([]string{"su-exec", userSpec}, argv...)
+	}
+	return argv
+}
+
+// repairCavemanForAgent removes a caveman plugin registration whose hook file
+// is missing and reinstalls it, so the launch self-heals instead of only
+// disabling the plugin. The installer sees the stale registration as already
+// installed and leaves the broken cache in place, hence the uninstall first.
+func (m *Manager) repairCavemanForAgent(agent *AgentProcess, backend string) {
+	home := AgentHome(agent.Name, agent.UID, backend)
+	userSpec := ""
+	if agent.UID == 0 {
+		home = os.Getenv("HOME")
+		if home == "" {
+			home = "/root"
+		}
+	} else {
+		userSpec = m.agentExecUserSpec(agent)
+	}
+	argv := cavemanUninstallArgv(userSpec)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = filepath.Join("/data/agents", agent.Name)
+	if userSpec != "" {
+		cmd.Env = agentSubprocessEnv("HOME=" + home)
+	} else {
+		cmd.Env = append(os.Environ(), "HOME="+home)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		m.logger.Warn("caveman uninstall failed", "agent", agent.Name, "error", err, "output", string(out))
+	}
+	m.installCavemanForAgent(agent, backend)
+}
+
+// probeAndRepairCaveman inspects the caveman hooks and, when one is missing
+// and repair is allowed, repairs once and inspects again, so the plugin is
+// only disabled when the repair did not restore the hook. repaired reports
+// whether a repair ran.
+func probeAndRepairCaveman(probe func() (missing, healthy bool), repair func(), allowRepair bool) (missing, healthy, repaired bool) {
+	missing, healthy = probe()
+	if !missing || !allowRepair {
+		return missing, healthy, false
+	}
+	repair()
+	missing, healthy = probe()
+	return missing, healthy, true
 }

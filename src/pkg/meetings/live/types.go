@@ -53,6 +53,12 @@ type ResearchSignal struct {
 	KickID string
 	Kind   string
 	Text   string
+	// Truncated is the research agent's structured flag that a
+	// SignalComplete summary is incomplete (research.Event.Truncated,
+	// hivecommons/hive#21358); TruncatedReason and TruncatedLimit say why.
+	Truncated       bool
+	TruncatedReason string
+	TruncatedLimit  int
 }
 
 // NotesSink stores a knowledge fact, replacing an earlier fact with the same
@@ -69,12 +75,36 @@ type Meetings interface {
 	Subscribe(fn func(meetings.Update)) func()
 }
 
+// ParticipantLister is a Meetings that can list who is in a meeting right
+// now (Manager.Status over Quorum's meeting.status). The live loop polls it
+// so the persona can tell a 1:1 from a group; a Meetings without it leaves
+// the persona in the name-required mode.
+type ParticipantLister interface {
+	Status(ctx context.Context, id string) (meetings.StatusResult, error)
+}
+
 // ConfirmedPoster is a Meetings that can confirm a chat line landed in the
 // meeting (Manager.PostChatConfirmed over Quorum's chat.post confirm:true).
 // With it, a post the platform accepted but never showed counts as not
 // delivered, and the reply goes out by voice instead.
 type ConfirmedPoster interface {
 	PostChatConfirmed(ctx context.Context, id, text string) (bool, error)
+}
+
+// ProgressPoster is a Meetings that can post a chat line and report the
+// platform's message id for it (Manager.PostChatWithID over Quorum's
+// chat.post, quorum with chat.edit). A Meetings without it, or a platform
+// that gives no message id (Vexa), leaves the live progress line static.
+type ProgressPoster interface {
+	PostChatWithID(ctx context.Context, id, text string) (string, error)
+}
+
+// ChatEditor is a Meetings that can edit a chat line it posted
+// (Manager.ChatEdit over Quorum's chat.edit). A Meetings without it, or a
+// platform that cannot edit (Vexa, the companion), keeps the static
+// "Looking." line.
+type ChatEditor interface {
+	ChatEdit(ctx context.Context, id, messageID, text string) error
 }
 
 // Leaver is a Meetings that can remove the bot from a meeting
@@ -114,6 +144,10 @@ type ResearchItem struct {
 	KickID   string   `json:"kick_id,omitempty"`
 	Findings []string `json:"findings,omitempty"`
 	Summary  string   `json:"summary,omitempty"`
+	// Truncated marks a Summary the research agent flagged as incomplete;
+	// TruncatedReason says why (research.Truncated*).
+	Truncated       bool   `json:"truncated,omitempty"`
+	TruncatedReason string `json:"truncated_reason,omitempty"`
 	// Error is why a failed item failed: the dispatch error's reason, the
 	// research agent's own [ERROR] text, or "timed out".
 	Error  string `json:"error,omitempty"`
@@ -197,6 +231,11 @@ type State struct {
 	SpekStatus string `json:"spek_status,omitempty"`
 	// Persona is the attendee persona's name when it is on.
 	Persona string `json:"persona,omitempty"`
+	// PersonaMode is the sticky manual addressing mode a person asked for
+	// ("oneonone" or "group"); empty is automatic participant-count
+	// detection. It survives a reconnect in the same meeting and is cleared
+	// when the meeting ends (betty/mode.go).
+	PersonaMode string `json:"persona_mode,omitempty"`
 	// PersonaReplies counts the persona's posted replies.
 	PersonaReplies int `json:"persona_replies,omitempty"`
 	// PersonaTimings are the last answers' stage timings, newest last;
@@ -213,6 +252,32 @@ type State struct {
 	Unreachable      bool       `json:"unreachable,omitempty"`
 	// UndeliveredReason is why the last of them was not delivered.
 	UndeliveredReason string `json:"undelivered_reason,omitempty"`
+	// SpekJam is the meeting's shared design session (the Betty ↔ Spek
+	// relay, jam.go): residual, so it survives the meeting and a restart.
+	SpekJam *JamState `json:"spek_jam,omitempty"`
+	// Health is the meeting's per-component health for the panel: whether
+	// the model answers, whether her speech is heard, whether transcription
+	// and Quorum are up (health.go).
+	Health *Health `json:"health,omitempty"`
+}
+
+// Per-component health states.
+const (
+	HealthOK       = "ok"
+	HealthDegraded = "degraded"
+	HealthUnknown  = "unknown"
+)
+
+// Health is one meeting's live health. An empty component means the
+// meeting has no signal for it (no persona, voice off).
+type Health struct {
+	Model  string `json:"model,omitempty"`
+	TTS    string `json:"tts,omitempty"`
+	STT    string `json:"stt,omitempty"`
+	Quorum string `json:"quorum,omitempty"`
+	// Note is the one-line, plain-language degradation the panel shows
+	// above the transcript; empty when everything is fine.
+	Note string `json:"note,omitempty"`
 }
 
 // StateDoc is the side document name the state is stored under.
@@ -234,6 +299,9 @@ const (
 	// EventBudget reports a budget step (80 percent warning, 90 percent
 	// degrade, exhaustion); Reason is the level.
 	EventBudget = "budget"
+	// EventHealth reports a change in one component's health; Reason is
+	// the panel note (health.go).
+	EventHealth = "health"
 )
 
 // Event is what live-panel observers receive.

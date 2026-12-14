@@ -65,6 +65,57 @@ type HealthVerdict struct {
 	causeAt     string
 }
 
+type hostedPodIncidentView struct {
+	Reason        string    `json:"reason"`
+	Node          string    `json:"node,omitempty"`
+	Since         time.Time `json:"since"`
+	CSICorrelated bool      `json:"csiCorrelated,omitempty"`
+}
+
+// redactHostedPodIncident drops raw Kubernetes text, node names and
+// cross-hive correlation, which are infrastructure detail only hub admins see.
+func redactHostedPodIncident(incident hostedPodIncident, isAdmin bool) hostedPodIncident {
+	if isAdmin {
+		return incident
+	}
+	return hostedPodIncident{ClusterID: incident.ClusterID, Namespace: incident.Namespace, Since: incident.Since}
+}
+
+func hostedPodView(incident hostedPodIncident, isAdmin bool) *hostedPodIncidentView {
+	incident = redactHostedPodIncident(incident, isAdmin)
+	return &hostedPodIncidentView{
+		Reason:        incident.Reason,
+		Node:          incident.Node,
+		Since:         incident.Since,
+		CSICorrelated: incident.CSICorrelated,
+	}
+}
+
+func hostedPodIncidentReason(incident hostedPodIncident) string {
+	reason := "No ready hosted pods"
+	if incident.Reason != "" {
+		reason += ": " + incident.Reason
+	}
+	if incident.Node != "" {
+		reason += " (node " + incident.Node + ")"
+	}
+	if incident.CSICorrelated {
+		reason += " — FailedMount also affects other hives on this node"
+	}
+	return reason
+}
+
+func hostedPodVerdict(incident hostedPodIncident, isAdmin bool, queuedWork, level int) *HealthVerdict {
+	incident = redactHostedPodIncident(incident, isAdmin)
+	return &HealthVerdict{
+		State:       HealthStateRed,
+		Reason:      hostedPodIncidentReason(incident),
+		OutputKind:  outputKindForLevel(level),
+		QueuedWork:  queuedWork,
+		Remediation: &Remediation{Action: "Inspect the hosted pod and node events", Surface: "Kubernetes"},
+	}
+}
+
 // hiveHealthFor computes the verdict for one registry entry. rollup is the
 // already-computed agent fleet rollup (Known/Running/Expected/Problems);
 // queuedWork is ActionableIssues+ActionablePRs; app is the GitHub App health.
@@ -88,7 +139,12 @@ func hiveHealthBase(e RegistryEntry, rollup agentFleetRollup, app GitHubAppHealt
 	// must not read as a hive fault. StatsStale is deliberately NOT cleared
 	// here — cached stats are still cached, and the stale gate below never
 	// asserts health from them; the gate only names the forge as the cause.
-	if e.ForgeUnreachable {
+	//
+	// An unassigned, repo-less pool placeholder also has nothing to do on a
+	// forge yet, so an absent or uncovered forge App credential is by design
+	// and must not fail the slot. Once assigned or given repos, the App check
+	// applies again.
+	if e.ForgeUnreachable || isAvailablePlaceholderWithoutRepos(e) {
 		app = GitHubAppHealth{Bucket: ghAppBucketUnknown}
 	}
 
@@ -293,7 +349,7 @@ func hiveHealthBase(e RegistryEntry, rollup agentFleetRollup, app GitHubAppHealt
 // hiveHealthBanded is the ACMM-banded output-freshness verdict: run-stage
 // output, then the per-level stream (advisory / writes / merges).
 func hiveHealthBanded(e RegistryEntry, v HealthVerdict, queuedWork int, now time.Time) HealthVerdict {
-	advisoryPostFailing := e.ACMMLevel == acmmAdvisoryMax && e.AdvisoryError != "" && !appAwaitingDelivery(e)
+	advisoryPostFailing := e.ACMMLevel == acmmAdvisoryMax && e.AdvisoryError != "" && !appAwaitingDelivery(e) && !isAvailablePlaceholderWithoutRepos(e)
 	if completedAt := recentRunStageCompletedAt(e.Runs, now); completedAt != "" && e.ACMMLevel > acmmInceptionMax && !advisoryPostFailing {
 		v.State = HealthStateGreen
 		v.OutputKind = "run-stage"
@@ -332,7 +388,7 @@ func hiveHealthBanded(e RegistryEntry, v HealthVerdict, queuedWork int, now time
 		// spoke PROVED the digest is wedged. Stale/unknown buckets must not
 		// soften it to "no advisory yet". Onboarding hives (App not delivered
 		// yet) are exempt, mirroring the advisory-staleness pill's gate.
-		if e.AdvisoryError != "" && !appAwaitingDelivery(e) {
+		if e.AdvisoryError != "" && !appAwaitingDelivery(e) && !isAvailablePlaceholderWithoutRepos(e) {
 			v.State = HealthStateRed
 			v.Reason = "advisory posting failing"
 			return v

@@ -173,6 +173,28 @@ func (s *Server) sessionStartupHolds(id string) bool {
 	return false
 }
 
+// sessionStartupReadyNow reports a CLI at its input prompt by the vendor-aware
+// startup detector, for ready prompts sessionPaneIdle does not recognise
+// (Claude's boxed caret, Codex's placeholder text). It needs a start that
+// reached "started", a fresh read of the screen that still says ready with
+// nobody having typed (a draft would be submitted with the paste), and no busy
+// marker, since the detector also counts a working CLI as ready.
+func (s *Server) sessionStartupReadyNow(rt SessionRuntime, id, vendor, capture string) bool {
+	s.sessionStartupMu.Lock()
+	e := s.sessionStartups[id]
+	started := e != nil && e.state == sessionStartupStarted
+	s.sessionStartupMu.Unlock()
+	if !started {
+		return false
+	}
+	lines := sessionPaneLines(capture)
+	if len(lines) == 0 || sessionPaneBusy(sessionIdleHeuristicFor(vendor), lines) {
+		return false
+	}
+	step := rt.StartupStep(id, vendor, false)
+	return step.Kind == crux.UserSessionStartupReady && !step.Typed
+}
+
 // waitSessionStartup blocks a queue worker while the session's startup holds
 // the queue and itemID is still its head.
 func (s *Server) waitSessionStartup(id, itemID string) {

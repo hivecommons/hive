@@ -88,7 +88,9 @@ restarting only the gateway fixed it immediately.
 moved from `ghcr.io/kubestellar/hive` to `ghcr.io/hivecommons/hive`, and a host
 still naming the old path polls it, finds it unchanged, and reports
 `UPDATED=false`, exit 0, timer green — byte-identical to a host that is
-genuinely current. It keeps working only while the old org stays mirrored.
+genuinely current. The old org stopped being mirrored on 2026-12-01
+([#20944](https://github.com/hivecommons/hive/issues/20944)), so such a host no
+longer receives new images.
 
 ### What `reconcile` does about it
 

@@ -48,6 +48,32 @@ func isDefiniteIssueWriteRefusal(err error) bool {
 	return false
 }
 
+// settleAmbiguousLabelWrite resolves a label add or remove that GitHub
+// answered ambiguously — a 5xx or transport error, not a definite refusal —
+// by reading the item's labels back at once. GitHub often applies a label
+// write and still answers 500; when the read shows the desired labels already
+// hold, the write is applied and the error is dropped. Without this the
+// journal recorded the write Unknown, the stage engine reported "effect
+// outcome uncertain, reconciliation required", and a claim whose in-progress
+// fact took a stale stage label off failed and retried until the
+// issue-request watcher self-reported it stuck (hivecommons/hive#22817). A
+// read that fails, or shows the write not applied, keeps the original error:
+// the request retries as before.
+func (c *Client) settleAmbiguousLabelWrite(ctx context.Context, apiErr error, observe func(context.Context) (effects.ExternalState, error)) error {
+	if apiErr == nil || isDefiniteIssueWriteRefusal(apiErr) || ctx.Err() != nil {
+		return apiErr
+	}
+	state, err := observe(ctx)
+	if err != nil || !state.Applied {
+		return apiErr
+	}
+	if c.logger != nil {
+		c.logger.Info("label mutation: ambiguous API error but the item's labels already hold; treating the write as applied",
+			slog.String("error", apiErr.Error()))
+	}
+	return nil
+}
+
 // executeIssueWrite runs an issue comment / label write through the mutation
 // boundary. A write the journal holds as unresolved (an earlier attempt
 // errored ambiguously) is reconciled from the issue's authoritative state via

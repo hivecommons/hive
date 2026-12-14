@@ -83,6 +83,7 @@ func (s *Scheduler) resetClassifierBudget() {
 	}
 	s.classifierPassErr = nil
 	s.classifierPassTimeouts = 0
+	s.classifierBudgetWarned = false
 }
 
 // classifierPassStopTimeouts is how many timeouts in a row stop classifier
@@ -124,7 +125,9 @@ func (s *Scheduler) classifierPassStopped() error {
 
 // stopClassifierPassOn stops classifier calls for the rest of the pass when
 // err shows the endpoint is hung or missing: no_endpoint at once, timeout
-// after classifierPassStopTimeouts in a row. Calls are sequential with a
+// after classifierPassStopTimeouts in a row. A persistent auth failure
+// (401/403) also stops the pass immediately, so an eval does not spend its
+// whole call budget on doomed requests. Calls are sequential with a
 // per-call timeout, so without this a hung endpoint stalls the pass for the
 // whole per-pass call limit times the timeout. Any other result resets the
 // timeout count. Later strings in the pass take the same error path without
@@ -134,7 +137,7 @@ func (s *Scheduler) stopClassifierPassOn(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch ioscan.ClassifierErrorReason(err) {
-	case "no_endpoint":
+	case "no_endpoint", "http_401", "http_403":
 		s.classifierPassErr = err
 	case "timeout":
 		s.classifierPassTimeouts++
@@ -155,6 +158,25 @@ func (s *Scheduler) markClassifierQuotaWarned(day string) bool {
 		return false
 	}
 	s.classifierQuotaWarnedDay = day
+	return true
+}
+
+// classifierBudgetLimit is the per-pass classifier call limit.
+func (s *Scheduler) classifierBudgetLimit() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.classifierBudgetPerEval
+}
+
+// markClassifierBudgetWarned reports whether this pass's budget_exhausted
+// WARN has not been logged yet, and records it as logged.
+func (s *Scheduler) markClassifierBudgetWarned() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.classifierBudgetWarned {
+		return false
+	}
+	s.classifierBudgetWarned = true
 	return true
 }
 
@@ -213,6 +235,15 @@ func (s *Scheduler) ioscanFailClosed() bool {
 // fail mode and so to closed at ACMM L5-L6).
 func (s *Scheduler) classifierFailClosed() bool {
 	return s.cfg != nil && s.cfg.Ioscan.ClassifierFailClosedAtLevel(s.cfg.ACMMLevelOrZero())
+}
+
+// classifierFailModeName is classifierFailClosed as the fail_mode value the
+// audit entries and logs carry: "closed" or "open".
+func (s *Scheduler) classifierFailModeName() string {
+	if s.classifierFailClosed() {
+		return "closed"
+	}
+	return "open"
 }
 
 // classifierSwitchedOff reports an explicit ioscan.classifier.enabled: false.
@@ -374,15 +405,40 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		}
 		return s.classifierErrored(sanitized, v, u.Err)
 	}
+	// An identical text already blocked or redacted is not re-scored: the
+	// remembered score re-applies the same action to the current thresholds.
+	textHash := classifierTextHash(sanitized)
+	score, cached := s.classifierVerdicts.get(textHash, time.Now())
+	// A text the classifier's own cache answers makes no model call, so it
+	// must not spend the per-pass budget: otherwise repeats of already scored
+	// benign text starve the first new text into "budget_exhausted".
+	answered := cached
+	if c, ok := classifier.(interface{ Cached(string) bool }); ok && !answered {
+		answered = c.Cached(sanitized)
+	}
 	// A flagged source is always classified: an exhausted per-pass budget
 	// must not let the next variant through unscored.
-	if !s.consumeClassifierBudget() && !flagged {
+	if !answered && !s.consumeClassifierBudget() && !flagged {
 		s.recordClassifierSkip("budget_exhausted")
-		return sanitized, v
+		limit := s.classifierBudgetLimit()
+		// One WARN per pass, like the daily quota, so the skip shows where
+		// operators look in either fail mode.
+		if s.logger != nil && s.markClassifierBudgetWarned() {
+			outcome := "untrusted text passes on unclassified for the rest of this pass"
+			if s.classifierFailClosed() {
+				outcome = "untrusted text withheld for the rest of this pass"
+			}
+			s.logger.Warn("ioscan classifier per-pass call limit reached; "+outcome,
+				"limit", limit, "fail_mode", s.classifierFailModeName(), "fix", classifierBudgetFixHint)
+		}
+		return s.classifierSkipped(sanitized, v, "budget_exhausted",
+			fmt.Sprintf("ioscan classifier per-pass call limit of %d calls reached", limit), classifierBudgetFixHint)
 	}
-	var score ioscan.InjectionScore
-	err := s.classifierPassStopped()
-	if err == nil {
+	var err error
+	if !cached {
+		err = s.classifierPassStopped()
+	}
+	if !cached && err == nil {
 		score, err = classifier.Score(context.Background(), sanitized)
 		s.stopClassifierPassOn(err)
 	}
@@ -392,43 +448,73 @@ func (s *Scheduler) enforceTextFrom(text string, src ioscan.Source) (string, ios
 		return s.withholdFlagged(src, "classifier_error")
 	}
 	if errors.As(err, &quotaErr) {
-		// Same path as an exhausted per-pass budget: the text passes on in
-		// either fail mode.
+		// Same path as an exhausted per-pass budget: the fail mode decides
+		// whether the unscored text is withheld or passes on.
 		s.recordClassifierSkip("daily_quota_exhausted")
 		if s.markClassifierQuotaWarned(quotaErr.Day) {
 			s.recordClassifierDailyQuota(quotaErr)
 			if s.logger != nil {
-				s.logger.Warn("ioscan classifier daily quota reached; untrusted text passes on unclassified until the next UTC day",
-					"quota", quotaErr.Quota, "day", quotaErr.Day,
-					"fix", "raise ioscan.classifier.cli_daily_quota (Settings → Security → Input Defense)")
+				outcome := "untrusted text passes on unclassified until the next UTC day"
+				if s.classifierFailClosed() {
+					outcome = "untrusted text withheld until the next UTC day"
+				}
+				s.logger.Warn("ioscan classifier daily quota reached; "+outcome,
+					"quota", quotaErr.Quota, "day", quotaErr.Day, "fix", classifierQuotaFixHint)
 			}
 		}
-		return sanitized, v
+		return s.classifierSkipped(sanitized, v, "daily_quota_exhausted", quotaErr.Error(), classifierQuotaFixHint)
 	}
 	if err != nil {
 		return s.classifierErrored(sanitized, v, err)
 	}
 	s.classifierUnavailable(nil)
-	s.lastClassifierErr.Store("")
+	s.lastClassifierErr.Store(classifierErrState{})
 	action := ioscan.ActionForScore(score, thresholds, s.classifierFailClosed())
+	if !cached && (action == ioscan.ClassifierActionBlock || action == ioscan.ClassifierActionRedact) {
+		s.classifierVerdicts.put(textHash, score, time.Now())
+	}
 	s.recordClassifierResult(score, action)
 	switch action {
 	case ioscan.ClassifierActionBlock:
 		cv := ioscan.SemanticVerdict(score, true)
 		s.recordIoscanFailClosed(cv)
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 		s.flagSource(src, cv)
 		return "", cv
 	case ioscan.ClassifierActionRedact:
 		cv := ioscan.SemanticVerdict(score, true)
 		s.recordIoscanBlock(cv)
 		s.flagSource(src, cv)
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 		return ioscan.SemanticRedactionMarker(score), cv
 	case ioscan.ClassifierActionWarn:
-		s.recordClassifierAdvisory(score, action)
+		s.recordClassifierFinding(src, textHash, score, action)
 	}
 	return sanitized, v
+}
+
+// Fix hints for text the classifier skipped because a call limit is spent.
+const (
+	classifierBudgetFixHint = "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)"
+	classifierQuotaFixHint  = "raise ioscan.classifier.cli_daily_quota (Settings → Security → Input Defense)"
+)
+
+// classifierSkipped applies the fail mode to text the classifier never scored
+// because its per-pass call limit or daily quota is spent (#23735). Closed
+// mode never passes unscored text, so it withholds the text like a classifier
+// error, under the skip reason; open mode passes it on. The caller has
+// already audited the skip, in both modes. It does not raise the
+// classifier-unavailable alert, nor add the agent to that alert's blocked
+// list: the classifier works, and that alert's fixes (a model endpoint, a
+// backend) would not help. The blocked-kick WARN names msg and fix instead.
+func (s *Scheduler) classifierSkipped(sanitized string, v ioscan.Verdict, reason, msg, fix string) (string, ioscan.Verdict) {
+	if !s.classifierFailClosed() {
+		return sanitized, v
+	}
+	s.lastClassifierErr.Store(classifierErrState{msg: msg, fix: fix, limit: true})
+	cv := ioscan.UnavailableVerdict(msg)
+	s.recordIoscanFailClosed(cv)
+	return ioscan.UnavailableRedactionMarker(reason), cv
 }
 
 // sourceMemoryStore returns the scheduler's source memory, built on first use
@@ -480,6 +566,35 @@ const classifierFixHintOpen = "configure governor.trajectory/litellm for the ios
 // the operator to configure an endpoint that is already set misleads them.
 const classifierFixHintOpenError = "check the ioscan classifier endpoint and model are reachable and healthy (governor.trajectory/litellm, ioscan.classifier.model), or set ioscan.classifier.enabled: false"
 
+// classifierFixHintAuth is the hint when the endpoint refused the
+// classifier's credentials (http_401, http_403): the model is served, so
+// pointing at the endpoint or model misleads; the key is what to fix. A key
+// saved there reaches the classifier on its next call (#21057).
+const classifierFixHintAuth = "the ioscan classifier endpoint rejected its API key: check the key of the endpoint it uses (governor.trajectory api_key_file/api_key_env, governor.litellm, or the gateway in Settings → Model Gateways)"
+
+// classifierErrorFixHint is the fix hint for classifier error err: the key
+// hint for a refused credential, else fallback. It reads the underlying
+// reason, so a string skipped because a 401/403 stopped the pass
+// (pass_stopped) still points at the key.
+func classifierErrorFixHint(err error, fallback string) string {
+	switch ioscan.ClassifierErrorReason(err) {
+	case "http_401", "http_403":
+		return classifierFixHintAuth
+	}
+	return fallback
+}
+
+// classifierErrState is the latest fail-closed classifier error and the
+// fail-closed fix hint for it; the zero value means the classifier last
+// answered.
+type classifierErrState struct {
+	msg, fix string
+	// limit marks a spent call limit or daily quota, not an outage: its
+	// blocked kicks stay off the classifier-blocked alert's agent list
+	// (#23735).
+	limit bool
+}
+
 // isNoEndpointErr reports whether err is the resolver's "unconfigured"
 // signal, which both fail modes special-case so the WARN is logged once per
 // process instead of once per distinct error string.
@@ -499,11 +614,14 @@ const (
 )
 
 // warnBlockedKick logs that fail-closed withheld a kick (heldPR: its held-PR
-// coordination section). A block while the classifier is failing is a
-// classifier outage: it keeps the fleet-reported wording and names the
-// classifier error and the config knobs so operators can act on it. With no
-// classifier error the injection policy tripped on untrusted text (a Critical
-// deterministic finding or a classifier block verdict): the defense working
+// coordination section). A block while the classifier is failing, or while
+// a spent call limit or daily quota leaves text unscored, is a classifier
+// outage: it keeps the fleet-reported wording and names the classifier
+// error and the fix for its cause (the API key on a 401/403, the limit
+// setting for a spent limit) so operators can act on it. With no classifier
+// error the injection policy
+// tripped on untrusted text (a Critical deterministic finding or a
+// classifier block verdict): the defense working
 // as designed on content, not a hive defect (#18459), so it logs a distinct
 // message that stays in local logs. Each warns once per agent.
 func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
@@ -511,9 +629,11 @@ func (s *Scheduler) warnBlockedKick(agentName string, heldPR bool) {
 	if heldPR {
 		key, outageMsg, injectionMsg = "blocked-held-pr-kick:", blockedHeldPRKickMsg, injectionWithheldHeldPRKickMsg
 	}
-	if e, _ := s.lastClassifierErr.Load().(string); e != "" {
-		s.classifierBlockedKick(agentName)
-		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", e, "fix", classifierFixHint)
+	if st, _ := s.lastClassifierErr.Load().(classifierErrState); st.msg != "" {
+		if !st.limit {
+			s.classifierBlockedKick(agentName)
+		}
+		s.warnOnce(key+agentName, outageMsg, "agent", agentName, "classifier_error", st.msg, "fix", st.fix)
 		return
 	}
 	s.warnOnce("injection-"+key+agentName, injectionMsg, "agent", agentName)
@@ -528,16 +648,17 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 	if s.classifierFailClosed() {
 		s.recordClassifierError("error_fail_closed", cause)
 		s.classifierUnavailable(err)
-		s.lastClassifierErr.Store(err.Error())
+		fix := classifierErrorFixHint(err, classifierFixHint)
+		s.lastClassifierErr.Store(classifierErrState{msg: err.Error(), fix: fix})
 		if s.logger != nil {
 			if isNoEndpointErr(err) {
 				s.warnOnce("classifier-no-endpoint", "ioscan classifier failed closed; text withheld",
 					"error", err,
-					"fix", classifierFixHint)
+					"fix", fix)
 			} else {
 				s.warnPerInterval("classifier-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed closed; text withheld",
 					"error", err, "error_reason", cause,
-					"fix", classifierFixHint)
+					"fix", fix)
 			}
 		}
 		cv := ioscan.UnavailableVerdict(err.Error())
@@ -554,7 +675,7 @@ func (s *Scheduler) classifierErrored(sanitized string, v ioscan.Verdict, err er
 	} else if s.logger != nil {
 		s.warnPerInterval("classifier-open-error:"+cause, classifierErrorWarnInterval, "ioscan classifier failed open; text passes on unclassified",
 			"error", err, "error_reason", cause,
-			"fix", classifierFixHintOpenError)
+			"fix", classifierErrorFixHint(err, classifierFixHintOpenError))
 	}
 	return sanitized, v
 }
@@ -654,30 +775,30 @@ func (s *Scheduler) recordClassifierResult(score ioscan.InjectionScore, action i
 	log(auditActionIoscanClassifier, detail, ioscanAuditUser)
 }
 
+// recordClassifierSkip audits text the classifier skipped because a call
+// limit is spent. fail_mode says whether that text was withheld (closed) or
+// passed on unscored (open), so the Input Defense card can tell them apart.
 func (s *Scheduler) recordClassifierSkip(reason string) {
 	log := s.auditLogger()
 	if log == nil {
 		return
 	}
-	detail := fmt.Sprintf("rule=%s, action=skip, reason=%s",
-		ioscan.SemanticClassifierRule, reason)
+	detail := fmt.Sprintf("rule=%s, action=skip, reason=%s, fail_mode=%s",
+		ioscan.SemanticClassifierRule, reason, s.classifierFailModeName())
 	log(auditActionIoscanClassifier, detail, ioscanAuditUser)
 }
 
-// recordClassifierDailyQuota audits the first unclassified pass-through caused
-// by daily-quota exhaustion for a UTC day, so an operator can see that semantic
-// classification was off even though the text passed in either fail mode.
+// recordClassifierDailyQuota audits the first text skipped for daily-quota
+// exhaustion in a UTC day, so an operator can see that semantic
+// classification was off: withheld under fail-closed, passed on under
+// fail-open.
 func (s *Scheduler) recordClassifierDailyQuota(e *ioscan.DailyQuotaExhaustedError) {
 	log := s.auditLogger()
 	if log == nil {
 		return
 	}
-	failMode := "open"
-	if s.classifierFailClosed() {
-		failMode = "closed"
-	}
 	detail := fmt.Sprintf("rule=%s, fail_mode=%s, quota=%d, day=%s",
-		ioscan.SemanticClassifierRule, failMode, e.Quota, e.Day)
+		ioscan.SemanticClassifierRule, s.classifierFailModeName(), e.Quota, e.Day)
 	log(auditActionIoscanClassifierDailyQuota, detail, ioscanAuditUser)
 }
 

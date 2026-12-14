@@ -7,6 +7,7 @@ import (
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // hivecommons/hive#15099: a needs-human report that names a capability the
@@ -129,6 +130,12 @@ func TestIssueStageFactsCarryBlocker(t *testing.T) {
 	d := stageengine.DeriveIssue(f)
 	if d.Reason != "blocked: Workflow push permission blocked" || len(d.Clear) != 1 || d.Clear[0] != HumanAckLabel {
 		t.Fatalf("derived = %+v", d)
+	}
+	ref := f.Ref
+	ref.Source = "forgejo"
+	other := ForgeIssueStageFacts(in, ref, stagelabels.NewStore("", nil), nil, at)
+	if other.Issue.Blocker != "" || other.Issue.BlockerShort != "" {
+		t.Fatalf("same-numbered forge issue inherited GitHub blocker: %+v", other.Issue)
 	}
 }
 

@@ -140,6 +140,10 @@ func TestPersistStateRoundTripUsesInjectedPaths(t *testing.T) {
 	mgr.RestoreBreaker(true, []string{"worker"})
 
 	gov := governor.New(cfg.Governor, cfg.Agents, logger)
+	boost, err := gov.StartBoost(time.Hour, []string{"scanner"}, true, "tester")
+	if err != nil {
+		t.Fatalf("StartBoost: %v", err)
+	}
 	gov.SetBudgetLimit(9000)
 	gov.SetBudgetIgnoreAll(true)
 	gov.SetBudgetIgnored([]string{"scanner"})
@@ -190,6 +194,11 @@ func TestPersistStateRoundTripUsesInjectedPaths(t *testing.T) {
 	}
 	if got == nil {
 		t.Fatal("LoadState returned nil")
+	}
+	restored := newBootStateBoot(t, cfg)
+	restored.bootStateWith(newBootStateFake(got).deps)
+	if actual := restored.gov.GetState().Boost; actual == nil || !actual.ExpiresAt.Equal(boost.ExpiresAt) || !actual.AutoscaleMax || !reflect.DeepEqual(actual.Agents, boost.Agents) {
+		t.Fatalf("restored boost = %+v, want %+v", actual, boost)
 	}
 	assertAgentState(t, got.Agents["scanner"], snapshot.AgentState{
 		Paused:            true,

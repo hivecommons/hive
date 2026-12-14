@@ -61,6 +61,32 @@ func TestVerifyFindingPathsFlagsMissingFile(t *testing.T) {
 	}
 }
 
+func TestPathVerificationSkipsUnsupportedRefs(t *testing.T) {
+	const unsupported = "coverage-hourly.yml,issue-25229,runs-47257810160..47314948009"
+	findings := []Finding{
+		{Agent: "scanner", Title: "unsupported", File: unsupported, Severity: "high"},
+		{Agent: "scanner", Title: "missing", File: "docs/missing.md", Severity: "high"},
+	}
+	verify := func(path string) bool {
+		if path == unsupported {
+			t.Errorf("unsupported reference was sent to the path verifier: %q", path)
+		}
+		return false
+	}
+	d := BuildDigest(findings, "busy")
+	d.AnalyzedSnapshot = &Snapshot{SHA: "123"}
+	VerifyFindingPaths(d, verify)
+	for _, f := range d.ByAgent["scanner"] {
+		if f.PathStale != (f.Title == "missing") {
+			t.Errorf("%s: PathStale = %v", f.Title, f.PathStale)
+		}
+	}
+	kept, _ := applyTopN(map[string][]Finding{"scanner": findings}, 1, verify)
+	if len(kept["scanner"]) != 1 || kept["scanner"][0].Title != "unsupported" || kept["scanner"][0].PathStale {
+		t.Errorf("unverified finding should retain its slot: %+v", kept)
+	}
+}
+
 // TestFormatDigestMarkdownRendersStalePathAsOutdated verifies the renderer drops
 // the dead file link for a PathStale finding and marks it outdated instead of
 // emitting a `docs/install.md`-style code span (#3704).

@@ -1,10 +1,17 @@
-name: Crux sync
+name: Crux sync (retired)
 
+# RETIRED: hivecommons/crux is the source of truth for Crux as of 2026-12-14.
+# This workflow is manual-dispatch only; it no longer mirrors src/crux into
+# hivecommons/crux on pushes, tags or pull requests. The history below is kept
+# so the emergency manual path remains auditable.
+#
+# --- Historical behaviour (do not re-enable automatic triggers) ---
+#
 # Publishes src/crux (module github.com/hivecommons/hive/crux) to the public
 # hivecommons/crux repository as module github.com/hivecommons/crux (#14138).
 #
 # Hive stays the source of truth. hivecommons/crux is a published,
-# module-path-rewritten copy of the nested module: every push to v5 that
+# module-path-rewritten copy of the nested module: every push to v6 that
 # touches src/crux re-runs src/scripts/crux-publish.sh, which rebuilds the
 # publish tree, rewrites the module path, proves the result builds with
 # GOWORK=off, and commits it on top of hivecommons/crux `main` — one
@@ -16,6 +23,12 @@ name: Crux sync
 # too, which syncs that commit and then pushes tag `vX.Y.Z` to
 # hivecommons/crux, whose release workflow builds binaries, the container
 # image and the Homebrew inputs from it.
+#
+# crux is published from v6 ONLY (#21302). The file is identical on v5 and
+# v6 so the v5 -> v6 top-up never conflicts on it; v5 carries it inert: its
+# push trigger names v6, and the `Guard` step below fails any manual or tag run
+# whose commit is not on v6, so v5 can never write to hivecommons/crux main.
+# release-lines.yml marks it [-v4, -v5] for the same reason.
 #
 # Credentials: pushing to another repository needs more than the job's
 # GITHUB_TOKEN. The push uses CRUX_SYNC_TOKEN when set (a fine-grained PAT or
@@ -30,15 +43,14 @@ name: Crux sync
 #   src/scripts/crux-publish.sh . crux-publish
 #   (cd crux-publish && git add -A && git commit -s -m "🌱 sync: hive@$(git -C .. rev-parse --short HEAD)" && git push)
 
+# RETIRED (2026-12-14): hivecommons/crux is now the source of truth for the
+# Crux runtime. This workflow no longer runs on pushes, tags or pull requests.
+# It is kept as a workflow_dispatch-only emergency escape hatch so that a
+# maintainer can still rebuild the publish tree by hand if the cutover in
+# hivecommons/crux needs to be rolled back; it must not be re-wired to an
+# automatic trigger. New Crux development happens in hivecommons/crux, not in
+# src/crux here.
 on:
-  push:
-    branches: [v5]
-    paths:
-      - 'src/crux/**'
-      - 'src/scripts/crux-publish.sh'
-      - '.github/workflows/crux-sync.yml'
-    tags:
-      - 'crux/v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -54,20 +66,63 @@ permissions:
   contents: read
 
 concurrency:
-  group: crux-sync
+  group: crux-sync${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
   cancel-in-progress: false
 
 env:
   CRUX_REPO: hivecommons/crux
 
 jobs:
+  selftest:
+    name: self-test crux-publish.sh
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax and self-test (no network)
+        run: |
+          set -euo pipefail
+          bash -n src/scripts/crux-publish.sh
+          bash -n src/scripts/crux-tag-target.sh
+          bash src/scripts/test-crux-publish-keep.sh
+          bash src/scripts/test-crux-tag-target.sh
+
   sync:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # crux main is published from v6 only. Push runs are already v6 by the
+      # trigger; this refuses a workflow_dispatch from another branch and a
+      # `crux/v*` tag whose commit is not reachable from v6 (compare status is
+      # `behind`/`identical` exactly when the commit is an ancestor of v6).
+      - name: Guard (crux is published from v6 only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = branch ] && [ "$REF" != refs/heads/v6 ]; then
+            echo "::error::crux is published from v6 only; $REF may not sync to $CRUX_REPO. Re-run from v6." >&2
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/v6...$SHA" --jq .status)"
+          case "$status" in
+            identical|behind) echo "hive@${SHA:0:12} is on v6 ($status)." ;;
+            *)
+              echo "::error::hive@${SHA:0:12} is not reachable from v6 (compare status: $status); crux is published from v6 only. Tag a v6 commit." >&2
+              exit 1 ;;
+          esac
+
       - name: Check out hive
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -103,7 +158,9 @@ jobs:
           # push token is configured, so dry runs and the artifact still work.
           token: ${{ steps.token.outputs.token || github.token }}
           persist-credentials: true
-          fetch-depth: 1
+          # The tag run looks back up to 200 commits for the one synced from
+          # the tagged tree (crux-tag-target.sh).
+          fetch-depth: 200
 
       - name: Build the publish tree
         run: src/scripts/crux-publish.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/crux-publish"
@@ -145,12 +202,8 @@ jobs:
             # at a hive commit older than what the push trigger has already
             # synced, and a commit here would roll main back). Tag the commit
             # already on main whose tree matches this hive commit instead.
-            target=""
-            for c in $(git rev-list -n 200 HEAD); do
-              if git diff --cached --quiet "$c" -- . ':!.hive-sync'; then target="$c"; break; fi
-            done
-            if [ -z "$target" ]; then
-              echo "::error::no commit on $CRUX_REPO main matches the publish tree of hive@${HIVE_SHA:0:12}; sync it first (push to v5 or workflow_dispatch without a tag), then re-run the tag." >&2
+            if ! target="$(bash "$GITHUB_WORKSPACE/src/scripts/crux-tag-target.sh" "$HIVE_SHA")"; then
+              echo "::error::no commit on $CRUX_REPO main matches the publish tree of hive@${HIVE_SHA:0:12}; sync it first (push to v6 or workflow_dispatch without a tag), then re-run the tag." >&2
               exit 1
             fi
             git reset -q --hard HEAD

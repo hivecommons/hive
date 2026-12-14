@@ -1,0 +1,155 @@
+# Basic view - the customer-first demo skin for RFC #21268. Customers and the
+# work waiting on them lead; the maintainer machinery is hidden rather than
+# removed. Roomy density, generous humanist type and plain-language labels,
+# paired with the experience layer's beginner tier. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/basic-view
+  name: Basic View
+  version: "1.0.0"
+  description: Customer-first dashboard for people who are not maintainers. Customers and what is waiting on them lead, maintainer machinery stays hidden, and labels are plain.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [basic-view, customers, plain-language, beginner, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: basic-view
+    name: Basic View
+    description: Calm off-white with a teal accent and generous humanist type for a customer-first view.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif"
+      --font-mono: "'IBM Plex Mono', 'Courier New', ui-monospace, Menlo, monospace"
+      --surface-0: '#f7f9f8'
+      --surface-1: '#fcfdfd'
+      --surface-2: '#ffffff'
+      --surface-3: '#eef3f1'
+      --surface-terminal: '#1b2a28'
+      --line-subtle: '#dbe5e1'
+      --line-strong: '#9db3ac'
+      --text: '#182524'
+      --text-muted: '#4f645f'
+      --text-faint: '#7d918b'
+      --brand: '#2f7d6e'
+      --accent: '#d97706'
+      --status-ok: '#2f7d4a'
+      --status-warn: '#9a6b12'
+      --status-attention: '#b3591b'
+      --status-error: '#a52a2a'
+      --status-info: '#2f6b7d'
+      --acmm-level-2: '#2f6b7d'
+      --acmm-level-5: '#5b4a8a'
+      --chart-1: '#2f7d6e'
+      --chart-2: '#d97706'
+      --chart-3: '#2f6b7d'
+      --chart-4: '#8a5a2f'
+    fonts:
+      ui: "'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif"
+      mono: "'IBM Plex Mono', 'Courier New', ui-monospace, Menlo, monospace"
+    custom_css: |
+      /* A calm, bright workspace rather than a console. */
+      body {
+        background: linear-gradient(180deg, #f9fbfa, #f2f6f5);
+      }
+      /* Generous reading type with small, quiet labels. */
+      :root {
+        --fs-2xs: 0.7rem;
+        --fs-2xl: 1.6rem;
+        --fs-3xl: 2.2rem;
+      }
+      /* Soft, rounded cards: friendly, not instrumented. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        background: var(--surface-2);
+        border: 1px solid var(--line-subtle);
+        border-radius: var(--r-lg);
+        box-shadow: var(--shadow-card);
+      }
+      /* Plain language: no stencil caps, no jargon styling. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-ui);
+        font-size: var(--fs-2xs);
+        font-weight: 600;
+        text-transform: none;
+        letter-spacing: 0.02em;
+        color: var(--text-muted);
+      }
+      .overview-header {
+        font-family: var(--font-ui);
+        font-size: var(--fs-3xl);
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        line-height: 1.1;
+      }
+      .hv-btn {
+        border-radius: var(--r-pill);
+        font-family: var(--font-ui);
+      }
+  feel:
+    density: roomy
+    corners: round
+    shadows: soft
+    motion: subtle
+    type_scale: 1.2
+  layouts:
+    spoke:
+      base:
+        only: true
+        order: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section, overview-section]
+        regions:
+          main: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section]
+          aside: [overview-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [customers-ok, customers-at-risk, waiting-on-you, delivered-this-week]
+      phone:
+        order: [customers-section, activity-monitor-section, approvals-section, overview-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [customers-ok, waiting-on-you]
+      tablet:
+        order: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, overview-section]
+      desktop:
+        order: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section, overview-section]
+        spans:
+          customers-section: full
+          activity-monitor-section: full
+          approvals-section: full
+          sessions-section: half
+          meetings-section: half
+          calendar-section: half
+          faq-section: half
+          knowledge-section: half
+          overview-section: full
+      wide:
+        order: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section, overview-section]
+        spans:
+          customers-section: full
+          activity-monitor-section: full
+          approvals-section: full
+          sessions-section: half
+          meetings-section: half
+          calendar-section: half
+          faq-section: half
+          knowledge-section: half
+          overview-section: full
+      tv:
+        order: [customers-section, activity-monitor-section, approvals-section, overview-section]
+        spans:
+          customers-section: full
+          activity-monitor-section: half
+          approvals-section: half
+          overview-section: full
+  charts:
+    defaults:
+      series: line
+      gauge: arc
+      share: donut
+    palette: [--chart-1, --chart-2, --chart-3, --chart-4]
+    gridlines: subtle
+    curve: monotone

@@ -13,12 +13,15 @@ import (
 	"github.com/hivecommons/hive/crux/sandbox"
 )
 
-// retryJobSuffix names the re-created Job after a node_unhealthy kick.
+// retryJobSuffix names the re-created Job after a node_unhealthy or
+// job_never_started kick.
 const retryJobSuffix = "-r"
 
 // runWithRetry runs the kick as a Job and, when its node preflight or a setup
-// health command fails, runs it once more on a different node (#18811,
-// #19574). Only an agent kick (Relays set) gets a preflight or a setup step:
+// health command fails, or its pod never starts on the node it was placed on,
+// runs it once more on a different node (#18811, #19574, #22507). Every
+// attempt also avoids the nodes the per-node breaker has tripped, and a
+// job_never_started counts against its node there. Only an agent kick (Relays set) gets a preflight or a setup step:
 // the publish.verify launches share this launcher and must not be gated on
 // the agent's node health or re-run its install.
 func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns, subPath string, relays *relayPlan) (sandbox.Result, error) {
@@ -29,7 +32,12 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		l = &cp
 	}
 	first := jobName(spec.Name, l.now())
-	var avoid []string
+	breaker := l.breaker()
+	avoid := breaker.Avoided(l.now())
+	for _, node := range avoid {
+		slog.Warn("kubejob: avoiding a node whose kick pods keep failing to start (job_never_started); the breaker restores it after its cooldown", "node", node, "job", first, "cooldown", nodeBreakerCooldown)
+		l.emit(Event{Kind: EventNodeAvoided, Node: node})
+	}
 	var earlier strings.Builder
 	for attempt := 0; ; attempt++ {
 		name := first
@@ -37,7 +45,11 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 			name = retryJobName(first, attempt)
 		}
 		res, err := l.runAttempt(ctx, spec, ns, subPath, name, relays, avoid)
-		if res.FailReason != sandbox.FailReasonNodeUnhealthy || attempt >= maxPreflightRetries || res.Node == "" || ctx.Err() != nil {
+		if res.FailReason == sandbox.FailReasonJobNeverStarted && breaker.RecordNeverStarted(res.Node, l.now()) {
+			slog.Warn("kubejob: node tripped the job_never_started breaker; kicks avoid it until its cooldown ends", "node", res.Node, "failures", nodeBreakerThreshold, "window", nodeBreakerWindow, "cooldown", nodeBreakerCooldown)
+		}
+		retryable := res.FailReason == sandbox.FailReasonNodeUnhealthy || res.FailReason == sandbox.FailReasonJobNeverStarted
+		if !retryable || attempt >= maxPreflightRetries || res.Node == "" || ctx.Err() != nil {
 			if earlier.Len() > 0 {
 				res.Stdout = earlier.String() + res.Stdout
 			}
@@ -48,10 +60,33 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		if errors.As(err, &fe) {
 			detail = fe.Message
 		}
-		fmt.Fprintf(&earlier, "hive: attempt %d on node %s failed the node preflight or a setup health check; retrying on another node\n%s\n\n", attempt+1, res.Node, res.Stdout)
+		why := "failed the node preflight or a setup health check"
+		if res.FailReason == sandbox.FailReasonJobNeverStarted {
+			why = "never started its pod (job_never_started)"
+		}
+		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n", attempt+1, res.Node, why, res.Stdout)
+		if res.FailReason == sandbox.FailReasonJobNeverStarted && res.Stderr != "" {
+			// The hung pod's start diagnostics (node, volumes, events) live
+			// in this attempt's Stderr, and only the last attempt's Result is
+			// returned: keep them with the retry note so the archived kick log
+			// still shows the pod that never started (#22929).
+			fmt.Fprintf(&earlier, "%s\n", res.Stderr)
+		}
+		earlier.WriteString("\n")
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
+		if res.FailReason == sandbox.FailReasonJobNeverStarted {
+			// The retry may succeed and its Result name the healthy node, so
+			// the sick one is reported here, under the same pod-start detail
+			// its own final failure would carry.
+			l.emit(Event{Kind: EventNeverStartedRetry, Node: res.Node, Detail: res.FailDetail, Message: detail})
+		}
 		avoid = append(avoid, res.Node)
-		if d := l.Options.PreflightRetryDelay; d > 0 {
+		// The retry delay is a preflight knob (#18811): it paces a
+		// node_unhealthy retry. A job_never_started kick has already waited
+		// out its whole start grace in silence, and its retry excludes the
+		// hung node, so waiting the delay here would only stall the kick
+		// further (#22510).
+		if d := l.Options.PreflightRetryDelay; d > 0 && res.FailReason != sandbox.FailReasonJobNeverStarted {
 			select {
 			case <-ctx.Done():
 				res.Stdout = earlier.String()
@@ -198,8 +233,10 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		return fresh
 	}
 	if waitErr == nil && done.failReason == sandbox.FailReasonWaitingForNode {
-		// No node took the pod in time: there is no log to read and nothing
-		// to inspect, so the Job goes and the agent's slot is released.
+		// No node took the pod in time. Whatever log exists (nothing at all
+		// when no pod was ever placed; the read cannot fail the bookkeeping)
+		// is read before the Job goes and the agent's slot is released.
+		res.Stdout = l.podLogTail(live(), ns, name)
 		_ = l.delete(live(), jobPath)
 		cleanup(live())
 		res.ExitCode = exitCodeUnknown
@@ -207,6 +244,57 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		res.Stderr = done.reason
 		msg := fmt.Sprintf("no node took the pod within %s: %s", l.Options.scheduleTimeout(), done.reason)
 		return res, &sandbox.FailError{Reason: done.failReason, Message: msg}
+	}
+	if waitErr == nil && (done.failReason == sandbox.FailReasonJobNeverStarted || done.failReason == sandbox.FailReasonJobStartStalled) {
+		// The pod was placed but its sandbox never started: a hung container
+		// runtime or volume mount (#22253), or image pulls that ran past the
+		// extended grace (#22507), not anything the agent did. The container
+		// log's bounded tail (a pull message at most; nothing when no
+		// container ever ran, which must not fail the bookkeeping) is read
+		// before the delete so the kick archive keeps it (#22528). Then the
+		// Job goes, as a kick timeout would, so the agent's slot is free for
+		// the next governor pass.
+		res.Stdout = l.podLogTail(live(), ns, name)
+		// The pod's node, volumes and events go with it when the Job is
+		// deleted, and they are what tells "the kubelet never touched it"
+		// from "pulling for 31m" or a volume-shape regression; keep them in
+		// the archived log and the failure message (#22929). FailDetail
+		// stays the stable phase/waiting detail the self-report keys on.
+		diag := l.startDiagnostics(live(), ns, name)
+		_ = l.delete(live(), jobPath)
+		cleanup(live())
+		res.ExitCode = exitCodeUnknown
+		res.FailReason = done.failReason
+		res.FailDetail = done.reason
+		res.Stderr = done.reason + "\n" + diag.Render()
+		where := ""
+		if done.node != "" {
+			res.Node = done.node
+			where = " on node " + done.node
+		}
+		// The message says whether the images were pulled (and for how
+		// long) or already present, so a slow pull is not read as a sick
+		// node and a sick node is not blamed on the pull (#22915).
+		msg := fmt.Sprintf("the kick pod%s did not start its sandbox within %s and showed no image pull: %s", where, l.Options.startGrace(), done.reason)
+		if done.imagesCached {
+			msg = fmt.Sprintf("the kick pod%s did not start its sandbox within %s with its images already present on the node (no image pull, so the node's container runtime or volume mounts are the suspect): %s", where, l.Options.startGrace(), done.reason)
+		}
+		if done.pulledFor > 0 {
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(", %s of it pulling", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all%s): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), pulling, done.reason)
+		}
+		if done.failReason == sandbox.FailReasonJobStartStalled {
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(" (pulling for %s, not already present on the node: pin the image by digest and pre-pull it on the sandbox nodes, see docs/sandbox-isolation.md)", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s was still pulling its images%s and had not started its sandbox within %s (%dx the start grace): %s", where, pulling, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
+		}
+		msg += " [pod " + diag.Summary() + "]"
+		return res, &sandbox.FailError{Reason: done.failReason, Node: done.node, Message: msg}
 	}
 	pod, podErr := l.findPod(live(), ns, name)
 	if podErr == nil && pod != "" {
@@ -268,6 +356,19 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	_ = l.delete(live(), jobPath)
 	cleanup(live())
 	return res, nil
+}
+
+// podLogTail reads the kick pod's container log tail for a Job about to be
+// deleted, bounded by maxLogBytes as podLog is. A pod that was never placed,
+// never started a container, or already exited with no log kept has nothing to
+// read: every such case returns "" rather than failing the kick's
+// bookkeeping (hivecommons/hive#22528).
+func (l *Launcher) podLogTail(ctx context.Context, ns, job string) string {
+	pod, err := l.findPod(ctx, ns, job)
+	if err != nil || pod == "" {
+		return ""
+	}
+	return l.podLog(ctx, ns, pod)
 }
 
 // suspendJob sets spec.suspend on a Job manifest, and fails when the

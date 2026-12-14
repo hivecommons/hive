@@ -72,6 +72,12 @@ type KickOutcome struct {
 	// outcome whose KickAt differs from the agent's LastKick describes an
 	// earlier turn; the current one has not ended yet.
 	KickAt time.Time `json:"kickAt"`
+	// Tail is the last few lines the agent showed when the turn ended,
+	// without CLI chrome or the kick's own echo, bounded and scrubbed of
+	// credentials (logscrub.RedactPaneTokens). A workflow hand-off that was
+	// not started records it so the failure can be diagnosed
+	// (hivecommons/hive#20877). Empty when the turn ended without a pane.
+	Tail string `json:"tail,omitempty"`
 }
 
 // Settled reports whether this outcome belongs to the kick delivered at

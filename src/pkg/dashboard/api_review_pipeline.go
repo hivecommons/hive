@@ -148,8 +148,10 @@ func reviewPipelineBareRepo(full string) string {
 }
 
 // reviewLoopMarker stamps the loop-safety comment so a repeated click does not
-// post a second one, like the sentinel marker.
-const reviewLoopMarker = "<!-- hive-review-loop -->"
+// post a second one, like the sentinel marker. The executed-decision release
+// reads the same marker as a person's hand-off and never lifts it
+// (hivecommons/hive#22012).
+const reviewLoopMarker = ghpkg.ReviewLoopHandOffMarker
 
 func reviewLoopComment(reason, user string) string {
 	return reviewLoopMarker + "\n## Sent to a human\n\nThe automatic review/fix loop is stopping here: " +
@@ -209,7 +211,7 @@ func (s *Server) handleReviewPipelineSendToHuman(w http.ResponseWriter, r *http.
 		jsonError(w, fmt.Sprintf("applying %s: %v", config.DefaultNeedsHumanLabel, err), http.StatusBadGateway)
 		return
 	}
-	posted, err := gh.IssueCommentsContain(r.Context(), repo, number, reviewLoopMarker)
+	posted, err := gh.HasReviewLoopHandOffNotice(r.Context(), repo, number)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return

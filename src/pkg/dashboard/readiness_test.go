@@ -1,0 +1,136 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// readinessServer is a Server with the config dependency present, so the only
+// blockers under test are the readiness gate itself.
+func readinessServer() *Server {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: &config.Config{}}
+	return s
+}
+
+func probe(t *testing.T, s *Server, path string) (int, map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("%s returned undecodable body %q: %v", path, rec.Body.String(), err)
+	}
+	return rec.Code, body
+}
+
+func readinessReasons(t *testing.T, body map[string]any) string {
+	t.Helper()
+	raw, ok := body["reasons"].([]any)
+	if !ok {
+		t.Fatalf("/api/readyz body has no reasons array: %v", body)
+	}
+	var out []string
+	for _, r := range raw {
+		out = append(out, r.(string))
+	}
+	return strings.Join(out, "; ")
+}
+
+// TestReadyzGateOpensInOrder walks the gate through every milestone: it must be
+// 503 at each point until the hive has finished booting AND the listener is
+// accepting, and 200 only then.
+func TestReadyzGateOpensInOrder(t *testing.T) {
+	s := readinessServer()
+
+	code, body := probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("fresh server: %s = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, "dashboard not marked ready") {
+		t.Errorf("fresh server reasons = %q, want the not-ready blocker", got)
+	}
+
+	// MarkReady is the /api/health signal, not readiness: it must NOT open
+	// /api/readyz. This is the regression that took a hive offline.
+	s.MarkReady()
+	if code, _ := probe(t, s, "/api/health"); code != http.StatusOK {
+		t.Fatalf("/api/health after MarkReady = %d, want 200", code)
+	}
+	code, _ = probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after MarkReady but before boot completion = %d, want 503", ReadinessPath, code)
+	}
+
+	// Boot complete, listener still unbound (Start has not returned from
+	// net.Listen yet): still not Ready.
+	s.MarkServing()
+	code, body = probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after MarkServing but before listener bind = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, "http listener not bound") {
+		t.Errorf("pre-bind reasons = %q, want the listener blocker", got)
+	}
+
+	// Bound: now, and only now, Ready.
+	s.MarkListenerBound()
+	code, body = probe(t, s, ReadinessPath)
+	if code != http.StatusOK {
+		t.Fatalf("%s after boot + bind = %d (%v), want 200", ReadinessPath, code, body)
+	}
+	if body["status"] != "ready" {
+		t.Errorf("ready body status = %v, want ready", body["status"])
+	}
+}
+
+// TestReadyzFlipsBackWhenDependencyLost covers the runtime half: a gate that
+// opened must close again when a required dependency goes away.
+func TestReadyzFlipsBackWhenDependencyLost(t *testing.T) {
+	s := readinessServer()
+	s.MarkReady()
+	s.MarkServing()
+	s.MarkListenerBound()
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s baseline = %d, want 200", ReadinessPath, code)
+	}
+
+	// The HTTP listener died: the pod is no longer serving.
+	s.MarkListenerStopped("http listener stopped: test")
+	code, body := probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after listener stop = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, "http listener stopped") {
+		t.Errorf("listener-stop reasons = %q, want the stop reason", got)
+	}
+
+	// Restore the listener, then lose config: readiness must fail again.
+	s.MarkServing()
+	s.MarkListenerBound()
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s after restore = %d, want 200", ReadinessPath, code)
+	}
+	s.deps.Config = nil
+	code, body = probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after config loss = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, "configuration unavailable") {
+		t.Errorf("config-loss reasons = %q, want the config blocker", got)
+	}
+}
+
+// TestReadyzIsPublic pins that the kubelet can reach the probe without a
+// dashboard token: a 401 would leave the pod permanently 0/1.
+func TestReadyzIsPublic(t *testing.T) {
+	s := NewServerWithAuth(0, "secret-token", nil)
+	if !s.isPublicPath(ReadinessPath) {
+		t.Fatalf("%s is not public; an unauthenticated kubelet probe would 401 and the pod would never become Ready", ReadinessPath)
+	}
+}

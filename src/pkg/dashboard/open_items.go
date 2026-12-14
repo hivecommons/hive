@@ -271,6 +271,8 @@ func rebuildPRBreakdown(items []openItemRef) github.RepoPRBreakdown {
 			b.Draft++
 		case it.Bucket == "filtered":
 			b.Filtered++
+		case it.Bucket == "carried":
+			b.Carried++
 		default:
 			b.Other++
 		}

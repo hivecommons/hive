@@ -31,7 +31,7 @@ func TestCodexKickDoesNotExitCLI(t *testing.T) {
 					delivered = true
 				}
 			}
-			m.deliverKickLocked(agent, "analyze coverage", "send-kick")
+			deliverKickHeld(m, agent, "analyze coverage", "send-kick")
 			if !delivered {
 				t.Fatal("task not delivered")
 			}
@@ -53,7 +53,7 @@ func TestKickDoesNotTypeClearOrPromptIntoBashAfterClaudeTrustExit(t *testing.T) 
 		typed = append(typed, text)
 	}
 
-	m.deliverKickLocked(agent, "You are an AI agent. Await further instructions.", "send-kick")
+	deliverKickHeld(m, agent, "You are an AI agent. Await further instructions.", "send-kick")
 	if len(typed) != 0 {
 		t.Fatalf("typed into a bash pane after Claude exited on trust prompt: %#v", typed)
 	}

@@ -657,3 +657,125 @@ func TestHoldForPRKeepsClaimWithPREvidence(t *testing.T) {
 		t.Fatal("no claim on the key must report false")
 	}
 }
+
+// TestTwoReplicasRaceOneIssue pins hivecommons/hive#21236: two scanner
+// replicas (scanner and scanner-2) starting on the same issue in the same
+// instant must not both claim it. The ledger serialises the admission
+// decision and the insert under one mutex, so exactly one claim wins and the
+// other is refused as held.
+func TestTwoReplicasRaceOneIssue(t *testing.T) {
+	l, _ := newTestLedger(t, Hooks{})
+	const replicas = 2
+	start := make(chan struct{})
+	outcomes := make(chan Result, replicas)
+	for i := 0; i < replicas; i++ {
+		holder := "scanner"
+		if i > 0 {
+			holder = "scanner-2"
+		}
+		go func(holder string) {
+			<-start
+			res, err := l.Claim(Request{Repo: "o/r", Issue: 21236, Holder: holder, HolderID: holder, Kind: KindAgent})
+			if err != nil {
+				t.Errorf("%s: Claim: %v", holder, err)
+			}
+			outcomes <- res
+		}(holder)
+	}
+	close(start)
+	claimed, held := 0, 0
+	for i := 0; i < replicas; i++ {
+		switch res := <-outcomes; res.Outcome {
+		case OutcomeClaimed:
+			claimed++
+		case OutcomeHeld, OutcomeRefused:
+			held++
+		default:
+			t.Fatalf("unexpected outcome %s", res.Outcome)
+		}
+	}
+	if claimed != 1 || held != 1 {
+		t.Fatalf("claimed=%d held=%d, want exactly one claim and one refusal", claimed, held)
+	}
+	if c, ok := l.Lookup("o/r", 21236); !ok || c.Holder == "" {
+		t.Fatalf("winning claim not persisted: %+v (present=%v)", c, ok)
+	}
+}
+
+// hivecommons/hive#22377: an assignment claim names its assignee as the
+// holder; a maintainer assigning someone else still parses to the assignee.
+func TestHumanClaimAssignedReasonParsesToAssignee(t *testing.T) {
+	cases := []struct {
+		reason, want string
+	}{
+		{HumanClaimAssignedReason("andy", "andy"), "andy"},
+		{HumanClaimAssignedReason("bob", "andy"), "bob"},
+		{HumanClaimAssignedReason("", "andy"), "andy"},
+		{HumanClaimReason("/claim comment", "dana"), "dana"},
+		{HumanClaimReason("hive/claimed-by-human label", "carol"), "carol"},
+	}
+	for _, tc := range cases {
+		if got, ok := ParseHumanClaimReason(tc.reason); !ok || got != tc.want {
+			t.Errorf("ParseHumanClaimReason(%q) = %q, %v; want %q", tc.reason, got, ok, tc.want)
+		}
+	}
+	if got, want := HumanClaimAssignedReason("andy", "andy"), "human claim: assigned by andy"; got != want {
+		t.Errorf("self-assignment reason = %q, want %q", got, want)
+	}
+	if got, want := HumanClaimAssignedReason("bob", "andy"), "human claim: assigned to bob by andy"; got != want {
+		t.Errorf("assignment for someone else = %q, want %q", got, want)
+	}
+}
+
+// ExtendHeld renews the holder's claim without the admission check, so a
+// forge outage during a lease renewal does not let the claim lapse
+// (hivecommons/hive#22701); another holder's claim is left alone.
+func TestExtendHeldSkipsAdmissionCheck(t *testing.T) {
+	l, now := newTestLedger(t, Hooks{})
+	if _, err := l.Claim(Request{Repo: "o/r", Issue: 7, Holder: "bot", HolderID: "c-bot#a", Kind: KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	l.SetAdmissionCheck(func(Request) (string, error) {
+		calls++
+		return "", os.ErrDeadlineExceeded
+	})
+	for i := 0; i < 6; i++ {
+		*now = now.Add(10 * time.Minute)
+		c, ok := l.ExtendHeld(Key("o/r", 7), "c-bot#a")
+		if !ok || c.ExpiresAt != now.Add(DefaultContributorTTL) {
+			t.Fatalf("step %d: ExtendHeld = %+v, %v", i, c, ok)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("ExtendHeld ran the admission check %d times", calls)
+	}
+	if _, ok := l.ExtendHeld(Key("o/r", 7), "someone-else"); ok {
+		t.Fatal("ExtendHeld extended another holder's claim")
+	}
+	*now = now.Add(DefaultContributorTTL)
+	if _, ok := l.ExtendHeld(Key("o/r", 7), "c-bot#a"); ok {
+		t.Fatal("ExtendHeld revived a lapsed claim")
+	}
+}
+
+// ExpireClaims returns the claims it dropped so the release tick can name
+// them (hivecommons/hive#22701).
+func TestExpireClaimsNamesDropped(t *testing.T) {
+	var released []string
+	l, now := newTestLedger(t, Hooks{OnReleased: func(c Claim, reason string) { released = append(released, c.Key()+" "+reason) }})
+	if _, err := l.Claim(Request{Repo: "o/r", Issue: 367, Holder: "bot", HolderID: "c-bot", Kind: KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(DefaultContributorTTL)
+	dropped := l.ExpireClaims()
+	if len(dropped) != 1 || dropped[0].Key() != "o/r#367" || dropped[0].Holder != "bot" {
+		t.Fatalf("ExpireClaims = %+v", dropped)
+	}
+	if len(released) != 1 || released[0] != "o/r#367 "+ReasonExpired {
+		t.Fatalf("OnReleased = %v", released)
+	}
+	if n := l.Expire(); n != 0 {
+		t.Fatalf("Expire after ExpireClaims = %d, want 0", n)
+	}
+}

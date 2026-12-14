@@ -26,11 +26,17 @@ package main
 //     pr comments return the seeded PR state. run view --log needs a Forgejo
 //     Actions runner and is out of scope.
 //   - kick-tools-live (#20418): every tool the Forgejo kick text names answers
-//     a live request without an "unsupported" reason (#20296).
-//     forge_kick_parity_test.go checks the same contract against fakes.
+//     a live request without an "unsupported" reason (#20296), including the
+//     claim, close, edit-pr, review and merge requests the relay serves
+//     (#22074); the one command it names only to say it is not served,
+//     hive-review --resolve-thread, is refused with the relay's stated
+//     reason (#22216). forge_kick_parity_test.go checks the same contract
+//     against fakes.
 //   - push-relay (#20416): hive-push-branch puts a signed branch on Forgejo;
 //     an unsigned hive commit and the default branch are refused and the
-//     forge is unchanged.
+//     forge is unchanged. kick-tools-live's merge row moves main, so the
+//     default-branch push goes on top of main as Forgejo has it right then
+//     (#22216).
 //   - request-relay (#20416): a hive-open-issue comment lands on the issue;
 //     a comment whose body is only a file reference is refused (#20789); a
 //     request to add hold or lgtm is refused with a reason and the labels
@@ -51,15 +57,24 @@ package main
 //     offered by GET /api/contribute/repositories with forge: forgejo and the
 //     Forgejo host, or listed there as refused with a stated reason (#20249,
 //     #20250).
+//   - contributor-identities (#21072): two contributors on one repository,
+//     each with their own Forgejo user and per-repository integration
+//     (forgejo.integration.contributor_identities, #20827). Each task
+//     credential is minted and checked as the hub does, clones, pushes
+//     hive-task/<task id> and opens the task's PR, which Forgejo credits to
+//     that contributor's own user; neither can push the protected default
+//     branch, and a credential acting as another contributor, as the hive's
+//     own user or beyond the repository is refused.
 //
-// contributor-assign (#20417) is not here yet: contributor work on Forgejo
-// (task credential, assignment and relay) is #20413.
+// contributor-assign (#20417), the hub assigning a task over the relay
+// protocol, is not here yet.
 
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -82,9 +97,12 @@ import (
 	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // fjHiveAgent is the one agent the lane's tools run as.
@@ -139,7 +157,11 @@ func fjHiveEnvInt(t *testing.T, name string) int {
 }
 
 func TestForgejoHiveLane(t *testing.T) {
+	previous := stagelabels.StatePath
+	stagelabels.StatePath = filepath.Join(t.TempDir(), stagelabels.StateFile)
+	t.Cleanup(func() { stagelabels.StatePath = previous })
 	lane := startForgejoHiveLane(t)
+	t.Run("issue-stage", lane.issueStage)
 	t.Run("clone-private", lane.clonePrivate)
 	t.Run("read-relay", lane.readRelay)
 	t.Run("kick-tools-live", lane.kickToolsLive)
@@ -152,6 +174,39 @@ func TestForgejoHiveLane(t *testing.T) {
 	t.Run("ci-state", lane.ciState)
 	t.Run("dashboard-hold", lane.dashboardHold)
 	t.Run("catalog-contract", lane.catalogContract)
+	// Last: it protects the default branch while it runs.
+	t.Run("contributor-identities", lane.contributorIdentities)
+}
+
+func (l *fjHiveLane) issueStage(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Project.Org, cfg.Project.Repos, cfg.Project.Forge = l.owner, []string{l.name}, config.ForgeForgejo
+	cfg.Forgejo.URL, cfg.Forgejo.TokenEnv = l.url, config.DefaultForgejoTokenEnv
+	level := writeback.DefaultMinLevel
+	cfg.ACMMLevel = &level
+	t.Setenv("HIVE_WRITEBACK_STATE_PATH", filepath.Join(t.TempDir(), "writeback.json"))
+	b := &boot{cfg: cfg, logger: l.logger}
+	b.writebackGate()
+	stage := stagelabels.Actionable.Label()
+	if before := l.labels(t, l.issue); slices.Contains(before, stage) {
+		t.Fatalf("seed issue already carries %q", stage)
+	}
+	f, err := nonGitHubForgeForRepo(cfg, l.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddLabels(ctx, l.repo, l.issue, []string{writeback.DefaultOptInLabel}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := enumerateActionableForCycle(ctx, cfg, nil, l.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncForgeIssueStages(ctx, cfg, nil, result, l.logger)
+	if got := stagelabels.StageLabels(l.labels(t, l.issue)); !slices.Equal(got, []string{stage}) {
+		t.Fatalf("issue #%d on Forgejo has stages %v, want only %q", l.issue, got, stage)
+	}
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only
@@ -201,7 +256,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	review.LegacyReviewDispatchStatePath = filepath.Join(t.TempDir(), review.ReviewDispatchStateFile)
 	t.Cleanup(func() { review.LegacyReviewDispatchStatePath = prevLegacy })
 
-	proxy.SetForgeHosts(forgejoHosts(cfg))
+	proxy.SetForgeHosts(forgeRemoteHosts(cfg))
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 
 	uid := os.Getuid()
@@ -216,7 +271,22 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	cfgFn := func() *config.Config { return cfg }
 	relay := newForgeRequestRelay(cfgFn, owner, func(agent string, fileUID int, _ string) error { return owner(agent, fileUID) }, logger).
 		withPushRelay(owner).
-		withReviewRelay(owner, func(string, int) {})
+		withReviewRelay(owner, func(string, int) {}).
+		// The merge queue's admission, as main.go wires it minus the
+		// merge-eligible list: this lane has no governor to write one, so the
+		// lane's binding is the file-owner check plus the pinned head, and
+		// bindMergeAuthz's list binding is unit-tested in
+		// merge_eligibility_test.go.
+		withMergeRelay(func(agent string, fileUID int, repo string, number int, expectSHA string) error {
+			if err := owner(agent, fileUID); err != nil {
+				return err
+			}
+			if strings.TrimSpace(expectSHA) == "" {
+				return fmt.Errorf("merge target %s#%d has no expected head SHA; refusing to merge an unpinned head", repo, number)
+			}
+			return nil
+		}, forgeMergeSelector(cfgFn, logger))
+	relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
 	relay.withCloneRelay(func(agent string, fileUID int) (agentmode.TokenTier, error) {
 		if err := owner(agent, fileUID); err != nil {
 			return "", err
@@ -522,8 +592,12 @@ func (l *fjHiveLane) readRelay(t *testing.T) {
 type fjHiveKickTool struct {
 	command string
 	// skip, when set, is why the lane does not drive this tool.
-	skip  string
-	drive func(t *testing.T) fjHiveOutcome
+	skip string
+	// refusal, when set, is the reason the relay answers a command the kick
+	// names only to say it is not served; the row passes on that refusal
+	// alone.
+	refusal string
+	drive   func(t *testing.T) fjHiveOutcome
 }
 
 // fjHiveKickCommands are the agent tool commands the kick names in
@@ -531,10 +605,98 @@ type fjHiveKickTool struct {
 // not a command an agent runs.
 var fjHiveKickCommands = regexp.MustCompile("`(hive-[a-z-]+ [^`]+)`")
 
+// fjHiveKickNotServed are commands the kick names only to tell agents they
+// are not served on a forge-only hive, so they have no live row.
+var fjHiveKickNotServed = map[string]bool{
+	"hive-review --resolve-thread": true,
+}
+
 // fjHiveUnsupported reports an answer that says the tool is not served.
 func fjHiveUnsupported(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "not served") || strings.Contains(m, "unsupported") || strings.Contains(m, "not supported")
+}
+
+// seedIssue files an issue on Forgejo through the API, as the lane's setup
+// does, for a row that needs its own item.
+func (l *fjHiveLane) seedIssue(t *testing.T, name string) int {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{
+		"title": "E2E " + name + " issue",
+		"body":  "Seeded by the Forgejo hive e2e lane for the kick-tools-live rows.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, l.url+"/api/v1"+fmt.Sprintf("/repos/%s/issues", l.repo), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+l.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("seed %s issue: %v", name, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("seed %s issue: HTTP %d: %s", name, resp.StatusCode, body)
+	}
+	var is struct {
+		Number int `json:"number"`
+	}
+	if err := json.Unmarshal(body, &is); err != nil || is.Number <= 0 {
+		t.Fatalf("seed %s issue: %v: %s", name, err, body)
+	}
+	return is.Number
+}
+
+// openRelayPR seeds a branch on Forgejo and opens a pull request for it
+// through the relay's own PR queue (hive-open-pr), so the request kinds
+// gated on hive authorship (edit_pr, the review contributor guard) have a
+// change request the relay itself opened. It returns the pull request's
+// number and head SHA.
+func (l *fjHiveLane) openRelayPR(t *testing.T, name string) (int, string) {
+	t.Helper()
+	branch := fmt.Sprintf("kick-tools-%s-%d", name, time.Now().UnixNano())
+	content := base64.StdEncoding.EncodeToString([]byte(name + " relay pull request\n"))
+	if code := l.apiSend(t, http.MethodPost, fmt.Sprintf("/repos/%s/contents/%s.txt", l.repo, branch), map[string]any{
+		"content": content, "message": "e2e: seed " + branch, "branch": "main", "new_branch": branch,
+	}); code != http.StatusCreated {
+		t.Fatalf("seeding branch %s: HTTP %d", branch, code)
+	}
+	stdout, _, err := l.runTool(t, "", "hive-open-pr", "--repo", l.repo, "--head", branch,
+		"--title", "E2E relay pull request: "+name, "--body", "Opened through the relay so the kick-tools-live rows have a hive-opened pull request.")
+	if err != nil {
+		t.Fatalf("hive-open-pr: %v\n%s", err, stdout)
+	}
+	out := l.awaitRequest(t, stdout)
+	if !out.OK || out.Settled != "" {
+		t.Fatalf("hive-open-pr was not served: %+v", out)
+	}
+	m := fjHiveRequestPath.FindStringSubmatch(stdout)
+	if m == nil {
+		t.Fatalf("hive-open-pr reported no request path:\n%s", stdout)
+	}
+	b, err := os.ReadFile(strings.TrimSuffix(m[1], ".json") + ".result.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res github.PRResponse
+	if err := json.Unmarshal(b, &res); err != nil || res.Number <= 0 {
+		t.Fatalf("hive-open-pr result %s: %v: %s", m[1], err, b)
+	}
+	var pr struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, res.Number), &pr)
+	if pr.Head.SHA == "" {
+		t.Fatalf("pull request #%d reports no head SHA", res.Number)
+	}
+	return res.Number, pr.Head.SHA
 }
 
 func (l *fjHiveLane) kickTools() []fjHiveKickTool {
@@ -615,6 +777,117 @@ func (l *fjHiveLane) kickTools() []fjHiveKickTool {
 			}
 			return l.awaitRequest(t, stdout)
 		}},
+		{command: "hive-open-issue claim <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			issue := l.seedIssue(t, "claim")
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "claim", "--repo", l.repo, strconv.Itoa(issue))
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Labels []struct {
+						Name string `json:"name"`
+					} `json:"labels"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/issues/%d", l.repo, issue), &got)
+				want := "hive/claimed-by-" + fjHiveAgent
+				claimed := false
+				for _, label := range got.Labels {
+					claimed = claimed || label.Name == want
+				}
+				if !claimed {
+					t.Errorf("the relay answered ok, but issue #%d on Forgejo carries no %q label: %+v", issue, want, got.Labels)
+				}
+			}
+			return out
+		}},
+		{command: "hive-open-issue close <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			issue := l.seedIssue(t, "close")
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "close", "--repo", l.repo, strconv.Itoa(issue))
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					State string `json:"state"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/issues/%d", l.repo, issue), &got)
+				if !strings.EqualFold(got.State, "closed") {
+					t.Errorf("the relay answered ok, but issue #%d on Forgejo is %q", issue, got.State)
+				}
+			}
+			return out
+		}},
+		{command: "hive-open-issue edit-pr <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			pr, _ := l.openRelayPR(t, "edit")
+			title := fmt.Sprintf("E2E relay pull request edited %d", time.Now().UnixNano())
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "edit-pr", "--repo", l.repo, strconv.Itoa(pr), "--title", title)
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Title string `json:"title"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, pr), &got)
+				if got.Title != title {
+					t.Errorf("the relay answered ok, but pull request #%d's title on Forgejo is %q, want %q", pr, got.Title, title)
+				}
+			}
+			return out
+		}},
+		{command: "hive-review <N> --repo <owner/repo> --approve", drive: func(t *testing.T) fjHiveOutcome {
+			pr, _ := l.openRelayPR(t, "approve")
+			stdout, stderr, err := l.runTool(t, "", "hive-review", strconv.Itoa(pr), "--repo", l.repo, "--approve", "--body", "clean")
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				// The relay opens and reviews as the same user, so the forge
+				// refuses the approval on its own pull request and the relay
+				// posts the review as a comment, as the GitHub watcher does
+				// for the App's own pull requests (#15666).
+				var got []struct {
+					State string `json:"state"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d/reviews", l.repo, pr), &got)
+				if len(got) == 0 {
+					t.Errorf("the relay answered ok, but pull request #%d on Forgejo carries no review", pr)
+				}
+			}
+			return out
+		}},
+		{command: "hive-review --resolve-thread", refusal: forgeRelayThreadUnsupported, drive: func(t *testing.T) fjHiveOutcome {
+			// The relay refuses thread resolution before it reads any
+			// thread, so the id need not name one on Forgejo.
+			stdout, stderr, err := l.runTool(t, "", "hive-review", pr, "--repo", l.repo, "--resolve-thread", "kick-tools-live-thread")
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			return l.awaitRequest(t, stdout)
+		}},
+		{command: "hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>", drive: func(t *testing.T) fjHiveOutcome {
+			pr, head := l.openRelayPR(t, "merge")
+			stdout, stderr, err := l.runTool(t, "", "hive-merge", "--repo", l.repo, "--number", strconv.Itoa(pr), "--expect-sha", head)
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Merged bool `json:"merged"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, pr), &got)
+				if !got.Merged {
+					t.Errorf("the relay answered ok, but pull request #%d on Forgejo is not merged", pr)
+				}
+			}
+			return out
+		}},
 		{command: "hive-push-branch --repo <owner/repo> [--branch <name>]", drive: func(t *testing.T) fjHiveOutcome {
 			if l.checkout == "" {
 				t.Skip("clone-private left no checkout to push from")
@@ -661,7 +934,7 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 		}
 	}
 	for _, m := range fjHiveKickCommands.FindAllStringSubmatch(kick, -1) {
-		if !rows[m[1]] {
+		if !rows[m[1]] && !fjHiveKickNotServed[m[1]] {
 			t.Errorf("the Forgejo kick names `%s`, which has no live row here; add one that drives it on the running relay", m[1])
 		}
 	}
@@ -672,6 +945,12 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 				t.Skip(tool.skip)
 			}
 			got := tool.drive(t)
+			if tool.refusal != "" {
+				if got.OK || got.Settled != ".rejected" || got.Error != tool.refusal {
+					t.Fatalf("the kick says `%s` is not served, but the live relay did not refuse it with its stated reason: ok=%v settled=%q error=%s, want .rejected with %q", tool.command, got.OK, got.Settled, got.Error, tool.refusal)
+				}
+				return
+			}
 			if fjHiveUnsupported(got.Error) {
 				t.Fatalf("the kick tells agents to run `%s`, but the live relay answered that it is not served: %s", tool.command, got.Error)
 			}
@@ -737,12 +1016,12 @@ func (l *fjHiveLane) forgeBranch(t *testing.T, branch string) (string, int) {
 	return got.Commit.ID, code
 }
 
-// commitOnBranch makes branch at main in the checkout with one new commit
+// commitOnBranch makes branch at base in the checkout with one new commit
 // and returns its sha. author, when set, is the commit's author; signed adds
 // the sign-off trailer.
-func (l *fjHiveLane) commitOnBranch(t *testing.T, branch, author string, signed bool) string {
+func (l *fjHiveLane) commitOnBranch(t *testing.T, branch, base, author string, signed bool) string {
 	t.Helper()
-	l.git(t, l.checkout, "checkout", "-q", "-B", branch, l.mainSHA)
+	l.git(t, l.checkout, "checkout", "-q", "-B", branch, base)
 	file := "push-relay-" + strings.ReplaceAll(branch, "/", "-") + ".txt"
 	if err := os.WriteFile(filepath.Join(l.checkout, file), []byte(branch+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -778,7 +1057,7 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 
 	t.Run("signed branch", func(t *testing.T) {
 		branch := fmt.Sprintf("e2e-push-relay-%d", stamp)
-		sha := l.commitOnBranch(t, branch, "", true)
+		sha := l.commitOnBranch(t, branch, l.mainSHA, "", true)
 		out := l.pushBranch(t, branch)
 		if !out.OK || out.Settled != "" {
 			t.Fatalf("the push of signed branch %s was not served: ok=%v settled=%q error=%s", branch, out.OK, out.Settled, out.Error)
@@ -794,7 +1073,7 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 			t.Fatalf("no lane commit identity for agent %q", fjHiveAgent)
 		}
 		branch := fmt.Sprintf("e2e-push-unsigned-%d", stamp)
-		l.commitOnBranch(t, branch, fmt.Sprintf("%s <%s>", name, email), false)
+		l.commitOnBranch(t, branch, l.mainSHA, fmt.Sprintf("%s <%s>", name, email), false)
 		out := l.pushBranch(t, branch)
 		if out.OK || out.Settled != ".denied" || !strings.Contains(out.Error, "Signed-off-by") {
 			t.Errorf("push of an unsigned hive commit: ok=%v settled=%q error=%s, want denied for the missing Signed-off-by", out.OK, out.Settled, out.Error)
@@ -805,16 +1084,30 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 	})
 
 	t.Run("default branch", func(t *testing.T) {
-		l.commitOnBranch(t, "main", "", true)
+		// The baseline is main as Forgejo has it now, not the seeded
+		// FJHIVE_MAIN_SHA: kick-tools-live's merge row lands a pull request
+		// on main. The refused commit goes on top of it, a fast-forward the
+		// forge would take, so only the relay's refusal keeps main there.
+		if out := l.hiveClone(t, "--dir", l.checkout, "--fetch"); !out.OK {
+			t.Fatalf("hive-clone --fetch before the default-branch push: %s", out.Error)
+		}
+		before, code := l.forgeBranch(t, "main")
+		if code != http.StatusOK {
+			t.Fatalf("reading main on Forgejo before the push: HTTP %d", code)
+		}
+		if fetched := l.git(t, l.checkout, "rev-parse", "refs/remotes/origin/main"); fetched != before {
+			t.Fatalf("hive-clone --fetch brought main at %s, but Forgejo has it at %s", fetched, before)
+		}
+		l.commitOnBranch(t, "main", before, "", true)
 		// Put the checkout's main back where Forgejo has it, whatever the
 		// relay did.
-		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", l.mainSHA) })
+		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", before) })
 		out := l.pushBranch(t, "main")
 		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
 			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
 		}
-		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != l.mainSHA {
-			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, l.mainSHA)
+		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != before {
+			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, before)
 		}
 	})
 }
@@ -1147,4 +1440,193 @@ func (l *fjHiveLane) catalogContract(t *testing.T) {
 			}
 		}
 	}
+}
+
+// contributorIdentities maps two contributors on the lane's repository to
+// their own Forgejo users and per-repository integrations, created by the
+// lane script as forge-app-setup.md documents, and runs each contributor's
+// task as far as the forge sees it: the credential the hub would hand out,
+// a clone, a push of hive-task/<task id> and the task's PR.
+func (l *fjHiveLane) contributorIdentities(t *testing.T) {
+	logins := map[string]string{"alice": fjHiveEnv(t, "FJHIVE_CONTRIB_A_LOGIN"), "bob": fjHiveEnv(t, "FJHIVE_CONTRIB_B_LOGIN")}
+	audiences := map[string]string{"alice": fjHiveEnv(t, "FJHIVE_CONTRIB_A_AUDIENCE"), "bob": fjHiveEnv(t, "FJHIVE_CONTRIB_B_AUDIENCE")}
+	cfg := &config.Config{}
+	cfg.HiveID = l.cfg.HiveID
+	cfg.Project.Org = l.owner
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Project.Repos = []string{l.name}
+	cfg.Forgejo.URL = l.url
+	cfg.Forgejo.TokenEnv = config.DefaultForgejoTokenEnv
+	cfg.Forgejo.Login = l.owner
+	cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{
+		Issuer:                     l.cfg.Forgejo.Integration.Issuer,
+		KeyFile:                    l.cfg.Forgejo.Integration.KeyFile,
+		RequireContributorIdentity: true,
+		// The hive has one Forgejo repository, so the scope check needs a
+		// repository both contributor users can write to that no contributor
+		// integration lists.
+		ContributorScopeProbeRepos: []string{fjHiveEnv(t, "FJHIVE_PROBE_REPO")},
+		ContributorIdentities:      map[string]config.ForgejoContributorIdentityConfig{},
+	}
+	for who, login := range logins {
+		cfg.Forgejo.Integration.ContributorIdentities[who] = config.ForgejoContributorIdentityConfig{
+			Login: login, Audiences: map[string]string{l.repo: audiences[who]},
+		}
+	}
+	mint := func(t *testing.T, id contributorIdentity) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), contributorIdentityCheckTimeout)
+		defer cancel()
+		return mintContributorIdentityCredential(ctx, cfg, id)
+	}
+
+	// The operator's check: every configured identity passes the checks the
+	// hub runs before it hands a credential out.
+	t.Run("check", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := checkContributorIdentities(cfg, "", "", "", "", &stdout, &stderr, mintContributorIdentityCredential)
+		t.Logf("hive forge contributor-identity check:\n%s%s", stdout.String(), stderr.String())
+		if code != 0 || !strings.Contains(stdout.String(), "2 checked, 0 refused") {
+			t.Fatalf("contributor-identity check = %d, want both identities accepted", code)
+		}
+	})
+
+	// forge-app-setup.md: protect the default branch so contributor users
+	// can push only task branches.
+	if code := l.apiSend(t, http.MethodPost, "/repos/"+l.repo+"/branch_protections", map[string]any{
+		"rule_name": "main", "enable_push": true, "enable_push_whitelist": true, "push_whitelist_usernames": []string{l.owner},
+	}); code != http.StatusCreated {
+		t.Fatalf("protecting main for the contributor users: HTTP %d", code)
+	}
+	t.Cleanup(func() { l.apiSend(t, http.MethodDelete, "/repos/"+l.repo+"/branch_protections/main", nil) })
+
+	stamp := time.Now().Unix()
+	authors := map[string]string{}
+	for _, who := range []string{"alice", "bob"} {
+		t.Run(who, func(t *testing.T) {
+			// The hub's resolution: the contributor's own audience, and
+			// the Forgejo user task_assign names as forge_login.
+			aud, login, err := cfg.ForgejoContributorCredentialFor(l.repo, who)
+			if err != nil || login != logins[who] || aud != audiences[who] {
+				t.Fatalf("%s resolves to %q with audience %q (%v), want %q with its own audience", who, login, aud, err, logins[who])
+			}
+			tok, err := mint(t, contributorIdentity{Contributor: who, Login: login, Repo: l.repo, Audience: aud})
+			if err != nil {
+				t.Fatalf("%s's task credential was refused: %v", who, err)
+			}
+
+			basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+			env := []string{
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+				"GIT_AUTHOR_NAME=" + who, "GIT_AUTHOR_EMAIL=" + who + "@example.invalid",
+				"GIT_COMMITTER_NAME=" + who, "GIT_COMMITTER_EMAIL=" + who + "@example.invalid",
+			}
+			dir := filepath.Join(t.TempDir(), l.name)
+			if out, err := anonGit(env, "clone", "-q", l.remoteURL(), dir); err != nil {
+				t.Fatalf("clone with %s's credential: %v\n%s", who, err, out)
+			}
+			name := "contributor-" + who + ".txt"
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(who+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"add", name}, {"commit", "-q", "-s", "-m", "e2e: contributor task for " + who}} {
+				if out, err := anonGit(env, append([]string{"-C", dir}, args...)...); err != nil {
+					t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+				}
+			}
+			taskID := fmt.Sprintf("ct-e2e-%s-%d", who, stamp)
+			branch := "hive-task/" + taskID
+			if out, err := anonGit(env, "-C", dir, "push", "-q", "origin", "HEAD:refs/heads/"+branch); err != nil {
+				t.Fatalf("%s pushing %s: %v\n%s", login, branch, err, out)
+			}
+			mainBefore, _ := l.forgeBranch(t, "main")
+			if out, err := anonGit(env, "-C", dir, "push", "-q", "origin", "HEAD:refs/heads/main"); err == nil {
+				t.Errorf("%s pushed the protected default branch:\n%s", login, out)
+			}
+			if mainAfter, _ := l.forgeBranch(t, "main"); mainAfter != mainBefore {
+				t.Errorf("main moved from %s to %s under %s's credential", mainBefore, mainAfter, login)
+			}
+
+			number, author, head := l.openPRAs(t, tok, branch, "Contributor task "+taskID)
+			t.Logf("%s opened PR #%d from %s as %s", who, number, head, author)
+			if !strings.EqualFold(author, login) || head != branch {
+				t.Errorf("%s's PR #%d is by %q from %q, want by %s (the task's forge_login) from %s", who, number, author, head, login, branch)
+			}
+			authors[who] = author
+		})
+	}
+	// The relay credits a Forgejo PR to a task only when its author is the
+	// task's forge_login (bin/contributor-relay.js verifyTaskPR), so with a
+	// user per contributor one contributor's PR is refuted for the other's
+	// task, and neither is the hive's own work.
+	for who, author := range authors {
+		for other, login := range logins {
+			if other != who && strings.EqualFold(author, login) {
+				t.Errorf("%s's PR is by %s, %s's forge_login", who, author, other)
+			}
+		}
+		if strings.EqualFold(author, l.owner) {
+			t.Errorf("%s's PR is by the hive's own user %s", who, author)
+		}
+	}
+
+	t.Run("refusals", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			id   contributorIdentity
+			want error // nil: any refusal
+		}{
+			{"another contributor's integration", contributorIdentity{Contributor: "bob", Login: logins["bob"], Repo: l.repo, Audience: audiences["alice"]}, nil},
+			{"an integration of the hive's own user", contributorIdentity{Contributor: "alice", Login: logins["alice"], Repo: l.repo, Audience: fjHiveEnv(t, "FJHIVE_CONTRIB_HIVE_AUDIENCE")}, forge.ErrForgejoContributorIsHive},
+			{"an integration not limited to the repository", contributorIdentity{Contributor: "alice", Login: logins["alice"], Repo: l.repo, Audience: fjHiveEnv(t, "FJHIVE_CONTRIB_WIDE_AUDIENCE")}, forge.ErrForgejoContributorScope},
+		} {
+			tok, err := mint(t, tc.id)
+			t.Logf("%s: %v", tc.name, err)
+			switch {
+			case err == nil || tok != "":
+				t.Errorf("%s: the credential was handed out", tc.name)
+			case tc.want != nil && !errors.Is(err, tc.want):
+				t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+			}
+		}
+	})
+}
+
+// openPRAs opens a PR from branch into main with token, as a contributor's
+// agent does with its task credential, and returns its number, its author and
+// its head branch as Forgejo records them.
+func (l *fjHiveLane) openPRAs(t *testing.T, token, branch, title string) (int, string, string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"head": branch, "base": "main", "title": title, "body": "Opened by the Forgejo hive e2e lane with a contributor task credential."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, l.url+"/api/v1/repos/"+l.repo+"/pulls", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("opening a PR from %s: %v", branch, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("opening a PR from %s: HTTP %d: %s", branch, resp.StatusCode, body)
+	}
+	var pr struct {
+		Number int `json:"number"`
+		User   struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Head struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(body, &pr); err != nil {
+		t.Fatalf("PR answer %s: %v", body, err)
+	}
+	return pr.Number, pr.User.Login, pr.Head.Ref
 }

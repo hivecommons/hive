@@ -40,7 +40,7 @@ Routes are installed in `src/cmd/hive/main.go`:
 2. The built-in `litellm` backend resolves in this order: `governor.litellm.local_proxy` first, then an explicit `gateways:` entry named `litellm`, then the legacy `governor.litellm` block or `HIVE_LITELLM_ENDPOINT` (`src/crux/inference/inference.go:37-57`, `src/crux/config/litellm_route.go:67-115`).
 3. `vllm` and `llm-d` use `HIVE_VLLM_ENDPOINT` and `HIVE_LLMD_ENDPOINT` and send no key (`src/cmd/hive/main.go:4350-4366`, `src/cmd/hive/main.go:4514-4520`).
 
-The `GatewayConfig` fields available today are `name`, `kind`, `endpoint`, `api_key_env`, `api_key_file`, `default_model`, `ca_bundle`, `project_id`, `region`, `key_name` and `prices` (`src/crux/config/agent_config.go:606-660`). `kind` is descriptive at runtime: the endpoint is what routes, with `watsonx` the one exception (`src/crux/config/agent_config.go:610-616`). The recognised kinds are `openrouter`, `litellm`, `watsonx` and `custom` (`src/crux/config/agent_runtime.go:762-767`).
+The `GatewayConfig` fields available today are `name`, `kind`, `endpoint`, `api_key_env`, `api_key_file`, `default_model`, `ca_bundle`, `project_id`, `region`, `key_name` and `prices` (`src/crux/config/agent_config.go:613-667`). `kind` is descriptive at runtime: the endpoint is what routes, with `watsonx` the one exception (`src/crux/config/agent_config.go:617-623`). The recognised kinds are `openrouter`, `litellm`, `watsonx` and `custom` (`src/crux/config/agent_runtime.go:762-767`).
 
 ### The bundled LiteLLM, and what "local proxy" means
 
@@ -124,7 +124,7 @@ agents:
     backend: ai-gw
 ```
 
-All keys above exist today (`src/crux/config/agent_config.go:606-660`). Use the model id exactly as the gateway's `/v1/models` returns it; Hive passes it through verbatim.
+All keys above exist today (`src/crux/config/agent_config.go:613-667`). Use the model id exactly as the gateway's `/v1/models` returns it; Hive passes it through verbatim.
 
 To front LiteLLM instead of the model backend directly, point the gateway at the LiteLLM endpoint as its upstream and keep Hive pointed at the gateway. To put the gateway in front of the bundled local proxy, note that `local_proxy: true` makes the translator forward to `127.0.0.1:18445` and wins over any gateway entry for the `litellm` backend (`src/crux/inference/inference.go:50-52`), so a gateway cannot sit in front of the bundled proxy with today's configuration: the loopback hop is fixed. A gateway can sit behind it only by being named as an upstream in `/data/litellm/config.yaml`, which is LiteLLM configuration, not Hive configuration.
 

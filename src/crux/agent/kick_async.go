@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -182,6 +183,18 @@ func (m *Manager) SendKickAsync(name string, message string) (started bool, err 
 	if m.agentSandboxEnabledLocked(agent) {
 		sErr := m.startSandboxKickLocked(agent, message, "sandbox-kick")
 		recordKickFailureLocked(agent, sErr)
+		if errors.Is(sErr, errSandboxAtCapacity) {
+			// Queue an over-cap kick instead of failing it (#21499).
+			_, qerr := m.enqueueKickLocked(name, "", message)
+			m.mu.Unlock()
+			if qerr != nil {
+				return false, qerr
+			}
+			if _, fresh := m.kickDispatches.begin(name); fresh {
+				m.kickDispatches.settle(name, KickPhaseDelivered, "")
+			}
+			return true, nil
+		}
 		m.mu.Unlock()
 		if sErr != nil {
 			return false, sErr
@@ -298,6 +311,7 @@ func (m *Manager) deliverKickAsync(name, message string) (err error) {
 	pane := m.captureVisiblePaneForAgent(agent)
 	if !paneHasCLIMarker(pane) || paneShowsConsentScreen(pane) {
 		consentScreen := paneShowsConsentScreen(pane)
+		backend := effectiveBackend(agent) // read under m.mu; see logCLIRestartBeforeKick
 		m.mu.Unlock()
 		// Answer the bypass consent screen in place: a restart relaunches
 		// into the same screen and the kick never lands (#14307).
@@ -306,8 +320,7 @@ func (m *Manager) deliverKickAsync(name, message string) (err error) {
 				// Same wedge bookkeeping as SendKick — see noteConsentWedge.
 				m.noteConsentWedge(name)
 			}
-			m.logger.Warn("agent CLI crashed or stuck on consent screen, restarting before kick",
-				"name", name, "consent_screen", consentScreen)
+			m.logCLIRestartBeforeKick(name, backend, pane, consentScreen)
 			if err := m.restartForKick(context.Background(), name); err != nil {
 				return fmt.Errorf("failed to restart crashed agent %s: %w", name, err)
 			}

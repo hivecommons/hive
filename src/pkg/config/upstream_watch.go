@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,10 @@ import (
 const (
 	UpstreamSourceReleases = "releases"
 	UpstreamSourcePRs      = "prs"
+	// UpstreamSourceCommits watches one upstream branch's direct commits and
+	// files a single rolling sync issue for the ones that did not arrive as
+	// a merged pull request or release.
+	UpstreamSourceCommits = "commits"
 
 	DefaultUpstreamWatchInterval = 6 * time.Hour
 	DefaultUpstreamWatchLabel    = "upstream/port"
@@ -34,11 +39,21 @@ type UpstreamWatchRepo struct {
 	// Upstream is the owner/repo this repo follows. Empty means it is resolved
 	// from the GitHub fork parent at runtime; an explicit value wins.
 	Upstream string `yaml:"upstream,omitempty" json:"upstream,omitempty"`
-	// Sources selects what to watch: "releases", "prs". Empty means both.
+	// Sources selects what to watch: "releases", "prs", "commits". Empty
+	// means releases and prs (the pre-commits default).
 	Sources []string `yaml:"sources,omitempty" json:"sources,omitempty"`
+	// Branch is the upstream branch the "commits" source watches. Empty
+	// means the upstream's default branch.
+	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
 	// PRLabels restricts merged PRs to those carrying one of these labels.
 	// Empty means all merged PRs.
 	PRLabels []string `yaml:"pr_labels,omitempty" json:"pr_labels,omitempty"`
+	// ExcludePaths are path globs for upstream files the fork keeps but does
+	// not support, in the auto_merge.human_merge_paths syntax ("dir/**" for a
+	// whole directory). A touched file that matches one does not count toward
+	// applicability, so an upstream change touching only such files is
+	// skipped instead of filed. Empty means no exclusions.
+	ExcludePaths []string `yaml:"exclude_paths,omitempty" json:"exclude_paths,omitempty"`
 	// MaxIssuesPerRun caps issues filed per run. Zero means no cap.
 	MaxIssuesPerRun int `yaml:"max_issues_per_run,omitempty" json:"max_issues_per_run,omitempty"`
 	// Label is applied to filed issues. Empty means DefaultUpstreamWatchLabel.
@@ -47,6 +62,27 @@ type UpstreamWatchRepo struct {
 	// instead of the fork's last commit in common with its upstream. It is
 	// ignored once the fork has upstream-watch history.
 	StartFrom string `yaml:"start_from,omitempty" json:"start_from,omitempty"`
+	// Candidates turns on the reverse direction (hivecommons/hive#23142):
+	// merged hive-authored fix PRs in the fork whose code-only diff still
+	// applies to the upstream default branch are labelled
+	// UpstreamCandidateLabel. Nothing is written to the upstream. Off by
+	// default.
+	Candidates bool `yaml:"candidates,omitempty" json:"candidates,omitempty"`
+	// CandidatesSince (YYYY-MM-DD) is the merge date the candidates backfill
+	// starts from. Empty means StartFrom, else the fork point. Changing it
+	// restarts the scan from the new date; PRs already checked are not
+	// checked again.
+	CandidatesSince string `yaml:"candidates_since,omitempty" json:"candidates_since,omitempty"`
+}
+
+// UpstreamCandidateLabel is the label the candidates pass puts on a merged
+// fork fix PR whose change the upstream still lacks.
+const UpstreamCandidateLabel = "upstream-candidate"
+
+// CandidatesSinceTime returns candidates_since as 00:00 UTC on that date; ok
+// is false when it is unset or not a valid YYYY-MM-DD date.
+func (r UpstreamWatchRepo) CandidatesSinceTime() (time.Time, bool) {
+	return parseUpstreamWatchDate(r.CandidatesSince)
 }
 
 // UpstreamWatchStartFromLayout is the date layout start_from is written in.
@@ -55,7 +91,11 @@ const UpstreamWatchStartFromLayout = time.DateOnly
 // StartFromTime returns start_from as 00:00 UTC on that date; ok is false
 // when it is unset or not a valid YYYY-MM-DD date.
 func (r UpstreamWatchRepo) StartFromTime() (time.Time, bool) {
-	raw := strings.TrimSpace(r.StartFrom)
+	return parseUpstreamWatchDate(r.StartFrom)
+}
+
+func parseUpstreamWatchDate(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return time.Time{}, false
 	}
@@ -67,6 +107,21 @@ func (r UpstreamWatchRepo) StartFromTime() (time.Time, bool) {
 }
 
 var upstreamSources = []string{UpstreamSourceReleases, UpstreamSourcePRs}
+
+// WantsSource reports whether the config enables name. An empty Sources list
+// enables releases and prs only; commits is opt-in because it can file work
+// for every direct push to the watched branch.
+func (r UpstreamWatchRepo) WantsSource(name string) bool {
+	if len(r.Sources) == 0 {
+		return name == UpstreamSourceReleases || name == UpstreamSourcePRs
+	}
+	for _, s := range r.Sources {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
 
 func (c *Config) applyUpstreamWatchDefaults() {
 	w := &c.UpstreamWatch
@@ -112,16 +167,32 @@ func (c *Config) validateUpstreamWatch() error {
 			return fmt.Errorf("upstream_watch.repos[%s]: invalid upstream %q (must be owner/repo)", key, r.Upstream)
 		}
 		for _, s := range r.Sources {
-			if s != UpstreamSourceReleases && s != UpstreamSourcePRs {
-				return fmt.Errorf("upstream_watch.repos[%s]: invalid source %q (must be %s or %s)", key, s, UpstreamSourceReleases, UpstreamSourcePRs)
+			if s != UpstreamSourceReleases && s != UpstreamSourcePRs && s != UpstreamSourceCommits {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid source %q (must be %s, %s or %s)", key, s, UpstreamSourceReleases, UpstreamSourcePRs, UpstreamSourceCommits)
 			}
+		}
+		if branch := strings.TrimSpace(r.Branch); branch != "" && !validUpstreamBranch(branch) {
+			return fmt.Errorf("upstream_watch.repos[%s]: invalid branch %q", key, r.Branch)
 		}
 		if r.MaxIssuesPerRun < 0 {
 			return fmt.Errorf("upstream_watch.repos[%s]: max_issues_per_run must be positive, got %d", key, r.MaxIssuesPerRun)
 		}
+		for _, p := range r.ExcludePaths {
+			if strings.TrimSpace(p) == "" {
+				return fmt.Errorf("upstream_watch.repos[%s]: exclude_paths must not contain a blank pattern", key)
+			}
+			if _, err := path.Match(p, ""); err != nil {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid exclude_paths pattern %q: %v", key, p, err)
+			}
+		}
 		if strings.TrimSpace(r.StartFrom) != "" {
 			if _, ok := r.StartFromTime(); !ok {
 				return fmt.Errorf("upstream_watch.repos[%s]: invalid start_from %q (must be a YYYY-MM-DD date)", key, r.StartFrom)
+			}
+		}
+		if strings.TrimSpace(r.CandidatesSince) != "" {
+			if _, ok := r.CandidatesSinceTime(); !ok {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid candidates_since %q (must be a YYYY-MM-DD date)", key, r.CandidatesSince)
 			}
 		}
 	}
@@ -131,6 +202,23 @@ func (c *Config) validateUpstreamWatch() error {
 func validOwnerRepo(s string) bool {
 	owner, repo, ok := strings.Cut(s, "/")
 	return ok && owner != "" && repo != "" && !strings.ContainsAny(s, " \t") && strings.Count(s, "/") == 1
+}
+
+// validUpstreamBranch applies git's own ref-name rules to a configured
+// branch: no whitespace, control characters, ~^:?*[\ or "..", and no leading
+// or trailing slash.
+func validUpstreamBranch(b string) bool {
+	if b == "" || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+		strings.Contains(b, "//") || strings.Contains(b, "..") || strings.Contains(b, "@{") ||
+		strings.HasSuffix(b, ".lock") {
+		return false
+	}
+	for _, r := range b {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // ApplyUpstreamWatchDefaults fills the upstream_watch defaults the loader

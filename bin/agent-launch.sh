@@ -102,7 +102,7 @@ export HIVE_AGENT_ID="${AGENT_SESSION_NAME:-unknown}"
 # NOTE: HIVE_GITHUB_TOKEN (the shared full installation token) is deliberately
 # NOT in this list — agents authenticate with their per-agent SCOPED token via
 # the gh wrapper, never the full token (audit H3 follow-up).
-for var in HIVE_AGENT HIVE_AGENT_DISPLAY_NAME HIVE_ACMM_LEVEL HIVE_ID HIVE_SHA HIVE_ADVISORY_ISSUE; do
+for var in HIVE_AGENT HIVE_AGENT_DISPLAY_NAME HIVE_PLAIN_TEXT_AGENT_FOOTER HIVE_ACMM_LEVEL HIVE_ID HIVE_SHA HIVE_ADVISORY_ISSUE; do
   [[ -n "${!var:-}" ]] && export "$var"
 done
 

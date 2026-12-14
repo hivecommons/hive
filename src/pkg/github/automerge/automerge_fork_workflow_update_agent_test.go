@@ -129,8 +129,8 @@ func assertForkWorkflowUpdateAsk(t *testing.T, text string) {
 // adoption note will ever speak for a fork head the hive cannot adopt. The
 // hive cannot adopt it (the base sync carries a workflow file the App
 // cannot push to the fork, and fork code is never moved into the base
-// repository), so after the 072 dwell since the nudge it goes to a person
-// with the #17549 note naming the update.
+// repository), so with its author away past the adoption clock it goes to a
+// person with the #17549 note naming the update (hivecommons/hive#23077).
 func TestForkWorkflowUpdateAgentPRNudgedThenEscalated(t *testing.T) {
 	for name, presence := range map[string]ContributorPresence{
 		"offline relay":       {Registered: true, Online: false},
@@ -171,16 +171,15 @@ func TestForkWorkflowUpdateAgentPRNudgedThenEscalated(t *testing.T) {
 				t.Fatalf("fork PR adopted or parked early: comments=%v pulls=%v refs=%v", h.api.comments, h.adopt.pulls, h.adopt.refs)
 			}
 
-			h.clock.advance(23 * time.Hour)
+			// The author is away past the adoption clock and the hive cannot
+			// adopt: the next pass hands the PR to a person rather than
+			// waiting out the 072 dwell (hivecommons/hive#23077). The fork
+			// escalation is armed for this head, so it hands the PR on with
+			// its own note; the stage-record fallback stands aside.
+			h.clock.advance(5 * time.Minute)
 			observeFWU(h, forkPR(7, "aaa", returned...), fwuApprove)
-			stageIs(stagelabels.ReturnedToContributor, "before the dwell")
-
-			h.clock.advance(time.Hour)
-			observeFWU(h, forkPR(7, "aaa", returned...), fwuApprove)
-			// The fork escalation is armed for this head, so it hands the PR
-			// on with its own note; the stage-record fallback stands aside.
 			want := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
-			if rec := stageIs(stagelabels.NeedsDecision, "past the dwell"); rec.Reason != want {
+			if rec := stageIs(stagelabels.NeedsDecision, "author away"); rec.Reason != want {
 				t.Fatalf("reason %q, want %q", rec.Reason, want)
 			}
 			notes := stalledComments(h.api)
@@ -556,5 +555,24 @@ func TestForkWorkflowUpdatePersonPRStaysAt085(t *testing.T) {
 	}
 	if len(api.comments) != 1 || !strings.HasPrefix(api.comments[0], stagelabels.DecisionCommentMarker) || !strings.Contains(api.comments[0], decisionCause(autoMergeReasonForkWorkflowUpdate)) {
 		t.Fatalf("085 entry comment = %q", api.comments)
+	}
+}
+
+// hivecommons/hive#22742: the hub's requeue of lost rework holds only the
+// stored lane reason. ReasonDiagnosis renders it as the nudge does, and
+// fork-workflow-update reads as the ask, never the bare code.
+func TestReasonDiagnosisRendersStoredReason(t *testing.T) {
+	checks, asks := ReasonDiagnosis(autoMergeReasonForkWorkflowUpdate)
+	if checks != nil || !reflect.DeepEqual(asks, []string{forkWorkflowUpdateAsk}) {
+		t.Fatalf("fork-workflow-update: checks=%v asks=%v, want the ask in words", checks, asks)
+	}
+	if checks, asks := ReasonDiagnosis("check-failing:build"); !reflect.DeepEqual(checks, []string{"build"}) || asks != nil {
+		t.Fatalf("check-failing: checks=%v asks=%v", checks, asks)
+	}
+	if _, asks := ReasonDiagnosis("label:needs-rebase"); !reflect.DeepEqual(asks, []string{"the branch conflicts with the base and needs a rebase"}) {
+		t.Fatalf("needs-rebase: asks=%v", asks)
+	}
+	if checks, asks := ReasonDiagnosis(""); checks != nil || asks != nil {
+		t.Fatalf("empty reason: checks=%v asks=%v", checks, asks)
 	}
 }

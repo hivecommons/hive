@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -58,6 +59,9 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 			stageEngine.opts.WorkflowLabelGC = func() bool { return cfg.Workflow.LabelGCEnabled() }
 			stageEngine.opts.StickyLabels = stageengine.OpenStickyLabels(filepath.Join(wfstore.Root(cfg.Data.WorkflowsDir), stageengine.StickyLabelFile))
 			stageEngine.opts.StickyLabelRemoval = func() bool { return cfg.Workflow.StickyLabelRemovalEnabled() }
+			// governor.labels.stage.debounce (hivecommons/hive#22942), read
+			// live so a reload takes effect on the next pass.
+			stageEngine.opts.StageLabelDebounce = func() time.Duration { return cfg.Governor.Labels.Stage.StageLabelDebounce() }
 		}
 	})
 	return stageEngine.opts
@@ -108,8 +112,14 @@ func stageEngineConfiguredMode(cfg *config.Config) stageengine.Mode {
 // it on the first call (cmd/hive's boot calls this once so the instance
 // exists before either sweep runs).
 func stageEngineReconciler(cfg *config.Config, client *github.Client, logger *slog.Logger) stageengine.Reconciler {
+	if cfg.AllReposOffGitHub() {
+		return forgeOnlyStageReconciler(cfg, logger)
+	}
 	if client == nil {
 		return nil
+	}
+	if hiveMixesForges(cfg) {
+		client.SetStageLabelerFor(forgeStageSelector(cfg, client.WritebackGate()))
 	}
 	return client.StageReconciler(stagelabels.Shared(), stageEngineOptions(cfg, logger), logger)
 }
@@ -125,10 +135,7 @@ func syncStageEngineMode(cfg *config.Config, client *github.Client, logger *slog
 
 // stageEngineStatus is the dashboard's stageEngine status block.
 func stageEngineStatus(cfg *config.Config, client *github.Client, logger *slog.Logger) stageengine.Status {
-	var r stageengine.Reconciler
-	if client != nil {
-		r = stageEngineReconciler(cfg, client, logger)
-	}
+	r := stageEngineReconciler(cfg, client, logger)
 	st := stageengine.StatusOf(r, stageengine.DefaultCounters())
 	if st.Mode == "" {
 		st.Mode = stageEngineConfiguredMode(cfg).String()

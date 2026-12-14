@@ -10,7 +10,10 @@ import (
 )
 
 // lockedBuffer is a goroutine-safe bytes.Buffer for capturing slog output
-// written from the hub's HandleWS goroutine.
+// written from other goroutines. A test that swaps the process-wide
+// slog.Default must capture into one: goroutines other tests leave running
+// (a session queue worker, a hub) log through it concurrently, and a plain
+// bytes.Buffer races the test's own reads (hivecommons/hive#22861).
 type lockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -26,6 +29,12 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func (b *lockedBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
 
 // TestContributeWS14163_AbnormalClosureIsNotAWarn: a contributor socket that

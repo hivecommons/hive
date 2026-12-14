@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Meeting attendee persona (hivecommons/hive#18391, #18392): the name,
@@ -20,6 +21,18 @@ import (
 const (
 	MeetingsPersonaHumorLight = "light"
 	MeetingsPersonaHumorOff   = "off"
+)
+
+// Persona 1:1 modes (meetings.persona.one_on_one): whether the persona
+// answers without her name when the meeting is just her and one person.
+const (
+	// MeetingsPersonaOneOnOneAuto: 1:1 exactly when one non-bot human is in
+	// the meeting (companion meetings always are).
+	MeetingsPersonaOneOnOneAuto = "auto"
+	// MeetingsPersonaOneOnOneAlways: every meeting is a 1:1.
+	MeetingsPersonaOneOnOneAlways = "always"
+	// MeetingsPersonaOneOnOneNever: her name is always required.
+	MeetingsPersonaOneOnOneNever = "never"
 )
 
 // Persona voice types. They describe the persona (intro, self-description,
@@ -53,6 +66,38 @@ const (
 	// DefaultMeetingsPersonaStaleS drops a room question not answered within
 	// this many seconds.
 	DefaultMeetingsPersonaStaleS = 60
+	// DefaultMeetingsPersonaOneOnOne is the default 1:1 mode: detect from
+	// the meeting's participants.
+	DefaultMeetingsPersonaOneOnOne = MeetingsPersonaOneOnOneAuto
+	// DefaultMeetingsPersonaWeatherSlotS is how long a weather question that
+	// named no place waits for the speaker's next line to name the city.
+	DefaultMeetingsPersonaWeatherSlotS = 60
+	// DefaultMeetingsPersonaDesignContextTurns is how many recent
+	// substantive turns a design request sees
+	// (meetings.persona.design_context_turns).
+	DefaultMeetingsPersonaDesignContextTurns = 12
+	// DefaultMeetingsPersonaDesignThreadIdleS is how long after a design
+	// turn the conversation still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s). Past it, a later question is
+	// a new request, not a design follow-up.
+	DefaultMeetingsPersonaDesignThreadIdleS = 180
+	// DefaultMeetingsPersonaGapsEnabled turns the unanswered-question
+	// feedback loop on by default.
+	DefaultMeetingsPersonaGapsEnabled = true
+	// DefaultMeetingsPersonaGapsMaxRows bounds the stored knowledge gaps.
+	DefaultMeetingsPersonaGapsMaxRows = 500
+
+	// Betty continual-improvement loop defaults (meetings.persona.improve).
+	// The loop only records runtime signals and files evidence-bearing
+	// issues; it never edits prompts, config or knowledge.
+	DefaultMeetingsImproveEnabled      = true
+	DefaultMeetingsImproveIntervalHour = 24
+	DefaultMeetingsImproveWindowDays   = 14
+	DefaultMeetingsImproveBackoffDays  = 14
+	DefaultMeetingsImproveMaxPerPass   = 2
+	DefaultMeetingsImproveMaxPerDay    = 3
+	DefaultMeetingsImproveMinEvidence  = 2
+	DefaultMeetingsImproveSlowMS       = 7000
 
 	// DefaultMeetingsConsentTextNoPersona is the consent notice when the
 	// persona is turned off.
@@ -300,13 +345,45 @@ const (
 	MeetingsPersonaLeavePhrasesEnv  = "HIVE_MEETINGS_PERSONA_LEAVE_PHRASES"
 	MeetingsPersonaHumorEnv         = "HIVE_MEETINGS_PERSONA_HUMOR"
 	MeetingsPersonaSearxngURLEnv    = "HIVE_MEETINGS_PERSONA_SEARXNG_URL"
-	MeetingsPersonaPer10mEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
-	MeetingsPersonaMinGapEnv        = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
-	MeetingsPersonaPerMeetingEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
-	MeetingsPersonaAnswerWaitEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
-	MeetingsPersonaMinConfEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
-	MeetingsPersonaQueueDepthEnv    = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
-	MeetingsPersonaStaleEnv         = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaMeetingHistoryEnv turns the persona's meeting-history
+	// answers on (off by default).
+	MeetingsPersonaMeetingHistoryEnv = "HIVE_MEETINGS_PERSONA_MEETING_HISTORY"
+	// MeetingsPersonaOneOnOneEnv sets the 1:1 mode (auto, always, never).
+	MeetingsPersonaOneOnOneEnv = "HIVE_MEETINGS_PERSONA_ONE_ON_ONE"
+	// MeetingsPersonaWeatherSlotEnv sets how long (seconds) a weather
+	// question waits for its city.
+	MeetingsPersonaWeatherSlotEnv = "HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S"
+	// MeetingsPersonaDesignContextTurnsEnv sets how many recent substantive
+	// turns a design request sees (meetings.persona.design_context_turns).
+	MeetingsPersonaDesignContextTurnsEnv = "HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS"
+	// MeetingsPersonaDesignThreadIdleEnv sets how long (seconds) after a
+	// design turn the thread still counts as active
+	// (meetings.persona.design_thread_idle_s).
+	MeetingsPersonaDesignThreadIdleEnv = "HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S"
+	MeetingsPersonaPer10mEnv           = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_10M"
+	MeetingsPersonaMinGapEnv           = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_GAP_S"
+	MeetingsPersonaPerMeetingEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_PER_MEETING"
+	MeetingsPersonaAnswerWaitEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_ANSWER_WAIT_S"
+	MeetingsPersonaMinConfEnv          = "HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE"
+	MeetingsPersonaQueueDepthEnv       = "HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH"
+	MeetingsPersonaStaleEnv            = "HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S"
+	// MeetingsPersonaGapsEnabledEnv turns the unanswered-question feedback
+	// loop off or on (meetings.persona.gaps.enabled, default on).
+	MeetingsPersonaGapsEnabledEnv = "HIVE_MEETINGS_PERSONA_GAPS_ENABLED"
+	// MeetingsPersonaGapsMaxRowsEnv overrides the gap store cap.
+	MeetingsPersonaGapsMaxRowsEnv = "HIVE_MEETINGS_PERSONA_GAPS_MAX_ROWS"
+	// MeetingsPersonaGapsIssueRepoEnv sets the repo gap issues are filed in.
+	MeetingsPersonaGapsIssueRepoEnv = "HIVE_MEETINGS_PERSONA_GAPS_ISSUE_REPO"
+	// Betty continual-improvement loop (meetings.persona.improve).
+	MeetingsPersonaImproveEnabledEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED"
+	MeetingsPersonaImproveIntervalEnv    = "HIVE_MEETINGS_PERSONA_IMPROVE_INTERVAL_HOURS"
+	MeetingsPersonaImproveWindowEnv      = "HIVE_MEETINGS_PERSONA_IMPROVE_WINDOW_DAYS"
+	MeetingsPersonaImproveBackoffEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_BACKOFF_DAYS"
+	MeetingsPersonaImproveMaxEachEnv     = "HIVE_MEETINGS_PERSONA_IMPROVE_MAX_PER_PASS"
+	MeetingsPersonaImproveMaxPerDayEnv   = "HIVE_MEETINGS_PERSONA_IMPROVE_MAX_PER_DAY"
+	MeetingsPersonaImproveMinEvidenceEnv = "HIVE_MEETINGS_PERSONA_IMPROVE_MIN_EVIDENCE"
+	MeetingsPersonaImproveSlowMSEnv      = "HIVE_MEETINGS_PERSONA_IMPROVE_SLOW_MS"
+	MeetingsPersonaImproveRepoEnv        = "HIVE_MEETINGS_PERSONA_IMPROVE_REPO"
 )
 
 // MeetingsPersonaConfig is meetings.persona. Empty fields take the preset's
@@ -352,6 +429,177 @@ type MeetingsPersonaConfig struct {
 	// answers (JSON output), for example
 	// http://searxng.meetings.svc.cluster.local:8080. Empty means no web search.
 	SearxngURL string `yaml:"searxng_url,omitempty" json:"searxng_url,omitempty"`
+	// MeetingHistory lets the persona answer meeting-history questions
+	// ("what happened in the last meeting?", "what did we decide?") from
+	// the hive's meeting store: the ended meetings' records (title, day,
+	// outcome) and their notes. Nil or false keeps the default: nothing of
+	// one meeting is quoted to another meeting's participants
+	// (hivecommons/hive#18799).
+	MeetingHistory *bool `yaml:"meeting_history,omitempty" json:"meeting_history,omitempty"`
+	// OneOnOne is the 1:1 mode: "auto" (default, one non-bot human in the
+	// meeting and every utterance is for the persona), "always" or "never".
+	OneOnOne string `yaml:"one_on_one,omitempty" json:"one_on_one,omitempty"`
+	// WeatherSlotS is how long a weather question that named no place waits
+	// for the speaker's next line to name the city (meetings.persona.weather_slot_s).
+	WeatherSlotS int `yaml:"weather_slot_s,omitempty" json:"weather_slot_s,omitempty"`
+	// DesignContextTurns is how many recent substantive turns a design
+	// request sees (meetings.persona.design_context_turns).
+	DesignContextTurns int `yaml:"design_context_turns,omitempty" json:"design_context_turns,omitempty"`
+	// DesignThreadIdleS is how long after a design turn the conversation
+	// still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s).
+	DesignThreadIdleS int `yaml:"design_thread_idle_s,omitempty" json:"design_thread_idle_s,omitempty"`
+	// Gaps is the unanswered-question feedback loop: a question the persona
+	// cannot answer is recorded as a knowledge gap and filed as work that
+	// fills it.
+	Gaps MeetingsPersonaGaps `yaml:"gaps,omitempty" json:"gaps,omitzero"`
+	// Improve is Betty's continual-improvement loop: it records runtime
+	// signals per meeting turn, clusters the bad ones, and files
+	// evidence-bearing improvement issues. It never edits prompts, config
+	// or knowledge.
+	Improve MeetingsPersonaImprove `yaml:"improve,omitempty" json:"improve,omitzero"`
+}
+
+// MeetingsPersonaImprove is meetings.persona.improve. Zero means the
+// default for each field.
+type MeetingsPersonaImprove struct {
+	// Enabled turns the loop on. Nil defaults true when the persona is on.
+	Enabled       *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	IntervalHours int   `yaml:"interval_hours,omitempty" json:"interval_hours,omitempty"`
+	WindowDays    int   `yaml:"window_days,omitempty" json:"window_days,omitempty"`
+	BackoffDays   int   `yaml:"backoff_days,omitempty" json:"backoff_days,omitempty"`
+	MaxPerPass    int   `yaml:"max_per_pass,omitempty" json:"max_per_pass,omitempty"`
+	MaxPerDay     int   `yaml:"max_per_day,omitempty" json:"max_per_day,omitempty"`
+	MinEvidence   int   `yaml:"min_evidence,omitempty" json:"min_evidence,omitempty"`
+	SlowMS        int   `yaml:"slow_ms,omitempty" json:"slow_ms,omitempty"`
+	// Repo is where improvement issues are filed; empty uses the meetings
+	// action default repo, then the first monitored repo.
+	Repo string `yaml:"repo,omitempty" json:"repo,omitempty"`
+}
+
+// ResolvedMeetingsImprove is the effective meetings.persona.improve.
+type ResolvedMeetingsImprove struct {
+	Enabled     bool
+	Interval    time.Duration
+	Window      time.Duration
+	Backoff     time.Duration
+	MaxPerPass  int
+	MaxPerDay   int
+	MinEvidence int
+	SlowMS      int64
+	Repo        string
+}
+
+// IsImproveEnabled reports whether the loop is on: env, then
+// meetings.persona.improve.enabled, default true.
+func (p MeetingsPersonaImprove) IsEnabled() bool {
+	if v, ok := parseBoolEnv(MeetingsPersonaImproveEnabledEnv); ok {
+		return v
+	}
+	return p.Enabled == nil || *p.Enabled
+}
+
+// Resolve returns the effective improvement settings.
+func (p MeetingsPersonaImprove) Resolve() ResolvedMeetingsImprove {
+	return ResolvedMeetingsImprove{
+		Enabled:     p.IsEnabled(),
+		Interval:    time.Duration(meetingsEnvInt(MeetingsPersonaImproveIntervalEnv, p.IntervalHours, DefaultMeetingsImproveIntervalHour)) * time.Hour,
+		Window:      time.Duration(meetingsEnvInt(MeetingsPersonaImproveWindowEnv, p.WindowDays, DefaultMeetingsImproveWindowDays)) * 24 * time.Hour,
+		Backoff:     time.Duration(meetingsEnvInt(MeetingsPersonaImproveBackoffEnv, p.BackoffDays, DefaultMeetingsImproveBackoffDays)) * 24 * time.Hour,
+		MaxPerPass:  meetingsEnvInt(MeetingsPersonaImproveMaxEachEnv, p.MaxPerPass, DefaultMeetingsImproveMaxPerPass),
+		MaxPerDay:   meetingsEnvInt(MeetingsPersonaImproveMaxPerDayEnv, p.MaxPerDay, DefaultMeetingsImproveMaxPerDay),
+		MinEvidence: meetingsEnvInt(MeetingsPersonaImproveMinEvidenceEnv, p.MinEvidence, DefaultMeetingsImproveMinEvidence),
+		SlowMS:      int64(meetingsEnvInt(MeetingsPersonaImproveSlowMSEnv, p.SlowMS, DefaultMeetingsImproveSlowMS)),
+		Repo:        strings.Trim(strings.TrimSpace(meetingsEnvString(MeetingsPersonaImproveRepoEnv, p.Repo, "")), "/"),
+	}
+}
+
+// MeetingsImproveIntBound is one integer meetings.persona.improve knob:
+// its key under meetings.persona.improve, default and inclusive bounds.
+// Zero in hive.yaml (or an unset key) means the default.
+type MeetingsImproveIntBound struct {
+	Key     string `json:"key"`
+	Default int    `json:"default"`
+	Min     int    `json:"min"`
+	Max     int    `json:"max"`
+}
+
+// MeetingsImproveIntBounds lists the integer meetings.persona.improve
+// knobs in the order the settings tab shows them.
+func MeetingsImproveIntBounds() []MeetingsImproveIntBound {
+	return []MeetingsImproveIntBound{
+		{Key: "interval_hours", Default: DefaultMeetingsImproveIntervalHour, Min: 1, Max: 168},
+		{Key: "window_days", Default: DefaultMeetingsImproveWindowDays, Min: 1, Max: 90},
+		{Key: "backoff_days", Default: DefaultMeetingsImproveBackoffDays, Min: 1, Max: 365},
+		{Key: "max_per_pass", Default: DefaultMeetingsImproveMaxPerPass, Min: 1, Max: 20},
+		{Key: "max_per_day", Default: DefaultMeetingsImproveMaxPerDay, Min: 1, Max: 50},
+		{Key: "min_evidence", Default: DefaultMeetingsImproveMinEvidence, Min: 1, Max: 100},
+		{Key: "slow_ms", Default: DefaultMeetingsImproveSlowMS, Min: 500, Max: 120000},
+	}
+}
+
+// IntValues returns the configured (not resolved) integer knobs keyed by
+// MeetingsImproveIntBound.Key.
+func (p MeetingsPersonaImprove) IntValues() map[string]int {
+	return map[string]int{
+		"interval_hours": p.IntervalHours,
+		"window_days":    p.WindowDays,
+		"backoff_days":   p.BackoffDays,
+		"max_per_pass":   p.MaxPerPass,
+		"max_per_day":    p.MaxPerDay,
+		"min_evidence":   p.MinEvidence,
+		"slow_ms":        p.SlowMS,
+	}
+}
+
+// IntValues returns the effective integer knobs keyed by
+// MeetingsImproveIntBound.Key, in the units hive.yaml uses.
+func (i ResolvedMeetingsImprove) IntValues() map[string]int {
+	return map[string]int{
+		"interval_hours": int(i.Interval / time.Hour),
+		"window_days":    int(i.Window / (24 * time.Hour)),
+		"backoff_days":   int(i.Backoff / (24 * time.Hour)),
+		"max_per_pass":   i.MaxPerPass,
+		"max_per_day":    i.MaxPerDay,
+		"min_evidence":   i.MinEvidence,
+		"slow_ms":        int(i.SlowMS),
+	}
+}
+
+// Validate checks meetings.persona.improve: every configured and effective
+// (env included) integer knob within MeetingsImproveIntBounds, and repo
+// as owner/repo.
+func (p MeetingsPersonaImprove) Validate() error {
+	i := p.Resolve()
+	raw, eff := p.IntValues(), i.IntValues()
+	for _, b := range MeetingsImproveIntBounds() {
+		if v := raw[b.Key]; v < 0 {
+			return fmt.Errorf("meetings.persona.improve.%s must not be negative (got %d)", b.Key, v)
+		} else if v > 0 && (v < b.Min || v > b.Max) {
+			return fmt.Errorf("meetings.persona.improve.%s must be between %d and %d (got %d)", b.Key, b.Min, b.Max, v)
+		}
+		if v := eff[b.Key]; v < b.Min || v > b.Max {
+			return fmt.Errorf("meetings.persona.improve.%s must be between %d and %d (got %d)", b.Key, b.Min, b.Max, v)
+		}
+	}
+	if i.Repo != "" {
+		if owner, repo, ok := strings.Cut(i.Repo, "/"); !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+			return fmt.Errorf("meetings.persona.improve.repo %q is not owner/repo", i.Repo)
+		}
+	}
+	return nil
+}
+
+// MeetingsPersonaGaps is meetings.persona.gaps. Empty fields take the
+// defaults: enabled, and DefaultMeetingsPersonaGapsMaxRows.
+type MeetingsPersonaGaps struct {
+	// Enabled turns the feedback loop on. Nil defaults true.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MaxRows bounds the stored gaps.
+	MaxRows int `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`
+	// IssueRepo is the owner/repo gap issues are filed in; empty falls back
+	// to the hive's primary/advisory repo.
+	IssueRepo string `yaml:"issue_repo,omitempty" json:"issue_repo,omitempty"`
 }
 
 // MeetingsPersonaUnprompted is meetings.persona.unprompted. Zero means the
@@ -382,7 +630,34 @@ type ResolvedMeetingsPersona struct {
 	LeavePhrases  []string
 	Humor         string
 	SearxngURL    string
-	Unprompted    MeetingsPersonaUnprompted
+	// MeetingHistory reports whether meeting-history questions are
+	// answered from the hive's meeting store
+	// (meetings.persona.meeting_history).
+	MeetingHistory bool
+	// OneOnOne is the effective 1:1 mode: auto, always or never.
+	OneOnOne string
+	// WeatherSlotS is how long a weather question waits for its city, in
+	// seconds.
+	WeatherSlotS int
+	// DesignContextTurns is how many recent substantive turns a design
+	// request sees (meetings.persona.design_context_turns).
+	DesignContextTurns int
+	// DesignThreadIdleS is how long after a design turn the thread still
+	// counts as active, in seconds
+	// (meetings.persona.design_thread_idle_s).
+	DesignThreadIdleS int
+	// Gaps is the effective unanswered-question feedback loop.
+	Gaps ResolvedMeetingsPersonaGaps
+	// Improve is the effective continual-improvement loop settings.
+	Improve    ResolvedMeetingsImprove
+	Unprompted MeetingsPersonaUnprompted
+}
+
+// ResolvedMeetingsPersonaGaps is the effective meetings.persona.gaps.
+type ResolvedMeetingsPersonaGaps struct {
+	Enabled   bool
+	MaxRows   int
+	IssueRepo string
 }
 
 // meetingsEnvList returns the comma-separated env list when set, else the
@@ -435,6 +710,13 @@ func (p MeetingsPersonaConfig) presetOrDefault() (string, MeetingsPersonaPreset)
 
 // IsEnabled reports whether the persona is on: env, then
 // meetings.persona.enabled, default true.
+// MeetingsPersonaSearxngURLEnvSet reports whether
+// HIVE_MEETINGS_PERSONA_SEARXNG_URL is set and would therefore override
+// meetings.persona.searxng_url.
+func MeetingsPersonaSearxngURLEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsPersonaSearxngURLEnv)) != ""
+}
+
 func (p MeetingsPersonaConfig) IsEnabled() bool {
 	if v, ok := parseBoolEnv(MeetingsPersonaEnabledEnv); ok {
 		return v
@@ -468,6 +750,32 @@ func (p MeetingsPersonaConfig) Resolve() ResolvedMeetingsPersona {
 		LeavePhrases:  meetingsEnvList(MeetingsPersonaLeavePhrasesEnv, p.LeavePhrases, pre.LeavePhrases),
 		Humor:         humor,
 		SearxngURL:    strings.TrimRight(meetingsEnvString(MeetingsPersonaSearxngURLEnv, p.SearxngURL, ""), "/"),
+		MeetingHistory: func() bool {
+			if v, ok := parseBoolEnv(MeetingsPersonaMeetingHistoryEnv); ok {
+				return v
+			}
+			return p.MeetingHistory != nil && *p.MeetingHistory
+		}(),
+		OneOnOne:     meetingsEnvString(MeetingsPersonaOneOnOneEnv, p.OneOnOne, DefaultMeetingsPersonaOneOnOne),
+		WeatherSlotS: meetingsEnvInt(MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS, DefaultMeetingsPersonaWeatherSlotS),
+		DesignContextTurns: meetingsEnvInt(MeetingsPersonaDesignContextTurnsEnv, p.DesignContextTurns,
+			DefaultMeetingsPersonaDesignContextTurns),
+		DesignThreadIdleS: meetingsEnvInt(MeetingsPersonaDesignThreadIdleEnv, p.DesignThreadIdleS,
+			DefaultMeetingsPersonaDesignThreadIdleS),
+		Gaps: ResolvedMeetingsPersonaGaps{
+			Enabled: func() bool {
+				if v, ok := parseBoolEnv(MeetingsPersonaGapsEnabledEnv); ok {
+					return v
+				}
+				if p.Gaps.Enabled != nil {
+					return *p.Gaps.Enabled
+				}
+				return DefaultMeetingsPersonaGapsEnabled
+			}(),
+			MaxRows:   meetingsEnvInt(MeetingsPersonaGapsMaxRowsEnv, p.Gaps.MaxRows, DefaultMeetingsPersonaGapsMaxRows),
+			IssueRepo: strings.Trim(meetingsEnvString(MeetingsPersonaGapsIssueRepoEnv, p.Gaps.IssueRepo, ""), "/"),
+		},
+		Improve: p.Improve.Resolve(),
 		Unprompted: MeetingsPersonaUnprompted{
 			Per10m:        meetingsEnvInt(MeetingsPersonaPer10mEnv, u.Per10m, DefaultMeetingsPersonaPer10m),
 			MinGapS:       meetingsEnvInt(MeetingsPersonaMinGapEnv, u.MinGapS, DefaultMeetingsPersonaMinGapS),
@@ -572,6 +880,11 @@ func (p MeetingsPersonaConfig) Validate() error {
 	default:
 		return fmt.Errorf("meetings.persona.voice_type %q is not female, male or bot", r.VoiceType)
 	}
+	switch r.OneOnOne {
+	case MeetingsPersonaOneOnOneAuto, MeetingsPersonaOneOnOneAlways, MeetingsPersonaOneOnOneNever:
+	default:
+		return fmt.Errorf("meetings.persona.one_on_one %q is not auto, always or never", r.OneOnOne)
+	}
 	if c := r.Unprompted.MinConfidence; c > 1 {
 		return fmt.Errorf("meetings.persona.unprompted.min_confidence %v must be between 0 and 1", c)
 	}
@@ -588,10 +901,25 @@ func (p MeetingsPersonaConfig) Validate() error {
 			return fmt.Errorf("meetings.persona.unprompted.%s must not be negative (got %v)", f.key, f.v)
 		}
 	}
+	if p.Gaps.MaxRows < 0 {
+		return fmt.Errorf("meetings.persona.gaps.max_rows must not be negative (got %d)", p.Gaps.MaxRows)
+	}
+	if p.DesignContextTurns < 0 {
+		return fmt.Errorf("meetings.persona.design_context_turns must not be negative (got %d)", p.DesignContextTurns)
+	}
+	if p.DesignThreadIdleS < 0 {
+		return fmt.Errorf("meetings.persona.design_thread_idle_s must not be negative (got %d)", p.DesignThreadIdleS)
+	}
+	if repo := r.Gaps.IssueRepo; repo != "" && strings.Count(repo, "/") != 1 {
+		return fmt.Errorf("meetings.persona.gaps.issue_repo %q is not owner/repo", repo)
+	}
 	if r.SearxngURL != "" {
 		if err := validateMeetingsURL("meetings.persona.searxng_url", r.SearxngURL); err != nil {
 			return err
 		}
+	}
+	if err := p.Improve.Validate(); err != nil {
+		return err
 	}
 	return p.Actions.Validate()
 }

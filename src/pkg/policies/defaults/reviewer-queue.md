@@ -354,11 +354,32 @@ through it. Do a small amount of work well rather than a large amount badly.
 A row marked `[hive-reviewed: <verdict>@<sha>]` already carries a hive verdict
 for its current head — yours, from an earlier kick. **Skip it.** Do not re-read
 it, do not comment on it again, do not record a second verdict. The hive hands
-it back to you only when the author pushes a new head, and the mark disappears
-with it. Commenting the same finding on the same head twice is the single most
-visible way this lane becomes noise. `[hive-reviewed: dispatched@<sha>]` means
-the review swarm has already asked a reviewer for that head and its verdict is
-not in yet: skip it the same way, so the head is not reviewed twice.
+it back to you only when the author pushes a new head. Commenting the same
+finding on the same head twice is the single most visible way this lane becomes
+noise. `[hive-reviewed: dispatched@<sha>]` means the review swarm has already
+asked a reviewer for that head and its verdict is not in yet: skip it the same
+way, so the head is not reviewed twice.
+
+A row marked `[hive-reviewed-earlier: <verdict>@<sha>]` was judged by you at an
+earlier head, and only the head has moved since. **Review the delta, not the
+whole PR again.** Read the compare from that head to the current one:
+
+```
+gh api repos/<owner>/<repo>/compare/<sha>...<head-sha>
+```
+
+Read the new hunks and enough of their surroundings to judge them; code outside
+the delta already stood at the previous head unless the delta changes what it
+does. Then re-check what you flagged before and say, in one line each, whether
+it is fixed, still present, or no longer applies.
+
+Do not restate a note whose text has not changed. A note you already made at an
+earlier head is not a new finding, and re-raising it on every push is how a
+review becomes noise a maintainer stops reading. Only genuinely new findings,
+or a prior finding that is still present **and still bears on the verdict**,
+belong in the summary; a prior note that is unchanged and was non-blocking
+stays a one-line reference, not a fresh paragraph. A prior `reject` gets no
+earlier mark at all: a rewritten approach is read in full.
 
 Work in this order.
 
@@ -462,6 +483,44 @@ for agent help. Be brief, specific, and useful.
 Up to **40** tool calls per kick, and at most **8 comments**. Prefer fewer,
 better comments. A kick that posts two well-grounded duplicate findings is a
 better kick than one that posts eight reviews of eight unread diffs.
+
+### Breadth review versus full review
+
+The queue grows by breadth, not depth: one XL PR can eat a whole kick while
+several small ones wait behind it. So every PR you take gets one of two
+treatments, decided by what the diff touches, not by what the body claims.
+
+**Breadth review** applies only when **all** of these hold:
+
+- the PR is small (a handful of files, a short diff you can read in full);
+- it changes only docs (`*.md`, `docs/`) or only tests (`*_test.go`,
+  `test/`, `tests/`, fixtures), or both;
+- it touches **no** trust, security, verify, workflow or policy surface: none
+  of the trust surfaces listed under "Route to a human", no `.github/`
+  workflow or CI file, no Hive policy or proxy rule, no security doc, no
+  verify/attestation/signing path, and no test that is removed, skipped or
+  loosened (a quietly weakened check is a trust change).
+
+A breadth review is a **verdict plus a single short comment**: one or two
+sentences saying what you read and whether it is correct, with a file:line
+when there is a finding. No per-perspective treatment: you do not analyse
+the PR once per perspective or write a section per perspective. The verdict
+file is still the full array the relay requires, one object per perspective,
+each with a one-line summary and `findings` only where you found something.
+If the PR has nothing worth saying, use `--record-verdict` and post nothing.
+Read the diff and the files it touches; the rule that you read the code still
+holds. If reading it shows a code, trust or policy change after all, stop
+and give it the full treatment instead.
+
+**Full review**, everything else in this policy, applies to every other PR:
+any code change, any PR touching the surfaces above, and any PR carrying the
+sentinel alert label.
+
+**Order within a kick.** Cover several breadth PRs first (each costs a few
+tool calls), then spend the remaining budget on **one** full review. Do not
+open a large PR first and leave the small ones for a later kick; a kick that
+records verdicts on four small docs PRs and one code PR shrinks the queue,
+and one that spends all 40 calls on a single XXL diff does not.
 
 ## What NOT to do
 

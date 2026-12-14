@@ -3,6 +3,7 @@ package scheduler
 // Tests for the reviewer lane (#5480): the escalated-PR adjudication kick.
 //
 // The lane's safety properties are all here: escalated-only rows, the
+// hive-bot-authored-only rows (#23127), the
 // one-pass-ever exclusion (reviewer-passed), the per-kick cap with oldest
 // first ordering, the hard ACMM gate, and the adjudication contract itself
 // (REPAIR / DE-ESCALATE / RECOMMEND-CLOSE with the close authority split at
@@ -24,14 +25,14 @@ import (
 const reviewerFixture = `{"generated_at":"2026-09-01T00:00:00Z","ci_failing":[
   {"number":22815,"repo":"test-org/console","title":"red but NOT escalated","agent":"scanner",
    "failing_checks":["build-gate"],"excerpt":"still in the automated lane"},
-  {"number":9,"repo":"test-org/console","title":"escalated split PR","agent":"scanner","escalated":true,
+  {"number":9,"repo":"test-org/console","title":"escalated split PR","agent":"scanner","escalated":true,"hive_bot_authored":true,
    "failing_checks":["build-gate","Test (chromium, shard 1)"],
    "excerpt":"ReferenceError: seedMission is not defined"},
-  {"number":41,"repo":"test-org/console","title":"escalated, already adjudicated","agent":"quality","escalated":true,
+  {"number":41,"repo":"test-org/console","title":"escalated, already adjudicated","agent":"quality","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human","reviewer-passed"],"failing_checks":["go test"]},
-  {"number":44,"repo":"test-org/console","title":"escalated, close already recommended","agent":"quality","escalated":true,
+  {"number":44,"repo":"test-org/console","title":"escalated, close already recommended","agent":"quality","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human","reviewer-recommend-close"],"failing_checks":["go test"]},
-  {"number":3,"repo":"test-org/console","title":"oldest escalated","escalated":true,
+  {"number":3,"repo":"test-org/console","title":"oldest escalated","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human"],"failing_checks":["lint"]}
 ]}`
 
@@ -85,7 +86,7 @@ func TestFormatReviewerWorkList_EscalatedOnlyAndReviewerPassedExcluded(t *testin
 func TestFormatReviewerWorkList_CapOldestFirst(t *testing.T) {
 	var rows []string
 	for _, n := range []int{50, 10, 40, 20, 30} { // deliberately out of order
-		rows = append(rows, fmt.Sprintf(`{"number":%d,"repo":"o/r","title":"t%d","agent":"scanner","escalated":true}`, n, n))
+		rows = append(rows, fmt.Sprintf(`{"number":%d,"repo":"o/r","title":"t%d","agent":"scanner","escalated":true,"hive_bot_authored":true}`, n, n))
 	}
 	data := `{"ci_failing":[` + strings.Join(rows, ",") + `]}`
 	out := formatReviewerWorkList([]byte(data))
@@ -259,9 +260,9 @@ func TestBuildAgentMessage_RoutesReviewerRole(t *testing.T) {
 // an early-alphabet repo on every kick, forever.
 func TestFormatReviewerWorkList_TrueCreationTimeOrdering(t *testing.T) {
 	data := `{"ci_failing":[
-	  {"number":9001,"repo":"alpha/console","title":"newest","escalated":true,"created_at":"2026-09-01T00:00:00Z"},
-	  {"number":12,"repo":"zeta/service","title":"oldest","escalated":true,"created_at":"2026-06-01T00:00:00Z"},
-	  {"number":9000,"repo":"alpha/console","title":"middle","escalated":true,"created_at":"2026-07-01T00:00:00Z"}
+	  {"number":9001,"repo":"alpha/console","title":"newest","escalated":true,"hive_bot_authored":true,"created_at":"2026-09-01T00:00:00Z"},
+	  {"number":12,"repo":"zeta/service","title":"oldest","escalated":true,"hive_bot_authored":true,"created_at":"2026-06-01T00:00:00Z"},
+	  {"number":9000,"repo":"alpha/console","title":"middle","escalated":true,"hive_bot_authored":true,"created_at":"2026-07-01T00:00:00Z"}
 	]}`
 	out := formatReviewerWorkList([]byte(data))
 	oldest := strings.Index(out, "zeta/service#12")
@@ -286,9 +287,9 @@ func TestFormatReviewerWorkList_TrueCreationTimeOrdering(t *testing.T) {
 // of a measured one.
 func TestFormatReviewerWorkList_UnknownCreationTimeSortsLast(t *testing.T) {
 	data := `{"ci_failing":[
-	  {"number":1,"repo":"aaa/repo","title":"no timestamp","escalated":true},
-	  {"number":2,"repo":"aaa/repo","title":"also none","escalated":true},
-	  {"number":900,"repo":"zzz/repo","title":"known age","escalated":true,"created_at":"2026-08-01T00:00:00Z"}
+	  {"number":1,"repo":"aaa/repo","title":"no timestamp","escalated":true,"hive_bot_authored":true},
+	  {"number":2,"repo":"aaa/repo","title":"also none","escalated":true,"hive_bot_authored":true},
+	  {"number":900,"repo":"zzz/repo","title":"known age","escalated":true,"hive_bot_authored":true,"created_at":"2026-08-01T00:00:00Z"}
 	]}`
 	out := formatReviewerWorkList([]byte(data))
 	known := strings.Index(out, "zzz/repo#900")
@@ -310,12 +311,12 @@ func TestFormatReviewerWorkList_UnknownCreationTimeSortsLast(t *testing.T) {
 // renders once.
 func TestFormatReviewerWorkList_IncludesEscalatedNonFailingPRs(t *testing.T) {
 	fixture := `{"ci_failing":[
-  {"number":9,"repo":"o/r","title":"red escalated","escalated":true,"failing_checks":["build"]}
+  {"number":9,"repo":"o/r","title":"red escalated","escalated":true,"hive_bot_authored":true,"failing_checks":["build"]}
 ],"escalated":[
-  {"number":9258,"repo":"o/r","title":"conflicted escalated","escalated":true,
+  {"number":9258,"repo":"o/r","title":"conflicted escalated","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human"],"mergeable":"no","ci_status":"success"},
-  {"number":9,"repo":"o/r","title":"red escalated","escalated":true},
-  {"number":77,"repo":"o/r","title":"already adjudicated","escalated":true,
+  {"number":9,"repo":"o/r","title":"red escalated","escalated":true,"hive_bot_authored":true},
+  {"number":77,"repo":"o/r","title":"already adjudicated","escalated":true,"hive_bot_authored":true,
    "labels":["reviewer-passed"],"mergeable":"no"}
 ]}`
 	out := formatReviewerWorkList([]byte(fixture))
@@ -339,7 +340,7 @@ func TestFormatReviewerWorkList_IncludesEscalatedNonFailingPRs(t *testing.T) {
 // unreachable.
 func TestBuildAgentMessage_PackL6AdjudicatorGetsLaneReviewerKeepsQueue(t *testing.T) {
 	s := reviewerTestScheduler(t, 6, `{"ci_failing":[],"escalated":[
-  {"number":9258,"repo":"test-org/console","title":"conflicted escalated","escalated":true,
+  {"number":9258,"repo":"test-org/console","title":"conflicted escalated","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human"],"mergeable":"no","ci_status":"success"}]}`)
 	pack, err := config.ACMMPackByLevel(6)
 	if err != nil {
@@ -372,7 +373,7 @@ func TestBuildAgentMessage_PackL6AdjudicatorGetsLaneReviewerKeepsQueue(t *testin
 }
 
 const reviewerOneEscalatedFixture = `{"ci_failing":[
-  {"number":9,"repo":"test-org/console","title":"escalated split PR","agent":"scanner","escalated":true,
+  {"number":9,"repo":"test-org/console","title":"escalated split PR","agent":"scanner","escalated":true,"hive_bot_authored":true,
    "failing_checks":["build-gate"]}
 ]}`
 
@@ -589,9 +590,9 @@ func intPtr(n int) *int { return &n }
 // and must never be re-adjudicated on the next kick.
 func TestFormatReviewerWorkList_ReviewerHandoffExcluded(t *testing.T) {
 	data := `{"ci_failing":[
-  {"number":7,"repo":"o/r","title":"handed off","agent":"scanner","escalated":true,
+  {"number":7,"repo":"o/r","title":"handed off","agent":"scanner","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human","` + ReviewerHandoffLabel + `"],"failing_checks":["build"]},
-  {"number":8,"repo":"o/r","title":"awaiting adjudication","agent":"scanner","escalated":true,
+  {"number":8,"repo":"o/r","title":"awaiting adjudication","agent":"scanner","escalated":true,"hive_bot_authored":true,
    "labels":["needs-human"],"failing_checks":["build"]}
 ]}`
 	out := formatReviewerWorkList([]byte(data))
@@ -603,5 +604,54 @@ func TestFormatReviewerWorkList_ReviewerHandoffExcluded(t *testing.T) {
 	}
 	if got := len(reviewerWorkRows([]byte(data))); got != 1 {
 		t.Errorf("reviewerWorkRows = %d rows, want 1", got)
+	}
+}
+
+// hivecommons/hive#23127: the contract tells the adjudicator to skip any PR
+// this hive's bot did not author, so the work list must not offer one. On
+// Knuckle a github-actions[bot] bump PR (head bump/upstream-sources, so agent
+// "bump") was escalated by the bot-PR fix-loop sweep and listed on every kick;
+// each kick ended in a skip and changed nothing. A row the writer did not mark
+// hive_bot_authored is not listed, and a lane holding only such rows is idle,
+// so its scheduled kick is not sent at all (#11046).
+func TestReviewerLane_ExcludesRowsNotHiveBotAuthored(t *testing.T) {
+	const foreignOnly = `{"ci_failing":[
+  {"number":1469,"repo":"test-org/console","title":"chore: bump upstream sources","agent":"bump","escalated":true,
+   "labels":["needs-human"],"failing_checks":["build"]}
+],"escalated":[
+  {"number":1470,"repo":"test-org/console","title":"explicitly not ours","escalated":true,"hive_bot_authored":false,
+   "labels":["needs-human"],"mergeable":"no","ci_status":"success"}
+]}`
+	if got := formatReviewerWorkList([]byte(foreignOnly)); got != "" {
+		t.Errorf("rows not authored by this hive's bot must not be listed, got:\n%s", got)
+	}
+	if got := len(reviewerWorkRows([]byte(foreignOnly))); got != 0 {
+		t.Errorf("reviewerWorkRows = %d rows, want 0", got)
+	}
+
+	mixed := strings.Replace(foreignOnly, `"escalated":[`, `"escalated":[
+  {"number":12,"repo":"test-org/console","title":"hive PR","agent":"scanner","escalated":true,"hive_bot_authored":true,
+   "labels":["needs-human"],"mergeable":"no","ci_status":"success"},`, 1)
+	out := formatReviewerWorkList([]byte(mixed))
+	if !strings.Contains(out, "test-org/console#12") {
+		t.Errorf("the hive's own escalated PR must stay listed:\n%s", out)
+	}
+	for _, banned := range []string{"#1469", "#1470", "original author agent: bump"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("work list must not offer %q:\n%s", banned, out)
+		}
+	}
+
+	s := reviewerMultiRepoScheduler(t, 6, foreignOnly)
+	if _, workList, reason := s.reviewerLaneGate(); reason != reviewerLaneIdleNothingToAdjudicate || workList != "" {
+		t.Errorf("lane with only foreign rows: reason = %q, work list = %q; want idle", reason, workList)
+	}
+	if got := s.ReviewerLaneQueuedWork("adjudicator"); got == nil || *got != 0 {
+		t.Errorf("ReviewerLaneQueuedWork = %v, want 0", got)
+	}
+	for _, m := range s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"}) {
+		if m.Agent == "adjudicator" {
+			t.Errorf("adjudicator must not be kicked for PRs it must skip:\n%s", m.Message)
+		}
 	}
 }

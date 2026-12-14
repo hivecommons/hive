@@ -93,6 +93,12 @@ type featuresOpsBody struct {
 	// docs/github-app-setup.md) may turn it off to stop the attempts and
 	// their notes. The sweep reads it every pass.
 	SharedCIRerunEnabled *bool `json:"sharedCiRerunEnabled"`
+	// consolidator.stack_prs.enabled: whether each enumeration recognizes
+	// the open PRs a repository maintainer's stack PR carries (SHA
+	// containment plus the Carries:/Stack: and Depends-on conventions) and
+	// exposes the predicate the skip rules and the runner-shutdown CI
+	// re-run read (hivecommons/hive#22620).
+	ConsolidatorStackPRsEnabled *bool `json:"consolidatorStackPRsEnabled"`
 }
 
 // envVarNamePattern is the shape of a POSIX environment variable name.
@@ -400,6 +406,10 @@ func (b featuresOpsBody) prepare(cur *config.Config) (func(*config.Config), erro
 		v := *b.SharedCIRerunEnabled
 		steps = append(steps, func(c *config.Config) { c.SharedCIRerun.Enabled = &v })
 	}
+	if b.ConsolidatorStackPRsEnabled != nil {
+		v := *b.ConsolidatorStackPRsEnabled
+		steps = append(steps, func(c *config.Config) { c.Consolidator.StackPRs.Enabled = &v })
+	}
 
 	return func(c *config.Config) {
 		for _, step := range steps {
@@ -437,6 +447,7 @@ func featuresOpsResponse(cfg *config.Config) map[string]interface{} {
 		"ciAutoApproveWorkflowActors":  ciAutoApproveActorsResponse(cfg.Governor.CI),
 		"ciAutoApproveActorsDefault":   strings.Join(config.DefaultAutoApproveWorkflowActors, ", "),
 		"sharedCiRerunEnabled":         cfg.SharedCIRerun.IsEnabled(),
+		"consolidatorStackPRsEnabled":  cfg.Consolidator.StackPRs.IsEnabled(),
 
 		"issuesCloseOnMerge":                 cfg.Issues.CloseOnMergeEnabled(),
 		"issuesCloseOnMergeInterval":         settingsDurationString(cfg.Issues.CloseOnMergeInterval),

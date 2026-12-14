@@ -25,10 +25,10 @@ import (
 //
 // Only gates that need nothing beyond the list payload are applied: hold,
 // exempt and hard-suppress labels, project.issue_filter, and reporter trust.
-// On Forgejo each listed pull request's CI status and mergeability are also
-// read (fillForgePRState, hivecommons/hive#20364); on GitLab and Gitea they,
-// like the GitHub-only enrichments (review signals, dependency links), stay
-// at their "unknown" zero values.
+// On Gitea, Forgejo and GitLab each listed pull request's CI status and
+// mergeability are also read (fillForgePRState, hivecommons/hive#20364;
+// GitLab: #22107, Gitea: #22079); the GitHub-only enrichments (review
+// signals, dependency links) stay at their "unknown" zero values.
 //
 // A GitHub-only hive never reaches this file. A hive that mixes GitHub and
 // another forge (hivecommons/hive#19703) enumerates through the GitHub client
@@ -51,6 +51,10 @@ var errForgeNotOffGitHub = errors.New("forge enumeration: repo is on GitHub")
 // own block's host (CheckForgeTokenHost). It is a variable so tests can
 // substitute a fake.
 var forgeListerForRepo = func(cfg *config.Config, repo string) (forgeLister, error) {
+	return nonGitHubForgeForRepo(cfg, repo)
+}
+
+func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error) {
 	var kind forge.Kind
 	var gov cruxconfig.TokenSource
 	switch cfg.ForgeKindForRepo(repo) {
@@ -83,8 +87,7 @@ var forgeListerForRepo = func(cfg *config.Config, repo string) (forgeLister, err
 // configured with (boot.githubHoldLabels): the hive's own pause label, the
 // sentinel alert label and the reporter-trust parking labels.
 func holdLabelsForConfig(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // forgeEnumerationRepos is the configured repos the forge enumeration walks: a
@@ -166,7 +169,9 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		return enum, fmt.Errorf("listing change requests for %s: %w", repo, err)
 	}
 	enum.counts = github.RepoCounts{Issues: len(issues), PRs: len(crs)}
-	// Only the Forgejo adapter serves the per-PR reads (forge.ReadAPI).
+	// The Gitea, Forgejo and GitLab adapters serve the per-PR reads
+	// (forge.ReadAPI; GitLab: hivecommons/hive#22107, Gitea:
+	// hivecommons/hive#22079).
 	reader, _ := lister.(forge.ReadAPI)
 
 	for _, is := range issues {
@@ -258,24 +263,27 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 
 // fillForgePRState sets pr's CIStatus, FailingChecks, CIRealCheckRuns and
 // Mergeable from the forge's own pull request and commit status reads
-// (hivecommons/hive#20364), so the merge classifier gives a Forgejo PR a real
-// verdict instead of "CI unknown". On a read failure, or when the head moved
-// between the list and the read, pr is left as it was: unknown, which the
-// classifier fails closed on.
+// (hivecommons/hive#20364), so the merge classifier gives a Forgejo or Gitea
+// pull request a real verdict instead of "CI unknown"; a GitLab merge
+// request gets the same from the GitLab adapter, which maps its pipeline
+// job statuses onto these states (#22107). On a read failure, or when the
+// head moved between the list and the read, pr is left as it was: unknown,
+// which the classifier fails closed on.
 //
 // CIStatus follows the Forgejo sweep's rule (forgesweep.tryMerge): only a
 // combined "success" with at least one status is "success"; a "failure" or
 // "error" status makes it "failure" and names the failing contexts; anything
 // else ("pending", "warning", or no status at all) is "pending".
 //
-// Forgejo's mergeable is a bare bool that says only whether the branch merges
-// without conflicts; it says nothing about CI, which is why the classifier
-// also requires CIStatus "success" off GitHub. True is MergeableYes. False on
-// the open, non-draft PR the enumeration keeps is a conflict, as
-// forgeReadView reports it to `hive-gh pr view` (CONFLICTING); it is recorded
-// as GitHub's "dirty" so the classifier routes it to the conflict bucket. A
-// false while Forgejo is still running its own conflict check cannot be told
-// apart from a real conflict and is corrected on the next pass.
+// The Gitea family's mergeable (Gitea and Forgejo) is a bare bool that says
+// only whether the branch merges without conflicts; it says nothing about
+// CI, which is why the classifier also requires CIStatus "success" off
+// GitHub. True is MergeableYes. False on the open, non-draft PR the
+// enumeration keeps is a conflict, as forgeReadView reports it to
+// `hive-gh pr view` (CONFLICTING); it is recorded as GitHub's "dirty" so the
+// classifier routes it to the conflict bucket. A false while the forge is
+// still running its own conflict check cannot be told apart from a real
+// conflict and is corrected on the next pass.
 func fillForgePRState(ctx context.Context, reader forge.ReadAPI, pr *github.PullRequest) error {
 	head := strings.TrimSpace(pr.HeadSHA)
 	if head == "" {
@@ -329,7 +337,7 @@ func forgeStatusFailed(state string) bool {
 }
 
 // enumerateForgeActionable is EnumerateActionable for a forge-only hive. A
-// repo whose listing fails is reported with a zero count and marked stale; if
+// repo whose listing fails is marked stale without reporting a count; if
 // every repo fails the pass returns an error so the cycle keeps its prior
 // state instead of reporting an empty queue, the same rule the GitHub path
 // follows.
@@ -343,7 +351,7 @@ func enumerateForgeActionable(ctx context.Context, cfg *config.Config, logger *s
 }
 
 // enumerateForgeRepos lists repos through their forge adapters. A repo whose
-// listing fails gets a zero count and is marked stale; the caller decides
+// listing fails has no counts and is marked stale; the caller decides
 // what a pass in which every repo failed means. It returns the number of
 // failed repos and the last failure.
 func enumerateForgeRepos(ctx context.Context, cfg *config.Config, repos []string, logger *slog.Logger) (*github.ActionableResult, int, error) {
@@ -378,7 +386,6 @@ func enumerateForgeRepos(ctx context.Context, cfg *config.Config, repos []string
 		}
 		failed++
 		lastErr = err
-		result.TotalByRepo[repo] = github.RepoCounts{}
 		result.StaleRepos = append(result.StaleRepos, repo)
 		logger.Warn("forge enumeration failed for repo; skipping it this pass (marked stale)",
 			"repo", repo, "forge", cfg.ForgeKindForRepo(repo), "error", err)
@@ -435,9 +442,8 @@ func hiveMixesForges(cfg *config.Config) bool {
 // mixed hive's GitHub enumeration with the share its own forge reports. The
 // GitHub client lists every configured repo, so a Forgejo, Gitea or GitLab
 // repo comes back empty, failed or, worse, as a same-named GitHub repo; that
-// share is dropped first. A forge repo whose listing fails is reported with a
-// zero count and marked stale, as on a forge-only hive; the GitHub share of
-// the pass is kept either way.
+// share is dropped first. A forge repo whose listing fails is marked stale
+// without publishing a count; the GitHub share is kept either way.
 func mergeForgeIntoGitHubResult(ctx context.Context, cfg *config.Config, result *github.ActionableResult, logger *slog.Logger) *github.ActionableResult {
 	if result == nil {
 		return nil
@@ -494,6 +500,7 @@ func dropOffGitHubRepos(cfg *config.Config, result *github.ActionableResult) {
 	result.PRs.Held = keepGitHubItems(result.PRs.Held, prRepo, onGitHub)
 	result.PRs.Attributed = keepGitHubItems(result.PRs.Attributed, prRepo, onGitHub)
 	result.PRs.StaleDrafts = keepGitHubItems(result.PRs.StaleDrafts, prRepo, onGitHub)
+	result.PRs.DraftFirst = keepGitHubItems(result.PRs.DraftFirst, prRepo, onGitHub)
 	setHoldItems(result, keepGitHubItems(result.Hold.Items, func(h github.HoldItem) string { return h.Repo }, onGitHub))
 
 	for repo := range result.TotalByRepo {
@@ -585,6 +592,7 @@ func githubPRView(cfg *config.Config, result *github.ActionableResult) *github.A
 	view.PRs.Held = keepGitHubItems(result.PRs.Held, prRepo, onGitHub)
 	view.PRs.Attributed = keepGitHubItems(result.PRs.Attributed, prRepo, onGitHub)
 	view.PRs.StaleDrafts = keepGitHubItems(result.PRs.StaleDrafts, prRepo, onGitHub)
+	view.PRs.DraftFirst = keepGitHubItems(result.PRs.DraftFirst, prRepo, onGitHub)
 	setHoldItems(&view, keepGitHubItems(result.Hold.Items, func(h github.HoldItem) string { return h.Repo }, onGitHub))
 	return &view
 }
@@ -712,6 +720,16 @@ func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base
 		return false
 	}
 	return r.gh.ReviewHeadsSamePatch(ctx, repo, base, h1, h2)
+}
+
+// ReviewRepoWriter answers for GitHub repos only: another forge's
+// collaborators are not read here, so a decider on one is unknown and is not
+// @-mentioned (hivecommons/hive#22716).
+func (r *reviewForgeRouter) ReviewRepoWriter(ctx context.Context, repo, login string) (bool, bool) {
+	if !r.onGitHub(repo) {
+		return false, false
+	}
+	return r.gh.ReviewRepoWriter(ctx, repo, login)
 }
 
 func (r *reviewForgeRouter) CreateIssueCommentBudgeted(ctx context.Context, repo string, number int, body string) error {

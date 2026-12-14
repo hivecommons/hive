@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,7 +14,6 @@ import (
 	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
-	"github.com/hivecommons/hive/crux/kubejob"
 	"github.com/hivecommons/hive/crux/pushbroker"
 	"github.com/hivecommons/hive/crux/sandbox"
 )
@@ -205,16 +204,56 @@ func (m *Manager) validateSandboxKickLocked(agent *AgentProcess) (string, error)
 	return runtime, nil
 }
 
+// errSandboxAtCapacity is returned when a kick would exceed
+// agent_sandbox.max_concurrent. Callers queue the kick instead of failing it.
+var errSandboxAtCapacity = errors.New("sandbox concurrency cap reached")
+
+// sandboxAtCapacityLocked reports whether another workspace would exceed the
+// configured cap. Caller holds m.mu.
+func (m *Manager) sandboxAtCapacityLocked() bool {
+	limit := m.sandboxConfig.SandboxMaxConcurrent()
+	return limit > 0 && m.sandboxActive >= limit
+}
+
 func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source string) error {
 	runtime, err := m.validateSandboxKickLocked(agent)
 	if err != nil {
 		return err
 	}
 	repo := m.project.PrimaryRepo()
+	if m.sandboxAtCapacityLocked() {
+		return errSandboxAtCapacity
+	}
+	// The venv cache only helps (and must only be linked) on runtimes whose
+	// launcher can mount it at the same absolute path inside the sandbox.
+	venvEnabled, venvDir, _, _ := m.sandboxConfig.SandboxVenvCache()
+	cacheDir := ""
+	switch runtime {
+	case config.SandboxRuntimePodman, config.SandboxRuntimeJob:
+		if venvEnabled {
+			cacheDir = sandbox.VenvCacheRoot(venvDir, m.workDir)
+			if err := config.ValidateVenvCacheDir(cacheDir); err != nil {
+				return err
+			}
+			// The data janitor can only evict entries under its data root.
+			if rel, err := filepath.Rel(filepath.Dir(filepath.Clean(m.workDir)), cacheDir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("agent_sandbox.venv_cache.dir %q must be under the hive data root so the janitor can evict it", cacheDir)
+			}
+		}
+		if runtime == config.SandboxRuntimeJob && cacheDir != "" {
+			// The Job can only see the cache if it lives on the workspace
+			// claim. If it does not, do not create a link that cannot resolve.
+			if _, ok := venvCacheVolume(agent.Config.SandboxJob(m.sandboxConfig), cacheDir); !ok {
+				m.logger.Warn("sandbox venv cache is not on the Job workspace claim; the kick will build its own .venv",
+					"name", agent.Name, "cache", cacheDir, "claim", agent.Config.SandboxJob(m.sandboxConfig).WorkspaceClaim)
+				cacheDir = ""
+			}
+		}
+	}
 	launcher := m.sandboxLauncher
 	switch runtime {
 	case config.SandboxRuntimeJob:
-		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.SandboxTimeoutS(m.sandboxConfig))*time.Second)
+		launcher = m.jobLauncherLocked(agent.Config.SandboxJob(m.sandboxConfig), time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig))*time.Second, cacheDir)
 	case config.SandboxRuntimeOpenShell:
 		launcher = m.openshellLauncherLocked(agent.Config.SandboxOpenShell(m.sandboxConfig))
 	case config.SandboxRuntimeSubstrate:
@@ -274,10 +313,12 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		WorkspaceDir:  m.sandboxWorkspaceDirLocked(),
 		Image:         agent.Config.SandboxImage(m.sandboxConfig),
 		Runtime:       runtime,
+		KickID:        m.InFlightKickID(agent.Name),
 		EnvAllowlist:  agent.Config.SandboxEnvAllowlist(m.sandboxConfig),
 		NetworkMode:   agent.Config.SandboxNetworkMode(m.sandboxConfig),
 		PidsLimit:     m.sandboxConfig.PidsLimit,
-		Timeout:       time.Duration(agent.Config.SandboxTimeoutS(m.sandboxConfig)) * time.Second,
+		Limits:        m.sandboxResourceLimits(len(m.agents)),
+		Timeout:       time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig)) * time.Second,
 		PublishVerify: agent.Config.SandboxPublishVerify(m.sandboxConfig),
 		VerifyTimeout: time.Duration(agent.Config.SandboxPublishVerifyTimeoutS(m.sandboxConfig)) * time.Second,
 		// Every sandbox kick gets a review spool (hivecommons/hive#14986);
@@ -290,10 +331,22 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		// from config only (hivecommons/hive#19549, #19574).
 		Environment: sandboxEnvironmentForLauncher(launcher, runtime, agent.Config.SandboxJob(m.sandboxConfig), agent.Config.SandboxPreflight(m.sandboxConfig)).
 			withSetup(launcher, agent.Config.SandboxSetup(m.sandboxConfig)),
+		SetupConfigured: agent.Config.SandboxSetup(m.sandboxConfig).Enabled(),
+		// Cleanup is driven by the kick's end: a success is torn down at
+		// once, a failure is left for the sweep's debugging window.
+		TeardownOnSuccess: true,
+		VenvCacheDir:      cacheDir,
+		VenvExtraKeyFiles: agent.Config.SandboxVenvExtraKeyFiles(m.sandboxConfig),
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID
 		spec.appBotLogin = m.project.AppBotLogin
+	}
+	// Opt-in per repo (#22190): the hook returns nil for a repo that has not
+	// turned sparse_checkout_ignore_paths on and for lanes that need the
+	// whole tree, so those kicks clone exactly as before.
+	if m.project.SparseCheckoutPatterns != nil {
+		spec.SparseCheckout = m.project.SparseCheckoutPatterns(agent.Name, m.project.Org+"/"+repo)
 	}
 	if spec.AgentConfig.Backend == "cline" {
 		spec.AgentConfig.Model = agent.effectiveModel()
@@ -371,6 +424,16 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 			m.auditSandbox(agent.Name, crux.AuditActionAgentWriteRefused, "repo="+m.project.Org+"/"+repo+", op=open_pr, gate=open-prs, via=sandbox, outcome=refused, reason="+reason)
 		}
 	}
+	if runtime == config.SandboxRuntimeSubstrate {
+		// Phase 3 (#17933) is a per-agent opt-in; anything missing falls
+		// back to phase 2, where hive pushes after the kick.
+		var why string
+		spec.SubstrateBroker, why = substrateBrokerFor(agent.Config.SandboxSubstrate(m.sandboxConfig))
+		if why != "" {
+			m.logger.Warn("substrate broker not used for this kick", "name", agent.Name, "reason", why)
+		}
+	}
+	m.sandboxActive++
 	go m.runSandboxKick(runCtx, agent, gen, runtime, spec, launcher, runner, cloneMinter, pushMinter, pushEnabled, prClient, prReader, targetReader, mutationBoundary)
 	return nil
 }
@@ -437,6 +500,12 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A sandbox workspace is gone (or no longer being created) once this
+	// goroutine ends, whether it succeeded or not. The queue pump polls this
+	// count before starting a waiting kick (#21499).
+	if m.sandboxActive > 0 {
+		m.sandboxActive--
+	}
 	current, ok := m.agents[name]
 	if !ok || current != agent || agent.launchGen != gen {
 		return
@@ -447,13 +516,21 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 	agent.cancel = nil
 	kickSource := agent.LastKickSource
 	agent.sandboxKickActive = false
+	// Capture the live phase before clearing it: a run whose deadline fired
+	// while its Job was still waiting for a node must say "scheduling", not
+	// "running agent" (the executor cannot see kubejob's placement events).
+	livePhase := sandboxPhaseOf(agent)
 	clearSandboxPhase(agent)
 	// The run record is what a sandboxed agent's health and activity derive
 	// from: there is no session to probe between kicks. Recorded on every
 	// outcome but an operator cancel, and persisted so a pod roll does not
 	// turn yesterday's successful run into "never ran".
 	if err == nil || !agent.sandboxResumeAfterCancel {
-		run := buildSandboxRun(runtime, started, ended, res, err)
+		if res.TimedOut && livePhase != nil && livePhase.Phase == sandbox.FailReasonWaitingForNode {
+			res.TimeoutPhase = "scheduling (waiting for a node: " + truncateStr(livePhase.Detail, SandboxTimeoutPhaseDetailMax) + ")"
+		}
+		timeoutS := int(spec.Timeout / time.Second)
+		run := buildSandboxRun(runtime, name, spec.Org+"/"+spec.Repo, timeoutS, started, ended, res, err)
 		logArchive = m.prepareSandboxKickLogLocked(agent, runtime, started, res, err)
 		if logArchive != nil {
 			run.LogID = logArchive.id
@@ -503,6 +580,30 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 		}
 		if errors.Is(err, ErrSandboxTargetPRRefused) {
 			m.auditSandbox(name, "sandbox_target_pr_refused", fmt.Sprintf("repo=%s/%s, number=%d, source=%s, commits=%d, reason=%s", spec.Org, spec.Repo, spec.TargetPR, spec.TargetPRSource, res.CommitCount, err.Error()))
+		}
+		if res.TimedOut {
+			// A timeout is its own signal, not a generic failure: the audit
+			// line names the phase, the last activity and the log an operator
+			// opens, and the manager-side hint also files one deduped work
+			// item per agent+repo series (cmd/hive's audit callback).
+			hint := ""
+			if agent.SandboxLastRun != nil {
+				hint = agent.SandboxLastRun.TimeoutHint
+			}
+			if hint != "" {
+				agent.LastError = hint
+			}
+			detail := fmt.Sprintf("repo=%s/%s phase=%s elapsed=%s", spec.Org, spec.Repo, res.TimeoutPhase, ended.Sub(started).Round(time.Second))
+			if res.LastAction != "" {
+				detail += " last_action=" + res.LastAction
+			}
+			if logArchive != nil {
+				detail += " log=" + logArchive.id
+			}
+			if hint != "" {
+				detail += " hint=" + hint
+			}
+			m.auditSandbox(name, auditSandboxTimeout, detail)
 		}
 		m.auditSandbox(name, "sandbox_failed", err.Error())
 		if res.Broker != nil && res.Broker.Error != "" {
@@ -573,109 +674,6 @@ func (m *Manager) auditSandbox(agent, action, detail string) {
 	if fn := m.sandboxAuditCallback.Load(); fn != nil && *fn != nil {
 		(*fn)(agent, action, detail)
 	}
-}
-
-func (m *Manager) setSandboxJobLauncherFactoryForTest(f func(config.SandboxJobConfig) sandbox.Launcher) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sandboxJobLauncherFactory = f
-}
-
-// jobLauncherLocked returns the launcher for a sandbox.runtime: job kick:
-// the injected factory's, or a real in-cluster kubejob.Launcher.
-func (m *Manager) jobLauncherLocked(job config.SandboxJobConfig, kickTimeout time.Duration) sandbox.Launcher {
-	if m.sandboxJobLauncherFactory != nil {
-		return m.sandboxJobLauncherFactory(job)
-	}
-	return &kubejob.Launcher{Options: jobOptionsForKick(job, kickTimeout)}
-}
-
-// jobOptionsForKick is JobOptionsFromConfig plus the Job's
-// activeDeadlineSeconds, derived from the kick timeout, so a Job that sits
-// Pending or Unschedulable after hive lost track of it fails on its own
-// instead of waiting forever (hivecommons/hive#18525).
-func jobOptionsForKick(job config.SandboxJobConfig, kickTimeout time.Duration) kubejob.Options {
-	opts := JobOptionsFromConfig(job)
-	opts.ActiveDeadlineSeconds = kubejob.ActiveDeadlineSeconds(kickTimeout)
-	return opts
-}
-
-func (m *Manager) setSandboxOpenShellLauncherFactoryForTest(f func(config.SandboxOpenShellConfig) sandbox.Launcher) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sandboxOpenShellLauncherFactory = f
-}
-
-// openshellLauncherLocked returns the launcher for a sandbox.runtime:
-// openshell kick: the injected factory's, or a real gateway-backed
-// sandbox.OpenShellLauncher (ADR-0026).
-func (m *Manager) openshellLauncherLocked(cfg config.SandboxOpenShellConfig) sandbox.Launcher {
-	if m.sandboxOpenShellLauncherFactory != nil {
-		return m.sandboxOpenShellLauncherFactory(cfg)
-	}
-	return &sandbox.OpenShellLauncher{Options: OpenShellOptionsFromConfig(cfg)}
-}
-
-// OpenShellOptionsFromConfig converts the operator's openshell block into
-// the launcher's options. The gateway token is read from the environment
-// variable the block names, so the token itself never sits in hive.yaml.
-func OpenShellOptionsFromConfig(cfg config.SandboxOpenShellConfig) sandbox.OpenShellOptions {
-	opts := sandbox.OpenShellOptions{
-		GatewayURL:          cfg.GatewayURL,
-		Workspace:           cfg.Namespace,
-		PolicyProfile:       cfg.PolicyProfile,
-		InsecureTLS:         cfg.InsecureTLS,
-		Timeout:             time.Duration(cfg.TimeoutS) * time.Second,
-		WorkspaceClaim:      cfg.WorkspaceClaim,
-		WorkspaceClaimMount: cfg.WorkspaceClaimMount,
-		AllowHosts:          append([]string(nil), cfg.AllowHosts...),
-		Binaries:            append([]string(nil), cfg.Binaries...),
-		RuntimeClassName:    cfg.RuntimeClassName,
-		NodeSelector:        cfg.NodeSelector,
-	}
-	if env := strings.TrimSpace(cfg.TokenEnv); env != "" {
-		opts.Token = os.Getenv(env)
-	}
-	for _, t := range cfg.Tolerations {
-		opts.Tolerations = append(opts.Tolerations, sandbox.OpenShellToleration{Key: t.Key, Operator: t.Operator, Value: t.Value, Effect: t.Effect})
-	}
-	return opts
-}
-
-// JobOptionsFromConfig converts the operator's job block into the launcher's
-// options. The config package deliberately owns its own types so it does not
-// import the launcher; this is the one place the two shapes meet.
-func JobOptionsFromConfig(job config.SandboxJobConfig) kubejob.Options {
-	opts := kubejob.Options{
-		WorkspaceClaim:      job.WorkspaceClaim,
-		WorkspaceClaimMount: job.WorkspaceClaimMount,
-		WorkspaceTransport:  job.WorkspaceTransport,
-		WorkspaceSizeLimit:  job.WorkspaceSizeLimit,
-		NodeSelector:        job.NodeSelector,
-		Affinity:            job.Affinity,
-		ServiceAccount:      job.ServiceAccount,
-		SchedulerName:       job.SchedulerName,
-		RuntimeClassName:    job.EffectiveRuntimeClassName(os.Getenv),
-		PodLabels:           job.PodLabels,
-		PodAnnotations:      job.PodAnnotations,
-		EnvFromSecrets:      append([]string(nil), job.EnvFromSecrets...),
-		ImagePullSecrets:    append([]string(nil), job.ImagePullSecrets...),
-		TTLSeconds:          job.TTLSeconds,
-		ScheduleTimeout:     time.Duration(job.ScheduleTimeoutS) * time.Second,
-		RelayImage:          job.RelayImage,
-		RelayRunAsUser:      job.RelayRunAsUser,
-		Resources: kubejob.Resources{
-			Limits:   job.Resources.Limits,
-			Requests: job.Resources.Requests,
-		},
-	}
-	for _, t := range job.Tolerations {
-		opts.Tolerations = append(opts.Tolerations, kubejob.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value, Effect: t.Effect})
-	}
-	for _, v := range job.Volumes {
-		opts.ExtraVolumes = append(opts.ExtraVolumes, kubejob.VolumeMount{Name: v.Name, Claim: v.Claim, MountPath: v.MountPath, ReadOnly: v.ReadOnly})
-	}
-	return opts
 }
 
 func (m *Manager) SetSandboxMutationBoundary(boundary effects.Boundary) {

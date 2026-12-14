@@ -1,0 +1,654 @@
+// Hive Activity Detail — Übersicht widget (focused detail panel)
+// hive-widget-name: activity-detail
+// hive-widget-file: activity-detail.widget.jsx
+// hive-widget-version: sha256:unknown
+//
+// This file updates itself (see Auto-update below): on start and at most once
+// a day it fetches its latest source from the hive and replaces itself,
+// keeping the configuration block. Files without the hive-widget-name marker
+// (or the original shipped header) are never touched.
+// Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+//
+// The taller companion to the activity panel: the hive's work lanes (the same
+// chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
+// PR in progress → CI / Review → Merge queue → Merged), every Activity Monitor
+// row as a compact chevron progression with its age in the lane, and the rows
+// parked on a person flagged NH and counted in the header ("3 need you"). The
+// queue count is the monitor's row count (a PR drawn on its issue's row is one
+// row, not two), so it reads what the monitor's header pill reads. Skin-aware
+// (RFC #22969 S-51): the palette, fonts and radius come from
+// GET /api/widget/skin, re-read at most every SKIN_REFRESH_S seconds. Offline
+// or unauthenticated, the widget keeps the plain palette below and shows
+// "no data".
+
+// ── Configuration — the dashboard's Export fills these in ──
+// hive-widget-config:start
+const HIVE_URL = "";
+const WIDGET_TOKEN = "";
+const SKIN_MODE = "follow";
+const POSITION = { top: 600, left: 920 };
+const STORAGE_KEY = "hive-activity-detail-widget-pos";
+// hive-widget-config:end
+
+// ── Auto-update ──
+// Keeps this widget on the version the hive ships, with no re-download. On
+// start and at most once per UPDATE_INTERVAL_S it fetches its own latest
+// source from GET /api/widget/source/<name> with the read-only widget token,
+// carries the configuration block above into the new source, writes a .bak
+// beside this file and atomically replaces the file. Ubersicht watches the
+// widget directory and reloads a changed widget automatically.
+//
+// It only ever rewrites a file that carries this widget's hive-widget-name
+// marker, or, for a pre-updater install, the exact legacy header line below
+// (that install migrates once and then carries the marker). A file with
+// neither is someone else's widget and is never touched. Set AUTOUPDATE =
+// false to opt out. Fail-safe: any fetch, parse or write error leaves this
+// file exactly as it is and the widget keeps rendering.
+const AUTOUPDATE = true;
+const UPDATE_INTERVAL_S = 86400; // at most once a day
+const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
+const UPDATE_BACKUP_SUFFIX = ".bak";
+const UPDATE_TIMEOUT_S = 20; // one bounded fetch attempt per run
+const UPDATE_MARKER = "// hive-widget-version:";
+const WIDGET_NAME = "activity-detail";
+const WIDGET_FILE = "activity-detail.widget.jsx";
+const UPDATE_STAMP = "/tmp/hive-widget-update-activity-detail.stamp";
+const LEGACY_HEADER = "// Hive Activity Detail — Übersicht widget (focused panel)";
+
+// The updater is plain POSIX shell run by Ubersicht's bash-backed command
+// runner (the command runs with the widgets root as its working directory).
+// It never executes what it fetches: the payload is only read, merged and
+// renamed into place. Placeholders are filled from the constants above, so
+// the script text itself carries no configuration.
+const AUTOUPDATE_SCRIPT = `
+NOW=$(date +%s)
+STAMP="__UPDATE_STAMP__"
+if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0) )) -ge __UPDATE_INTERVAL_S__ ]; then
+  SELF=""
+  while IFS= read -r -d "" F; do
+    if grep -qF "__LEGACY_HEADER__" "$F" || grep -qF "hive-widget-name: __WIDGET_NAME__" "$F"; then SELF="$F"; break; fi
+  done < <(find "$PWD" -maxdepth 4 -name "__WIDGET_FILE__" -type f -print0 2>/dev/null)
+  if [ -n "$SELF" ]; then
+    DIR=$(dirname "$SELF")
+    HDR=$(mktemp "$DIR/.hive-update-hdr.XXXXXX" 2>/dev/null)
+    BODY=$(mktemp "$DIR/.hive-update-body.XXXXXX" 2>/dev/null)
+    if [ -n "$HDR" ] && [ -n "$BODY" ]; then
+      curl -sf --max-time __UPDATE_TIMEOUT_S__ -D "$HDR" -o "$BODY" -H "X-Hive-Widget-Token: __WIDGET_TOKEN__" "__HIVE_URL__/api/widget/source/__WIDGET_NAME__" 2>/dev/null
+      RC=$?
+      SIZE=$(wc -c < "$BODY" 2>/dev/null | tr -d " ")
+      if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
+        NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
+          CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
+          if [ -n "$CFG" ]; then
+            awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
+            if [ ! -s "$CFG" ]; then grep -E "^const (HIVE_URL|WIDGET_TOKEN|SKIN_MODE|POSITION|PANELS|STORAGE_KEY) =" "$SELF" > "$CFG" 2>/dev/null; fi
+            if [ -s "$CFG" ]; then
+              MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
+              if [ -n "$MERGED" ]; then
+                awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
+                  SUFFIX="__UPDATE_BACKUP_SUFFIX__"
+                  cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
+                  mv -f "$MERGED" "$SELF" 2>/dev/null
+                fi
+                rm -f "$MERGED"
+              fi
+            fi
+            rm -f "$CFG"
+          fi
+        fi
+      fi
+      rm -f "$HDR" "$BODY"
+    fi
+    touch "$STAMP" 2>/dev/null
+  fi
+fi
+`;
+
+const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
+  ? AUTOUPDATE_SCRIPT
+      .split("__HIVE_URL__").join(HIVE_URL)
+      .split("__WIDGET_TOKEN__").join(WIDGET_TOKEN)
+      .split("__WIDGET_NAME__").join(WIDGET_NAME)
+      .split("__WIDGET_FILE__").join(WIDGET_FILE)
+      .split("__UPDATE_STAMP__").join(UPDATE_STAMP)
+      .split("__UPDATE_INTERVAL_S__").join(String(UPDATE_INTERVAL_S))
+      .split("__UPDATE_MAX_BYTES__").join(String(UPDATE_MAX_BYTES))
+      .split("__UPDATE_TIMEOUT_S__").join(String(UPDATE_TIMEOUT_S))
+      .split("__UPDATE_MARKER__").join(UPDATE_MARKER)
+      .split("__UPDATE_BACKUP_SUFFIX__").join(UPDATE_BACKUP_SUFFIX)
+      .split("__LEGACY_HEADER__").join(LEGACY_HEADER)
+  : "";
+
+
+const REFRESH_MS = 30000; // bounded poll; the work queue moves on the minute
+const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
+const SKIN_CACHE = "/tmp/hive-widget-skin-activity-detail.json";
+const DATA_CACHE = "/tmp/hive-widget-data-activity-detail.json";
+// The card draws every item the payload carries (bounded server-side at 40)
+// inside a scrollable body; the body height and the card width are
+// drag-resizable and persisted.
+const HEIGHT_KEY = "hive-activity-detail-widget-height";
+const HEIGHT_MIN = 120;
+const HEIGHT_MAX = 900;
+const HEIGHT_DEFAULT = 260;
+const WIDTH_KEY = "hive-activity-detail-widget-width";
+const WIDTH_MIN = 280;
+const WIDTH_MAX = 900;
+const WIDTH_DEFAULT = 480; // wide enough for the kind column, chevrons and a readable title
+const KIND_MIN_W = 54; // reserve a stable column for "issue #123" / "PR #456"
+const CHEVRON_FILLED = "›";
+const CHEVRON_EMPTY = "›";
+const NH_CHIP = "NH";
+const HOLD_CHIP = "H";
+const AGE_MIN_UNIT = 60;
+const AGE_HOUR_UNIT = 3600;
+const AGE_DAY_UNIT = 86400;
+
+// ── Merge animation ──
+// A row that moved into the final (Merged) lane between two polls plays one
+// short, bounded flourish, then never again: a warm ring on the row (the
+// Activity Monitor's .cue-merged / cue-cap-glow) plus a brief brightness lift,
+// and a small "✓ merged" that rises and fades (its cue-flight glyph,
+// cut down to one line so it never covers a row). State, not timers, decides
+// what is fresh: the last-seen lane per repo#number lives at module scope, so
+// an unchanged poll or a re-render animates nothing, and a row first seen
+// already merged is silent. Reduced motion skips the whole effect. No new
+// dependency: the effect uses the Web Animations API the browser already has.
+let mergePrev = null; // null until the first payload; key → last lane index
+
+// hive-widget-merge:start
+const MERGE_FLASH_MS = 900; // the row's amber ring/wash (monitor sweep is ~900 ms)
+const MERGE_FLOURISH_MS = 600; // the "✓ merged" rise-and-fade
+const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
+
+function hiveWidgetReducedMotion() {
+  try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+}
+
+// A row's stable identity between polls: the same repo#number the payload and
+// the monitor use. An item without both is not tracked (and never animated).
+function hiveWidgetMergeKey(it) {
+  const repo = String((it && it.repo) || "");
+  const number = Number(it && it.number) || 0;
+  return repo && number > 0 ? repo + "#" + number : "";
+}
+
+// True when the item sits in the final lane: the payload's last lane index, or
+// (older hive) a laneName of "Merged".
+function hiveWidgetInMergedLane(it, lanes) {
+  const list = Array.isArray(lanes) ? lanes : [];
+  const lane = Number(it && it.lane);
+  if (list.length > 0) return Number.isFinite(lane) && lane === list.length - 1;
+  return String((it && it.laneName) || "").trim().toLowerCase() === MERGE_LANE_NAME;
+}
+
+// Pure: what one poll changes. prev is the last-seen key → lane map (null on
+// the first paint); items/lanes are the payload's. Returns { next, fresh }:
+// next is the map to remember, fresh the rows to animate exactly once —
+// {key, vanished}. A first paint, an unchanged lane and a newly-seen row all
+// yield no animation; a lane change into merged does, and (on a payload that
+// drops merged rows instead of pinning them) a pre-merge row that vanished
+// does. A truncated payload hides rows for reasons other than a merge, so it
+// never reads a disappearance as one. Reduced motion returns fresh empty.
+function hiveWidgetMergePlan(prev, items, lanes, opts) {
+  const reduced = !!(opts && opts.reducedMotion);
+  const truncated = !!(opts && opts.truncated);
+  const list = Array.isArray(items) ? items : [];
+  const laneCount = Array.isArray(lanes) ? lanes.length : 0;
+  const next = {};
+  const fresh = [];
+  for (const it of list) {
+    const key = hiveWidgetMergeKey(it);
+    if (!key) continue;
+    const lane = Number(it.lane) || 0;
+    next[key] = lane;
+    if (!prev) continue; // first paint: remember, never animate
+    if (!(key in prev)) continue; // first seen already merged: nothing moved
+    if (prev[key] === lane) continue; // unchanged poll
+    if (hiveWidgetInMergedLane(it, lanes) && !reduced) fresh.push({ key, vanished: false });
+  }
+  if (prev && !truncated && laneCount > 0) {
+    for (const key of Object.keys(prev)) {
+      if (key in next) continue;
+      if (hiveWidgetInMergedLane({ lane: prev[key] }, lanes)) continue; // it was already merged
+      if (!reduced) fresh.push({ key, vanished: true });
+    }
+  }
+  return { next, fresh };
+}
+// hive-widget-merge:end
+
+// Play one merge's effect: a ring on the row (or, for a row the payload has
+// already dropped, the card header), then a small "✓ merged" that rises from
+// the row's right edge and fades. Reads the DOM once, writes only fixed-
+// position paint properties, and lets the browser own the animation clock —
+// there is no timer and nothing left behind (the Animation removes its node
+// on finish). Rows are found by identity, not index, so a reordered list
+// still animates the row that merged.
+function animateMergedRow(key, palette) {
+  if (hiveWidgetReducedMotion()) return; // the preference wins even if it flipped mid-poll
+  let el = null;
+  const rows = document.querySelectorAll("[data-hive-merge-key]");
+  for (const row of rows) {
+    if (row.getAttribute("data-hive-merge-key") === key) { el = row; break; }
+  }
+  if (!el) el = document.querySelector("[data-hive-merge-header]");
+  if (!el) return;
+  let rect;
+  try { rect = el.getBoundingClientRect(); } catch (e) { return; }
+  if (typeof el.animate === "function") {
+    el.animate([
+      { boxShadow: `0 0 0 0 ${palette.warn}`, filter: "brightness(1)" },
+      { boxShadow: `0 0 0 2px ${palette.warn}`, filter: "brightness(1.35)", offset: 0.35 },
+      { boxShadow: "0 0 0 0 transparent", filter: "brightness(1)" },
+    ], { duration: MERGE_FLASH_MS, easing: "ease-out" });
+  }
+  const badge = document.createElement("span");
+  badge.textContent = "✓ merged";
+  badge.setAttribute("aria-hidden", "true");
+  badge.style.position = "fixed";
+  badge.style.left = Math.round(rect.right - 58) + "px";
+  badge.style.top = Math.round(rect.top) + "px";
+  badge.style.zIndex = "10000";
+  badge.style.pointerEvents = "none";
+  badge.style.color = palette.warn;
+  badge.style.font = "700 9px " + palette.font;
+  badge.style.opacity = "0";
+  document.body.appendChild(badge);
+  if (typeof badge.animate !== "function") { badge.remove(); return; }
+  const anim = badge.animate([
+    { opacity: 0, transform: "translateY(2px) scale(0.9)" },
+    { opacity: 1, transform: "translateY(-4px) scale(1.06)", offset: 0.3 },
+    { opacity: 0, transform: "translateY(-14px) scale(1)" },
+  ], { duration: MERGE_FLOURISH_MS, easing: "ease-out" });
+  anim.onfinish = () => { badge.remove(); };
+}
+
+// One frame after the render commits, play the fresh merges. requestAnimation-
+// Frame is a single deferred callback, not a timer that outlives the effect;
+// the fallback setTimeout(0) is the same one-shot.
+function scheduleMergeFlourish(fresh, palette) {
+  const run = () => { for (const f of fresh) animateMergedRow(f.key, palette); };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
+
+export const refreshFrequency = REFRESH_MS;
+
+const skinFetch = WIDGET_TOKEN
+  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  : "";
+
+// The poll captures the HTTP status alongside the body so an expired token or
+// offline hive can be told apart from a healthy empty response.
+export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity-detail" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+
+// hive-widget-palette:start
+function hiveWidgetPalette(spec, fallback) {
+  const base = fallback || {
+    background: "rgba(15,15,25,0.88)", surface: "rgba(255,255,255,0.04)",
+    text: "#e2e8f0", muted: "#8b949e", border: "rgba(255,255,255,0.08)",
+    ok: "#3fb950", warn: "#d29922", error: "#f85149", info: "#58a6ff",
+    accent: "#39d2c0", radius: 12, font: "'SF Mono','JetBrains Mono',monospace", fontSize: 11,
+  };
+  if (!spec) return base;
+  const pick = (mode, slot) => {
+    const block = (mode && typeof mode === "object") ? mode : {};
+    const v = block[slot];
+    if (typeof v === "string" && v && v.indexOf("var(") === -1) return v;
+    return base[slot];
+  };
+  let dark = true;
+  try { dark = !window.matchMedia || !window.matchMedia("(prefers-color-scheme: light)").matches; } catch (e) { dark = true; }
+  const mode = dark ? spec.dark : spec.light;
+  return {
+    background: pick(mode, "background"), surface: pick(mode, "surface"),
+    text: pick(mode, "text"), muted: pick(mode, "muted"), border: pick(mode, "border"),
+    ok: pick(mode, "ok"), warn: pick(mode, "warn"), error: pick(mode, "error"),
+    info: pick(mode, "info"), accent: pick(mode, "accent"),
+    radius: (typeof spec.radius === "number" && spec.radius > 0) ? spec.radius : base.radius,
+    font: (spec.fonts && spec.fonts.mono) ? spec.fonts.mono : base.font,
+    fontSize: base.fontSize,
+  };
+}
+// hive-widget-palette:end
+
+// ── Connect / error hint (pasted into every widget: Übersicht widgets cannot
+//    import each other) ──
+// An unconfigured widget teaches the owner how to connect it; a configured one
+// whose poll fails (expired token, offline) says how to re-export the token.
+const WIDGET_SETUP_STEPS = [
+  "Set HIVE_URL at the top of this file to your hive's dashboard URL.",
+  "In your hive dashboard open Settings → Widgets → Export token and copy it.",
+  "Paste it into WIDGET_TOKEN at the top of this file.",
+  "Save; Übersicht reloads automatically.",
+];
+const widgetConfigured = () => !!(HIVE_URL && WIDGET_TOKEN);
+function widgetSetupCard(C) {
+  return (
+    <div style={{ fontSize: 10 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Connect this widget</div>
+      {WIDGET_SETUP_STEPS.map((step, i) => (
+        <div key={i} style={{ fontSize: 9, color: C.muted, marginTop: 2, fontFamily: C.font }}>{i + 1}) {step}</div>
+      ))}
+    </div>
+  );
+}
+function widgetErrorCard(C, code) {
+  const status = code && code !== "200" ? ` (HTTP ${code})` : "";
+  return (
+    <div style={{ fontSize: 9, color: C.muted, fontFamily: C.font }}>
+      No data — the widget token may be expired. Re-export it: Settings → Widgets → Export token, then update WIDGET_TOKEN in this file.{status}
+    </div>
+  );
+}
+
+// monitorHref is the dashboard Activity Monitor filtered to exactly one row:
+// the am.kind / am.repo / am.q parameters (hivecommons/hive#15924) make the
+// monitor show only that item, matched by kind, repo and number. The widget
+// token is read-only by design, so a decision affordance opens this URL and
+// the action runs in the dashboard under the operator's own session.
+const monitorHref = (it) => {
+  const origin = String(HIVE_URL || "").replace(/\/+$/, "");
+  if (!origin) return "#activity-monitor-section";
+  const params = [];
+  if (it && it.kind) params.push("am.kind=" + encodeURIComponent(it.kind));
+  if (it && it.repo) params.push("am.repo=" + encodeURIComponent(it.repo));
+  if (it && it.number) params.push("am.q=" + encodeURIComponent(String(it.number)));
+  return params.length ? `${origin}/?${params.join("&")}#activity-monitor-section` : `${origin}/#activity-monitor-section`;
+};
+
+// ageWord renders a lane age in seconds as a compact "3m" / "2h" / "5d".
+const ageWord = (sec) => {
+  const s = Number(sec) || 0;
+  if (s < AGE_MIN_UNIT) return `${Math.max(0, Math.round(s))}s`;
+  if (s < AGE_HOUR_UNIT) return `${Math.floor(s / AGE_MIN_UNIT)}m`;
+  if (s < AGE_DAY_UNIT) return `${Math.floor(s / AGE_HOUR_UNIT)}h`;
+  return `${Math.floor(s / AGE_DAY_UNIT)}d`;
+};
+
+// chevrons draws one chevron per lane, filled through the item's lane index.
+const chevrons = (C, laneCount, lane) => {
+  const n = Math.max(1, laneCount || 0);
+  const at = Math.max(0, Math.min(Number(lane) || 0, n - 1));
+  return Array.from({ length: n }, (_, i) => (
+    <span key={i} style={{ color: i <= at ? C.accent : C.border, marginRight: 1 }}>
+      {i <= at ? CHEVRON_FILLED : CHEVRON_EMPTY}
+    </span>
+  ));
+};
+
+let pos = POSITION;
+try { const s = localStorage.getItem(STORAGE_KEY); if (s) pos = JSON.parse(s); } catch (e) { /* ignore */ }
+const onDragStart = (e) => {
+  const start = { x: e.clientX, y: e.clientY };
+  const begin = { ...pos };
+  const el = e.target.closest("[data-hive-widget]");
+  const move = (ev) => {
+    pos = { top: Math.max(0, begin.top + ev.clientY - start.y), left: Math.max(0, begin.left + ev.clientX - start.x) };
+    if (el) { el.style.top = pos.top + "px"; el.style.left = pos.left + "px"; }
+  };
+  const end = () => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(pos)); } catch (e2) { /* ignore */ }
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", end);
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", end);
+  e.preventDefault();
+};
+
+// render() runs again on every poll (refreshFrequency), so the body height and
+// the card width live at module scope like POSITION, not in component state,
+// or a resize would snap back at the next refresh. Reads localStorage once.
+let widgetHeight = HEIGHT_DEFAULT;
+try {
+  const storedH = Number(localStorage.getItem(HEIGHT_KEY));
+  if (storedH >= HEIGHT_MIN && storedH <= HEIGHT_MAX) widgetHeight = storedH;
+} catch (e) { /* ignore */ }
+let widgetWidth = WIDTH_DEFAULT;
+try {
+  const storedW = Number(localStorage.getItem(WIDTH_KEY));
+  if (storedW >= WIDTH_MIN && storedW <= WIDTH_MAX) widgetWidth = storedW;
+} catch (e) { /* ignore */ }
+
+export const render = ({ output }) => {
+  let parsed;
+  try { parsed = JSON.parse(output); } catch { parsed = null; }
+  const C = hiveWidgetPalette(parsed && parsed.skin, null);
+  const d = parsed && parsed.data;
+  const code = parsed && parsed.code;
+  const configured = widgetConfigured();
+  const fetchOk = configured && code === "200" && !!d;
+  const online = fetchOk && d.available !== false;
+
+  const lanes = (d && d.lanes) || [];
+  const items = (d && d.items) || [];
+  const nh = (d && d.needsHuman) || 0;
+  // Rows the queue holds but this card does not draw: the payload's bound
+  // (truncated) and MAX_ITEMS_SHOWN both cut the list, so say "+N more"
+  // whenever either did, not only when the server truncated (#23622).
+  const hidden = Math.max(0, ((d && d.total) || 0) - items.length);
+  // BP split is new; older hives report only the single backlog number.
+  const haveSplit = d && typeof d.backlogIssues === "number" && typeof d.backlogPRs === "number";
+  // Compare this poll's lanes with the last one seen and animate each newly
+  // merged row once. mergePrev is module scope because render() runs fresh on
+  // every poll; a failed/offline poll (items empty) must not erase it, so only
+  // a real payload updates it.
+  if (fetchOk && online) {
+    const mergePlan = hiveWidgetMergePlan(mergePrev, items, lanes, {
+      reducedMotion: hiveWidgetReducedMotion(),
+      truncated: hidden > 0,
+    });
+    mergePrev = mergePlan.next;
+    if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
+  }
+
+  const container = {
+    position: "fixed", top: pos.top, left: pos.left, width: widgetWidth,
+    minWidth: WIDTH_MIN, maxWidth: WIDTH_MAX, boxSizing: "border-box",
+    background: C.background, backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)",
+    borderRadius: C.radius, border: `1px solid ${C.border}`, padding: 14,
+    fontFamily: C.font, fontSize: C.fontSize, color: C.text, lineHeight: 1.4, zIndex: 9999,
+  };
+  const header = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 700, letterSpacing: 1, marginBottom: 8 };
+  const summary = { display: "flex", gap: 10, fontSize: 9, color: C.muted, marginBottom: 8 };
+  const row = { display: "flex", alignItems: "baseline", gap: 6, fontSize: 9, marginTop: 3 };
+  const linkRow = { ...row, textDecoration: "none", color: C.text };
+  // A paired row (an issue carrying its furthest-along PR) stacks two compact
+  // lines inside one row-level link; an unpaired row stays the one-line flex
+  // row above. Line 2 repeats a hidden chevron strip so its kind column lands
+  // under the title column without a magic indent.
+  const pairRow = { ...linkRow, flexDirection: "column", alignItems: "stretch" };
+  const line = { display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, width: "100%" };
+  const kindCol = { flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W };
+  const titleCol = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text };
+  const metaCol = { marginLeft: "auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap" };
+  // A row is a column: its identity block (one anchor, one or two lines) and,
+  // when the payload names any, a strip of decision affordances. The strip is
+  // its own anchors, so a row is never one anchor with nested links.
+  const rowWrap = { display: "flex", flexDirection: "column" };
+  const decisionRow = { display: "flex", alignItems: "baseline", gap: 4, flexWrap: "wrap", paddingLeft: 2, marginBottom: 1 };
+  const decisionChip = (enabled) => ({
+    fontSize: 8, padding: "0 4px", borderRadius: 6,
+    border: `1px solid ${enabled ? C.accent : C.border}`,
+    color: enabled ? C.accent : C.muted,
+    textDecoration: "none", whiteSpace: "nowrap", flex: "0 0 auto",
+  });
+  // Persisted, drag-resizable body height and card width (bottom-right grip
+  // below the rows). The grip tracks both axes: horizontal drag widens the
+  // card, vertical drag grows the scroll body.
+  const onResizeStart = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = widgetWidth;
+    const startH = widgetHeight;
+    const el = e.target.closest("[data-hive-widget]");
+    const move = (ev) => {
+      widgetWidth = Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, startW + (ev.clientX - startX)));
+      widgetHeight = Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, startH + (ev.clientY - startY)));
+      if (el) el.style.width = widgetWidth + "px";
+      const body = document.querySelector("[data-hive-widget-body]");
+      if (body) body.style.maxHeight = widgetHeight + "px";
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      try {
+        localStorage.setItem(WIDTH_KEY, String(widgetWidth));
+        localStorage.setItem(HEIGHT_KEY, String(widgetHeight));
+      } catch (e2) { /* ignore */ }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  const chev = { letterSpacing: 0, fontSize: 11, whiteSpace: "nowrap" };
+
+  return (
+    <div style={container} data-hive-widget>
+      <div style={header} data-hive-merge-header>
+        <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
+        <span>ACTIVITY DETAIL</span>
+        {nh > 0 && (
+          <span style={{ fontSize: 9, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 8, padding: "1px 6px" }}>
+            {nh} need you
+          </span>
+        )}
+        <span style={{ marginLeft: "auto", fontSize: 8, color: d && d.available === false ? C.error : C.ok }}>
+          {d && d.available === false ? "○ offline" : "● live"}
+        </span>
+      </div>
+
+      {!configured ? (
+        widgetSetupCard(C)
+      ) : !fetchOk ? (
+        widgetErrorCard(C, code)
+      ) : !online ? (
+        <div style={{ color: C.muted, fontSize: 11 }}>no data</div>
+      ) : (
+        <div>
+          <div style={summary}>
+            {haveSplit ? (
+              <span title="issues / PRs">BP <b style={{ color: C.text }}>{d.backlogIssues}</b>/<b style={{ color: C.text }}>{d.backlogPRs}</b></span>
+            ) : (
+              <span>queue <b style={{ color: C.text }}>{(d && d.backlog) || 0}</b></span>
+            )}
+            <span>needs human <b style={{ color: nh > 0 ? C.warn : C.text }}>{nh}</b></span>
+            {d && d.onHold > 0 && (
+              <span>on hold <b style={{ color: C.info }}>{d.onHold}</b></span>
+            )}
+            <span>moving <b style={{ color: C.ok }}>{(d && d.moving) || 0}</b></span>
+          </div>
+
+          <div
+            data-hive-widget-body
+            style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, maxHeight: widgetHeight, overflowY: "auto", overflowX: "auto", overscrollBehavior: "contain" }}
+          >
+            {items.map((it, i) => {
+              const label = (it.title || `${it.kind || "item"} #${it.number}`);
+              const paired = !!it.PR;
+              const prLabel = it.prTitle || `PR #${it.PR}`;
+              const decisions = Array.isArray(it.decisions) ? it.decisions : [];
+              // Needs-human rows open this exact item in the hive's activity
+              // monitor where the decisions live; other rows open it on
+              // GitHub. The widget token is read-only by design, so the widget
+              // never mutates — every decision affordance below is a link to
+              // the dashboard item, with the action's own name on it.
+              const href = it.needsHuman
+                ? monitorHref(it)
+                : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
+              return (
+                <div key={i} style={rowWrap} data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}>
+                  <a
+                    href={href || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={paired ? pairRow : linkRow}
+                    title={
+                      (it.onHold ? "On hold (H) — paused on purpose. " : "") +
+                      (it.needsHuman ? "Needs you — click to open this item in the hive dashboard. " : "") +
+                      (it.needsHumanReason ? it.needsHumanReason + " — " : "") +
+                      (href || label) +
+                      (paired ? " · paired with " + prLabel : "")
+                    }
+                  >
+                    <span style={line}>
+                      <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
+                      <span style={kindCol}>
+                        {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                      </span>
+                      <span style={titleCol}>
+                        {label}
+                      </span>
+                      {it.onHold && (
+                        <span
+                          title="On hold (H) — paused on purpose; release the hold to let the hive pick it up again"
+                          style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.info, borderRadius: 6, padding: "0 4px" }}
+                        >
+                          {HOLD_CHIP}
+                        </span>
+                      )}
+                      {it.needsHuman && (
+                        <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
+                          {NH_CHIP}
+                        </span>
+                      )}
+                      <span style={metaCol}>
+                        {it.laneName ? `${it.laneName} · ` : ""}{ageWord(it.ageSeconds)}
+                      </span>
+                    </span>
+                    {paired && (
+                      <span style={line}>
+                        <span style={{ ...chev, visibility: "hidden" }} aria-hidden="true">{chevrons(C, lanes.length, it.lane)}</span>
+                        <span style={kindCol}>PR #{it.PR}</span>
+                        <span style={{ ...titleCol, color: C.muted }}>{prLabel}</span>
+                      </span>
+                    )}
+                  </a>
+                  {decisions.length > 0 && (
+                    <div style={decisionRow}>
+                      {decisions.map((dec, j) => dec.enabled ? (
+                        <a
+                          key={j}
+                          href={monitorHref(it)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={decisionChip(true)}
+                          title={`${dec.label} — opens this item in the hive dashboard, where the action runs`}
+                        >
+                          {dec.label}
+                        </a>
+                      ) : (
+                        <span
+                          key={j}
+                          style={decisionChip(false)}
+                          title={`${dec.label} — unavailable: ${dec.reason || "not available on this row"}`}
+                        >
+                          {dec.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {items.length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no open work</div>}
+            {hidden > 0 && (
+              <div style={{ fontSize: 8, color: C.muted, marginTop: 4 }}>+{hidden} more — open the hive dashboard for the rest</div>
+            )}
+          </div>
+          <div
+            onMouseDown={onResizeStart}
+            title="Drag to resize"
+            style={{ cursor: "nwse-resize", textAlign: "right", color: C.muted, fontSize: 9, marginTop: 4, userSelect: "none" }}
+          >⤡ resize</div>
+        </div>
+      )}
+    </div>
+  );
+};

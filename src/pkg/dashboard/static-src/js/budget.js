@@ -28,6 +28,14 @@
       if (!hasClosed) {
         return `<div style="font-size:0.66rem;color:var(--muted);margin-top:5px" title="One bar per budget period will appear here after the first reset — see GET /api/budget/history">Budget history: no closed periods yet — the chart fills in after the first reset.</div>`;
       }
+      // RFC #22969 S-14: a skin may switch the budget history chart to
+      // another chart kind; the default (the per-window bars below) renders
+      // exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('budget.history', {
+        values: wins.map(w => w.used),
+        times: wins.map(w => w.end)
+      }, { ariaLabel: 'budget history: tokens used per reset period' });
+      if (skinned) return `<div class="mt-3">${skinned}</div>`;
       const PCT_BUDGET_WARN = 90; // mirrors governor.BudgetWarnPct
       const BAR_SLOT = 30, BAR_W = 20, PAD_L = 40, PAD_R = 4, PAD_T = 6, PAD_B = 14;
       const plotH = 52;
@@ -159,12 +167,21 @@
         <input type="checkbox" ${budgetIgnored ? 'checked' : ''} data-change-action="toggleBudgetIgnore" style="cursor:pointer;vertical-align:middle"> ignore budget
       </label><button class="hv-btn btn-danger" data-action="resetBudgetWindow" title="Open a fresh budget window now: spend re-anchors at 0 and the window timer restarts. Budget enforcement stays on.">reset window</button>`;
 
+      // RFC #22969 S-14: a skin may switch the budget window gauge to
+      // another chart kind; the default (the fill bar below) renders
+      // exactly as before when the skin does not override it. The gauge
+      // data carries every shape hiveChart's gauge kinds read.
+      const gauge = typeof hiveChartSkin === 'function' && hiveChartSkin('budget.window', {
+        value: pctUsed, max: 100, unit: '%', label: 'budget window used',
+        slices: [{ label: 'used', value: pctUsed }, { label: 'remaining', value: Math.max(0, 100 - pctUsed) }]
+      }, { ariaLabel: `Budget window: ${Math.round(pctUsed)}% of the period limit used` });
+
       return `<div class="budget-bar">
         <div class="budget-bar-label">
           <span>Used: ${usedText} (${Math.round(pctUsed)}%)${secondaryBudgetText}${ignoreCheck}</span>
           <span title="${esc(budgetWindowPhaseTitle(budget))}">${budgetWindowPhaseText(budget, hoursLeft)}</span>
         </div>
-        <div class="budget-bar-track"><div class="budget-bar-fill ${usedFillCls}" style="width:${Math.min(pctUsed, 100)}%"></div></div>
+        ${gauge || `<div class="budget-bar-track"><div class="budget-bar-fill ${usedFillCls}" style="width:${Math.min(pctUsed, 100)}%"></div></div>`}
         <div style="display:flex;justify-content:space-between;font-size:var(--fs-xs);color:var(--muted);margin-top:var(--sp-2)">
           <span>Burn: ${fmtTokens(burnRate)}/hr · ${fmtTokens(dailyRate)}/day</span>
           <span>Projected: ${useCoinPrimary ? '—' : fmtTokens(used + burnRate * hoursLeft)} (${useCoinPrimary ? Math.round(pctUsed) : projPct}%)</span>

@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,10 @@ type createPRFunc func(ctx context.Context, repo, head, base, title, body string
 // CreateAgentPR opens a PR for a sandboxed kick by agent and credits it to
 // agent (crux.AgentPRCreator).
 func (c *Client) CreateAgentPR(ctx context.Context, agent, repo, head, base, title, body string) (CreatePRResult, error) {
-	return c.createAgentPR(ctx, agent, repo, head, base, title, body, c.CreatePR)
+	// Draft-first (hivecommons/hive#22937), the sandbox twin of the
+	// watcher's choice. Off, this is CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(repo, body)
+	return c.createAgentPR(ctx, agent, repo, head, base, title, body, create)
 }
 
 func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, title, body string, create createPRFunc) (CreatePRResult, error) {
@@ -49,6 +53,32 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	meta := c.attributionMeta(agent)
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)
+	}
+	// Signed commits (github.app_signed_commits), the sandbox twin of the
+	// pr-request watcher's block: sandbox PRs are opened here, not through
+	// the watcher, so without this they are born on the sandbox's own
+	// commits and only the reconcile pass could sign them - which it
+	// refuses unless the commits carry a hive identity (#21145). Re-author
+	// the branch BEFORE the create, so the PR is born on the signed commit;
+	// the rewrite is diff-based, so it also flattens merge commits the
+	// linear-history reconcile rewrite cannot express. Never blocks the PR:
+	// a skip falls back to the sandbox's own commits with the reason logged.
+	if c != nil && c.prSignedCommits != nil && c.prSignedCommits() {
+		signed := c.reauthorBranchSigned(ctx, PRRequest{Repo: repo, Head: head, Base: base, Title: title, Body: body, Agent: agent})
+		// Tests build bare Clients without a logger; the PR never depends on
+		// the logging, and neither may panic.
+		if c.logger != nil {
+			if signed.Skipped != "" {
+				c.logger.Warn("sandbox agent PR: could not re-author the branch as a GitHub-signed commit; opening the PR on the sandbox's own commits",
+					slog.String("repo", repo), slog.String("head", head),
+					slog.String("agent", agent), slog.String("reason", signed.Skipped))
+			} else {
+				c.logger.Info("sandbox agent PR: head branch re-authored as one GitHub-signed commit by the App bot",
+					slog.String("repo", repo), slog.String("head", head),
+					slog.String("commit", signed.OID), slog.Int("replaced_commits", signed.Replaced),
+					slog.String("agent", agent))
+			}
+		}
 	}
 	res, err := create(ctx, repo, head, base, title, body)
 	if err != nil {
@@ -123,13 +153,21 @@ func (c *Client) PRPushTarget(ctx context.Context, repo string, number int) (cru
 		baseRepo = owner + "/" + name
 	}
 	out.Fork = out.HeadRepo == "" || !strings.EqualFold(out.HeadRepo, baseRepo)
-	out.AuthorAgent = AuthorAgentForPRFromAudit(reviewVerdictAuditPath, owner+"/"+name, number)
-	if out.AuthorAgent == "" && c.appBotLogin != "" && strings.EqualFold(out.Author, c.appBotLogin) {
-		if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-			out.AuthorAgent = strings.TrimSpace(meta.Agent)
-		}
-	}
+	out.AuthorAgent = PROpeningAgent(owner+"/"+name, number, out.Author, pr.GetBody(), c.appBotLogin)
 	return out, nil
+}
+
+// PROpeningAgent prefers the relay's record. Only a PR opened by our App
+// may supply its agent name in an attribution trailer.
+func PROpeningAgent(repo string, number int, author, body, appLogin string) string {
+	if agent := AuthorAgentForPR(repo, number); agent != "" {
+		return agent
+	}
+	if appLogin != "" && strings.EqualFold(author, appLogin) {
+		meta, _ := ParseAttributionTrailer(body)
+		return strings.TrimSpace(meta.Agent)
+	}
+	return ""
 }
 
 // Compile-time proof that the client offers the sandbox seams.

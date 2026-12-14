@@ -23,6 +23,12 @@ type stageSharedCIEntry struct {
 	// heldRuns names the workflow runs GitHub holds for approval on the head
 	// that the hive did not approve (PullRequest.HeldWorkflowRunIDs).
 	heldRuns []int64
+	// An enriched head with no held runs is distinct from an unpublished
+	// head or one whose approval sweep has not made a decision yet.
+	heldRunsKnown bool
+	// transient says the hive's own `hive-ci-transient` triage covers every
+	// failing check run on the head (PullRequest.TransientCITriaged).
+	transient bool
 }
 
 // stageSharedCIIndex holds, per "repo#number", the open [shared-ci] incident
@@ -50,7 +56,12 @@ func publishStageSharedCIIncidents(actionable *github.ActionableResult) {
 				}
 				e.forkGuard = pr.ForkGuardChecks()
 				e.heldRuns = pr.HeldWorkflowRunIDs()
-				if e.incident > 0 || len(e.baseRed) > 0 || len(e.forkGuard) > 0 || len(e.heldRuns) > 0 {
+				e.heldRunsKnown = len(e.heldRuns) > 0
+				if a := pr.CIActivity; a != nil && pr.HeadSHA != "" && strings.EqualFold(a.Head, pr.HeadSHA) {
+					e.heldRunsKnown = e.heldRunsKnown || a.WorkflowApproval == nil || a.WorkflowApproval.Pending <= 0
+				}
+				e.transient = pr.TransientCITriaged
+				if e.incident > 0 || len(e.baseRed) > 0 || len(e.forkGuard) > 0 || e.heldRunsKnown || e.transient {
 					idx[stageSharedCIKey(pr.Repo, pr.Number)] = e
 				}
 			}
@@ -128,16 +139,29 @@ func stageForkGuard(repo string, number int, head string) []string {
 	return append([]string(nil), e.forkGuard...)
 }
 
-// stageHeldWorkflowRuns answers StageLabelPolicy.HeldWorkflowRuns with the
-// same repo/head matching as stageSharedCIIncident: the workflow runs GitHub
-// holds for approval on the head that the hive did not approve. A new head
-// is not covered until the next enumeration probes it.
+// stageHeldWorkflowRuns answers StageLabelPolicy.HeldWorkflowRuns: nil if
+// the index has no answer for this head, non-nil empty if it saw no hold.
 func stageHeldWorkflowRuns(repo string, number int, head string) []int64 {
-	e, ok := stageSharedCILookup(repo, number, head)
-	if !ok || len(e.heldRuns) == 0 {
+	if head == "" {
 		return nil
 	}
-	return append([]int64(nil), e.heldRuns...)
+	e, ok := stageSharedCILookup(repo, number, head)
+	if !ok || !e.heldRunsKnown {
+		return nil
+	}
+	return append([]int64{}, e.heldRuns...)
+}
+
+// stageTransientCITriaged answers StageLabelPolicy.TransientCITriaged with
+// the same repo/head matching as stageSharedCIIncident: whether the hive's
+// own triage covers every failing check run on the head. The triage is
+// per head, so an empty head is never covered (hivecommons/hive#22886).
+func stageTransientCITriaged(repo string, number int, head string) bool {
+	if head == "" {
+		return false
+	}
+	e, ok := stageSharedCILookup(repo, number, head)
+	return ok && e.transient
 }
 
 func stageSharedCILookup(repo string, number int, head string) (stageSharedCIEntry, bool) {

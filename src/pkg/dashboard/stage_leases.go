@@ -408,8 +408,12 @@ func (s *Server) AdmitTriagedRunRefWithContext(ref worksource.Ref, ctx worksourc
 	if s == nil || s.contributeHub == nil {
 		return errors.New("run lease registry unavailable")
 	}
-	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.Runs.Spektacular.Enabled {
-		return errors.New("runs.spektacular.enabled is required to admit run")
+	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.Runs.PlanningEngineEnabled() {
+		setting := "runs.spektacular.enabled"
+		if s.deps != nil && s.deps.Config != nil {
+			setting = s.deps.Config.Runs.PlanningEngineSetting()
+		}
+		return errors.New(setting + " is required to admit run")
 	}
 	ref.Repo = strings.TrimSpace(ref.Repo)
 	ref.ExternalID = strings.TrimSpace(ref.ExternalID)

@@ -24,6 +24,14 @@ import (
 
 const staleHoldLedgerPath = "/data/metrics/stale-holds.json"
 
+// datedHoldLedgerPath records which date-pinned holds were already raised
+// for reconciliation, so a restart does not raise them again.
+const datedHoldLedgerPath = "/data/metrics/dated-holds.json"
+
+// datedHoldBlockedReason is the lifecycle "blocked" reason the dashboard
+// journey shows for a hold whose pinned date has passed.
+const datedHoldBlockedReason = "dated-hold-expired"
+
 // staleHoldBlockedReason is the lifecycle "blocked" reason the dashboard
 // journey shows for a raised stale hold.
 const staleHoldBlockedReason = "stale-hold"
@@ -41,7 +49,16 @@ const (
 var (
 	staleHoldStoreOnce sync.Once
 	staleHoldStore     *stalehold.Store
+	datedHoldStoreOnce sync.Once
+	datedHoldStore     *stalehold.DatedStore
 )
+
+func getDatedHoldStore() *stalehold.DatedStore {
+	datedHoldStoreOnce.Do(func() {
+		datedHoldStore = stalehold.LoadDated(datedHoldLedgerPath)
+	})
+	return datedHoldStore
+}
 
 func getStaleHoldStore() *stalehold.Store {
 	staleHoldStoreOnce.Do(func() {
@@ -153,6 +170,8 @@ type staleHoldSweepDeps struct {
 	send   func(title, message string)
 	rec    lifecycleRecorder
 	store  *stalehold.Store
+	// dated nil skips the date-pinned hold reconciliation.
+	dated  *stalehold.DatedStore
 	now    time.Time
 	getenv func(string) string
 }
@@ -162,8 +181,12 @@ type staleHoldSweepDeps struct {
 // lifecycle event for a PR held and green past the threshold, and the
 // removal of the hold labels and the opt-in label for a PR that asked to be
 // released when green.
+//
+// The same pass raises every held issue or PR whose title pins a date that
+// has passed, once per pinned date, for a person to reconcile: close it or
+// re-pin it. That hold is never lifted here either.
 func runStaleHoldSweep(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, deps staleHoldSweepDeps, logger *slog.Logger) {
-	if deps.store == nil || actionable == nil {
+	if actionable == nil {
 		return
 	}
 	if deps.now.IsZero() {
@@ -172,6 +195,14 @@ func runStaleHoldSweep(ctx context.Context, cfg *config.Config, actionable *gith
 	org := ""
 	if cfg != nil {
 		org = cfg.Project.Org
+	}
+	if deps.dated != nil {
+		for _, a := range deps.dated.Sweep(datedHoldObservations(org, actionable), deps.now) {
+			raiseDatedHold(ctx, org, a, deps, logger)
+		}
+	}
+	if deps.store == nil {
+		return
 	}
 	for _, a := range deps.store.Sweep(staleHoldObservations(cfg, actionable), deps.now, staleHoldOptions(cfg, deps.getenv)) {
 		switch a.Kind {
@@ -220,6 +251,49 @@ func recordStaleHoldBlocked(ctx context.Context, rec lifecycleRecorder, org stri
 	_, span := tracing.StartTimelineSpan(ctx, event)
 	store.Record(event)
 	span.End()
+}
+
+// datedHoldObservations projects every held issue and PR of this pass.
+// The title is the only free text enumeration carries for a held item, so
+// it is where a pinned date is read from (no extra API call per hold).
+func datedHoldObservations(org string, actionable *github.ActionableResult) []stalehold.DatedObservation {
+	out := make([]stalehold.DatedObservation, 0, len(actionable.Hold.Items))
+	for _, h := range actionable.Hold.Items {
+		out = append(out, stalehold.DatedObservation{
+			Repo: fullRepoName(h.Repo, org), Number: h.Number, Type: h.Type, Title: h.Title, Labels: h.Labels,
+		})
+	}
+	return out
+}
+
+// raiseDatedHold reports one held item whose pinned date has passed. It
+// only notifies and records a blocked journey stage; the hold stays.
+func raiseDatedHold(ctx context.Context, org string, a stalehold.DatedAction, deps staleHoldSweepDeps, logger *slog.Logger) {
+	pin := a.PinnedKey()
+	overdue := staleHoldDuration(a.Overdue)
+	if deps.send != nil {
+		deps.send("Dated hold needs reconciliation",
+			fmt.Sprintf("%s#%d (%q) is held until %s, which passed %s ago. Close it if the work is done, or re-pin it with a new date and a reason. The hive does not lift this hold.",
+				a.Repo, a.Number, a.Title, pin, overdue))
+	}
+	if deps.rec != nil {
+		if store := deps.rec.LifecycleTimeline(); store != nil {
+			if ref := timelineRef(org, a.Repo, a.Number); ref != "" {
+				event := timeline.Event{IssueRef: ref, Kind: timeline.KindBlocked, Attrs: map[string]string{
+					"reason":      datedHoldBlockedReason,
+					"pinned_date": pin,
+					"overdue":     overdue,
+					"hold_labels": strings.Join(a.Labels, ","),
+				}}
+				_, span := tracing.StartTimelineSpan(ctx, event)
+				store.Record(event)
+				span.End()
+			}
+		}
+	}
+	deps.dated.MarkNotified(a.Repo, a.Number, pin)
+	logger.Info("dated hold raised for reconciliation", "repo", a.Repo, "number", a.Number,
+		"type", a.Type, "pinned_date", pin, "overdue", overdue)
 }
 
 // releaseGreenHold removes the hold labels, then the opt-in label. Any

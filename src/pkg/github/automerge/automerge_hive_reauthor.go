@@ -40,6 +40,10 @@ type reauthorTarget struct {
 	// set), 0 when this would be the first; -1 when only the label says
 	// so and the store has no record of which PR.
 	PriorPR int
+	// Blocked names why the fresh PR could not be opened now (another
+	// principal holds the issue's claim, or the claim lookup failed);
+	// "" when nothing stands in the way (hivecommons/hive#21806).
+	Blocked string
 }
 
 // reauthorRecord is what a pass that re-authored a PR writes on the store
@@ -50,7 +54,78 @@ type reauthorRecord struct {
 }
 
 // eligible reports whether the PR is re-authored automatically now.
-func (t reauthorTarget) eligible() bool { return t.Issue > 0 && t.PriorPR == 0 }
+func (t reauthorTarget) eligible() bool { return t.Issue > 0 && t.PriorPR == 0 && t.Blocked == "" }
+
+// reauthorClaimTransport is the optional transport hook that says whether
+// the hive's fresh PR for an issue would pass the claim-target gate
+// (hgithub.Client.IssueReauthorBlockReason; hivecommons/hive#21806).
+type reauthorClaimTransport interface {
+	IssueReauthorBlockReason(ctx context.Context, repo string, number int, agent string) (string, error)
+}
+
+// reauthorBlockReason reports why the fresh PR for issue could not be
+// opened now, "" when it could. The old PR is closed only once its
+// replacement can be opened: a claim another agent or person holds makes
+// the fresh PR's open request refused, and closing first threw away a
+// green PR with nothing to replace it (hivecommons/hive#21806). A lookup
+// failure blocks too: the old PR stays open and the next pass asks again.
+func (c *Engine) reauthorBlockReason(ctx context.Context, obs stageObservation, issue int) string {
+	t, ok := c.transport.(reauthorClaimTransport)
+	if !ok {
+		return ""
+	}
+	agent := ""
+	if meta, ok := hgithub.ParseAttributionTrailer(obs.Body); ok {
+		agent = meta.Agent
+	}
+	reason, err := t.IssueReauthorBlockReason(ctx, obs.Owner+"/"+obs.Repo, issue, agent)
+	if err != nil {
+		c.warn("stage labels: re-author claim check failed; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", issue, "error", err)
+		return "claim lookup failed"
+	}
+	return reason
+}
+
+// humanDecisionBlocker reports whether what holds the PR is a person's
+// decision rather than something the fixer can fix (hivecommons/hive#21806):
+// a reviewer verdict that asks a person (requires_human, a decision
+// question) and is not answered on this head, a decision lane reason, or a
+// needs-decision label. Such a PR is not the fixer's to give up on: its
+// exhausted attempts do not count, and it is never re-authored or closed;
+// it parks at 085 for the person instead. prevReason is the stored
+// reason: a 085 label the fixer-exhausted park itself put on the PR is not
+// a decision.
+func humanDecisionBlocker(obs stageObservation, prevReason string) bool {
+	if d := obs.Detail; d.VerdictKnown {
+		v := d.Verdict
+		if v.DecisionAnswered && v.DecisionAnsweredHead == obs.HeadSHA {
+			return false
+		}
+		if v.DecisionRequested || strings.TrimSpace(v.DecisionQuestion) != "" {
+			return true
+		}
+		if strings.EqualFold(strings.TrimSpace(v.Verdict), "requires_human") && strings.TrimSpace(d.HumanApprover) == "" {
+			return true
+		}
+	}
+	for _, r := range []string{obs.Reason, obs.LaneReason} {
+		switch strings.TrimSpace(r) {
+		case stageReasonVerdictRequiresHuman, stageReasonDecisionRequested:
+			return true
+		}
+	}
+	if hasLabelFold(obs.Labels, "needs-decision") || hasLabelFold(obs.Labels, stagelabels.IssueNeedsDecision.Label()) {
+		return true
+	}
+	if hasLabelFold(obs.Labels, stagelabels.NeedsDecision.Label()) {
+		if _, exhausted := stagelabels.ParseFixerExhausted(prevReason); !exhausted {
+			if _, reauthoring := stagelabels.ParseReauthoring(prevReason); !reauthoring {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // hiveOwnPR reports whether obs is a PR the hive App itself opened — the
 // only PR the hive re-authors on its own.
@@ -90,6 +165,10 @@ func (c *Engine) autoReauthorTarget(ctx context.Context, store *stagelabels.Stor
 			t.PriorPR = -1
 			return t
 		}
+	}
+	if blocked := c.reauthorBlockReason(ctx, obs, t.Issue); blocked != "" {
+		c.info("stage labels: fresh PR for the issue could not be opened now; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue, "blocked", blocked)
+		t.Blocked = blocked
 	}
 	return t
 }

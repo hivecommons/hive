@@ -1,0 +1,157 @@
+/* hive dashboard theme: calm-hive */
+:root{
+  --accent: #8a9b78;
+  --acmm-level-2: #7b93a8;
+  --acmm-level-5: #9a86ad;
+  --brand: #6f8f5e;
+  --font-mono: 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #34434c;
+  --line-subtle: #303f4a;
+  --overlay-scrim: rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.5);
+  --shadow-raised: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --status-attention: #b0835e;
+  --status-error: #a96b6b;
+  --status-info: #5f7a90;
+  --status-ok: #6f8f5e;
+  --status-warn: #8a7140;
+  --surface-0: #15191a;
+  --surface-1: #1a2022;
+  --surface-2: #1f272b;
+  --surface-3: #253036;
+  --surface-terminal: #05070a;
+  --text: #f6f8fb;
+  --text-faint: color-mix(in srgb, #a8b3c2 70%, transparent);
+  --text-muted: #a8b3c2;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --purple: var(--acmm-level-5);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+body.light-mode{
+  --accent: #8a9b78;
+  --acmm-level-2: #7b93a8;
+  --acmm-level-5: #9a86ad;
+  --brand: #6f8f5e;
+  --font-mono: 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace;
+  --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --line-strong: #b9c0a8;
+  --line-subtle: #d7dccb;
+  --status-attention: #b0835e;
+  --status-error: #a96b6b;
+  --status-info: #5f7a90;
+  --status-ok: #6f8f5e;
+  --status-warn: #8a7140;
+  --surface-0: #ecefe6;
+  --surface-1: #f3f5ee;
+  --surface-2: #f9faf5;
+  --surface-3: #e3e7da;
+  --surface-terminal: #2a2e24;
+  --text: #33382b;
+  --text-faint: #939884;
+  --text-muted: #6b7160;
+  --amber: var(--brand);
+  --bg: var(--surface-0);
+  --bg-soft: var(--surface-1);
+  --blue: var(--status-info);
+  --border: var(--line-subtle);
+  --card-bg: var(--surface-2);
+  --cyan: var(--acmm-level-2);
+  --fg: var(--text);
+  --green: var(--status-ok);
+  --line: var(--line-subtle);
+  --muted: var(--text-muted);
+  --oc-accent: var(--status-error);
+  --orange: var(--status-attention);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --purple: var(--acmm-level-5);
+  --red: var(--status-error);
+  --surface: var(--surface-2);
+  --terminal-bg: var(--surface-terminal);
+  --terminal-cyan: var(--acmm-level-2);
+  --yellow: var(--status-warn);
+  --cc-bg: var(--surface-0);
+  --cc-bg-deep: var(--surface-1);
+  --cc-surface: var(--surface-2);
+  --cc-border: var(--line-subtle);
+  --cc-border-2: var(--line-strong);
+  --cc-text: var(--text);
+  --cc-text-2: var(--text);
+  --cc-muted: var(--text-muted);
+  --cc-muted-2: var(--text-muted);
+  --cc-code-bg: var(--surface-1);
+  --cc-accent: var(--accent);
+  --cc-accent-2: var(--status-info);
+  --cc-accent-fg: var(--accent);
+  --cc-green: var(--status-ok);
+  --cc-amber: var(--brand);
+  --cc-red: var(--status-error);
+  --cc-pink: var(--acmm-level-5);
+  --cc-purple: var(--acmm-level-5);
+}
+/* Quiet cards: no borders to catch the eye, just a shade step. */
+.overview-card, .prt-card, .advisory-subsection-card {
+  border: 1px solid var(--line-subtle);
+}
+.section-label {
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.hv-btn {
+  border-radius: 10px;
+}
+/* hive dashboard theme layout guard: themes may skin tokens, not structural chrome */
+body #oc-topbar.oc-topbar{--topbar-grid-columns:auto minmax(var(--topbar-center-min,0px),1fr) auto!important;position:fixed!important;left:var(--sidebar-w)!important;right:auto!important;display:grid!important;grid-template-columns:var(--topbar-grid-columns)!important;width:100%!important;max-width:calc(100% - var(--sidebar-w))!important;box-sizing:border-box!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-left{justify-self:start!important;justify-content:flex-start!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-center{justify-self:stretch!important;justify-content:safe center!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;overflow:hidden!important;z-index:1!important;}
+body #oc-topbar.oc-topbar>.oc-topbar-right{justify-self:end!important;justify-content:flex-end!important;text-align:left!important;display:flex!important;max-width:100%!important;min-width:0!important;flex-wrap:nowrap!important;z-index:2!important;}
+body #oc-topbar.oc-topbar #oc-project-name.oc-project-title{text-align:left!important;justify-self:start!important;}
+body #repos.repo-grid .repo-card .repo-name{display:flex!important;align-items:center!important;gap:var(--sp-2) var(--sp-3)!important;flex-wrap:wrap!important;min-width:0!important;max-width:100%!important;justify-content:flex-start!important;justify-items:stretch!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name>a{flex:1 1 12rem!important;min-width:0!important;max-width:100%!important;text-align:left!important;justify-self:start!important;white-space:normal!important;overflow-wrap:anywhere!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-header-badges{flex:0 0 auto!important;justify-self:start!important;text-align:left!important;}
+body #repos.repo-grid .repo-card .repo-name .repo-automerge-toggle{margin:0 0 0 auto!important;flex:0 0 auto!important;}
+body .oc-version-hive{--oc-version-hive-size:28px!important;--oc-version-bee-size:16px!important;--oc-version-bee-radius:9px!important;}
+body .oc-version-hive>svg{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;}
+body .oc-version-hive .oc-version-bee-orbit{width:var(--oc-version-hive-size)!important;height:var(--oc-version-hive-size)!important;overflow:visible!important;}
+body .oc-version-hive .oc-version-bee{width:var(--oc-version-bee-size)!important;height:calc(var(--oc-version-bee-size) * 0.667)!important;transform:translate3d(-50%,-50%,0) translate3d(var(--oc-version-bee-radius),0,0) rotate(90deg)!important;}
+/* below 1025px the sidebar is an off-canvas drawer (index.html), so the topbar must not reserve --sidebar-w */
+@media (max-width:1024px){body #oc-topbar.oc-topbar{left:var(--sp-0)!important;right:auto!important;width:100%!important;max-width:100%!important;}}
+@media (max-width:768px){body #oc-topbar.oc-topbar>.oc-topbar-center{display:none!important;}}

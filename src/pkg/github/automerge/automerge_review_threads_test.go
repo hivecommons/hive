@@ -479,3 +479,69 @@ func TestMergeThroughLaneUnresolvedConversations(t *testing.T) {
 		})
 	}
 }
+
+// The fixed-blocking rule (hivecommons/hive#21663) is off unless a switch
+// says it is on for the repository and the approval was asked for at or
+// after the time the review prompts began asking reviewers to re-check the
+// hive's open blocking notes (hivecommons/hive#21694). On, the lane asks the
+// client for it in the evidence beside the approved head, and a cleared
+// outcome that counts a fixed blocking thread is review-threads-resolved
+// like any other; off (no switch, a switch that is off for this
+// repository, no verified-since time, or an approval asked for before it)
+// the evidence asks nothing new and the outcome parks as before.
+func TestUnresolvedThreadsRefusalFixedBlockingSwitch(t *testing.T) {
+	approvedAt := time.Date(2026, 11, 27, 17, 9, 0, 0, time.UTC)
+	cleared := hgithub.OwnReviewThreadsOutcome{Unresolved: 3, Resolvable: 3, OwnFixedBlocking: 1, Resolved: 3}
+	blocked := hgithub.OwnReviewThreadsOutcome{Unresolved: 3, Resolvable: 2, OwnBlocking: 1, Skipped: "not-every-thread-resolvable"}
+	onWidget := func(repo string) bool { return repo == "acme/widget" }
+	since := func(at time.Time) func(string) time.Time { return func(string) time.Time { return at } }
+	for _, tc := range []struct {
+		name    string
+		sw      func(string) bool
+		since   func(string) time.Time
+		outcome hgithub.OwnReviewThreadsOutcome
+		on      bool
+		want    string
+	}{
+		{"on", onWidget, since(approvedAt.Add(-time.Hour)), cleared, true, autoMergeReasonReviewThreadsResolved},
+		{"on, asked at the verified-since time", onWidget, since(approvedAt), cleared, true, autoMergeReasonReviewThreadsResolved},
+		{"no switch", nil, since(approvedAt.Add(-time.Hour)), blocked, false, autoMergeReasonUnresolvedReviewThreads},
+		{"off for this repository", func(repo string) bool { return repo == "acme/other" }, since(approvedAt.Add(-time.Hour)), blocked, false, autoMergeReasonUnresolvedReviewThreads},
+		{"on, no verified-since time", onWidget, nil, blocked, false, autoMergeReasonUnresolvedReviewThreads},
+		{"on, zero verified-since time", onWidget, since(time.Time{}), blocked, false, autoMergeReasonUnresolvedReviewThreads},
+		{"on, approval asked before the notes were re-checked", onWidget, since(approvedAt.Add(time.Minute)), blocked, false, autoMergeReasonUnresolvedReviewThreads},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, r, pr, claim, _ := threadResolverEngine(tc.outcome)
+			c.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict {
+				return ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve", ReviewAskedAt: approvedAt}
+			}
+			c.SetResolveFixedBlockingOwnThreads(tc.sw)
+			c.SetFixedBlockingOwnThreadsVerifiedSince(tc.since)
+			reason, err := c.tryNativeQueue(context.Background(), pr, claim)
+			if err != nil || reason != tc.want {
+				t.Fatalf("reason=%q err=%v, want %q", reason, err, tc.want)
+			}
+			if len(r.evidence) != 1 || r.evidence[0].ResolveFixedBlocking != tc.on || r.evidence[0].HeadSHA != "sha7" || !r.evidence[0].HeadReviewAskedAt.Equal(approvedAt) {
+				t.Fatalf("evidence = %+v, want head sha7 approved at %s with the rule on=%v", r.evidence, approvedAt, tc.on)
+			}
+		})
+	}
+	// With no approval of the head there is no review time to compare, so
+	// the rule stays off whatever the switch says.
+	c, _, _, _, _ := threadResolverEngine(blocked)
+	c.SetResolveFixedBlockingOwnThreads(onWidget)
+	c.SetFixedBlockingOwnThreadsVerifiedSince(since(approvedAt.Add(-time.Hour)))
+	if c.fixedBlockingOwnThreadsOn("acme/widget", time.Time{}) {
+		t.Fatal("the rule must be off with no approval time")
+	}
+	if !c.fixedBlockingOwnThreadsOn("acme/widget", approvedAt) {
+		t.Fatal("the rule must be on for an approval asked after the verified-since time")
+	}
+	var nilEngine *Engine
+	nilEngine.SetFixedBlockingOwnThreadsVerifiedSince(since(approvedAt.Add(-time.Hour)))
+	nilEngine.SetResolveFixedBlockingOwnThreads(func(string) bool { return true })
+	if nilEngine.fixedBlockingOwnThreadsOn("acme/widget", approvedAt) {
+		t.Fatal("a nil engine must read the rule as off")
+	}
+}

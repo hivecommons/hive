@@ -7,11 +7,13 @@ having them pasted into every prompt. See
 
 Skills **are delivered to agents today** — the scheduler resolves and injects
 them on every kick (`primeSkills`). Delivery is opt-in: skills reach an agent
-**only when that agent declares them**. Dropping files in `/data/skills/` makes
-them *available*; it does not change any agent's behaviour until that agent's
-config names them (see
-[Declaring skills on an agent](#declaring-skills-on-an-agent)). An agent with
-no `skills:` list is unaffected no matter what the directory contains.
+**only when that agent declares them or the hive lists them in
+`skills.default`**. Dropping files in `/data/skills/` makes them *available*;
+it does not change any agent's behaviour until config names them (see
+[Declaring skills on an agent](#declaring-skills-on-an-agent) and
+[Default skills for every agent](#default-skills-for-every-agent)). With no
+`skills.default` list, an agent with no `skills:` list is unaffected no matter
+what the directory contains.
 
 Skills are for *procedural* instructions the operator writes and versions. For
 *factual* project knowledge retrieved per issue, use the
@@ -25,7 +27,37 @@ volume. The path is `dataVolumePath + "/skills"`
 (`src/pkg/dashboard/status_builder.go:46`).
 
 The directory is **optional**. An absent directory reports "not configured"
-rather than erroring, so nothing breaks if you never create it.
+rather than erroring, so nothing breaks if you never create it. The hive
+creates it on the first skill saved from Settings → Skills.
+
+## Editing skills from the dashboard
+
+On a hub-hosted spoke the operator has no filesystem access to `/data`, so
+**Settings → Skills** is the way to add a hive's own skills there. The tab
+reads and writes `/data/skills` through the hive process:
+
+- It lists every `*.md` with name, version, description, tags, size, and
+  whether the loader will actually inject it. A file that would be skipped —
+  unreadable, a symlink, malformed front matter, or an invalid name — is
+  shown with its reason instead of silently disappearing from the count.
+- **Create / edit** writes the file server-side and atomically (temp file in
+  the same directory, then rename, mode `0644`). Names must match
+  `^[a-z0-9][a-z0-9-]{0,63}$`; a body larger than the 8 KiB cap is refused
+  with an error rather than saved and then dropped at kick time.
+- **Delete** refuses while any agent or `skills.default` still names the
+  skill, and lists the referencing agents, so a declaration is never left
+  pointing at a missing file.
+- **Assignments** sets `skills.default` and each agent's `agents.<name>.skills`
+  through the same `hive.yaml` save path as every other setting, and is
+  audited with the acting user like any other config write.
+
+Everything the tab writes takes effect on the **next kick, with no restart**,
+because the scheduler re-reads the directory and the config per kick.
+
+A repository can also contribute skills from `skills/<name>.md` next to its
+`AGENTS.md` (see [Declaring skills on an agent](#declaring-skills-on-an-agent)).
+Those are resolved by name when an agent declares them, but they are not part
+of the hive's own `/data/skills` registry and are not listed in this tab.
 
 ## File format
 
@@ -52,21 +84,28 @@ caller to compare by identity.
 | `tags` | no | none — free-form metadata |
 
 `version` is dotted numeric (`major.minor.patch`); **missing parts read as
-zero**, so `1.2` is `1.2.0`.
+zero**, so `1.2` is `1.2.0`. A non-empty version must match `^[0-9]+(\.[0-9]+){0,2}$`
+(one to three numeric parts). A write through Settings is refused with a 422 and
+the offending value; a hand-placed file with an invalid version is skipped and
+listed with `invalid version "1.x": expected 1, 1.2 or 1.2.3`.
 
 A file with no front matter is still a valid skill: the filename becomes the
 name and the whole file becomes the body.
 
-## Malformed files are tolerated, not rejected
+## Malformed files are tolerated, not fatal
 
-`Registry.Load` skips a file it cannot read or parse and continues
-(`src/crux/skillreg/skillreg.go:191`). It returns the count it *did* load.
+`Registry.Load` skips a file it cannot read or whose front matter does not
+parse, logs it, and continues with the rest. It returns the count it *did*
+load, so one bad file never fails a kick or startup.
 
-This matters for an operator: **a typo in one skill's front matter does not
-fail startup and does not produce a loud error** — that skill is simply absent,
-and the dashboard count is one lower than you expected. If the count does not
-match your file count, look for a malformed file rather than assuming the
-feature is broken.
+The skipped file is not silent in the dashboard: **Settings → Skills** lists
+every `*.md` and marks a skipped one with the reason (unreadable, symlink,
+malformed front matter, invalid name, invalid version). The Settings control in
+the top bar also carries a warning count of skipped files, sourced from the same
+`/api/status` poll, so a bad file is visible without opening the tab. A file the loader would skip is
+deliberately not loaded with guessed defaults — a half-parsed file cannot
+honor its own metadata, and pretending it loaded made a typo look like a
+working skill that simply never injected.
 
 ## Declaring skills on an agent
 
@@ -113,7 +152,33 @@ to make Hive read a host file into a prompt. Only the flat `skills/<name>.md` la
 `skills/<name>/SKILL.md` and `.claude/skills/` do not.
 
 Only declared skills are injected. A skill sitting in the directory that no
-agent names is never sent to anyone.
+agent and no `skills.default` entry names is never sent to anyone.
+
+## Default skills for every agent
+
+A skill that every agent needs, such as company context, goes in the
+top-level `skills.default` list instead of on each agent:
+
+```yaml
+skills:
+  default:
+    - company-context
+```
+
+Each kick resolves the default skills first, then the agent's own skills (from
+its `agent_spec` or `agents.<name>.skills`). A name in both lists is injected
+once. Names resolve exactly like declared names: registry first, then the
+repo-local fallback, and an unknown name is skipped.
+
+The list is hive-wide, not stored on any agent. So an agent added later gets
+the defaults with no extra config, including an agent a level pack creates on
+an ACMM level raise (pack agents carry no `skills:` of their own). There is no
+per-agent opt-out: an agent that must not get a skill needs that skill out of
+`skills.default`.
+
+Defaults count toward the same 8 KiB [size cap](#size-cap). They come first, so
+when the cap is hit the agent's own skills are dropped before a default skill.
+Keep default skills short.
 
 ## What happens when something is wrong
 
@@ -121,7 +186,7 @@ Every failure mode degrades the kick rather than blocking the agent:
 
 | Situation | Result |
 | --- | --- |
-| agent declares no `skills:` | nothing injected |
+| agent declares no `skills:` and `skills.default` is empty | nothing injected |
 | `/data/skills/` absent | repo-local matches still inject when a checkout is configured; otherwise nothing |
 | repo checkout absent | registry matches still inject; repo-local fallback is unavailable |
 | declared name matches neither source | that name skipped; the others still inject |
@@ -139,7 +204,8 @@ A single kick may carry at most **8 KiB** of skill bodies
 knowledge primer and the issue/PR lists, so an unbounded skill file could
 otherwise crowd out the actual work queue.
 
-Skills are kept in declaration order until the next one would exceed the cap.
+Skills are kept in declaration order (`skills.default` first, then the
+agent's own) until the next one would exceed the cap.
 A skill that does not fit is **dropped whole, never truncated** — an agent
 never receives half an instruction — and dropped names are logged at `warn`.
 Smaller skills declared after an oversized one are still considered, so one

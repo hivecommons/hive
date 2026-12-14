@@ -21,6 +21,7 @@
 # Usage:
 #   hive-merge --repo <owner/repo> --number <N> [--method squash|merge|rebase] \
 #              [--expect-sha <sha>] [--update-branch]
+#   # <N> may also be given bare: hive-merge <N> --repo <owner/repo> ...
 #   # --method defaults to squash.
 #   # --expect-sha, if given, requires the PR head to match (fails cleanly if it moved).
 #   # --update-branch syncs the PR with base before merging (resolves "behind main").
@@ -50,6 +51,9 @@ while [ $# -gt 0 ]; do
     --merge)  METHOD="merge"; shift;;
     --rebase) METHOD="rebase"; shift;;
     --admin) shift;;  # ignored: the hive never admin-bypasses branch protection
+    # A bare number is the PR, as in `gh pr merge <N>` and the Forgejo kick's
+    # `hive-merge <N> --repo <owner/repo> --expect-sha <sha>`.
+    [0-9]*) if [ -z "$NUMBER" ]; then NUMBER="$1"; fi; shift;;
     *) shift;;
   esac
 done

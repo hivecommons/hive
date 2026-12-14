@@ -1245,6 +1245,7 @@ func (s *Server) handleAgentConfigCadences(w http.ResponseWriter, r *http.Reques
 		maps.Copy(next, mode.Cadences)
 		next[name] = cadence
 		mode.Cadences = next
+		mode.ReleaseCompiledCadence(name)
 		gov.Modes[modeName] = mode
 		// Operator edits claim ownership so the pack apply that runs on every
 		// restart (and on steady-state re-applies) cannot reconcile the cadence
@@ -1351,11 +1352,40 @@ func cloneCadenceOwners(owners map[string]map[string]string) map[string]map[stri
 type agentModelsBody struct {
 	Backend string `json:"backend"`
 	Model   string `json:"model"`
+	// ClearModel is an explicit reset to the backend default, sent as
+	// "model": null (an empty or absent model means "leave unchanged").
+	ClearModel bool `json:"-"`
 	// A pointer so "clear the effort" (explicit "") and "leave it
 	// unchanged" (field absent) stay distinguishable: Backend/Model
 	// above treat "" as unchanged, but empty is a meaningful effort
 	// value (the backend's own default).
 	ReasoningEffort *string `json:"reasoning_effort"`
+}
+
+func (b *agentModelsBody) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Backend         string          `json:"backend"`
+		Model           json.RawMessage `json:"model"`
+		ReasoningEffort *string         `json:"reasoning_effort"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*b = agentModelsBody{Backend: raw.Backend, ReasoningEffort: raw.ReasoningEffort}
+	if len(raw.Model) == 0 {
+		return nil
+	}
+	if string(raw.Model) == "null" {
+		b.ClearModel = true
+		return nil
+	}
+	return json.Unmarshal(raw.Model, &b.Model)
+}
+
+// clearsModel reports whether the body asks for the backend default model:
+// "model": null or "model": "default".
+func (b agentModelsBody) clearsModel() bool {
+	return b.ClearModel || strings.EqualFold(strings.TrimSpace(b.Model), "default")
 }
 
 // agentModelsUpdate is a validated models write: the agent config to store,
@@ -1415,7 +1445,15 @@ func (s *Server) validateModelsBody(name string, agentCfg config.AgentConfig, bo
 		u.BackendChanged = backend != prevBackend
 	}
 	modelWarning := ""
-	if body.Model != "" {
+	clearModel := body.clearsModel()
+	if clearModel {
+		// Back to the backend default: drop the saved model and the live
+		// override, and hand ownership back so the choice is not pinned.
+		agentCfg.Model = ""
+		agentCfg.ModelOwner = config.FieldOwnerPack
+		u.EffectiveModel = ""
+		u.ModelChanged = prevModel != ""
+	} else if body.Model != "" {
 		model := sanitizeString(body.Model)
 		// Refuse an id the effective backend's CLI is certain to reject
 		// (a dotted claude-… id on claude), and only warn about a
@@ -1450,7 +1488,7 @@ func (s *Server) validateModelsBody(name string, agentCfg config.AgentConfig, bo
 	// otherwise keep winning at launch and be persisted again, so the
 	// operator's write never took effect: a PUT carrying only the backend the
 	// agent already ran on left a stale override in place with no restart.
-	if (body.Backend != "" || body.Model != "") && liveModelOverride != "" && liveModelOverride != agentCfg.Model {
+	if (body.Backend != "" || body.Model != "" || clearModel) && liveModelOverride != "" && liveModelOverride != agentCfg.Model {
 		u.ModelChanged = true
 		u.EffectiveModel = agentCfg.Model
 	}
@@ -1516,7 +1554,7 @@ func (s *Server) handleAgentConfigModels(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	agentCfg = u.Cfg
-	modelChanged, backendChanged, effortChanged, modelWarning := u.ModelChanged, u.BackendChanged, u.EffortChanged, u.ModelWarning
+	modelWarning := u.ModelWarning
 	prevCfg := s.deps.Config.Agents[name]
 	s.deps.Config.Agents[name] = agentCfg
 
@@ -1530,17 +1568,7 @@ func (s *Server) handleAgentConfigModels(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "model/method choice for "+name+" not saved: "+err.Error(), status)
 		return
 	}
-	if agentsDir := s.deps.Config.Data.AgentsDir; agentsDir != "" {
-		if err := config.SaveAgentFile(agentsDir, name, agentCfg); err != nil {
-			s.logger.Error("failed to persist agent overlay after model update", "agent", name, "error", err)
-			s.AddSystemAlert("agent-field-save-failed", "error",
-				"Could not save the model/method choice for "+name+" to its agent overlay — it will revert on the next config load: "+err.Error())
-		} else {
-			s.ClearSystemAlert("agent-field-save-failed")
-		}
-	} else {
-		s.ClearSystemAlert("agent-field-save-failed")
-	}
+	s.persistAgentModelsOverlay(name, agentCfg)
 
 	// Sync updated backend/model into the agent process so status builders
 	// reflect the change without requiring a restart.
@@ -1561,47 +1589,15 @@ func (s *Server) handleAgentConfigModels(w http.ResponseWriter, r *http.Request)
 		s.chatConfigProposals.remove(viaProposal.ID)
 	}
 
-	// Apply the change to the LIVE launch configuration, exactly as
-	// handleAgentConfigGeneral and the card dropdowns (/api/model, /api/switch)
-	// do (#7374). UpdateConfig above only refreshed agent.Config; a stale
-	// ModelOverride left by an earlier /api/model or the governor still won
-	// at launch, so "persist, then restart" produced a real respawn on the
-	// OLD model with a 200 and a correct-looking overlay file. Setting the
-	// override to the saved value keeps config, status and the next launch
-	// in agreement; the effort lives in agent.Config and is already synced.
-	// Model, backend and effort are all launch-time flags, so the change is
-	// applied by restarting — once, for however many of them moved. The
-	// backend goes first: SetModelOverride spells the model for the agent's
-	// effective backend, so it must already be the new one.
-	if backendChanged {
-		if err := s.deps.AgentMgr.SetBackendOverride(name, agentCfg.Backend); err != nil {
-			s.logger.Warn("failed to apply backend from config endpoint", "agent", name, "error", err)
-		}
+	resp := withModelWarning(map[string]any{"ok": true, "status": "updated", "agent": name, "applied": true, "restarted": false}, modelWarning)
+	s.noteModelIDNormalization(name, modelWarning)
+	if restarted, restartErr := s.applyAgentModelsToRuntime(r, name, agentCfg, u); restartErr != nil {
+		resp["status"] = "updated; applied to the launch configuration but the restart failed — restart the agent to pick it up"
+		resp["restart_error"] = restartErr.Error()
+	} else if restarted {
+		resp["restarted"] = true
 	}
-	if modelChanged {
-		if err := s.deps.AgentMgr.SetModelOverride(name, agentCfg.Model); err != nil {
-			s.logger.Warn("failed to apply model from config endpoint", "agent", name, "error", err)
-		}
-	}
-	resp := map[string]any{"ok": true, "status": "updated", "agent": name, "applied": true, "restarted": false}
-	if modelWarning != "" {
-		resp["warning"] = modelWarning
-	}
-	if modelChanged || backendChanged || effortChanged {
-		if err := s.restartForAgentConfigChange(r, name, modelChanged || backendChanged); err != nil {
-			// Persisted and applied to the launch configuration, but the
-			// running session (if any) is still on the old flags. Say so in
-			// the response rather than returning a bare "updated" — the
-			// silent success is what made this bug invisible.
-			s.logger.Warn("restart after config-endpoint model/backend/effort change failed", "agent", name, "error", err)
-			resp["status"] = "updated; applied to the launch configuration but the restart failed — restart the agent to pick it up"
-			resp["restart_error"] = err.Error()
-		} else {
-			resp["restarted"] = true
-			s.deps.Logger.Info("audit: agent restarted to apply config change", "agent", name,
-				"model_changed", modelChanged, "backend_changed", backendChanged, "effort_changed", effortChanged, "trigger", "dashboard-api")
-		}
-	}
+	s.propagateModelsUpdate(name, agentCfg, u)
 	resp["minStatusSeq"] = s.refreshAndPersistSeq()
 	jsonResponse(w, resp)
 }

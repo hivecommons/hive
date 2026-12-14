@@ -205,6 +205,72 @@ Hosted hives that never complete setup or go inactive are **reaped on a timer**:
 
 On GitHub Enterprise, a 404 from the install link usually means the hive is pointed at github.com instead of your GHE host (or vice versa) — check which source control host is configured under Governor Config → Forge App.
 
+### A new hive is stuck in `provisioning` after a hub restart
+
+The hub's provisioning queue is in memory, so a hub restart can drop a job that
+was queued but had not started yet. The hive record under
+`/data/saas/hives/<id>/meta.json` is the source of truth for recovery, and the
+hub recovers automatically:
+
+- On startup, before the provision watcher starts timing anything out, the hub
+  scans records that are still `status: "provisioning"` with no
+  `dashboard_token_hash`. A record whose deployment is already serving one
+  replica is marked `running` and is **not** re-applied. Any other such record
+  is requeued once, using the same idempotent manifests.
+- A job records `provision_attempt_at` when it actually starts. The five-minute
+  timeout applies only to a record with an attempt marker; a record with no
+  attempt is requeued instead of being failed.
+- Recovery is bounded by `provision_requeues`. After three requeues a record is
+  marked `error` instead of being retried forever.
+
+The record's `error` text tells you which path ran:
+
+| `error` | Meaning |
+|---|---|
+| `provisioning queue lost; requeued` | The job never started (typically a hub restart) and is back on the queue. Transient. |
+| `requeue failed: provisioning retries exhausted` | The record was requeued the maximum number of times without ever starting. Escalate: inspect hub logs for repeated restarts or an unreachable cluster. |
+| `requeue failed: no cluster config for <id>` | The record names a cluster that is not in `/data/saas/clusters.json`. Fix the cluster registry, then delete and recreate the hive. |
+| `provisioning timed out` | A provision attempt actually ran and did not converge within five minutes. This is a real apply failure, not a lost queue entry. |
+
+Diagnose with:
+
+```bash
+kubectl -n <hub-namespace> exec <hub-pod> -- cat /data/saas/hives/<id>/meta.json
+```
+
+Look at `status`, `error`, `provision_attempt_at`, `provision_requeues`, and
+`dashboard_token_hash`. A queued-but-never-started record has an empty
+`provision_attempt_at` and no `dashboard_token_hash`.
+
+## A hive Deployment is stuck at 0 replicas after config surgery
+
+A break-glass config edit drained the Deployment and the restore did not fire
+([#21167](https://github.com/hivecommons/hive/issues/21167)). The surgery flow
+records its restore target on the data volume at
+`/data/.config-surgery.json` and on the Deployment annotations
+(`hive.io/config-surgery-prior-replicas` and friends), so recovery is
+deterministic. First check whether the independent watchdog already handled it:
+`kubectl -n <namespace> get cronjob hive-surgery-watchdog` and its recent Jobs.
+It restores the Deployment once the recorded window passes. If it is absent or
+has not run, continue:
+
+1. Read the marker: `kubectl -n <namespace> exec <pod> -- cat /data/.config-surgery.json`
+   (or run `hive config-surgery status` in a pod that mounts the volume). It
+   names the Deployment and the `prior_replicas` to restore.
+2. Let the tool restore: `hive config-surgery restore` from a pod with the
+   hive image, `hive-sa`, and the `hive-data` volume. It is idempotent and
+   clears the marker after the scale succeeds.
+3. If the API is unreachable, scale manually:
+   `kubectl -n <namespace> scale deployment/hive --replicas=<prior_replicas>`.
+   The next hive start consumes the marker and clears it without touching the
+   running replica count.
+
+A hive that starts while a marker is pending will also consume it. If the
+marker is unreadable or from a newer schema, Hive logs
+`config surgery marker unreadable` and leaves it in place rather than guessing.
+The surgery itself is documented in
+[Editing `hive.yaml`](editing-hive-yaml.md#break-glass-surgery-draining-a-hive-with-a-guaranteed-restore).
+
 ## Agents are stuck, paused, or need CLI login
 
 ### Start on the agent card, not in tmux
@@ -918,12 +984,14 @@ If the status bar shows `[live]` and output really has stopped, the agent is idl
 
 The browser terminal is a live `tmux` attach rendered by ttyd/xterm.js, which means **two** things own the mouse and neither is your browser:
 
-1. **tmux mouse mode owns an ordinary drag** (it is what makes the scroll wheel page back through history). Hold **⇧ Shift** while dragging to bypass it and make a normal terminal selection.
+1. **tmux mouse mode owns an ordinary drag** (it is what makes the scroll wheel page back through history). Hold **⇧ Shift** (on macOS, **⌥ Option**) while dragging to bypass it and make a normal terminal selection.
 2. **xterm.js keeps that selection in its own model, not in the page**, so until [#9941](https://github.com/hivecommons/hive/issues/9941) the browser's Copy command had nothing of the pane to copy — ⌘C appeared to work and pasted whatever the clipboard already held, most visibly in Firefox.
 
 With the selection made, **⌘C** (macOS) or **Ctrl+Shift+C** (Linux/Windows) copies it; the terminal page now answers that gesture itself, as it does the browser's Edit ▸ Copy. A plain **Ctrl+C** is deliberately left alone — it is still SIGINT for the agent's pane. Pasting in is the browser's own: **⌘V** or **Ctrl+Shift+V**.
 
 **An ordinary drag inside an agent CLI selects in the CLI, not the terminal.** Agent CLIs turn mouse reporting on, so tmux hands a plain drag to the application, which copies its selection with an OSC 52 escape (and may toast a tmux paste hint). The browser terminal now forwards that copy to your clipboard ([#9941](https://github.com/hivecommons/hive/issues/9941)); if your browser refused the write, press ⌘C or Ctrl+Shift+C once on the terminal and the CLI's last copy is put on the clipboard from inside that keystroke.
+
+**In an Inception (spek) session a plain drag copies nothing.** Sessions keep tmux's `set-clipboard off`, so a session can never write to a viewer's clipboard, and the CLI's OSC 52 copy is dropped ([#23444](https://github.com/hivecommons/hive/issues/23444)). Select with Shift-drag (Option-drag on macOS) and press Ctrl+Shift+C or ⌘C, as the hint under the terminal says, or press **View as text** next to that hint: it opens the session's last 5000 lines of scrollback as plain text you can select or copy whole, which also reaches content that spans many screens.
 
 **For a login URL, prefer the dashboard's 🔑 *Copy login URL* button** on the agent card. It captures the pane server-side and rejoins wrapped lines, so the OAuth URL arrives whole; a Shift-drag selection of a wrapped URL copies the wrap's newlines with it and the link silently fails at the identity provider.
 

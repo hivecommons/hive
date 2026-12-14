@@ -196,7 +196,11 @@ func TestArgumentLessWriteOpsPreviewWithNoArgs(t *testing.T) {
 			continue
 		}
 		seen++
-		h := NewHandler(&cqProvider{hold: []string{"acme/widgets#7"}}, WithWritesEnabled(true), WithHiveID("hive-a"))
+		var provider Provider = &cqProvider{hold: []string{"acme/widgets#7"}}
+		if op.Name() == WriteOpHiveRestart {
+			provider = &hiveRestartProvider{version: map[string]any{"deployment": map[string]any{"runtime": "kubernetes"}}}
+		}
+		h := NewHandler(provider, WithWritesEnabled(true), WithHiveID("hive-a"))
 		if _, err := h.PreviewWrite(context.Background(), map[string]any{"operation": op.Name(), "args": map[string]any{}}); err != nil {
 			t.Errorf("write_preview refused argument-less op %s: %v", op.Name(), err)
 		}

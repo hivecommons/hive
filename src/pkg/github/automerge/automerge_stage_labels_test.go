@@ -75,6 +75,15 @@ type stageAPI struct {
 	commentEdits     []string
 }
 
+// signedOffCommitDetails seeds one non-merge commit at sha, authored and
+// signed off by the same identity, so the contributor DCO gate sees a head
+// that matches the PR and carries an author-matching sign-off.
+func signedOffCommitDetails(number int, sha, login, name, email string) map[int][]stageCommitFixture {
+	return map[int][]stageCommitFixture{
+		number: {{sha: sha, message: "change\n\nSigned-off-by: " + name + " <" + email + ">", authorLogin: login, authorName: name, authorEmail: email}},
+	}
+}
+
 type stageCommitFixture struct {
 	message     string
 	authorLogin string
@@ -184,6 +193,8 @@ func newStageAPI(t *testing.T, api *stageAPI) *httptest.Server {
 				out = []map[string]any{}
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && strings.HasSuffix(path, "/reviews"):
+			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && !strings.Contains(strings.TrimPrefix(path, "/repos/acme/widget/pulls/"), "/"):
 			// The decision carry (#15649) asks the PR for its base branch
 			// before proving a new head is the hive's own base refresh.
@@ -200,6 +211,12 @@ func newStageAPI(t *testing.T, api *stageAPI) *httptest.Server {
 			// No single-commit detail is seeded: a new head is never a base
 			// refresh here, so a recorded decision stays on its own head.
 			http.NotFound(w, r)
+		case r.Method == http.MethodGet && path == "/repos/acme/widget/actions/runs":
+			// The runner-shutdown CI re-run the contributor nudge consults
+			// (#22622) lists the head's workflow runs. None are seeded, so
+			// the answer is always "no Actions run backs the red check"
+			// and the nudge proceeds exactly as it did before the re-run.
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "workflow_runs": []map[string]any{}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && strings.HasSuffix(path, "/commits"):
 			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/widget/pulls/"), "/commits"))
 			api.commitReads++
@@ -1826,7 +1843,8 @@ func TestApplyStageLabelsRecordsVerdictReason(t *testing.T) {
 // hivecommons/hive#12538 (seen on #12457): the lane gates on required
 // checks only, so it soaks a PR whose rollup still shows a red optional
 // check and its reason reads as queued/pending. Any red check on the head
-// is red CI: 070/072, never 080 or 100. A red required check is already the
+// is red CI: 070/072, never 080 or 100 — except on the hive's own PR, whose
+// lane merges past a non-required check (hivecommons/hive#23223). A red required check is already the
 // lane's reason; a red optional one is named; a note left for an older head
 // does not bind the new one.
 func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
@@ -1843,7 +1861,11 @@ func TestClassifyStageRedCheckIsRepairStageNever080Or100(t *testing.T) {
 		// would be 100
 		{name: "soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
 		{name: "merge-failed with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "merge-failed", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
-		{name: "self-authored release-hold with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.Fixing, reason: named},
+		{name: "release-hold with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneTrusted, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
+		// The hive's own PR: its lane merges past a red optional check, so
+		// the check is no repair stage (hivecommons/hive#23223).
+		{name: "self-authored release-hold with red optional", obs: stageObservation{Lane: stageLaneSelf, HeadSHA: "sha", Reason: "release-hold", Detail: red}, want: stagelabels.MergeQueue},
+		{name: "self-authored soaking with red optional", obs: stageObservation{AuthorKind: authorkind.Hive, Lane: stageLaneSelf, HeadSHA: "sha", Reason: contributorLaneReasonSoaking + "(1h39m)", Detail: red}, want: stagelabels.PreMergeSoak},
 		// would be 080
 		{name: "author side done with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: "review-state-check", Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
 		{name: "lane error with red optional", obs: stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha", Reason: "review-state-check", Err: true, Detail: red}, want: stagelabels.ReturnedToContributor, reason: named},
@@ -2431,6 +2453,31 @@ func TestApplyStageLabelsResolvedSelfAuthoredDecisionDropsNeedsDecision(t *testi
 	}
 	if !reflect.DeepEqual(api.added, [][]string{{"stage/060-reviewed"}}) || !reflect.DeepEqual(api.removed, []string{"stage/085-needs-decision"}) || len(api.comments) != 0 {
 		t.Fatalf("resolved self-authored decision should leave 085: added=%v removed=%v comments=%v", api.added, api.removed, api.comments)
+	}
+}
+
+func TestApplyStageLabelsReturnsContributorOnMergeDCORefusal(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commits: map[int][]string{
+		41: {"fix: unsigned"},
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	clock := &contributorLaneClock{at: time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)}
+	e, _, store := newStageEngine(t, srv.URL, clock)
+	e.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true, ContributorNudge: true} }
+	pr := stagePR(41)
+	pr.User = &gh.User{Login: gh.Ptr("alice")}
+	pr.Body = gh.Ptr(clankerBody)
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "contributor-lane:no_dco", false, nil)
+	e.noteStageRole("acme", "widget", 41, stagelabels.RoleTrusted)
+
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.Get(stageKey("acme", "widget", 41))
+	if rec.Stage != stagelabels.ReturnedToContributor || len(api.comments) != 1 ||
+		!strings.Contains(api.comments[0], "git rebase --signoff HEAD~1 && git push --force-with-lease") {
+		t.Fatalf("expected a 072 sign-off request; record=%+v comments=%q", rec, api.comments)
 	}
 }
 

@@ -102,6 +102,53 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	}
 }
 
+func TestSharedCIClustersRequiresOneFailureSignature(t *testing.T) {
+	pr := func(number int, excerpt string) PullRequest {
+		return PullRequest{
+			Repo: "widget", Number: number, CIStatus: "failure",
+			FailingChecks:    []string{"coverage"},
+			CIFailureExcerpt: excerpt,
+		}
+	}
+	cases := []struct {
+		name string
+		prs  []PullRequest
+		want int
+	}{
+		{
+			name: "different shard failures are not one incident",
+			prs: []PullRequest{
+				pr(1, "coverage: Failing shard(s): test-rest. Coverage cannot be scored until every test shard passes; fix the failing test, not the coverage floor."),
+				pr(2, "coverage: Failing shard(s): test-sliced. Coverage cannot be scored until every test shard passes; fix the failing test, not the coverage floor."),
+				pr(3, "coverage: Failing shard(s): test-rest. Coverage cannot be scored until every test shard passes; fix the failing test, not the coverage floor."),
+			},
+			want: 0,
+		},
+		{
+			name: "the same failure on every PR is one incident",
+			prs: []PullRequest{
+				pr(1, "coverage: Failing shard(s): test-rest."),
+				pr(2, "coverage: Failing shard(s): test-rest."),
+				pr(3, "coverage: Failing shard(s): test-rest."),
+			},
+			want: 1,
+		},
+		{
+			name: "no annotations keeps the check-name rule",
+			prs:  []PullRequest{pr(1, ""), pr(2, ""), pr(3, "")},
+			want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SharedCIClusters(tc.prs, nil, nil, 3)
+			if len(got) != tc.want {
+				t.Fatalf("clusters = %+v, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // sharedCIIssueServer serves acme/widget's issue list and records creates
 // and edits. open is what the open-issue listing returns; closed what the
 // closed-issue listing returns.

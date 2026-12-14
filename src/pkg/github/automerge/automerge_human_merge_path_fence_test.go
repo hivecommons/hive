@@ -191,8 +191,12 @@ func humanMergePathFenceSweep(t *testing.T, patterns, files []string, comments, 
 	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := stageOf(t, store, 21); got != stagelabels.ReadyForHumanMerge {
-		t.Fatalf("stage = %v, want 090 (comments %q)", got, api.comments)
+	want := stagelabels.ReadyForHumanMerge
+	if label == "hold" {
+		want = stagelabels.NeedsDecision
+	}
+	if got := stageOf(t, store, 21); got != want {
+		t.Fatalf("stage = %v, want %v (comments %q)", got, want, api.comments)
 	}
 	rec, _ := store.Get(stageKey("acme", "widget", 21))
 	api.mu.Lock()
@@ -245,8 +249,7 @@ func TestHumanMergePathFenceHiveLabelRoutesTo090WithTheHumanMergePathReason(t *t
 	}
 }
 
-// A hold a person set is theirs to lift: even on a head that touches a
-// human-merge path the route is today's held 090, under the hold's reason.
+// A hold a person set is theirs to lift, even on a human-merge path.
 func TestHumanMergePathFencePersonHoldRoutesAsBefore(t *testing.T) {
 	events := []map[string]any{holdEvent("labeled", "maintainer", humanMergePathLiftHoldAt)}
 	rec, comments := humanMergePathFenceHoldSweep(t, []string{".github/workflows/**"}, []string{".github/workflows/release.yml"}, nil, events)
@@ -254,29 +257,23 @@ func TestHumanMergePathFencePersonHoldRoutesAsBefore(t *testing.T) {
 		t.Fatalf("hold = %+v, want the maintainer's", rec.Hold)
 	}
 	if rec.Reason != "label:hold" {
-		t.Fatalf("090 reason = %q, want label:hold", rec.Reason)
+		t.Fatalf("085 reason = %q, want label:hold", rec.Reason)
 	}
-	ready := humanMergePathFenceReadyComment(comments)
-	if !strings.Contains(ready, "Held: the `hold` label was set by @maintainer") || !strings.Contains(ready, "lift the hold") || strings.Contains(ready, prstage.CauseHumanMergePath) {
-		t.Fatalf("090 comment = %q", ready)
+	if len(comments) != 1 || !strings.Contains(comments[0], "the `hold` label was set by @maintainer") || !strings.Contains(comments[0], "remove that label") {
+		t.Fatalf("085 comment = %q", comments)
 	}
 }
 
-// A `hold` the rule applied before it used its own label (legacy notice, not
-// yet migrated) still reads as the rule: 090 for a person's merge under the
-// human-merge-path reason, not a generic held 090 that hands it back.
-func TestHumanMergePathFenceLegacyHiveHoldRoutesTo090WithTheHumanMergePathReason(t *testing.T) {
+// A legacy hold set by the human-merge path rule still has to be resolved
+// before the PR is ready for a person's merge.
+func TestHumanMergePathFenceLegacyHiveHoldNeedsDecision(t *testing.T) {
 	notice := []map[string]any{legacyHumanMergePathNoticeComment(testHiveAppBotLogin, "2026-11-10T16:00:03Z")}
 	rec, comments := humanMergePathFenceHoldSweep(t, []string{".github/workflows/**"}, []string{".github/workflows/release.yml"}, notice, appHumanMergePathHold())
 	if !rec.Hold.SelfImposed() || !rec.Hold.HumanMergePath() {
 		t.Fatalf("hold = %+v, want the rule's legacy hold", rec.Hold)
 	}
-	if prstage.HumanMergeReason(rec.Reason) != prstage.HumanMergeReasonManualMergePolicy {
-		t.Fatalf("090 reason = %q, want the human-merge-path reason", rec.Reason)
-	}
-	ready := humanMergePathFenceReadyComment(comments)
-	if !strings.Contains(ready, "The PR touches a human-merge path (auto_merge.human_merge_paths).") || strings.Contains(ready, "lift the hold") {
-		t.Fatalf("090 comment = %q", ready)
+	if len(comments) != 1 || !strings.Contains(comments[0], "hold") {
+		t.Fatalf("085 comment = %q", comments)
 	}
 }
 

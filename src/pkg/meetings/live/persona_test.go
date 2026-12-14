@@ -108,6 +108,19 @@ func (h *harness) posted(sub string) func() bool {
 	}
 }
 
+// edited reports whether the live progress line was edited to a text
+// containing sub (progress.go).
+func (h *harness) edited(sub string) func() bool {
+	return func() bool {
+		for _, x := range h.mt.edited() {
+			if strings.Contains(x, sub) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func (h *harness) countPosts(sub string) int {
 	p, _ := h.mt.got()
 	n := 0

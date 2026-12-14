@@ -192,6 +192,15 @@ func (p *GitHubProxy) proxyCopilotHTTP(client net.Conn, upstream net.Conn, host,
 		} else if isCompletion && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			p.forwardCopilotResponseWithUsage(client, resp, host, agentName, model)
 		} else {
+			if isCompletion {
+				// An inference request the upstream refused still gets exactly
+				// one metadata-only row, with outcome error and no tokens
+				// (ADR-0027 P1). A non-inference request gets no row.
+				wireReq := p.beginWireUsage(agentName, wireBackendCopilot, model, wireProviderCopilot)
+				wireReq.setProviderRequestID(wireProviderRequestID(resp.Header))
+				wireReq.finish()
+			}
+
 			// Non-completion and non-2xx responses are relayed verbatim. The
 			// Write below can legitimately stay open for a long time, so it
 			// must be bounded by stall, not by total duration — see
@@ -218,6 +227,11 @@ func (p *GitHubProxy) proxyCopilotHTTP(client net.Conn, upstream net.Conn, host,
 // than buffered. Usage (including prompt-cache counts) is recorded once the
 // body has been fully relayed. resp.Body is consumed and closed here.
 func (p *GitHubProxy) forwardCopilotAnthropicResponseWithUsage(client net.Conn, resp *http.Response, host, agentName, model string) error {
+	// ADR-0027 P1 (hive#21093): one metadata-only usage row per request.
+	wireReq := p.beginWireUsage(agentName, wireBackendCopilot, model, wireProviderCopilot)
+	defer wireReq.finish()
+	wireReq.setProviderRequestID(wireProviderRequestID(resp.Header))
+
 	tee := newAnthropicUsageTee(resp.Body, resp.Header.Get("Content-Type"))
 	resp.Body = tee
 	writeErr := resp.Write(&stallBoundedWriter{conn: client, idle: httpWriteTimeout})
@@ -227,11 +241,20 @@ func (p *GitHubProxy) forwardCopilotAnthropicResponseWithUsage(client net.Conn, 
 	// Record whatever was observed even if the client went away mid-stream:
 	// the upstream already billed those tokens.
 	u := tee.usage()
+	resolvedModel := model
+	if resolvedModel == "" || resolvedModel == copilotAutoModelSentinel {
+		resolvedModel = u.Model
+	}
+	if resolvedModel != "" && resolvedModel != copilotAutoModelSentinel {
+		wireReq.setModel(resolvedModel)
+	}
+	// One wire row per request: observed usage and outcome ok only when the
+	// relay completed cleanly; a client that went away leaves it error.
+	wireReq.observeUsage(u.Input, u.Output, u.CacheRead, u.CacheCreation)
+	if writeErr == nil {
+		wireReq.succeed()
+	}
 	if u.total() > 0 {
-		resolvedModel := model
-		if resolvedModel == "" || resolvedModel == copilotAutoModelSentinel {
-			resolvedModel = u.Model
-		}
 		if resolvedModel != "" && resolvedModel != copilotAutoModelSentinel {
 			p.recordCopilotUsageWithCache(agentName, resolvedModel, u.Input, u.Output, u.CacheRead, u.CacheCreation)
 			p.logger.Info("copilot usage recorded",
@@ -253,24 +276,35 @@ func (p *GitHubProxy) forwardCopilotAnthropicResponseWithUsage(client net.Conn, 
 // memory (completion responses are small), usage is recorded, then the response
 // is rewritten to the client verbatim. resp.Body is consumed and closed here.
 func (p *GitHubProxy) forwardCopilotResponseWithUsage(client net.Conn, resp *http.Response, host, agentName, model string) {
+	// ADR-0027 P1 (hive#21093): one metadata-only usage row per request.
+	wireReq := p.beginWireUsage(agentName, wireBackendCopilot, model, wireProviderCopilot)
+	defer wireReq.finish()
+	wireReq.setProviderRequestID(wireProviderRequestID(resp.Header))
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, copilotSniffBodyLimit))
 	_ = resp.Body.Close()
 	if err != nil {
-		// Best effort: nothing to forward.
+		// Best effort: nothing to forward. The row stays outcome error.
 		return
 	}
 
 	contentType := resp.Header.Get("Content-Type")
-	if in, out := extractCopilotUsage(contentType, body); in > 0 || out > 0 {
-		resolvedModel := model
-		if resolvedModel == "" || resolvedModel == copilotAutoModelSentinel {
-			// Fall back to the model reported in the response when the request
-			// did not pin a concrete id (e.g. --model auto). Never record the
-			// "auto" sentinel — it is not a real model row.
-			if rm := extractCopilotResponseModel(body, contentType); rm != "" {
-				resolvedModel = rm
-			}
+	in, out := extractCopilotUsage(contentType, body)
+	resolvedModel := model
+	if resolvedModel == "" || resolvedModel == copilotAutoModelSentinel {
+		// Fall back to the model reported in the response when the request
+		// did not pin a concrete id (e.g. --model auto). Never record the
+		// "auto" sentinel — it is not a real model row.
+		if rm := extractCopilotResponseModel(body, contentType); rm != "" {
+			resolvedModel = rm
 		}
+	}
+	if resolvedModel != "" && resolvedModel != copilotAutoModelSentinel {
+		wireReq.setModel(resolvedModel)
+	}
+	wireReq.observeUsage(in, out, 0, 0)
+	wireReq.succeed()
+	if in > 0 || out > 0 {
 		if resolvedModel != "" && resolvedModel != copilotAutoModelSentinel {
 			p.recordCopilotUsage(agentName, resolvedModel, in, out)
 			p.logger.Info("copilot usage recorded",

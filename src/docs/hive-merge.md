@@ -710,8 +710,9 @@ Immediately before an automerge lane merges a PR — the self-authored sweep for
 the App's own and trusted-bot PRs, and the trusted-author tier for a human's
 (after the head SHA is re-verified) — it reads the swarm review verdict for that
 head from the same `review-verdicts.json` the merge-eligible lane uses and
-classifies it as `no-review-bundle`, `awaiting-review-approval`,
-`changes-requested:<perspectives>`, `requires-human` or `approved`
+classifies it as `no-review-bundle`, `review-dispatch-disabled`,
+`awaiting-review-approval`, `changes-requested:<perspectives>`,
+`requires-human` or `approved`
 ([#12592](https://github.com/hivecommons/hive/issues/12592)). The class
 follows the normalized **aggregate** verdict — the same one the contributor
 lane and `stage/085-needs-decision` route on — so a `requires_human` head
@@ -740,6 +741,37 @@ its trusted-author passes merged heads an enforcing gate should have held.
   has read the reviewer's objection and decided the head lands as-is. The
   outcome becomes `human-approved` and the merge proceeds.
 - **off**: no evaluation.
+
+**`no-review-bundle` versus `review-dispatch-disabled`.** The headline rule
+for an operator is: **if you enforce review, fan-out must be on — otherwise
+nothing is ever reviewed and every green PR is held forever.**
+`review.require_approval: true` now implies `review.fan_out`, and a warning
+names both keys. `governor.review_gate.mode: enforce` does the same when a
+reviewer agent is configured, so enforcement alone starts the producer; the
+distinction is still worth knowing when reading the audit.
+`no-review-bundle` means the head has no aggregate verdict while the planner
+is dispatching reviewers; it is the normal "review still owed" state and it
+ends when the verdict lands. `review-dispatch-disabled` means the planner is
+not dispatching at all, so no verdict can ever arrive for this head; it holds
+just like `no-review-bundle` but tells the operator the truth rather than
+implying a review is on its way. Both are suspended by a trusted human
+**Approve** on the exact head, and neither weakens
+`changes-requested:<perspectives>` or `requires-human`.
+
+A head the planner leaves waiting for a free reviewer is bounded: after
+`review.stall_report_cycles` (default 6) consecutive cycles with every
+eligible reviewer busy, and whenever dispatch is disabled while green PRs are
+open and a merge gate still requires a verdict (`governor.review_gate.mode:
+enforce`, or the contributor lane's `require_reviewer_verdict` with a reviewer
+agent configured), the hive files one deduped self-report through the
+fleet-report observation channel (one issue per cause and repository) and
+closes it when the condition clears. The report names the knob that requires
+the verdict; `review.fan_out` alone dispatches nothing, so the fix is
+`review.require_approval: true` or turning that knob off. With review off and
+no gate requiring a verdict nothing is held, so nothing is reported. The
+reviewer lane's queue depth on `/api/status` counts
+PRs at `stage/050-review-pending`, so a saturated reviewer reads as a backlog,
+not as zero.
 
 **A decision is head-scoped — except across the hive's own base refresh.**
 A recorded operator decision (dashboard Approve, `/hive decision …`, a
@@ -884,6 +916,19 @@ on "every reported check green" and warns once per repo per hour
 `required-check-never-reported:<check>`, which the Activity Monitor shows as
 the human-gate reason. Declare the repo's real set under
 `auto_merge.repos.<repo>.required_checks` to clear either condition.
+
+A required check whose producing job was **skipped** on the head never
+reports either. A job that calls a reusable workflow reports its inner jobs
+as `<job> / <inner job>`; when the job's `if:` is false (for example a job
+that refuses a fork pull request because the fork cannot write a registry),
+GitHub creates one check run named `<job>` with conclusion `skipped` and
+never the required context, and a re-run repeats the skip. The contributor,
+trusted-author and self-authored lanes read that skipped check run and
+report `required-check-skipped:<check>` instead of
+`required-check-missing:<check>`, which parks the PR at
+`stage/085-needs-decision` for a person: push the branch to the base
+repository so the job runs, change the workflow, or merge by hand
+(hivecommons/hive#22898).
 
 A trusted bot's PR that is red only because of an infrastructure problem gets
 the same one re-run a hive PR gets. When every failing check run on its head
@@ -1710,7 +1755,7 @@ full week back under every threshold).
 | --- | --- | --- |
 | App base refreshes per merged PR | `refreshes_per_merged_pr` | mean above 1.5 |
 | pull_request runs cancelled on a head a refresh replaced | `refresh_cancelled_run_share` | above 20% of the week's pull_request runs |
-| Releases published per day | `release_merges_per_day` | above 6 |
+| Releases published per day | `release_merges_per_day` | above 6; informational only (never over threshold) on a line that releases automatically per merge, where the two refresh measures carry the cost |
 | Latest approving review to merge | `approval_to_merge_median` / `approval_to_merge_p90` | median above 4h or p90 above 24h |
 
 ### CI reporting reconciliation
@@ -1886,6 +1931,63 @@ owner-only `GET/PUT /api/config/auto-merge`. The form exposes the enabled
 switch, repository allow-list (select none for all watched repos), required
 role (`merger` or `owner`), GitHub permission requirement, and excluded labels
 so hosted spokes can opt in without editing `hive.yaml`.
+
+### Prow merge-gate self-satisfaction (`lgtm` + `approved`)
+
+On a Prow-managed repository Tide merges only after the PR carries both
+`lgtm` and `approved` from an account other than its author. A hive PR can be
+green and still sit waiting for a person to add two labels, and Prow refuses
+`/lgtm` on a PR the same account pushed, so the labels cannot be relayed as
+comments. The self-satisfaction pass
+(`src/pkg/github/automerge/automerge_self_satisfy.go`, run after the merge
+lanes and before the stage pass) applies the two labels through the normal
+label-write path. It **never merges**: Tide still runs its presubmits and
+performs the merge.
+
+A PR is labelled only when all of these hold:
+
+- it is open, not draft, and its base is the repository's default branch (v5
+  on hivecommons/hive);
+- GitHub reports it conflict-free: `mergeable: true` and not
+  `mergeable_state: dirty`, `behind` or `unknown`. A green protected-branch PR
+  waiting on `lgtm`/`approved` reads `blocked`, and one waiting only on Tide
+  reads `unstable`; both are eligible once the required checks are green.
+- every required check on the current head is success/skipped/neutral, using
+  the same required-check source as the merge lanes (`tide` itself is ignored);
+- it carries neither `lgtm` nor `approved` yet, and this head has not already
+  been labelled by the pass;
+- it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
+  `stage/045-needs-decision`, `stage/085-needs-decision`,
+  `conflicts-with-open-pr` or WIP label;
+- its author is the hive's own (`author/hive`) or a trusted author
+  (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- the hive approved its current head and only the merge is left: its stage is
+  `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
+  `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
+  sent back (070, 071, 072, 074), parked (085) or waiting on a person's merge
+  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476));
+- the repository's auto-merge is on — where a person merges every PR, the
+  labels stay that person's to give;
+- Tide reports a `tide` commit status on the head. A repository that merges
+  through GitHub's merge queue (or any way but Tide) has nothing waiting on
+  the labels, so the pass leaves it alone;
+- no account but the App removed `lgtm` or `approved` after the App applied
+  them on this head (read from the PR's label events, so a restart does not
+  re-arm it); a new push does;
+- it is older than the soak, and its current head is too, so a new push
+  re-arms the pass only after another soak;
+- it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
+
+The write is recorded under the `self_satisfy_approval` write-back kind and
+one audit record names the repo, PR, head and labels applied. At most
+`merge_gate_self_satisfy_max_per_pass` PRs are labelled per pass.
+
+```yaml
+governor:
+  merge_gate_self_satisfy_enabled: true   # default on; false is the kill switch
+  merge_gate_self_satisfy_soak: 15m       # PR and head age before labelling; 0 disables
+  merge_gate_self_satisfy_max_per_pass: 3
+```
 
 ### Contributor-lane auto-merge
 
@@ -2543,8 +2645,19 @@ under `.github/workflows/` (GitHub refuses any App push to a fork that
 carries one, whatever the App is granted, so a person runs **Update branch**
 or `gh pr update-branch`, or merges the base in locally on a conflict), or a
 fork that allows no maintainer edits (the author turns them on or pushes).
+With a base-side workflow change and maintainer edits allowed, the ask also
+offers the smaller step: push the requested change to the fork's branch on
+top of its current head, without updating it, since **Update branch** alone
+leaves a review finding open (hivecommons/hive#22751).
 In-place adoption on the fork's own branch (when the contributor allows
-maintainer edits) is unchanged; if such an adoption later needs a re-home,
+maintainer edits) is unchanged, and a base-side workflow change does not stop
+it when the fix needs no base sync: the repository does not require a current
+base (`auto_merge.require_current_base`), GitHub reads the PR as mergeable
+(not `dirty` or `behind`, mergeability known), no conflict is reported, no
+check is red on the head (a red check may be one the base has since fixed),
+and the PR's own diff leaves `.github/workflows/` alone. The fixer then pushes
+its fix on top of the existing head and the base is left alone, so no
+workflow change reaches the fork (projectbluefin/media-writer#83); if such an adoption later needs a re-home,
 the hive records the refusal and the next pass parks it at `085` with the
 same ask. When adoption is in-place on the contributor PR's own
 branch, the hive owns the head it pushed: once that head is green, approved
@@ -2871,12 +2984,13 @@ landed via #N (merged)" — never the author's standing
 ```sh
 hive-merge --repo <owner/repo> --number <N> [--method squash|merge|rebase] \
            [--expect-sha <sha>] [--update-branch]
+# <N> may also be given bare: hive-merge <N> --repo <owner/repo> ...
 ```
 
 | Flag | Required | Default |
 | --- | :---: | --- |
 | `--repo` | yes | — |
-| `--number` (alias `--pr`) | yes | — |
+| `--number` (alias `--pr`, or a bare `<N>`) | yes | — |
 | `--method` | no | `squash` |
 | `--expect-sha` | no | auto-resolved (see below) |
 | `--update-branch` | no | off |
@@ -2885,8 +2999,9 @@ Both `--flag value` and `--flag=value` forms work. `--squash`, `--merge`, and
 `--rebase` are accepted as method shorthands. `--admin` is accepted and
 **ignored** — the hive never admin-bypasses branch protection.
 
-`--repo` and `--number` must resolve, or the script exits `2`. `--number` must
-be an integer, or the script exits `2`.
+`--repo` and the PR number (`--number`, or a bare numeric argument) must
+resolve, or the script exits `2`. The number must be an integer, or the script
+exits `2`.
 
 ### `--expect-sha` is auto-resolved, not optional in effect
 

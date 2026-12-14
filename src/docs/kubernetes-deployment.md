@@ -119,6 +119,12 @@ Apply it first, or the ReplicaSet cannot create a pod.
 The deployment runs a single replica. A startup probe and the readiness probe use `/api/health`,
 and the liveness probe uses `/api/livez`. Resource defaults: 500m CPU / 512Mi memory (requests), 2 CPU / 2Gi memory (limits).
 
+For a hive that runs sandboxed kicks as Kubernetes Jobs, pin the hive image by digest
+(`ghcr.io/hivecommons/hive@sha256:<digest>`) instead of a moving tag such as `:stable`, `:candidate` or `:latest`.
+Kick pods pull the running hive image by digest with `IfNotPresent`, so every digest change is a cold pull of the
+whole image on every sandbox node; pre-pull each new digest before you upgrade. See
+[Pin the hive image by digest and pre-pull it on every upgrade](sandbox-isolation.md#pin-the-hive-image-by-digest-and-pre-pull-it-on-every-upgrade).
+
 #### 6. Set up Ingress with TLS
 
 ```yaml

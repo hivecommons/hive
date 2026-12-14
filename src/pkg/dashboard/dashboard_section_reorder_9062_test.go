@@ -85,7 +85,8 @@ func jsArray9062(ids []string) string {
 func dashboardLayoutPreamble9062() string {
 	return `var DASHBOARD_LAYOUT_KEY='hive.dashboard.layout';
 var DASHBOARD_LAYOUT_VERSION=1;
-var DASHBOARD_LAYOUT_REGIONS=['main'];
+var DASHBOARD_LAYOUT_REGIONS=['aside'];
+var DASHBOARD_LAYOUT_SPANS=['full','half','third'];
 var ` + dashboardDefaultLayoutTemplate9062 + `;
 var DASHBOARD_LAYOUT_GRIP_SELECTOR='[data-dashboard-grip]';
 var DASHBOARD_LAYOUT_CARD_SELECTOR='[data-dashboard-section]';
@@ -240,7 +241,7 @@ func TestDashboardApplyResetAndSidebarSort(t *testing.T) {
 		t.Skip("node not on PATH — dashboard layout apply/sidebar behavior was NOT executed by this run")
 	}
 	html := indexHTML(t)
-	funcs := []string{"dashboardCanHideSection", "dashboardHiddenSectionsRead", "dashboardHiddenSectionsWrite", "dashboardSectionHidden", "dashboardApplyHiddenSections", "dashboardEnsureSections", "dashboardRegionEl", "dashboardCardEl", "dashboardLayoutAnnounce", "dashboardLayoutAllIds", "dashboardLayoutNormalize", "dashboardLayoutCurrent", "dashboardLayoutEquals", "dashboardLayoutExtraKeys", "dashboardLayoutSnapshot", "dashboardNormalizeSnapshot", "dashboardSnapshotEquals", "dashboardLayoutDefaultSnapshot", "dashboardReadLayoutPresets", "dashboardWriteLayoutPresets", "dashboardReadAppliedLayout", "dashboardMarkAppliedLayout", "dashboardRenderLayoutPresets", "dashboardUpdateLayoutMenuState", "dashboardUpdateResetButton", "dashboardLayoutWrite", "dashboardIsSectionNode", "dashboardTopAnchor", "dashboardPinNoticeAnchor", "dashboardFirstSection", "dashboardInsertSection", "dashboardApplyLayout", "dashboardSidebarLayoutItems", "dashboardSidebarItemInOwnGroup", "dashboardSidebarNavItems", "dashboardSortSidebar", "resetDashboardLayout"}
+	funcs := []string{"dashboardCanHideSection", "dashboardHiddenSectionsRead", "dashboardHiddenSectionsWrite", "dashboardSectionHidden", "dashboardApplyHiddenSections", "dashboardEnsureSections", "dashboardRegionEl", "dashboardCardEl", "dashboardLayoutAnnounce", "dashboardLayoutAllIds", "dashboardLayoutNormalize", "dashboardLayoutCurrent", "dashboardLayoutEquals", "dashboardLayoutExtraKeys", "dashboardLayoutSpansRead", "dashboardLayoutRegionsRead", "dashboardApplySpansRegions", "dashboardLayoutSnapshot", "dashboardNormalizeSnapshot", "dashboardSnapshotEquals", "dashboardLayoutDefaultSnapshot", "dashboardReadLayoutPresets", "dashboardWriteLayoutPresets", "dashboardReadAppliedLayout", "dashboardMarkAppliedLayout", "dashboardRenderLayoutPresets", "dashboardUpdateLayoutMenuState", "dashboardUpdateResetButton", "dashboardLayoutWrite", "dashboardIsSectionNode", "dashboardTopAnchor", "dashboardPinNoticeAnchor", "dashboardFirstSection", "dashboardInsertSection", "dashboardApplyLayout", "dashboardSidebarLayoutItems", "dashboardSidebarItemInOwnGroup", "dashboardSidebarNavItems", "dashboardSortSidebar", "resetDashboardLayout"}
 	var b strings.Builder
 	b.WriteString(dashboardLayoutPreamble9062())
 	b.WriteString(`

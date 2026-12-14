@@ -300,12 +300,18 @@ func TestRequeueFailedDispatchBacksOff(t *testing.T) {
 	if s.Dispatch("ida", Capacity{Max: 1}) != nil {
 		t.Fatal("interrupt re-dispatched inside the backoff")
 	}
+	if !s.BackingOff("ida") || s.BackingOff("zed") {
+		t.Fatal("BackingOff must report the queue head's backoff, and only for its owner")
+	}
 	// A refreshed nudge keeps the attempt count and the backoff.
 	s.Enqueue("ida", red(1, time.Hour, c))
 	if q := s.Queued("ida"); len(q) != 1 || q[0].Attempts != 1 || q[0].NotBefore.IsZero() {
 		t.Fatalf("refresh lost the retry state: %+v", q)
 	}
 	c.advance(time.Minute)
+	if s.BackingOff("ida") {
+		t.Fatal("BackingOff still true once the backoff ended")
+	}
 	d2 := s.Dispatch("ida", Capacity{Max: 1})
 	if d2 == nil || d2.ID == d.ID || d2.Items[0].Attempts != 1 {
 		t.Fatalf("retry after backoff = %+v", d2)
@@ -491,6 +497,38 @@ func TestNextPreviewsDispatchWithoutTakingIt(t *testing.T) {
 	}
 }
 
+func TestFixRevalidationCannotDropOrDispatchAChangedPreview(t *testing.T) {
+	s := New(Options{})
+	cap := Capacity{Max: 1}
+	item := Item{Repo: "org/r", Number: 1, HeadSHA: "old", Cause: Cause{Check: "test", Signature: "check-failing:test"}}
+	s.Enqueue("alice", item)
+	old := s.Next("alice", cap, true)
+	item.HeadSHA = "new"
+	s.Enqueue("alice", item)
+	if s.RemoveQueued("alice", old[0], "head-moved") || s.DispatchChecked("alice", cap, true, old) != nil {
+		t.Fatal("a read of the old head settled the new nudge")
+	}
+	next := s.Next("alice", cap, true)
+	if len(next) != 1 || next[0].HeadSHA != "new" {
+		t.Fatalf("new nudge no longer queued: %+v", next)
+	}
+	item.Number = 2
+	s.Enqueue("alice", item)
+	if s.DispatchChecked("alice", cap, true, next) != nil {
+		t.Fatal("an unchecked coalesced PR was dispatched")
+	}
+	d := s.DispatchChecked("alice", cap, true, s.Next("alice", cap, true))
+	if d == nil || len(d.Items) != 2 {
+		t.Fatalf("validated batch not dispatched: %+v", d)
+	}
+	// The relay declines only #2; the other PR must not disappear with it.
+	dropped := s.DropTarget("alice", d.ID, &item)
+	pending := s.Next("alice", cap, true)
+	if len(dropped) != 1 || dropped[0].Number != 2 || len(pending) != 1 || pending[0].Number != 1 {
+		t.Fatalf("drop target: dropped=%+v pending=%+v", dropped, pending)
+	}
+}
+
 // Release puts an in-flight dispatch back without an attempt or a backoff:
 // the relay never reported on it, so the PR is immediately dispatchable.
 func TestReleaseReturnsDispatchWithoutAttempt(t *testing.T) {
@@ -513,5 +551,53 @@ func TestReleaseReturnsDispatchWithoutAttempt(t *testing.T) {
 	}
 	if s.Dispatch("ida", Capacity{Max: 1}) == nil {
 		t.Fatal("released item must be dispatchable at once")
+	}
+}
+
+// hivecommons/hive#22175: a hub restart builds a new scheduler whose
+// per-contributor sequence starts again at zero while the relay still runs a
+// fix it was handed before the restart. The new scheduler's first dispatch,
+// for a different PR, must not reuse that ID, and the old fix's completion
+// must not settle it.
+func TestDispatchIDsSurviveSchedulerRecreation(t *testing.T) {
+	c := newClock()
+	before := newSched(c)
+	before.Enqueue("Dana", red(22145, time.Hour, c))
+	old := before.Dispatch("dana", Capacity{Parallel: true, Max: 2})
+	if old == nil {
+		t.Fatal("no dispatch before the restart")
+	}
+
+	after := newSched(c) // the restarted hub; the relay child for old survives
+	if before.Epoch() == "" || before.Epoch() == after.Epoch() {
+		t.Fatalf("schedulers share epoch %q / %q", before.Epoch(), after.Epoch())
+	}
+	after.Enqueue("dana", red(22094, 2*time.Hour, c))
+	next := after.Dispatch("dana", Capacity{Parallel: true, Max: 2})
+	if next == nil {
+		t.Fatal("no dispatch after the restart")
+	}
+	if next.ID == old.ID {
+		t.Fatalf("restarted scheduler reused dispatch ID %q for another PR", next.ID)
+	}
+	if after.CompleteDispatch("dana", old.ID) {
+		t.Fatalf("the pre-restart completion %q settled the new dispatch %q", old.ID, next.ID)
+	}
+	if inf := after.InFlight("dana"); len(inf) != 1 || inf[0].ID != next.ID || inf[0].Items[0].Number != 22094 {
+		t.Fatalf("in flight after stale completion = %+v", inf)
+	}
+	if !after.CompleteDispatch("dana", next.ID) {
+		t.Fatal("the new dispatch's own completion was not accepted")
+	}
+
+	// A pinned epoch is used verbatim, so the same scheduler instance still
+	// hands out stable, distinct IDs.
+	pinned := New(Options{Now: c.now, Epoch: " e1 "})
+	pinned.Enqueue("dana", red(1, time.Hour, c))
+	pinned.Enqueue("dana", red(2, time.Minute, c))
+	a := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
+	b := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
+	if a == nil || b == nil || a.ID != "fix-dana-e1-1" || b.ID != "fix-dana-e1-2" {
+		t.Fatalf("pinned-epoch IDs = %+v / %+v", a, b)
 	}
 }

@@ -50,8 +50,8 @@ func TestOpencodeAutoFlagKeptWhenSupported(t *testing.T) {
 func TestActivityFailureReasonOnFailedEntry(t *testing.T) {
 	_, s := covK2Hub(t)
 	long := "headless CLI exited with error: code 1: Unrecognized flag: --auto " + strings.Repeat("x", 400)
-	s.contributeHub.addActivityWithReason(long, "alice", "failed", "", "opencode", "", "", "issue org/repo#1: t")
-	s.contributeHub.addActivity("alice", "picked up", "", "opencode", "", "", "issue org/repo#1: t")
+	s.contributeHub.addActivityWithReason(long, "alice", "failed", "", "opencode", "", "", "", "issue org/repo#1: t")
+	s.contributeHub.addActivity("alice", "picked up", "", "opencode", "", "", "", "issue org/repo#1: t")
 	got, _, _ := activityRequest(t, s, "")
 	var failed, picked *ActivityEntry
 	for i := range got {

@@ -1,0 +1,16 @@
+# pi.patterns — pi coding agent (@earendil-works/pi-coding-agent) 1.x TUI
+# Captured from pi 1.8.0 in tmux. While a turn runs, pi draws a rule that reads
+# "── ⠙ Working ──" plus an "Elapsed 11.0s" line for a running tool. Its footer
+# ("<ctx>%/<window> (auto)   <model> • <level>") is drawn at idle AND while working,
+# so there is no idle-only line to match: IDLE_PATTERN stays empty rather than flap.
+IDLE_PATTERN=''
+WORKING_PATTERNS='^─+ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working|^\s*Elapsed [0-9.]+s$'
+RATE_LIMIT_PATTERN='[Ee]rror:? 429|[Ss]tatus( code)?:? 429|ThrottlingException|[Uu]sage limit|MONTHLY_REQUEST_COUNT'
+LOGIN_PATTERN='No models available\. Use /login|Use /login to log into a provider|Model discovery failed: HTTP 40[13]|bearer token included in the request is invalid'
+TRUST_DIALOG_PATTERN=''
+BYPASS_PATTERN=''
+TOOL_START_PATTERN=''
+TOOL_END_PATTERN=''
+ERROR_PATTERN='^\s*Error: '
+MODEL_PATTERN=''
+SESSION_END_PATTERN=''

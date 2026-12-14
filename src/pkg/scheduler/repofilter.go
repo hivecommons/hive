@@ -18,6 +18,7 @@ func actionableForRepo(actionable *github.ActionableResult, repo string) *github
 		Items:       filterPRsByRepo(actionable.PRs.Items, repo),
 		Attributed:  filterPRsByRepo(actionable.PRs.Attributed, repo),
 		StaleDrafts: filterPRsByRepo(actionable.PRs.StaleDrafts, repo),
+		DraftFirst:  filterPRsByRepo(actionable.PRs.DraftFirst, repo),
 	}
 	out.PRs.Count = len(out.PRs.Items)
 	out.Hold = filterHoldByRepo(actionable.Hold, repo)

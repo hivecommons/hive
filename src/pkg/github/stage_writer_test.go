@@ -123,6 +123,29 @@ func TestStageWriterNilClient(t *testing.T) {
 	}
 }
 
+// A forge-only writer enforces through its selector and has no GitHub path.
+func TestNewForgeStageWriter(t *testing.T) {
+	ctx := context.Background()
+	want := stagelabels.Desired{Stage: stagelabels.PRInProgress}
+	fl := &forgeStageLabeler{labels: []string{"bug"}}
+	w := NewForgeStageWriter(func(r stageengine.Ref) stagelabels.Labeler {
+		if r.IsDefaultSource() {
+			return nil
+		}
+		return fl
+	})
+	if _, err := w.Apply(ctx, issueRef7(), nil, want); err != ErrNoGitHubClient {
+		t.Fatalf("GitHub ref on a forge-only writer: err = %v", err)
+	}
+	if _, err := NewForgeStageWriter(nil).Apply(ctx, forgeRef7(), nil, want); err != ErrNoGitHubClient {
+		t.Fatalf("no selector: err = %v", err)
+	}
+	out, err := w.Apply(ctx, forgeRef7(), nil, want)
+	if err != nil || len(fl.adds) != 1 || strings.Join(fl.adds[0], ",") != "stage/030-pr-in-progress" || !out.Reread {
+		t.Fatalf("forge apply: out=%+v err=%v adds=%v", out, err, fl.adds)
+	}
+}
+
 // The default reconciler is enforce mode: the engine's derivation is what
 // lands on the item. The same Store returns the same reconciler; a
 // caller's options are honoured.

@@ -89,6 +89,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newGitHubCommand(env))
 	root.AddCommand(newLoginCommand(env))
 	root.AddCommand(newLogoutCommand(env))
+	root.AddCommand(newSkinsCommand(env))
 	return root
 }
 

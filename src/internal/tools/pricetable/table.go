@@ -33,8 +33,9 @@ type literal struct {
 
 // entry is one modelPrices row keyed by its normalised model id.
 type entry struct {
-	Key    string
-	Fields map[string]literal
+	Key     string
+	Fields  map[string]literal
+	Comment string // leading comment lines (if any) before this entry
 	// End is the byte offset just past the row's ModelPrice literal; --add
 	// inserts new rows after the line it ends on.
 	End int
@@ -66,6 +67,14 @@ func parseTable(src []byte) (*table, error) {
 	}
 	offset := func(p token.Pos) int { return fset.Position(p).Offset }
 
+	// Build a map from line number to comment group for quick lookup.
+	// We'll use this to find comments preceding each entry.
+	commentsByLine := make(map[int][]*ast.CommentGroup)
+	for _, cg := range file.Comments {
+		endLine := fset.Position(cg.End()).Line
+		commentsByLine[endLine] = append(commentsByLine[endLine], cg)
+	}
+
 	t := &table{}
 	for _, decl := range file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -94,7 +103,7 @@ func parseTable(src []byte) (*table, error) {
 				if !ok {
 					return nil, errors.New("modelPrices is not a composite literal")
 				}
-				entries, err := parseEntries(cl, offset)
+				entries, err := parseEntries(cl, offset, fset, commentsByLine)
 				if err != nil {
 					return nil, err
 				}
@@ -112,7 +121,7 @@ func parseTable(src []byte) (*table, error) {
 }
 
 // parseEntries walks the map literal's key/value pairs.
-func parseEntries(cl *ast.CompositeLit, offset func(token.Pos) int) ([]entry, error) {
+func parseEntries(cl *ast.CompositeLit, offset func(token.Pos) int, fset *token.FileSet, commentsByLine map[int][]*ast.CommentGroup) ([]entry, error) {
 	var entries []entry
 	for _, elt := range cl.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
@@ -132,6 +141,24 @@ func parseEntries(cl *ast.CompositeLit, offset func(token.Pos) int) ([]entry, er
 			return nil, fmt.Errorf("%s: value is not a ModelPrice literal", key)
 		}
 		e := entry{Key: key, Fields: make(map[string]literal, len(priceFields)), End: offset(kv.End())}
+
+		// Find leading comments for this entry: only comment groups that end
+		// on the line immediately before the key (keyLine-1), which is the
+		// standard Go doc-comment convention. We do not skip over blank lines
+		// or other entries to avoid stealing a neighbor's comment.
+		keyLine := fset.Position(kv.Pos()).Line
+		if cgs, ok := commentsByLine[keyLine-1]; ok {
+			var commentLines []string
+			for _, cg := range cgs {
+				for _, c := range cg.List {
+					commentLines = append(commentLines, c.Text)
+				}
+			}
+			if len(commentLines) > 0 {
+				e.Comment = strings.Join(commentLines, "\n")
+			}
+		}
+
 		for _, f := range val.Elts {
 			fkv, ok := f.(*ast.KeyValueExpr)
 			if !ok {

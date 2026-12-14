@@ -317,6 +317,8 @@ func knowledgePipelineResponse(cfg *config.Config) map[string]interface{} {
 			"max_bytes": k.Primer.MaxBytes,
 			// Display-only: precedence is the only implemented strategy.
 			"merge_strategy": k.Primer.MergeStrategy,
+			// Display-only: MMR diversification weight (#22340), yaml-only.
+			"mmr_lambda": k.Primer.MMRLambda,
 		},
 		"schedules": config.KnowledgeSchedules,
 		"layers":    []string{"personal", "project", "org", "community"},
@@ -334,6 +336,7 @@ func knowledgePipelineResponse(cfg *config.Config) map[string]interface{} {
 			"primer_max_facts":                         config.DefaultKnowledgePrimerMaxFacts,
 			"primer_max_bytes":                         config.DefaultKnowledgePrimerMaxBytes,
 			"primer_merge_strategy":                    config.DefaultKnowledgePrimerMergeStrategy,
+			"primer_mmr_lambda":                        config.DefaultKnowledgePrimerMMRLambda,
 		},
 	}
 }

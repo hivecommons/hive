@@ -19,7 +19,8 @@ import (
 
 type MyHiveEntry struct {
 	RegistryEntry
-	Role string `json:"role"`
+	Role              string                 `json:"role"`
+	HostedPodIncident *hostedPodIncidentView `json:"hostedPodIncident,omitempty"`
 	// AccessRole is the role the hub's Manage Access endpoints honor for the
 	// viewer on this hive (hubAccessRole). It differs from Role on a
 	// self-registered spoke, whose heartbeat-reported owner shows as "owner"
@@ -661,6 +662,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			return
 		}
 		entry.ProvStatus = sh.Status
+		entry.RegistryEntry.ProvStatus = sh.Status
 		entry.HubProvisioned = true
 		// The tracked release channel comes from meta, never the registry: the
 		// spoke's heartbeat rewrites GitBranch with the image's baked-in branch
@@ -961,6 +963,9 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		// scrubbed here alongside the other per-row gates.
 		if h.Role != "owner" && !isAdmin {
 			result[i].Compliance = nil
+			// Betty improvement themes derive from attendee questions; same
+			// owner/admin-only gate as Compliance.
+			result[i].Improve = nil
 		}
 		// Who-has-access is shown only to owners (and admin), matching
 		// handleAccessList's rule (AccessRole, so a self-registered spoke's
@@ -1047,6 +1052,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 	// Attach the user-journey stage to every row so the table can show who is
 	// stalled where. Derived on read; never persisted on the registry entry.
 	journeyNow := time.Now()
+	podIncidents := s.hostedPodIncidentSnapshot()
 	stableLine := activeReleaseLine(channelTargets, displaySHAs)
 	if stableLine == "" {
 		stableLine = fallbackReleaseLine
@@ -1213,6 +1219,10 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		}
 		if stalled, _ := stalledRunWaitingOnHuman(result[i].Runs, journeyNow); stalled {
 			result[i].StalledRuns = true
+		}
+		if incident, ok := podIncidents[result[i].ID]; ok {
+			result[i].HostedPodIncident = hostedPodView(incident, isAdmin)
+			result[i].HealthVerdict = hostedPodVerdict(incident, isAdmin, queuedWork, result[i].ACMMLevel)
 		}
 
 		// Sparkline history dominated this payload: at 42 hives the two series
@@ -1662,30 +1672,7 @@ func (s *HubServer) handleCreateHive(w http.ResponseWriter, r *http.Request) {
 	// Queued, not spawned: execution is bounded hub-wide and per cluster so a
 	// provisioning burst cannot stampede kubectl/OCI (see provision_queue.go).
 	enqueueProvision(targetCluster, func() {
-		h := &provisionHiveRecord
-		cluster := s.clusterForHive(h)
-		if cluster == nil {
-			h.Status = "error"
-			h.Error = "no cluster config available"
-			if saveErr := saveSaaSHive(h); saveErr != nil {
-				s.logger.Warn("failed to persist hive error status", "hive_id", hiveID, "error", saveErr)
-			}
-			s.logger.Error("no cluster config for provisioning", "hive_id", hiveID, "cluster_id", h.ClusterID)
-			return
-		}
-		if err := provisionHive(h, &provisionReq, cluster, s.appKeysByAppID(), s.logger); err != nil {
-			h.Status = "error"
-			h.Error = err.Error()
-			if saveErr := saveSaaSHive(h); saveErr != nil {
-				s.logger.Warn("failed to persist hive error status", "hive_id", hiveID, "error", saveErr)
-			}
-			s.logger.Warn("hosted hive provision failed", "hive_id", hiveID, "error", err)
-			return
-		}
-		h.Status = "provisioning"
-		if saveErr := saveSaaSHive(h); saveErr != nil {
-			s.logger.Warn("failed to persist hive provisioning status", "hive_id", hiveID, "error", saveErr)
-		}
+		s.runProvisionJob(&provisionHiveRecord, &provisionReq)
 	})
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1981,7 +1968,13 @@ func (s *HubServer) handleToggleVisibility(w http.ResponseWriter, r *http.Reques
 
 	h := loadSaaSHive(id)
 	if h == nil {
-		http.Error(w, `{"error":"hive not found — only hosted hives can be toggled from here"}`, http.StatusNotFound)
+		// Self-service (byo-) hives have no SaaS record; their owner toggles
+		// visibility on the self-service record instead (#23411).
+		if IsSelfServiceHiveID(id) {
+			s.toggleSelfServiceVisibility(w, r, id, username)
+			return
+		}
+		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
 		return
 	}
 	if !userIsHiveOwner(username, h) {

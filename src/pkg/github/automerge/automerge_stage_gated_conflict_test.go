@@ -60,8 +60,8 @@ func gatedConflictEngine(t *testing.T, apiURL string, clock *contributorLaneCloc
 // read mergeability; the enumeration's read of the held PR's head decides.
 // A dirty current head goes back to its author like any conflict, with the
 // gate riding as Gates. An older head's state, an uncomputed state, or no
-// state at all leaves the route as it was: a green, reviewed head at 090,
-// held by the gate.
+// state at all leaves the route at 090 for a sentinel gate, or 085 for a
+// hold that must be cleared before a human can merge.
 func TestGatedConflictRoutesToAuthor(t *testing.T) {
 	const sentinelGate = "a sentinel alert is open on this PR"
 	const holdGate = "the `hold` label is set"
@@ -87,7 +87,7 @@ func TestGatedConflictRoutesToAuthor(t *testing.T) {
 		{"clean head", authorkind.Clanker, []string{"sentinel-alert"}, contributorLaneReasonSentinelBlocked,
 			map[string]string{"acme/widget#9@sha": "clean"}, stagelabels.ReadyForHumanMerge, sentinelGate},
 		{"nothing cached", authorkind.Clanker, []string{"hold"}, "label:hold",
-			nil, stagelabels.ReadyForHumanMerge, holdGate},
+			nil, stagelabels.NeedsDecision, holdGate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestGatedConflictRoutesToAuthor(t *testing.T) {
 			if !slices.Contains(route.Gates, tc.gate) {
 				t.Fatalf("gates = %v, want the gate %q kept", route.Gates, tc.gate)
 			}
-			conflict := tc.want != stagelabels.ReadyForHumanMerge
+			conflict := tc.states["acme/widget#9@sha"] == "dirty"
 			if ev.Conflict != conflict || ev.HeadDirty != conflict {
 				t.Fatalf("evidence conflict=%v dirty=%v, want %v", ev.Conflict, ev.HeadDirty, conflict)
 			}

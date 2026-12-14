@@ -100,6 +100,7 @@ func selfMergeReviewGate(cfg *config.Config, logger *slog.Logger, audit func(aut
 		RequireApproval: func() bool { return cfg != nil && cfg.Review.RequireApproval },
 		Shadow:          func() bool { return cfg != nil && cfg.Review.Shadow },
 		Verdict:         selfMergeReviewGateVerdictFunc(logger),
+		DispatchEnabled: func() bool { return cfg != nil && cfg.Review.ReviewDispatchEnabled() },
 		RecordShadow: func(fullRepo string, number int, head string, gate evidence.ShadowGate) {
 			logger.Info("review shadow gate", "lane", gate.Lane, "repo", fullRepo, "number", number, "head", head,
 				"would_have_held", *gate.WouldHaveHeld, "reason", gate.Reason, "confidence", gate.Confidence)

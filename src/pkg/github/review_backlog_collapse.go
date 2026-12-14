@@ -96,13 +96,30 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 	}
 	first := group[0]
 	perspective := first.perspective
-	var missingFile string
+	var missingFile, notInRepo string
 	blocked, filesKnown := false, true
 	for _, p := range group {
 		if in.baseProbe.FileMissingOnBase(ctx, p.finding.File) {
-			blocked = true
-			if missingFile == "" {
-				missingFile = p.finding.File
+			// hivecommons/hive#21224: absent on base is not proof the PR
+			// introduces the file. Park the finding on the PR only when the
+			// PR's changed files include the path, or when they cannot be
+			// read (the safe default). A path the PR does not touch - another
+			// repository's reusable workflow, a shared action, a mistyped
+			// path - cannot be code this PR adds, so the finding is filed as
+			// normal work.
+			touched, known := in.changedFiles(ctx, p.finding.File)
+			if !known {
+				filesKnown = false
+			}
+			if touched || !known {
+				blocked = true
+				if touched && missingFile == "" {
+					missingFile = p.finding.File
+				}
+				continue
+			}
+			if notInRepo == "" {
+				notInRepo = p.finding.File
 			}
 			continue
 		}
@@ -135,6 +152,10 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 			note = strings.Replace(note, "is about code that PR is changing", "could not be checked against the PR's changed files", 1)
 		}
 		body = note + body
+	case notInRepo != "":
+		// hivecommons/hive#21224: record why the cited path was not used as
+		// a blocker, so a contributor does not hunt for it in this repo.
+		body = notInRepoBacklogNote(notInRepo, in.baseProbe.BaseRef(ctx)) + body
 	}
 	ref, err := sink.CreateItem(ctx, ReviewBacklogItem{
 		Repo:        req.Repo,
@@ -170,6 +191,23 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 				slog.Int("same_file_as", ref.SameFileAs), slog.String("error", err.Error()))
 		}
 	}
+	// hivecommons/hive#21651: an open PR that closes the same-file twin
+	// and changes the cited file is already fixing this, so the new item
+	// waits on that PR instead of going to a second contributor. An item
+	// already parked on the reviewed PR stays there: moving it would let
+	// the twin PR's merge lift or close it while that PR is still open.
+	blockedOn := req.Number
+	if !blocked && !ref.Reused && ref.SameFileAs > 0 && ref.Number > 0 && createErr == nil {
+		if pr, known, ok := c.reviewBacklogTwinFixPR(ctx, req.Repo, ref.SameFileAs, first.finding.File, req.Number); ok {
+			if err := c.blockReviewBacklogOnTwinPR(ctx, sink, req.Repo, ref, pr, ref.SameFileAs, first.finding.File, known); err != nil {
+				c.logger.Warn("review backlog: blocking item on same-file twin's PR failed",
+					slog.String("repo", req.Repo), slog.String("item", ref.Key),
+					slog.Int("twin", ref.SameFileAs), slog.Int("pr", pr), slog.String("error", err.Error()))
+			} else {
+				blocked, blockedOn = true, pr
+			}
+		}
+	}
 	if ref.Number > 0 {
 		c.recordWriteAudit(AuditActionReviewBacklogIssueFiled, hiveWriteMeta(),
 			WriteTarget{Repo: req.Repo, Number: ref.Number},
@@ -202,7 +240,7 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 			// A filing folded into an open twin keeps the twin's own
 			// state (#13364). Keep source provenance for new items,
 			// but only park findings related to the PR.
-			fpRecord.BlockedOnPR = req.Number
+			fpRecord.BlockedOnPR = blockedOn
 			if blocked {
 				fpRecord.BlockState = reviewBacklogBlockBlocked
 			}

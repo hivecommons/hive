@@ -67,6 +67,22 @@ func TestPodmanArgsHonorsRestrictedNetworkMode(t *testing.T) {
 	}
 }
 
+// Only the kick's own cache entry is mounted, with the shared SELinux label so
+// concurrent containers keep access (#23309).
+func TestPodmanArgsMountOnlyTheVenvEntryWithSharedLabel(t *testing.T) {
+	args, err := PodmanArgs(LaunchSpec{Image: "agent:latest", Workspace: "/workspace-src", Command: []string{"true"}, VenvEntryDir: "/data/cache/sandbox-venvs/abc123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-v /data/cache/sandbox-venvs/abc123:/data/cache/sandbox-venvs/abc123:z") {
+		t.Fatalf("args %q missing the shared-label entry mount", joined)
+	}
+	if strings.Contains(joined, "/data/cache/sandbox-venvs:") {
+		t.Fatalf("cache root mounted: %q", joined)
+	}
+}
+
 // TestPodmanRunSkippedWhenUnavailable asserts the behavior the name promises:
 // Run must fail fast with a clear error (never hang or panic) when its podman
 // binary can't be found, instead of depending on whichever binary happens to
@@ -139,6 +155,18 @@ func TestPodmanArgsDropCapsAndLimitPids(t *testing.T) {
 	args, _ = PodmanArgs(spec)
 	if !slices.Contains(args, "--pids-limit=64") {
 		t.Fatalf("args %q missing override", args)
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "--memory") || strings.HasPrefix(a, "--cpus") {
+			t.Fatalf("args %q carry %q without a limit in the spec", args, a)
+		}
+	}
+	spec.MemoryLimit, spec.MemorySwap, spec.CPUs = 4<<30, 5<<30, 2.5
+	args, _ = PodmanArgs(spec)
+	for _, want := range []string{"--memory=4294967296", "--memory-swap=5368709120", "--cpus=2.5"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("args %q missing %q (#22206)", args, want)
+		}
 	}
 }
 

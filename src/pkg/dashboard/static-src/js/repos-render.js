@@ -18,6 +18,11 @@
       // pill and Overview filters.
       const inboxItems = yourTurnInboxItems(visibleRepos, pillFilter, overviewFilter);
       const inboxCounts = yourTurnCounts(inboxItems);
+      // Items the filters hide: the unfiltered set on every repository, or the
+      // server's own count when that is larger. Never claim "nothing waiting"
+      // while either is above zero.
+      const serverYourTurn = ((window._lastStatus || {}).yourTurn) || {};
+      const inboxHidden = inboxItems.length ? 0 : Math.max(yourTurnInboxItems(repos, null, null).length, (Number(serverYourTurn.prs) || 0) + (Number(serverYourTurn.issues) || 0));
       renderRepoLegend();
       renderOverviewCharts(repos);
       const activeSwarmRepo = ((status.swarm || {}).active || {}).repo || '';
@@ -69,7 +74,7 @@
         nhEl.style.display = counterText ? 'inline' : 'none';
       }
       const inboxEl = document.getElementById('repos-inbox');
-      if (inboxEl) setIfChanged(inboxEl, yourTurnInboxHTML(inboxItems, visibleRepos.map(repoEffectiveLevel)));
+      if (inboxEl) setIfChanged(inboxEl, yourTurnInboxHTML(inboxItems, visibleRepos.map(repoEffectiveLevel), inboxHidden));
       // "Reset layout" only appears once there is a layout to reset (#8000) —
       // a hive whose cards are all at the default has nothing for it to do.
       const resetBtn = document.getElementById('repos-reset-layout-btn');
@@ -148,7 +153,10 @@
           const issueUrl = i.url || (repoUrl + cardForge.issuesPath + '/' + i.number);
           const rowKinds = repoIssueFilterKinds(i, info, isHeldIssue);
           const statusKind = isHeldIssue ? 'issue:held' : (info.chip ? repoIssueChipKind(info.chip) : ('issue:' + info.band));
-          return `<span class="repo-issue-pill-wrap repo-pill-row${repoPillFilterHiddenClass(rowKinds, pillFilter)}"${repoPillKindAttr(rowKinds)}>${yourTurnLead(yourTurnMarkerHTML(repoFull, 'issue', i), `<button type="button" class="repo-pill-status repo-issue-pill${bandClass}${heldClass}${staleClass} repo-pill-filter-toggle" title="${esc(statusTip)}"${repoPillFilterAttrs(statusKind)}>${esc(isHeldIssue ? 'held' : (info.chip || issueBandShortLabel(info.band)))}</button>`)}<a class="repo-issue-pill repo-pill-main${bandClass}${heldClass}${staleClass}" href="${esc(issueUrl)}" target="_blank" rel="noopener" title="${esc(issueTip(i, info) + (isHeldIssue ? ' — ' + heldTip : ''))}"><span class="pill-num">#${i.number}</span><span class="pill-title">${esc(title)}</span>${issueSignalHTML(info)}${cpChipsHTML(i)}</a>${repoPillActionCluster([prBadge + cpActionHTML(i), planBtn, designBtn, holdBtn])}</span>${issueChurnPRsHTML(i, repoFull, cardForge, repoPillFilterHiddenClass(rowKinds, pillFilter))}`;
+          // Resolved label priority (#22215): shown on the pill and in the
+          // tooltip so "what gets picked first" is visible without the kick.
+          const priorityChip = info.label_priority ? `<span class="pill-priority" title="priority: ${esc(info.label_priority)} (label mapping)">${esc(info.label_priority)}</span>` : '';
+          return `<span class="repo-issue-pill-wrap repo-pill-row${repoPillFilterHiddenClass(rowKinds, pillFilter)}"${repoPillKindAttr(rowKinds)}>${yourTurnLead(yourTurnMarkerHTML(repoFull, 'issue', i), `<button type="button" class="repo-pill-status repo-issue-pill${bandClass}${heldClass}${staleClass} repo-pill-filter-toggle" title="${esc(statusTip)}"${repoPillFilterAttrs(statusKind)}>${esc(isHeldIssue ? 'held' : (info.chip || issueBandShortLabel(info.band)))}</button>`)}<a class="repo-issue-pill repo-pill-main${bandClass}${heldClass}${staleClass}" href="${esc(issueUrl)}" target="_blank" rel="noopener" title="${esc(issueTip(i, info) + (isHeldIssue ? ' — ' + heldTip : ''))}"><span class="pill-num">#${i.number}</span><span class="pill-title">${esc(title)}</span>${priorityChip}${issueSignalHTML(info)}${cpChipsHTML(i)}</a>${repoPillActionCluster([prBadge + cpActionHTML(i), planBtn, designBtn, holdBtn])}</span>${issueChurnPRsHTML(i, repoFull, cardForge, repoPillFilterHiddenClass(rowKinds, pillFilter))}`;
         };
         // Critical path (#13646): within a band the rows that unblock the
         // most come first, and a row waiting on another row of the same
@@ -306,6 +314,8 @@
             + '. No agent writes to it and none is handed work on it; it is still watched, scored and counted here.'
           : '';
         const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ paused</span>` : '';
+        const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
+          ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
         // default branch past the repo's threshold pauses new PRs here.
         const redMainHtml = r.redMainLine ? (() => {
@@ -317,7 +327,7 @@
           // The your-turn summary says when the fix PR waits on you (#13646).
           const mr = (r.yourTurn || {}).main_red;
           const line = mr && mr.fix && mr.fix_your_turn
-            ? 'main red since ' + formatDashboardDateTime(mr.since) + ' on ' + mr.check + '; fix #' + mr.fix + ' is waiting on you'
+            ? 'main red since ' + formatDashboardDateTime(mr.since) + ' on ' + mr.check + (rm.settled_sha ? ' (settled at ' + String(rm.settled_sha).slice(0, 7) + ')' : '') + '; fix #' + mr.fix + ' is waiting on you'
             : r.redMainLine;
           return `<div class="repo-red-main" title="${esc(tip)}">🚨 ${esc(line)}${run}${fixLink}</div>`;
         })() : '';
@@ -345,7 +355,7 @@
           : (canSetAutoMerge
               ? (autoMergeOn ? 'Disable Hive auto-merge for this repo' : 'Enable Hive auto-merge for this repo')
               : (autoMergeOn ? 'Requires repo write or owner role to disable Hive auto-merge' : 'Requires owner role to enable Hive auto-merge'));
-        const autoMergeBtn = `<label class="config-toggle repo-automerge-toggle" title="${esc(autoMergeTip)}"><span class="config-toggle-label">auto-merge</span><span class="config-toggle-switch repo-automerge-switch ${autoMergeOn ? 'on' : ''} ${canSetAutoMerge ? '' : 'disabled'}" role="switch" tabindex="0" aria-checked="${autoMergeOn ? 'true' : 'false'}" aria-label="${esc('auto-merge for ' + cardRepo)}" data-disabled="${canSetAutoMerge ? 'false' : 'true'}" ${canSetAutoMerge ? `data-action="toggleRepoAutoMerge" data-keydown-action="toggleRepoAutoMerge" data-keys="Enter, " data-arg0="${esc(cardRepo)}" data-arg1="${autoMergeOn ? 'true' : 'false'}" data-arg-types="s,j,t" data-stop="1" data-prevent="1"` : ''}></span></label>`;
+        const autoMergeBtn = `<label class="config-toggle repo-automerge-toggle" data-experience-control="repo-auto-merge" data-acmm-min="6" title="${esc(autoMergeTip)}"><span class="config-toggle-label">auto-merge</span><span class="config-toggle-switch repo-automerge-switch ${autoMergeOn ? 'on' : ''} ${canSetAutoMerge ? '' : 'disabled'}" role="switch" tabindex="0" aria-checked="${autoMergeOn ? 'true' : 'false'}" aria-label="${esc('auto-merge for ' + cardRepo)}" data-disabled="${canSetAutoMerge ? 'false' : 'true'}" ${canSetAutoMerge ? `data-action="toggleRepoAutoMerge" data-keydown-action="toggleRepoAutoMerge" data-keys="Enter, " data-arg0="${esc(cardRepo)}" data-arg1="${autoMergeOn ? 'true' : 'false'}" data-arg-types="s,j,t" data-stop="1" data-prevent="1"` : ''}></span></label>`;
         // Merge strategy (#10886): repo-write may switch to hive-serialized;
         // only an owner may switch back to direct — mirror the server.
         const mergeStrategy = r.mergeStrategy || 'direct';
@@ -394,7 +404,7 @@
           ${cardForge.kind === 'github'
             ? `<div class="repo-provider-label" style="color:${isPublic ? 'var(--muted)' : 'var(--indigo)'}" title="This repo lives on ${esc(hostLabel)}${isPublic ? '' : ' (GitHub Enterprise), not public github.com'}">${esc(hostLabel)}${isPublic ? '' : ' · Enterprise'}</div>`
             : `<div class="repo-provider-label" data-forge="${esc(cardForge.kind)}" style="color:var(--indigo)" title="This repo lives on ${esc(cardForge.name)} at ${esc(cardForge.host)}">${cardForge.icon} ${esc(cardForge.name)} · ${esc(cardForge.host)}</div>`}
-          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
+          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
           <div class="repo-stats">
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.issuesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.issues >= 0 ? r.issues : '?'}</span>${iSpark}</div><div class="label">issues</div></a>${issueBreakdown}</div>
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.changesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.prs >= 0 ? r.prs : '?'}</span>${pSpark}</div><div class="label">PRs</div></a>${prBreakdown}</div>

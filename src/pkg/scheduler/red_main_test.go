@@ -20,7 +20,7 @@ func TestAddRedMainNotice(t *testing.T) {
 	a := &github.ActionableResult{RedMain: map[string]*redmain.Fact{"my-org/console": fact}}
 
 	got := s.addRedMainNotice("", a, "BASE")
-	for _, want := range []string{"BASE", "RED MAIN — NEW PRs PAUSED", "my-org/console", "main red since 2026-10-22 08:00 UTC on unit; fix: #77 waiting on @alice", "Fixes #42", "existing PRs and issue filing are not affected"} {
+	for _, want := range []string{"BASE", "RED MAIN — NEW PRs PAUSED", "my-org/console", "main red since 2026-10-22 08:00 UTC on unit; fix: #77 waiting on @alice", "Fixes #42", "existing PRs and issue filing are not affected", "FIX-MAIN TASK (one per repo): land #77", "kick its review"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("notice missing %q:\n%s", want, got)
 		}
@@ -40,5 +40,17 @@ func TestAddRedMainNotice(t *testing.T) {
 	paused := pauseSchedulerConfig(t, "console")
 	if got := paused.addRedMainNotice("", a, "BASE"); got != "BASE" {
 		t.Errorf("operator-paused repo got a red-main notice: %q", got)
+	}
+
+	// A fix PR carried by an open stack PR stays the fix; the task then
+	// lands the stack, not a second fix (hivecommons/hive#22656).
+	carried := &redmain.Fact{Repo: "my-org/console", Branch: "main", Check: "unit", Since: since, TrackingIssue: 42,
+		FixPRs: []redmain.FixPR{{Number: 77, Via: redmain.ViaLabel, CarriedBy: 80, WaitingOn: "stack #80"}}}
+	a = &github.ActionableResult{RedMain: map[string]*redmain.Fact{"my-org/console": carried}}
+	got = s.addRedMainNotice("", a, "BASE")
+	for _, want := range []string{"fix: #77 waiting on stack #80", "the fix #77 is the bottom of stack #80", "land the stack"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("carried notice missing %q:\n%s", want, got)
+		}
 	}
 }

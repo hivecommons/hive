@@ -67,6 +67,33 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	tr.Observe("caveman_plugin_missing", "scanner", "caveman plugin hook missing; reinstall caveman", "/data/home/scanner/caveman-mode-tracker.js")
+	ev := tr.Evidence()
+	if len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" || ev[0].Severity != "low" ||
+		!strings.Contains(ev[0].Diagnostics, "caveman-mode-tracker.js") {
+		t.Fatalf("missing hook evidence = %#v", ev)
+	}
+	result := Evaluate(Observation{Evidence: ev, Now: now(), HiveID: "hive-a", HiveSlug: "hive-a"}, State{}, true)
+	if len(result.Reports) != 1 || result.Reports[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("missing hook report = %#v", result.Reports)
+	}
+	advance(runtimeEventTTL + time.Hour)
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != "caveman_plugin_missing" {
+		t.Fatalf("unresolved hook disappeared after TTL: %#v", ev)
+	}
+	tr.Clear("caveman_plugin_missing", "scanner")
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("repaired hook remains reported: %#v", ev)
+	}
+	cleared := tr.TakeCleared()
+	if len(cleared) != 1 || cleared[0].Key != "scanner" {
+		t.Fatalf("missing hook recovery = %#v", cleared)
+	}
+}
+
 func TestRuntimeTrackerIgnoresUnknownClass(t *testing.T) {
 	tr := NewRuntimeTracker(nil)
 	tr.Observe("made_up", "k", "boom", "")
@@ -406,6 +433,75 @@ func TestEvaluateGitHubCredentialsRejectedStaysLocal(t *testing.T) {
 	}
 }
 
+// A refused commit-status write is the App installation running without
+// Commit statuses write, which it is not granted by default (#22015). The
+// hive degrades around it, so the class is a config condition kept on the
+// spoke, never filed upstream (#22303).
+func TestEvaluateGitHubAppStatusesPermissionStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 8, 13, 54, 0, 0, time.UTC)
+	statusEv := Evidence{Class: ClassGitHubAppStatusesPermission, Component: "github-client", Severity: "medium", Count: 9, Message: "could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission", Attributable: true}
+	gateEv := Evidence{Class: ClassGitHubAppStatusesPermission, Component: "github-client", Severity: "medium", Count: 3, Message: "pr-gate: verify PR contents is missing on recent heads: the GitHub App lacks the statuses: write permission", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.102.1", HiveSlug: "example", ProjectOrg: "acme", Evidence: []Evidence{statusEv, gateEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+}
+
+// An uncovered configured repo is an owner-only GitHub App installation
+// selection, not a hive defect. The App and its key are healthy, and only an
+// org owner can tick the repo (or an operator can drop it from the config).
+// The dashboard already raises the repo-not-covered banner with the exact
+// missing repos and the installation settings link, so each uncovered hive
+// filed its own copy of one owner action (#14013, #14387, #14619, #17803,
+// #19915, #22636, #23318). The class stays recognised and log-fed, but the
+// evidence never becomes an upstream report.
+func TestEvaluateGitHubAppRepoNotCoveredStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 12, 8, 53, 54, 0, time.UTC)
+	recheckEv := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 146, Window: 10 * time.Minute, Message: "github app recheck: installation does not cover every configured repo", Attributable: true}
+	selfHealEv := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 5, Window: 10 * time.Minute, Message: "github app self-heal: installation does not cover every configured repo", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.138.0", HiveSlug: "reef", ProjectOrg: "tuna-os", Evidence: []Evidence{recheckEv, selfHealEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+	for _, ev := range []Evidence{recheckEv, selfHealEv} {
+		if _, ok := res.State.Open[RuntimeFingerprint(ev.Class, ev.Message)]; ok {
+			t.Fatalf("local-only evidence %q opened a tracker entry", ev.Message)
+		}
+	}
+}
+
+// A tracker a pre-fix release opened for an uncovered repo retires through
+// the ordinary recovery path once the fix ships, even while the repo is still
+// unticked; the skipped evidence no longer marks its fingerprint active.
+func TestEvaluateGitHubAppRepoNotCoveredOpenTrackerRetires(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	ev := Evidence{Class: ClassGitHubAppRepoNotCovered, Component: "github-client", Severity: "low", Count: 146, Window: 10 * time.Minute, Message: "github app recheck: installation does not cover every configured repo", Attributable: true}
+	fp := RuntimeFingerprint(ev.Class, ev.Message)
+	prev := State{Open: map[string]OpenIssue{
+		fp: {Number: 23318, PostedAt: now.Add(-time.Hour), Trigger: TriggerRuntimeError, Class: ClassGitHubAppRepoNotCovered, Component: ev.Component},
+	}}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.164.1", HiveSlug: "reef", ProjectOrg: "tuna-os", Evidence: []Evidence{ev}, Now: now}
+	res := Evaluate(obs, prev, false)
+	if len(res.Reports) != 0 {
+		t.Fatalf("local-only class still reported: %#v", res.Reports)
+	}
+	if len(res.Recoveries) != 1 || res.Recoveries[0].Fingerprint != fp || res.Recoveries[0].Trigger != TriggerRuntimeError || res.Recoveries[0].Class != ClassGitHubAppRepoNotCovered || !res.Recoveries[0].Recovered {
+		t.Fatalf("recoveries = %#v, want one retiring the pre-fix #23318 tracker", res.Recoveries)
+	}
+	st := res.State
+	o := st.Open[fp]
+	o.Recovered = true
+	st.Open[fp] = o
+	again := Evaluate(obs, st, false)
+	if len(again.Reports) != 0 || len(again.Recoveries) != 0 {
+		t.Fatalf("second pass = reports %#v recoveries %#v", again.Reports, again.Recoveries)
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -529,6 +625,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassSpekStreamUnavailable, message: "[spektacular] stream child exited; restarting"},
 		{class: ClassBeadFactIngestFailed, message: "failed to ingest bead fact"},
 		{class: ClassSelfReportClearedFailed, message: "fleet report: cleared comment failed"},
+		{class: ClassSelfReportWriteFailed, message: "fleet report: upstream write failed"},
 		{class: ClassGitHubAppRepoNotCovered, message: "github app recheck: installation does not cover every configured repo"},
 		{class: ClassGitHubAppAlertsPermission, message: "scoped token mint with vulnerability_alerts:read failed; retrying without it"},
 		{class: ClassGitHubAppStatusesPermission, message: "could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission"},
@@ -548,10 +645,13 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassSHAPollCommitMsgUnavail, message: "SHA poll: commit message fetch non-200"},
 		{class: ClassKickFreshnessWithheld, message: "kick withheld: every ref failed the freshness check"},
 		{class: ClassOpenPRGuardLabelFailed, message: "open-PR guard: could not label issue"},
+		{class: ClassOpenPRGuardListingFailed, message: "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"},
 		{class: ClassModelsEndpointEmpty, message: "no models found from any endpoint"},
 		{class: ClassAgentLoginRequired, message: "login required detected"},
+		{class: ClassAgentLoginRestartGaveUp, message: "giving up on token-triggered restart: the agent is still at a login prompt"},
 		{class: ClassPRRequestHeadUnpushed, message: "pr-request watcher: head branch is not on the remote"},
 		{class: ClassPRRequestHeadInvalid, message: "pr-request watcher: head is not a pushable branch, request rejected"},
+		{class: ClassPushBranchLeaseRejected, message: "push-branch-request watcher: lease rejected: remote branch moved to a commit this lane did not author"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan classifier failed closed; text withheld"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan classifier failed open; text passes on unclassified"},
 		{class: ClassIOScanClassifierUnavail, message: "ioscan fail-closed blocked kick"},
@@ -561,9 +661,13 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassLabelProvisioningFailed, message: "issue stage labels: provisioning failed"},
 		{class: ClassAgentCLIRestartLoop, message: "agent CLI crashed or stuck on consent screen, restarting before kick"},
 		{class: ClassAgentGitHubCapReached, message: "agent GitHub API hourly cap reached"},
+		{class: ClassCavemanPluginMissing, message: "caveman plugin hook missing"},
 		{class: ClassCopilotCLIHung, message: "copilot hung with no CLI prompt, running diagnostic"},
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
+		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
+		{class: ClassSandboxJobStartStalled, message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): phase=Pending;waiting=ImagePullBackOff"},
+		{class: ClassGFILabellingForbidden, message: "gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos"},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -658,6 +762,13 @@ func TestRuntimeClassThresholdValues(t *testing.T) {
 	}
 	if s := Classes[ClassUnclassifiedRepeated]; s.IdleClear != 2*s.Window {
 		t.Fatalf("unclassified_error_repeated IdleClear = %s, want 2× window", s.IdleClear)
+	}
+	// The token-restart give-up is latched to once per agent per episode by
+	// the heal's own cap (#17483), so the class keeps the catch-all's repeat
+	// threshold (it fires when several agents gave up, not when one did) and
+	// routes the report to the spoke owner instead of code-defect triage.
+	if s := Classes[ClassAgentLoginRestartGaveUp]; s.MinCount != unclassifiedRepeatCount || s.Window != unclassifiedRepeatWindow || s.IdleClear != unclassifiedIdleClear || !s.LogFed || s.Severity != "medium" || s.Component != "agent-runtime" {
+		t.Fatalf("agent_login_restart_gave_up = %+v", s)
 	}
 }
 
@@ -944,6 +1055,9 @@ func TestMatchesExplicitClass(t *testing.T) {
 	if !MatchesExplicitClass("issue-request watcher: request exceeded retry horizon") {
 		t.Fatal("issue-request watcher keyword not matched")
 	}
+	if !MatchesExplicitClass("giving up on token-triggered restart: the agent is still at a login prompt") {
+		t.Fatal("token-restart give-up not matched")
+	}
 	if MatchesExplicitClass("some brand new failure nobody classified") {
 		t.Fatal("unclassified message matched an explicit class")
 	}
@@ -1052,18 +1166,48 @@ func TestIsBenignMessageSentinelAlert(t *testing.T) {
 	}
 }
 
-// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716: the
-// config loader's model id normalization notice is the intended repair,
-// warned once per agent per process, so a burst across agents in one boot
-// must not self-report as unclassified_error_repeated.
+// TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716 and
+// hivecommons/hive#20940: the config loader's and the dashboard write paths'
+// model id normalization notices are the intended repair, so a burst of them
+// must not self-report as unclassified_error_repeated. Failures to apply or
+// persist the rewritten id stay reportable.
 func TestIsBenignMessageModelIDRewrite(t *testing.T) {
-	const msg = "config: rewrote a Claude model id to the naming convention of the agent's backend"
-	if !IsBenignMessage(msg) {
-		t.Errorf("model id rewrite notice %q not benign", msg)
+	for _, msg := range []string{
+		"config: rewrote a Claude model id to the naming convention of the agent's backend",
+		"rewrote a Claude model id to the backend's naming convention",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("model id rewrite notice %q not benign", msg)
+		}
 	}
 	for _, m := range []string{
 		"config: dropped launch_cmd that contradicts the agent's backend",
 		"config: failed to load agent overlay",
+		"failed to apply normalized model",
+		"failed to persist normalized model to agent overlay",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly treated as benign", m)
+		}
+	}
+}
+
+// TestIsBenignMessageResumeKickGate pins hivecommons/hive#21958: the
+// governor's resume-kick gate holding a restarted agent until its next slot
+// is a designed gate that repeats every eval cycle, so it must not
+// self-report as unclassified_error_repeated. Kick failures stay reportable.
+func TestIsBenignMessageResumeKickGate(t *testing.T) {
+	for _, msg := range []string{
+		"restarted agent NOT resume-kicked (cadence/budget gate); it idles until its next scheduled slot",
+		"restarted agent NOT resume-kicked (cadence/budget gate); budget exhausted, kicks suspended",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("resume-kick gate notice %q not benign", msg)
+		}
+	}
+	for _, m := range []string{
+		"failed to send kick",
+		"restarted agent kick failed",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("%q wrongly treated as benign", m)
@@ -1103,6 +1247,28 @@ func TestIsBenignMessageProxyRequestBlocked(t *testing.T) {
 		"proxy forge cert failed",
 		"proxy client TLS handshake failed",
 		"proxy request blocked: denial body write failed",
+	} {
+		if IsBenignMessage(msg) {
+			t.Errorf("failure %q wrongly benign", msg)
+		}
+	}
+}
+
+// hivecommons/hive#22724: the open-PR backpressure gate warns every eval cycle
+// while open hive PRs sit at governor.max_open_hive_prs; that is the gate
+// working, not a defect. Longer messages around it stay reportable.
+func TestIsBenignMessageOpenPRBackpressure(t *testing.T) {
+	for _, msg := range []string{
+		"open hive PR backpressure: withholding agent kicks",
+		"  Open Hive PR Backpressure: withholding agent kicks  ",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("backpressure notice %q not benign", msg)
+		}
+	}
+	for _, msg := range []string{
+		"open hive PR backpressure: withholding agent kicks: count failed",
+		"open hive PR backpressure failed",
 	} {
 		if IsBenignMessage(msg) {
 			t.Errorf("failure %q wrongly benign", msg)
@@ -1212,6 +1378,18 @@ func TestIsBenignMessageInferenceModelNotConfigured(t *testing.T) {
 	}
 	if IsBenignMessage("inference translate request failed") || LogFedClass("inference translate request failed") != ClassInferenceUpstreamError {
 		t.Error("translate failure no longer reported as inference_upstream_error")
+	}
+}
+
+// hivecommons/hive#21139: a 403 page from a load balancer in front of the
+// inference gateway is an operator access-policy condition.
+func TestIsBenignMessageInferenceRefusedBeforeGateway(t *testing.T) {
+	const msg = "inference request refused in front of the gateway"
+	if !IsBenignMessage(msg) || LogFedClass(msg) != "" {
+		t.Errorf("edge refusal %q reportable", msg)
+	}
+	if IsBenignMessage("inference upstream error") || LogFedClass("inference upstream error") != ClassInferenceUpstreamError {
+		t.Error("gateway error no longer reported as inference_upstream_error")
 	}
 }
 
@@ -1362,6 +1540,9 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"startup kick dropped: CLI never reached input prompt":                                           ClassAgentPaneTimeout,
 		"startup kick dropped: CLI never became ready":                                                   ClassAgentPaneTimeout,
 		"channel commit date: fetch failed — the row will render without a timestamp":                    ClassGitHubFetchTransient,
+		"review-request watcher: could not fetch PR to bind verdict head and body digest":                ClassGitHubFetchTransient,
+		"review-thread monitor: thread fetch failed, PR skipped this pass":                               ClassGitHubFetchTransient,
+		"could not check watched repo has_issues":                                                        ClassGitHubFetchTransient,
 		"issue stage labels: provisioning failed":                                                        ClassLabelProvisioningFailed,
 		"agent CLI crashed or stuck on consent screen, restarting before kick":                           ClassAgentCLIRestartLoop,
 		"copilot hung with no CLI prompt, running diagnostic":                                            ClassCopilotCLIHung,
@@ -1372,10 +1553,12 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"kick withheld: every ref failed the freshness check":                                            ClassKickFreshnessWithheld,
 		"open-PR guard: could not label issue":                                                           ClassOpenPRGuardLabelFailed,
 		"open-PR guard: could not ensure label":                                                          ClassOpenPRGuardLabelFailed,
+		"open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone":           ClassOpenPRGuardListingFailed,
 		"no models found from any endpoint":                                                              ClassModelsEndpointEmpty,
 		"login required detected":                                                                        ClassAgentLoginRequired,
 		"pr-request watcher: head branch is not on the remote":                                           ClassPRRequestHeadUnpushed,
 		"pr-request watcher: head is not a pushable branch, request rejected":                            ClassPRRequestHeadInvalid,
+		"push-branch-request watcher: lease rejected: remote branch moved":                               ClassPushBranchLeaseRejected,
 		"ioscan classifier failed closed; text withheld":                                                 ClassIOScanClassifierUnavail,
 		"watchdog: agent credential failure":                                                             ClassAgentLoginRequired,
 		"ioscan classifier failed open; text passes on unclassified":                                     ClassIOScanClassifierUnavail,
@@ -1396,6 +1579,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"failed to tighten inference home mode":                                                          ClassAgentDirSetupFailed,
 		"failed to ingest bead fact":                                                                     ClassBeadFactIngestFailed,
 		"fleet report: cleared comment failed":                                                           ClassSelfReportClearedFailed,
+		"fleet report: upstream write failed":                                                            ClassSelfReportWriteFailed,
 		"copilot sniff: client TLS handshake failed":                                                     ClassProxyTLSHandshakeFailed,
 		"github app recheck: installation does not cover every configured repo":                          ClassGitHubAppRepoNotCovered,
 		"proxy: plain HTTP forward refused — destination is not globally routable":                       ClassProxyPlainForwardRefused,
@@ -1419,6 +1603,8 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"agent tmux session missing":                                                                     ClassAgentLifecycleRepeated,
 		"scoped token mint with vulnerability_alerts:read failed; retrying without it":                   ClassGitHubAppAlertsPermission,
 		"could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission": ClassGitHubAppStatusesPermission,
+		"gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos":                              ClassGFILabellingForbidden,
+		"gfi: welcome comment skipped: the App installation cannot post the invitation comment on ibm/ado; the good first issue label stands without it; install the hive App on the repository or drop it from the project's repos": ClassGFILabellingForbidden,
 	}
 	for msg, want := range fed {
 		if got := LogFedClass(msg); got != want {
@@ -1432,6 +1618,11 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 	// operator-only permission class; only the 403 wording names it.
 	if got := LogFedClass("could not set the prow/lgtm commit status"); got == ClassGitHubAppStatusesPermission {
 		t.Errorf("neutral prow/lgtm status failure classified as %q", got)
+	}
+	// Likewise the plain gfi failure (transient errors, 5xx) stays
+	// unclassified; only the 403-by-integration wording names the class.
+	if got := LogFedClass("gfi: labelling failed"); got == ClassGFILabellingForbidden {
+		t.Errorf("neutral gfi labelling failure classified as %q", got)
 	}
 	for _, m := range []string{
 		"github REST 404 cached; suppressing repeated fetches",

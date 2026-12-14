@@ -31,6 +31,9 @@ const (
 
 	capabilityUnknown = "unknown"
 	codeNone          = "none"
+	// codePanic files a request whose handler panicked. net/http answers it
+	// by dropping the connection; the instruments count it as a 500.
+	codePanic = "panic"
 
 	statusClass2xx = "2xx"
 	statusClass4xx = "4xx"
@@ -114,27 +117,45 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 		start := time.Now()
 		ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), "callback", trace.WithSpanKind(trace.SpanKindServer))
 		rec := &statusRecorder{ResponseWriter: w, capability: capabilityUnknown, code: codeNone}
+		// Record in a defer so a panicking handler is still counted and its
+		// span ended; without it net/http swallows the panic and the request
+		// leaves no trace in the 5xx class. The panic is re-raised so
+		// net/http keeps aborting the connection and logging it.
+		defer func() {
+			v := recover()
+			status := rec.status
+			if v != nil {
+				status = http.StatusInternalServerError
+				rec.code = codePanic
+			}
+			finishRequest(ctx, span, start, rec, status)
+			if v != nil {
+				panic(v)
+			}
+		}()
 		next.ServeHTTP(rec, r.WithContext(ctx))
-
-		status := rec.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		attrs := []attribute.KeyValue{
-			attrCapability.String(rec.capability),
-			attrStatusClass.String(statusClass(status)),
-			attrCode.String(rec.code),
-		}
-		if status >= http.StatusInternalServerError {
-			// OTel HTTP semconv: a server span is an error on 5xx only; a 4xx
-			// refusal is the caller's fault and stays unset.
-			span.SetStatus(codes.Error, rec.code)
-		}
-		span.SetName(rec.capability)
-		span.SetAttributes(attrs...)
-		span.End()
-		globalRequestMetrics().record(ctx, time.Since(start), attrs)
 	})
+}
+
+// finishRequest ends the request span and records the request instruments.
+func finishRequest(ctx context.Context, span trace.Span, start time.Time, rec *statusRecorder, status int) {
+	if status == 0 {
+		status = http.StatusOK
+	}
+	attrs := []attribute.KeyValue{
+		attrCapability.String(rec.capability),
+		attrStatusClass.String(statusClass(status)),
+		attrCode.String(rec.code),
+	}
+	if status >= http.StatusInternalServerError {
+		// OTel HTTP semconv: a server span is an error on 5xx only; a 4xx
+		// refusal is the caller's fault and stays unset.
+		span.SetStatus(codes.Error, rec.code)
+	}
+	span.SetName(rec.capability)
+	span.SetAttributes(attrs...)
+	span.End()
+	globalRequestMetrics().record(ctx, time.Since(start), attrs)
 }
 
 func (m requestMetrics) record(ctx context.Context, d time.Duration, attrs []attribute.KeyValue) {

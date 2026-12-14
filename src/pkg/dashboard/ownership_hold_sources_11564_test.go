@@ -29,7 +29,9 @@ func holdSourcesE2EServer(t *testing.T, issues, prs []map[string]any, comments, 
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method != http.MethodGet {
+		// POST /graphql is a query (the stacked-PR commit lookup,
+		// hivecommons/hive#22615), not a write; it 404s below.
+		if r.Method != http.MethodGet && r.URL.Path != "/graphql" {
 			t.Errorf("unexpected GitHub write: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusForbidden)
 			return

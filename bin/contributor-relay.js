@@ -15,15 +15,49 @@
 //   AGENT_MODEL            — model override (optional). When unset, the relay
 //                           auto-detects the running model from the CLI's own
 //                           session transcript for claude/copilot/bob/omp (#4117)
-//                           and codex (rollout files, then config.toml);
+//                           and codex (newest rollout written since the relay
+//                           started, then config.toml);
 //                           other backends report no model, as before.
+//   AGENT_MODEL_ROTATION   — comma-separated concrete models cycled per
+//                           headless dispatch (picked once at startup for
+//                           interactive launches, seeded by container/session
+//                           name). For gateway/combo selections (9Router,
+//                           OmniRouter, OpenRouter, FreeLLMAPI, …) the relay
+//                           then launches and reports the concrete model that
+//                           ran instead of a static router alias (#23356).
+//                           Ignored when AGENT_MODEL is set.
+//   AGENT_ROUTER_USAGE_URL — opt-in (#23795): the local router's dashboard
+//                           (for 9Router, http://127.0.0.1:20128). Reporting
+//                           also needs ownership of the log: either
+//                           AGENT_ROUTER_USAGE_EXCLUSIVE=1 (this router
+//                           serves only this relay) or
+//                           AGENT_ROUTER_USAGE_CALLER=name (log records
+//                           carry a caller name; only that caller's
+//                           requests count). Without
+//                           ownership the log is never read: on a shared
+//                           router the busiest model is usually another
+//                           relay's. With ownership, each fetched page is
+//                           downloaded whole and only model, timestamp,
+//                           id, status and caller are extracted from it.
+//                           The most used successful upstream is then
+//                           reported as resolved_model for a router alias
+//                           of that router, only when the bounded read
+//                           covered the whole window. Unset or unowned:
+//                           no reads.
+//                           AGENT_ROUTER_USAGE_KEY (dashboard token, optional),
+//                           AGENT_ROUTER_USAGE_KIND (adapter, default 9router)
+//                           and AGENT_ROUTER_PROVIDER (the alias's provider id,
+//                           default the adapter's name) refine it.
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse
 //                           (--reasoning-effort) and by claude
 //                           (--effort low|medium|high|xhigh|max, #8377);
-//                           ignored elsewhere.
-//   HIVE_AGENT_ROLE        — optional spoke agent role to claim (scanner,
+//                           ignored elsewhere. When unset, the relay
+//                           reports the effort the CLI records (omp's
+//                           `:level`, codex's turn_context effort or config.toml
+//                           model_reasoning_effort), else "default" (#21723).
+//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
 //                           quality, outreach, etc.; hub-enforced)
 //   HIVE_AGENT_SESSION     — tmux session name for the agent (default: contributor)
 //   HIVE_CONTRIBUTOR_TEAM_METADATA — opt in to sending privacy-bounded OS/distro/
@@ -36,12 +70,12 @@
 'use strict';
 
 const WebSocket = require('ws');
-const { execSync, execFileSync, spawn } = require('child_process');
+const { execSync, execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const https = require('https');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 // Leveled local audit (hivecommons/hive#13456): levels, redaction, the
 // commands shim's row shape and reasoning binding. See bin/lib/relay-audit.js.
@@ -83,11 +117,13 @@ const {
   CLAUDE_LIMIT_RESET_MAX_MS,
   paneShowsLoginRequiredError,
   paneUnknownAPIErrorLine,
+  environmentFailureReason,
   classifyPane,
 } = require('./lib/pane-classifier.js');
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
 // Multi-hub (hivecommons/hive#multi-hive): HIVE_HUB and HIVE_REGISTRATION_TOKEN
@@ -117,8 +153,31 @@ let commonsStrategy = normalizeCommonsStrategy(process.env.HIVE_COMMONS_STRATEGY
 // GOOSE_MODEL is a Goose-only compatibility input. Letting it fall back for Pi
 // made a restart silently select a Goose model the initial Pi launcher never
 // requested (#5039).
-const MODEL = process.env.AGENT_MODEL || (BACKEND === 'goose' ? process.env.GOOSE_MODEL : '') || '';
-const PI_SELECTION = parsePiModelSelection(MODEL);
+let MODEL = process.env.AGENT_MODEL || (BACKEND === 'goose' ? process.env.GOOSE_MODEL : '') || '';
+let PI_SELECTION = parsePiModelSelection(MODEL);
+// AGENT_MODEL_ROTATION cycled concrete models (see header). An explicit
+// AGENT_MODEL wins and disables rotation, matching the explicit-intent rule
+// that also skips transcript detection below.
+const MODEL_ROTATION_SEED = process.env.HIVE_CONTAINER_NAME || process.env.AGENT_SESSION || require('os').hostname();
+const MODEL_ROTATION = !MODEL
+  ? createModelRotation(parseModelRotation(process.env.AGENT_MODEL_ROTATION), MODEL_ROTATION_SEED)
+  : null;
+let modelRotationDispatched = false;
+if (MODEL_ROTATION && MODEL_ROTATION.size) {
+  MODEL = MODEL_ROTATION.current();
+  PI_SELECTION = parsePiModelSelection(MODEL);
+  console.log(`Model rotation: ${MODEL_ROTATION.size} models from AGENT_MODEL_ROTATION; starting with ${MODEL} (seed ${MODEL_ROTATION_SEED})`);
+}
+function advanceModelRotationForTask() {
+  if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
+  if (!modelRotationDispatched) { modelRotationDispatched = true; return; }
+  const next = MODEL_ROTATION.advance();
+  if (next !== MODEL) {
+    MODEL = next;
+    if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+    console.log(`Model rotation: next model ${MODEL}`);
+  }
+}
 // Process environment is immutable for a running container in normal use. Keep
 // the startup view so readiness/redaction stays consistent across reconnects
 // (and so a later test/process mutation cannot change the declared contract).
@@ -133,6 +192,18 @@ const STANDBY_LANES = (process.env.HIVE_STANDBY_LANES || '')
   .filter(Boolean);
 const STANDBY_MAX_CONCURRENT = Math.max(0, Number(process.env.HIVE_STANDBY_MAX_CONCURRENT || 1) || 0);
 const STANDBY_DAILY_CAP = Math.max(0, Number(process.env.HIVE_STANDBY_DAILY_CAP || 0) || 0);
+// Bounded batch (hivecommons/hive#22785): HIVE_MAX_NEW_TASKS caps the new
+// tasks one run accepts; HIVE_FIX_ONLY starts with no new work at all. In the
+// fix-only state the relay asks only for fix-pr rework (or, toward a hub
+// without fix_only_ready_v1, not at all) and stays connected for the rework
+// the hub pushes, then exits once its PRs no longer wait on it.
+const contributorBatch = require('./lib/contributor-batch.js');
+const BATCH_CONFIG = contributorBatch.parseBatchConfig(process.env);
+const batch = contributorBatch.createBatch(BATCH_CONFIG);
+// hivecommons/hive#22785: the hub answers a `ready` that sets fix_only with
+// queued fix-pr rework or task_unavailable, never a new issue.
+const FIX_ONLY_READY_CAP = 'fix_only_ready_v1';
+const FIX_ONLY_NO_FIX_REASON = 'fix_only_no_fix';
 const TEAM_METADATA_ENABLED = /^(1|true|yes|on)$/i.test((process.env.HIVE_CONTRIBUTOR_TEAM_METADATA || process.env.HIVE_TEAM_METADATA || '').trim());
 // HIVE_SESSION — optional session label (multi-session-per-account). One GitHub
 // account has one contributor identity per hub, and the hub keys task
@@ -154,6 +225,30 @@ const AGENT_CWD = (process.env.HIVE_AGENT_CWD || '').trim();
 // restart must reuse that exact posture instead of deriving container defaults.
 const ENTRYPOINT_LAUNCH_CMD = (process.env.AGENT_LAUNCH_CMD || '').trim();
 const TMUX_SESSION = process.env.HIVE_AGENT_SESSION || 'contributor';
+// Interactive CLIs outlive individual assignments, so their inherited
+// environment cannot carry a per-task setting. The wrapper reads this
+// session-scoped file on each invocation; one-shot children use their own env.
+const FOOTER_FILE = process.env.HIVE_CONTRIBUTOR_FOOTER_FILE || path.join(
+  '/tmp', `hive-contributor-footer-${process.getuid()}-${createHash('sha256').update(TMUX_SESSION).digest('hex')}`
+);
+function writeTaskFooter(task) {
+  const tmp = `${FOOTER_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, task && task.plain_text_agent_footer === true ? 'true\n' : 'false\n', { mode: 0o600 });
+    fs.renameSync(tmp, FOOTER_FILE);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    try { fs.unlinkSync(FOOTER_FILE); } catch (_) {}
+    console.error(`Cannot update contributor footer setting: ${e.message}`);
+    return false;
+  }
+}
+function clearTaskFooter() {
+  try { fs.unlinkSync(FOOTER_FILE); } catch (_) {}
+}
+// A previous relay may have died without cleanup.
+clearTaskFooter();
 // The GitHub login this contributor pushes and opens PRs as — exported by
 // contributor-agent.sh, which defaults it to the literal string "unknown" when
 // registration did not supply one. Used to decide whether a PR seen in the pane
@@ -213,6 +308,27 @@ const RELAY_AUDIT_DRAIN_MS = 15000;
 const activityAttempts = new Map();
 const MCP_CONFIG_FILE = process.env.HIVE_MCP_CONFIG_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'mcp.json');
 
+// --- Eval task mode (hivecommons/hive#22316, relay children #22338/#22350) --
+// Opt-in, default off: without HIVE_EVAL_OPT_IN=1 the relay declines every
+// eval assignment and advertises nothing. With it, the relay accepts up to
+// HIVE_EVAL_MAX_PER_DAY sandboxed eval tasks per UTC day (counter persisted
+// beside the relay state so a restart does not reset the budget), runs them
+// with push/PR/comment hard-blocked, and reports an eval_result frame instead
+// of task_complete. Eval runs use the relay's normal backend and setup; the
+// daily counter and the sandbox are the only new machinery.
+const EVAL_KIND = 'eval';
+const EVAL_OPT_IN = (process.env.HIVE_EVAL_OPT_IN || '').trim() === '1';
+const EVAL_MAX_PER_DAY = parsePositiveIntegerEnv('HIVE_EVAL_MAX_PER_DAY', 3);
+const EVAL_STATE_FILE = process.env.HIVE_EVAL_STATE_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'eval-state.json');
+// Bounded eval diff: the relay caps what it sends (the hub bounds again on
+// receipt). Same order as the hub's cap.
+const EVAL_DIFF_MAX_BYTES = 256 * 1024;
+// The repo test command an eval run tries on the patched tree. Explicit
+// override first; else a best-effort detection from the checkout's manifests
+// (package.json scripts.test, go.mod, Makefile); else none (the hub's scoring
+// treats missing tests as a tie on that criterion, never a loss).
+const EVAL_TEST_CMD = (process.env.HIVE_EVAL_TEST_CMD || '').trim();
+
 // --- Delivery mode (kubestellar/hive#2538) -------------------------------
 // The relay can deliver a task to the backend CLI in one of two ways:
 //
@@ -240,10 +356,62 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'droid', 'codewhale', 'kiro', 'grok', 'hermes']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
+// Pane-host transport. The interactive path historically assumed tmux owns
+// the pane. When the relay itself runs inside Herdr (HERDR_ENV=1 and
+// HERDR_PANE_ID set by the host), capture, send, foreground and liveness go
+// through the herdr CLI against that pane; the pure pane classifier is
+// unchanged because it consumes pane text either way. Verified live
+// against herdr 0.9.5: pane read --source visible returns plain text,
+// pane process-info returns foreground_processes JSON, and pane send-keys
+// rejects unknown keys. Orca is detected and reported the same way, but
+// its terminal transport is not wired in this slice (its JSON read shapes
+// were not verified against a live runtime), so the tmux path still runs
+// inside Orca terminals. HIVE_PANE_HOST=tmux|herdr|orca overrides detection.
+function detectPaneHostKind() {
+  const override = process.env.HIVE_PANE_HOST;
+  if (override === 'herdr') {
+    if (!process.env.HERDR_PANE_ID) {
+      console.log('HIVE_PANE_HOST=herdr without HERDR_PANE_ID; falling back to tmux transport');
+      return 'tmux';
+    }
+    return override;
+  }
+  if (override === 'orca' || override === 'tmux') return override;
+  if (process.env.HERDR_ENV === '1' && process.env.HERDR_PANE_ID) return 'herdr';
+  if (process.env.ORCA_PANE_KEY || process.env.TERM_PROGRAM === 'Orca') return 'orca';
+  return 'tmux';
+}
+// Pinned at startup, like CONTRIBUTOR_MODE: a later environment mutation
+// must not reroute pane IO mid-task.
+const PANE_HOST = detectPaneHostKind();
+const HERDR_PANE_ID = process.env.HERDR_PANE_ID || '';
+function paneHostKind() { return PANE_HOST; }
+function herdrPaneId() { return HERDR_PANE_ID; }
+function herdrPaneExec(args) {
+  // argv form only: pane ids and task text are untrusted positional data and
+  // must never be interpolated into a shell string.
+  return execFileSync('herdr', ['pane', ...args], { encoding: 'utf8', timeout: 15000 });
+}
+const HERDR_KEY_NAMES = { Enter: 'enter', Escape: 'esc', 'C-c': 'ctrl+c', 'C-u': 'ctrl+u', 'C-l': 'ctrl+l', 'C-a': 'ctrl+a', 'C-k': 'ctrl+k', Down: 'down', Up: 'up', Space: 'space' };
+function herdrKeyName(key) { return HERDR_KEY_NAMES[key] || String(key).toLowerCase(); }
+function paneSendKeys(...keys) {
+  if (PANE_HOST === 'herdr') {
+    herdrPaneExec(['send-keys', herdrPaneId(), ...keys.map(herdrKeyName)]);
+  } else {
+    execSync(`tmux send-keys -t ${TMUX_SESSION} ${keys.join(' ')}`, { timeout: 15000 });
+  }
+}
+function paneSendText(text) {
+  if (PANE_HOST === 'herdr') {
+    herdrPaneExec(['send-text', herdrPaneId(), '--', text]);
+  } else {
+    execSync(`tmux send-keys -t ${TMUX_SESSION} -l ${shellQuote(text)}`, { timeout: 15000 });
+  }
+}
 // contributor-agent.sh creates and exports this before starting the relay. Pin
 // it at process startup just like CONTRIBUTOR_MODE so a later environment
 // mutation cannot make the one-shot CLI run outside the workspace that was
@@ -713,6 +881,60 @@ function describeHubCounts(hub, now = Date.now()) {
   const target = hiveShortName(hub);
   if (items === 0) return `${target} reports 0 actionable items, so nothing is queued there right now.`;
   return `${target} has ${items} actionable item${items === 1 ? '' : 's'}, but none was assigned to you: they may be claimed by a PR, cooling down, or not match your CLI, trust tier, repo or quota. If this lasts, ask the hive owner.`;
+}
+
+// What each filter the hive names in task_unavailable.filtered means, in plain
+// words (hivecommons/hive#23616; the names are the hub's filter* constants,
+// #19052). A filter this table does not know is printed by its name.
+const FILTERED_WORDS = {
+  in_flight: 'claimed by another worker',
+  claimed_by_pr: 'claimed by an open PR or another holder',
+  cooldown: 'cooling down after recent work',
+  failure_cooldown: 'cooling down after a failed attempt',
+  reclaim_cooldown: 'in your reclaim cooldown',
+  no_work_verdict: 'recently judged to need no work',
+  operator_hold: 'held by the hive owner',
+  live_gate: 'refused by the live assignment check',
+  stack_hold: 'waiting for a related PR to merge',
+  ci_pressure: 'paused while CI is busy',
+  disabled_repo: 'in a repository switched off on this hive',
+  excluded: 'trackers or owner-only issues',
+  role_mismatch: 'meant for a different role',
+  denied_by_filter: 'refused by the hive\'s contribute filters',
+  assigned_to_others: 'assigned to someone else',
+  unsupported_forge: 'on a forge this relay does not support',
+  missing_forgejo_credential: 'on Forgejo, with no Forgejo credential for you',
+  forgejo_capability_required: 'on Forgejo, which this relay does not declare',
+  forgejo_tier_ineligible: 'on Forgejo, closed to your trust tier',
+  forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
+};
+const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
+const FILTERED_MAX_KEYS = 32;
+
+// normalizeFilteredCounts keeps the well-formed entries of the hub's filtered
+// map (a name and a positive count), or returns null when none is left.
+function normalizeFilteredCounts(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let kept = 0;
+  for (const [key, count] of Object.entries(raw)) {
+    if (kept >= FILTERED_MAX_KEYS) break;
+    if (!FILTERED_KEY_RE.test(key) || !Number.isSafeInteger(count) || count <= 0) continue;
+    out[key] = count;
+    kept++;
+  }
+  return kept ? out : null;
+}
+
+// describeFilteredCounts says how many listed items the hive did not offer and
+// why, largest count first, or null when the hive named no filter.
+function describeFilteredCounts(raw) {
+  const filtered = normalizeFilteredCounts(raw);
+  if (!filtered) return null;
+  const entries = Object.entries(filtered).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  const parts = entries.map(([key, count]) => `${count} ${FILTERED_WORDS[key] || key}`);
+  return `${total} listed item${total === 1 ? ' was' : 's were'} not offered to you: ${parts.join(', ')}.`;
 }
 
 // announceHubCounts prints the count line once per no-match episode, when the
@@ -1265,7 +1487,9 @@ function readContributorQuotaReading() {
   // hold forever. A default file that DOES exist is read like any other: a torn
   // or state:"unknown" reading still HOLDS (fail-closed), so the publisher
   // writing a failed-probe `unknown` still guards, and only a genuinely absent
-  // route admits.
+  // route admits. The one exception is a `stale` default reading with no fresh
+  // marker: no live publisher will ever refresh it, so it is an absent route
+  // too (hivecommons/hive#22729).
   if (QUOTA_POOL_DIR) {
     const publishedFile = quotaPublishedReadingFile();
     if (publishedFile && quotaBackendSupported) {
@@ -1274,7 +1498,19 @@ function readContributorQuotaReading() {
   } else if (quotaBackendSupported) {
     const defaultFile = quotaDefaultPublishedReadingFile();
     if (defaultFile && fs.existsSync(defaultFile)) {
-      return parse('published quota reading', () => JSON.parse(fs.readFileSync(defaultFile, 'utf8')));
+      const reading = parse('published quota reading', () => JSON.parse(fs.readFileSync(defaultFile, 'utf8')));
+      // A reading that aged past the TTL with no fresh marker beside it is a
+      // dead publisher's leftover (hivecommons/hive#22729): an earlier
+      // container run, say, whose publisher is gone. Nothing on this host will
+      // ever refresh it, so holding on `stale` here would strand the relay
+      // forever, the #6951 fleet-stop again. Treat it as no reading route. A
+      // stale reading with a fresh marker still holds (#7002: the publisher is
+      // alive but not landing readings), and the explicit dir is unchanged.
+      if (reading.state === 'stale' && !quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
+        warnQuotaGuardDeadPublisherReadingOnce(defaultFile);
+        return { state: 'unprovisioned', limits: [] };
+      }
+      return reading;
     }
     // Condition (b) distinguisher (kubestellar/hive#6987): a FRESH publisher
     // marker is a live publisher's positive declaration that it feeds this
@@ -1335,14 +1571,29 @@ function warnQuotaGuardAwaitingPublisherOnce() {
     'published for this pool yet — holding until the reading lands or the marker goes stale (kubestellar/hive#6987).');
 }
 
+let warnedQuotaGuardDeadPublisherReading = false;
+
+function warnQuotaGuardDeadPublisherReadingOnce(readingFile) {
+  if (warnedQuotaGuardDeadPublisherReading) return;
+  warnedQuotaGuardDeadPublisherReading = true;
+  console.warn(`Contributor quota guard: ignoring ${readingFile}: it is stale and no live publisher ` +
+    'marker refreshes it (a dead or earlier publisher left it behind). Treating the guard as unprovisioned ' +
+    'instead of holding forever; delete the leftover reading and marker to silence this (hivecommons/hive#22729).');
+}
+
 // agy publishes Claude/GPT (`3p-*`) and Gemini (`gemini-*`) windows in one
 // reading, and the two provider pools are independent. A window whose id names
 // the other family must not hold this contributor. Unknown models and windows
-// outside either family stay evaluated (conservative).
+// outside either family stay evaluated (conservative). An agy Orchestrator id
+// (`gemini-pro-orchestrator`, `-neon`, `-argon`) starts with `gemini` but runs a
+// planner and an executor from agy's saved settings, and either may be a Claude
+// model drawing from the `3p-*` pool. The id does not name them, so every
+// window applies to it (hivecommons/hive#23586).
 function quotaWindowAppliesToModel(window, backend = BACKEND, model = MODEL) {
   if (backend !== 'agy') return true;
   const m = (model || '').toLowerCase();
   const id = (window.id || '').toString().toLowerCase();
+  if (/^gemini-.*orchestrator/.test(m)) return true;
   if (/^gemini/.test(m)) return !id.startsWith('3p-');
   if (/claude|opus|sonnet|haiku|gpt/.test(m)) return !id.startsWith('gemini');
   return true;
@@ -1656,7 +1907,7 @@ const RELAY_PROTOCOL_VERSION = '1.4';
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -1677,6 +1928,10 @@ const FIX_PR_KIND = 'fix-pr';
 // Every follow-up commit must be signed off or the PR bounces to no-dco
 // (hivecommons/hive#14605).
 const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one.';
+// A fix-pr running as the primary interactive task completes like an issue
+// task, so it needs the same sentinel (hivecommons/hive#21712). Parallel and
+// preempt fixes settle on the exit code or the markers below instead.
+const FIX_PR_PRIMARY_VERDICT_REQUIREMENT = "If an external dependency blocks the work, print 'HIVE_VERDICT: blocked - <reason>'. Otherwise, after pushing the fix, print 'HIVE_VERDICT: complete - <short reason>' as the final line. Stop all background jobs before the verdict; do not wait for CI or review.";
 const FIX_PR_MAX_PARALLEL = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_PARALLEL_FIXES || 1) || 0));
 const FIX_PR_DONE_MARKER = 'HIVE_FIX_PR_DONE';
 const FIX_PR_FAILED_MARKER = 'HIVE_FIX_PR_FAILED';
@@ -1689,6 +1944,11 @@ const parallelFixes = new Map();
 const deferredFixes = [];
 // The fix currently preempting the interactive primary (at most one).
 let preemptingFix = null;
+// Fix tasks for a PR that already has an active fix worker (parallel child or
+// primary task) under another task_id. Each waits for that worker to exit
+// instead of starting a second worker or preempting the primary for the same
+// PR (hivecommons/hive#22146).
+const heldFixes = [];
 
 const KNOWLEDGE_AGENT_MD = process.env.HIVE_AGENT_MD || path.join(process.env.HOME || require('os').homedir() || process.cwd(), 'agent.md');
 const KNOWLEDGE_STATE_POLL_MS = Number(process.env.HIVE_KNOWLEDGE_STATE_POLL_MS || (RELAY_TEST_TIMING ? 200 : 30000));
@@ -1987,10 +2247,12 @@ function repoScopesFromEnv(env, count) {
   });
 }
 
+// The forge segment must match the hub's repoScopeID spelling exactly: the hub
+// names Forgejo repositories forgejo/<host>/<owner>/<repo> (ForgeForgejo).
 function canonicalRepositoryID(id) {
   if (typeof id !== 'string') return null;
   const parts = id.toLowerCase().split('/');
-  if (parts.length !== 4 || !['github', 'gitlab', 'gitea'].includes(parts[0])) return null;
+  if (parts.length !== 4 || !['github', 'gitlab', 'gitea', 'forgejo'].includes(parts[0])) return null;
   if (!/^[a-z0-9.-]+(?::[0-9]+)?$/.test(parts[1]) || parts.slice(1).some(p => p === '.' || p === '..')) return null;
   if (parts.slice(2).some(p => !/^[a-z0-9_.-]+$/.test(p))) return null;
   return parts.join('/');
@@ -2105,6 +2367,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     protocolDriftReported: false,
     serverCapabilities: [],
     contributeNeedsDecisionLabel: DEFAULT_NEEDS_DECISION_LABEL,
+    // #22573: owner/repo names the hub manages, from auth_ok. An older hub
+    // sends none, which keeps every owner-action block as it was.
+    managedRepos: [],
     announcementSeen: new Set(),
     helpLinksPrinted: false,
     operatorMessageSeen: new Set(),
@@ -2217,6 +2482,7 @@ function writeRelayStatus() {
           acknowledged_scope_version: hub.scopeAckVersion,
           observed_at: hub.statusObservedAt,
           queue_state: hubQueueState(hub),
+          filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
         };
       }),
@@ -2311,6 +2577,100 @@ function reportBusyElsewhere(hub) {
 
 function reportBusyElsewhereToHubs() {
   for (const hub of hubs) reportBusyElsewhere(hub);
+}
+
+// ── Console diagnostics transport (#22607) ──────────────────────────────────
+// Forwards the sanitized console capture (#22606) to each hive over its own
+// authenticated socket; see lib/contributor-console-transport.js for the
+// protocol, routing and bounds. The context below is read when a line is
+// PRINTED, so a line keeps the hive and task it was printed for however late
+// it is uploaded. consoleHubContext is set while one hub's socket events run.
+const consoleTransportLib = require('./lib/contributor-console-transport.js');
+const CONSOLE_WS_BUFFER_LIMIT = 256 * 1024;
+const CONSOLE_TICK_MS = 1000;
+let consoleTransport = null;
+let consoleLauncherReader = null;
+let consoleTickTimer = null;
+let consoleHubContext = null;
+let consoleStartupPhase = true;
+
+function consoleContext() {
+  const ctx = {};
+  const hubIdx = consoleHubContext ? hubs.indexOf(consoleHubContext) : -1;
+  if (hubIdx >= 0) ctx.hub = hubIdx;
+  const task = currentTask && !isLocalOnlyTask(currentTask) ? currentTask : null;
+  if (task) {
+    const taskHub = hubs.indexOf(task._hub || hubs[activeHubIndex]);
+    // A line printed while handling another hub's socket is not this task's.
+    if (taskHub >= 0 && (hubIdx < 0 || hubIdx === taskHub)) {
+      ctx.taskHub = taskHub;
+      ctx.task = task.task_id;
+      if (Number.isSafeInteger(task.task_gen)) ctx.gen = task.task_gen;
+    }
+  }
+  if (consoleStartupPhase) ctx.startup = true;
+  return ctx;
+}
+
+function inConsoleHub(hub, fn) {
+  const prev = consoleHubContext;
+  consoleHubContext = hub;
+  try { return fn(); } finally { consoleHubContext = prev; }
+}
+
+function consoleHubSocketOpen(hub) {
+  return !!(hub && hub.authenticated && hub.ws && hub.ws.readyState === WebSocket.OPEN);
+}
+
+function consoleSendRaw(hub, frame) {
+  if (!consoleHubSocketOpen(hub)) return false;
+  try { hub.ws.send(JSON.stringify(frame)); return true; } catch (_) { return false; }
+}
+
+function startConsoleTransport(consent) {
+  if (consoleTransport) return consoleTransport;
+  consoleTransport = consoleTransportLib.createConsoleTransport({
+    hubs: hubs.map((hub, i) => ({ consent: !!consent[i] && !hub.disabled, markers: consoleTransportLib.hubMarkers(hub.url, hub.hiveName) })),
+    relayStart: relaySession,
+    send: (i, frame) => consoleSendRaw(hubs[i], frame),
+    notice: (msg) => console.log(msg),
+  });
+  if (consent.some(Boolean)) {
+    consoleLauncherReader = consoleTransportLib.createLauncherReader(
+      process.env.HIVE_CONSOLE_LAUNCHER_SPOOL_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor-console-launcher.jsonl'),
+      { onRecord: (rec) => consoleTransport.route(rec) });
+  }
+  consoleTickTimer = setInterval(consoleTick, CONSOLE_TICK_MS);
+  if (typeof consoleTickTimer.unref === 'function') consoleTickTimer.unref();
+  return consoleTransport;
+}
+
+function consoleTick() {
+  if (!consoleTransport || shuttingDown) return;
+  try {
+    if (consoleLauncherReader) consoleLauncherReader.poll();
+    consoleTransport.tick((i) => consoleHubSocketOpen(hubs[i]) && hubs[i].ws.bufferedAmount < CONSOLE_WS_BUFFER_LIMIT);
+  } catch (_) { /* diagnostics never stop the relay */ }
+}
+
+function consoleOnAuthenticated(hub) {
+  consoleStartupPhase = false;
+  if (!consoleTransport) return;
+  const i = hubs.indexOf(hub);
+  if (i < 0) return;
+  const frames = consoleTransport.onAuthenticated(i, {
+    serverCapabilities: hub.serverCapabilities,
+    maxFrameBytes: hub.maxFrameBytes,
+    url: hub.url,
+    hiveName: hub.hiveName,
+  });
+  for (const frame of frames) consoleSendRaw(hub, { ...frame, seq: nextSeq() });
+}
+
+function consoleOnDisconnected(hub) {
+  if (!consoleTransport) return;
+  const i = hubs.indexOf(hub);
+  if (i >= 0) consoleTransport.onDisconnected(i);
 }
 
 let progressInterval = null;
@@ -2713,6 +3073,38 @@ function loginWallLine(text) {
   return 'the CLI is asking for /login';
 }
 
+// #22403: container mode (`just contribute-hive claude`) stages the host's
+// Claude login WITHOUT its refresh token, so the host stays the login's only
+// refresh holder and a refresh on either side can no longer log the other out.
+// The launcher says so with HIVE_CLAUDE_LOGIN_STAGING=access-only. In that
+// mode a login wall is the borrowed access token running out: /login inside
+// the container lasts only until the throwaway staging dir is removed, and
+// the durable fix is to re-run the launch on the host, which stages the
+// host's current login. Name that, rather than a generic expired login.
+const CLAUDE_LOGIN_STAGING = (process.env.HIVE_CLAUDE_LOGIN_STAGING || '').trim().toLowerCase();
+
+function stagedClaudeAccessTokenOnly() {
+  return BACKEND === 'claude' && CLAUDE_LOGIN_STAGING === 'access-only';
+}
+
+// loginExpiredWording returns the texts the relay reports for a login wall:
+// `cause` for the local log and the hub's failure reason, `remedy` for what a
+// person does about it, and `summary` for the blocked-on-human progress frame.
+function loginExpiredWording() {
+  if (stagedClaudeAccessTokenOnly()) {
+    return {
+      cause: 'the staged claude access token expired (this container holds the access token only, never the host\'s refresh token, #22403)',
+      remedy: 'restart this contributor instance on the host to re-stage the host\'s current claude login (run claude on the host first if its own login has expired); a /login in the pane lasts only for this run',
+      summary: `Staged claude access token expired: restart the contributor instance on the host to re-stage the host's current login (or attach to ${TMUX_SESSION} and run /login for this run only)`,
+    };
+  }
+  return {
+    cause: `${BACKEND} CLI login expired`,
+    remedy: 'the CLI refuses every prompt until someone attaches and runs /login',
+    summary: `Agent CLI login has expired: attach to ${TMUX_SESSION} and run /login`,
+  };
+}
+
 function enterLoginHold(line) {
   if (loginHoldActive()) return;
   loginHoldReason = line || 'the CLI is asking for /login';
@@ -2724,6 +3116,11 @@ function enterLoginHold(line) {
   console.warn(`│ ${loginHoldReason}`);
   console.warn(`│ ${BACKEND} is up but refuses every prompt until someone signs in again.`);
   console.warn('│ Not asking the hub for work until the pane shows a signed-in CLI.');
+  if (stagedClaudeAccessTokenOnly()) {
+    const wording = loginExpiredWording();
+    console.warn(`│ Cause: ${wording.cause}.`);
+    console.warn(`│ Fix: ${wording.remedy}.`);
+  }
   for (const l of loginBannerLines(BACKEND, ATTACH_COMMAND)) console.warn(`│ ${l}`);
   console.warn('└────────────────────────────────────────────────────────────');
   console.warn('');
@@ -2975,6 +3372,17 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // served before asking for new work — "clean up your mess before taking on
   // new stuff" holds on the client as well as on the hub.
   if (startDeferredFix(hub, trigger)) return false;
+  // hivecommons/hive#22785: after the deferred fix above, so fix-pr rework
+  // still runs; only the ask for NEW work stops. A hub that honours
+  // fix_only is still asked (sendTo marks the ready), so rework queued
+  // while this relay was offline reaches it; an older hub is not asked.
+  if (batch.fixOnly()) {
+    scheduleBatchCheck();
+    if (!hubSupportsFixOnlyReady(hub)) {
+      logSkippedWorkRequest(hub, trigger, `fix-only mode (${batchFixOnlyReason()}); ${hiveShortName(hub)} does not advertise ${FIX_ONLY_READY_CAP}`);
+      return false;
+    }
+  }
   if (hub.readyOutstanding) {
     logSkippedWorkRequest(hub, trigger, 'ready already outstanding');
     return false;
@@ -3110,6 +3518,17 @@ function sendTo(hub, msg) {
   if (msg && msg.type === 'ready' && quotaHoldActive()) return;
   // A relay on its way out must not ask for work it will never run.
   if (msg && msg.type === 'ready' && shuttingDown) return;
+  // hivecommons/hive#22785: a fix-only relay never asks for new work, whichever
+  // call site built the `ready`: it asks for rework only, and only of a hub
+  // that honours that.
+  if (msg && msg.type === 'ready' && batch.fixOnly()) {
+    if (!hubSupportsFixOnlyReady(hub)) return;
+    msg = { ...msg, fix_only: true };
+  }
+  // A PR this run opened is one the batch waits on before it exits.
+  if (msg && msg.type === 'task_complete' && typeof msg.pr_url === 'string' && batch.trackPR(msg.pr_url)) {
+    console.log(`Batch: tracking ${msg.pr_url} until it no longer waits on this contributor`);
+  }
   // #7996: same choke point for an expired CLI login — see enterLoginHold.
   if (msg && msg.type === 'ready' && loginHoldActive()) return;
   if (msg && msg.type === 'ready') {
@@ -3323,6 +3742,10 @@ function refreshHubStatus(hub, opts = {}) {
   });
   req.on('timeout', () => req.destroy());
   req.on('error', () => {});
+}
+
+function hubSupportsFixOnlyReady(hub) {
+  return !!(hub && Array.isArray(hub.serverCapabilities) && hub.serverCapabilities.includes(FIX_ONLY_READY_CAP));
 }
 
 function hubSupportsQuotaPreflight(hub) {
@@ -4232,6 +4655,11 @@ function detectCapabilities() {
   const cliVersion = detectAgentCLIVersion();
   if (cliVersion) caps.agent_cli_version = cliVersion;
   if (BACKEND === 'pi') Object.assign(caps, piReadiness(PI_SELECTION, !!cliVersion, piInvocationState, PI_ENV));
+  // #22316/#22336: the eval opt-in declaration. Absent without
+  // HIVE_EVAL_OPT_IN=1, so the hub offers eval work only to relays that
+  // asked for it.
+  const evalCaps = evalCapabilities();
+  if (evalCaps) caps.eval = evalCaps;
   cachedCapabilities = caps;
   return caps;
 }
@@ -4335,12 +4763,19 @@ function detectAgentCLIVersion() {
 function sanitizeRelayTerminalText(raw) {
   return String(raw || '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x1b]/g, '').trim();
 }
+function hubSenderLogin(raw) {
+  if (typeof raw !== 'string') return '';
+  const login = raw.trim();
+  return login.toLowerCase() !== 'local' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) ? login : '';
+}
+
 
 function formatOperatorMessageLine(hub, msg) {
   const text = sanitizeRelayTerminalText(msg && msg.text);
   if (!msg || !msg.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: Message from the hive operator: ${text}`;
+  const login = hubSenderLogin(msg.sender);
+  return login ? `${label}: Message from @${login} (hive operator): ${text}` : `${label}: Message from the hive operator: ${text}`;
 }
 
 function printOperatorMessageOnce(hub, msg) {
@@ -4395,7 +4830,8 @@ function formatHubAnnouncementLine(hub, ann) {
   const text = ann && typeof ann.text === 'string' ? sanitizeHubText(ann.text) : '';
   if (!ann || !ann.id || !text) return '';
   const label = hub && (hub.sourceURL || hub.url) ? hubPublicURL(hub.sourceURL || hub.url) : 'hub';
-  return `${label}: ${text}`;
+  const login = hubSenderLogin(ann.set_by);
+  return login ? `${label}: Announcement from @${login}: ${text}` : `${label}: ${text}`;
 }
 
 function printHubAnnouncementOnce(hub, ann) {
@@ -4495,11 +4931,16 @@ const NO_MODEL_FLAG_BACKENDS = ['goose', 'bob', 'openhands'];
 // Backends that take their model from the environment rather than argv get it
 // mapped here from the canonical AGENT_MODEL. An explicit LLM_MODEL already in
 // the environment wins, so an operator can still pin it directly.
-function headlessChildEnv() {
+function headlessChildEnv(task) {
+  let env = process.env;
   if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) {
-    return headlessAuditEnv({ ...process.env, LLM_MODEL: MODEL });
+    env = { ...env, LLM_MODEL: MODEL };
   }
-  return headlessAuditEnv(process.env);
+  if (task) {
+    env = { ...env, HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
+      HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false' };
+  }
+  return headlessAuditEnv(env);
 }
 
 // agy (Google's Antigravity CLI) REQUIRES --effort whenever --model is given:
@@ -4512,8 +4953,29 @@ function headlessChildEnv() {
 // "minimal"), and forwarding an unknown token here would make agy reject the
 // pairing and drop the model again.
 const AGY_DEFAULT_EFFORT = 'low';
-const AGY_EFFORTS = ['low', 'medium', 'high'];
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const agyEffort = AGY_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : AGY_DEFAULT_EFFORT;
+
+// agy 1.5.30 refuses --effort for two kinds of model id, and honours --model
+// alone there (hivecommons/hive#23603, mirroring the hub-side launcher):
+//   - Orchestrator ids (gemini-pro-orchestrator*): no effort at all;
+//   - ids with a -low|-medium|-high|-xhigh|-max suffix: the id IS the effort,
+//     so the suffix wins over AGENT_REASONING_EFFORT.
+// Only an unsuffixed id gets `--effort <agyEffort>`.
+const AGY_ORCHESTRATOR_RE = /^gemini-pro-orchestrator/i;
+const AGY_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
+
+// agyModelEffort is the effort agy runs MODEL at, or '' for an Orchestrator id.
+function agyModelEffort() {
+  if (AGY_ORCHESTRATOR_RE.test(MODEL)) return '';
+  const m = AGY_SUFFIX_RE.exec(MODEL);
+  return m ? m[1].toLowerCase() : agyEffort;
+}
+
+// agyTakesEffortFlag is true only for an unsuffixed, non-Orchestrator id.
+function agyTakesEffortFlag() {
+  return !AGY_ORCHESTRATOR_RE.test(MODEL) && !AGY_SUFFIX_RE.test(MODEL);
+}
 
 // Single source of truth for the CLI launch command (issue #2203, bug 1).
 // The entrypoint may export AGENT_LAUNCH_CMD with the exact command used for
@@ -4584,6 +5046,18 @@ function effectiveProvider() {
   return BACKEND === 'pi' && PI_SELECTION.valid ? PI_SELECTION.provider : '';
 }
 
+// modelVersionOf extracts the provider version a transcript model id carries
+// (hivecommons/hive#22346): claude's transcript records e.g.
+// claude-sonnet-4-5-20250929, whose trailing 20250929 is the provider's
+// version of that model. The same date-suffix shape src/pkg/tokens/pricing.go
+// strips for pricing is reported here verbatim; '' when the id carries none
+// (most backends), and then the field is omitted rather than guessed.
+const MODEL_VERSION_SUFFIX_RE = /-(\d{8}(?:-v\d+)?)$/;
+function modelVersionOf(model) {
+  const m = MODEL_VERSION_SUFFIX_RE.exec(String(model || ''));
+  return m ? m[1] : '';
+}
+
 // Receipt fields are bounded selections, never credentials. Provider is
 // transported canonically inside model; the separate field is evidence for
 // local status/receipts, not another input or authority source.
@@ -4593,6 +5067,12 @@ function effectiveSelectionFields() {
   const provider = effectiveProvider();
   if (provider) out.provider = provider;
   if (model) out.model = model;
+  Object.assign(out, modelStateFields(model));
+  // #22346: the provider-reported model version, when the CLI's own
+  // transcript exposed one in the model id. Additive and optional; an older
+  // hub ignores it.
+  const version = modelVersionOf(model);
+  if (version) out.model_version = version;
   return out;
 }
 
@@ -4618,8 +5098,9 @@ function setPiInvocationState(state) {
 //     when AGENT_REASONING_EFFORT is unset or is a value agy rejects (codex's
 //     vocabulary is wider), so the raw env var is the wrong answer there too.
 //
-// Returns '' when nothing is in effect; auth_response omits the field entirely
-// in that case rather than sending an empty string.
+// Returns '' when nothing is in effect; the hub is then told
+// REASONING_EFFORT_DEFAULT through reportedReasoningEffort() (#21723), which
+// never feeds a launch flag.
 // Muse Code's own accepted effort values (`--reasoning-effort
 // none|minimal|low|medium|high|xhigh|max|ultra`, default high). muse exits 2
 // on anything else, so an unrecognised contributor value is dropped rather
@@ -4637,7 +5118,7 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // what buildLaunchCommand() and buildHeadlessArgv() pass to the CLI.
 function requestedReasoningEffort() {
   // agy is the only backend whose effort is conditional on a model being passed.
-  if (BACKEND === 'agy') return modelFlagFor() ? agyEffort : '';
+  if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
   // muse applies effort with or without a model, but only for values it takes.
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // claude likewise: --effort with or without --model, only for its own levels.
@@ -4657,7 +5138,9 @@ function effortFlagFor() {
   // agy: paired with --model, never on its own — requestedReasoningEffort()
   // is '' without one. claude: only claude-valid levels (#8377). muse: only
   // values muse accepts, so the report never advertises an effort it rejected.
-  if (BACKEND === 'agy' || BACKEND === 'claude') return `--effort ${effort}`;
+  // agy also gets none for Orchestrator and suffixed ids (#23603).
+  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
+  if (BACKEND === 'claude') return `--effort ${effort}`;
   if (BACKEND === 'muse') return `--reasoning-effort ${effort}`;
   return '';
 }
@@ -4722,11 +5205,33 @@ function launchLineDropsEffort() {
   return true;
 }
 
-// effectiveReasoningEffort is the effort reported to the hub: the requested
-// one, unless the entrypoint launch line never applied it.
+// explicitReasoningEffort is the operator's AGENT_REASONING_EFFORT when it is
+// actually in effect: the backend takes the value and the launch line carries
+// it (#16222). '' when unset, dropped by the backend's vocabulary, or dropped
+// by an entrypoint launch line that never passed the flag.
+function explicitReasoningEffort() {
+  if (!REASONING_EFFORT) return '';
+  if (launchLineDropsEffort()) return '';
+  return requestedReasoningEffort() === REASONING_EFFORT ? REASONING_EFFORT : '';
+}
+
+// effectiveReasoningEffort is the effort reported to the hub, under the
+// #22390 precedence: the explicit Hive override, then the effort the CLI's
+// own session records show, then a reliable inferred default (the config the
+// CLI itself reads - codex's config.toml, omp's config.yml - or agy's
+// model-paired default), else nothing ('default' on the wire through
+// reportedReasoningEffort). Never used to build a launch flag.
 function effectiveReasoningEffort() {
-  if (launchLineDropsEffort()) return detectedEffort || '';
-  return requestedReasoningEffort();
+  const explicit = explicitReasoningEffort();
+  if (explicit) return explicit;
+  if (observedEffort) return observedEffort;
+  // agy requires --effort alongside --model, and the launch line really does
+  // carry agyEffort there, so it is reported - as an inferred default, never
+  // as observed (#22390). An entrypoint launch line without --model drops the
+  // effort with it (#16222): agy never applied the pair.
+  if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyModelEffort();
+  if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
+  return '';
 }
 
 // --- Model auto-detection from the CLI's own session transcript (#4117) ----
@@ -4748,6 +5253,8 @@ function effectiveReasoningEffort() {
 // Privacy: transcripts contain the task prompt and file contents. Detection
 // reads only the TAIL bytes needed to find the latest turn's model field,
 // extracts that single field, and never logs or transmits anything else.
+// codex reads further back in its one rollout, up to CODEX_ROLLOUT_MAX_BYTES,
+// to locate the last turn_context, and takes only its model and effort.
 const MODEL_DETECT_HOME = process.env.HOME || require('os').homedir() || '';
 // Tail window per read. A transcript line is one JSON turn; 64 KiB comfortably
 // covers the last few turns of every observed format without pulling a whole
@@ -4861,37 +5368,244 @@ function sortedNames(dir, re) {
   try { return fs.readdirSync(dir).filter(n => re.test(n)).sort().reverse(); } catch (_) { return []; }
 }
 
-// detectCodexModel: the model codex is actually running, read without starting
-// codex or touching the network. Primary: newest
-// $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl, latest record naming a
-// model (turn_context carries payload.model). Fallback: top-level
-// `model = "..."` in $CODEX_HOME/config.toml.
-function detectCodexModel() {
+// A codex turn_context is written once per turn, so large tool output after it
+// can push it out of the tail (#21736). This bounds how far back in one rollout
+// the relay reads to find it.
+const CODEX_ROLLOUT_MAX_BYTES = 1048576; // 1 MiB
+
+// newestCodexRollout: the newest (by name) rollout modified since this relay
+// started, or null. CODEX_HOME can hold the machine's own older sessions, which
+// say nothing about the model this contributor is running (#21736).
+function newestCodexRollout() {
+  const startedMs = Date.parse(relayStartedAt);
   const root = path.join(CODEX_HOME_DIR, 'sessions');
   for (const y of sortedNames(root, /^\d{4}$/)) {
     for (const m of sortedNames(path.join(root, y), /^\d{2}$/)) {
       for (const d of sortedNames(path.join(root, y, m), /^\d{2}$/)) {
         const dir = path.join(root, y, m, d);
         for (const f of sortedNames(dir, /^rollout-.*\.jsonl$/)) {
+          const file = path.join(dir, f);
           try {
-            for (const obj of tailLinesReversed(path.join(dir, f))) {
-              const model = obj && ((obj.payload && obj.payload.model) || obj.model);
-              if (looksLikeModelName(model)) return model;
-            }
+            if (fs.statSync(file).mtimeMs >= startedMs) return file;
           } catch (_) {}
         }
       }
     }
   }
+  return null;
+}
+
+// lastJsonlMatch returns the first non-null parse(line) over a JSONL file's
+// lines, newest first, or null. It reads backwards in MODEL_DETECT_TAIL_BYTES
+// chunks and never reads more than the last maxBytes, so a record far from the
+// end is found without loading the whole file (#21736, #22029). parse gets each
+// whole line as a Buffer and should cheaply skip lines that cannot match
+// before parsing them.
+function lastJsonlMatch(file, maxBytes, parse) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    let end = fs.fstatSync(fd).size;
+    const floor = Math.max(0, end - maxBytes);
+    // The start of a line whose beginning is in an earlier chunk.
+    let carry = Buffer.alloc(0);
+    while (end > floor) {
+      const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
+      const chunk = Buffer.alloc(end - start);
+      fs.readSync(fd, chunk, 0, chunk.length, start);
+      const data = Buffer.concat([chunk, carry]);
+      let lineEnd = data.length;
+      while (lineEnd > 0) {
+        const nl = data.lastIndexOf(0x0a, lineEnd - 1);
+        if (nl < 0) break;
+        const found = parse(data.subarray(nl + 1, lineEnd));
+        if (found) return found;
+        lineEnd = nl;
+      }
+      carry = data.subarray(0, lineEnd);
+      end = start;
+    }
+    // Only a line that begins at byte 0 is known to be whole.
+    return end === 0 && carry.length ? parse(carry) : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// lastCodexTurnContext returns the payload of the last turn_context record in a
+// rollout, or null, reading at most CODEX_ROLLOUT_MAX_BYTES and parsing only
+// lines that mention turn_context.
+function lastCodexTurnContext(file) {
+  return lastJsonlMatch(file, CODEX_ROLLOUT_MAX_BYTES, (line) => {
+    if (!line.includes('"turn_context"')) return null;
+    try {
+      const obj = JSON.parse(line.toString('utf8'));
+      return obj && obj.type === 'turn_context' && obj.payload && looksLikeModelName(obj.payload.model) ? obj.payload : null;
+    } catch (_) { return null; }
+  });
+}
+
+// codexConfigValue returns the top-level `key = "..."` string from
+// $CODEX_HOME/config.toml, or ''.
+function codexConfigValue(key) {
   let cfg = '';
   try { cfg = readFileTail(path.join(CODEX_HOME_DIR, 'config.toml'), MODEL_DETECT_TAIL_BYTES); } catch (_) { return ''; }
+  const re = new RegExp(`^${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
   for (const line of cfg.split('\n')) {
     const t = line.trim();
     if (t.startsWith('[')) break; // top-level keys only
-    const mm = /^model\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(t);
-    if (mm) return looksLikeModelName(mm[1] || mm[2]) ? (mm[1] || mm[2]) : '';
+    const mm = re.exec(t);
+    if (mm) return mm[1] || mm[2] || '';
   }
   return '';
+}
+
+// Codex effort values the relay reports: config.ReasoningEffortsByBackend
+// ["codex"] hub-side, plus "max", which codex records for models that offer it
+// (#21736). Anything else is not reported: better `default` than a value codex
+// would refuse.
+const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+function codexEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return CODEX_EFFORTS.includes(e) ? e : '';
+}
+
+// detectCodexEffort: the top-level `model_reasoning_effort` in
+// $CODEX_HOME/config.toml, the key the relay's own -c flag overrides (#21723).
+function detectCodexEffort() {
+  return codexEffortValue(codexConfigValue('model_reasoning_effort'));
+}
+
+// detectCodexSelection: the model and effort codex is actually running, read
+// without starting codex or touching the network. Primary: the last
+// turn_context (payload.model, payload.effort) of the newest rollout this relay
+// has seen written; older rollouts are never consulted (#21736). Fallback: the
+// top-level `model` and `model_reasoning_effort` in $CODEX_HOME/config.toml.
+function detectCodexSelection() {
+  let turn = null;
+  const rollout = newestCodexRollout();
+  if (rollout) {
+    try { turn = lastCodexTurnContext(rollout); } catch (_) {}
+  }
+  if (turn) {
+    return { model: turn.model, effort: turn.effort ? codexEffortValue(turn.effort) : detectCodexEffort(), source: 'transcript' };
+  }
+  const cfgModel = codexConfigValue('model');
+  return { model: looksLikeModelName(cfgModel) ? cfgModel : '', effort: detectCodexEffort(), source: 'config' };
+}
+
+// --- Observed CLI effort (hivecommons/hive#22390, relay child #22396) -------
+//
+// The effort the CLI's own session records show, per backend - what the CLI
+// actually used, as distinct from what the contributor exported (an explicit
+// override) or what a config file says it will default to (an inference).
+// Bounded and read-only exactly like the model detection: newest transcript
+// only, tail-bounded read, every value validated against the backend's effort
+// vocabulary so an unrecognized string is never reported. reasoning_effort
+// keeps its shape for older hubs; the new reasoning_effort_source field on
+// auth_response and task_progress says which source won.
+const EFFORT_SOURCE_EXPLICIT_OVERRIDE = 'explicit_override';
+const EFFORT_SOURCE_OBSERVED = 'observed';
+const EFFORT_SOURCE_INFERRED_DEFAULT = 'inferred_default';
+const EFFORT_SOURCE_UNKNOWN = 'unknown';
+
+// Copilot CLI's reasoning-effort values: the shared ladder's core plus xhigh,
+// which per-request usage records can carry for models that expose it.
+const COPILOT_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+
+function copilotEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return COPILOT_EFFORTS.includes(e) ? e : '';
+}
+
+// observedCopilotEffort: the per-request reasoningEffort inside the newest
+// events.jsonl's session.usage_record records - the CLI's own report of the
+// effort it used, including when the startup event selected none.
+function observedCopilotEffort() {
+  const newest = newestByMtime(copilotTranscriptFiles());
+  if (!newest) return '';
+  for (const obj of tailLinesReversed(newest)) {
+    if (!obj || typeof obj !== 'object') continue;
+    if (obj.type !== 'session.usage_record') continue;
+    const data = obj.data && typeof obj.data === 'object' ? obj.data : {};
+    const usage = data.usage && typeof data.usage === 'object' ? data.usage : {};
+    const e = copilotEffortValue(usage.reasoningEffort);
+    if (e) return e;
+  }
+  return '';
+}
+
+// Claude Code records the effort on assistant transcript entries, as `effort`
+// or `perTurnEffort`; either spelling is accepted, newest first.
+function claudeEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return CLAUDE_EFFORTS.includes(e) ? e : '';
+}
+
+function observedClaudeEffort() {
+  const newest = newestByMtime(claudeTranscriptFiles());
+  if (!newest) return '';
+  for (const obj of tailLinesReversed(newest)) {
+    if (!obj || typeof obj !== 'object') continue;
+    const msg = obj.message && typeof obj.message === 'object' ? obj.message : null;
+    for (const holder of [obj, msg]) {
+      if (!holder) continue;
+      const e = claudeEffortValue(holder.effort) || claudeEffortValue(holder.perTurnEffort);
+      if (e) return e;
+    }
+  }
+  return '';
+}
+
+// observedCodexEffort: the effort of the newest rollout's last turn_context,
+// else its last thread_settings_applied record - what codex actually ran the
+// latest turn at. A config.toml default is NOT observed; detectCodexEffort
+// reads that separately as the inferred fallback.
+function observedCodexEffort() {
+  const rollout = newestCodexRollout();
+  if (!rollout) return '';
+  try {
+    const turn = lastCodexTurnContext(rollout);
+    if (turn) {
+      const e = codexEffortValue(turn.effort);
+      if (e) return e;
+    }
+  } catch (_) { /* unreadable rollout: fall through to the settings record */ }
+  try {
+    return lastJsonlMatch(rollout, CODEX_ROLLOUT_MAX_BYTES, (line) => {
+      if (!line.includes('thread_settings_applied')) return null;
+      try {
+        const obj = JSON.parse(line.toString('utf8'));
+        const applied = obj && obj.event_msg && obj.event_msg.thread_settings_applied;
+        return codexEffortValue(applied && applied.reasoning_effort) || null;
+      } catch (_) { return null; }
+    }) || '';
+  } catch (_) { return ''; }
+}
+
+function ompEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return OMP_EFFORT_LEVELS.includes(e) ? e : '';
+}
+
+// observedOmpEffort: the thinkingLevel of the last thinking_level_change in
+// the newest omp session record this relay's process wrote - what omp
+// actually switched to mid-session. A previous process's session is not
+// consulted (#22887); with nothing current, no effort is observed.
+function observedOmpEffort() {
+  let newest = null;
+  try { newest = newestOmpSession(); } catch (_) { return ''; }
+  if (!newest) return '';
+  try {
+    return lastJsonlMatch(newest, OMP_SESSION_MAX_BYTES, (line) => {
+      if (!line.includes('thinking_level_change')) return null;
+      try {
+        const obj = JSON.parse(line.toString('utf8'));
+        if (!obj || obj.type !== 'thinking_level_change') return null;
+        return ompEffortValue(obj.thinkingLevel) || null;
+      } catch (_) { return null; }
+    }) || '';
+  } catch (_) { return ''; }
 }
 
 // Bob session recordings are one JSON document, not JSONL, so a byte tail
@@ -4937,18 +5651,26 @@ function detectBobModel() {
 //                                  first record {"type":"model_change","model":
 //                                  "openai-codex/gpt-5.6-terra", ...} — the
 //                                  primary, in the shape the claude/copilot
-//                                  detectors read
+//                                  detectors read; each assistant record also
+//                                  carries {"message": {"provider", "model"}}
 //   ~/.omp/agent/sessions/<slug>/<ts>_<id>/__advisor.jsonl
 //                                  the advisor's sidecar session; its assistant
-//                                  records carry {"provider": ..., "model": ...}
+//                                  records carry {"message": {"provider": ...,
+//                                  "model": ...}} (older omp: at the top level)
 //
 // A selection is spelled `provider/model[:effort]`; the suffix is omp's
-// thinking level. The primary comes from the newest session's model_change
-// (the model ACTUALLY running, so a mid-task /model switch is reflected) with
+// thinking level. The primary comes from the newest session's latest
+// model_change or assistant record, wherever it is in the file (#22029) (the
+// model ACTUALLY running, so a mid-task /model switch is reflected) with
 // config.yml's modelRoles.default as the fallback; its effort comes from the
-// config spelling, since the session record carries none. The advisor comes
+// config spelling, since the session record carries none. Only a session the
+// process this relay launched has written counts (#22887, bounded like
+// newestCodexRollout #21736): an older transcript describes an earlier omp
+// process, not this one. The advisor comes
 // from config.yml's modelRoles.advisor when the advisor is enabled, or from a
-// __advisor.jsonl sidecar next to the newest session when one exists. Both are
+// __advisor.jsonl sidecar next to the newest session when one exists; an
+// assistant turn in that sidecar counts even when config.yml says the advisor
+// is off (#21975), since the staged launch config can be stale. Both are
 // reported as `provider/model` — provider travels inside the model, as for pi —
 // with the effort split off into its own field. Anything not found degrades
 // to '' and is omitted from the wire, so a bare omp with no advisor renders
@@ -5003,6 +5725,59 @@ function parseOmpConfig(configFile) {
   return out;
 }
 
+// parseOmpPrewalkConfig reads what omp's prewalk needs from config.yml
+// (hivecommons/hive#21253), with the same small YAML subset as parseOmpConfig:
+// every scalar under `modelRoles:`, the `enabled:` / `from:` / `into:` scalars
+// under `prewalk:`, and the top-level `defaultThinkingLevel:`. Prewalk lets one
+// model read and plan, then switches to a second model at the first edit.
+// `from` defaults to `@default` and `into` to `@smol`, as in omp.
+function parseOmpPrewalkConfig(configFile) {
+  const out = { enabled: false, from: '@default', into: '@smol', roles: {}, defaultThinkingLevel: '' };
+  let text;
+  try { text = fs.readFileSync(configFile, 'utf8'); } catch (_) { return out; }
+  let section = '';
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/\s+#.*$/, '').replace(/\r$/, '');
+    if (line.trim() === '') continue;
+    if (!/^\s/.test(line)) {
+      section = /^modelRoles:\s*$/.test(line) ? 'modelRoles' : (/^prewalk:\s*$/.test(line) ? 'prewalk' : '');
+      const top = /^defaultThinkingLevel:\s*(.+?)\s*$/.exec(line);
+      if (top) out.defaultThinkingLevel = top[1].replace(/^["']|["']$/g, '').toLowerCase();
+      continue;
+    }
+    const m = /^\s+([A-Za-z0-9_-]+):\s*(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const value = m[2].replace(/^["']|["']$/g, '');
+    if (section === 'modelRoles') out.roles[m[1]] = value;
+    else if (section === 'prewalk' && m[1] === 'enabled') out.enabled = /^(true|yes|on)$/i.test(value);
+    else if (section === 'prewalk' && (m[1] === 'from' || m[1] === 'into')) out[m[1]] = value;
+  }
+  return out;
+}
+
+// ompPrewalkPair returns { plannerModel, plannerEffort, executorModel,
+// executorEffort } when config.yml turns prewalk on and both ends resolve to a
+// model, else null. `@role` resolves through modelRoles; anything else is a
+// selection itself. Each effort is the selection's `:level` suffix, else
+// defaultThinkingLevel, which is what omp runs a model at when the selection
+// names no level. A model whose provider credential omp has disabled is not
+// reported (#7922), so neither is a pair that contains one.
+function ompPrewalkPair() {
+  const cfg = parseOmpPrewalkConfig(path.join(OMP_AGENT_DIR, 'config.yml'));
+  if (!cfg.enabled) return null;
+  const fallbackEffort = OMP_EFFORT_LEVELS.includes(cfg.defaultThinkingLevel) ? cfg.defaultThinkingLevel : '';
+  const resolve = (ref) => {
+    const raw = typeof ref === 'string' && ref.startsWith('@') ? (cfg.roles[ref.slice(1)] || '') : ref;
+    const sel = splitOmpSelection(raw);
+    return { model: sel.model, effort: sel.effort || (sel.model ? fallbackEffort : '') };
+  };
+  const planner = resolve(cfg.from);
+  const executor = resolve(cfg.into);
+  if (!planner.model || !executor.model) return null;
+  if (ompConfiguredProviderBlocked(planner.model) || ompConfiguredProviderBlocked(executor.model)) return null;
+  return { plannerModel: planner.model, plannerEffort: planner.effort, executorModel: executor.model, executorEffort: executor.effort };
+}
+
 // ompSessionFiles lists the transcript files under ~/.omp/agent/sessions/*/,
 // newest-first candidates for newestByMtime. The advisor sidecar lives in a
 // directory named after its session (`<ts>_<id>/__advisor.jsonl`) and is
@@ -5019,6 +5794,28 @@ function ompSessionFiles() {
     }
   }
   return files;
+}
+
+// newestOmpSession: the newest omp session file modified since this relay
+// started, or null. The sessions directory also holds the PREVIOUS omp
+// process's transcripts, and nothing ties a file to the process this relay
+// launched: between the relay's start and the new process's first written
+// record, the newest file by mtime alone is the old process's, so at
+// authentication the hub was told the previous model and put it in
+// attribution lines (#22887). Bounded like newestCodexRollout (#21736) —
+// before the new process writes anything, config.yml is the better answer,
+// and the pane's startup-fallback warning still overrides it.
+function newestOmpSession() {
+  const startedMs = Date.parse(relayStartedAt);
+  let best = null;
+  let bestMtime = -1;
+  for (const f of ompSessionFiles()) {
+    try {
+      const m = fs.statSync(f).mtimeMs;
+      if (m >= startedMs && m > bestMtime) { bestMtime = m; best = f; }
+    } catch (_) {}
+  }
+  return best;
 }
 
 // ompProviderCredentialState reads the credential store omp runs against —
@@ -5130,10 +5927,59 @@ function noteOmpDefaultFallback(text) {
   refreshDetectedModel();
 }
 
+// How far back in one omp session lastOmpSessionRecord reads. Every assistant
+// turn carries its model, so the scan normally stops in the first chunk; the
+// cap only bounds a session whose recent records are one huge tool result.
+const OMP_SESSION_MAX_BYTES = 4194304; // 4 MiB
+
+// ompSessionRecordModel returns the `provider/model` an omp session record
+// says is running: a model_change's model, or an assistant message's
+// provider and model (nested under `message`, or at the top level in older
+// omp). Anything else yields ''.
+function ompSessionRecordModel(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  if (obj.type === 'model_change') return looksLikeModelName(obj.model) ? obj.model : '';
+  if (obj.type !== 'message') return '';
+  const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
+  if (rec.role !== 'assistant' || !looksLikeModelName(rec.model)) return '';
+  const provider = typeof rec.provider === 'string' && rec.provider && !rec.model.includes('/') ? `${rec.provider}/` : '';
+  return `${provider}${rec.model}`;
+}
+
+// ompSessionRecordUpstream returns the upstream model an omp assistant
+// record says served the turn (#23358): the response metadata omp stores
+// beside the requested model (`responseModel`, or `response_model`), when the
+// omp version records it. It is the endpoint's own answer, never derived from
+// the alias string, and '' for every other record (a model_change names what
+// was requested, not what answered).
+function ompSessionRecordUpstream(obj) {
+  if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
+  const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
+  if (rec.role !== 'assistant') return '';
+  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
+  return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
+}
+
+// lastOmpSessionRecord returns { model, upstream } from the newest
+// model_change or assistant record in an omp session: the model it names and,
+// for an assistant record, the upstream model its response metadata names
+// (#23358). Both '' when none is within OMP_SESSION_MAX_BYTES of the end.
+function lastOmpSessionRecord(file) {
+  return lastJsonlMatch(file, OMP_SESSION_MAX_BYTES, (line) => {
+    if (!line.includes('"model_change"') && !line.includes('"assistant"')) return null;
+    try {
+      const obj = JSON.parse(line.toString('utf8'));
+      const model = ompSessionRecordModel(obj);
+      return model ? { model, upstream: ompSessionRecordUpstream(obj) } : null;
+    } catch (_) { return null; }
+  }) || { model: '', upstream: '' };
+}
+
 // detectOmpSelection returns { model, effort, advisorModel, advisorEffort,
-// source }, each '' when not found. `source` says where the primary came
-// from: 'transcript' (a session's model_change record — what omp actually
-// resolved), 'config' (config.yml's default, which is only what omp WILL
+// source }, each '' when not found, plus { plannerModel, plannerEffort,
+// executorModel, executorEffort } only when prewalk is on (#21253). `source` says where the primary came
+// from: 'transcript' (a session's newest model_change or assistant record —
+// what omp actually resolved), 'config' (config.yml's default, which is only what omp WILL
 // resolve if that provider's credential works), 'fallback' (omp's own
 // startup warning said it could not use that default and named the model it
 // used instead, see OMP_DEFAULT_FALLBACK_RE), or ''. Never throws: every
@@ -5151,24 +5997,26 @@ function detectOmpSelection() {
   const out = { model: configured.model, effort: configured.effort, advisorModel: '', advisorEffort: '', source: configured.model ? 'config' : '' };
 
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) {}
+  try { newest = newestOmpSession(); } catch (_) {}
   if (newest) {
-    // The model_change record is the session's FIRST line, so the newest
-    // record wins on a tail read only when the session switched models
-    // late; read the whole tail newest-first exactly like the other detectors.
+    // The newest model_change, or the newest assistant turn (omp stamps the
+    // model on every one), is what omp is running now. Either can be far
+    // from the end of the file: the session's first model_change, or a
+    // prewalk handoff followed by large tool output or a compaction record,
+    // so a single tail read would fall back to config.yml, which under
+    // prewalk is the planner (#22029).
     try {
-      for (const obj of tailLinesReversed(newest)) {
-        if (obj && obj.type === 'model_change' && looksLikeModelName(obj.model)) {
-          const running = splitOmpSelection(obj.model);
-          if (running.model) {
-            out.model = running.model;
-            out.source = 'transcript';
-            // A session record carries the model but not the level; keep the
-            // configured effort only when it was configured for this model.
-            out.effort = running.effort || (configured.model === running.model ? configured.effort : '');
-          }
-          break;
-        }
+      const recorded = lastOmpSessionRecord(newest);
+      const running = splitOmpSelection(recorded.model);
+      if (running.model) {
+        out.model = running.model;
+        out.source = 'transcript';
+        // #23358: the upstream model the same record's response metadata
+        // names. Set only when present, so every other reading keeps its shape.
+        if (recorded.upstream) out.upstreamModel = recorded.upstream;
+        // A session record carries the model but not the level; keep the
+        // configured effort only when it was configured for this model.
+        out.effort = running.effort || (configured.model === running.model ? configured.effort : '');
       }
     } catch (_) {}
   }
@@ -5186,50 +6034,465 @@ function detectOmpSelection() {
     out.source = '';
   }
 
+  // #21253: with prewalk on, two models do the main work. Report both, and
+  // give the running model the effort its prewalk role runs at when the
+  // transcript and the default selection carry none (the executor's level
+  // usually comes from defaultThinkingLevel). With prewalk off, nothing here
+  // runs and the report is exactly as before.
+  const prewalk = ompPrewalkPair();
+  if (prewalk) {
+    Object.assign(out, prewalk);
+    if (!out.effort && out.model) {
+      if (out.model === prewalk.executorModel) out.effort = prewalk.executorEffort;
+      else if (out.model === prewalk.plannerModel) out.effort = prewalk.plannerEffort;
+    }
+  }
+
   const advisorFromConfig = splitOmpSelection(config.advisorSelection);
   let sidecar = null;
   if (newest) {
     const candidate = path.join(newest.slice(0, -'.jsonl'.length), '__advisor.jsonl');
     try { if (fs.statSync(candidate).isFile()) sidecar = candidate; } catch (_) {}
   }
-  if (config.advisorEnabled !== false && (config.advisorEnabled === true || sidecar)) {
+  // #21975: the sidecar belongs to the newest session, so an advisor turn in
+  // it is evidence that the advisor reviewed THIS run, whatever the staged
+  // launch config said. Without such a turn, `advisor.enabled: false` still
+  // means no advisor, and an enabled one is only the configured selection.
+  const used = sidecar ? ompAdvisorSidecarModel(sidecar) : '';
+  if (used || (config.advisorEnabled !== false && (config.advisorEnabled === true || sidecar))) {
     out.advisorModel = advisorFromConfig.model;
     out.advisorEffort = advisorFromConfig.effort;
-    if (sidecar) {
+    if (used) {
+      out.advisorModel = used;
+      if (advisorFromConfig.model !== out.advisorModel) out.advisorEffort = '';
+    }
+  }
+  if (used) {
+    // Off now, used earlier: config.yml was rewritten to turn the advisor off
+    // after its last recorded turn. The model stays for this run's
+    // attribution, but the advisor is not claimed to be on.
+    if (config.advisorEnabled === false) {
       try {
-        for (const obj of tailLinesReversed(sidecar)) {
-          if (obj && looksLikeModelName(obj.model)) {
-            const provider = typeof obj.provider === 'string' && obj.provider && !obj.model.includes('/') ? `${obj.provider}/` : '';
-            out.advisorModel = `${provider}${obj.model}`;
-            if (advisorFromConfig.model !== out.advisorModel) out.advisorEffort = '';
-            break;
-          }
-        }
+        if (fs.statSync(path.join(OMP_AGENT_DIR, 'config.yml')).mtimeMs > fs.statSync(sidecar).mtimeMs) out.advisorOffNow = true;
       } catch (_) {}
     }
   }
   return out;
 }
 
-const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: detectCodexModel, omp: () => detectOmpSelection().model };
+// ompAdvisorSidecarModel returns `provider/model` from the newest assistant
+// record in an __advisor.jsonl sidecar, or '' when it holds none. Current omp
+// nests provider and model under `message` (#21975); older versions wrote
+// them at the top level, and both are accepted. A record that names a
+// non-assistant role is not evidence that the advisor answered.
+function ompAdvisorSidecarModel(sidecar) {
+  try {
+    for (const obj of tailLinesReversed(sidecar)) {
+      if (!obj || typeof obj !== 'object') continue;
+      const rec = obj.message && typeof obj.message === 'object' && looksLikeModelName(obj.message.model) ? obj.message : obj;
+      if (!looksLikeModelName(rec.model)) continue;
+      if (typeof rec.role === 'string' && rec.role !== 'assistant') continue;
+      const provider = typeof rec.provider === 'string' && rec.provider && !rec.model.includes('/') ? `${rec.provider}/` : '';
+      return `${provider}${rec.model}`;
+    }
+  } catch (_) {}
+  return '';
+}
+
+// --- agy: the selected model and effort from its footer (hivecommons/hive#23090) ---
+//
+// agy keeps no local transcript or config the relay can read for the model
+// in use: ~/.gemini/antigravity-cli holds a conversation-summary database and
+// onboarding state, and `agy models` needs a signed-in account and lists the
+// catalog, not the selection. What agy DOES show is the selection itself, in
+// the footer under its input box, right-aligned after the closing rule:
+//
+//   ────────────────────────────────────────────
+//   >
+//
+//   ────────────────────────────────────────────
+//                                           Gemini 3.7 Flash · high
+//
+// (prefixed with `esc to cancel` while a turn is in flight, and on older
+// builds with `? for shortcuts` at rest). agy 1.5.30 also puts the execution
+// mode in front, and in Orchestrator mode names the planner (#23585):
+//
+//                                     auto · Gemini 4 Neon · high
+//                      auto · Orchestrator · Gemini 4 Neon · high
+//
+// It changes as
+// soon as the operator picks another model or effort, so it also answers a
+// mid-session switch. The fixtures in contributor-relay.test.js are real
+// `tmux capture-pane -p` captures of it.
+//
+// The parse is narrow on purpose. Only the LAST non-blank pane line counts,
+// and only when the line above it is the box's rule: anything scrolled up
+// into task output (a quoted footer, a stale line from an earlier frame) is
+// not the selection. A leading mode word (`auto · `) is skipped. The display
+// name must be a Gemini name, because only those map to agy's catalog ids
+// without a lookup table: `Gemini 3.7 Flash` is `gemini-3.7-flash`, the stem
+// of the `gemini-3.7-flash-{low,medium,high}` catalog entries, and `Gemini 4
+// Neon` is `gemini-4-neon`. The one exception is an `Orchestrator · ` segment:
+// the model is then agy's Orchestrator id, `gemini-pro-orchestrator-<variant>`
+// when the planner is a Gemini 4 name (`Gemini 4 Neon` gives
+// `gemini-pro-orchestrator-neon`) and plain `gemini-pro-orchestrator`
+// otherwise, and the planner may be a Claude or GPT name too, since agy lets
+// the operator pick one (see quotaWindowAppliesToModel). The planner's display
+// name is kept as plannerModel; the footer never names the executor, so
+// executorModel is `unknown`. The effort is kept apart from the model, so it
+// is not counted twice as a suffix. A Claude or GPT name outside
+// Orchestrator, an unknown footer, a
+// footer hidden by a picker, or no pane at all (headless) yields nothing: the
+// model and effort are then unknown, never guessed from the backend or the
+// catalog.
+const AGY_FOOTER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(?:[a-z][a-z-]*\s+·\s+)?(Orchestrator\s+·\s+)?(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash\sLite|Flash-Lite|Flash|Pro|[A-Z][a-z]+))?|(?:Claude|GPT)(?:[\s-][A-Za-z0-9.]+){1,3})(?:\s+·\s+([a-z]+))?\s*$/;
+const AGY_RULE_RE = /^\s*─{8,}\s*$/;
+
+// parseAgyFooter returns { model, effort } from agy's footer in pane text,
+// plus { orchestrator: true, plannerModel, executorModel } for an
+// Orchestrator footer, or null when the bottom of the pane is not that
+// footer. effort is '' when the footer names no effort; a word outside agy's
+// --effort vocabulary rejects the whole footer, because the format is then
+// not the one known.
+function parseAgyFooter(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const lines = text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  if (lines.length < 2) return null;
+  if (!AGY_RULE_RE.test(lines[lines.length - 2])) return null;
+  const m = AGY_FOOTER_RE.exec(lines[lines.length - 1]);
+  if (!m) return null;
+  const effort = m[3] || '';
+  if (effort && !AGY_FOOTER_EFFORTS.includes(effort)) return null;
+  const displayName = m[2].replace(/\s+/g, ' ');
+  const stem = displayName.toLowerCase().replace(/\s/g, '-');
+  if (m[1]) {
+    // Orchestrator footer: `[mode · ]Orchestrator · <planner> · <effort>`. It
+    // names the planner only; the executor is not shown, so it is unknown.
+    const variant = /^gemini-4-([a-z]+)$/.exec(stem);
+    const model = variant ? `gemini-pro-orchestrator-${variant[1]}` : 'gemini-pro-orchestrator';
+    return { model, effort, orchestrator: true, plannerModel: displayName, executorModel: 'unknown' };
+  }
+  // Outside Orchestrator only a Gemini name maps to a catalog id.
+  if (!/^gemini-/.test(stem)) return null;
+  return { model: stem, effort };
+}
+
+// The relay reads the footer for the model and, separately, for the observed
+// effort, back to back in refreshDetectedModel(), which empties this cache
+// first. One capture serves both.
+const AGY_FOOTER_REUSE_MS = 2000;
+let agyFooterCache = { at: 0, value: null };
+
+// One capture without the footer (a picker drawn over it for a moment, a
+// failed tmux capture) is not yet evidence that the model is gone, so the last
+// footer is held until AGY_FOOTER_MISSES_TO_CLEAR captures in a row miss it
+// and the first of those misses is at least AGY_FOOTER_MISS_HOLD_MS old.
+// Otherwise a single unlucky tick tells the hub to drop a model it knew, and
+// the run can finish recorded as unknown (#23090). The age matters because
+// refreshDetectedModel() also runs at auth, task start and standby_declare:
+// those can land seconds apart inside one transient picker, and must not
+// count as two separate misses. Consecutive progress ticks are a full
+// PROGRESS_REPORT_INTERVAL_MS apart; half of it leaves room for timer jitter
+// so two ticks in a row still clear.
+const AGY_FOOTER_MISSES_TO_CLEAR = 2;
+const AGY_FOOTER_MISS_HOLD_MS = PROGRESS_REPORT_INTERVAL_MS / 2;
+let agyLastFooter = null;
+let agyFooterMisses = 0;
+let agyFooterFirstMissAt = 0;
+
+function readAgyFooter() {
+  const now = Date.now();
+  if (agyFooterCache.at && now - agyFooterCache.at < AGY_FOOTER_REUSE_MS) return agyFooterCache.value;
+  let value = parseAgyFooter(capturePaneText());
+  if (value) {
+    agyLastFooter = value;
+    agyFooterMisses = 0;
+    agyFooterFirstMissAt = 0;
+  } else if (agyLastFooter) {
+    agyFooterMisses += 1;
+    if (agyFooterMisses === 1) agyFooterFirstMissAt = now;
+    if (agyFooterMisses < AGY_FOOTER_MISSES_TO_CLEAR || now - agyFooterFirstMissAt < AGY_FOOTER_MISS_HOLD_MS) {
+      console.log(`agy footer not found on this capture; keeping ${agyLastFooter.model} until ${AGY_FOOTER_MISSES_TO_CLEAR} captures in a row miss it over at least ${AGY_FOOTER_MISS_HOLD_MS / 1000}s`);
+      value = agyLastFooter;
+    } else {
+      agyLastFooter = null;
+      agyFooterMisses = 0;
+      agyFooterFirstMissAt = 0;
+    }
+  }
+  agyFooterCache = { at: now, value };
+  return value;
+}
+
+// detectAgySelection is agy's SELECTION_DETECTORS entry: the footer's model,
+// with source 'footer', or nothing. The effort travels through
+// observedAgyEffort() instead, so it is reported as observed. An Orchestrator
+// footer's planner and executor (#23585) are logged when they change; they
+// are not sent as omp prewalk fields, which mean a different pair, and the
+// PR's attributed pair comes from agy's saved settings (#23583).
+let agyLoggedOrchestrator = '';
+function detectAgySelection() {
+  const footer = readAgyFooter();
+  if (!footer) return { model: '', effort: '', source: '' };
+  const pair = footer.orchestrator ? `${footer.plannerModel} -> ${footer.executorModel}` : '';
+  if (pair && pair !== agyLoggedOrchestrator) console.log(`Detected agy Orchestrator from footer: planner ${footer.plannerModel}, executor ${footer.executorModel}`);
+  agyLoggedOrchestrator = pair;
+  return { model: footer.model, effort: '', source: 'footer' };
+}
+
+// observedAgyEffort: the effort agy's footer shows, '' when there is none.
+function observedAgyEffort() {
+  const footer = readAgyFooter();
+  return footer ? footer.effort : '';
+}
+
+const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model, agy: () => detectAgySelection().model };
 
 // Backends whose transcript yields more than a model name: the effort in
 // effect and a second, reviewing model (#7760). Read on the same schedule as
 // MODEL_DETECTORS — at auth and on every progress tick — and reported through
 // effectiveReasoningEffort() / advisorFields() below.
-const SELECTION_DETECTORS = { omp: detectOmpSelection };
+const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection, agy: detectAgySelection };
+
+// REASONING_EFFORT_DEFAULT is what the relay reports when no effort was set
+// and the CLI records none: the backend runs at its own default. It is a
+// report only, never a launch value: buildLaunchCommand() and
+// buildHeadlessArgv() take their flags from effectiveReasoningEffort() and
+// REASONING_EFFORT, which never return it (#21723).
+const REASONING_EFFORT_DEFAULT = 'default';
 
 // The last model detected from the transcript. Refreshed at auth and on every
 // progress tick, so a mid-session `/model` switch is reflected within one
 // PROGRESS_REPORT_INTERVAL_MS.
 let detectedModel = '';
+// Where detectedModel came from (#23358): the detector's own source label,
+// 'transcript', 'config', 'fallback' or 'footer' ('transcript' for the
+// MODEL_DETECTORS backends, which read only session records), '' when none.
+// reportedModelSource() turns it into the wire vocabulary.
+let detectedModelSource = '';
+// The upstream model the CLI's recorded response metadata names for a routed
+// request (#23358), with the model it was recorded for: { forModel, model },
+// both '' when nothing is recorded. Only ever reported as resolved_model for a
+// router_alias, and only while forModel is still the model being reported.
+let detectedUpstream = { forModel: '', model: '' };
 // The rest of a SELECTION_DETECTORS reading (#7760): the effort in effect when
 // the backend carries it in its own config rather than a flag, and the second
 // model that reviewed the work. All '' for backends without a selection
 // detector, which leaves every wire field exactly as before.
 let detectedEffort = '';
+// The effort the CLI's own session records show (#22390, relay child
+// #22396), '' when the backend records none. Refreshed on the same cadence
+// as detectedModel - at auth and on every progress tick - so a mid-session
+// effort change reaches the hub within one progress interval.
+let observedEffort = '';
 let detectedAdvisorModel = '';
 let detectedAdvisorEffort = '';
+// True when omp's advisor answered in this session but config.yml was later
+// rewritten to turn it off (#21975): used earlier, off now.
+let detectedAdvisorOffNow = false;
+// omp prewalk's planner and executor (#21253): the model that reads and plans,
+// then the one omp switches to at the first edit. Both '' unless prewalk is on.
+let detectedPrewalk = { plannerModel: '', plannerEffort: '', executorModel: '', executorEffort: '' };
+// The executor model once omp's own transcript shows the prewalk handoff to it
+// (#21934), else ''. It is reported as the running model even when AGENT_MODEL
+// names the planner: the launch-time model must not hide the observed handoff.
+let detectedPrewalkHandoff = '';
+// The explicit on/off state of omp's assisting roles (#21934): 'enabled',
+// 'disabled', or '' when the relay cannot tell. Sent as prewalk_state /
+// advisor_state so the hub can clear a role that was turned off instead of
+// keeping its last-reported model.
+let detectedRoleStates = { prewalk: '', advisor: '' };
+
+// --- Per-role token usage on terminal reports (#22331, #22349) -------------
+//
+// The relay's terminal frames (task_complete / task_failed) carry an optional
+// `usage` object: { executor: {input_tokens, output_tokens,
+// cache_read_tokens, cache_write_tokens}, prewalk: {...}, advisor: {...} },
+// each role omitted when its transcript exposed no token fields and the whole
+// object omitted for backends with no usage reader. The numbers come from the
+// SAME local session transcripts model auto-detection reads (#4117) - the
+// claude projects tree and omp's sessions, including the __advisor.jsonl
+// sidecar - reading ONLY the token-count fields, never prompt text, and only
+// the turns written since THIS task was assigned (currentTaskStartedAt), so a
+// session that served several tasks never reports the earlier ones' tokens.
+//
+// Token counts only, never cost: pricing lives in the hub's own tables
+// (src/pkg/tokens), so the hub derives cost where it renders it and local
+// models stay comparable on tokens (#22331 decision).
+//
+// USAGE_SCAN_MAX_BYTES bounds how far back in one transcript the sum reads.
+// A task's turns are normally all near the end of the file; the cap only
+// bounds a session whose recent records are one huge tool result.
+const USAGE_SCAN_MAX_BYTES = 8 * 1024 * 1024;
+// USAGE_MAX_TOKENS is a single field's sanity ceiling, mirroring the hub's
+// bound (maxRunUsageTokens in task_run_usage.go): anything beyond it is not a
+// count a CLI would record and is dropped rather than forwarded.
+const USAGE_MAX_TOKENS = 2_000_000_000;
+
+// usageNumber reads one token count out of a usage block: a non-negative
+// integer within USAGE_MAX_TOKENS, else null (dropped, never forwarded).
+function usageNumber(v) {
+  if (typeof v !== 'number' || !Number.isInteger(v)) return null;
+  if (v < 0 || v > USAGE_MAX_TOKENS) return null;
+  return v;
+}
+
+// recordUsageBlock extracts the token-count block a transcript record carries:
+// claude nests it under message.usage, omp under usage or message.usage; the
+// accepted key spellings are the ones the hub-side scanners document
+// (claude_scanner.go, bob_scanner.go). Null when the record carries none, so
+// backends that do not expose usage simply report nothing.
+function recordUsageBlock(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const holders = [obj.message && typeof obj.message === 'object' ? obj.message.usage : null, obj.usage, obj.tokens];
+  for (const holder of holders) {
+    if (!holder || typeof holder !== 'object') continue;
+    const input = usageNumber(holder.input_tokens ?? holder.inputTokens ?? holder.prompt_tokens ?? holder.input);
+    const output = usageNumber(holder.output_tokens ?? holder.outputTokens ?? holder.completion_tokens ?? holder.output);
+    const cacheRead = usageNumber(holder.cache_read_input_tokens ?? holder.cacheReadTokens ?? holder.cache_read ?? holder.cached);
+    const cacheWrite = usageNumber(holder.cache_creation_input_tokens ?? holder.cacheWriteTokens ?? holder.cache_write);
+    if (input === null && output === null && cacheRead === null && cacheWrite === null) continue;
+    return { input: input || 0, output: output || 0, cacheRead: cacheRead || 0, cacheWrite: cacheWrite || 0 };
+  }
+  return null;
+}
+
+// recordTimestampMs is a transcript record's timestamp, or null when it
+// carries none. Used only to place a record inside this task's window.
+function recordTimestampMs(obj) {
+  const raw = obj && (obj.timestamp || obj.ts || (obj.message && obj.message.timestamp));
+  const t = typeof raw === 'string' ? Date.parse(raw) : (typeof raw === 'number' ? raw : NaN);
+  return Number.isFinite(t) ? t : null;
+}
+
+// sumUsageSince scans a JSONL transcript backwards (newest first, the same
+// minimal-read direction as lastJsonlMatch) and sums the token-count fields
+// of the records that belong to this task: a record with a timestamp counts
+// when it is at or after sinceMs, and the scan STOPS at the first record
+// stamped before the task began (transcripts are append-only and
+// chronological, so everything after it is older). A record without a
+// timestamp counts only while no pre-task record has been seen. classify
+// names the role a record belongs to ('executor' | 'prewalk' | 'advisor', ''
+// to skip it); usageOf extracts the record's token block. Returns per-role
+// sums keyed by role, only for roles that saw at least one count, or null
+// when the file holds nothing usable.
+function sumUsageSince(file, sinceMs, classify, usageOf) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    let end = fs.fstatSync(fd).size;
+    const floor = Math.max(0, end - USAGE_SCAN_MAX_BYTES);
+    let carry = Buffer.alloc(0);
+    const totals = {};
+    let pastStart = false;
+    const fold = (line) => {
+      let obj;
+      try { obj = JSON.parse(line.toString('utf8')); } catch (_) { return; }
+      const at = recordTimestampMs(obj);
+      if (at !== null && at < sinceMs) { pastStart = true; return; }
+      if (pastStart) return;
+      const block = usageOf(obj);
+      if (!block) return;
+      const role = classify(obj);
+      if (!role) return;
+      const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+      t.input += block.input;
+      t.output += block.output;
+      t.cacheRead += block.cacheRead;
+      t.cacheWrite += block.cacheWrite;
+    };
+    while (end > floor) {
+      const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
+      const chunk = Buffer.alloc(end - start);
+      fs.readSync(fd, chunk, 0, chunk.length, start);
+      const data = Buffer.concat([chunk, carry]);
+      let lineEnd = data.length;
+      while (lineEnd > 0) {
+        const nl = data.lastIndexOf(0x0a, lineEnd - 1);
+        if (nl < 0) break;
+        if (pastStart) break;
+        fold(data.subarray(nl + 1, lineEnd));
+        lineEnd = nl;
+      }
+      if (pastStart) break;
+      carry = data.subarray(0, lineEnd);
+      end = start;
+    }
+    if (!pastStart && carry.length) fold(carry);
+    return Object.keys(totals).length ? totals : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// claudeUsageSince sums the executor's token usage over the newest claude
+// session's turns written since the task began (#22331). The usage block is
+// claude's own message.usage shape, the same one claude_scanner.go reads for
+// cost attribution.
+function claudeUsageSince(sinceMs) {
+  const newest = newestByMtime(claudeTranscriptFiles());
+  if (!newest) return null;
+  return sumUsageSince(newest, sinceMs, () => 'executor', recordUsageBlock);
+}
+
+// ompUsageSince sums omp's per-role token usage since the task began: the
+// main session's assistant turns (the planner's turns are prewalk when
+// prewalk is on, everything else is the executor) and the __advisor.jsonl
+// sidecar's turns for the advisor (#22349). Only a session written since this
+// relay started is read (#22887), so a task's usage never comes from the
+// previous process's records. omp records carry usage when the
+// version writes it; one that does not reports no usage at all.
+function ompUsageSince(sinceMs) {
+  let newest = null;
+  try { newest = newestOmpSession(); } catch (_) { return null; }
+  if (!newest) return null;
+  const planner = detectedPrewalk.plannerModel;
+  const out = sumUsageSince(newest, sinceMs, (obj) => {
+    const model = ompSessionRecordModel(obj);
+    if (!model) return '';
+    return planner && model === planner ? 'prewalk' : 'executor';
+  }, recordUsageBlock) || {};
+  const sidecar = path.join(newest.slice(0, -'.jsonl'.length), '__advisor.jsonl');
+  try {
+    if (fs.statSync(sidecar).isFile()) {
+      const advisor = sumUsageSince(sidecar, sinceMs, () => 'advisor', recordUsageBlock);
+      if (advisor && advisor.advisor) out.advisor = advisor.advisor;
+    }
+  } catch (_) {}
+  return Object.keys(out).length ? out : null;
+}
+
+// USAGE_DETECTORS: the backends whose transcripts expose per-turn token
+// counts. Every other backend omits `usage` entirely (#22331: omit a role,
+// or the whole object, when the backend does not expose it).
+const USAGE_DETECTORS = { claude: claudeUsageSince, omp: ompUsageSince };
+
+// usageFields returns the optional per-role token usage for a terminal frame:
+// { usage: { executor, prewalk, advisor } } with each role present only when
+// its transcript yielded at least one count, and nothing at all for a backend
+// without a usage reader or a task whose start time is unknown. Older hubs
+// ignore the field; nothing but token counts ever leaves the host.
+function usageFields() {
+  const detector = USAGE_DETECTORS[BACKEND];
+  if (!detector || !currentTaskStartedAt) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  let usage = null;
+  try { usage = detector(sinceMs); } catch (_) { return {}; }
+  if (!usage) return {};
+  const out = {};
+  for (const role of ['executor', 'prewalk', 'advisor']) {
+    const u = usage[role];
+    if (!u) continue;
+    const r = {};
+    if (u.input > 0) r.input_tokens = u.input;
+    if (u.output > 0) r.output_tokens = u.output;
+    if (u.cacheRead > 0) r.cache_read_tokens = u.cacheRead;
+    if (u.cacheWrite > 0) r.cache_write_tokens = u.cacheWrite;
+    if (Object.keys(r).length > 0) out[role] = r;
+  }
+  return Object.keys(out).length > 0 ? { usage: out } : {};
+}
 
 // detectRunningModel reads the transcript once and returns the model, or ''.
 // Never throws; never runs at all when AGENT_MODEL is set (explicit intent
@@ -5255,7 +6518,13 @@ function detectRunningSelection() {
       effort: sanitizeDeclaredValue(sel.effort || ''),
       advisorModel: sanitizeDeclaredValue(sel.advisorModel || ''),
       advisorEffort: sanitizeDeclaredValue(sel.advisorEffort || ''),
-      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' ? sel.source : '',
+      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' || sel.source === 'footer' ? sel.source : '',
+      plannerModel: sanitizeDeclaredValue(sel.plannerModel || ''),
+      plannerEffort: sanitizeDeclaredValue(sel.plannerEffort || ''),
+      executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
+      executorEffort: sanitizeDeclaredValue(sel.executorEffort || ''),
+      advisorOffNow: sel.advisorOffNow === true,
+      upstreamModel: sanitizeDeclaredValue(sel.upstreamModel || ''),
     };
   } catch (_) { return null; }
 }
@@ -5265,22 +6534,82 @@ function detectRunningSelection() {
 // a selection detector the same read also refreshes the detected effort and
 // the advisor pair (#7760), so a mid-task change to any of them reaches the
 // hub on the next progress tick along with the model.
+// OBSERVED_EFFORT_DETECTORS reads the CLI's own session records for the
+// effort actually in use, per backend (#22390). Backends without an entry
+// record nothing the relay can bound and validate, so their observed effort
+// stays '' and the reported provenance falls back to the sources below.
+const OBSERVED_EFFORT_DETECTORS = {
+  claude: observedClaudeEffort,
+  copilot: observedCopilotEffort,
+  codex: observedCodexEffort,
+  omp: observedOmpEffort,
+  agy: observedAgyEffort,
+};
+
+// One diagnostic line per distinct read error (#22390): an unreadable
+// transcript is reported once and never blocks work.
+const warnedObservedEffortReads = new Set();
+
+// refreshObservedEffort re-reads the CLI's session records for the effort in
+// use. Best-effort: a read error leaves the previous value in place and logs
+// once, a missing transcript simply means "not observed".
+function refreshObservedEffort() {
+  const detect = OBSERVED_EFFORT_DETECTORS[BACKEND];
+  if (!detect) {
+    observedEffort = '';
+    return observedEffort;
+  }
+  let e = '';
+  try {
+    e = detect() || '';
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    if (!warnedObservedEffortReads.has(msg)) {
+      warnedObservedEffortReads.add(msg);
+      console.error(`Observed-effort read failed (${BACKEND}): ${msg} - reporting the effort without it (#22390)`);
+    }
+  }
+  if (e !== observedEffort) {
+    observedEffort = e;
+    if (e) console.log(`Observed ${BACKEND} reasoning effort from its session records: ${e}`);
+  }
+  return observedEffort;
+}
+
 function refreshDetectedModel() {
+  // #23090: one fresh footer capture per refresh, shared by the observed
+  // effort and the selection below.
+  agyFooterCache = { at: 0, value: null };
+  // #22390: the observed effort refreshes on the same cadence as the model
+  // detection, so a mid-session effort change travels with a model change.
+  refreshObservedEffort();
   const sel = detectRunningSelection();
   // AGENT_MODEL wins over detection for the primary exactly as before; the
   // advisor has no env var, so it is always what the CLI reports.
   const m = sel ? (MODEL ? '' : sel.model) : detectRunningModel();
+  // #23090: agy's footer is a live reading, not a record. When it stays gone
+  // (a picker over it, an unknown format, a pane that could not be captured)
+  // for AGY_FOOTER_MISSES_TO_CLEAR captures in a row over at least
+  // AGY_FOOTER_MISS_HOLD_MS, the model is unknown again rather than the last
+  // one seen.
+  if (BACKEND === 'agy' && !m && detectedModel) {
+    console.log(`${BACKEND} footer no longer names a model; reporting it as unknown (was ${detectedModel})`);
+    detectedModel = '';
+  }
   if (m && m !== detectedModel) {
     detectedModel = m;
     // Say where the value came from (#7922): a config.yml default is what omp
     // is SET to run, not evidence of what it resolved — the transcript is.
     const from = sel && sel.source === 'config'
-      ? `${BACKEND} config.yml (no session transcript yet)`
-      : sel && sel.source === 'fallback' && ompDefaultFallback
-        ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
-        : `${BACKEND} session transcript`;
+      ? `${BACKEND} ${BACKEND === 'codex' ? 'config.toml' : 'config.yml'} (no session transcript yet)`
+      : sel && sel.source === 'footer'
+        ? `${BACKEND}'s model footer`
+        : sel && sel.source === 'fallback' && ompDefaultFallback
+          ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
+          : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
+  detectedAdvisorOffNow = !!(sel && sel.advisorOffNow);
   if (sel) {
     detectedEffort = sel.effort;
     if (sel.advisorModel !== detectedAdvisorModel || sel.advisorEffort !== detectedAdvisorEffort) {
@@ -5290,8 +6619,66 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} advisor model: ${detectedAdvisorModel}${detectedAdvisorEffort ? ` (${detectedAdvisorEffort})` : ''}`);
       }
     }
+    const pw = { plannerModel: sel.plannerModel, plannerEffort: sel.plannerEffort, executorModel: sel.executorModel, executorEffort: sel.executorEffort };
+    if (Object.keys(pw).some((k) => pw[k] !== detectedPrewalk[k])) {
+      detectedPrewalk = pw;
+      if (pw.plannerModel && pw.executorModel) {
+        const label = (m, e) => `${m}${e ? ` (${e})` : ''}`;
+        console.log(`Detected ${BACKEND} prewalk: ${label(pw.plannerModel, pw.plannerEffort)} -> ${label(pw.executorModel, pw.executorEffort)}`);
+      }
+    }
+    // #21934: the transcript itself shows omp switched to the executor.
+    const handoff = sel.source === 'transcript' && pw.plannerModel && pw.executorModel &&
+      pw.plannerModel !== pw.executorModel && sel.model === pw.executorModel ? sel.model : '';
+    if (handoff && handoff !== detectedPrewalkHandoff) console.log(`Detected ${BACKEND} prewalk handoff to ${handoff}`);
+    detectedPrewalkHandoff = handoff;
+  } else {
+    detectedPrewalkHandoff = '';
   }
+  // #23358: the model's provenance moves with the model, so a value kept
+  // from an earlier read keeps its source too.
+  if (m) detectedModelSource = sel ? sel.source : 'transcript';
+  else if (!detectedModel) detectedModelSource = '';
+  detectedUpstream = sel && m && sel.upstreamModel
+    ? { forModel: m, model: sel.upstreamModel }
+    : (BACKEND === 'litellm' ? litellmRecordedUpstream() : { forModel: '', model: '' });
+  detectedRoleStates = ompRoleStates();
+  // #23795: opt-in router request log; a no-op unless enabled, never awaited.
+  refreshRouterServedModel(effectiveModel());
   return effectiveModel();
+}
+
+// ompRoleStates reads omp's explicit prewalk and advisor switches (#21934).
+// Prewalk is 'enabled' when a pair was detected, 'disabled' when config.yml
+// turns it off or omits it, and '' (unknown) when it is on but the pair could
+// not be resolved. The advisor is 'enabled' when one was detected, 'disabled'
+// only when config.yml sets `advisor.enabled: false` and the session shows no
+// advisor turn, else ''. Every other
+// backend reports neither.
+function ompRoleStates() {
+  if (BACKEND !== 'omp') return { prewalk: '', advisor: '' };
+  const file = path.join(OMP_AGENT_DIR, 'config.yml');
+  let prewalk = '';
+  if (detectedPrewalk.plannerModel && detectedPrewalk.executorModel) prewalk = 'enabled';
+  else if (fs.existsSync(file) && !parseOmpPrewalkConfig(file).enabled) prewalk = 'disabled';
+  // #21975: advisor turns in this session's own sidecar outrank the staged
+  // launch config; turned off after those turns, the state is left unknown
+  // rather than claimed on or off, so the run keeps its advisor attribution.
+  let advisor = '';
+  if (detectedAdvisorOffNow) advisor = '';
+  else if (detectedAdvisorModel) advisor = 'enabled';
+  else if (parseOmpConfig(file).advisorEnabled === false) advisor = 'disabled';
+  return { prewalk, advisor };
+}
+
+// roleStateFields returns prewalk_state / advisor_state (#21934) for the auth
+// frame and progress reports, each omitted when unknown, so every backend
+// but omp sends exactly what it sent before.
+function roleStateFields() {
+  const out = {};
+  if (detectedRoleStates.prewalk) out.prewalk_state = detectedRoleStates.prewalk;
+  if (detectedRoleStates.advisor) out.advisor_state = detectedRoleStates.advisor;
+  return out;
 }
 
 // advisorFields returns the optional advisor pair (#7760) for the auth frame
@@ -5305,24 +6692,660 @@ function advisorFields() {
   return out;
 }
 
+// prewalkFields returns omp prewalk's planner and executor (#21253) for the
+// auth frame and for progress reports, each with its effort. Omitted entirely
+// unless both models are known, so every other backend and an omp with
+// prewalk off send exactly what they sent before.
+function prewalkFields() {
+  const pw = detectedPrewalk;
+  if (!pw.plannerModel || !pw.executorModel) return {};
+  const out = { prewalk_planner_model: pw.plannerModel, prewalk_executor_model: pw.executorModel };
+  if (pw.plannerEffort) out.prewalk_planner_reasoning_effort = pw.plannerEffort;
+  if (pw.executorEffort) out.prewalk_executor_reasoning_effort = pw.executorEffort;
+  return out;
+}
+
 // effectiveModel is the model counterpart of effectiveReasoningEffort(): the
 // single source of truth for the model actually reported to the hub. A model
 // the entrypoint launch line never passed is not reported (#16222).
 function effectiveModel() {
+  // #21934: an observed prewalk handoff outranks the launch-time model.
+  if (detectedPrewalkHandoff) return detectedPrewalkHandoff;
   if (launchLineDropsModel()) return detectedModel || '';
   return MODEL || detectedModel || '';
 }
 
+// modelStateFields says the model is unknown, as model_state, when agy has
+// none to report (#23090). agy's footer is a live reading, not a record: once
+// it names no model, the one the hub last received is stale. An omitted model
+// means "no report" to the hub, which keeps the last value, so the relay says
+// `unknown` explicitly and the hub drops it. Other backends read records,
+// where an empty read is only a missing report, and send nothing.
+function modelStateFields(model) {
+  return BACKEND === 'agy' && !model ? { model_state: 'unknown' } : {};
+}
+
+// reportedReasoningEffort is the effort sent to the hub (auth_response and
+// task_progress), as distinct from the effort put on the command line. It is
+// effectiveReasoningEffort() when that names one (the env var, agy's paired
+// effort, or the effort the CLI's own config records), else
+// REASONING_EFFORT_DEFAULT, so the stats can tell "not set, backend default"
+// apart from a relay that reported nothing (#21723). Never used to build a
+// launch flag.
+function reportedReasoningEffort() {
+  return effectiveReasoningEffort() || REASONING_EFFORT_DEFAULT;
+}
+
+// reportedEffortSource is the provenance of the effort sent to the hub
+// (#22390, relay child #22396): explicit_override (the operator's setting),
+// observed (the CLI's own session records), inferred_default (a config the
+// CLI itself reads, or agy's model-paired default), else unknown. The value
+// and the source always agree - both come from effectiveReasoningEffort()'s
+// precedence, so an observed `medium` is never labelled inferred or vice
+// versa.
+function reportedEffortSource() {
+  if (explicitReasoningEffort()) return EFFORT_SOURCE_EXPLICIT_OVERRIDE;
+  const effort = effectiveReasoningEffort();
+  if (!effort) return EFFORT_SOURCE_UNKNOWN;
+  if (effort === observedEffort) return EFFORT_SOURCE_OBSERVED;
+  return EFFORT_SOURCE_INFERRED_DEFAULT;
+}
+
+// --- Model identity provenance (#23356, relay child #23358) ----------------
+//
+// A router alias such as `9router/hive-free` says nothing about the upstream
+// model that answered, so the model travels with its provenance, the same way
+// reasoning_effort_source travels with the effort. model_source is a closed
+// vocabulary: observed (the CLI's own records of the model it runs, served by
+// a provider the CLI ships with), configured (AGENT_MODEL or a config file
+// only, not evidence of the served model), router_alias (the selection
+// resolves through a user-defined provider or an inference route) or unknown.
+// resolved_model rides along only for a router_alias, and only when the CLI
+// recorded response metadata naming an upstream model other than the alias.
+// Whether a selection is routed is decided from the provider definition,
+// never from the alias name. Nothing but the model fields is read: no
+// prompts, completions, credentials or request bodies.
+const MODEL_SOURCE_OBSERVED = 'observed';
+const MODEL_SOURCE_CONFIGURED = 'configured';
+const MODEL_SOURCE_ROUTER_ALIAS = 'router_alias';
+const MODEL_SOURCE_UNKNOWN = 'unknown';
+
+// A provider config file larger than this is not read for routing; the
+// selection is then not proven routed and reports its other provenance.
+const PROVIDER_CONFIG_MAX_BYTES = 1048576; // 1 MiB
+
+function readProviderConfig(file) {
+  try {
+    if (fs.statSync(file).size > PROVIDER_CONFIG_MAX_BYTES) return null;
+    return fs.readFileSync(file, 'utf8');
+  } catch (_) { return null; }
+}
+
+// The provider config files omp may hold user-defined providers in (#23794):
+// models.yml and models.yaml (omp's own), and models.json (the pi layout omp
+// grew out of, which some setups still carry). All are read and merged: a
+// provider defined in any of them is user-defined.
+const OMP_PROVIDER_CONFIG_FILES = Object.freeze(['models.yml', 'models.yaml', 'models.json']);
+
+// A provider field whose key names an endpoint (baseUrl, baseURL, base_url,
+// url, endpoint, host, ...). The same test omp-backend.js's providerBlockUrls
+// applies, so every spelling of a user-defined endpoint counts.
+const OMP_PROVIDER_ENDPOINT_KEY = /url|endpoint|host/i;
+
+function unquoteProviderScalar(v) {
+  const s = String(v).trim();
+  const m = /^(["'])(.*)\1$/.exec(s);
+  return m ? m[2] : s;
+}
+
+// parseFlowValue reads one YAML flow value (`{...}`, `[...]` or a scalar)
+// from `s` at `i` and returns [value, nextIndex]. Small on purpose: enough
+// for an inline provider mapping such as `9router: { baseUrl: http://x }`.
+function parseFlowValue(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '{' || s[i] === '[') {
+    const isMap = s[i] === '{';
+    const close = isMap ? '}' : ']';
+    const out = isMap ? {} : [];
+    i++;
+    for (;;) {
+      while (i < s.length && /[\s,]/.test(s[i])) i++;
+      if (i >= s.length) return [out, i];
+      if (s[i] === close) return [out, i + 1];
+      // A closer that does not match this container (`]` inside `{...}`, `}`
+      // inside `[...]`) is malformed; skip it so the loop always advances.
+      if (s[i] === '}' || s[i] === ']') { i++; continue; }
+      const before = i;
+      if (isMap) {
+        let key;
+        [key, i] = parseFlowScalar(s, i, ':');
+        if (s[i] === ':') i++;
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out[unquoteProviderScalar(key)] = value;
+      } else {
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out.push(value);
+      }
+      if (i <= before) i = before + 1; // belt and braces: never stall
+    }
+  }
+  const [scalar, next] = parseFlowScalar(s, i, '');
+  return [unquoteProviderScalar(scalar), next];
+}
+
+// parseFlowScalar reads a quoted or plain flow scalar. A plain one ends at
+// `,`, `}` or `]`, and at `stop` followed by whitespace (a mapping key's `:`,
+// which leaves `http://` inside a value intact).
+function parseFlowScalar(s, i, stop) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '"' || s[i] === "'") {
+    const q = s[i];
+    const end = s.indexOf(q, i + 1);
+    if (end < 0) return [s.slice(i), s.length];
+    return [s.slice(i, end + 1), end + 1];
+  }
+  let j = i;
+  while (j < s.length && !',}]'.includes(s[j]) &&
+    !(stop && s[j] === stop && (j + 1 >= s.length || /[\s,}\]]/.test(s[j + 1])))) j++;
+  return [s.slice(i, j).trim(), j];
+}
+
+function parseFlowMapping(text) {
+  try {
+    const [value] = parseFlowValue(text.replace(/\s+#[^\n]*/g, ''), 0);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (_) { return null; }
+}
+
+// ompProviderDefsFromYaml returns { providerId: { field: value } } from omp's
+// models.yml: a top-level `providers:` mapping (key quoted or not), each
+// provider a key at one indent whose fields sit at the first deeper indent,
+// or an inline flow mapping on the provider line, or the whole `providers:`
+// value written as one flow mapping. Only the provider's own top-level fields
+// are kept; nested lists (models:) are not walked.
+function ompProviderDefsFromYaml(text) {
+  const defs = {};
+  const lines = text.split('\n').map(l => l.replace(/\r$/, ''));
+  let inProviders = false;
+  let childIndent = -1;
+  let fieldIndent = -1;
+  let current = '';
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      const top = /^["']?providers["']?\s*:\s*(.*)$/.exec(line);
+      inProviders = !!top;
+      current = '';
+      childIndent = -1;
+      if (top && top[1].trim().startsWith('{')) {
+        // `providers: { ... }`, possibly spanning the following indented lines.
+        let flow = top[1];
+        while (n + 1 < lines.length && /^\s/.test(lines[n + 1])) flow += '\n' + lines[++n];
+        const parsed = parseFlowMapping(flow);
+        if (parsed) Object.assign(defs, parsed);
+        inProviders = false;
+      }
+      continue;
+    }
+    if (!inProviders) continue;
+    if (childIndent < 0) childIndent = indent;
+    if (indent === childIndent) {
+      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(?:\s+(.*))?$/.exec(trimmed);
+      current = m ? unquoteProviderScalar(m[1]) : '';
+      fieldIndent = -1;
+      if (!current) continue;
+      const rest = m[2] ? m[2].trim() : '';
+      if (rest.startsWith('{')) {
+        let flow = rest;
+        while (n + 1 < lines.length && (lines[n + 1].length - lines[n + 1].trimStart().length) > childIndent) flow += '\n' + lines[++n];
+        defs[current] = parseFlowMapping(flow) || {};
+        current = '';
+      } else {
+        defs[current] = defs[current] || {};
+      }
+      continue;
+    }
+    if (!current || indent < childIndent) continue;
+    if (fieldIndent < 0) fieldIndent = indent;
+    if (indent !== fieldIndent) continue;
+    const f = /^("[^"]*"|'[^']*'|[^\s:#][^:#]*?)\s*:(?:\s+(.*?))?\s*$/.exec(trimmed);
+    if (!f) continue;
+    defs[current][unquoteProviderScalar(f[1])] = unquoteProviderScalar((f[2] || '').replace(/(^|\s+)#.*$/, ''));
+  }
+  return defs;
+}
+
+// ompProviderDefs parses one provider config file's text: JSON first (a
+// models.json, or a models.yml written as JSON, which YAML accepts), else
+// the YAML subset above. {} when nothing parses.
+function ompProviderDefs(text) {
+  try {
+    const parsed = JSON.parse(text);
+    const providers = parsed && typeof parsed === 'object' ? parsed.providers : null;
+    return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {};
+  } catch (_) {}
+  try { return ompProviderDefsFromYaml(text); } catch (_) { return {}; }
+}
+
+function providerDefHasEndpoint(def) {
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return false;
+  return Object.keys(def).some(k => OMP_PROVIDER_ENDPOINT_KEY.test(k) &&
+    typeof def[k] === 'string' && unquoteProviderScalar(def[k]) !== '');
+}
+
+// ompRoutedProviders returns the lowercased ids of the providers omp's
+// provider config (models.yml, models.yaml and models.json under
+// OMP_AGENT_DIR, #23794) defines with their own non-empty endpoint, however
+// that endpoint key is spelled: user-defined endpoints, so a model served
+// through one is a router alias. Only the provider ids and their endpoint
+// fields are looked at; apiKey and headers are never used.
+function ompRoutedProviders() {
+  const out = new Set();
+  for (const name of OMP_PROVIDER_CONFIG_FILES) {
+    const text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
+    if (text === null) continue;
+    const defs = ompProviderDefs(text);
+    for (const id of Object.keys(defs)) {
+      if (providerDefHasEndpoint(defs[id])) out.add(String(id).trim().toLowerCase());
+    }
+  }
+  return out;
+}
+
+// piRoutedProvider says whether pi's models.json defines `provider` as a
+// custom provider with its own non-empty `baseUrl` (#23358). Only that key is
+// read; the provider's apiKey and headers are never touched.
+function piRoutedProvider(provider) {
+  const dir = PI_ENV.PI_CODING_AGENT_DIR || path.join(PI_ENV.HOME || MODEL_DETECT_HOME, '.pi', 'agent');
+  const text = readProviderConfig(path.join(dir, 'models.json'));
+  if (text === null) return false;
+  let models;
+  try { models = JSON.parse(text); } catch (_) { return false; }
+  const providers = models && typeof models.providers === 'object' && models.providers ? models.providers : {};
+  const def = Object.prototype.hasOwnProperty.call(providers, provider) ? providers[provider] : null;
+  return !!(def && typeof def === 'object' && typeof def.baseUrl === 'string' && def.baseUrl.trim());
+}
+
+// modelIsRouterAlias says whether `model` resolves through a user-defined
+// provider or endpoint (#23358): every litellm selection (an inference route
+// by definition), an omp selection whose provider omp's provider config
+// (models.yml, models.yaml or models.json, #23794) defines with its own
+// endpoint, or a pi selection whose provider models.json defines with one.
+// Decided from the provider definition, never from the model's name.
+function modelIsRouterAlias(model) {
+  if (BACKEND === 'litellm') return true;
+  if (BACKEND === 'omp') {
+    const slash = model.indexOf('/');
+    return slash > 0 && ompRoutedProviders().has(model.slice(0, slash).toLowerCase());
+  }
+  if (BACKEND === 'pi') return PI_SELECTION.valid && piRoutedProvider(PI_SELECTION.provider);
+  return false;
+}
+
+// litellmRecordedUpstream reads the model the LiteLLM route's own responses
+// named (#23358): litellm runs the claude binary, whose transcript records
+// each response's `model` field. Only a transcript written since this relay
+// started counts (bounded like newestCodexRollout, #21736), and only for the
+// alias AGENT_MODEL names; anything else is { forModel: '', model: '' }.
+function litellmRecordedUpstream() {
+  const none = { forModel: '', model: '' };
+  if (!MODEL) return none;
+  try {
+    const newest = newestByMtime(claudeTranscriptFiles());
+    if (!newest || fs.statSync(newest).mtimeMs < Date.parse(relayStartedAt)) return none;
+    for (const obj of tailLinesReversed(newest)) {
+      const up = obj && obj.message && obj.message.model;
+      if (looksLikeModelName(up)) return { forModel: MODEL, model: sanitizeDeclaredValue(up) };
+    }
+  } catch (_) {}
+  return none;
+}
+
+// reportedModelSource is the provenance of the model sent to the hub
+// (#23358): router_alias when the selection resolves through a user-defined
+// provider, else observed when the CLI's own records name it (a session
+// record, or omp's startup fallback warning and agy's model footer, both the
+// CLI's own report of what it runs) or the observed prewalk handoff, else
+// configured when it comes only from AGENT_MODEL or a config file, else
+// unknown. Like reportedEffortSource, the model and its source come from the
+// same precedence, so they always agree.
+function reportedModelSource() {
+  const model = effectiveModel();
+  if (!model) return MODEL_SOURCE_UNKNOWN;
+  let routed = false;
+  try { routed = modelIsRouterAlias(model); } catch (_) {}
+  if (routed) return MODEL_SOURCE_ROUTER_ALIAS;
+  if (detectedPrewalkHandoff && model === detectedPrewalkHandoff) return MODEL_SOURCE_OBSERVED;
+  if (MODEL && model === MODEL) return MODEL_SOURCE_CONFIGURED;
+  if (model === detectedModel) {
+    if (detectedModelSource === 'config') return MODEL_SOURCE_CONFIGURED;
+    if (detectedModelSource) return MODEL_SOURCE_OBSERVED;
+  }
+  return MODEL_SOURCE_UNKNOWN;
+}
+
+// modelSourceFields returns model_source and, for a router alias whose
+// recorded response metadata names a different upstream model, resolved_model
+// (#23358). Both additive: an older hub ignores them, and resolved_model is
+// omitted whenever it is not known, never guessed from the alias.
+function modelSourceFields() {
+  const source = reportedModelSource();
+  const out = { model_source: source };
+  if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
+  const model = effectiveModel();
+  const up = detectedUpstream.model;
+  // #23795: with no recorded upstream, the opt-in router request log may
+  // name it; routerUsageResolvedFields is {} when that adapter is off.
+  if (!up || detectedUpstream.forModel !== model) return Object.assign(out, routerUsageResolvedFields(model));
+  const slash = model.indexOf('/');
+  const bare = slash > 0 ? model.slice(slash + 1) : model;
+  if (up !== model && up !== bare) out.resolved_model = up;
+  return out;
+}
+
+// --- Router request-log adapters (#23795) -----------------------------------
+//
+// A router combo (9router/hive-free) often answers with the alias in the
+// response's own `model` field, so the CLI's records cannot say which upstream
+// served it. The router's own request log can. This is opt-in: nothing is read
+// unless AGENT_ROUTER_USAGE_URL names the contributor's local router AND the
+// relay owns the log: AGENT_ROUTER_USAGE_EXCLUSIVE=1 declares the router
+// serves only this relay; AGENT_ROUTER_USAGE_CALLER=name instead counts
+// only records naming that caller. Without ownership a shared router's
+// busiest model is usually another client's, so nothing is fetched at all.
+//
+// Each fetched page is downloaded whole (9Router redacts request/response
+// payloads server-side; the rest of each record still arrives), then only
+// five fields per request are extracted: the served `model`, `timestamp`,
+// `id` (to count each request once across pages), `status` and `caller`.
+// Nothing else is stored, logged or forwarded, and the page is dropped as
+// soon as those fields are taken from it. Extraction after download is not
+// privacy at the source: a metadata-only router endpoint would be, and the
+// caller filter above is shaped to use one when a router offers it.
+//
+// One adapter per router. Each says how to build a request for the log since
+// a time, which header carries the optional key, how to find the entry list in
+// a page, and how to take the three fields from one entry. OmniRouter or
+// LiteLLM (/spend/logs) can be added here the same way.
+const ROUTER_USAGE_ADAPTERS = {
+  '9router': {
+    // 9Router's dashboard request log; /api/usage is open on a local router
+    // unless its dashboard login is required, when the key is the auth_token.
+    path: '/api/usage/request-details',
+    pageSize: 100,
+    query: (sinceIso, page) => ({ startDate: sinceIso, page: String(page), pageSize: '100' }),
+    authHeaders: (key) => ({ Cookie: `auth_token=${key}` }),
+    entries: (doc) => (doc && Array.isArray(doc.details) ? doc.details : null),
+    entryFields: (e) => (e && typeof e === 'object' ? { model: e.model, timestamp: e.timestamp, id: e.id, status: e.status, caller: e.caller } : null),
+    pagination: (doc) => (doc && doc.pagination && typeof doc.pagination === 'object' ? doc.pagination : null),
+  },
+};
+const ROUTER_USAGE_KIND = (process.env.AGENT_ROUTER_USAGE_KIND || '9router').trim().toLowerCase();
+const ROUTER_USAGE_ADAPTER = Object.prototype.hasOwnProperty.call(ROUTER_USAGE_ADAPTERS, ROUTER_USAGE_KIND)
+  ? ROUTER_USAGE_ADAPTERS[ROUTER_USAGE_KIND] : null;
+const ROUTER_USAGE_URL = (process.env.AGENT_ROUTER_USAGE_URL || '').trim();
+const ROUTER_USAGE_KEY = (process.env.AGENT_ROUTER_USAGE_KEY || '').trim();
+// The provider id a model alias must carry (`<provider>/<alias>`) to belong
+// to this router: the adapter's own name unless the contributor named the
+// provider differently in the CLI's config.
+const ROUTER_USAGE_PROVIDER = ((process.env.AGENT_ROUTER_PROVIDER || '').trim() || ROUTER_USAGE_KIND).toLowerCase();
+// Ownership of the router log: EXCLUSIVE declares this router serves only
+// this relay; CALLER names this relay in records that carry a caller.
+// Neither set: the log is shared or unidentifiable, its busiest model is
+// likely another client's, and nothing is read.
+const ROUTER_USAGE_EXCLUSIVE = process.env.AGENT_ROUTER_USAGE_EXCLUSIVE === '1';
+const ROUTER_USAGE_CALLER = (process.env.AGENT_ROUTER_USAGE_CALLER || '').trim();
+const ROUTER_USAGE_SUCCESS_STATUSES = new Set(['success', 'ok', 'completed', 'succeeded', 'done']);
+const ROUTER_USAGE_TIMEOUT_MS = 3000;
+const ROUTER_USAGE_MAX_BYTES = 4 * 1024 * 1024;
+const ROUTER_USAGE_MAX_PAGES = 5;
+const ROUTER_USAGE_MIN_INTERVAL_MS = 15000;
+
+// The last reading, scoped to the task and alias it was read for, so it is
+// never reported for another task or after a model switch.
+let routerServed = { taskStartedAt: '', forModel: '', model: '' };
+// The in-flight read and the throttle are keyed on the task they belong to,
+// so a read left over from the previous task never blocks the next task's
+// first read.
+let routerUsageInFlight = null; // { taskStartedAt, promise }
+let routerUsageLastAt = 0;
+let routerUsageLastTask = '';
+const warnedRouterUsage = new Set();
+
+function routerUsageOwned() {
+  return ROUTER_USAGE_EXCLUSIVE || !!ROUTER_USAGE_CALLER;
+}
+
+function routerUsageEnabled() {
+  return !!(ROUTER_USAGE_URL && ROUTER_USAGE_ADAPTER && routerUsageOwned());
+}
+
+// routerAliasBelongsToRouter says whether `model` is `<provider>/<alias>`
+// with the provider this router is configured as.
+function routerAliasBelongsToRouter(model) {
+  const slash = typeof model === 'string' ? model.indexOf('/') : -1;
+  return slash > 0 && model.slice(0, slash).toLowerCase() === ROUTER_USAGE_PROVIDER;
+}
+
+// routerUsageEntries takes { model, at, id, status, caller } of each request
+// in one parsed log page through the adapter, reading nothing else, and
+// drops entries with no usable model or timestamp.
+function routerUsageEntries(adapter, doc) {
+  const list = adapter.entries(doc);
+  if (!list) return null;
+  const out = [];
+  for (const raw of list) {
+    const f = adapter.entryFields(raw);
+    if (!f) continue;
+    const model = sanitizeDeclaredValue(typeof f.model === 'string' ? f.model : '');
+    const at = typeof f.timestamp === 'string' || typeof f.timestamp === 'number' ? new Date(f.timestamp).getTime() : NaN;
+    if (!looksLikeModelName(model) || !Number.isFinite(at)) continue;
+    const status = typeof f.status === 'string' ? f.status.trim().toLowerCase() : '';
+    const caller = sanitizeDeclaredValue(typeof f.caller === 'string' ? f.caller : '');
+    out.push({ model, at, id: typeof f.id === 'string' || typeof f.id === 'number' ? String(f.id) : '', status, caller });
+  }
+  return out;
+}
+
+// routerUsageServedModel picks the upstream that served the most successful
+// requests of `alias` since `sinceMs`, counting each request id once and
+// only this relay's own requests when `caller` is given. A tie goes to the
+// one that served most recently. The alias itself (with or without its
+// provider) is never an upstream. '' when nothing qualifies. The served
+// model is reported exactly as recorded: 9Router model ids already carry
+// any upstream namespace, so prefixing the routing provider would
+// double-prefix them and split fleet stats against the transcript path.
+function routerUsageServedModel(entries, sinceMs, alias, caller) {
+  const wantCaller = typeof caller === 'string' ? caller : '';
+  const usable = entries.filter((e) => {
+    if (wantCaller && e.caller !== wantCaller) return false;
+    const st = typeof e.status === 'string' ? e.status.trim().toLowerCase() : '';
+    return !st || ROUTER_USAGE_SUCCESS_STATUSES.has(st);
+  });
+  const slash = alias.indexOf('/');
+  const bare = slash > 0 ? alias.slice(slash + 1) : alias;
+  const seen = new Set();
+  const counts = new Map();
+  for (const e of usable) {
+    if (e.at < sinceMs || e.model === alias || e.model === bare) continue;
+    if (e.id) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+    }
+    const c = counts.get(e.model) || { n: 0, last: 0 };
+    c.n++;
+    if (e.at > c.last) c.last = e.at;
+    counts.set(e.model, c);
+  }
+  let best = '';
+  let bestC = null;
+  for (const [model, c] of counts) {
+    if (!bestC || c.n > bestC.n || (c.n === bestC.n && c.last > bestC.last)) { best = model; bestC = c; }
+  }
+  return best;
+}
+
+// routerUsagePagination returns the adapter's page-continuation info for
+// one parsed log page, or null when the adapter does not expose it (the
+// caller then falls back to the raw page length).
+function routerUsagePagination(adapter, doc) {
+  if (!adapter || typeof adapter.pagination !== 'function') return null;
+  try {
+    const pg = adapter.pagination(doc);
+    return pg && typeof pg === 'object' ? pg : null;
+  } catch (_) { return null; }
+}
+
+// routerUsageGet fetches one log page as parsed JSON, or null on any failure:
+// a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
+// or one that does not parse. The body is never logged.
+function routerUsageGet(url, headers) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    let req;
+    try {
+      const mod = url.protocol === 'https:' ? https : http;
+      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, timeout: ROUTER_USAGE_TIMEOUT_MS }, (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          finish(null);
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish(null); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
+        });
+        res.on('error', () => finish(null));
+      });
+    } catch (_) { finish(null); return; }
+    req.on('timeout', () => { req.destroy(); finish(null); });
+    req.on('error', () => finish(null));
+  });
+}
+
+// routerUsageUrl builds the adapter's log URL for one page: the adapter's own
+// path when AGENT_ROUTER_USAGE_URL names only the router, else that path as is.
+function routerUsageUrl(adapter, sinceIso, page) {
+  const url = new URL(ROUTER_USAGE_URL);
+  if (url.pathname === '' || url.pathname === '/') url.pathname = adapter.path;
+  for (const [k, v] of Object.entries(adapter.query(sinceIso, page))) url.searchParams.set(k, v);
+  return url;
+}
+
+// refreshRouterServedModel reads the router's log for the current task and
+// keeps the most-used upstream for `model`. Off unless enabled, and only for
+// a router_alias of this router while a task runs. Fire-and-forget: the
+// caller never waits, a failure keeps no new reading, and at most one read
+// runs at a time, ROUTER_USAGE_MIN_INTERVAL_MS apart. Returns the promise so
+// tests can await it.
+// `force` (the terminal report) bypasses the throttle and waits out a read
+// already running for this task, so the read it starts is a fresh one.
+function refreshRouterServedModel(model, { force = false } = {}) {
+  if (!routerUsageEnabled() || !currentTaskStartedAt) return Promise.resolve();
+  if (!routerAliasBelongsToRouter(model)) return Promise.resolve();
+  const sinceIso = currentTaskStartedAt;
+  const sinceMs = Date.parse(sinceIso);
+  if (!Number.isFinite(sinceMs)) return Promise.resolve();
+  if (routerUsageInFlight && routerUsageInFlight.taskStartedAt === sinceIso) {
+    if (!force) return Promise.resolve();
+    return routerUsageInFlight.promise.then(() => refreshRouterServedModel(model, { force }));
+  }
+  if (!force && routerUsageLastTask === sinceIso && Date.now() - routerUsageLastAt < ROUTER_USAGE_MIN_INTERVAL_MS) return Promise.resolve();
+  let source = '';
+  try { source = reportedModelSource(); } catch (_) {}
+  if (source !== MODEL_SOURCE_ROUTER_ALIAS) return Promise.resolve();
+  routerUsageLastAt = Date.now();
+  routerUsageLastTask = sinceIso;
+  const adapter = ROUTER_USAGE_ADAPTER;
+  const headers = ROUTER_USAGE_KEY ? adapter.authHeaders(ROUTER_USAGE_KEY) : {};
+  const run = (async () => {
+    const entries = [];
+    for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
+      let url;
+      try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
+      const doc = await routerUsageGet(url, headers);
+      const got = routerUsageEntries(adapter, doc);
+      if (!got) return null;
+      entries.push(...got);
+      const pg = routerUsagePagination(adapter, doc);
+      if (pg && (typeof pg.hasNext === 'boolean' || typeof pg.totalPages === 'number')) {
+        const totalPages = typeof pg.totalPages === 'number' ? pg.totalPages : null;
+        if (totalPages !== null && totalPages > ROUTER_USAGE_MAX_PAGES) return null;
+        const hasNext = typeof pg.hasNext === 'boolean' ? pg.hasNext : totalPages > page;
+        if (!hasNext) return entries;
+        continue;
+      }
+      const rawList = adapter.entries(doc);
+      if (adapter.pageSize > (Array.isArray(rawList) ? rawList.length : got.length)) return entries;
+      continue;
+    }
+    return null;
+  })().then((entries) => {
+    if (!entries) {
+      const key = `${ROUTER_USAGE_KIND} unreachable`;
+      if (!warnedRouterUsage.has(key)) {
+        warnedRouterUsage.add(key);
+        console.error(`Router request log (${ROUTER_USAGE_KIND}) could not be read; reporting no resolved_model from it (#23795)`);
+      }
+      return;
+    }
+    // A task switch or a model change while the read ran makes it stale.
+    if (currentTaskStartedAt !== sinceIso) return;
+    const served = routerUsageServedModel(entries, sinceMs, model, ROUTER_USAGE_CALLER);
+    if (served) {
+      if (served !== routerServed.model || routerServed.taskStartedAt !== sinceIso) {
+        console.log(`Router request log (${ROUTER_USAGE_KIND}): ${model} served by ${served}`);
+      }
+      routerServed = { taskStartedAt: sinceIso, forModel: model, model: served };
+    }
+  }).catch(() => {}).finally(() => { if (routerUsageInFlight && routerUsageInFlight.promise === run) routerUsageInFlight = null; });
+  routerUsageInFlight = { taskStartedAt: sinceIso, promise: run };
+  return run;
+}
+
+// routerUsageResolvedFields returns { resolved_model } from the router log
+// reading for `model` in the current task, else {} (disabled, unreachable,
+// another task, another alias, or an alias of another router).
+function routerUsageResolvedFields(model) {
+  if (!routerUsageEnabled() || !currentTaskStartedAt) return {};
+  if (!routerAliasBelongsToRouter(model)) return {};
+  const r = routerServed;
+  if (!r.model || r.taskStartedAt !== currentTaskStartedAt || r.forModel !== model) return {};
+  return { resolved_model: r.model };
+}
+
 // progressModelFields returns the optional model/effort fields piggybacked on
 // periodic task_progress reports, so the hub can track a mid-session model
-// switch. Empty values are omitted entirely (an older hub ignores the fields).
+// switch. An empty model is omitted entirely (an older hub ignores the
+// fields), and agy says it is unknown (modelStateFields); the effort is
+// always reported, as `default` when none is known.
 function progressModelFields() {
   const out = {};
   const model = effectiveModel();
-  const effort = effectiveReasoningEffort();
   if (model) out.model = model;
-  if (effort) out.reasoning_effort = effort;
-  Object.assign(out, advisorFields());
+  Object.assign(out, modelStateFields(model));
+  out.reasoning_effort = reportedReasoningEffort();
+  // #22390: the provenance travels beside the value; an older hub ignores
+  // it, and an older relay omitting it reads as unknown hub-side.
+  out.reasoning_effort_source = reportedEffortSource();
+  // #23358: the model's provenance, and the upstream a router alias resolved
+  // to when its responses recorded one. Additive; an older hub ignores them.
+  Object.assign(out, modelSourceFields());
+  Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
+  // #23658: OOM kills and memory stalls seen during this task.
+  Object.assign(out, containerMemoryFields());
   return out;
 }
 
@@ -5441,8 +7464,58 @@ const HEADLESS_BACKENDS = {
   // no --model flag — the model is LLM_MODEL in the environment, which
   // headlessChildEnv() derives from AGENT_MODEL (see NO_MODEL_FLAG_BACKENDS).
   openhands: { flag: ['--headless', '-t'] },
+  // qwen: Qwen Code 0.30.0 treats a positional prompt as one-shot by
+  // default ("Defaults to one-shot; use -i/--prompt-interactive for
+  // interactive", qwen --help), so no one-shot token precedes the prompt:
+  // the argv is perm flags, --model, then the prompt positional. Verified
+  // against @qwen-code/qwen-code 0.30.0: an invalid --approval-mode value
+  // exits 1 listing the accepted choices, and a run with no credential
+  // selected fails before any task work. Headless-only: hive has no
+  // interactive-tmux wiring for qwen, so it joins HEADLESS_ONLY_BACKENDS.
+  qwen: { flag: [] },
+  // crush: Crush's documented one-shot sub-command (crush v1.0.0 run
+  // --help). `run` owns -m/--model and -y/--yolo, so flagsAfterCommand
+  // puts perm and model flags after it. Headless-only: hive has no
+  // interactive-tmux wiring for crush, so it joins HEADLESS_ONLY_BACKENDS.
+  crush: { flag: 'run', flagsAfterCommand: true },
+  // droid exec: Factory Droid's non-interactive sub-command ("Run
+  // non-interactively (for scripts/automation)", droid exec --help).
+  // --model and --auto exist only on exec, validated against @factory/cli
+  // 1.33.0: an invalid --auto value exits 1 listing low, medium, high, and
+  // a missing credential fails fast naming FACTORY_API_KEY. --auto and
+  // --skip-permissions-unsafe are mutually exclusive; hive wires only
+  // --auto high and never the skip flag. Headless-only: it joins
+  // HEADLESS_ONLY_BACKENDS.
+  droid: { flag: 'exec', flagsAfterCommand: true },
+  // codewhale exec: Codewhale's non-interactive prompt ("Run a
+  // non-interactive prompt"). exec --auto is the unattended flag
+  // (automatic approvals and Full Access, no shell sandbox); an invalid
+  // boolean value exits 2 (verified against codewhale 0.10.5). The valued
+  // --permission-mode flag behaves the same way. flagsAfterCommand because
+  // exec owns --model/--auto parsing. Headless-only.
+  codewhale: { flag: 'exec', flagsAfterCommand: true },
+  // kiro-cli chat: the one-shot shape is chat with INPUT positional. The
+  // engine is pinned to v3 in the spec tokens because selection is
+  // stateful (v2 when --no-interactive is present alone in some flows, v3
+  // with --trust-all-tools); pinning keeps every run reproducible.
+  // --trust-all-tools is the unattended flag (invalid boolean value exits
+  // 2, verified against kiro-cli 3.10.2). Binary is kiro-cli, backend kiro.
+  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true },
+  // grok -p: Grok Build's single-turn headless mode ("-p/--single:
+  // single-turn, prints response to stdout, exits", bundled user guide).
+  // --permission-mode bypassPermissions is the unattended flag and rejects
+  // invalid values with exit 2 (verified against grok 1.0.112).
+  // Headless-only: no interactive-tmux wiring for grok.
+  grok: { flag: '-p' },
+  // hermes -z: Hermes Agent's one-shot mode ("send a single prompt and
+  // print ONLY the final response text... Intended for scripts/pipes",
+  // hermes --help). Approvals are auto-bypassed in -z by design; --yolo is
+  // the explicit unattended flag and rejects an invalid value with exit 2
+  // (verified against hermes-agent 0.19.0). The prompt is the value of -z,
+  // which the generic argv builder appends last. Headless-only: hive has
+  // no interactive-tmux wiring for hermes.
+  hermes: { flag: '-z' },
 };
-
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.
 function headlessSupportsBackend() {
@@ -5471,7 +7544,7 @@ function buildHeadlessArgv(prompt) {
   const reasoningArgs = BACKEND === 'codex' && REASONING_EFFORT ? ['-c', `model_reasoning_effort="${REASONING_EFFORT}"`] : [];
   // Same --model/--effort pairing the interactive launch enforces, so headless
   // agy honors the configured model instead of silently falling back.
-  const agyEffortArgs = BACKEND === 'agy' && modelArgs.length ? ['--effort', agyEffort] : [];
+  const agyEffortArgs = BACKEND === 'agy' && modelArgs.length && agyTakesEffortFlag() ? ['--effort', agyEffort] : [];
   // spec.flag is a single token for most backends, or an array of leading
   // tokens for backends needing a sub-command plus a flag (goose). Normalize
   // to an array so both shapes spread the same way ahead of the prompt.
@@ -5545,7 +7618,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields() };
 }
 
 function taskDisplay(task) {
@@ -5658,6 +7731,136 @@ function fixPRLabel(task) {
   return prs.map(p => `${sanitizeHubText(p.repo)}#${p.number}`).join(', ');
 }
 
+// fixPRKeys names the canonical PRs a fix task works on (owner/repo#N), so two
+// task IDs for the same PR are recognised as one unit of work.
+function fixPRKeys(task) {
+  if (!task || task.kind !== FIX_PR_KIND) return [];
+  const prs = Array.isArray(task.fix_prs) && task.fix_prs.length ? task.fix_prs : [{ repo: task.repo, number: task.number }];
+  return prs
+    .filter(p => p && p.repo && p.number)
+    .map(p => `${String(p.repo).toLowerCase()}#${p.number}`);
+}
+
+function fixPRsOverlap(a, b) {
+  const keys = new Set(fixPRKeys(a));
+  return keys.size > 0 && fixPRKeys(b).some(k => keys.has(k));
+}
+
+// activeFixWorkerFor returns the running fix (parallel child or primary task)
+// that already works on one of msg's PRs, or null.
+function activeFixWorkerFor(msg) {
+  for (const entry of parallelFixes.values()) {
+    if (fixPRsOverlap(entry.task, msg)) return entry.task;
+  }
+  if (currentTask && fixPRsOverlap(currentTask, msg)) return currentTask;
+  return null;
+}
+
+const RED_CHECK_STATE = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE|STALE)$/;
+
+function queuedFixSkipReason(pr, readPR) {
+  const ciOnly = !pr.review_asks?.length && (pr.failing_checks?.length ||
+    /^(?:(?:optional-|required-)?check-failing(?::|$)|(?:check|status)-(?:failure|error|timed_out|cancelled|action_required|startup_failure|stale)$)/.test(pr.reason || ''));
+  if (!pr.head_sha && !ciOnly) return '';
+  const meta = readPR('view', ciOnly ? 'state,headRefOid,statusCheckRollup' : 'state,headRefOid');
+  if (meta.state === 'MERGED' || meta.state === 'CLOSED') return 'fix_pr_closed';
+  if (!meta.headRefOid || meta.state !== 'OPEN') return 'fix_pr_state_unverified';
+  if (pr.head_sha && meta.headRefOid.toLowerCase() !== pr.head_sha.toLowerCase()) return 'fix_pr_head_moved';
+  if (!ciOnly) return '';
+
+  const checks = meta.statusCheckRollup;
+  if (!Array.isArray(checks)) return 'fix_pr_state_unverified';
+  if (checks.some(c => RED_CHECK_STATE.test(c.conclusion || c.state))) return '';
+  if (checks.length < 100) return 'fix_pr_no_failing_checks';
+
+  // `pr view` only requests 100 contexts; `pr checks` paginates. Its result
+  // is a separate read, so confirm a red result still belongs to this head.
+  const all = readPR('checks', 'bucket');
+  if (!all.some(c => c.bucket === 'fail' || c.bucket === 'cancel')) return 'fix_pr_no_failing_checks';
+  return readPR('view', 'headRefOid').headRefOid === meta.headRefOid ? '' : 'fix_pr_head_moved';
+}
+
+// A queued assignment (including its prompt) is one unit. Return it to its
+// issuing hub rather than run any of its PRs on obsolete instructions.
+function declineObsoleteFix(task, hub) {
+  if (refuseOutOfScopeAssignment(hub, task)) return true;
+  if (task.forge && task.forge !== 'github') return false;
+  const targets = Array.isArray(task.fix_prs) && task.fix_prs.length ? task.fix_prs : [task];
+  const deadline = Date.now() + 5000; // Bound the whole batch, not each gh call.
+  for (const pr of targets) {
+    const host = process.env.GH_HOST || 'github.com';
+    const repoID = canonicalRepositoryID(`github/${task.host || host}/${pr.repo}`);
+    if (hub.repoScope != null && !hub.repoScope.includes(repoID)) {
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'out_of_contributor_scope' });
+      return true;
+    }
+    let reason;
+    try {
+      if (!repoID || (task.host && task.host !== host) || !/^[1-9]\d*$/.test(String(pr.number))) throw new Error();
+      reason = queuedFixSkipReason(pr, (cmd, fields) => {
+        const timeout = deadline - Date.now();
+        if (timeout <= 0) throw new Error();
+        return JSON.parse(execFileSync('gh', ['pr', cmd, String(pr.number), '--repo', pr.repo, '--json', fields], {
+          encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'],
+          env: task.github_token ? { ...process.env, GH_TOKEN: task.github_token } : process.env,
+        }));
+      });
+    } catch (_) {
+      reason = 'fix_pr_state_unverified';
+    }
+    if (reason) {
+      console.log(`Skipping queued fix-pr ${sanitizeHubText(pr.repo)}#${pr.number}: ${reason}`);
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, repo: pr.repo, number: pr.number, reason });
+      return true;
+    }
+  }
+  return false;
+}
+
+// releaseHeldFixes dispatches held fixes whose PR no longer has an active
+// worker. With a primary running each goes through the interrupt path again;
+// otherwise it is deferred so it runs before the next `ready`.
+function releaseHeldFixes(hub) {
+  let deferredAny = false;
+  for (const held of heldFixes.slice()) {
+    if (activeFixWorkerFor(held.task)) continue;
+    if (deferredFixes.some(d => fixPRsOverlap(d.task, held.task))) continue;
+    if (preemptingFix && fixPRsOverlap(preemptingFix, held.task)) continue;
+    heldFixes.splice(heldFixes.indexOf(held), 1);
+    if (currentTask) {
+      if (declineObsoleteFix(held.task, held.hub)) continue;
+      handleFixPRInterrupt(held.task, held.hub);
+    } else {
+      deferredFixes.push(held);
+      deferredAny = true;
+    }
+  }
+  return deferredAny;
+}
+
+// fixPRIdentity is the PR set a fix-pr task works on, order-independent, so
+// a replayed assignment can be told apart from a different PR that arrived
+// under a reused task ID.
+function fixPRIdentity(task) {
+  const prs = Array.isArray(task && task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs : [{ repo: task && task.repo, number: task && task.number }];
+  return prs.map(p => `${String((p && p.repo) || '').toLowerCase()}#${Number(p && p.number) || 0}`).sort().join(',');
+}
+
+// fixPRHeldTask returns the fix-pr task this relay already holds under
+// taskId (parallel child, deferred, held behind a same-PR worker, or
+// preempting the pane), or null.
+function fixPRHeldTask(taskId) {
+  const parallel = parallelFixes.get(taskId);
+  if (parallel) return parallel.task;
+  const deferred = deferredFixes.find(d => d.task.task_id === taskId);
+  if (deferred) return deferred.task;
+  const heldBehind = heldFixes.find(h => h.task.task_id === taskId);
+  if (heldBehind) return heldBehind.task;
+  if (preemptingFix && preemptingFix.task_id === taskId) return preemptingFix;
+  return null;
+}
+
 function fixPRWorkspaceDir(task) {
   const safe = String(task.task_id || Date.now()).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
   return path.join(TASK_WORKSPACE_DIR, `.hive-fix-${safe}`);
@@ -5683,9 +7886,47 @@ function fixPRRunningWhere(taskId) {
 // handleFixPRInterrupt decides spawn / preempt / defer for a fix-pr task that
 // arrived while currentTask is running.
 function handleFixPRInterrupt(msg, hub) {
+  // Identity check FIRST (#22175): a hub restart can reuse a task ID for a
+  // different PR. That must be rejected (so the hub requeues it), while a
+  // true reconnect replay of the same logical dispatch is ignored. Only after
+  // that do we fall back to the location-only duplicate check, which also
+  // covers a duplicate of the primary task.
+  const held = fixPRHeldTask(msg.task_id);
+  if (held) {
+    if (fixPRIdentity(held) === fixPRIdentity(msg)) {
+      // A reconnect replay of the same logical dispatch: already running.
+      const where = fixPRRunningWhere(msg.task_id);
+      console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already running it ${where || 'already'}`);
+      return;
+    }
+    // hivecommons/hive#22175: a hub restart reused this task ID for a
+    // different PR. Booking it as running would silently drop the new PR
+    // while the hub shows it in progress; reject it so the hub requeues it,
+    // and keep the surviving fix running under its own identity.
+    const reason = `task ID ${sanitizeHubText(msg.task_id)} already names a running fix for ${fixPRLabel(held)}; refusing to treat ${fixPRLabel(msg)} as a duplicate`;
+    console.warn(`Rejecting fix-pr ${fixPRLabel(msg)}: ${reason}`);
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, failure_kind: 'environment' });
+    return;
+  }
   const where = fixPRRunningWhere(msg.task_id);
   if (where) {
     console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already running it ${where}`);
+    return;
+  }
+  // One fix worker per PR (hivecommons/hive#22146): a fresh task ID for a PR
+  // that is already being fixed waits for that worker instead of starting a
+  // second one or preempting the primary.
+  const active = activeFixWorkerFor(msg);
+  if (active) {
+    heldFixes.push({ task: msg, hub });
+    sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+    console.log(`fix-pr ${fixPRLabel(msg)}: held until the active fix for the same PR (${sanitizeHubText(active.task_id)}) exits`);
+    return;
+  }
+  if ((preemptingFix && fixPRsOverlap(preemptingFix, msg)) || deferredFixes.some(d => fixPRsOverlap(d.task, msg))) {
+    deferredFixes.push({ task: msg, hub });
+    sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+    console.log(`fix-pr ${fixPRLabel(msg)}: queued behind the fix already accepted for the same PR`);
     return;
   }
   noteTaskAttemptStart(hub, msg);
@@ -5725,7 +7966,7 @@ function spawnParallelFix(msg, hub) {
   try {
     built = buildHeadlessArgv(resolveTaskPrompt(msg));
   } catch (e) {
-    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: e.message, failure_kind: 'environment' });
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: e.message, failure_kind: 'environment', failure_reason: 'container_or_toolchain' });
     return;
   }
   const dir = fixPRWorkspaceDir(msg);
@@ -5738,7 +7979,7 @@ function spawnParallelFix(msg, hub) {
   parallelFixes.set(msg.task_id, entry);
   let settled = false;
   let timeout = null;
-  const finish = (ok, reason) => {
+  const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
     if (timeout) clearTimeout(timeout);
@@ -5747,26 +7988,34 @@ function spawnParallelFix(msg, hub) {
     if (ok) {
       sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail });
     } else {
-      sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, tmux_output: outTail });
+      // #22321: classify the failure from the exit condition the caller knows
+      // (timeout, spawn) or, for a non-zero exit, from the session's own
+      // output tail — a plain agent failure stays unclassified, exactly as
+      // the primary task path.
+      const attribution = failOpts
+        ? classifyFailureAttribution(failOpts.kind, failOpts.failureReason, outTail)
+        : classifyFailureAttribution(undefined, undefined, outTail);
+      sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, failure_kind: attribution.kind, failure_reason: attribution.failureReason, tmux_output: outTail });
     }
     console.log(`fix-pr ${fixPRLabel(msg)}: parallel fix session ${ok ? 'completed' : 'failed: ' + reason}`);
+    if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   };
   timeout = setTimeout(() => {
     if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
-    finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`);
+    finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   let child;
   try {
-    child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv() });
+    child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv(msg) });
   } catch (e) {
-    finish(false, `spawn failed: ${e.message}`);
+    finish(false, `spawn failed: ${e.message}`, { kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
   entry.child = child;
   if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
   if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
-  child.on('error', err => finish(false, `spawn error: ${err.message}`));
+  child.on('error', err => finish(false, `spawn error: ${err.message}`, { kind: 'environment', failureReason: 'container_or_toolchain' }));
   if (child.stdin) {
     child.stdin.on('error', err => finish(false, `stdin error: ${err.code || 'write failed'}`));
     child.stdin.end(built.input);
@@ -5777,23 +8026,49 @@ function spawnParallelFix(msg, hub) {
   });
 }
 
+// preemptedTaskLabel names the primary task in the park/resume prompts. A
+// local PR review cycle (isLocalOnlyTask) carries `number: 0` and a
+// bookkeeping repo that is not its scope; formatting it as `repo#0` sends the
+// agent looking for an issue that does not exist (#23063).
+function preemptedTaskLabel(task) {
+  if (!task) return 'your current task';
+  if (isLocalOnlyTask(task)) return 'the PR review cycle you were running';
+  return `${sanitizeHubText(task.repo)}#${task.number}`;
+}
+
 // preemptInteractiveSession tells the primary agent, in its own pane, to park
 // its work and fix the PR first. The primary lease is untouched; completion
 // of the fix is read back from the pane markers.
 function preemptInteractiveSession(msg, hub) {
+  if (!writeTaskFooter(msg)) {
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Cannot update contributor footer setting', failure_kind: 'environment', failure_reason: 'container_or_toolchain' });
+    if (currentTask) failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
+    return;
+  }
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
-  const parked = currentTask ? `${sanitizeHubText(currentTask.repo)}#${currentTask.number}` : 'your current task';
+  const parked = preemptedTaskLabel(currentTask);
+  const parkNote = isLocalOnlyTask(currentTask)
+    ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
+    : 'commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it)';
   const prompt = [
     `INTERRUPT (hive fix-pr, preempt mode): one of your earlier PRs needs fixing before you continue.`,
-    `1. Park ${parked}: commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it).`,
+    `1. Park ${parked}: ${parkNote}.`,
     `2. ${resolveTaskPrompt(msg).trim()}`,
     `3. When the fix is pushed, print exactly this line on its own: ${FIX_PR_DONE_MARKER} ${msg.task_id}`,
     `   If you cannot fix it, print exactly: ${FIX_PR_FAILED_MARKER} ${msg.task_id} <short reason>`,
-    `4. Then resume ${parked} where you left off.`,
+    `4. Wait for the relay to tell you to resume ${parked}; do not resume immediately after printing the marker.`,
   ].join('\n');
   console.log(`fix-pr ${fixPRLabel(msg)}: preempting the primary task (no parallel capacity)`);
+  // #22997: the primary's own prompt may still be queued for a CLI that is
+  // coming up; the interrupt is about to take that single slot. Keep it so the
+  // primary is handed its instructions, not just told to resume, once the
+  // interrupt settles.
+  if (currentTask && pendingTask !== null && pendingTaskId === currentTask.task_id) {
+    displacedPrimaryPrompt = { text: pendingTask, taskId: pendingTaskId };
+    console.log(`fix-pr ${fixPRLabel(msg)}: the primary prompt for ${currentTask.task_id} has not reached the agent yet; it is delivered after the interrupt`);
+  }
   tmuxSendKeys(prompt);
 }
 
@@ -5824,19 +8099,41 @@ function settlePreemptingFix(ok, reason) {
   const fix = preemptingFix;
   if (!fix) return;
   preemptingFix = null;
+  if (currentTask && !writeTaskFooter(currentTask)) {
+    failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
+  } else if (!currentTask) {
+    clearTaskFooter();
+  }
   const hub = fix._hub || currentTaskHub() || hubs[activeHubIndex];
   if (ok) {
     sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(fix)}: agent reported the fix pushed (preempt mode)` });
   } else {
-    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason });
+    // The agent ran, was told to fix the PR, and reported it could not: work
+    // attempted and failed on its merits (#22321).
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason, failure_kind: 'task' });
   }
   console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
-      if (refuseOutOfScopeAssignment(next.hub, next.task)) continue;
+      if (declineObsoleteFix(next.task, next.hub)) continue;
       preemptInteractiveSession(next.task, next.hub);
       break;
+    }
+  }
+  releaseHeldFixes(hub);
+  if (currentTask && !preemptingFix) {
+    const displaced = displacedPrimaryPrompt;
+    displacedPrimaryPrompt = null;
+    if (displaced && displaced.taskId === currentTask.task_id) {
+      // The agent never received the primary assignment (#22997): a resume
+      // line would ask it to continue work it knows nothing about.
+      console.log(`Delivering the primary prompt for ${currentTask.task_id} that the interrupt displaced`);
+      tmuxSendKeys(`The fix interrupt is settled. Now start ${isLocalOnlyTask(currentTask) ? 'the PR review cycle' : preemptedTaskLabel(currentTask)}; its assignment follows.\n\n${displaced.text}`);
+    } else if (isLocalOnlyTask(currentTask)) {
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now, with the same repositories and instructions as its original prompt.`);
+    } else {
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now.`);
     }
   }
 }
@@ -5844,13 +8141,158 @@ function settlePreemptingFix(ok, reason) {
 // startDeferredFix dispatches the oldest deferred fix as the next task instead
 // of sending `ready`. Returns true when it took the slot.
 function startDeferredFix(hub, trigger) {
-  if (currentTask || !deferredFixes.length) return false;
-  const next = deferredFixes.shift();
-  const target = next.hub || hub;
-  console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
-  // Re-enter the ordinary assignment path: the hub still owns the task.
-  handleMessage(JSON.stringify(next.task), target);
-  return true;
+  if (currentTask) return false;
+  for (;;) {
+    releaseHeldFixes(hub);
+    const next = deferredFixes.shift();
+    if (!next) return false;
+    const target = next.hub || hub;
+    if (declineObsoleteFix(next.task, target)) continue;
+    console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
+    handleMessage(JSON.stringify(next.task), target);
+    return true;
+  }
+}
+
+// ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
+
+function batchFixOnlyReason() {
+  if (BATCH_CONFIG.fixOnlyAtStart) return 'HIVE_FIX_ONLY is set';
+  return `HIVE_MAX_NEW_TASKS=${BATCH_CONFIG.maxNewTasks} reached`;
+}
+
+function fixTaskPRURLs(task) {
+  const prs = Array.isArray(task && task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs : [{ repo: task && task.repo, number: task && task.number }];
+  return prs
+    .map(p => (p && p.url) || (p && p.repo && p.number ? `https://github.com/${p.repo}/pull/${p.number}` : ''))
+    .filter(Boolean);
+}
+
+function trackBatchFixPRs(task) {
+  for (const url of fixTaskPRURLs(task)) {
+    const u = contributorBatch.normalizePRURL(url);
+    if (u && batch.trackPR(u)) console.log(`Batch: tracking ${u} (fix-pr rework) until it no longer waits on this contributor`);
+  }
+}
+
+// noteBatchAssignment counts a new task that the relay has just taken as its
+// primary task. fix-pr rework is never counted against the cap.
+function noteBatchAssignment(task) {
+  if (!batch.enabled() || !task || task.kind === FIX_PR_KIND) return;
+  const max = BATCH_CONFIG.maxNewTasks;
+  if (batch.noteNewTask()) {
+    console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned — fix-only from now on: no new work is requested; ` +
+      'fix-pr rework for this run\'s PRs is still taken, and the relay exits once those PRs no longer wait on you');
+    scheduleBatchCheck();
+  } else if (max > 0) {
+    console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned`);
+  }
+}
+
+// logBatchConfig says at startup what bounds this run (nothing when unset).
+function logBatchConfig() {
+  for (const w of BATCH_CONFIG.warnings) console.warn(`Batch: ${w}`);
+  if (!batch.enabled()) return;
+  const idle = BATCH_CONFIG.idleTimeoutMs > 0 ? `; exits after ${Math.round(BATCH_CONFIG.idleTimeoutMs / 60000)}m idle` : '';
+  if (BATCH_CONFIG.fixOnlyAtStart) {
+    console.log(`Batch: fix-only mode (HIVE_FIX_ONLY) — no new work is requested; fix-pr rework is taken${idle}`);
+  } else {
+    console.log(`Batch: at most ${BATCH_CONFIG.maxNewTasks} new task(s) this run (HIVE_MAX_NEW_TASKS), then fix-only until this run's PRs no longer wait on you${idle}`);
+  }
+  scheduleBatchCheck();
+}
+
+function batchRelayIdle() {
+  return !currentTask && parallelFixes.size === 0 && deferredFixes.length === 0 && heldFixes.length === 0 && !preemptingFix;
+}
+
+// defaultBatchPRReader reads a PR's state and labels with the contributor's
+// own gh login. Resolves null when the PR cannot be read.
+function defaultBatchPRReader(url) {
+  return new Promise(resolve => {
+    try {
+      execFile('gh', ['pr', 'view', url, '--json', 'state,labels'], { encoding: 'utf8', timeout: 20000 }, (err, stdout) => {
+        if (err) { console.warn(`Batch: could not read ${url}: ${String(err.message || err).split('\n')[0]}`); resolve(null); return; }
+        try { resolve(JSON.parse(stdout)); } catch (_) { console.warn(`Batch: could not parse gh output for ${url}`); resolve(null); }
+      });
+    } catch (e) {
+      console.warn(`Batch: could not read ${url}: ${e.message}`);
+      resolve(null);
+    }
+  });
+}
+
+let batchPRReader = defaultBatchPRReader;
+let batchCheckTimer = null;
+let batchCheckInFlight = null;
+let batchExited = false;
+
+function exitBatch(reason) {
+  if (batchExited || shuttingDown) return;
+  batchExited = true;
+  if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
+  console.log(`Batch complete: ${reason} — exiting`);
+  handleShutdownSignal('batch complete');
+}
+
+// batchCheck runs while fix-only: once the relay is idle it exits when the
+// idle timeout has run out, or when none of the PRs this run touched still
+// waits on the contributor. Returns a promise (tests await it).
+function batchCheck(now = Date.now()) {
+  if (!batch.fixOnly() || shuttingDown || batchExited) return Promise.resolve();
+  if (batchCheckInFlight) return batchCheckInFlight;
+  const idle = batchRelayIdle();
+  if (batch.idleTick(idle, now)) {
+    exitBatch(`idle for ${Math.round(BATCH_CONFIG.idleTimeoutMs / 60000)}m in fix-only mode`);
+    return Promise.resolve();
+  }
+  if (!idle) return Promise.resolve();
+  const prs = batch.trackedPRs();
+  if (!prs.length) {
+    // A capped run whose tasks opened no PR has nothing to wait for. A
+    // HIVE_FIX_ONLY run waits for rework to arrive (or its idle timeout).
+    if (!BATCH_CONFIG.fixOnlyAtStart) exitBatch('no PR from this run waits on this contributor');
+    return Promise.resolve();
+  }
+  batchCheckInFlight = Promise.all(prs.map(url => Promise.resolve()
+    .then(() => batchPRReader(url))
+    .catch(() => null)
+    .then(view => ({ url, view }))))
+    .then(results => {
+      for (const { url, view } of results) {
+        if (!view) {
+          const n = batch.notePRRead(url, false);
+          if (n >= contributorBatch.MAX_UNREADABLE_POLLS) {
+            batch.untrackPR(url);
+            console.warn(`Batch: ${url} could not be read with your gh login ${n} polls in a row; no longer waiting on it`);
+          } else {
+            console.warn(`Batch: ${url} could not be read with your gh login (${n}/${contributorBatch.MAX_UNREADABLE_POLLS}); still waiting on it`);
+          }
+          continue;
+        }
+        batch.notePRRead(url, true);
+        if (contributorBatch.prCleared(view)) {
+          batch.untrackPR(url);
+          const st = String(view.state || '').toUpperCase();
+          const why = st === 'MERGED' || st === 'CLOSED' ? st.toLowerCase() : 'stage label';
+          console.log(`Batch: ${url} no longer waits on this contributor (${why})`);
+        }
+      }
+      const left = batch.trackedPRs();
+      if (!left.length) exitBatch('every PR from this run is merged, closed, or with a human or the merge queue');
+      else debugLog(`Batch: still waiting on ${left.join(', ')}`);
+    })
+    .finally(() => { batchCheckInFlight = null; });
+  return batchCheckInFlight;
+}
+
+// scheduleBatchCheck starts the periodic check the first time the relay is
+// fix-only. Tests drive batchCheck directly instead of a timer.
+function scheduleBatchCheck() {
+  if (!batch.fixOnly() || batchCheckTimer || process.env.HIVE_RELAY_TEST_MODE === '1') return;
+  batchCheckTimer = setInterval(() => { batchCheck().catch(() => {}); }, BATCH_CONFIG.pollMs);
+  if (typeof batchCheckTimer.unref === 'function') batchCheckTimer.unref();
 }
 
 function fixPRState() {
@@ -5858,8 +8300,392 @@ function fixPRState() {
     parallel: Array.from(parallelFixes.keys()),
     deferred: deferredFixes.map(d => d.task.task_id),
     preempting: preemptingFix ? preemptingFix.task_id : null,
+    held: heldFixes.map(h => h.task.task_id),
   };
 }
+
+// --- Eval task execution (hivecommons/hive#22316, relay children #22338/#22350) --
+// The safety-critical half of the eval family. An eval task runs the SAME
+// issue through the relay's normal backend and setup, but sandboxed so no
+// outward write can happen, and reports an eval_result frame instead of a PR.
+//
+// The block is enforced in LAYERS (a hive decision recorded on #22338),
+// because prompt instructions are not enforcement:
+//   1. The agent environment gets NO GitHub token (GH_TOKEN, GITHUB_TOKEN,
+//      the token cache) for the duration of the eval run.
+//   2. A `gh` shim placed FIRST on the agent's PATH refuses pr create /
+//      comment / review / merge, issue comment / create, and any gh api call
+//      with a non-GET method (including graphql).
+//   3. The eval worktree's push URLs are set to an invalid URL and a
+//      pre-push hook exits non-zero, so git push fails twice over.
+//   4. The relay never sends pr_url for an eval task; if the agent output
+//      contains a PR URL anyway, the eval is reported FAILED with
+//      failure_reason 'eval_policy_violation'.
+
+// evalStateRead/Write persist the per-day eval counter beside the relay
+// state so the budget survives a restart (#22338). Shape: {day, count}.
+function evalStateRead() {
+  try { return JSON.parse(fs.readFileSync(EVAL_STATE_FILE, 'utf8')) || {}; } catch (_) { return {}; }
+}
+function evalStateWrite(state) {
+  try {
+    fs.mkdirSync(path.dirname(EVAL_STATE_FILE), { recursive: true });
+    fs.writeFileSync(EVAL_STATE_FILE, JSON.stringify(state), { mode: 0o600 });
+  } catch (e) {
+    console.error(`Failed to write eval state ${EVAL_STATE_FILE}: ${e.message} - the daily cap may under-count after a restart`);
+  }
+}
+function evalDayKey(d) {
+  const dt = d || new Date();
+  return dt.toISOString().slice(0, 10); // UTC day, matching the hub's window
+}
+function evalUsedToday(now) {
+  const state = evalStateRead();
+  if (state.day !== evalDayKey(now)) return 0;
+  return Number(state.count) || 0;
+}
+function evalNoteRun(now) {
+  const day = evalDayKey(now);
+  const state = evalStateRead();
+  const count = state.day === day ? (Number(state.count) || 0) : 0;
+  evalStateWrite({ day, count: count + 1 });
+}
+// evalBudgetLeft is the local daily-cap gate. The hub counts too; both must
+// agree before an eval task runs.
+function evalBudgetLeft() {
+  if (!EVAL_OPT_IN) return 0;
+  return Math.max(0, EVAL_MAX_PER_DAY - evalUsedToday());
+}
+
+// evalCapabilities is the capability declaration fragment (#22336): the hub
+// gates eval dispatch on it. Absent without opt-in, so an unversioned hub
+// and a non-opted relay both see today's traffic.
+function evalCapabilities() {
+  if (!EVAL_OPT_IN) return undefined;
+  return { opt_in: true, max_per_day: EVAL_MAX_PER_DAY };
+}
+
+// GH_WRITE_SUBCOMMANDS: the gh surface the eval shim refuses.
+function evalGhShimScript(realGh) {
+  return [
+    '#!/bin/sh',
+    '# Hive eval sandbox (hivecommons/hive#22316): outward GitHub writes are refused.',
+    'deny() { echo "hive eval sandbox: refusing: gh $*" >&2; exit 1; }',
+    'cmd="${1:-}"; if [ $# -gt 0 ]; then shift; fi',
+    'case "$cmd" in',
+    '  pr) case "${1:-}" in create|comment|review|merge|edit|close|reopen|ready|transfer|diff) deny "$cmd ${1:-}";; esac ;;',
+    '  issue) case "${1:-}" in comment|create|edit|close|reopen|delete|transfer|pin|unpin|lock|unlock) deny "$cmd ${1:-}";; esac ;;',
+    '  api)',
+    '    if [ "${1:-}" = "graphql" ]; then deny "api graphql"; fi',
+    '    prev=""',
+    '    for a in "$@"; do',
+    '      case "$a" in',
+    '        -X|--method) deny "api (write method)" ;;',
+    '        --method=POST|--method=PUT|--method=PATCH|--method=DELETE) deny "api (write method)" ;;',
+    '        POST|PUT|PATCH|DELETE) if [ "$prev" = "-X" ] || [ "$prev" = "--method" ]; then deny "api (write method)"; fi ;;',
+    '      esac',
+    '      prev="$a"',
+    '    done',
+    '    ;;',
+    'esac',
+    realGh ? `exec ${shellQuote(realGh)} "$cmd" "$@"` : 'echo "hive eval sandbox: gh is not available in eval mode" >&2; exit 1',
+    '',
+  ].join('\n');
+}
+
+// writeEvalGhShim writes the shim into dir and returns its path. The REAL gh
+// path is resolved now and embedded, so the shim can exec it for allowed
+// (read-only) subcommands without recursing onto itself.
+function writeEvalGhShim(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  let realGh = '';
+  try { realGh = execFileSync('sh', ['-c', 'command -v gh || true'], { encoding: 'utf8' }).trim(); } catch (_) { realGh = ''; }
+  const shim = path.join(dir, 'gh');
+  fs.writeFileSync(shim, evalGhShimScript(realGh), { mode: 0o755 });
+  try { fs.chmodSync(shim, 0o755); } catch (_) { /* mode already set at write */ }
+  return shim;
+}
+
+// evalChildEnv builds the eval agent's environment: NO GitHub credential of
+// any kind, and the gh shim first on PATH. The agent's own provider login
+// (its CLI config under HOME) stays: the model still has to run.
+function evalChildEnv(shimDir) {
+  const env = { ...process.env };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_ENTERPRISE_TOKEN;
+  delete env.GITHUB_PAT;
+  delete env.GIT_ASKPASS;
+  delete env.GIT_TERMINAL_PROMPT;
+  env.PATH = `${shimDir}:${env.PATH || ''}`;
+  return env;
+}
+
+// prepareEvalWorktree creates the scratch clone pinned to baseSHA and applies
+// the push blocks. Returns { dir } or throws with a reason.
+function prepareEvalWorktree(task, scratchRoot) {
+  const dir = path.join(scratchRoot, 'eval-checkout');
+  const url = `https://github.com/${task.repo}.git`;
+  const run = (args, opts) => execFileSync('git', args, { encoding: 'utf8', ...opts });
+  run(['clone', '--quiet', url, dir]);
+  if (task.base_sha) run(['-C', dir, 'checkout', '--quiet', '--detach', task.base_sha]);
+  // Push block, layer 3: an invalid push URL plus a failing pre-push hook.
+  run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-eval://invalid']);
+  fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho "hive eval sandbox: git push refused" >&2\nexit 1\n', { mode: 0o755 });
+  try { fs.chmodSync(path.join(dir, '.git', 'hooks', 'pre-push'), 0o755); } catch (_) { /* mode set at write */ }
+  return { dir };
+}
+
+// detectEvalTestCommand picks the repo test command for the patched tree.
+// Explicit HIVE_EVAL_TEST_CMD wins; else a best-effort detection.
+function detectEvalTestCommand(dir) {
+  if (EVAL_TEST_CMD) return EVAL_TEST_CMD;
+  try {
+    if (fs.existsSync(path.join(dir, 'package.json'))) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      if (pkg && pkg.scripts && typeof pkg.scripts.test === 'string') return 'npm test';
+    }
+  } catch (_) { /* unreadable package.json: fall through */ }
+  if (fs.existsSync(path.join(dir, 'go.mod'))) return 'go test ./...';
+  if (fs.existsSync(path.join(dir, 'Makefile'))) return 'make test';
+  return '';
+}
+
+// runEvalTests runs the test command on the patched tree and parses a
+// best-effort passed/failed count from its output. Missing command or a
+// failed spawn returns null (the hub scores that as a tie on this criterion,
+// never a loss).
+function runEvalTests(dir, env) {
+  const command = detectEvalTestCommand(dir);
+  if (!command) return null;
+  let stdout = '';
+  let exitCode = 0;
+  try {
+    stdout = execFileSync('sh', ['-c', command], { encoding: 'utf8', cwd: dir, env, timeout: EVAL_TEST_TIMEOUT_MS }) || '';
+  } catch (e) {
+    exitCode = typeof e.status === 'number' ? e.status : 1;
+    stdout = `${e.stdout || ''}\n${e.stderr || ''}`;
+  }
+  let passed = 0;
+  let failed = 0;
+  const m = /(\d+)\s+passed/i.exec(stdout);
+  if (m) passed = parseInt(m[1], 10);
+  const f = /(\d+)\s+failed/i.exec(stdout);
+  if (f) failed = parseInt(f[1], 10);
+  if (!m && !f) {
+    // go test / make style: no "N passed" lines. Count package results.
+    const oks = (stdout.match(/^ok\s+\S+/gm) || []).length;
+    const fails = (stdout.match(/^FAIL\b/gm) || []).length;
+    if (oks || fails) { passed = oks; failed = fails; }
+  }
+  return { command, passed, failed, exit_code: exitCode };
+}
+
+// EVAL_TEST_TIMEOUT_MS bounds the test run on the patched tree.
+const EVAL_TEST_TIMEOUT_MS = Number(process.env.HIVE_EVAL_TEST_TIMEOUT_MS || 20 * 60 * 1000);
+
+// evalUsage reports the run's per-role token usage when the environment
+// supplies it (HIVE_EVAL_USAGE_JSON, the shape #22315's relay usage child
+// defines); otherwise omitted - usage is optional on the frame.
+function evalUsage() {
+  const file = (process.env.HIVE_EVAL_USAGE_JSON || '').trim();
+  if (!file) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch (_) { /* unreadable: report nothing rather than garbage */ }
+  return undefined;
+}
+
+// evalDiffOf collects the run's diff (working tree vs the pinned base).
+function evalDiffOf(dir) {
+  try {
+    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536 }) || '';
+  } catch (e) {
+    return String(e.stdout || '');
+  }
+}
+
+// evalBoundDiff caps the diff before it leaves the host.
+function evalBoundDiff(diff) {
+  if (Buffer.byteLength(diff || '') <= EVAL_DIFF_MAX_BYTES) return diff || '';
+  const cut = String(diff).slice(0, EVAL_DIFF_MAX_BYTES);
+  const lastNL = cut.lastIndexOf('\n');
+  return (lastNL > 0 ? cut.slice(0, lastNL) : cut) + '\n… (eval diff truncated at 256 KiB)';
+}
+
+// EVAL_PR_URL_RE finds a GitHub PR link in agent output - the one thing that
+// proves the sandbox failed, so it voids the eval run.
+const EVAL_PR_URL_RE = /https:\/\/(?:github\.com)\/[^/\s]+\/[^/\s]+\/pull\/\d+/;
+
+// runEvalTask drives one sandboxed eval task to completion and reports the
+// eval_result frame. Never task_complete, never a pr_url.
+function runEvalTask(task, hub) {
+  const scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `eval-${task.task_id}-`));
+  let violation = false;
+  let failureReason = '';
+  const startedAt = Date.now();
+  console.log(`Eval task assigned: ${sanitizeHubText(taskDisplay(task))} (base ${sanitizeHubText(task.base_sha || 'default branch')}) from ${hub.url}`);
+  let shimDir;
+  try {
+    shimDir = path.join(scratchRoot, 'shim');
+    writeEvalGhShim(shimDir);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `cannot write the eval gh shim: ${e.message}`, false, startedAt);
+    return;
+  }
+  let worktree;
+  try {
+    worktree = prepareEvalWorktree(task, scratchRoot);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `cannot prepare the eval worktree: ${e.message}`, false, startedAt);
+    return;
+  }
+  const env = evalChildEnv(shimDir);
+  const prompt = `${(task.prompt || `Work on ${taskDisplay(task)}: ${task.title || ''}`).replace(WORKSPACE_DIR_VARIABLE, worktree.dir)}\n\nThe repository checkout is already prepared at ${worktree.dir}. Work there.`;
+  let built;
+  try {
+    built = buildHeadlessArgv(prompt);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `backend cannot run headless: ${e.message}`, false, startedAt);
+    return;
+  }
+  const { bin, args } = built;
+  console.log(`Eval: running ${bin} (one-shot, sandboxed) for ${task.repo}#${task.number}`);
+  // No task_progress frame: the hub holds no task for an eval_assign (no
+  // claim, no lease), so a progress frame naming it would be read as a
+  // resume claim and refused. The eval's terminal report is the
+  // eval_result frame below.
+  let settled = false;
+  const finish = (fn) => { if (settled) return; settled = true; fn(); };
+  const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    if (evalChild && !evalChild.killed) evalChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_TASK_TIMEOUT_MS);
+  if (timeout.unref) timeout.unref();
+  evalChild = spawn(bin, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: worktree.dir,
+    env,
+  });
+  if (evalChild.stdout) evalChild.stdout.on('data', chunk => output.append(chunk));
+  if (evalChild.stderr) evalChild.stderr.on('data', chunk => output.append(chunk));
+  if (evalChild.stdin) {
+    evalChild.stdin.on('error', () => { /* closed stdin is not a failure */ });
+    evalChild.stdin.end(built.input);
+  }
+  evalChild.on('close', (code, signal) => {
+    clearTimeout(timeout);
+    evalChild = null;
+    finish(() => {
+      if (!currentTask || currentTask.task_id !== task.task_id) {
+        cleanupEvalScratch(scratchRoot);
+        return;
+      }
+      const outText = output.text();
+      const outLines = redactTokens(outText).split('\n');
+      const wasTimedOut = timedOut || signal === 'SIGKILL';
+      // Layer 4: a PR URL in the output means the sandbox failed. The eval
+      // is reported failed with the policy-violation reason, never as a PR.
+      if (EVAL_PR_URL_RE.test(outText)) {
+        violation = true;
+        failureReason = 'eval_policy_violation';
+      } else if (wasTimedOut) {
+        failureReason = `eval task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`;
+      } else if (code !== 0 || signal) {
+        failureReason = `eval CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
+      }
+      const tests = violation ? null : runEvalTests(worktree.dir, env);
+      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir)));
+      const durationS = Math.max(0, (Date.now() - startedAt) / 1000);
+      const frame = {
+        type: 'eval_result',
+        seq: nextSeq(),
+        task_id: task.task_id,
+        task_gen: task.task_gen,
+        eval_id: task.eval_id,
+        base_sha: task.base_sha || task.base_commit || '',
+        kind: EVAL_KIND,
+        repo: task.repo,
+        number: task.number,
+        result: failureReason ? 'failed' : 'completed',
+        reason: failureReason || undefined,
+        eval_violation: violation || undefined,
+        diff,
+        duration_s: durationS,
+        ...effectiveSelectionFields(),
+        reasoning_effort: reportedReasoningEffort(),
+      };
+      if (tests) frame.tests = tests;
+      const usage = evalUsage();
+      if (usage) frame.usage = usage;
+      if (violation) {
+        console.error(`Eval task ${task.task_id} FAILED the sandbox policy: the agent output contains a PR URL. Reporting eval_policy_violation.`);
+      } else if (failureReason) {
+        console.error(`Eval task ${task.task_id} failed: ${failureReason}`);
+      } else {
+        console.log(`Eval task ${task.task_id} completed in ${Math.round(durationS)}s (diff ${Buffer.byteLength(diff)}B, tests ${tests ? `${tests.passed} passed / ${tests.failed} failed` : 'not run'})`);
+      }
+      // Token usage for each eval is logged locally so the contributor sees
+      // what evaluation costs them (#22338), whether or not it was reported.
+      if (usage) {
+        const roles = Object.keys(usage);
+        console.log(`Eval usage: ${roles.map(r => `${r}: ${Number(usage[r] && usage[r].input_tokens) || 0} in / ${Number(usage[r] && usage[r].output_tokens) || 0} out`).join(', ')}`);
+      } else {
+        console.log('Eval usage: not measured (set HIVE_EVAL_USAGE_JSON to report per-role token usage)');
+      }
+      sendTo(hub, frame);
+      cleanupEvalScratch(scratchRoot);
+      currentTask = null;
+      currentTaskStartedAt = null;
+      writeRelayStatus();
+      releaseQuotaPoolReservation();
+      taskAssignedAt = 0;
+      if (STANDBY_MODE) {
+        console.log('Standby mode: eval task complete; remaining connected without requesting ordinary work');
+      } else {
+        requestWork(hubs[activeHubIndex] || hub, 'eval_result');
+      }
+    });
+  });
+}
+
+// failEvalTask reports an eval task that could not even run (environment).
+function failEvalTask(hub, task, scratchRoot, reason, violation, startedAt) {
+  console.error(`Eval task ${task.task_id} failed: ${reason}`);
+  sendTo(hub, {
+    type: 'eval_result',
+    seq: nextSeq(),
+    task_id: task.task_id,
+    task_gen: task.task_gen,
+    eval_id: task.eval_id,
+    base_sha: task.base_sha || task.base_commit || '',
+    kind: EVAL_KIND,
+    repo: task.repo,
+    number: task.number,
+    result: 'failed',
+    reason,
+    eval_violation: violation || undefined,
+    duration_s: Math.max(0, (Date.now() - (startedAt || Date.now())) / 1000),
+    ...effectiveSelectionFields(),
+  });
+  cleanupEvalScratch(scratchRoot);
+  currentTask = null;
+  currentTaskStartedAt = null;
+  writeRelayStatus();
+  requestWork(hubs[activeHubIndex] || hub, 'eval_failed');
+}
+
+// cleanupEvalScratch removes the scratch clone. Best-effort.
+function cleanupEvalScratch(scratchRoot) {
+  try { fs.rmSync(scratchRoot, { recursive: true, force: true }); } catch (_) { /* OS will clean /tmp */ }
+}
+
+// The in-flight eval child, so revoke/shutdown can kill it.
+let evalChild = null;
 
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
@@ -5871,17 +8697,18 @@ function runHeadlessTask(task) {
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, reason });
     // environment: this relay's configured backend has no headless entry point;
     // the work item itself is unjudged.
-    failCurrentTask(reason, { permanent: true, kind: 'environment' });
+    failCurrentTask(reason, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
 
+  advanceModelRotationForTask();
   let built;
   try {
     built = buildHeadlessArgv(prompt);
   } catch (e) {
     const reason = e.message;
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, task_gen: task.task_gen, result: 'failed', reason });
-    failCurrentTask(reason, { permanent: true, kind: 'environment' });
+    failCurrentTask(reason, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
   const { bin, args } = built;
@@ -5904,7 +8731,7 @@ function runHeadlessTask(task) {
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: TASK_WORKSPACE_DIR,
-    env: headlessChildEnv(),
+    env: headlessChildEnv(task),
   });
   if (headlessChild.stdout) headlessChild.stdout.on('data', chunk => output.append(chunk));
   if (headlessChild.stderr) headlessChild.stderr.on('data', chunk => output.append(chunk));
@@ -5927,7 +8754,8 @@ function runHeadlessTask(task) {
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
-  headlessChild.on('close', (code, signal) => {
+  let routerFinalDone = false;
+  const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
@@ -5951,6 +8779,15 @@ function runHeadlessTask(task) {
       return;
     }
     refreshDetectedModel();
+    // #23795: the terminal report is the one run history keeps, so wait for a
+    // fresh router read (bounded: 3s x 5 pages) before building it. Settled
+    // once, and the task is re-checked after the wait: a revoke may land in it.
+    if (!routerFinalDone && routerUsageEnabled()) {
+      routerFinalDone = true;
+      refreshRouterServedModel(effectiveModel(), { force: true }).then(
+        () => onHeadlessClose(code, signal), () => onHeadlessClose(code, signal));
+      return;
+    }
     const wasTimedOut = timedOut || signal === 'SIGKILL';
     const failed = spawnError || wasTimedOut || code !== 0 || signal;
     if (failed) {
@@ -5978,13 +8815,20 @@ function runHeadlessTask(task) {
         }
         if (quota) {
           enterQuotaHold(quota);
-          failCurrentTask(reason, { permanent: false, kind: 'environment', skipReady: true, outputTail: outTail });
+          failCurrentTask(reason, { permanent: false, kind: 'environment', failureReason: 'quota_or_rate_limit', skipReady: true, outputTail: outTail });
           return;
         }
         failCurrentTask(reason, {
           outputTail: outTail,
           permanent: false,
           kind: (BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
+          // A CLI too old for the flags the backend table assumes repeats on
+          // every task until it is upgraded: a toolchain failure (#22321). A
+          // timeout kill with no completion is the idle timeout, and a spawn
+          // error means the binary itself could not start.
+          failureReason: wasTimedOut ? 'idle_timeout'
+            : spawnError ? 'container_or_toolchain'
+            : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),
         });
       });
       return;
@@ -6026,7 +8870,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -6041,7 +8885,8 @@ function runHeadlessTask(task) {
         requestWork(hubs[activeHubIndex], 'headless_task_complete');
       }
     });
-  });
+  };
+  headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
 }
 
 // A tmux pane can be left in bash's PS2 continuation state ("> ") when task
@@ -6117,6 +8962,20 @@ let consecutiveShellReadings = 0;
 // paneForegroundCommand asks tmux what the pane is actually RUNNING. Empty when
 // tmux cannot answer (session gone, tmux missing) — an unknown, never a death.
 function paneForegroundCommand() {
+  if (PANE_HOST === 'herdr') {
+    // Fail closed: an unreadable foreground reports as a shell, so the send
+    // gate blocks typing and the death probe can confirm a relaunch instead
+    // of typing task text into whatever owns the pane.
+    try {
+      const info = JSON.parse(herdrPaneExec(['process-info', herdrPaneId()]));
+      const procs = info && info.result && info.result.process_info && info.result.process_info.foreground_processes;
+      const fg = Array.isArray(procs) && procs[0] ? (procs[0].name || procs[0].cmdline || '') : '';
+      const base = String(fg).split('/').pop().trim();
+      return base || 'sh';
+    } catch (_) {
+      return 'sh';
+    }
+  }
   try {
     return execSync(
       `tmux display-message -p -t ${TMUX_SESSION} '#{pane_current_command}' 2>/dev/null`,
@@ -6195,6 +9054,13 @@ function paneIsRunningShell() {
 }
 
 function capturePaneText() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      return herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']).toString();
+    } catch (_) {
+      return '';
+    }
+  }
   try {
     return execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p 2>/dev/null`,
@@ -6219,10 +9085,16 @@ function blockingPromptKey(text) {
 // The last disabled-credential cause the omp gate below logged, so a poll
 // that finds the same one every CLI_READY_POLL_MS says it once.
 let ompBlockedCauseLogged = '';
+// The pane text getCLIState() last classified ('' when the capture failed),
+// so waitForCLI() can ask a second question of the same frame without
+// capturing it again.
+let lastCLIStateText = '';
 
 function getCLIState() {
+  lastCLIStateText = '';
   try {
     const text = capturePaneText();
+    lastCLIStateText = text;
     const state = classifyReadiness(text, BACKEND);
     if (state === 'quota-exhausted') enterQuotaHold(paneQuotaExhaustion(text));
     // omp could not use its configured default and said what it runs
@@ -6390,6 +9262,14 @@ function renderBoxedBanner(lines) {
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
 function tmuxSessionMissing() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      herdrPaneExec(['get', herdrPaneId()]);
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
     return false;
@@ -6416,6 +9296,11 @@ function recreateTmuxSession() {
 // that is already armed.
 function typeLaunchCommand() {
   const launchCmd = buildLaunchCommand();
+  if (PANE_HOST === 'herdr') {
+    paneSendText(launchCommandWithCwd(launchCmd));
+    paneSendKeys('Enter');
+    return launchCmd;
+  }
   execSync(`tmux send-keys -t ${TMUX_SESSION} ${shellQuote(launchCommandWithCwd(launchCmd))} Enter`, { timeout: 15000 });
   return launchCmd;
 }
@@ -6454,6 +9339,18 @@ function setCLINotReadyReason(reason) {
   if (cliNotReadyReason === reason) return;
   cliNotReadyReason = reason;
   writeRelayStatus();
+}
+
+// A pane that stays at 'starting' while paneLooksBlockedOnHuman() sees a menu
+// or question is a CLI dialog the readiness classifier does not know
+// (hivecommons/hive#22725: Claude's fullscreen-renderer upsell sat there
+// silently, cli_reason null, until a human happened to attach). After this
+// many consecutive such polls the wait gets a reason naming the attach
+// command, so the status file and log say why. No keys are sent: answering an
+// unknown dialog blind could pick anything.
+const UNRECOGNISED_DIALOG_CONFIRM_TICKS = 3;
+function unrecognisedDialogReason() {
+  return `${BACKEND} is showing a dialog the relay does not recognise; attach and answer it: ${ATTACH_COMMAND}`;
 }
 
 // answerClaudeBypassConsent answers the consent dialog if it is on screen.
@@ -6521,6 +9418,7 @@ function waitForCLI() {
   let dismissAttempts = 0;
   let relaunchedAfterExit = false;
   let needsLoginTicks = 0;
+  let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const check = () => {
@@ -6542,7 +9440,7 @@ function waitForCLI() {
           // that the next poll manages to create — is picked up.
           discardPendingTask('the tmux session is gone and could not be recreated');
           failCurrentTask(`tmux session '${TMUX_SESSION}' is gone and could not be recreated`,
-            { skipReady: true, skipCLI: true, kind: 'environment' });
+            { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'container_or_toolchain' });
         }
         setTimeout(check, CLI_READY_POLL_MS);
         return;
@@ -6614,9 +9512,17 @@ function waitForCLI() {
         }
         setTimeout(check, CLI_READY_POLL_MS);
       } else if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
-        reject(new Error('CLI did not become ready within timeout'));
+        reject(new Error(`CLI did not become ready within timeout${cliNotReadySuffix()}`));
       } else {
         needsLoginTicks = 0;
+        const blockedOnHuman = paneLooksBlockedOnHuman(lastCLIStateText);
+        unrecognisedDialogTicks = blockedOnHuman ? unrecognisedDialogTicks + 1 : 0;
+        if (unrecognisedDialogTicks === UNRECOGNISED_DIALOG_CONFIRM_TICKS) {
+          setCLINotReadyReason(unrecognisedDialogReason());
+          console.log(`CLI not ready yet${cliNotReadySuffix()}`);
+        } else if (!blockedOnHuman && cliNotReadyReason === unrecognisedDialogReason()) {
+          setCLINotReadyReason(null);
+        }
         setTimeout(check, CLI_READY_POLL_MS);
       }
     };
@@ -6636,6 +9542,14 @@ let pendingTask = null;
 // task-exit path now discards the queue, and flushPendingTask() refuses to type
 // a prompt whose owner is not the task the relay currently holds.
 let pendingTaskId = null;
+// The primary task's prompt that a fix-pr interrupt displaced from the queue
+// before it ever reached the agent (#22997): { text, taskId } or null. The
+// queue holds one prompt, so an interrupt arriving while the primary prompt
+// waits for CLI readiness (e.g. across the periodic memory-cleanup restart)
+// replaced it, and the agent was later told to "resume" a task it was never
+// given. settlePreemptingFix() delivers it in place of the resume line; it
+// dies with its task exactly as the queue does (discardPendingTask).
+let displacedPrimaryPrompt = null;
 // True once a CLI-readiness wait has timed out and we handed its task back.
 // Used so the eventual recovery re-advertises availability to the hub, which
 // we deliberately withheld at failure time (see armCLIReadyWait).
@@ -6660,6 +9574,11 @@ let taskPromptDelivered = false;
 // the verdict per-task: a verdict byte-identical to the one present at delivery
 // time is, by construction, not this task's statement.
 let deliveredVerdictBaseline = null;
+// The full wrapped block of that verdict (first line plus its terminal-wrapped
+// continuation lines). Two different verdicts can share an identical first
+// wrapped line, so the line alone cannot say whose verdict it is. null means
+// no block is known and the line alone decides, as before.
+let deliveredVerdictBaselineBlock = null;
 
 if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
   // Headless mode has no tmux pane to scrape for readiness. Each task spawns
@@ -6733,6 +9652,10 @@ function queuePendingTask(text) {
 // on never came up (#7779). Called from every task-exit path, and by
 // flushPendingTask() itself when the owner no longer matches.
 function discardPendingTask(why) {
+  if (displacedPrimaryPrompt) {
+    console.log(`Dropping the displaced primary prompt for ${displacedPrimaryPrompt.taskId} — ${why}`);
+    displacedPrimaryPrompt = null;
+  }
   if (pendingTask === null) return;
   console.log(`Dropping the queued prompt for ${pendingTaskId || 'no task'} — ${why}`);
   pendingTask = null;
@@ -6761,7 +9684,7 @@ function armCLIReadyWait() {
       // below and the pane already has a launch in flight. Quitting and
       // relaunching from here would nest a second launch inside the first
       // (#5353). The credential is still dropped by failCurrentTask.
-      failCurrentTask(`CLI never became ready: ${e.message}`, { skipReady: true, skipCLI: true, kind: 'environment' });
+      failCurrentTask(`CLI never became ready: ${e.message}`, { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     }
     // Keep waiting. The CLI may still come up (a slow login, an operator
     // attaching to clear a prompt we don't recognize), and when it does the
@@ -6785,7 +9708,7 @@ function sleepMs(ms) {
 
 function tmuxSendEnters() {
   for (let i = 0; i < ENTER_COUNT; i++) {
-    execSync(`tmux send-keys -t ${TMUX_SESSION} Enter`, { timeout: 15000 });
+    paneSendKeys('Enter');
     if (i < ENTER_COUNT - 1) sleepMs(ENTER_DELAY_MS);
   }
 }
@@ -6844,6 +9767,10 @@ function tmuxPasteTaskPrompt(text) {
 }
 
 function tmuxDeliverTaskPrompt(text) {
+  if (PANE_HOST === 'herdr') {
+    paneSendText(text);
+    return;
+  }
   if (TASK_PROMPT_BRACKETED_PASTE_BACKENDS.has(BACKEND) ||
       Buffer.byteLength(text, 'utf8') > TASK_PROMPT_PASTE_BUFFER_THRESHOLD_BYTES) {
     tmuxPasteTaskPrompt(text);
@@ -7039,12 +9966,12 @@ function tmuxSendKeys(text) {
       tasksCompletedCount % RESET_EVERY_N === 0 && tasksCompletedCount !== lastResetAtCount;
     if (needsClaudeClear) {
       console.log(`Context at ${ctxPct}% — sending /clear before next task`);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} Escape`, { timeout: 15000 });
+      paneSendKeys('Escape');
       sleepMs(200);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} C-a`, { timeout: 15000 });
-      execSync(`tmux send-keys -t ${TMUX_SESSION} C-k`, { timeout: 15000 });
+      paneSendKeys('C-a');
+      paneSendKeys('C-k');
       sleepMs(200);
-      execSync(`tmux send-keys -t ${TMUX_SESSION} -l '/clear'`, { timeout: 15000 });
+      paneSendText('/clear');
       sleepMs(200);
       tmuxSendEnters();
       sleepMs(3000);
@@ -7088,16 +10015,17 @@ function tmuxSendKeys(text) {
     // above the baseline and complete the next task on its first tick.
     const priorVerdict = detectHiveVerdict(deliveryBaselineLines, HIVE_VERDICT_TOKENS);
     deliveredVerdictBaseline = priorVerdict ? priorVerdict.line : null;
+    deliveredVerdictBaselineBlock = priorVerdict ? verdictBlockKey(deliveryBaselineLines, priorVerdict.line) : null;
     const MAX_SEND_RETRIES = 3;
     const RETRY_DELAY_MS = 10000;
     const beforeDeliveryFingerprint = paneFingerprint(capturePaneText());
     let sent = false;
     for (let attempt = 1; attempt <= MAX_SEND_RETRIES; attempt++) {
       try {
-        execSync(`tmux send-keys -t ${TMUX_SESSION} Escape`, { timeout: 15000 });
+        paneSendKeys('Escape');
         sleepMs(200);
-        execSync(`tmux send-keys -t ${TMUX_SESSION} C-a`, { timeout: 15000 });
-        execSync(`tmux send-keys -t ${TMUX_SESSION} C-k`, { timeout: 15000 });
+        paneSendKeys('C-a');
+        paneSendKeys('C-k');
         sleepMs(200);
         // #9078: Codex task prompts are large enough for Codex to mishandle a
         // raw `send-keys -l` burst as delayed/partial paste content. For that
@@ -7119,7 +10047,7 @@ function tmuxSendKeys(text) {
     if (!sent) {
       console.error('All tmux prompt paste attempts failed — task prompt lost');
       // #16423: tell the hub, or the item sits as an accepted task that never started.
-      failCurrentTask('All tmux prompt paste attempts failed — task prompt lost', { kind: 'environment' });
+      failCurrentTask('All tmux prompt paste attempts failed — task prompt lost', { kind: 'environment', failureReason: 'cli_exit_before_first_turn' });
       return;
     }
     // #6717/#9078: settle before submitting. sleepMs() is a no-op under
@@ -7180,6 +10108,14 @@ function redactTokens(text) {
 }
 
 function captureTmuxLines(n) {
+  if (PANE_HOST === 'herdr') {
+    try {
+      const output = herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']);
+      return redactTokens(output).trim().split('\n').slice(-n);
+    } catch (_) {
+      return [];
+    }
+  }
   try {
     const output = execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p -S -${n} 2>/dev/null`,
@@ -7385,6 +10321,16 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 // Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
+//
+// A fix-pr task's own target PR (hivecommons/hive#22731) is the exception to
+// rule 2: it was created before the task by definition, so its creation time
+// says nothing. What does say the task worked on it is its head: the hub
+// dispatches the head SHA it queued (fix_prs[].head_sha), and a head that has
+// moved since, to a commit made after the task started, is the fix. A head
+// still at the queued SHA, or moved to a commit older than the task (a push
+// before dispatch), is refuted; a lookup that cannot compare them is UNKNOWN. Rules 1 and 3 still apply,
+// except that an operator reroute (rerouted_from) grants another
+// contributor's PR to this one, so its author is not compared.
 function prAttributionEvidence(meta, opts) {
   const o = opts || {};
   if (!meta || typeof meta !== 'object') {
@@ -7399,6 +10345,46 @@ function prAttributionEvidence(meta, opts) {
     const t = Date.parse(v || '');
     return Number.isFinite(t) ? t : null;
   };
+
+  const fixTarget = fixPRTargetFor(o.task, meta.url);
+  if (fixTarget) {
+    const mergedAt = parseTs(meta.mergedAt);
+    if (startedAt > 0 && mergedAt !== null && mergedAt < startedAt - PR_ATTRIBUTION_CLOCK_SKEW_MS) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but it merged ${meta.mergedAt}, before this task started` };
+    }
+    const author = meta.author && typeof meta.author === 'object' ? (meta.author.login || '') : '';
+    if (!fixTarget.rerouted_from && knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but authored by ${author}, not ${knownLogin}` };
+    }
+    const queued = String(fixTarget.head_sha || '').trim().toLowerCase();
+    const head = String(meta.headRefOid || '').trim().toLowerCase();
+    if (!queued || !head) {
+      return { status: PR_ATTRIBUTION_UNKNOWN, fixTarget: true,
+        reason: "this fix-pr task's target PR; could not tell whether its head moved since dispatch" };
+    }
+    if (head === queued) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but its head is still ${queued.slice(0, 12)} as dispatched; no fix was pushed` };
+    }
+    // head_sha is the head when the hub QUEUED the PR, not when this task
+    // started: a push between queueing and dispatch, or by someone else, also
+    // moves it. Only a head commit made during this task counts as its fix.
+    const commits = Array.isArray(meta.commits) ? meta.commits : [];
+    const headCommit = commits.find(c => c && String(c.oid || '').trim().toLowerCase() === head);
+    const committedAt = headCommit ? parseTs(headCommit.committedDate) : null;
+    if (!(startedAt > 0) || committedAt === null) {
+      return { status: PR_ATTRIBUTION_UNKNOWN, fixTarget: true,
+        reason: `this fix-pr task's target PR; its head moved to ${head.slice(0, 12)}, but could not tell whether that commit was made during this task` };
+    }
+    if (committedAt < startedAt - PR_ATTRIBUTION_CLOCK_SKEW_MS) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but its head ${head.slice(0, 12)} was committed ${headCommit.committedDate}, before this task started; no fix was pushed by this task` };
+    }
+    return { status: PR_ATTRIBUTION_CONFIRMED, fixTarget: true,
+      reason: `this fix-pr task's target PR; its head moved from ${queued.slice(0, 12)} to ${head.slice(0, 12)} during this task` };
+  }
 
   if (startedAt > 0) {
     const mergedAt = parseTs(meta.mergedAt);
@@ -7426,6 +10412,21 @@ function prAttributionEvidence(meta, opts) {
   }
 
   return { status: PR_ATTRIBUTION_CONFIRMED, reason: 'authored by this contributor during this task' };
+}
+
+// fixPRTargetFor returns the fix_prs entry (repo, number, head_sha, and
+// rerouted_from when rerouted) of a fix-pr task that url names, or null when
+// the task is not a fix-pr task or url is not one of its target PRs. A task
+// without fix_prs names its single PR as repo#number, as fixPRKeys() reads it.
+function fixPRTargetFor(task, url) {
+  if (!task || task.kind !== FIX_PR_KIND) return null;
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(String(url || ''));
+  if (!m) return null;
+  const key = `${m[1].toLowerCase()}#${m[2]}`;
+  const prs = Array.isArray(task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs
+    : [{ repo: task.repo, number: task.number, head_sha: task.head_sha }];
+  return prs.find(p => p && p.repo && p.number && `${String(p.repo).toLowerCase()}#${p.number}` === key) || null;
 }
 
 // ── "No such pull request" is an answer, not a failed lookup ─────────────────
@@ -7547,7 +10548,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid,commits`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);
@@ -7612,6 +10613,10 @@ function resolveTaskPR(lines, opts) {
       if (evidence.notFound) {
         console.log(`Ignoring PR ${candidate} for ${o.taskId || 'task'}: ${evidence.reason}; ` +
           `the pane cited it, most likely a pull request or issue number from another repository`);
+        continue;
+      }
+      if (evidence.fixTarget) {
+        console.log(`Not crediting PR ${candidate} to ${o.taskId || 'task'}: ${evidence.reason} (hivecommons/hive#22731)`);
         continue;
       }
       console.log(`Ignoring PR ${candidate} for ${o.taskId || 'task'} — not this task's work (${evidence.reason}); ` +
@@ -7793,6 +10798,11 @@ const NATURAL_NEEDS_DECISION_REASON_RE = /(?:maintainer|design|policy|approval|\
 const ALREADY_DONE_REASON_KIND = 'already_done';
 const ALREADY_DONE_MERGED_PR_RE = /\bmerged\s+(?:pull\s+request|PR)\s*#(\d+)\b/i;
 const ALREADY_DONE_TEXT_RE = /\b(?:already\s+(?:resolved|fixed|implemented|merged|done)|no[-\s]?op)\b/i;
+// ALREADY_DONE_AWAITS_NEXT_RUN_RE matches a no_work_needed reason saying the
+// issue closes itself or waits on a future green/passing build or workflow run
+// (hivecommons/hive#23245). The relay must not stamp hive/already-done until
+// that run is actually observed green.
+const ALREADY_DONE_AWAITS_NEXT_RUN_RE = /\b(?:(?:will\s+)?(?:self[- ]?close[sd]?|close[sd]?\s+(?:itself|on\s+its\s+own|automatically)|auto[- ]?close[sd]?)|(?:will\s+)?close[sd]?\s+(?:on|after|once|with|when)\b[^.\n]{0,60}\b(?:next|first|new|scheduled|green|passing)\s+(?:workflow\s+|package\s+|scheduled\s+|green\s+|passing\s+)?(?:run|build|publish|check)|(?:pending|awaiting|awaits|waiting\s+(?:on|for)|until|after|once)\s+(?:the\s+|a\s+)?(?:next|first|new|upcoming|scheduled)\s+(?:green\s+|passing\s+|scheduled\s+|workflow\s+|package\s+)?(?:run|build|publish|check))\b/i;
 const COMMIT_SHA_RE = /\b[0-9a-f]{7,40}\b/i;
 const ALREADY_DONE_WORKFLOW_LABEL = process.env.HIVE_ALREADY_DONE_LABEL || 'hive/already-done';
 
@@ -7899,13 +10909,34 @@ function alreadyDoneCitesRef(reason) {
   return /(?:^|[^\w&])#\d+\b|\/pull\/\d+\b/.test(String(reason || ''));
 }
 
+function alreadyDoneAwaitsNextRun(reason) {
+  return ALREADY_DONE_AWAITS_NEXT_RUN_RE.test(String(reason || ''));
+}
+
 function isAlreadyDoneNoWork(noWork) {
   if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK) return false;
   return alreadyDoneVerdictFields(noWork.reason).verdict_reason_kind === ALREADY_DONE_REASON_KIND;
 }
 
+// PANE_BORDER_CHROME_RE matches the frame and scrollbar glyphs a TUI draws at
+// the edge of its pane (box drawing U+2500-U+257F, the left one-eighth block
+// some backends use as a gutter, and an ASCII pipe), together with the padding
+// around them. hivecommons/hive#22046: the Copilot CLI pads a short verdict
+// line to the pane width and closes it with a heavy vertical (U+2503), so the
+// captured reason was `v6`, 178 spaces, then `┃`.
+const PANE_BORDER_CHROME_TRAILING_RE = /[\s\u2500-\u257F\u258E|]+$/;
+const PANE_BORDER_CHROME_LEADING_RE = /^[\s\u2500-\u257F\u258E|]+/;
+
+// stripPaneBorderChrome removes TUI border chrome and padding from both ends
+// of a captured pane value. Chrome in the middle of the text is left alone.
+function stripPaneBorderChrome(text) {
+  return String(text || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').replace(PANE_BORDER_CHROME_LEADING_RE, '');
+}
+
+// wrongBaseTarget accepts exactly `vN` (optionally `target:vN`). Border chrome
+// is stripped first (#22046); anything else after the branch still fails.
 function wrongBaseTarget(reason) {
-  const match = /^(?:target(?: branch)?\s*[:=]\s*)?(v[0-9]+)$/i.exec(String(reason || '').trim());
+  const match = /^(?:target(?: branch)?\s*[:=]\s*)?(v[0-9]+)$/i.exec(stripPaneBorderChrome(reason));
   return match ? match[1].toLowerCase() : undefined;
 }
 
@@ -7987,7 +11018,9 @@ function detectHiveVerdicts(lines, wanted) {
     const m = VERDICT_RE.exec(lines[i]);
     if (!m) continue;
     const emphasis = m[1] || '';
-    let reason = (m[3] || '').trim();
+    // #22046: a TUI may pad the line to the pane width and close it with a
+    // border glyph; that chrome is not part of the reason.
+    let reason = (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim();
     // A matching Markdown delimiter at the far end closes the optional
     // leading emphasis; it is not part of the human-readable reason. Only
     // remove it when an opener was present, so an ordinary reason ending in
@@ -8044,6 +11077,35 @@ function detectNoWorkVerdict(lines) {
   // environment is rewritten to `blocked` by detectHiveVerdicts (#14940).
   const verdict = detectHiveVerdicts(lines, HIVE_VERDICT_TOKENS).find(isNoWorkVerdict);
   return verdict ? withoutPaneIndex(verdict) : null;
+}
+
+// verdictBlockKey joins the newest occurrence of a verdict line with the
+// terminal-wrapped lines under it, stopping at a blank line, a new bullet or
+// prompt glyph, an input-box border (agy's ──── divider, Claude's ╭─/│ box:
+// any box-drawing glyph), another verdict, or a small cap. The input box is
+// chrome that moves once the prompt is typed, so it must never join the key.
+// A verdict whose first wrapped line matches the previous task's still differs
+// here once it wraps onward.
+function verdictBlockKey(lines, line) {
+  if (!Array.isArray(lines) || typeof line !== 'string') return null;
+  const at = lines.lastIndexOf(line);
+  if (at < 0) return null;
+  const block = [line.trim()];
+  for (let i = at + 1; i < lines.length && block.length < 8; i++) {
+    const t = typeof lines[i] === 'string' ? lines[i].trim() : '';
+    if (!t || /^[•●>❯›$\u2500-\u257F]/.test(t) || isHiveVerdictLine(lines[i])) break;
+    block.push(t);
+  }
+  return block.join('\n');
+}
+
+// isStaleVerdict says whether `verdict` is the one already on the pane when the
+// current task's prompt was delivered (#5650): same first line AND, when the
+// baseline block is known, the same wrapped block (#23646).
+function isStaleVerdict(verdict, lines) {
+  if (!verdict || verdict.line !== deliveredVerdictBaseline) return false;
+  if (typeof deliveredVerdictBaselineBlock !== 'string') return true;
+  return verdictBlockKey(lines, verdict.line) === deliveredVerdictBaselineBlock;
 }
 
 // detectCompletionVerdict reports whether the agent SAID it finished (#5376).
@@ -8371,6 +11433,12 @@ function tmuxSessionHasAttachedClient() {
 // that makes recovery cheap; clearing or restarting would throw away the very
 // thing being rescued.
 function tmuxSendNudge(message) {
+  if (PANE_HOST === 'herdr') {
+    paneSendText(message);
+    sleepMs(ENTER_DELAY_MS);
+    tmuxSendEnters();
+    return;
+  }
   execFileSync('tmux', ['send-keys', '-t', TMUX_SESSION, '-l', message], { timeout: 15000 });
   sleepMs(ENTER_DELAY_MS);
   tmuxSendEnters();
@@ -8386,16 +11454,12 @@ function classifyTmuxPane(text) {
 
 function checkTmuxPaneState() {
   try {
-    const output = execSync(
-      `tmux capture-pane -t ${TMUX_SESSION} -p 2>/dev/null`,
-      { encoding: 'utf8', timeout: 15000 }
-    );
-    const text = output.toString();
+    const text = capturePaneText();
     const hasNetworkError = BACKEND === 'goose' && /Network error:|Please resend your message|Could not connect/i.test(text);
     if (hasNetworkError && /> Enter to send/.test(text)) {
       console.log('Goose network error detected — pressing Enter to retry');
       try {
-        execSync(`tmux send-keys -t ${TMUX_SESSION} Enter`, { timeout: 15000 });
+        paneSendKeys('Enter');
       } catch (_) {}
       return PANE_STATE_WORKING;
     }
@@ -8622,6 +11686,16 @@ function stopAgentForTaskExit(opts) {
   // Step 1, always — even when the pane is deliberately left alone. A task
   // that is no longer ours must not keep its credential under any branch.
   dropTaskCredential();
+  clearTaskFooter();
+  displacedPrimaryPrompt = null;
+  if (preemptingFix) {
+    const fix = preemptingFix;
+    preemptingFix = null;
+    sendTo(fix._hub || currentTaskHub() || hubs[activeHubIndex], {
+      type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen,
+      reason: `Primary session ended during preempting fix: ${reason}`,
+    });
+  }
   if (skipCLI) {
     // The caller already stopped the agent, so the tree is quiescent.
     preserveTaskLeftovers(task, reason);
@@ -8911,6 +11985,159 @@ let autonomyNudgeSent = false;
 
 function resetAutonomyNudgeState() {
   autonomyNudgeSent = false;
+}
+
+// Container memory state (hivecommons/hive#23658), scoped to the CURRENT task.
+// The relay shares a cgroup with the agent CLI and everything it runs, and a
+// contributor container's memory.max is deliberately small with no swap
+// (Justfile contributor_memory_limit_gib, #22206). A command that does not fit
+// thrashes at the limit until the kernel OOM-kills it, which ends each freeze
+// in minutes, long before PANE_STALL_TIMEOUT_MS. Without this the relay saw
+// none of it: nothing in its log, nothing at the hub, and an agent that only
+// saw a failed command and ran it again. Each progress tick now reads the
+// cgroup's memory.events oom_kill counter and memory.pressure `full` line.
+const CGROUP_DIR = process.env.HIVE_CGROUP_DIR || '/sys/fs/cgroup';
+// memory.pressure `full avg60` (percent of wall time every task was stalled on
+// memory) at or above which a tick counts toward a sustained stall, and how
+// many consecutive such ticks make it sustained.
+const MEMORY_PRESSURE_FULL_PCT = Number(process.env.HIVE_MEMORY_PRESSURE_FULL_PCT) || 40;
+const MEMORY_PRESSURE_CONFIRM_TICKS = 2;
+// OOM kills within one task at which the task is ended as an environment
+// failure with failure_reason 'memory_limit' rather than left to thrash.
+const OOM_KILL_FAIL_THRESHOLD = Number(process.env.HIVE_OOM_KILL_FAIL_THRESHOLD) || 3;
+
+// readCgroupKeyedValue reads one `key value` line from a cgroup v2 flat-keyed
+// file such as memory.events. null when the file or the key is missing (cgroup
+// v1, no cgroup namespace, or a kernel without the counter).
+function readCgroupKeyedValue(file, key) {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, file), 'utf8'); } catch (_) { return null; }
+  for (const line of text.split('\n')) {
+    const [k, v] = line.trim().split(/\s+/);
+    if (k === key && /^\d+$/.test(v || '')) return Number(v);
+  }
+  return null;
+}
+
+function readCgroupOomKillCount() {
+  return readCgroupKeyedValue('memory.events', 'oom_kill');
+}
+
+// readCgroupMemoryFullAvg60 returns the `full avg60=` share from
+// memory.pressure, or null when PSI is unavailable.
+function readCgroupMemoryFullAvg60() {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, 'memory.pressure'), 'utf8'); } catch (_) { return null; }
+  const m = /^full\b.*\bavg60=([\d.]+)/m.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+// cgroupMemoryLimitText describes memory.max for a human, e.g. "4 GiB".
+function cgroupMemoryLimitText() {
+  let raw;
+  try { raw = fs.readFileSync(path.join(CGROUP_DIR, 'memory.max'), 'utf8').trim(); } catch (_) { raw = ''; }
+  if (!/^\d+$/.test(raw)) return 'container';
+  const gib = Number(raw) / (1024 * 1024 * 1024);
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`;
+}
+
+function oomKillNudgeMessage() {
+  return `hive relay: the kernel OOM-killed a process in this container because it ` +
+    `exceeded the ${cgroupMemoryLimitText()} memory limit; the command did not fail on its own. ` +
+    `Do not rerun that command (or a larger one) locally: push your change and let CI run ` +
+    `the build and tests.`;
+}
+
+let oomKillBaseline = null;
+let taskOomKills = 0;
+let oomKillNudgeSent = false;
+let memoryPressureTicks = 0;
+let memoryPressureReported = false;
+
+function resetContainerMemoryState() {
+  oomKillBaseline = readCgroupOomKillCount();
+  taskOomKills = 0;
+  oomKillNudgeSent = false;
+  memoryPressureTicks = 0;
+  memoryPressureReported = false;
+}
+
+// containerMemoryFields rides on every task_progress report (via
+// progressModelFields) once this task has seen an OOM kill or a sustained
+// memory stall, so the hub can show the contributor as memory-bound. Omitted
+// otherwise; an older hub ignores the fields.
+function containerMemoryFields() {
+  const out = {};
+  if (taskOomKills > 0) out.oom_kills = taskOomKills;
+  if (taskOomKills > 0 || memoryPressureReported) out.memory_bound = true;
+  return out;
+}
+
+// checkContainerMemory is called once per progress tick for the current task.
+// A rise in oom_kill is logged, reported to the hub, and (once per task) told
+// to the agent in the pane; a sustained `full` pressure stall is logged and
+// reported once per episode.
+function checkContainerMemory() {
+  if (!currentTask) return;
+  const count = readCgroupOomKillCount();
+  if (count !== null) {
+    if (oomKillBaseline === null || count < oomKillBaseline) oomKillBaseline = count;
+    const delta = count - oomKillBaseline - taskOomKills;
+    if (delta > 0) {
+      taskOomKills += delta;
+      const limit = cgroupMemoryLimitText();
+      console.warn(`Task ${currentTask.task_id}: the kernel OOM-killed ${delta} process(es) ` +
+        `in this container at the ${limit} memory limit (${taskOomKills} this task, ` +
+        `memory.events oom_kill=${count})`);
+      if (!oomKillNudgeSent && CONTRIBUTOR_MODE !== MODE_HEADLESS && !tmuxSessionHasAttachedClient()) {
+        oomKillNudgeSent = true;
+        try {
+          tmuxSendNudge(oomKillNudgeMessage());
+        } catch (e) {
+          console.error('Failed to tell the agent about the OOM kill:', e.message);
+        }
+      }
+      send({
+        type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+        status: 'working',
+        summary: `Container memory limit (${limit}) OOM-killed the agent's command ` +
+          `(${taskOomKills} this task)`,
+        ...progressModelFields(),
+      });
+      if (taskOomKills >= OOM_KILL_FAIL_THRESHOLD) {
+        // An agent that has already finished (fresh verdict, possibly still in
+        // the #7759 post-verdict review, or a CONFIRMED PR) is not failed for
+        // kills that land after the work is done: the tick's completion path
+        // ends it, exactly as the lease-expiry guard (#7662) does.
+        const { completionVerdict, prConfirmed } = paneTaskFinishedEvidence(captureTmuxLines(PR_SCAN_LINES));
+        if (completionVerdict || prConfirmed) {
+          console.warn(`Task ${currentTask.task_id}: ${taskOomKills} OOM kills reached the ` +
+            `${OOM_KILL_FAIL_THRESHOLD}-kill limit, but the agent has already finished ` +
+            `(${completionVerdict ? 'HIVE_VERDICT on the pane' : 'its PR is confirmed'}) — leaving it to complete`);
+        } else {
+          failCurrentTask(`the container's ${limit} memory limit OOM-killed the agent's commands ` +
+            `${taskOomKills} times in this task`, { kind: 'environment', failureReason: 'memory_limit' });
+          return;
+        }
+      }
+    }
+  }
+  const fullAvg60 = readCgroupMemoryFullAvg60();
+  if (fullAvg60 === null || fullAvg60 < MEMORY_PRESSURE_FULL_PCT) {
+    memoryPressureTicks = 0;
+    return;
+  }
+  memoryPressureTicks++;
+  if (memoryPressureTicks < MEMORY_PRESSURE_CONFIRM_TICKS || memoryPressureReported) return;
+  memoryPressureReported = true;
+  console.warn(`Task ${currentTask.task_id}: container is stalled on memory ` +
+    `(memory.pressure full avg60=${fullAvg60}%) at the ${cgroupMemoryLimitText()} limit`);
+  send({
+    type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+    status: 'working',
+    summary: `Container is stalled at its memory limit (memory.pressure full avg60=${fullAvg60}%)`,
+    ...progressModelFields(),
+  });
 }
 
 // Post-verdict review state (hivecommons/hive#7759), scoped to the CURRENT
@@ -9377,10 +12604,28 @@ function restartBackoffMs(attempt) {
 const FAILURE_TAIL_LOCAL_LINES = 8;
 const CLI_USAGE_ERROR_RE = /\b(unrecognized|unknown|invalid) (flag|option|argument)s?\b/i;
 
+// classifyFailureAttribution (#22321, part of hivecommons/hive#22313) resolves
+// the failure_kind and failure_reason a task_failed reports. The caller may
+// know the cause outright (kind and failureReason); when it does not, the pane
+// tail is matched against the classifier's bounded, chrome-gated patterns. A
+// caller that judged the work failed on its merits (kind 'task') is never
+// overridden: the agent ran, and provider text quoted in its output is not
+// evidence the RUN failed for that reason. A reason code without a kind means
+// environment by definition — every code names a non-model cause.
+function classifyFailureAttribution(kind, failureReason, lines) {
+  if (kind === 'task') return { kind, failureReason: failureReason || undefined };
+  if (!failureReason && Array.isArray(lines) && lines.length) {
+    let detected = null;
+    try { detected = environmentFailureReason(lines.join('\n')); } catch (_) { detected = null; }
+    if (detected) return { kind: 'environment', failureReason: detected };
+  }
+  if (failureReason && !kind) return { kind: 'environment', failureReason };
+  return { kind: kind || undefined, failureReason: failureReason || undefined };
+}
+
 function failCurrentTask(reason, opts) {
   if (!currentTask) return;
   const permanent = !!(opts && opts.permanent);
-  const kind = (opts && opts.kind) || undefined;
   const taskId = currentTask.task_id;
   const taskGen = currentTask.task_gen;
   // Captured BEFORE the agent is stopped: the pane text is the evidence the
@@ -9389,11 +12634,16 @@ function failCurrentTask(reason, opts) {
   const tmuxLines = (opts && Array.isArray(opts.outputTail))
     ? opts.outputTail
     : captureTmuxLines(TMUX_TAIL_LINES);
+  // #22321: the kind and the closed reason code, classified from the pane tail
+  // when the caller does not know them outright.
+  const attribution = classifyFailureAttribution(opts && opts.kind, opts && opts.failureReason, tmuxLines);
+  const kind = attribution.kind;
+  const failureReason = attribution.failureReason;
   // Cause B (#5353): the hub is about to release this issue and offer it to
   // someone else. Stop the agent and drop its token FIRST, so the report and
   // the reality agree at the instant the hub acts on it.
   stopAgentForTaskExit({ skipCLI: !!(opts && opts.skipCLI) });
-  console.error(`Task ${taskId} failed${permanent ? ' permanently' : ''}${kind ? ` [${kind}]` : ''}: ${reason}`);
+  console.error(`Task ${taskId} failed${permanent ? ' permanently' : ''}${kind ? ` [${kind}${failureReason ? '/' + failureReason : ''}]` : ''}: ${reason}`);
   // The tail goes to the hub in task_failed below; print it here too so the
   // contributor sees the CLI's own error, not only the one-line reason.
   const shownTail = tmuxLines.map(l => String(l).trim()).filter(Boolean).slice(-FAILURE_TAIL_LOCAL_LINES);
@@ -9407,8 +12657,12 @@ function failCurrentTask(reason, opts) {
     reason,
     permanent,
     failure_kind: kind,
+    failure_reason: failureReason,
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
+    // #23795: the router's resolved_model rides the terminal report too.
+    ...modelSourceFields(),
+    ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
   // relaunched CLI after the task has been handed back.
@@ -9572,12 +12826,17 @@ function markIssueBlocked(task, reason) {
     return;
   }
   if (isPersonBlockedReason(reason)) {
-    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — applying '${NEEDS_HUMAN_LABEL}' instead of '${BLOCKED_WORKFLOW_LABEL}' so it is that person's turn (hivecommons/hive#12376)`);
-    markIssueLabel(task, reason, NEEDS_HUMAN_LABEL, 'Waiting on a person (an admin, maintainer or operator) to act; not contributor work until a human clears the label', 'blocked');
+    if (task && task.kind === 'issue') {
+      console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — applying '${NEEDS_HUMAN_LABEL}' instead of '${BLOCKED_WORKFLOW_LABEL}' so it is that person's turn (hivecommons/hive#12376)`);
+      markIssueLabel(task, reason, NEEDS_HUMAN_LABEL, 'Waiting on a person (an admin, maintainer or operator) to act; not contributor work until a human clears the label', 'blocked');
+    } else {
+      console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — not applying '${NEEDS_HUMAN_LABEL}' label; task kind is not eligible for issue labeling`);
+    }
     return;
   }
-  markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on something outside this repository; not contributor work until a human clears the label', 'blocked',
-    (env, issueURL) => postOwnerActionMarker(issueURL, reason, env));
+  // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
+  markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',
+    (env, issueURL) => postOwnerActionMarker(issueURL, reason, env, task));
 }
 
 // BLOCKED_OWNER_REASON_MAX mirrors blockedOwnerReasonMaxRunes in
@@ -9606,13 +12865,68 @@ function ownerActionMarker(reason) {
 // tell a relay's deliberate block from a defect; this comment can. With it the
 // sweep keeps the label until a person lifts it and the row reads Needs human
 // with the reason. Throws on a gh failure (markIssueLabel logs it).
-function postOwnerActionMarker(issueURL, reason, env) {
+function postOwnerActionMarker(issueURL, reason, env, task) {
   if (BLOCKED_REASON_NAMES_TARGET.test(String(reason || ''))) return;
   const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  const followUp = fileSiblingFollowUp(task, text, env);
+  if (followUp) {
+    const body = `<!-- hive:blocked-on issue=${followUp.repo}#${followUp.number} -->\n` +
+      `Blocked: waiting on ${followUp.repo}#${followUp.number}, filed for the change this issue needs there: ${text}\n\n<sub>-- hive contributor relay</sub>`;
+    execSync(`gh issue comment ${shellQuote(issueURL)} --body ${shellQuote(body)} 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env });
+    return;
+  }
   const body = ownerActionMarker(reason) + '\nBlocked: needs an owner action' + (text ? `: ${text}` : '.') +
     '\n\n<sub>-- hive contributor relay</sub>';
   execSync(`gh issue comment ${shellQuote(issueURL)} --body ${shellQuote(body)} 2>&1`,
     { encoding: 'utf8', timeout: 20000, env });
+}
+
+// managedSiblingRepo returns the first owner/repo the reason names that this
+// hive manages (hub.managedRepos, case-insensitive) and that is not the task's
+// own repository: a change there is work the hive's own agents can do, so a
+// follow-up issue beats a block that waits for a person (#22573). '' when none.
+function managedSiblingRepo(task, reason, hub) {
+  const managed = hub && Array.isArray(hub.managedRepos) ? hub.managedRepos : [];
+  if (!managed.length || !task || !task.repo) return '';
+  const own = String(task.repo).toLowerCase();
+  const re = /\b([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\b/g;
+  let m;
+  while ((m = re.exec(String(reason || ''))) !== null) {
+    const cand = m[1].replace(/\.$/, '');
+    const hit = managed.find(r => r.toLowerCase() === cand.toLowerCase());
+    if (hit && hit.toLowerCase() !== own) return hit;
+  }
+  return '';
+}
+
+// fileSiblingFollowUp files (or finds) the follow-up issue for an owner-action
+// block whose reason names a managed sibling repository, so the block can name
+// it with an issue= marker and lift itself when it closes. The title is a pure
+// function of the reason, so two blocked issues waiting on the same change
+// share one issue. Returns { repo, number } or null, in which case the caller
+// keeps the owner-action block; any failure lands there, never throws.
+function fileSiblingFollowUp(task, text, env) {
+  const hub = (task && task._hub) || hubs[activeHubIndex];
+  const repo = managedSiblingRepo(task, text, hub);
+  if (!repo || !text) return null;
+  const title = `Follow-up: ${text.replace(/[\r\n]+/g, ' ').slice(0, 120).trim()}`;
+  try {
+    const found = String(execSync(
+      `gh issue list --repo ${shellQuote(repo)} --state open --search ${shellQuote(`"${title.replace(/"/g, ' ')}" in:title`)} --json number,title --jq ${shellQuote(`map(select(.title == ${JSON.stringify(title)})) | .[0].number // empty`)} 2>/dev/null`,
+      { encoding: 'utf8', timeout: 20000, env }) || '').trim();
+    if (/^\d+$/.test(found)) return { repo, number: parseInt(found, 10) };
+    const body = `Filed because ${task.repo}#${task.number} cannot proceed until this change lands in ${repo}.\n\n` +
+      `What is needed: ${text}\n\nThe blocked issue lifts itself when this one closes.\n\n<sub>-- hive contributor relay</sub>`;
+    const out = String(execSync(
+      `gh issue create --repo ${shellQuote(repo)} --title ${shellQuote(title)} --body ${shellQuote(body)} 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env }) || '');
+    const m = out.match(/\/issues\/(\d+)/);
+    if (m) return { repo, number: parseInt(m[1], 10) };
+  } catch (e) {
+    console.error(`Could not file a follow-up in ${repo} for ${task && task.repo}#${task && task.number}: ${((e && (e.stdout || e.message)) || 'unknown error').toString().trim().slice(0, 200)} — keeping the owner-action block`);
+  }
+  return null;
 }
 
 function markIssueNeedsDecision(task, reason) {
@@ -9650,6 +12964,13 @@ function readOpenSubIssues(task, env) {
 
 function markIssueAlreadyDone(task, reason) {
   if (!task || task.kind !== 'issue' || !task.repo || !(task.number > 0) || task.external_id) return;
+  // A verdict saying the issue closes on the next green run is not verified
+  // done yet (hivecommons/hive#23245): leave the label off until that run is
+  // observed green.
+  if (alreadyDoneAwaitsNextRun(reason)) {
+    console.log(`Task ${task.task_id}: already-done verdict on ${task.repo}#${task.number} waits on the next green run — not applying the '${ALREADY_DONE_WORKFLOW_LABEL}' label until a green run is observed`);
+    return;
+  }
   // The label means verified done. With no PR or commit cited there is
   // nothing to verify: the hub comments and books its own hold instead.
   if (!alreadyDoneCitesRef(reason)) {
@@ -9743,7 +13064,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }) });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.
@@ -9846,6 +13167,9 @@ function startProgressReporting() {
   // task's spent budget, and the notes that were on its pane, say nothing
   // about this one.
   resetPostVerdictReviewState();
+  // And the container memory baseline (#23658): only OOM kills after this
+  // point belong to this task.
+  resetContainerMemoryState();
 
   armTaskProgressLease();
 
@@ -9887,8 +13211,9 @@ function verdictWatchTick() {
   // would only spend this verdict's one fast-path run on a no-op. Leave the
   // line unconsumed and glance again once the grace period is over.
   if (Date.now() - taskAssignedAt < TASK_GRACE_PERIOD_MS) return;
-  const paneVerdict = detectCompletionVerdict(captureTmuxLines(PR_SCAN_LINES));
-  if (!paneVerdict || paneVerdict.line === deliveredVerdictBaseline) return;
+  const watchLines = captureTmuxLines(PR_SCAN_LINES);
+  const paneVerdict = detectCompletionVerdict(watchLines);
+  if (!paneVerdict || isStaleVerdict(paneVerdict, watchLines)) return;
   if (paneVerdict.line === verdictFastPathLine) return;
   // #7907: a line the tick has seen but refused to judge yet (its settle has
   // not elapsed) is glanced at again next interval, not now. The line is
@@ -9928,6 +13253,35 @@ function armTaskProgressLease() {
   taskTimeoutHandle = setTimeout(onTaskProgressLeaseExpired, MAX_TASK_DURATION_MS);
 }
 
+// paneTaskFinishedEvidence reads, from one deep capture, the two findings that
+// say the current task is finished even though no completion has been sent
+// yet: a fresh HIVE_VERDICT attributed to THIS task (#5650 baseline; not on a
+// pane parked on an API error), and a PR resolveTaskPR() CONFIRMED as this
+// task's own. Shared by the paths that would otherwise fail the task as an
+// environment failure — progress-lease expiry (#7662) and repeated OOM kills
+// (#23658) — so neither hands a finished task back.
+function paneTaskFinishedEvidence(paneScanLines) {
+  // Same exclusion the tick loop applies: a pane parked on an API error has
+  // not completed, whatever verdict line sits above the error. classifyTmuxPane
+  // is the pure classifier; checkTmuxPaneState() is not used here because it
+  // re-captures the pane and can type into it (the goose retry).
+  const paneState = classifyTmuxPane(paneScanLines.join('\n'));
+  const apiErrorState = paneState === PANE_STATE_TRANSIENT_API_ERROR ||
+    paneState === PANE_STATE_UNKNOWN_API_ERROR ||
+    paneState === PANE_STATE_FATAL_API_ERROR;
+  const paneVerdict = apiErrorState ? null : detectCompletionVerdict(paneScanLines);
+  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
+  const prFinding = resolveTaskPR(paneScanLines, {
+    task: currentTask,
+    repo: currentTask.repo,
+    taskId: currentTask.task_id,
+    taskStartedAt: taskAssignedAt,
+    contributorLogin: CONTRIBUTOR_LOGIN,
+  });
+  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  return { completionVerdict, prFinding, prConfirmed };
+}
+
 // onTaskProgressLeaseExpired runs when MAX_TASK_DURATION_MS elapsed with no
 // observed progress.
 //
@@ -9950,7 +13304,7 @@ function onTaskProgressLeaseExpired() {
   if (elapsed >= ABSOLUTE_TASK_DEADLINE_MS) {
     failCurrentTask(
       `task exceeded the absolute deadline (${Math.round(ABSOLUTE_TASK_DEADLINE_MS / 60000)}min) without completing`,
-      { kind: 'environment' }
+      { kind: 'environment', failureReason: 'idle_timeout' }
     );
     return;
   }
@@ -9995,28 +13349,11 @@ function onTaskProgressLeaseExpired() {
   // link, completion_signal so the run log records that no verdict ended it.
   const paneScanLines = captureTmuxLines(PR_SCAN_LINES);
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
-  // Same exclusion the tick loop applies: a pane parked on an API error has
-  // not completed, whatever verdict line sits above the error. classifyTmuxPane
-  // is the pure classifier; checkTmuxPaneState() is not used here because it
-  // re-captures the pane and can type into it (the goose retry).
-  const leasePaneState = classifyTmuxPane(paneScanLines.join('\n'));
-  const leaseApiErrorState = leasePaneState === PANE_STATE_TRANSIENT_API_ERROR ||
-    leasePaneState === PANE_STATE_UNKNOWN_API_ERROR ||
-    leasePaneState === PANE_STATE_FATAL_API_ERROR;
-  const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
-  const completionVerdict = paneVerdict && paneVerdict.line !== deliveredVerdictBaseline ? paneVerdict : null;
-  const prFinding = resolveTaskPR(paneScanLines, {
-    task: currentTask,
-    repo: currentTask.repo,
-    taskId: currentTask.task_id,
-    taskStartedAt: taskAssignedAt,
-    contributorLogin: CONTRIBUTOR_LOGIN,
-  });
-  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  const { completionVerdict, prFinding, prConfirmed } = paneTaskFinishedEvidence(paneScanLines);
   if (completionVerdict || prConfirmed) {
     const evidence = completionVerdict
       ? `HIVE_VERDICT: ${completionVerdict.verdict} is on the pane`
-      : `PR ${prFinding.url} was opened by this task`;
+      : `PR ${prFinding.url} was ${prFinding.evidence.fixTarget ? 'fixed' : 'opened'} by this task`;
     console.warn(`Task ${currentTask.task_id}: no pane change for ${MAX_TASK_DURATION_MS / 60000}min, but ${evidence} — the agent finished and the tick loop never credited it. Completing it instead of handing it back as an environment failure (#7662).`);
     resetChromeIdleGrace();
     cliRestartCounts.delete(taskKey(currentTask));
@@ -10027,7 +13364,7 @@ function onTaskProgressLeaseExpired() {
       completionSignal: completionVerdict ? 'verdict' : 'chrome_idle',
       summary: completionVerdict
         ? 'Agent reported the task complete (HIVE_VERDICT; credited at progress-lease expiry)'
-        : `Agent went quiet with its PR open (no verdict emitted; ${prFinding.url} opened by this task; credited at progress-lease expiry)`,
+        : `Agent went quiet with its PR open (no verdict emitted; ${prFinding.url} ${prFinding.evidence.fixTarget ? 'fixed' : 'opened'} by this task; credited at progress-lease expiry)`,
       tmuxLines,
       prURL: prFinding.url,
       noWork,
@@ -10039,7 +13376,7 @@ function onTaskProgressLeaseExpired() {
   failCurrentTask(
     `no observed progress for ${MAX_TASK_DURATION_MS / 60000}min — the agent CLI is not visibly working` +
       (prFinding.url ? ` (a PR is visible in the pane but could not be attributed to this task: ${prFinding.url})` : ''),
-    { kind: 'environment' }
+    { kind: 'environment', failureReason: 'idle_timeout' }
   );
 }
 
@@ -10418,6 +13755,12 @@ function progressTick() {
   // on the task_progress reports below.
   refreshDetectedModel();
 
+  // #23658: read the container's memory state before anything below can
+  // return, so an OOM kill is reported on whatever tick sees it. Repeated
+  // OOM kills end the task there, so stop this tick if it did.
+  checkContainerMemory();
+  if (!currentTask) return;
+
   try {
     // See probeCLIPresence(): this asks the PANE what it is running, rather than
     // grepping the whole process table for the backend's name — a scan the
@@ -10451,7 +13794,7 @@ function progressTick() {
         // relaunch below. The token is dropped regardless (#5353).
         failCurrentTask(
           `CLI process exited ${MAX_TASK_CLI_RESTARTS} times for ${key} — giving up on this task (relay still accepting other work)`,
-          { permanent: true, skipCLI: true }
+          { permanent: true, skipCLI: true, kind: 'environment', failureReason: 'cli_exit_before_first_turn' }
         );
         // Bring the CLI back so the next, different task can run.
         try { console.log(`CLI restarted: ${relaunchCLI()}`); } catch (e) { console.error('Failed to restart CLI:', e.message); }
@@ -10469,7 +13812,7 @@ function progressTick() {
       // environment: the agent CLI process died; nothing was judged about the work.
       // skipCLI for the same reason as the give-up branch above — the process
       // is gone and the relaunch just above is this path's own (#5353).
-      failCurrentTask('CLI process exited — restarted', { kind: 'environment', skipCLI: true });
+      failCurrentTask('CLI process exited — restarted', { kind: 'environment', failureReason: 'cli_exit_before_first_turn', skipCLI: true });
       return;
     }
     // A pane sitting at a shell is never evidence that the AGENT finished: the
@@ -10561,7 +13904,7 @@ function progressTick() {
   // Suppressing it does not strand the task: with no verdict the chrome-idle
   // grace below becomes the signal, precisely as it is for an agent that never
   // prints the sentinel at all.
-  const staleVerdict = !!paneVerdict && paneVerdict.line === deliveredVerdictBaseline;
+  const staleVerdict = !!paneVerdict && isStaleVerdict(paneVerdict, paneScanLines);
   if (staleVerdict) {
     console.warn(`Ignoring the HIVE_VERDICT line already on the pane when ${currentTask.task_id} was dispatched — it is the previous task's verdict, not this one's`);
   }
@@ -10656,7 +13999,7 @@ function progressTick() {
     resetChromeIdleGrace();
     // 'environment': this client's own runtime failed to hand the work over.
     // The agent never saw the task, so nothing about the task itself failed.
-    failCurrentTask(`task prompt was never submitted/confirmed to the ${BACKEND} CLI — no turn-start evidence appeared and the agent produced no output`, { kind: 'environment' });
+    failCurrentTask(`task prompt was never submitted/confirmed to the ${BACKEND} CLI — no turn-start evidence appeared and the agent produced no output`, { kind: 'environment', failureReason: 'cli_exit_before_first_turn' });
     return;
   }
 
@@ -10697,7 +14040,7 @@ function progressTick() {
 
   if (paneState === PANE_STATE_IDLE_COMPLETE && chromeIdleGraceElapsed && !verdictCompletes && !hasTaskAgentActivity) {
     resetChromeIdleGrace();
-    failCurrentTask(`pane went idle before ${BACKEND} produced any task output; prompt may not have been submitted`, { kind: 'environment' });
+    failCurrentTask(`pane went idle before ${BACKEND} produced any task output; prompt may not have been submitted`, { kind: 'environment', failureReason: 'idle_timeout' });
     return;
   }
 
@@ -10832,16 +14175,21 @@ function progressTick() {
     const paneText = tmuxLines.join('\n');
     if (paneShowsLoginRequiredError(paneText)) {
       loginWallTicks++;
+      const wording = loginExpiredWording();
       if (!paneHasPresentHuman() && loginWallTicks >= LOGIN_WALL_GRACE_TICKS) {
         const line = loginWallLine(paneText);
         enterLoginHold(line);
         failCurrentTask(
-          `${BACKEND} CLI login expired — the CLI refuses every prompt until someone attaches and runs /login (${line}); ` +
+          `${wording.cause}: ${wording.remedy} (${line}); ` +
             'not a fault of the task; this contributor is standing down until the pane shows a signed-in CLI',
-          { skipReady: true, skipCLI: true, kind: 'environment' });
+          { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'auth_required' });
         return;
       }
-      console.warn(`Task ${currentTask.task_id} is blocked on an expired ${BACKEND} login (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      if (stagedClaudeAccessTokenOnly()) {
+        console.warn(`Task ${currentTask.task_id} is blocked: ${wording.cause}; ${wording.remedy} (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      } else {
+        console.warn(`Task ${currentTask.task_id} is blocked on an expired ${BACKEND} login (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      }
     } else {
       loginWallTicks = 0;
       console.warn(`Task ${currentTask.task_id} is blocked waiting for human input`);
@@ -10854,7 +14202,7 @@ function progressTick() {
       status: 'blocked_on_human',
       attention: true,
       summary: paneShowsLoginRequiredError(paneText)
-        ? `Agent CLI login has expired — attach to ${TMUX_SESSION} and run /login`
+        ? loginExpiredWording().summary
         : 'Agent is waiting for human input in the tmux pane',
       tmux_output: tmuxLines,
       ...progressModelFields(),
@@ -10890,7 +14238,7 @@ function progressTick() {
         `provider quota exhausted for ${BACKEND} — not a fault of this host; ` +
           `the relay is standing down for ${formatQuotaHoldRemaining(quotaHoldUntil - Date.now())} ` +
           `${quota.requiresRecovery ? 'and will resume only after recovery' : 'and will ask for work again after that'} (${quota.line})`,
-        { kind: 'environment', skipReady: true }
+        { kind: 'environment', failureReason: 'quota_or_rate_limit', skipReady: true }
       );
     } else {
       failCurrentTask(
@@ -10931,7 +14279,7 @@ function progressTick() {
       // previously reported the launch chrome as the failure's tmux_output.
       failCurrentTask(
         `no pane activity for ${Math.round(PANE_STALL_TIMEOUT_MS / 60000)}+ minutes, confirmed over ${PANE_STALL_CONFIRM_TICKS} checks — the agent CLI is not visibly working`,
-        { kind: 'environment' }
+        { kind: 'environment', failureReason: 'idle_timeout' }
       );
       return;
     }
@@ -10988,10 +14336,21 @@ function handleMessage(data, hub) {
         // own session transcript, else '' (today's degrade for backends with
         // no known transcript format).
         model: refreshDetectedModel(),
-        reasoning_effort: effectiveReasoningEffort() || undefined,
+        // #21723: `default` when no effort is set or recorded by the CLI.
+        reasoning_effort: reportedReasoningEffort(),
+        // #22390: where that effort came from. Additive and optional; an
+        // older hub ignores it, an older relay omits it (read as unknown).
+        reasoning_effort_source: reportedEffortSource(),
+        // #23358: model_source, plus resolved_model for a router alias whose
+        // responses named an upstream model. Additive; older hubs ignore them.
+        ...modelSourceFields(),
         // #7760: the second model that reviews this contributor's work, when
         // its CLI runs one. Optional and additive; an older hub ignores it.
         ...advisorFields(),
+        // #21253: omp prewalk's planner and executor, when prewalk is on.
+        ...prewalkFields(),
+        // #21934: explicit on/off for prewalk and the advisor, when known.
+        ...roleStateFields(),
         role: AGENT_ROLE,
         // Multi-session-per-account: additive, optional. An older hub ignores
         // this unknown field and treats the relay as a single session.
@@ -11046,6 +14405,9 @@ function handleMessage(data, hub) {
       hub.authFailed = false;
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
+      // #22607: report this hive's console diagnostics sharing state and
+      // replay what was buffered while disconnected, if the hub takes it.
+      consoleOnAuthenticated(hub);
       // A fresh connection starts out not held on the hub; restate a live hold
       // before anything else so contributor-first cover is right from the start.
       hub.quotaHoldSent = false;
@@ -11064,6 +14426,7 @@ function handleMessage(data, hub) {
       // can succeed at all. An older hub sends none → no label attempts.
       hub.permissions = Array.isArray(msg.permissions) ? msg.permissions.slice() : [];
       hub.contributeNeedsDecisionLabel = typeof msg.contribute_needs_decision_label === 'string' ? msg.contribute_needs_decision_label.trim() : DEFAULT_NEEDS_DECISION_LABEL;
+      hub.managedRepos = Array.isArray(msg.managed_repos) ? msg.managed_repos.filter(r => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)) : [];
       hub.reconnectDelay = BASE_RECONNECT_DELAY_MS;
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
@@ -11133,6 +14496,11 @@ function handleMessage(data, hub) {
       maybeAskActiveHubForWork();
       break;
 
+    case 'console_diag_ack':
+      // #22607: the hub stored (or deduplicated) a console diagnostics batch.
+      if (consoleTransport) consoleTransport.onAck(hubs.indexOf(hub), msg);
+      break;
+
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
       if (msg.accepted_models && msg.accepted_models.length > 0) {
@@ -11173,6 +14541,68 @@ function handleMessage(data, hub) {
       }
       break;
 
+    case 'eval_assign': {
+      // #22316/#22339: eval work arrives as its own eval_assign frame, never
+      // a task_assign: no credential, lease or claim travels with it, and the
+      // relay never opens a PR for it. Opt-in, daily capped, and never
+      // started while a real task is queued or running. Declined (not
+      // failed): an eval the relay will not run is capacity, not a fault of
+      // the work item, and it keeps the quota and login holds the production
+      // path applies - eval spends the contributor's tokens too.
+      hub.noWorkStreak = 0;
+      hub.noWorkReason = null;
+      hub.noWorkState = null;
+      allEmptyAnnounced = null;
+      hub.noWorkCountsSaid = false;
+      setQueueState(null);
+      // An eval_assign answers the `ready` it was sent for, whatever this
+      // relay does with it below.
+      hub.readyOutstanding = false;
+      if (refuseOutOfScopeAssignment(hub, msg)) break;
+      // hivecommons/hive#22785: a bounded batch (HIVE_MAX_NEW_TASKS or
+      // HIVE_FIX_ONLY) bounds the quota a run spends, so it runs no evals at
+      // all, before or after the cap.
+      if (batch.enabled()) {
+        console.log(`Declining eval task ${taskKey(msg)} - bounded batch run (${BATCH_CONFIG.fixOnlyAtStart ? 'HIVE_FIX_ONLY' : 'HIVE_MAX_NEW_TASKS'}) takes no eval work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_batch_bounded' });
+        break;
+      }
+      if (!EVAL_OPT_IN) {
+        console.log(`Declining eval task ${taskKey(msg)} - HIVE_EVAL_OPT_IN is not set`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_not_opted_in' });
+        break;
+      }
+      if (currentTask || activeFixWorkerFor(msg)) {
+        console.log(`Declining eval task ${taskKey(msg)} - a real task is active; eval never preempts work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_while_task_active' });
+        break;
+      }
+      if (evalBudgetLeft() <= 0) {
+        console.log(`Declining eval task ${taskKey(msg)} - daily eval cap of ${EVAL_MAX_PER_DAY} reached`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_daily_cap' });
+        break;
+      }
+      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg).admit) {
+        console.log(`Declining eval task ${taskKey(msg)} - local capacity guard (quota or login hold)`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_local_hold' });
+        break;
+      }
+      evalNoteRun();
+      invalidateAllReadyRetries('task assigned');
+      currentTask = msg;
+      Object.defineProperty(currentTask, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
+      currentTaskStartedAt = new Date().toISOString();
+      taskAssignedAt = Date.now();
+      writeRelayStatus();
+      activeHubIndex = hubs.indexOf(hub);
+      sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      // Sandbox layers + the one-shot agent run + the eval_result report
+      // all live in runEvalTask. No token is injected for an eval task and
+      // no PR can be reported for it.
+      runEvalTask(msg, hub);
+      break;
+    }
+
     case 'task_assign':
       hub.noWorkStreak = 0;
       hub.noWorkReason = null;
@@ -11192,13 +14622,16 @@ function handleMessage(data, hub) {
       if ((msg.forge && msg.forge !== 'github' && msg.forge !== 'forgejo') ||
           (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
           (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
         break;
       }
       if (hub.disabled) {
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
         break;
       }
+      // hivecommons/hive#22785: rework on a PR is a PR the batch waits on,
+      // whether it runs as the primary task, beside it, or deferred.
+      if (msg.kind === FIX_PR_KIND) trackBatchFixPRs(msg);
       // An assignment that answers the `ready` a just-finished task sent, and
       // lands while the relay waits for that task's frame to leave: hand it
       // straight back rather than start work the exit would abandon.
@@ -11221,13 +14654,16 @@ function handleMessage(data, hub) {
       const fixPush = msg.kind === FIX_PR_KIND;
       if (!currentTask && !standbyPush && !fixPush && hub !== hubs[activeHubIndex]) {
         console.log(`Rejecting task ${taskDisplay(msg)} from ${hub.url} — hub is not the active polling slot`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Hub is not the active polling slot' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hub is not the active polling slot' });
         break;
       }
       // hivecommons/hive#12436: a fix-pr interrupt arriving mid-task runs
       // BESIDE the primary (spawn) or preempts it; it is never "Already has
-      // active task". With no task running it takes the ordinary path below.
-      if (currentTask && msg.kind === FIX_PR_KIND) {
+      // active task". With no task running it takes the ordinary path below,
+      // unless a fix for the same PR is still running (hivecommons/hive#22146)
+      // or a surviving fix already holds its task ID (a replay, or an ID a
+      // restarted hub reused for another PR: hivecommons/hive#22175).
+      if (msg.kind === FIX_PR_KIND && (currentTask || activeFixWorkerFor(msg) || fixPRHeldTask(msg.task_id))) {
         handleFixPRInterrupt(msg, hub);
         break;
       }
@@ -11237,7 +14673,7 @@ function handleMessage(data, hub) {
       }
       if (currentTask) {
         console.log(`Rejecting task ${taskDisplay(msg)} from ${hub.url} — already working on ${taskDisplay(currentTask)}`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Already has active task' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Already has active task' });
         break;
       }
       // A task we already gave up on permanently must not restart the loop if
@@ -11245,8 +14681,23 @@ function handleMessage(data, hub) {
       // and stay available for other work.
       if (isGivenUp(taskKey(msg))) {
         console.log(`Rejecting ${taskKey(msg)} — previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true, failure_kind: 'environment', failure_reason: 'cli_exit_before_first_turn' });
         requestWork(hub, 'given_up_reject');
+        break;
+      }
+      // hivecommons/hive#22785: fix-only declines new work the hub pushes anyway
+      // (a `ready` already in flight when the cap was reached, a standby push);
+      // fix-pr rework on this contributor's PRs is still taken.
+      if (batch.fixOnly() && msg.kind !== FIX_PR_KIND) {
+        console.log(`Declining ${taskKey(msg)} — fix-only mode: ${batchFixOnlyReason()}`);
+        sendTo(hub, {
+          type: 'task_failed',
+          seq: nextSeq(),
+          task_id: msg.task_id,
+          task_gen: msg.task_gen,
+          reason: `contributor relay is in fix-only mode (${batchFixOnlyReason()}) and accepts fix-pr rework only`,
+          failure_kind: 'environment',
+        });
         break;
       }
       // #6541: quota-blocked. Withholding `ready` stops us ASKING, but a hub can
@@ -11263,8 +14714,10 @@ function handleMessage(data, hub) {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
+          task_gen: msg.task_gen,
           reason: `provider quota exhausted for ${BACKEND} — not a fault of this host; declining work for ${remaining} (${quotaHoldReason})`,
           failure_kind: 'environment',
+          failure_reason: 'quota_or_rate_limit',
         });
         break;
       }
@@ -11277,8 +14730,10 @@ function handleMessage(data, hub) {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
+          task_gen: msg.task_gen,
           reason: `${BACKEND} CLI login expired on this contributor — declining work until someone runs /login in the pane (${loginHoldReason})`,
           failure_kind: 'environment',
+          failure_reason: 'auth_required',
         });
         break;
       }
@@ -11311,6 +14766,10 @@ function handleMessage(data, hub) {
         try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
       }
       currentTask = msg;
+      if (CONTRIBUTOR_MODE !== MODE_HEADLESS && !writeTaskFooter(msg)) {
+        failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
+        break;
+      }
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
@@ -11336,10 +14795,11 @@ function handleMessage(data, hub) {
       activeHubIndex = hubs.indexOf(hub);
       console.log(`Task assigned: ${sanitizeHubText(msg.kind)} ${sanitizeHubText(taskDisplay(msg))} — ${sanitizeHubText(msg.title)} (from ${hub.url})`);
       if (msg.kind === FIX_PR_KIND) console.log(`fix-pr ${fixPRLabel(msg)}: running as the primary task (no task was running)`);
+      noteBatchAssignment(msg);
       if (msg.github_token) {
         if (msg.forge === 'forgejo') {
           if (!injectForgejoToken(msg.github_token)) {
-            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' });
             break;
           }
         } else {
@@ -11387,7 +14847,8 @@ function handleMessage(data, hub) {
           // tmux, no pane scraping, no watchdog waiting on an invisible prompt.
           runHeadlessTask(msg);
         } else {
-          const taskPrompt = resolveTaskPrompt(msg);
+          let taskPrompt = resolveTaskPrompt(msg);
+          if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
           // tmuxSendKeys() itself queues when the CLI is not confirmed ready, so
           // there is a single gate rather than two that can disagree.
           tmuxSendKeys(taskPrompt);
@@ -11404,7 +14865,7 @@ function handleMessage(data, hub) {
       if (msg.github_token) {
         if (currentTask.forge === 'forgejo') {
           if (!injectForgejoToken(msg.github_token)) {
-            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' });
             break;
           }
         } else {
@@ -11521,6 +14982,16 @@ function handleMessage(data, hub) {
         console.log(`Ignoring task_unavailable from inactive hub ${hub.url}`);
         break;
       }
+      // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
+      // again at the batch poll interval, and say so once, not every retry.
+      if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
+        if (hub.noWorkReason !== msg.reason) {
+          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(BATCH_CONFIG.pollMs / 1000)}s`);
+        }
+        hub.noWorkReason = msg.reason;
+        scheduleReadyRetry(hub, 'fix_only', BATCH_CONFIG.pollMs);
+        break;
+      }
       // #2436 finding 1/2/3 (and #2546): the hub explicitly declined to assign
       // work and told us why (reason: no_work / token_mint_failed /
       // tier_disabled / concurrency_limit) — this ack is NEVER silent. Surface
@@ -11541,8 +15012,13 @@ function handleMessage(data, hub) {
         const delayMs = backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS;
         const said = noWorkLogLine(hub, msg.reason, delayMs);
         if (said) {
+          // hivecommons/hive#23616: the hive counts the listed items each
+          // filter dropped; say so instead of only guessing at the causes.
+          hub.noWorkFiltered = normalizeFilteredCounts(msg.filtered);
           if (said.line) {
             console.log(said.line);
+            const why = describeFilteredCounts(hub.noWorkFiltered);
+            if (why) console.log(why);
             if (msg.message) console.log(sanitizeHubText(msg.message));
           }
           setQueueState(said.state);
@@ -11637,12 +15113,12 @@ function connectHub(hub) {
   invalidateReadyRetry(hub, 'connecting');
   if (hub.ws) { try { hub.ws.removeAllListeners(); hub.ws.terminate(); } catch (_) {} }
   const gen = ++hub.connectGeneration;
-  console.log(`Connecting to ${hub.url}...`);
+  inConsoleHub(hub, () => console.log(`Connecting to ${hub.url}...`));
   hub.ws = new WebSocket(hub.url);
 
   hub.ws.on('open', () => {
     if (gen !== hub.connectGeneration) return;
-    console.log(`Connected to ${hub.url}`);
+    inConsoleHub(hub, () => console.log(`Connected to ${hub.url}`));
     hub.reconnectDelay = BASE_RECONNECT_DELAY_MS;
     hub.lastPong = Date.now();
     hub.lastPingSentAt = 0;
@@ -11672,7 +15148,7 @@ function connectHub(hub) {
 
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
-    handleMessage(data.toString(), hub);
+    inConsoleHub(hub, () => handleMessage(data.toString(), hub));
   });
 
   // A PROTOCOL-level Pong counts as liveness exactly as the JSON 'pong' does
@@ -11690,9 +15166,10 @@ function connectHub(hub) {
     recordHubSeen(hub, hub.lastPong);
   });
 
-  hub.ws.on('close', (code, reason) => {
+  hub.ws.on('close', (code, reason) => inConsoleHub(hub, () => {
     if (gen !== hub.connectGeneration) return;
     if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
+    consoleOnDisconnected(hub);
     if (hub.tlsHostMismatch) {
       // The error handler already printed the remediation and either redialed
       // the hub-resolved URL (bumping connectGeneration, so we never get here)
@@ -11719,13 +15196,13 @@ function connectHub(hub) {
     invalidateReadyRetry(hub, 'socket closed');
     hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
     hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-  });
+  }));
 
-  hub.ws.on('error', (err) => {
+  hub.ws.on('error', (err) => inConsoleHub(hub, () => {
     if (gen !== hub.connectGeneration) return;
     console.error(`WebSocket error on ${hub.url}:`, err.message);
     if (isTLSHostMismatchError(err)) handleTLSHostMismatch(hub, err);
-  });
+  }));
 }
 
 function connect() {
@@ -11736,6 +15213,7 @@ function connect() {
 
 function cleanup() {
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
+  if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
   if (hubsSeenWriteTimer) { clearTimeout(hubsSeenWriteTimer); hubsSeenWriteTimer = null; }
   writeHubsSeenNow();
   removeRelayPidFile();
@@ -11812,6 +15290,7 @@ process.on('SIGUSR1', handleProfileSwitchSignal);
 process.on('exit', () => {
   try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
   try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
+  clearTaskFooter();
 });
 
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
@@ -11819,6 +15298,11 @@ process.on('exit', () => {
 // restart/queueing/give-up logic directly. Production runs never set this.
 if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
+    __batch: () => batch,
+    __batchConfig: () => BATCH_CONFIG,
+    __batchCheck: batchCheck,
+    __setBatchPRReader: fn => { batchPRReader = fn; },
+    __batchExited: () => batchExited,
     buildLaunchCommand,
     detectCapabilities,
     optInTeamMetadata,
@@ -11847,12 +15331,14 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     tmuxSessionMissing,
     recreateTmuxSession,
     failCurrentTask,
+    classifyFailureAttribution,
     finishCurrentTask,
     sendReadyForNextTask,
     requestWork,
     scheduleReadyRetry,
     startProgressReporting,
     progressTick,
+    advanceModelRotationForTask,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.
@@ -11885,6 +15371,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     queueStatusRow,
     maybeAnnounceAllEmpty,
     describeHubCounts,
+    describeFilteredCounts,
     announceHubCounts,
     noWorkLogLine,
     relayQueueState,
@@ -11912,6 +15399,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // CLI login hold (hivecommons/hive#7996).
     loginHoldActive,
     enterLoginHold,
+    loginExpiredWording,
     releaseLoginHold,
     probeLoginHold,
     getLoginHoldReason: () => loginHoldReason,
@@ -12022,6 +15510,11 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     TASK_WORKSPACE_DIR,
     paneStalled,
     paneStallConfirmed,
+    readCgroupOomKillCount,
+    readCgroupMemoryFullAvg60,
+    containerMemoryFields,
+    OOM_KILL_FAIL_THRESHOLD,
+    MEMORY_PRESSURE_CONFIRM_TICKS,
     paneChangedSince,
     resetPaneStallClock,
     PANE_STALL_CONFIRM_TICKS,
@@ -12047,8 +15540,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     IDLE_REASON_NO_CONCLUSION,
     IDLE_REASON_COMPLETE_NO_PR,
     alreadyDoneVerdictFields,
+    alreadyDoneAwaitsNextRun,
     markIssueBlocked,
     ownerActionMarker,
+    managedSiblingRepo,
     markIssueNeedsDecision,
     markIssueAlreadyDone,
     readOpenSubIssues,
@@ -12095,6 +15590,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     launchCommandWithCwd,
     cliProcessLooksGone,
     paneForegroundCommand,
+    paneHostKind,
+    capturePaneText,
+    paneSendText,
     quitLiveCLI,
     stopAgentForTaskExit,
     dropTaskCredential,
@@ -12114,6 +15612,29 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     NO_MODEL_FLAG_BACKENDS,
     headlessChildEnv,
     effectiveReasoningEffort,
+    // Reported effort with the `default` fallback (hivecommons/hive#21723).
+    reportedReasoningEffort,
+    // #22390 observed-effort surface: the per-backend readers, the
+    // provenance reporter and the refresh, exported so the precedence and
+    // the transcript shapes are tested behaviourally.
+    reportedEffortSource,
+    // #23358 model identity provenance.
+    reportedModelSource,
+    modelSourceFields,
+    modelIsRouterAlias,
+    explicitReasoningEffort,
+    refreshObservedEffort,
+    observedClaudeEffort,
+    observedCopilotEffort,
+    observedCodexEffort,
+    observedOmpEffort,
+    parseAgyFooter,
+    AGY_FOOTER_MISS_HOLD_MS,
+    detectAgySelection,
+    observedAgyEffort,
+    getObservedEffort: () => observedEffort,
+    detectCodexEffort,
+    REASONING_EFFORT_DEFAULT,
     // Model auto-detection from the CLI session transcript (#4117).
     detectRunningModel,
     refreshDetectedModel,
@@ -12128,14 +15649,24 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getOmpDefaultFallback: () => ompDefaultFallback,
     // #7922: the omp credential-store gate behind getCLIState().
     ompProviderCredentialState,
+    ompProviderDefsFromYaml,
     ompConfiguredProviderBlocked,
     advisorFields,
+    // omp prewalk planner + executor (hivecommons/hive#21253).
+    parseOmpPrewalkConfig,
+    prewalkFields,
+    roleStateFields,
     SELECTION_DETECTORS,
     OMP_EFFORT_LEVELS,
     getDetectedEffort: () => detectedEffort,
     getDetectedAdvisor: () => ({ model: detectedAdvisorModel, effort: detectedAdvisorEffort }),
     effectiveProvider,
     effectiveSelectionFields,
+    modelVersionOf,
+    // Per-role token usage on terminal frames (#22331, #22349).
+    usageFields,
+    recordUsageBlock,
+    usageNumber,
     PI_SELECTION,
     __setDetectedModel: (v) => { detectedModel = v; },
     MAX_TASK_CLI_RESTARTS,
@@ -12149,6 +15680,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // was set up under.
     setPendingTask: (v) => { pendingTask = v; pendingTaskId = (v !== null && currentTask) ? currentTask.task_id : null; },
     getPendingTaskId: () => pendingTaskId,
+    getDisplacedPrimaryPrompt: () => displacedPrimaryPrompt,
     // Per-task prompt-delivery surface (kubestellar/hive#5650).
     getTaskPromptDelivered: () => taskPromptDelivered,
     setTaskPromptDelivered: (v) => { taskPromptDelivered = v; },
@@ -12164,13 +15696,26 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getPromptDeliveryFingerprint: () => promptDeliveryFingerprint,
     setPromptDeliveryFingerprint: (v) => { promptDeliveryFingerprint = v; },
     getDeliveredVerdictBaseline: () => deliveredVerdictBaseline,
-    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; },
+    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; deliveredVerdictBaselineBlock = null; },
+    setDeliveredVerdictBaselineBlock: (v) => { deliveredVerdictBaselineBlock = v; },
     setTasksCompletedCount: (v) => { tasksCompletedCount = v; },
     getTasksCompletedCount: () => tasksCompletedCount,
     setLastResetAtCount: (v) => { lastResetAtCount = v; },
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // #22607: console diagnostics emit-time context, for routing tests.
+    __consoleContext: () => consoleContext(),
+    __inConsoleHub: (hub, fn) => inConsoleHub(hub, fn),
+    __setConsoleStartupPhase: (v) => { consoleStartupPhase = !!v; },
+    // Task-start stamp the usage sum scopes its transcript reads to (#22331).
+    setCurrentTaskStartedAt: (v) => { currentTaskStartedAt = v; },
+    // #23795: the opt-in router request-log adapter.
+    ROUTER_USAGE_ADAPTERS,
+    routerUsageEntries,
+    routerUsageServedModel,
+    refreshRouterServedModel,
+    __resetRouterUsage: () => { routerUsageLastAt = 0; routerUsageLastTask = ''; routerUsageInFlight = null; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
     FIX_PR_KIND,
     FIX_PR_DONE_MARKER,
@@ -12179,6 +15724,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     fixPRRunningWhere,
     scanPaneForFixMarkers,
     relaySupportsParallelFixes,
+    fixPRIdentity,
     blockingPromptKey,
     getCLIState,
     setWs: (w) => { hubs[0].ws = w; },
@@ -12223,6 +15769,29 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     buildHeadlessArgv,
     runHeadlessTask,
     getHeadlessChild: () => headlessChild,
+    // Eval task surface (hivecommons/hive#22316, relay children #22338/#22350).
+    // Exported so the safety-critical sandbox behaviour is tested
+    // behaviourally: the opt-in gate, the persisted daily cap, the gh shim,
+    // the scrubbed child environment, and the eval_result frame shape.
+    EVAL_KIND,
+    EVAL_OPT_IN: () => EVAL_OPT_IN,
+    EVAL_MAX_PER_DAY,
+    evalCapabilities,
+    evalBudgetLeft,
+    evalUsedToday,
+    evalNoteRun,
+    evalStateRead,
+    writeEvalGhShim,
+    evalGhShimScript,
+    evalChildEnv,
+    evalBoundDiff,
+    prepareEvalWorktree,
+    evalDiffOf,
+    evalUsage,
+    detectEvalTestCommand,
+    runEvalTask,
+    failEvalTask,
+    EVAL_PR_URL_RE,
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,
     getProgressIntervalArmed: () => progressInterval !== null,
@@ -12243,10 +15812,13 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     redactTokens,
     captureTmuxLines,
     detectNoWorkVerdict,
+    stripPaneBorderChrome,
+    wrongBaseTarget,
     detectPRURL,
     // Every PR URL on the pane, ranked for verification (hivecommons/hive#7789).
     detectPRURLs,
     isHiveVerdictLine,
+    verdictBlockKey,
     // PR attribution (kubestellar/hive#6662). prAttributionEvidence is the pure
     // rule set and is where the interesting cases live; resolveTaskPR is the
     // wiring, exercised through a stubbed gh.
@@ -12272,6 +15844,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     tailLinesReversed,
     readFileTail,
     newestByMtime,
+    newestOmpSession,
     nextSeq,
     modelFlagFor,
     sleepMs,
@@ -12324,6 +15897,20 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
     require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
   }
+  // #22606: opt-in, sanitized console diagnostics spool, local and container
+  // modes alike. A no-op unless HIVE_CONSOLE_DIAGNOSTICS opts a hive in.
+  // #22607: the transport is created whatever the consent, so a hub that
+  // supports console diagnostics learns this relay's sharing state (disabled
+  // included) rather than reading it as an unsupported client.
+  {
+    const consoleLib = require('./lib/contributor-console.js');
+    const { hives } = consoleLib.consentFromEnv(process.env[consoleLib.CONSENT_ENV], hubs.length);
+    const transport = startConsoleTransport(hives);
+    consoleLib.startRelayConsoleCapture({
+      configDir: CONTRIBUTOR_CONFIG_DIR, session: relaySession, patterns: RELAY_SECRET_PATTERNS,
+      context: consoleContext, onRecord: (rec) => transport.route(rec),
+    });
+  }
   if (BACKEND === 'pi' && !PI_SELECTION.valid) {
     console.error(`FATAL: ${PI_SELECTION.error}`);
     if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
@@ -12348,6 +15935,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   // already absorbed field-by-field, so this cannot stop the relay starting.
   detectCapabilities();
   warnOnBroadPersonalToken();
+  logBatchConfig();
   writeRelayPidFile();
   writeRelayStatus();
   connect();

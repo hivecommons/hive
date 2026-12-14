@@ -459,6 +459,10 @@
     // big sparkline, sized to sit beside a number.
     function miniSparkSvg(values, color, label) {
       if (!values || values.length < 2) return '';
+      // RFC #22969 S-14: a skin may switch the table-cell cost sparkline to
+      // another chart kind; the default keeps the tight render below.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('cost.mini', { values }, { ariaLabel: label });
+      if (skinned) return skinned;
       const W = 56, H = 14;
       const max = Math.max(...values), min = Math.min(...values);
       const win = costWindow();
@@ -1088,11 +1092,20 @@
       const histStart = costHistoryStart();
       const beforeHistory = histStart == null ? [] : buckets.filter(b => !b.hasData && b.start < now && b.start < histStart);
 
+      // RFC #22969 S-14: a skin may switch the cost trend to another chart
+      // kind; the default (the bucket bars below) renders exactly as before
+      // when the skin does not override it.
+      const skinned = withData.length && typeof hiveChartSkin === 'function' && hiveChartSkin('cost.trend', {
+        values: buckets.map(b => b.spend),
+        times: buckets.map(b => b.start)
+      }, { ariaLabel: 'cost trend: spend per bucket' });
       let body;
       if (withData.length === 0) {
         // Nothing recorded anywhere in this window — distinct from "recorded and
         // it was $0", which is handled by the overlay below.
         body = `<div class="cost-trend-empty">No cost history recorded for this range — data accrues as agents run.</div>`;
+      } else if (skinned) {
+        body = skinned;
       } else {
         const bars = buckets.map(b => {
           const span = `${formatDashboardDateTime(b.start)} → ${formatDashboardDateTime(b.end)}`;

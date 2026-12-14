@@ -852,6 +852,14 @@
           renderConfigTab('Work Source');
           return;
         }
+        // governor.labels.priority (#22215): the staged table must be valid
+        // before anything is saved; the server re-validates either way.
+        const lpError = dirty.labels ? govLabelPriorityErrors() : null;
+        if (lpError) {
+          showToast(lpError, 'error');
+          renderConfigTab('Labels');
+          return;
+        }
       }
 
       if (_configState.isCreate) {
@@ -1109,6 +1117,17 @@
               body: JSON.stringify(values)
             });
             if (!rvRes.ok) throw new Error(await saveErrorMessage(rvRes));
+          } else if (_configState.type === 'governor' && section === 'scanner') {
+            // scanner is a TOP-LEVEL config block, not under governor — its
+            // autoscale sub-object saves through its own /api/config/scanner
+            // endpoint (hivecommons/hive#21296).
+            const scRes = await fetch('/api/config/scanner', {
+              method: 'PUT',
+              headers: _inceptionAuthHeaders(),
+              body: JSON.stringify(values)
+            });
+            if (!scRes.ok) throw new Error(await saveErrorMessage(scRes));
+            _configState.data.scanner = await scRes.json().catch(() => _configState.data.scanner);
           } else if (_configState.type === 'governor' && section === 'dashboard') {
             const dashRes = await fetch('/api/config/dashboard', {
               method: 'PUT',

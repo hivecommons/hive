@@ -149,7 +149,7 @@ func (s *session) flushVoice(ctx context.Context) {
 	sort.SliceStable(batch, func(i, j int) bool {
 		return utf8.RuneCountInString(batch[i].text) < utf8.RuneCountInString(batch[j].text)
 	})
-	moved := false
+	moved, spoken := false, false
 	batched := len(batch) > 1
 	for _, a := range batch {
 		now := s.now()
@@ -174,15 +174,22 @@ func (s *session) flushVoice(ctx context.Context) {
 					l.spoken, l.alsoChat = brief+" "+voiceRestInChat, true
 				}
 			}
-			if accepted = s.sendReply(ctx, l); accepted && l.job != nil {
-				s.voice.queued(now, l.said())
+			if accepted = s.sendReply(ctx, l); accepted {
+				spoken = true
+				if l.job != nil {
+					s.voice.queued(now, l.said())
+				}
 			}
 		}
 		if a.then != nil {
 			a.then(accepted)
 		}
 	}
-	if moved && s.persona != nil {
+	// "The rest is in chat" is only true when something was said: when
+	// every answer in the flush went to chat, the room has no rest to be
+	// pointed at, and the note is a phantom line (the live battery spoke it
+	// over a summary that was entirely in chat, #21470).
+	if moved && spoken && s.persona != nil {
 		now := s.now()
 		if s.voice.restNoted.IsZero() || now.Sub(s.voice.restNoted) >= restInChatGap {
 			note := s.persona.RestInChatText()

@@ -274,6 +274,9 @@ func (s *Server) UpdateFleetReportState(fn func(st *fleetreport.State)) {
 	if st.Criteria == nil {
 		st.Criteria = map[string]fleetreport.CriterionState{}
 	}
+	if st.WriteRetries == nil {
+		st.WriteRetries = map[string]fleetreport.WriteRetry{}
+	}
 	fn(&st)
 	s.persistFleetReportState(st)
 }

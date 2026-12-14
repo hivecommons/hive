@@ -74,7 +74,7 @@ func completeAnthropic(ctx context.Context, c Config, hc *http.Client, prompt st
 		return "", errors.New("meeting-llm: the Anthropic path needs a key and a model")
 	}
 	ar := anthropicRequest{
-		Model: c.Model, MaxTokens: maxReplyTokens, System: strings.TrimSpace(c.System),
+		Model: c.Model, MaxTokens: c.replyTokens(), System: strings.TrimSpace(c.System),
 		Messages: []chatMessage{{Role: "user", Content: prompt}},
 	}
 	if strings.HasPrefix(c.Model, noThinkingModelPrefix) {
@@ -94,7 +94,7 @@ func completeAnthropic(ctx context.Context, c Config, hc *http.Client, prompt st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("meeting-llm: model returned %d", resp.StatusCode)
+		return "", &StatusError{Code: resp.StatusCode}
 	}
 	var mr anthropicResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&mr); err != nil {

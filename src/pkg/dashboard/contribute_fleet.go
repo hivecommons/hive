@@ -141,6 +141,14 @@ type FleetClanker struct {
 	CLIBackend      string `json:"cli_backend,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// ReasoningEffortSource is the provenance of ReasoningEffort
+	// (hivecommons/hive#22397): explicit_override, observed,
+	// inferred_default or unknown.
+	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
+	// ModelSource / ResolvedModel: provenance of Model and a router alias's
+	// upstream model (hivecommons/hive#23359).
+	ModelSource     string `json:"model_source,omitempty"`
+	ResolvedModel   string `json:"resolved_model,omitempty"`
 	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
 	KnowledgeError  string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
@@ -158,6 +166,26 @@ type FleetClanker struct {
 	LastActivity       string        `json:"last_activity,omitempty"`
 	Stale              bool          `json:"stale,omitempty"`
 	CurrentTask        *WSTaskAssign `json:"current_task,omitempty"`
+
+	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253);
+	// omitted unless the relay reported both.
+	PrewalkPlannerModel   string `json:"prewalk_planner_model,omitempty"`
+	PrewalkPlannerEffort  string `json:"prewalk_planner_effort,omitempty"`
+	PrewalkExecutorModel  string `json:"prewalk_executor_model,omitempty"`
+	PrewalkExecutorEffort string `json:"prewalk_executor_effort,omitempty"`
+	// PrewalkState / AdvisorState are "enabled" or "disabled" when the relay
+	// said so explicitly, omitted when unknown (hivecommons/hive#21934), so
+	// Operations can show "advisor off" instead of a stale advisor.
+	// AdvisorState is also "used_earlier" when a relay that reports role
+	// states sent an advisor model with no state: used this run, off now
+	// (hivecommons/hive#21979). A relay predating #21934 reads "enabled".
+	// PrewalkPhase is where the CURRENT task is in the prewalk: "planning"
+	// or "executing" (after the handoff). Omitted with no task in hand: the
+	// running model of an idle relay is a selection, not work.
+	PrewalkState string `json:"prewalk_state,omitempty"`
+	PrewalkPhase string `json:"prewalk_phase,omitempty"`
+	AdvisorState string `json:"advisor_state,omitempty"`
+
 	// IdleReason is the machine-readable reason this clanker currently has no work
 	// (#2546): one of the taskUnavailable* reasons last sent to it. Empty when the
 	// clanker is actively working (CurrentTask set) or has never been refused. It
@@ -239,6 +267,26 @@ type FleetWorkItem struct {
 	// surfaced read-only in the ops Task panel so the instruction is legible
 	// before/as it runs. It NEVER contains the github_token. Empty if unknown.
 	PromptPreview string `json:"prompt_preview,omitempty"`
+	// WorkKind is "new" or "rework" (FleetWorkKind*), mirrored from the
+	// contributor's in-flight list so the "Reworking PRs" filter can select
+	// active repairs (hivecommons/hive#22587). Empty when unknown.
+	WorkKind string `json:"work_kind,omitempty"`
+	// Mode is the fix-pr dispatch mode (spawn / preempt / boundary) for a
+	// repair running beside or instead of the primary task; empty otherwise.
+	Mode string `json:"mode,omitempty"`
+	// URL links the row to its issue or PR when the task carried one.
+	URL string `json:"url,omitempty"`
+	// Who is FleetWhoContributor for a relay-connected contributor's row and
+	// FleetWhoHive for one of the hive's own agents (hivecommons/hive#23606).
+	Who string `json:"who,omitempty"`
+	// The fields below are set only on hive rows (see contribute_fleet_hive.go)
+	// and are the whole public projection of the agent: display name, role,
+	// what it is doing (FleetActivity*), when it started and its model.
+	AgentName string `json:"agent_name,omitempty"`
+	AgentRole string `json:"agent_role,omitempty"`
+	Activity  string `json:"activity,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	Model     string `json:"model,omitempty"`
 }
 
 // FleetSnapshot is the read-only payload the Management & Operations tab hydrates
@@ -261,6 +309,9 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		Clankers: make([]FleetClanker, 0, len(h.connections)),
 		Work:     make([]FleetWorkItem, 0),
 	}
+	// One Fleet work row per contributor and target, however many sockets or
+	// in-flight entries name it (hivecommons/hive#22588).
+	seenWork := map[string]bool{}
 	// Fix-pr task IDs held per contributor across all their live sockets,
 	// gathered before any row lock is taken so no two connections are ever
 	// locked at once (fleetReworkFor names a dispatch nobody holds).
@@ -281,19 +332,28 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	for _, c := range h.connections {
 		c.mu.Lock()
 		fc := FleetClanker{
-			CLIBackend:      c.cliBackend,
-			Model:           c.model,
-			ReasoningEffort: c.reasoningEffort,
-			KnowledgeLoaded: c.knowledgeLoaded,
-			KnowledgeError:  c.knowledgeError,
-			AdvisorModel:    c.advisorModel,
-			AdvisorEffort:   c.advisorEffort,
-			Role:            c.role,
-			ClientRole:      c.clientRole,
-			AssignedRole:    c.assignedRole,
-			ConnectedAt:     c.connectedAt.UTC().Format(time.RFC3339),
-			LastActivity:    c.lastPong.UTC().Format(time.RFC3339),
-			Stale:           time.Since(c.lastPong) > wsHeartbeatTimeout,
+			CLIBackend:            c.cliBackend,
+			Model:                 c.model,
+			ReasoningEffort:       c.reasoningEffort,
+			ReasoningEffortSource: c.reasoningEffortSource,
+			ModelSource:           c.modelSource,
+			ResolvedModel:         c.resolvedModel,
+			KnowledgeLoaded:       c.knowledgeLoaded,
+			KnowledgeError:        c.knowledgeError,
+			AdvisorModel:          c.advisorModel,
+			AdvisorEffort:         c.advisorEffort,
+			Role:                  c.role,
+			ClientRole:            c.clientRole,
+			AssignedRole:          c.assignedRole,
+			ConnectedAt:           c.connectedAt.UTC().Format(time.RFC3339),
+			LastActivity:          c.lastPong.UTC().Format(time.RFC3339),
+			Stale:                 time.Since(c.lastPong) > wsHeartbeatTimeout,
+		}
+		fc.PrewalkPlannerModel, fc.PrewalkPlannerEffort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
+		fc.PrewalkExecutorModel, fc.PrewalkExecutorEffort = c.prewalk.ExecutorModel, c.prewalk.ExecutorEffort
+		fc.PrewalkState, fc.AdvisorState = c.prewalk.State, c.advisorState
+		if c.currentTask != nil {
+			fc.PrewalkPhase = c.prewalk.Phase
 		}
 		if c.assignedRole != "" && normalizeAgentRole(c.clientRole) != "" && normalizeAgentRole(c.clientRole) != effectiveAssignedAgentRole(c.assignedRole) {
 			if c.assignedRole == "none" {
@@ -380,7 +440,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		fc.CurrentTask = task
 		fc.PromptPreview = promptPreview
 		if task != nil {
-			snap.Work = append(snap.Work, FleetWorkItem{
+			item := FleetWorkItem{
 				TaskID:         task.TaskID,
 				Kind:           task.Kind,
 				Repo:           task.Repo,
@@ -390,8 +450,56 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				GitHubUsername: fc.GitHubUsername,
 				CLIBackend:     fc.CLIBackend,
 				Status:         "in-progress",
+				Who:            FleetWhoContributor,
 				Labels:         taskLabels,
 				PromptPreview:  promptPreview,
+				URL:            task.URL,
+			}
+			for _, in := range fc.FleetRework.InFlight {
+				if in.TaskID == task.TaskID && in.Mode == "" {
+					item.WorkKind = in.Kind
+					break
+				}
+			}
+			// Listed once even when another of this contributor's sockets
+			// reports the same target.
+			if key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, item.Repo, item.Number, item.TaskID); !seenWork[key] {
+				seenWork[key] = true
+				snap.Work = append(snap.Work, item)
+			}
+		}
+		// hivecommons/hive#22588: a spawned (or preempting) fix-pr repair is
+		// dispatched work the relay is running, yet only the primary task used
+		// to become a Fleet work row, so a relay repairing a PR with no primary
+		// task showed an empty card. Every dispatched repair on the in-flight
+		// list gets its own row, once. Queued but undispatched repairs are not
+		// on InFlight (they are PendingReworkPRs) and so never count.
+		for _, in := range fc.FleetRework.InFlight {
+			if task != nil && in.TaskID == task.TaskID && in.Mode == "" {
+				continue
+			}
+			if task != nil && in.Repo == task.Repo && in.Number == task.Number {
+				continue
+			}
+			key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, in.Repo, in.Number, in.TaskID)
+			if seenWork[key] {
+				continue
+			}
+			seenWork[key] = true
+			snap.Work = append(snap.Work, FleetWorkItem{
+				TaskID:         in.TaskID,
+				Kind:           in.TaskKind,
+				Repo:           in.Repo,
+				Number:         in.Number,
+				Title:          in.Title,
+				ContributorID:  fc.ContributorID,
+				GitHubUsername: fc.GitHubUsername,
+				CLIBackend:     fc.CLIBackend,
+				Status:         "in-progress",
+				Who:            FleetWhoContributor,
+				WorkKind:       in.Kind,
+				Mode:           in.Mode,
+				URL:            in.URL,
 			})
 		}
 		snap.Clankers = append(snap.Clankers, fc)
@@ -410,6 +518,15 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		return snap.Work[i].Number < snap.Work[j].Number
 	})
 	return snap
+}
+
+// fleetWorkKey identifies one Fleet work row: the contributor plus the
+// target PR or issue, or the task ID when the task names no target.
+func fleetWorkKey(who, repo string, number int, taskID string) string {
+	if repo == "" || number == 0 {
+		return strings.ToLower(who) + "|task:" + taskID
+	}
+	return strings.ToLower(who) + "|" + strings.ToLower(repo) + "#" + fmt.Sprint(number)
 }
 
 // CooldownCounts returns two read-only tallies the Operations/Management tabs

@@ -15,7 +15,10 @@ import (
 // lands. The reconciler remembers, per item, which model labels it saw on the
 // item and under which state; a label that was there and is now gone without
 // the hive having removed it was taken off by someone else, and is recorded as
-// a suppression keyed by (item, label) with that state's fingerprint.
+// a suppression keyed by (item, label) with that state's fingerprint. The
+// record also carries who removed it (read from the item's timeline by the
+// injected StickyRemovalActor hook, since comparing label reads cannot tell a
+// person from a bot) plus the state and head it was bound to.
 
 const (
 	// StickyLabelFile is the file under the data root that holds the memory.
@@ -28,9 +31,46 @@ const (
 )
 
 // StickyRemoval is one recorded manual removal.
+//
+// The record answers the four questions a maintainer asks about a removed
+// whose-turn label: who took it off (RemovedBy, or RemovedByBot for an
+// automation identity), when (RemovedAt), under which workflow state (State)
+// and at which head commit (HeadSHA). State and HeadSHA mirror the two facts
+// inside Fingerprint so the record reads on its own; all added fields are
+// optional, so a state file written before them loads unchanged.
 type StickyRemoval struct {
 	Fingerprint string    `json:"fingerprint"`
 	RemovedAt   time.Time `json:"removed_at"`
+	// RemovedBy is the login of the human whose `unlabeled` event took the
+	// label off. Empty when the removal came from automation or could not be
+	// attributed; RemovedByBot tells those two apart.
+	RemovedBy string `json:"removed_by,omitempty"`
+	// RemovedByBot is true when the item's timeline attributes the removal to
+	// a bot or GitHub App rather than a person.
+	RemovedByBot bool `json:"removed_by_bot,omitempty"`
+	// State and HeadSHA are the workflow state and head commit the removal
+	// was bound to, copied out of Fingerprint.
+	State   string `json:"state,omitempty"`
+	HeadSHA string `json:"head_sha,omitempty"`
+}
+
+// StickyPass is the item state a manual removal is bound to.
+type StickyPass struct {
+	// Fingerprint is the opaque key a suppression survives while unchanged.
+	Fingerprint string
+	// State and HeadSHA mirror the workflow state and head commit inside
+	// Fingerprint, for the record.
+	State   string
+	HeadSHA string
+}
+
+// RemovalActor is who an item's label timeline attributes a removal to.
+type RemovalActor struct {
+	// Login is the actor's login; empty when the timeline did not name one.
+	Login string
+	// Bot is true when the actor is an automation identity (a GitHub App or
+	// a `[bot]` account).
+	Bot bool
 }
 
 type stickyItem struct {
@@ -71,29 +111,36 @@ func OpenStickyLabels(path string) *StickyLabels {
 	return s
 }
 
-// stickyFingerprint is the state a removal is bound to: the head commit and
+// stickyPass is the state a removal is bound to: the head commit and
 // everything the model state is derived from.
-func stickyFingerprint(f Facts, d Decision) string {
+func stickyPass(f Facts, d Decision) StickyPass {
 	head := ""
 	if f.PR != nil {
 		head = f.PR.HeadSHA
 	}
-	return fmt.Sprintf("%s|%s|%s|%t|%t|%t", head, d.ModelState, d.Stage, f.Open, f.Merged, f.Draft)
+	return StickyPass{
+		Fingerprint: fmt.Sprintf("%s|%s|%s|%t|%t|%t", head, d.ModelState, d.Stage, f.Open, f.Merged, f.Draft),
+		State:       d.ModelState,
+		HeadSHA:     head,
+	}
 }
 
 // Filter observes one pass for key and returns the labels of want that may be
-// written, plus the labels it dropped because a person removed them. current
-// is the item's labels as read; fp is the pass's state fingerprint.
-func (s *StickyLabels) Filter(key string, merged bool, current, want []string, fp string, observedAt, now time.Time) (allowed, dropped []string) {
+// written, the labels it dropped because a person removed them, and the
+// labels it newly recorded as removed this pass (whose actor the caller may
+// still resolve). current is the item's labels as read; pass is the state
+// the removals are bound to.
+func (s *StickyLabels) Filter(key string, merged bool, current, want []string, pass StickyPass, observedAt, now time.Time) (allowed, dropped, recorded []string) {
+	fp := pass.Fingerprint
 	if s == nil {
-		return want, nil
+		return want, nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if merged {
 		delete(s.items, key)
 		s.saveLocked()
-		return want, nil
+		return want, nil, nil
 	}
 	it := s.items[key]
 	if it == nil {
@@ -110,7 +157,8 @@ func (s *StickyLabels) Filter(key string, merged bool, current, want []string, f
 				if it.Suppressed == nil {
 					it.Suppressed = map[string]StickyRemoval{}
 				}
-				it.Suppressed[l] = StickyRemoval{Fingerprint: fp, RemovedAt: now}
+				it.Suppressed[l] = StickyRemoval{Fingerprint: fp, RemovedAt: now, State: pass.State, HeadSHA: pass.HeadSHA}
+				recorded = append(recorded, l)
 				changed = true
 			}
 		}
@@ -154,7 +202,38 @@ func (s *StickyLabels) Filter(key string, merged bool, current, want []string, f
 		s.pruneLocked(now)
 		s.saveLocked()
 	}
-	return allowed, dropped
+	return allowed, dropped, recorded
+}
+
+// RecordRemover fills in who the item's timeline says took label off key. It
+// is called after Filter reports the label as newly recorded, and only
+// updates a suppression still bound to pass, so a pass that already cleared
+// or re-bound it is never touched. A zero actor (the caller could not resolve
+// one) leaves the record as "unknown", which is why it is a no-op.
+func (s *StickyLabels) RecordRemover(key, label string, pass StickyPass, actor RemovalActor) {
+	if s == nil || (actor.Login == "" && !actor.Bot) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it := s.items[key]
+	if it == nil {
+		return
+	}
+	lower := strings.ToLower(strings.TrimSpace(label))
+	sup, ok := it.Suppressed[lower]
+	if !ok || sup.Fingerprint != pass.Fingerprint {
+		return
+	}
+	if actor.Bot {
+		sup.RemovedBy = ""
+		sup.RemovedByBot = true
+	} else {
+		sup.RemovedBy = actor.Login
+		sup.RemovedByBot = false
+	}
+	it.Suppressed[lower] = sup
+	s.saveLocked()
 }
 
 // Wrote records the hive's own write for key: the labels it added are now

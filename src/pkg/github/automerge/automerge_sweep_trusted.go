@@ -46,6 +46,9 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	if pr.GetDraft() {
 		return reject("draft")
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reject(reason)
+	}
 	author := hgithub.SafeGetLogin(pr.GetUser())
 	lane, laneOK := c.sweepLaneForAuthor(author)
 	if !laneOK {
@@ -73,6 +76,11 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return reject(autoMergeReasonPromotionSerialized)
 	}
 	selfLabels := labelNames(pr.Labels)
+	if reason, err := c.filedForHelpGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
+	}
 	// The refetched PR is the one that merges: a title or label edited
 	// since listing re-applies the human-merge rule (hivecommons/hive#15442).
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), selfLabels); reason != "" {
@@ -233,6 +241,13 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		}
 	}
 	if !green {
+		// The job producing the missing required check was skipped on this
+		// head: nothing the lane does brings it back (#22898).
+		if skipped := c.requiredCheckSkippedReason(displayRepo, number, evaluatedHeadSHA, ciState, reason); skipped != reason {
+			return reject(skipped)
+		}
+	}
+	if !green {
 		// A missing required check on a trusted-lane head may be a workflow
 		// run GitHub is holding for approval; post /ok-to-test and surface it
 		// distinctly rather than polling forever (automerge_held_runs.go).
@@ -287,10 +302,16 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	// Linked-issue gate: an issue this PR closes that is held or parked on
 	// a person holds the PR too. Read only for a head that would otherwise
 	// merge, and before the current-base gate so a held PR is not updated.
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
 	} else if linkedReason != "" {
 		return reject(linkedReason)
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 
 	// Current-base gate (hivecommons/hive#13634). Consulted only once the
@@ -364,6 +385,9 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	// Shadow (the default) records and merges; enforce holds.
 	if reviewReason := c.mergeReviewGate(ctx, displayRepo, owner, repo, lane, number, current, evaluatedHeadSHA, priorApprover, priorChecked); reviewReason != "" {
 		return AutoMergeSweepEvent{}, reviewReason, nil
+	}
+	if skip, reason := c.emptyDiffMergeSkip(ctx, owner, repo, current); skip {
+		return AutoMergeSweepEvent{}, reason, nil
 	}
 
 	if hold := mergeTrainCandidateHold(ctx); hold != "" {
@@ -618,6 +642,9 @@ func (c *Engine) prefilterSelfAuthoredPRIn(owner, repo string, pr *gh.PullReques
 	if pr.GetDraft() {
 		return "draft"
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reason
+	}
 	// trusted waives the sentinel label for the App's own and trusted-bot
 	// pull requests only. A promotion pull request's author is not trusted,
 	// so a sentinel label on it (a finding the promotion check did not set
@@ -676,6 +703,9 @@ func (c *Engine) prefilterTrustedAuthorPR(owner, repo string, pr *gh.PullRequest
 	}
 	if pr.GetDraft() {
 		return "draft"
+	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reason
 	}
 	labels := labelNames(pr.Labels)
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {
@@ -875,12 +905,15 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		baseBranch = pr.GetBase().GetRef()
 	}
 	headPushedAt := c.headPushedAt(ctx, owner, repo, number, headSHA, pr)
-	green, reason, err := c.commitGreenForPR(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx))
+	ciState, _, err := c.commitCIForPRSkipping(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx), nil)
+	green, reason := ciState.Green, ciState.Reason
 	if err != nil {
 		return AutoMergeSweepEvent{}, reason, err
 	}
 	if !green {
-		return AutoMergeSweepEvent{}, reason, nil
+		// A required check whose producing job was skipped never reports
+		// (#22898): name it so the PR parks for a person.
+		return AutoMergeSweepEvent{}, c.requiredCheckSkippedReason(displayRepo, number, headSHA, ciState, reason), nil
 	}
 	if held, reason, err := c.releaseHoldActive(ctx, owner, repo, baseBranch); err != nil {
 		return AutoMergeSweepEvent{}, reason, err
@@ -893,8 +926,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil || linkedReason != "" {
 		return AutoMergeSweepEvent{}, linkedReason, err
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
+		return AutoMergeSweepEvent{}, reason, err
 	}
 	// Decision gate (auto_merge.decision_gate): a trusted author's role
 	// vouches for who they are, not for a credential change nobody read. A
@@ -937,6 +974,9 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	// unreviewed head.
 	if reviewReason := c.mergeReviewGate(ctx, displayRepo, owner, repo, stageLaneTrusted, number, current, headSHA, priorApprover, priorChecked); reviewReason != "" {
 		return AutoMergeSweepEvent{}, reviewReason, nil
+	}
+	if skip, reason := c.emptyDiffMergeSkip(ctx, owner, repo, current); skip {
+		return AutoMergeSweepEvent{}, reason, nil
 	}
 	if hold := mergeTrainCandidateHold(ctx); hold != "" {
 		return AutoMergeSweepEvent{}, hold, nil
@@ -1088,6 +1128,20 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 	if c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch") {
 		return AutoMergeSweepEvent{}, "behind", nil
 	}
+	// An open hive adoption copy carries this PR's work: a base merge on the
+	// original only makes its head contain the copy's again
+	// (hivecommons/hive#23328). It holds as behind.
+	if copyPR := c.stageStoreOrShared().BaseSyncSupersededBy(owner+"/"+repo, number); copyPR > 0 {
+		c.debug("automerge update-branch skipped: an open hive adoption copy supersedes this PR", "repo", displayRepo, "pr", number, "copy", copyPR, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
+	// Queue-aware base sync (#22646): on a queue-gated base the merge queue
+	// re-tests on the current base, so the update would only restart the
+	// PR's CI. The PR holds as behind, exactly as a dependency bot's does.
+	if d, skip := c.skipBaseSyncForPR(ctx, owner, repo, number, pr.GetBase().GetRef(), pr.GetMergeableState()); skip {
+		c.info("automerge update-branch skipped: "+d.Reason, "repo", displayRepo, "pr", number, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
 	fork := c.isForkPR(pr)
 	if fork {
 		if checks := c.waitingForkGuard(ctx, owner, repo, number, headSHA); len(checks) > 0 {
@@ -1202,6 +1256,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// The next head is the hive's merge of the base, not a clanker
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
+		hgithub.RecordStackRefreshHead(owner + "/" + repo)
 	}
 	return err
 }

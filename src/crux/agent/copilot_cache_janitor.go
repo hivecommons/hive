@@ -23,6 +23,8 @@ const (
 
 var statfsForPath = syscall.Statfs
 
+var removeAllForJanitor = os.RemoveAll
+
 func copilotCacheRoot() string {
 	return filepath.Join(sharedAgentHome, ".cache", "copilot", "pkg")
 }
@@ -51,7 +53,12 @@ func pruneCopilotCache(root string, cutoff time.Time) (int, error) {
 			if !info.ModTime().Before(cutoff) {
 				continue
 			}
-			if err := os.RemoveAll(path); err != nil {
+			if err := removeAllForJanitor(path); err != nil {
+				// Another agent's uid owns this scratch dir; it cannot be
+				// pruned from here and is not a janitor failure.
+				if errors.Is(err, os.ErrPermission) {
+					continue
+				}
 				errs = append(errs, err.Error())
 				continue
 			}

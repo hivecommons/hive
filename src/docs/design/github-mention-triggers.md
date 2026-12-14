@@ -280,10 +280,16 @@ github:
     per_repo_per_hour: 30
     per_thread_max: 3        # mention replies per issue/PR conversation
     ack_reaction: eyes       # "" disables the acknowledgement reaction
-    webhook_enabled: false   # optional latency accelerator; polling remains authoritative
+    webhook_enabled: false   # optional standalone accelerator endpoint; polling remains authoritative
     webhook_secret_env: GITHUB_MENTION_WEBHOOK_SECRET
     webhook_min_gap: 30s     # per-repo coalescing floor for webhook-triggered polls
 ```
+
+`webhook_enabled` and `webhook_secret_env` only govern the standalone
+`/api/github/mentions/webhook` endpoint. While `enabled` is true, verified
+deliveries to the main GitHub App webhook (`/api/webhook/github`, checked with
+the App webhook secret or the hub relay key) trigger the same early poll, under
+the same `webhook_min_gap` (hivecommons/hive#21459).
 
 `classification.review_bots.logins` is read as it is today for loop
 prevention; the mention path adds no second copy of it.
@@ -388,7 +394,7 @@ the decision follows each one, with the code on `v6` that now carries it.
 - `src/crux/agent/capabilities.go:32` — `Converse`, documented for mentions.
 - `src/crux/proxy/rules.go:171,200` — where `Converse` is enforced.
 - `src/pkg/config/work_sources.go:119-123` — `linear.session_agent` resolution rule.
-- `src/pkg/config/validate.go:702` — the removed declarative channel types (#5591).
+- `src/pkg/config/validate.go:710` — the removed declarative channel types (#5591).
 - `src/pkg/config/review_bots.go:33` — `classification.review_bots`, the loop
   list and the per-thread cap.
 - `src/pkg/github/review_request_watcher.go`, `review_threads.go` — the

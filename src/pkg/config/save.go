@@ -40,6 +40,14 @@ func (c *Config) validateSaveGuard() error {
 		log.Printf("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
 		return fmt.Errorf("no agents configured")
 	}
+	// The loader drops an agent with a reserved name, so persisting one would
+	// silently lose it at the next boot.
+	for name := range c.Agents {
+		if err := ValidateAgentNameNotReserved(name); err != nil {
+			log.Printf("WARNING: config.Save() blocked — %v", err)
+			return err
+		}
+	}
 	// A backend/launch_cmd contradiction written here is a config the loader
 	// will reject on the next boot. Refuse it now, while the caller can still
 	// report the error, instead of persisting a crash-loop.
@@ -676,6 +684,14 @@ func (c *Config) dashboardOverlayBytes() ([]byte, error) {
 		if v := readDashboardAuthTokenFile(); v != "" && cp.Dashboard.AuthToken == v {
 			cp.Dashboard.AuthToken = ""
 		}
+	}
+	// A hosted spoke's token comes from the k8s Secret and is authoritative
+	// (applyBootstrapEnv overrides a static config value with it on every
+	// load). Never persist a static token in the overlay in that case — not
+	// even one that differs from the Secret — so a stale/hand-edited value
+	// cannot survive a restart and reintroduce the hub<->spoke proof mismatch.
+	if dashboardTokenFromSecret() != "" {
+		cp.Dashboard.AuthToken = ""
 	}
 	cp = *cp.redactedForPersist()
 	data, err := yaml.Marshal(&cp)

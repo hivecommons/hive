@@ -86,6 +86,9 @@ func TestMain(m *testing.M) {
 	}
 	auditLogPath = filepath.Join(testDataDir, "audit.jsonl")
 	contribAuditDirPath = filepath.Join(testDataDir, "contrib-audit")
+	// The first-delivery marker (#23269) lives on the data volume too; a
+	// test delivery must never write the REAL one on a hive host.
+	webhookDeliveredState.path = filepath.Join(testDataDir, "github-webhook-delivered")
 	// Prompt save/bake/import all persist templates through this one seam. Keep
 	// the production default in api.go, but point package tests at this run's
 	// private directory before any test can construct a dashboard server.

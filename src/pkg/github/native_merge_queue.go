@@ -22,7 +22,10 @@ type NativeMergeQueueEntry struct {
 // Bot (a failed group, a conflict); the App withdrawing its own entry acts
 // as the App's Bot; a person acts as a User. CreatedAt is when GitHub
 // recorded the removal: it orders two removals, so nothing depends on the
-// order the timeline returns them in.
+// order the timeline returns them in. BeforeCommit is the PR head the
+// removed entry held: it tells whether a removal of an entry someone else
+// queued was a rejection of the head the hive is about to queue
+// (hivecommons/hive#21529). Its Oid is empty when GitHub reports none.
 type NativeMergeQueueRemoval struct {
 	ID        string
 	Reason    string
@@ -31,6 +34,7 @@ type NativeMergeQueueRemoval struct {
 		Typename string `json:"__typename"`
 		Login    string
 	}
+	BeforeCommit struct{ Oid string }
 }
 
 // NativeMergeQueueState describes the queue on a PR's target branch.
@@ -60,7 +64,7 @@ func (c *Client) ReadNativeMergeQueue(ctx context.Context, id string) (NativeMer
 	err := c.graphQL(ctx, `query($id: ID!) { node(id: $id) { ... on PullRequest {
  id headRefOid reviewDecision isMergeQueueEnabled isInMergeQueue
  mergeQueueEntry { id position state enqueuer { __typename login } }
- timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { id reason createdAt actor { __typename login } } } }
+ timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { id reason createdAt actor { __typename login } beforeCommit { oid } } } }
  } } }`, map[string]any{"id": id}, &out)
 	if err != nil {
 		return NativeMergeQueueState{}, err

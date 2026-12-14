@@ -37,9 +37,17 @@ func (c *Client) FetchDefaultBranchTree(ctx context.Context, repo string) (compl
 	if err != nil {
 		return complexity.Checkout{}, err
 	}
+	return c.fetchTreeAt(ctx, owner, name, branch)
+}
+
+// fetchTreeAt downloads owner/name at ref (a branch or commit SHA) as a
+// GitHub tarball into a fresh temporary directory; see
+// FetchDefaultBranchTree.
+func (c *Client) fetchTreeAt(ctx context.Context, owner, name, ref string) (complexity.Checkout, error) {
+	repo := owner + "/" + name
 	ctx, cancel := context.WithTimeout(ctx, complexityFetchTimeout)
 	defer cancel()
-	req, err := c.client.NewRequest(http.MethodGet, fmt.Sprintf("repos/%s/%s/tarball/%s", owner, name, branch), nil)
+	req, err := c.client.NewRequest(http.MethodGet, fmt.Sprintf("repos/%s/%s/tarball/%s", owner, name, ref), nil)
 	if err != nil {
 		return complexity.Checkout{}, err
 	}
@@ -65,5 +73,5 @@ func (c *Client) FetchDefaultBranchTree(ctx context.Context, repo string) (compl
 		cleanup()
 		return complexity.Checkout{}, fmt.Errorf("%w: %s: %w", ErrComplexityArchive, repo, err)
 	}
-	return complexity.Checkout{Dir: top, Ref: branch, Cleanup: cleanup}, nil
+	return complexity.Checkout{Dir: top, Ref: ref, Cleanup: cleanup}, nil
 }

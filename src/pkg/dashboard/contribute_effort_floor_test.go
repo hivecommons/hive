@@ -42,7 +42,7 @@ func TestCheckEffortAllowed(t *testing.T) {
 		{"meets floor", "medium", false, "codex", "high", true},
 		{"below floor", "medium", false, "codex", "low", false},
 		{"below floor even when lenient on unknown", "high", false, "claude", "medium", false},
-		{"clamped floor for agy", "max", false, "agy", "high", true},
+		{"no longer clamped: agy accepts max, high is below it", "max", false, "agy", "high", false},
 		{"empty effort lenient", "medium", false, "codex", "", true},
 		{"empty effort strict", "medium", true, "codex", "", false},
 		{"invalid-for-backend strict", "low", true, "agy", "minimal", false},
@@ -104,6 +104,24 @@ func TestWSAuthRejectsMissingEffortWhenStrict(t *testing.T) {
 	got := dialEffortAuth(t, "medium", true, WSMessage{CLIBackend: "codex"})
 	if got.Type != "auth_failed" || !strings.Contains(got.Reason, "No reasoning effort") {
 		t.Fatalf("expected auth_failed for missing effort, got %s: %q", got.Type, got.Reason)
+	}
+}
+
+// A relay with no effort set now reports "default" (the backend's own
+// default, #21723). Under a strict floor that is still a missing effort, and
+// the contributor is told so, not that "default" is an unknown level.
+func TestWSAuthRejectsDefaultEffortAsMissingWhenStrict(t *testing.T) {
+	got := dialEffortAuth(t, "medium", true, WSMessage{CLIBackend: "claude", ReasoningEffort: "default"})
+	if got.Type != "auth_failed" || !strings.Contains(got.Reason, "No reasoning effort") {
+		t.Fatalf("expected auth_failed naming a missing effort, got %s: %q", got.Type, got.Reason)
+	}
+}
+
+// Without the strict flag, "default" is admitted exactly as a blank effort was.
+func TestWSAuthAdmitsDefaultEffortWhenNotStrict(t *testing.T) {
+	got := dialEffortAuth(t, "medium", false, WSMessage{CLIBackend: "claude", ReasoningEffort: "default"})
+	if got.Type != "auth_ok" {
+		t.Fatalf("expected auth_ok, got %s: %q", got.Type, got.Reason)
 	}
 }
 

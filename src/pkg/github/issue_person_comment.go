@@ -58,6 +58,12 @@ type issuePersonCommentCacheEntry struct {
 	updatedAt time.Time
 	count     int
 	comment   *IssuePersonComment
+	// waitDecidedAt is closesOnNextRunComments' standing wait decision,
+	// kept beside the author comment under the "author:" key.
+	waitDecidedAt time.Time
+	// unparkDecision is standingUnparkDecision's accepted un-park decision,
+	// kept under the "decision:" key (hivecommons/hive#23238).
+	unparkDecision string
 }
 
 // issuePersonComments is the client's cache of latestPersonComment reads,
@@ -253,4 +259,195 @@ func (c *Client) personCommentMentions(body string) []string {
 		out = append(out, login)
 	}
 	return out
+}
+
+// closesOnNextRunAuthorAssociations are the comment author associations of
+// a maintainer whose new comment ends a recorded wait-for-run decision.
+var closesOnNextRunAuthorAssociations = map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true}
+
+// closesOnNextRunComments reads, for a self-closing workflow issue
+// (gfi.ClosesOnNextRun), when the issue's own author last commented
+// (hivecommons/hive#21670: the workflow's "failed again" comment), and when
+// the hive recorded a maintainer's decision to leave the issue for its
+// workflow's next run (ClosesOnNextRunWaitMarker, hivecommons/hive#22381).
+// waitDecidedAt is zero when there is no such reply on the page or a
+// maintainer (a person whose association is OWNER, MEMBER or COLLABORATOR)
+// commented after it: their new comment puts the issue back in the queue.
+// The workflow's own comments do not end the wait; the owner chose to wait
+// through them. It shares the person-comment cache (under its own key) and
+// the per-repository read budget, and reads only the page the newest
+// comments are on. Both are zero when there is none or it could not be
+// read; a failed or over-budget read keeps the cached answer.
+func (c *Client) closesOnNextRunComments(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) (authorAt, waitDecidedAt time.Time) {
+	if c == nil || issue == nil {
+		return time.Time{}, time.Time{}
+	}
+	author := safeGetLogin(issue.GetUser())
+	count := issue.GetComments()
+	if author == "" || count <= 0 || c.client == nil {
+		return time.Time{}, time.Time{}
+	}
+	key := "author:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
+	updatedAt := issue.GetUpdatedAt().Time
+	c.personComments.mu.Lock()
+	entry, hit := c.personComments.entries[key]
+	c.personComments.mu.Unlock()
+	cached := time.Time{}
+	if entry.comment != nil {
+		cached = entry.comment.CreatedAt
+	}
+	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
+		return cached, entry.waitDecidedAt
+	}
+	if pass != nil {
+		if pass.reads <= 0 {
+			return cached, entry.waitDecidedAt
+		}
+		pass.reads--
+	}
+	comments, cacheable, err := c.lastCommentPage(ctx, owner, repo, issue.GetNumber(), count)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("closes-on-next-run: comment read failed; the issue keeps its last known author comment this cycle",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
+		}
+		return cached, entry.waitDecidedAt
+	}
+	var maintainerAt time.Time
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		at := comment.GetCreatedAt().Time
+		user := comment.GetUser()
+		switch {
+		case strings.EqualFold(safeGetLogin(user), author):
+			if at.After(authorAt) {
+				authorAt = at
+			}
+		case strings.Contains(comment.GetBody(), ClosesOnNextRunWaitMarker) && c.markerAuthorTrusted(user):
+			if at.After(waitDecidedAt) {
+				waitDecidedAt = at
+			}
+		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
+			if at.After(maintainerAt) {
+				maintainerAt = at
+			}
+		}
+	}
+	if maintainerAt.After(waitDecidedAt) {
+		waitDecidedAt = time.Time{}
+	}
+	if cacheable {
+		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, comment: &IssuePersonComment{Login: author, CreatedAt: authorAt}, waitDecidedAt: waitDecidedAt})
+	}
+	return authorAt, waitDecidedAt
+}
+
+// extractUnparkAcceptedDecision reads the decision text out of an accepted
+// un-park reply (unparkAcceptedMarker + "Decision: <text>"), returning "" when
+// the body is not one or carries ClosesOnNextRunWaitMarker (which has its own
+// wait-for-run handling).
+func extractUnparkAcceptedDecision(body string) string {
+	if strings.Contains(body, ClosesOnNextRunWaitMarker) {
+		return ""
+	}
+	seenMarker := false
+	for _, line := range strings.Split(body, "\n") {
+		if !seenMarker {
+			if strings.Contains(line, unparkAcceptedMarker) {
+				seenMarker = true
+			} else {
+				continue
+			}
+		}
+		if idx := strings.Index(line, unparkDecisionLinePrefix); idx >= 0 {
+			return strings.TrimSpace(line[idx+len(unparkDecisionLinePrefix):])
+		}
+	}
+	return ""
+}
+
+// standingUnparkDecisionFromComments returns the decision recorded in the
+// newest trusted accepted un-park reply (unparkAcceptedMarker) when no
+// maintainer (OWNER, MEMBER or COLLABORATOR) commented after it
+// (hivecommons/hive#23238). Returns "" when there is no such reply or a
+// maintainer commented later.
+func (c *Client) standingUnparkDecisionFromComments(comments []*gh.IssueComment) string {
+	var decided string
+	var decidedAt time.Time
+	var decidedID int64
+	var maintainerAt time.Time
+	var maintainerID int64
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		at := comment.GetCreatedAt().Time
+		id := comment.GetID()
+		user := comment.GetUser()
+		switch {
+		case c.markerAuthorTrusted(user) && strings.Contains(comment.GetBody(), unparkAcceptedMarker):
+			if d := extractUnparkAcceptedDecision(comment.GetBody()); d != "" {
+				if decided == "" || at.After(decidedAt) || (at.Equal(decidedAt) && id > decidedID) {
+					decided = d
+					decidedAt = at
+					decidedID = id
+				}
+			}
+		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
+			if maintainerAt.IsZero() || at.After(maintainerAt) || (at.Equal(maintainerAt) && id > maintainerID) {
+				maintainerAt = at
+				maintainerID = id
+			}
+		}
+	}
+	if decided == "" {
+		return ""
+	}
+	if !maintainerAt.IsZero() && (maintainerAt.After(decidedAt) || (maintainerAt.Equal(decidedAt) && maintainerID > decidedID)) {
+		return ""
+	}
+	return decided
+}
+
+// standingUnparkDecision reads an actionable issue's standing accepted un-park
+// decision from its newest comment page (hivecommons/hive#23238), using the
+// same cache and per-repository read budget as closesOnNextRunComments. A
+// failed or over-budget read keeps the cached decision.
+func (c *Client) standingUnparkDecision(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) string {
+	if c == nil || issue == nil {
+		return ""
+	}
+	count := issue.GetComments()
+	if count <= 0 || c.client == nil {
+		return ""
+	}
+	key := "decision:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
+	updatedAt := issue.GetUpdatedAt().Time
+	c.personComments.mu.Lock()
+	entry, hit := c.personComments.entries[key]
+	c.personComments.mu.Unlock()
+	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
+		return entry.unparkDecision
+	}
+	if pass != nil {
+		if pass.reads <= 0 {
+			return entry.unparkDecision
+		}
+		pass.reads--
+	}
+	comments, cacheable, err := c.lastCommentPage(ctx, owner, repo, issue.GetNumber(), count)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("unpark decision: comment read failed; the issue keeps its last known decision this cycle",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
+		}
+		return entry.unparkDecision
+	}
+	decision := c.standingUnparkDecisionFromComments(comments)
+	if cacheable {
+		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, unparkDecision: decision})
+	}
+	return decision
 }

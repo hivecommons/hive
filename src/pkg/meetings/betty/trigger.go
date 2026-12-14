@@ -10,6 +10,16 @@ import (
 type Trigger struct {
 	// Addressed: a configured name opens or closes the line.
 	Addressed bool
+	// ByName: the address came from her name (or a sound-alike of it), not
+	// only from the 1:1 reading where every line is hers. A line that needed
+	// no name stops being for her when others are in the room; one that
+	// named her stays hers (queue.go).
+	ByName bool
+	// FollowUp: a spoken question that continues the exchange with her
+	// without her name (rapid conference talk, followup.go). It is hers the
+	// way a named line is, so it stays hers when the roster changes, but it
+	// was not addressed by name and reads as a continuation.
+	FollowUp bool
 	// Rest is the line without the name and greeting (lowercase words).
 	Rest string
 	// Intro: the line asks who the persona is.
@@ -196,6 +206,23 @@ const (
 	strictMarks = ",:"
 )
 
+// vocativeMarks may follow a name used as a vocative ("Right, Betty, it's
+// Albany, California.", "So, Betty Bee. ..."): a comma, or the punctuation
+// that ends the clause the name opens.
+const vocativeMarks = ",;:.!?"
+
+// vocativeAt reports whether the name at word index i is used as a vocative:
+// delimited by a comma before it (or opening the line) and by a comma or
+// sentence punctuation after it. A vocative may sit mid-sentence ("Right,
+// Betty, it's Albany."), while a third-person mention is not comma-delimited
+// ("ask Betty about the deploy", "Betty said nine thirty") and is left alone.
+func vocativeAt(raw string, name []string, i int) bool {
+	if i > 0 && !commaBefore(raw, i) {
+		return false
+	}
+	return separatedAfter(raw, i+len(name), vocativeMarks)
+}
+
 // matchStrict applies the strict alias rules and returns the rest of the
 // line when the alias addresses her.
 func (m *Matcher) matchStrict(raw string, w, name []string, question bool) (string, bool) {
@@ -267,6 +294,19 @@ func (m *Matcher) MatchWith(raw string, spoken bool, participants []string) Trig
 			t.Addressed, t.Rest = true, strings.Join(w[:len(w)-len(name)], " ")
 			break
 		}
+		for i := 0; i+len(name) <= len(w); i++ {
+			if !hasPrefix(w[i:], name) || !vocativeAt(raw, name, i) {
+				continue
+			}
+			// A name used as a vocative addresses her whatever follows it
+			// ("Right, Betty, it's Albany, California."); Rest is the clause
+			// after the name.
+			t.Addressed, t.Rest = true, strings.Join(w[i+len(name):], " ")
+			break
+		}
+		if t.Addressed {
+			break
+		}
 		if len(w) == len(name) && hasPrefix(w, name) {
 			t.Addressed = true
 			break
@@ -300,5 +340,8 @@ func (m *Matcher) MatchWith(raw string, spoken bool, participants []string) Trig
 		}
 	}
 	normaliseTrigger(&t, raw)
+	if t.Addressed {
+		t.ByName = true
+	}
 	return t
 }

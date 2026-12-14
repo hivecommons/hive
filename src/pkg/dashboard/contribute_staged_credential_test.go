@@ -142,11 +142,14 @@ func TestCredentialGateIsForwardedKeysOnly(t *testing.T) {
 	}
 }
 
-// TestStagedCredentialCheckToleratesRefreshTokens guards the one nuance that
-// separates this from crying wolf. An expired ACCESS token that still carries a
-// refresh token is fine: Claude Code refreshes it silently and no login prompt
-// appears. Warning there would train contributors to ignore the warning.
-func TestStagedCredentialCheckToleratesRefreshTokens(t *testing.T) {
+// TestStagedCredentialCheckDoesNotCountOnARefreshToken pins the #22403 change
+// to the #5088 gate. The gate used to accept an expired access token that
+// carried a refresh token, because the container's Claude Code would refresh
+// it. The container no longer receives the refresh token (it rotates, and two
+// holders of one single-use refresh token log each other out), so an expired
+// staged access token now ends at "Login expired" and must be reported before
+// launch rather than waved through.
+func TestStagedCredentialCheckDoesNotCountOnARefreshToken(t *testing.T) {
 	src := justfileSource(t)
 	start := strings.Index(src, "claude_staged_credential_usable() {")
 	if start < 0 {
@@ -154,9 +157,9 @@ func TestStagedCredentialCheckToleratesRefreshTokens(t *testing.T) {
 	}
 	helper := src[start : start+strings.Index(src[start:], "\n      }")]
 
-	if !strings.Contains(helper, "refreshToken") {
-		t.Error("an expired access token with a refresh token must count as usable — " +
-			"Claude Code refreshes it silently and no login prompt appears (#5088)")
+	if strings.Contains(helper, "refreshToken") {
+		t.Error("the gate treats an expired access token as usable when a refresh token is present, " +
+			"but the staged copy carries no refresh token, so the container would stop at Login expired (#22403)")
 	}
 	if !strings.Contains(helper, "accessToken") || !strings.Contains(helper, "expiresAt") {
 		t.Error("the check must mirror pkg/claude's ReadAccessToken rule (accessToken + expiresAt)")

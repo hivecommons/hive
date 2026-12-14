@@ -296,3 +296,72 @@ func TestWirePlanningEngine_BuildFailureInstallsNoRunner(t *testing.T) {
 		t.Fatalf("failed build left runner=%v executor=%v", srv.StageRunner(), srv.StageExecutor())
 	}
 }
+
+// The optional engines register alongside the default and install the
+// observer from their own block, without the Spektacular-specific hub
+// executor.
+func TestWirePlanningEngine_OptionalEnginesRegisterAndRunWithoutTheHubExecutor(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, tc := range []struct {
+		engine string
+		block  func(runs *config.RunsConfig)
+	}{
+		{engine: config.RunsEngineOpenSpec, block: func(runs *config.RunsConfig) { runs.OpenSpec = config.OpenSpecConfig{Enabled: true, Binary: "false"} }},
+		{engine: config.RunsEngineSpecKit, block: func(runs *config.RunsConfig) { runs.SpecKit = config.SpecKitConfig{Enabled: true, Binary: "false"} }},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			if _, ok := planengine.Lookup(tc.engine); !ok {
+				t.Fatalf("%s is not registered; the engine packages must be linked from cmd/hive", tc.engine)
+			}
+			srv := dashboard.NewServer(0, logger)
+			runs := config.RunsConfig{Engine: tc.engine}
+			tc.block(&runs)
+			cfg := &config.Config{Runs: runs}
+			if !wireSpektacularRunner(cfg, srv, logger) || srv.StageRunner() == nil {
+				t.Fatalf("%s: runner not installed from its own block", tc.engine)
+			}
+			if srv.StageExecutor() != nil {
+				t.Fatalf("%s: the Spektacular-specific hub executor was installed", tc.engine)
+			}
+			if st := srv.SpektacularStatus(); st == nil || st.Engine != tc.engine {
+				t.Fatalf("%s status card = %+v", tc.engine, st)
+			}
+		})
+	}
+}
+
+// An optional engine's block alone does not install anything while the
+// default engine is selected: the selector never moves settings between
+// blocks.
+func TestWirePlanningEngine_OptionalBlockAloneInstallsNothing(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := dashboard.NewServer(0, logger)
+	cfg := &config.Config{Runs: config.RunsConfig{
+		OpenSpec: config.OpenSpecConfig{Enabled: true},
+		SpecKit:  config.SpecKitConfig{Enabled: true},
+	}}
+	if wireSpektacularRunner(cfg, srv, logger) || srv.StageRunner() != nil {
+		t.Fatal("an unselected engine's enabled block installed a runner")
+	}
+}
+
+// Selecting an optional engine and turning its block off removes the runner
+// on rewire, exactly like the default engine's switch.
+func TestRewireSpektacular_OptionalEngineOffRemovesTheRunner(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := dashboard.NewServer(0, logger)
+	cfg := &config.Config{Runs: config.RunsConfig{
+		Engine:   config.RunsEngineOpenSpec,
+		OpenSpec: config.OpenSpecConfig{Enabled: true, Binary: "false"},
+	}}
+	if !wireSpektacularRunner(cfg, srv, logger) || srv.StageRunner() == nil {
+		t.Fatal("openspec runner not installed")
+	}
+	cfg.Runs.OpenSpec.Enabled = false
+	if !rewireSpektacular(cfg, srv, logger, nil) {
+		t.Fatal("rewire was not applied")
+	}
+	if srv.StageRunner() != nil {
+		t.Fatal("runner survived turning the selected engine's block off")
+	}
+}

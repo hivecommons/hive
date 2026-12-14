@@ -105,10 +105,31 @@ type DashboardConfig struct {
 	KioskCTAText string `yaml:"kiosk_cta_text,omitempty" json:"kiosk_cta_text,omitempty"`
 	// Theme names the built-in dashboard theme id ("hive" by default) or
 	// "custom" when theme_overrides supplies the complete operator palette.
+	// Back-compat alias of Skin: when Skin is empty this selection keeps
+	// deciding the hive's default skin (RFC #22969, ADR-0102).
 	Theme string `yaml:"theme,omitempty" json:"theme,omitempty"`
 	// ThemeOverrides are layered on the selected built-in theme and are mutable
 	// through the owner-only dashboard appearance API.
 	ThemeOverrides dashboardtheme.Overrides `yaml:"theme_overrides,omitempty" json:"theme_overrides,omitempty"`
+	// Skin names the hive's default skin: a built-in hive/<id>[@1.0.0],
+	// local/overrides (the theme_overrides operator palette) or an installed
+	// <owner>/<slug>[@version]. Empty keeps deriving the default from Theme
+	// and ThemeOverrides, so pre-skins configs mean exactly what they meant
+	// before (RFC #22969 S-05).
+	Skin string `yaml:"skin,omitempty" json:"skin,omitempty"`
+	// Skins is the skin block (RFC #22969): the owner's policy — viewer
+	// choice, allowed sources, tiers, channel and auto-update — plus the
+	// look layer's saved skin documents and the hive, per-person and
+	// per-device selections. The zero value keeps today's theme look.
+	Skins DashboardSkinsConfig `yaml:"skins,omitempty" json:"skins,omitempty"`
+	// Onboarding is the getting-started gate policy (RFC #22969 phase 5).
+	Onboarding DashboardOnboardingConfig `yaml:"onboarding,omitempty" json:"onboarding,omitempty"`
+	// PWADisplay is how the dashboard asks to be shown when installed to a
+	// home screen or desktop (RFC #22969 S-19): "browser" (the default)
+	// keeps it a normal tab, "standalone" opens it chrome-less like an app.
+	// It only rewrites the display member of the served web app manifest;
+	// the browser may still ignore it. Resolve with PWADisplayOrDefault.
+	PWADisplay string `yaml:"pwa_display,omitempty" json:"pwa_display,omitempty"`
 	// ExperimentLab exposes the experimental Nous/Experiment Lab dashboard
 	// section. It stays hidden by default while the v6 workstream remains
 	// experimental.
@@ -138,6 +159,8 @@ type DashboardConfig struct {
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	// EffectiveModels is the minimum sample before a model is ranked (#21606).
+	EffectiveModels DashboardEffectiveModelsConfig `yaml:"effective_models,omitempty" json:"effective_models,omitempty"`
 	// AttributeLabelActions posts one comment, kept up to date under a
 	// hidden marker, on an issue or PR whose labels the dashboard changed
 	// for a person (hold added/released, triage accepted, needs-human or
@@ -705,6 +728,39 @@ func (c *Config) MergeTrainStallWarn() time.Duration {
 		return time.Duration(c.Governor.MergeTrainStallWarnS) * time.Second
 	}
 	return DefaultMergeTrainStallWarnS * time.Second
+}
+
+// DefaultMergeGateSelfSatisfySoak is how long a PR and its head must exist
+// before the Prow merge-gate self-satisfaction pass may label it.
+const DefaultMergeGateSelfSatisfySoak = 15 * time.Minute
+
+// DefaultMergeGateSelfSatisfyMaxPerPass caps the PRs one pass labels.
+const DefaultMergeGateSelfSatisfyMaxPerPass = 3
+
+// MergeGateSelfSatisfy returns the effective Prow merge-gate
+// self-satisfaction policy: whether the pass runs, its soak and its per-pass
+// cap. The pass defaults ON; an explicit
+// governor.merge_gate_self_satisfy_enabled: false or a soak of 0 disables it.
+func (c *Config) MergeGateSelfSatisfy() (enabled bool, soak time.Duration, maxPerPass int) {
+	soak = DefaultMergeGateSelfSatisfySoak
+	maxPerPass = DefaultMergeGateSelfSatisfyMaxPerPass
+	if c == nil {
+		return false, soak, maxPerPass
+	}
+	enabled = true
+	if c.Governor.MergeGateSelfSatisfyEnabled != nil {
+		enabled = *c.Governor.MergeGateSelfSatisfyEnabled
+	}
+	if c.Governor.MergeGateSelfSatisfySoak != nil {
+		soak = *c.Governor.MergeGateSelfSatisfySoak
+	}
+	if c.Governor.MergeGateSelfSatisfyMaxPerPass > 0 {
+		maxPerPass = c.Governor.MergeGateSelfSatisfyMaxPerPass
+	}
+	if soak <= 0 {
+		enabled = false
+	}
+	return enabled, soak, maxPerPass
 }
 
 // OwnerLogins returns the AuthorizedUsers entries that hold the owner role

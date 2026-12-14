@@ -202,6 +202,14 @@ assert.deepStrictEqual(ids(['review', 'decision', 'sentinel', 'hold']), ['Approv
 assert.deepStrictEqual(ids(['decision'], { kind: 'issue', stage: 45 }), ['Decide…', 'Let hive decide']);
 assert.deepStrictEqual(ids(['hold'], { kind: 'issue', stage: 10 }), ['Release hold', 'Let hive decide']);
 
+// hivecommons/hive#23670: a decide:approve the server marks disabled draws
+// "Approve as-is" disabled with the server's reason; enabled, it is live.
+const approveBtn = (html) => (html.match(/<button[^>]*data-ham-act="decide:approve"[^>]*>/) || [''])[0];
+const refused = Object.assign({}, row17480, { decision_needed: Object.assign({}, row17480.decision_needed, { options: [{ action: 'decide:approve', label: 'Approve', enabled: false, reason_if_disabled: 'The head still carries the reviewer\'s unresolved findings' }, { action: 'decide:delegate', label: 'Let hive decide', enabled: true }] }) });
+const refusedBtn = approveBtn(stageTrackerRowHtml(refused, stages, ctx));
+assert.ok(refusedBtn.includes('aria-disabled="true"') && refusedBtn.includes('unresolved findings'), 'disabled with the reason: ' + refusedBtn);
+assert.ok(!approveBtn(stageTrackerRowHtml(row17480, stages, ctx)).includes('aria-disabled'), 'enabled option keeps the verb live');
+
 // What is not a gate: a draft, a merged head, an informational notice.
 assert.deepStrictEqual(stageTrackerHumanGateReasons(Object.assign({}, row140, { sentinel_notice: true })), []);
 assert.deepStrictEqual(stageTrackerHumanGateReasons(Object.assign({}, row17480, { modifiers: ['needs-decision', 'draft'] })), []);

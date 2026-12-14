@@ -2,10 +2,11 @@ package agent
 
 import (
 	"bytes"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -205,8 +206,19 @@ func TestWaitForInputPrompt_TimeoutDumpRateLimitedPerAgent(t *testing.T) {
 	if !strings.Contains(later, "prompt timeout — dumping pane") {
 		t.Errorf("timeout after the interval did not dump at WARN:\n%s", later)
 	}
-	if !strings.Contains(later, fmt.Sprintf("suppressed_since_last_dump=%d", waiters-1)) {
-		t.Errorf("dump did not report the suppressed count:\n%s", later)
+	// A refused waiter can count itself before the first winner reads the
+	// counter, so the first dump may report part of the total. The two dumps
+	// together must still account for every refused waiter.
+	total := 0
+	for _, m := range regexp.MustCompile(`suppressed_since_last_dump=(\d+)`).FindAllStringSubmatch(logBuf.String(), -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	if total != waiters-1 || !strings.Contains(later, "suppressed_since_last_dump=") {
+		t.Errorf("dumps reported %d suppressed, want %d:\n%s", total, waiters-1, logBuf.String())
 	}
 }
 

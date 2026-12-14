@@ -141,14 +141,16 @@ func (s *Server) persistAgentModelsOverlay(name string, agentCfg config.AgentCon
 // flags, so the change is applied by restarting — once, for however many of
 // them moved. restarted is false when nothing launch-relevant changed.
 func (s *Server) applyAgentModelsToRuntime(r *http.Request, name string, agentCfg config.AgentConfig, u agentModelsUpdate) (restarted bool, err error) {
-	if u.ModelChanged {
-		if err := s.deps.AgentMgr.SetModelOverride(name, agentCfg.Model); err != nil {
-			s.logger.Warn("failed to apply model from config endpoint", "agent", name, "error", err)
-		}
-	}
+	// The backend goes first: SetModelOverride spells the model for the
+	// agent's effective backend, so it must already be the new one.
 	if u.BackendChanged {
 		if err := s.deps.AgentMgr.SetBackendOverride(name, agentCfg.Backend); err != nil {
 			s.logger.Warn("failed to apply backend from config endpoint", "agent", name, "error", err)
+		}
+	}
+	if u.ModelChanged {
+		if err := s.deps.AgentMgr.SetModelOverride(name, agentCfg.Model); err != nil {
+			s.logger.Warn("failed to apply model from config endpoint", "agent", name, "error", err)
 		}
 	}
 	if !u.ModelChanged && !u.BackendChanged && !u.EffortChanged {
@@ -157,12 +159,23 @@ func (s *Server) applyAgentModelsToRuntime(r *http.Request, name string, agentCf
 	if err := s.restartForAgentConfigChange(r, name, u.ModelChanged || u.BackendChanged); err != nil {
 		// Persisted and applied to the launch configuration, but the running
 		// session (if any) is still on the old flags; the caller says so.
-		s.logger.Warn("restart after config-endpoint model/backend/effort change failed", "agent", name, "error", err)
+		s.logRestartFailure(name, err)
 		return false, err
 	}
 	s.deps.Logger.Info("audit: agent restarted to apply config change", "agent", name,
 		"model_changed", u.ModelChanged, "backend_changed", u.BackendChanged, "effort_changed", u.EffortChanged, "trigger", "dashboard-api")
 	return true, nil
+}
+
+// logRestartFailure logs a failed restart. A busy shared CLI session pool is
+// transient capacity pressure, so it logs below Warn and does not feed the
+// selfreport unclassified_error_repeated classifier.
+func (s *Server) logRestartFailure(name string, err error) {
+	if strings.Contains(err.Error(), "shared session pool is busy") {
+		s.logger.Info("restart after config-endpoint change deferred: shared session pool busy", "agent", name, "error", err)
+		return
+	}
+	s.logger.Warn("restart after config-endpoint model/backend/effort change failed", "agent", name, "error", err)
 }
 
 func loadBulkModelsSnapshot() (bulkModelsSnapshot, bool) {
@@ -297,6 +310,11 @@ func (s *Server) handleAgentConfigBulkModels(w http.ResponseWriter, r *http.Requ
 				p.result.RestartError = err.Error()
 			}
 			snap.Agents[name] = p.result.From
+		}
+		// After every row is applied, so a replica's own row cannot land on
+		// top of what its base propagates.
+		for _, i := range apply {
+			s.propagateModelsUpdate(plans[i].result.Name, plans[i].newCfg, plans[i].update)
 		}
 		if err := saveBulkModelsSnapshot(snap); err != nil {
 			s.logger.Warn("failed to persist bulk switch undo snapshot", "error", err)

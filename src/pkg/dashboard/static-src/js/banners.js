@@ -651,6 +651,15 @@
         banner.innerHTML = '';
         return;
       }
+      var SYSTEM_ALERT_DISMISSED_KEY = 'hive-system-alerts-dismissed';
+      var locallyDismissed = [];
+      try { locallyDismissed = JSON.parse(sessionStorage.getItem(SYSTEM_ALERT_DISMISSED_KEY) || '[]'); } catch (_) { /* corrupt entry: show everything */ }
+      alerts = alerts.filter(function(a) { return locallyDismissed.indexOf(a.id || '') === -1; });
+      if (alerts.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
       banner.style.display = 'block';
       banner.innerHTML = alerts.map(function(a) {
         var bg = a.severity === 'error' ? 'color-mix(in srgb, var(--red) 14%, transparent)' : 'color-mix(in srgb, var(--yellow) 14%, transparent)';
@@ -661,15 +670,116 @@
         var dismissible = alertID.indexOf('plan-stall-') === 0 || alertID.indexOf('model-id-normalized-') === 0;
         var dismiss = dismissible
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
-          : '';
+          : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
+        // #22459: the auto-balancer suggests cadence changes (Apply), and Drain
+        // mode shows one Resume button that restores the saved cadences.
+        var actionBtn = '';
+        // A drain- or decision-bound advisory has no cadence changes, so the
+        // server omits flow_balance_id and there is nothing to apply.
+        if (alertID === 'flow-balance' && a.flow_balance_id) {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-arg0="' + esc(a.flow_balance_id) + '" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
+        } else if (alertID === 'producer-hold') {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="resumeProducerHold" data-stop="1" title="Restore saved cadences and resume producers">Resume</button>';
+        }
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
-          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + '</span>'
+          + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + (alertID === 'data-janitor-size-guard' ? '<span data-janitor-stuck></span>' : '') + '</span>'
+          + actionBtn
           + dismiss
           + '</div>';
       }).join('');
+      var guard = window._lastStatus && window._lastStatus.data_janitor && window._lastStatus.data_janitor.size_guard;
+      var detail = banner.querySelector('[data-janitor-stuck]');
+      if (detail && guard && guard.stuck) {
+        var dirs = Array.isArray(guard.top_dirs) ? guard.top_dirs.slice(0, 3) : [];
+        detail.textContent = ' Cleanup is stuck.' + (dirs.length ? ' Largest directories: ' + dirs.map(function(d) {
+          return d.path + ' (' + d.files + ' files, ' + d.rule + (d.partial ? ', partial' : '') + ')';
+        }).join('; ') + '.' : '');
+      }
       stopSystemAlertLinkClicks(banner);
+    }
+
+    function hideSystemAlertForSession(id) {
+      id = (id || '').trim();
+      var list = [];
+      try { list = JSON.parse(sessionStorage.getItem('hive-system-alerts-dismissed') || '[]'); } catch (_) { list = []; }
+      if (list.indexOf(id) === -1) list.push(id);
+      sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
+      var last = window._lastStatus;
+      renderSystemAlerts((last && last.systemAlerts) || []);
+    }
+
+    // #22469: apply the suggestion the alert shows. The alert's own
+    // flow_balance_id is posted (not a fresh GET), so a suggestion that moved
+    // under us is refused as stale (409) and the alert is replaced with the
+    // current suggestion from the 409 body.
+    async function applyFlowBalanceSuggestion(flowBalanceID) {
+      try {
+        const id = (flowBalanceID || '').trim();
+        if (!id) { showToast('No current suggestion to apply', 'info'); return; }
+        const resp = await fetch('/api/flow-balance/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: id })
+        });
+        if (resp.status === 409) {
+          let body = null;
+          try { body = await resp.json(); } catch (_) { body = null; }
+          const last = window._lastStatus;
+          if (last && Array.isArray(last.systemAlerts)) {
+            const sug = body && body.suggestion;
+            last.systemAlerts = last.systemAlerts.filter(a => a.id !== 'flow-balance');
+            if (sug && sug.id) {
+              const applyID = Array.isArray(sug.changes) && sug.changes.length ? sug.id : '';
+              last.systemAlerts.push({ id: 'flow-balance', severity: 'warning', message: flowBalanceSuggestionMessage(sug), flow_balance_id: applyID });
+            }
+            renderSystemAlerts(last.systemAlerts);
+          }
+          showToast('The suggestion changed, review the updated one', 'info');
+          if (typeof refreshStatus === 'function') refreshStatus();
+          return;
+        }
+        if (!resp.ok) throw new Error(await resp.text());
+        const data = await resp.json();
+        const n = data.applied || 0;
+        showToast('Applied ' + n + ' cadence change' + (n === 1 ? '' : 's'), 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not apply suggestion: ' + (err && err.message ? err.message : err), 'error');
+      }
+    }
+
+    // Mirrors flowBalanceMessage in flow_balance.go for a suggestion returned
+    // in a 409 body.
+    function flowBalanceSuggestionMessage(s) {
+      if (s && s.summary) return s.summary;
+      const reasons = Array.isArray(s.reasons) && s.reasons.length ? ' (' + s.reasons.join('; ') + ')' : '';
+      const parts = (s.changes || []).map(function(c) {
+        return c.to === 'pause' ? 'pause ' + c.agent + ' in ' + c.mode : 'set ' + c.agent + ' to ' + c.to + ' in ' + c.mode;
+      });
+      return 'Flow balance suggests cadence changes' + reasons + ': ' + parts.join(', ') + '.';
+    }
+
+    // #22459: Drain mode's single Resume button.
+    async function resumeProducerHold() {
+      try {
+        const resp = await fetch('/api/producers/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'release' })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        window._drainState = await resp.json();
+        showToast('Drain mode released — producers resumed', 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not release Drain mode: ' + (err && err.message ? err.message : err), 'error');
+        if (typeof ocRefreshDrainState === 'function') await ocRefreshDrainState(true);
+      } finally {
+        if (typeof ocDrainRender === 'function') ocDrainRender();
+        if (window._lastAgents && typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
+      }
     }
 
     async function dismissSystemAlert(id) {

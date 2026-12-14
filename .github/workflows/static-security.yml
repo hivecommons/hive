@@ -18,8 +18,10 @@ name: Static security analysis
 #                  and weekly as a report.
 #   zizmor         GitHub Actions workflow audit (template injection, excessive
 #                  permissions, credential persistence, unpinned actions, ...).
-#                  About 20 workflows here run on pull_request_target or
-#                  workflow_run with secrets in reach.
+#                  No workflow here triggers on pull_request_target (GitHub
+#                  blocks it by default on public repositories from
+#                  2026-12-02); several run on workflow_run with secrets in
+#                  reach.
 #
 # RATCHET, NOT A FLAG DAY. Each scan blocks only what a PR adds:
 #   * semgrep scans src/ with --baseline-commit set to the PR base, so only a
@@ -41,9 +43,9 @@ name: Static security analysis
 
 on:
   pull_request:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   schedule:
     # Weekly, so the src/ CodeQL report and the full zizmor audit see a
     # newly-published zizmor audit or a drifted action even with no push.
@@ -105,7 +107,7 @@ jobs:
         with:
           cache: false
           go-version-file: src/go.mod
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           build-mode: manual
@@ -116,7 +118,7 @@ jobs:
       - name: Build the fixture under the CodeQL tracer
         working-directory: .github/codeql/fixtures/untrusted-text-to-kick
         run: go build ./...
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           upload: never
           output: ${{ runner.temp }}/codeql-fixture
@@ -140,7 +142,7 @@ jobs:
         with:
           cache: false
           go-version-file: src/go.mod
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           build-mode: manual
@@ -153,7 +155,7 @@ jobs:
         # src/go.work: ./... is the root module; the nested Crux module is
         # ./crux/... from here (same addressing as golangci-lint).
         run: go build ./... ./crux/...
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           upload: never
           output: ${{ runner.temp }}/codeql-src

@@ -1,0 +1,54 @@
+{
+  "changeName": "add-dark-mode",
+  "changeDir": "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode",
+  "schemaName": "spec-driven",
+  "contextFiles": {
+    "proposal": [
+      "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/proposal.md"
+    ],
+    "specs": [
+      "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/specs/theme/spec.md"
+    ],
+    "design": [
+      "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/design.md"
+    ],
+    "tasks": [
+      "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/tasks.md"
+    ]
+  },
+  "progress": {
+    "total": 3,
+    "complete": 1,
+    "remaining": 2
+  },
+  "tasks": [
+    {
+      "id": "1",
+      "description": "1.1 Add theme context",
+      "done": false,
+      "sourcePath": "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/tasks.md",
+      "line": 3
+    },
+    {
+      "id": "2",
+      "description": "1.2 Create toggle",
+      "done": false,
+      "sourcePath": "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/tasks.md",
+      "line": 4
+    },
+    {
+      "id": "3",
+      "description": "2.1 Add CSS variables",
+      "done": true,
+      "sourcePath": "/private/tmp/openspec-test/demo/openspec/changes/add-dark-mode/tasks.md",
+      "line": 5
+    }
+  ],
+  "taskTrackingConfigured": true,
+  "state": "ready",
+  "instruction": "Read context files, work through pending tasks, mark complete as you go.\nPause if you hit blockers or need clarification.",
+  "root": {
+    "path": "/private/tmp/openspec-test/demo",
+    "source": "nearest"
+  }
+}

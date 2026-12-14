@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -45,6 +46,8 @@ var productionPlukRunDir string
 
 func TestMain(m *testing.M) {
 	defaultTmuxSocket = fmt.Sprintf("ht%d", os.Getpid())
+	// Never move the test runner's processes into real cgroups.
+	newAgentLimitsController = func() *agentlimits.Controller { return nil }
 
 	dir, err := os.MkdirTemp(".", ".hive-agent-stubs-*")
 	if err != nil {
@@ -486,7 +489,7 @@ func TestAgentEnvPairs_ContainsRequiredKeys(t *testing.T) {
 	}
 }
 
-const baseEnvVarCount = 15 // HIVE_AGENT, HIVE_AGENT_DISPLAY_NAME, HIVE_BACKEND, HIVE_MODEL, HIVE_ACMM_LEVEL, HIVE_AGENT_MODE, HTTPS_PROXY, HTTP_PROXY, NO_PROXY, no_proxy, HIVE_PROXY_AGENT, GIT_TERMINAL_PROMPT, NODE_EXTRA_CA_CERTS, GIT_SSL_CAINFO, HIVE_EXPLAIN_MODE
+const baseEnvVarCount = 16 // HIVE_AGENT, HIVE_AGENT_DISPLAY_NAME, HIVE_BACKEND, HIVE_MODEL, HIVE_PLAIN_TEXT_AGENT_FOOTER, HIVE_ACMM_LEVEL, HIVE_AGENT_MODE, HTTPS_PROXY, HTTP_PROXY, NO_PROXY, no_proxy, HIVE_PROXY_AGENT, GIT_TERMINAL_PROMPT, NODE_EXTRA_CA_CERTS, GIT_SSL_CAINFO, HIVE_EXPLAIN_MODE
 
 // clearAmbientHiveEnv blanks the process env vars that agentEnvPairs
 // conditionally forwards (HIVE_ID, HIVE_SHA, HIVE_ADVISORY_ISSUE) so

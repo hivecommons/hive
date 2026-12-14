@@ -90,6 +90,34 @@ func TestBuildSkills_PopulatedDirCountsSkillFiles(t *testing.T) {
 	}
 }
 
+// TestBuildSkills_CountsSkippedFiles proves /api/status carries the count the
+// Settings badge renders: a malformed file is skipped, not silently dropped
+// from both counts.
+func TestBuildSkills_CountsSkippedFiles(t *testing.T) {
+	dir := t.TempDir()
+	orig := skillsConventionalDir
+	t.Cleanup(func() { skillsConventionalDir = orig })
+	skillsConventionalDir = dir
+
+	if err := os.WriteFile(filepath.Join(dir, "good.md"), []byte("---\nname: good\nversion: 1.0.0\n---\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.md"), []byte("---\nname: bad\nversion: 1.x\n---\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buildSkills()
+	if !got.Available {
+		t.Fatal("Available = false, want true")
+	}
+	if got.Loaded != 1 {
+		t.Errorf("Loaded = %d, want 1", got.Loaded)
+	}
+	if got.Skipped != 1 {
+		t.Errorf("Skipped = %d, want 1", got.Skipped)
+	}
+}
+
 // TestBuildSkills_UnreadableDirReportsUnavailable proves a directory that
 // exists but cannot be stat'd (parent lacks execute permission, so the OS
 // denies access before the "is it a directory" check ever runs) fails safe:

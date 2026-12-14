@@ -285,6 +285,34 @@ project:
       red_main_threshold: 2h          # this repository only
 ```
 
+### Base reads: cancelled runs and lookback depth
+
+When the tip's run of a check is still running or was cancelled, base-red and
+the breaker resolve the check to its newest settled result: another completed
+run of it on the tip (such as its `merge_group` run), else the newest of the
+branch's last commits that settled it (`src/pkg/github/base_settled.go`). Two
+keys tune that reading ([#22658](https://github.com/hivecommons/hive/issues/22658)),
+hive-wide under `project` and per repository:
+
+- `red_main_cancelled_is_red` (default `false`): with `true`, a cancelled run
+  on the base branch counts as settled and red, so it can start or extend a
+  red-main window. Unset or `false` keeps a cancelled base run unknown (it
+  was superseded by the next merge). PR heads count a cancelled run as red
+  either way.
+- `red_main_settled_lookback` (default `20`): how many commits of the base
+  branch, the tip included, the lookback reads. It must be 1 to 100; a
+  larger value costs more check-run reads on a branch that has been unsettled
+  for long.
+
+```yaml
+project:
+  red_main_settled_lookback: 30       # hive-wide; unset means 20
+  repo_policies:
+    - repo: dakota-iso
+      red_main_cancelled_is_red: true # this repository only
+      red_main_settled_lookback: 10
+```
+
 ## Open held PR cap (`max_open_held_prs`)
 
 Agents can open PRs faster than people review them. With a cap set, a repo
@@ -324,3 +352,97 @@ project:
     - repo: docs
       max_open_held_prs: 5            # this repository only
 ```
+
+## CI pressure (`governor.ci_pressure`)
+
+The governor reads each repository's GitHub Actions queue every eval cycle and
+grades it `normal`, `busy` or `saturated`
+([#22649](https://github.com/hivecommons/hive/issues/22649)). The level shows
+as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
+
+- **Cost:** the probe makes 2 list calls per repository per eval cycle (one
+  page of queued runs, one page of in-progress runs). It is skipped on cycles
+  where the budget governor already drops optional work.
+- **Levels:** a repo is `saturated` when its queued-run count reaches
+  `queued_saturated` (default `20`) or its oldest queued run has waited
+  `oldest_queued_saturated` (default `30m`), and `busy` at `queued_busy`
+  (default `5`) or `oldest_queued_busy` (default `10m`). A `0` or unset
+  threshold takes the default.
+- **Modes:** `observe` (the default) records the level and logs which
+  speculative CI producers `enforce` would park, changing nothing. `enforce`
+  parks those producers for the cycle on each repository whose level is busy
+  or worse, and leaves repositories with a normal queue running: the
+  stale-red base refresh, the held-PR mergeability refresh, transient and
+  shared-CI re-runs, and dependency-bot rebase requests
+  ([#22650](https://github.com/hivecommons/hive/issues/22650)). Under
+  `scope: org` every repository carries the org-wide level, so they park
+  together. `off` skips
+  the probe and its API calls entirely.
+- **Saturated admission:** in `enforce`, a repository at `saturated` also
+  has its fix-pr dispatch and agent push-branch requests admitted by
+  closeness to merge: approved with exactly one red check, then the front of
+  the merge queue, then a fix for a red default branch, then the rest. A
+  carried PR never counts as close. Work in the rest tier is parked, not
+  dropped, and waiting promotes it one tier per 30 minutes, so nothing parked
+  starves. New-PR kicks for the repository are withheld through the open-PR
+  backpressure gate; reviewer-lane agents are exempt. Parked work and
+  withheld kicks go out once the level drops. Parked fixes are listed under
+  `parked` in the fix-queue status. A parked push request gets no result
+  and no `parked` flag: its request file stays queued and is reconsidered
+  every tick, and the watcher logs it only at debug level
+  ([#22651](https://github.com/hivecommons/hive/issues/22651)).
+- **New work at busy:** in `enforce`, a repository at `busy` or worse also
+  pauses new implementation work there
+  ([#22936](https://github.com/hivecommons/hive/issues/22936)). The
+  contributor relay stops handing out new issue tasks for it: they count
+  under `ci_pressure` in `task_unavailable.filtered`, and the relay gets
+  `no_matching_work` with a message. Standby auto-dispatch skips such an
+  item as well. The hive's implementing kicks (any agent whose mode can
+  open PRs) no longer offer that repository's issues and carry a
+  `CI PRESSURE` notice that says to work open PRs and make no refresh-only
+  pushes. Unaffected: fix-pr tasks for existing PRs (at `saturated` they are
+  ordered by closeness, as above), reviews, eval tasks, manual standby
+  dispatch, and the scanner's filing kicks. Logs: `ci pressure: relay
+  admission paused` / `resumed` (once per change per repository, with the
+  level and queue numbers), and `ci pressure: issue claims deferred`.
+  `observe` logs `... would pause` / `... would be deferred in enforce
+  mode` and changes nothing.
+- **Scope:** `repo` (the default) judges each repository on its own queue;
+  `org` sums the queues and gives every repository the org-wide level.
+- **Org-wide jobs (opt-in):** a GitHub-hosted runner cap is a per-org cap on
+  concurrent jobs, and the run counts of the hive's own repositories cannot
+  see it. Under `scope: org`, setting any of `queued_jobs_busy`,
+  `queued_jobs_saturated`, `running_jobs_busy` or `running_jobs_saturated`
+  (default `0`, off) turns on an org-wide jobs reading
+  ([#22936](https://github.com/hivecommons/hive/issues/22936)). Each reading
+  scans up to 25 repositories, the hive's active repositories first and then
+  the org's most recently pushed (the org repository list is cached for 1h).
+  For each one it reads the queued and in-progress run counts, and it lists
+  the jobs of up to 25 in-progress runs. That is at most 76 calls per
+  reading, and a reading is reused for 5 minutes. A queued run, and an
+  in-progress run whose jobs were not listed, each count as one job, so the
+  counts are lower bounds when a cap truncates. The counts appear as
+  `ciPressure.queuedJobs` / `runningJobs` in `/api/status` and in the
+  `ci pressure org jobs` log line.
+
+```yaml
+governor:
+  ci_pressure:
+    mode: observe            # off | observe | enforce
+    scope: repo              # repo | org
+    queued_busy: 5
+    queued_saturated: 20
+    oldest_queued_busy: 10m
+    oldest_queued_saturated: 30m
+    # scope: org only; 0 (the default) is off
+    running_jobs_busy: 0     # e.g. 50 for a 60-job hosted-runner cap
+    running_jobs_saturated: 0
+    queued_jobs_busy: 0
+    queued_jobs_saturated: 0
+```
+
+Implementation: `src/pkg/config/ci_pressure.go`,
+`src/cmd/hive/ci_pressure_decision.go`, `src/pkg/github/ci_pressure.go`,
+`src/pkg/github/ci_pressure_org_jobs.go`, `src/pkg/cipressure/admission.go`,
+`src/pkg/dashboard/contribute_ci_pressure.go`,
+`src/pkg/scheduler/ci_pressure_claims.go`.

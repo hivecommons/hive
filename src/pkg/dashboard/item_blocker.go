@@ -322,12 +322,14 @@ type blockerRecheckResponse struct {
 }
 
 // installationPermissionProbe asks the App installation for its granted
-// permissions; tests swap it.
+// permissions, reusing an answer younger than ghpkg.InstallationInfoTTL
+// (#22866); a caller that must see a change at once calls
+// auth.ForgetInstallation first. Tests swap it.
 var installationPermissionProbe = func(ctx context.Context, auth *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
 	if auth == nil {
 		return nil, errors.New("GitHub App auth not configured")
 	}
-	return auth.VerifyInstallation(ctx)
+	return auth.CachedInstallation(ctx, ghpkg.InstallationInfoTTL)
 }
 
 // handleRepoItemBlockerRecheck probes the installation's permissions.
@@ -366,6 +368,8 @@ func (s *Server) handleRepoItemBlockerRecheck(w http.ResponseWriter, r *http.Req
 	if s.deps != nil {
 		auth = s.deps.GHAppAuth
 	}
+	// The operator asked for a recheck after granting: read GitHub now.
+	auth.ForgetInstallation()
 	info, err := installationPermissionProbe(ctx, auth)
 	if err != nil {
 		jsonError(w, "could not read the App installation's permissions: "+err.Error(), http.StatusBadGateway)

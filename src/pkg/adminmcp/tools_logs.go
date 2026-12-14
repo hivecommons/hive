@@ -41,7 +41,9 @@ func LogReadPath(tool string, args map[string]any) (string, error) {
 		return "", fmt.Errorf("%q is not a log tool", tool)
 	}
 	values := url.Values{}
-	for _, key := range []string{"source", "include", "cursor"} {
+	// contributor, instance, session and task select records of the
+	// contributor-console source (#22612); other sources ignore them.
+	for _, key := range []string{"source", "include", "cursor", "contributor", "instance", "session", "task"} {
 		if v := stringArg(args, key); v != "" {
 			values.Set(key, v)
 		}
@@ -139,10 +141,14 @@ func logExcludeArg(v any) ([]string, error) {
 
 func logReadSchema() map[string]any {
 	return map[string]any{
-		"source": map[string]any{"type": "string", "description": "Log source name from log_sources; default \"hive\" (the hive's own log). An unknown name returns status not_available, not an error."},
-		"lines":  map[string]any{"type": "integer", "minimum": 1, "description": fmt.Sprintf("Newest matching lines to return (default %d, at most %d; a larger value is clamped and lines_clamped is set). The %d KiB result cap can return fewer, with byte_capped set.", logread.DefaultLines, logread.MaxLines, logread.MaxResultBytes/1024)},
-		"since":  map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 start of the window with an explicit offset (2026-01-02T15:04:05Z or ...-05:00); a value without an offset is refused."},
-		"until":  map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 end of the window with an explicit offset."},
+		"source":      map[string]any{"type": "string", "description": "Log source name from log_sources; default \"hive\" (the hive's own log). \"contributor-console\" reads the launcher and relay diagnostics contributors shared with this hive. An unknown name returns status not_available, not an error."},
+		"contributor": map[string]any{"type": "string", "description": "contributor-console only: the contributor's GitHub login."},
+		"instance":    map[string]any{"type": "string", "description": "contributor-console only: the contributor's relay instance."},
+		"session":     map[string]any{"type": "string", "description": "contributor-console only: the hub session (connection) the lines arrived on."},
+		"task":        map[string]any{"type": "string", "description": "contributor-console only: the task the lines were captured for. Lines from before or between tasks carry no task."},
+		"lines":       map[string]any{"type": "integer", "minimum": 1, "description": fmt.Sprintf("Newest matching lines to return (default %d, at most %d; a larger value is clamped and lines_clamped is set). The %d KiB result cap can return fewer, with byte_capped set.", logread.DefaultLines, logread.MaxLines, logread.MaxResultBytes/1024)},
+		"since":       map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 start of the window with an explicit offset (2026-01-02T15:04:05Z or ...-05:00); a value without an offset is refused."},
+		"until":       map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 end of the window with an explicit offset."},
 		"min_level": map[string]any{
 			"type":        "string",
 			"enum":        []string{"debug", "info", "warn", "error"},

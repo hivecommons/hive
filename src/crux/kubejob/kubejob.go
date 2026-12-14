@@ -34,6 +34,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -65,8 +67,19 @@ const (
 	DefaultPollInterval = 5 * time.Second
 
 	// DefaultKickTimeout is the sandbox kick timeout hive applies when none is
-	// configured; crux/agent's DefaultSandboxKickTimeout is this value.
-	DefaultKickTimeout = 45 * time.Minute
+	// configured; crux/agent's DefaultSandboxKickTimeout is this value. It
+	// comes from config.DefaultSandboxTimeoutS so the 45-minute cap an
+	// operator sees, the settings default and the cluster deadline cannot
+	// drift apart (hivecommons/hive#21425).
+	DefaultKickTimeout = time.Duration(config.DefaultSandboxTimeoutS) * time.Second
+
+	// DefaultStartGrace is how long a SCHEDULED kick pod may go without
+	// starting its sandbox or any container before the kick fails with
+	// sandbox.FailReasonJobNeverStarted instead of waiting out the deadline
+	// (hivecommons/hive#22253). It comes from
+	// config.DefaultSandboxJobStartGraceS so the config default and the
+	// launcher cannot drift apart.
+	DefaultStartGrace = time.Duration(config.DefaultSandboxJobStartGraceS) * time.Second
 
 	// DeadlineMargin is added to a kick's timeout to give the Job's
 	// activeDeadlineSeconds. Hive cancels a kick at its timeout and deletes
@@ -80,7 +93,7 @@ const (
 	// by the caller's context (the sandbox kick timeout).
 	requestTimeout = 30 * time.Second
 
-	// maxLogBytes caps how much of the pod log is read back as stdout. The
+	// maxLogBytes caps how much of the pod log (its tail) is read back as stdout. The
 	// transcript is scrubbed and persisted by the executor; a runaway log
 	// must not turn into a runaway allocation on the spoke.
 	maxLogBytes = 16 << 20
@@ -154,7 +167,17 @@ type Options struct {
 	// alongside hive's own and the service account's (#18819). Names only.
 	ImagePullSecrets []string
 	// ExtraVolumes mounts additional claims (a compile cache, a model store).
+	// An entry whose claim repeats the workspace claim, or an earlier entry,
+	// becomes another mount of that claim's volume, never a second volume:
+	// one claim as two volume entries hangs kubelet volume setup on some
+	// clusters.
 	ExtraVolumes []VolumeMount
+	// VenvCache describes the shared venv cache root on a claim. It is never
+	// mounted whole: a launch whose LaunchSpec.VenvEntryDir lies under
+	// VenvCache.MountPath gets one mount of that entry only, at the same
+	// path, so a kick cannot touch another kick's cached environment
+	// (#23309).
+	VenvCache *VolumeMount
 	// TTLSeconds is the Job's ttlSecondsAfterFinished (default one hour).
 	TTLSeconds int
 	// Network is NetworkDefault, NetworkNone or NetworkHost; empty is
@@ -165,7 +188,9 @@ type Options struct {
 	PollInterval time.Duration
 	// RelayImage is the image of the init container that supplies hive's
 	// sandbox relays to a LaunchSpec with Relays set (#18512). Empty resolves
-	// the running hive image, by digest, from hive's own pod; RelayImageNone
+	// the running hive image, by digest, from hive's own pod, or the small
+	// relay image named by RelayImageEnv when it is that image's sibling
+	// (#22883); RelayImageHive always takes the hive image; RelayImageNone
 	// skips the relays.
 	RelayImage string
 	// RelayRunAsUser pins the relay init container's uid. Nil leaves it to
@@ -195,6 +220,10 @@ type Options struct {
 	// ScheduleTimeout is how long the pod may stay Unschedulable before the
 	// kick fails with waiting_for_node; zero uses DefaultScheduleTimeout.
 	ScheduleTimeout time.Duration
+	// StartGrace is how long a scheduled pod may go without starting its
+	// sandbox or any container before the kick fails with job_never_started;
+	// zero uses DefaultStartGrace.
+	StartGrace time.Duration
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
 	OnEvent func(Event)
@@ -233,6 +262,25 @@ func (o Options) network() string {
 	return o.Network
 }
 
+// venvEntryVolume narrows the venv cache root to one entry directory. It
+// reports false when there is no cache, no entry, or the entry is not a
+// strict descendant of the cache root.
+func (o Options) venvEntryVolume(entry string) (VolumeMount, bool) {
+	if o.VenvCache == nil || strings.TrimSpace(entry) == "" {
+		return VolumeMount{}, false
+	}
+	root := filepath.Clean(o.VenvCache.MountPath)
+	entry = filepath.Clean(entry)
+	rel, err := filepath.Rel(root, entry)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return VolumeMount{}, false
+	}
+	v := *o.VenvCache
+	v.MountPath = entry
+	v.SubPath = path.Join(filepath.ToSlash(o.VenvCache.SubPath), filepath.ToSlash(rel))
+	return v, true
+}
+
 // Launcher implements sandbox.Launcher by running the kick as a Job.
 type Launcher struct {
 	Options Options
@@ -259,6 +307,10 @@ type Launcher struct {
 	copyPlan *copyPlan
 	// bridgeToken fixes the job bridge token instead of a random one (tests).
 	bridgeToken string
+	// Breaker counts job_never_started failures per node and keeps kicks off
+	// a node that keeps failing (node_breaker.go, #22507); nil uses the
+	// process-wide breaker.
+	Breaker *NodeBreaker
 }
 
 var _ sandbox.Launcher = (*Launcher)(nil)
@@ -378,6 +430,16 @@ type jobOutcome struct {
 	// Unschedulable past the schedule timeout; node is where the pod landed.
 	failReason string
 	node       string
+	// pulledFor is set on a job_never_started that came after a finished
+	// image pull: how long the pod had gone without starting in all.
+	pulledFor time.Duration
+	// pullingFor is how long the watch saw the pod pulling: from the first
+	// pull seen to the last finished pull (job_never_started), or to the
+	// failure (job_start_stalled). imagesCached is set on a
+	// job_never_started whose images were all already present on the node,
+	// with no pull seen (#22915).
+	pullingFor   time.Duration
+	imagesCached bool
 }
 
 // parseJobStatus reads the Complete/Failed conditions off a Job object.
@@ -435,10 +497,13 @@ func (l *Launcher) findPod(ctx context.Context, ns, job string) (string, error) 
 	return list.Items[len(list.Items)-1].Metadata.Name, nil
 }
 
-// podLog reads the kick container's log, capped at maxLogBytes.
+// podLog reads the kick container's log, keeping its last maxLogBytes. Not
+// limitBytes, which keeps the first bytes: a Job kick's stdout is claude
+// stream-json whose final result record, read for usage and the summary,
+// is at the end (hivecommons/hive#22527).
 func (l *Launcher) podLog(ctx context.Context, ns, pod string) string {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?container=%s&limitBytes=%d", ns, pod, containerName, maxLogBytes)
-	raw, err := l.do(ctx, http.MethodGet, path, nil)
+	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?container=%s", ns, pod, containerName)
+	raw, err := l.doTail(ctx, http.MethodGet, path)
 	if err != nil {
 		return ""
 	}
@@ -512,16 +577,37 @@ func (l *Launcher) jobManifest(ns, name, subPath string, spec sandbox.LaunchSpec
 		"mountPath": mount,
 		"subPath":   subPath,
 	}}
-	for i, v := range l.Options.ExtraVolumes {
+	// claimVolume maps each claim to the pod volume it is already mounted
+	// as. A claim mounted as two volume entries wedges kubelet volume setup
+	// on some clusters (seen on OpenShift with an NFS-backed claim: the pod
+	// stays Pending, ready-to-start false, with no events at all, until the
+	// start grace kills it as job_never_started), so an entry repeating a
+	// claim becomes another mount of the volume that claim already has. The
+	// venv cache (#21499) rides the workspace claim this way.
+	claimVolume := map[string]string{l.Options.WorkspaceClaim: "workspace"}
+	extraVolumes := l.Options.ExtraVolumes
+	if v, ok := l.Options.venvEntryVolume(spec.VenvEntryDir); ok {
+		extraVolumes = append(append([]VolumeMount(nil), extraVolumes...), v)
+	}
+	for i, v := range extraVolumes {
 		vname := v.Name
 		if vname == "" {
 			vname = fmt.Sprintf("extra-%d", i)
 		}
-		volumes = append(volumes, map[string]any{
-			"name":                  vname,
-			"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
-		})
-		mounts = append(mounts, map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly})
+		if reused, ok := claimVolume[v.Claim]; ok {
+			vname = reused
+		} else {
+			claimVolume[v.Claim] = vname
+			volumes = append(volumes, map[string]any{
+				"name":                  vname,
+				"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
+			})
+		}
+		mount := map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly}
+		if strings.TrimSpace(v.SubPath) != "" {
+			mount["subPath"] = v.SubPath
+		}
+		mounts = append(mounts, mount)
 	}
 
 	container := map[string]any{

@@ -40,6 +40,21 @@ func TestParseClaimedIssues(t *testing.T) {
 		{"resolved", "resolved #9", []ClaimedRef{{defaultRepo, 9}}},
 
 		{
+			name: "ownerless repo qualifier is not a local reference",
+			text: "The hive closed utah#1857 on 2026-12-04 as superseded after its fix loop gave up.",
+			want: nil,
+		},
+		{
+			name: "ownerless repo qualifier beside a real local claim",
+			text: "The hive closed utah#1857 on 2026-12-04 as superseded.\n\nFixes #12",
+			want: []ClaimedRef{{defaultRepo, 12}},
+		},
+		{
+			name: "bounded prose still reaches a bare reference",
+			text: "Fixes the bug in #12",
+			want: []ClaimedRef{{defaultRepo, 12}},
+		},
+		{
 			name: "case-insensitive mixed case",
 			text: "FiXeS #423",
 			want: []ClaimedRef{{defaultRepo, 423}},
@@ -207,6 +222,10 @@ func TestIssueFromBranchName(t *testing.T) {
 		{"bug-N is still an issue", "bug-428", 428, true},
 		{"feat-N is still an issue", "feat-428", 428, true},
 		{"unconfigured key-like word keeps the claim", "abc-428", 428, true},
+		{"web-editor login-patch-N is not an issue", "castrojo-patch-2", 0, false},
+		{"web-editor login with dashes", "some-user-patch-14", 0, false},
+		{"fix-N-slug still claims", "fix-123-foo", 123, true},
+		{"nested patch-N still claims", "agents/patch-5", 5, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

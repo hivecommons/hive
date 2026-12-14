@@ -22,6 +22,10 @@ const (
 	hubGitHubAppKeyFileEnv        = "HIVE_HUB_GITHUB_APP_KEY_FILE"
 	hubGitHubIdentityLogTimeout   = 10 * time.Second
 	hubGitHubRateLimitHTTPTimeout = 10 * time.Second
+	// hubGitHubRateLimitFailureBackoff is how long a failed /rate_limit call is
+	// remembered before the hub asks GitHub again, so an open admin tab (or
+	// several) cannot repeat a failing call on every poll (#22976).
+	hubGitHubRateLimitFailureBackoff = 10 * time.Minute
 )
 
 func hubGitHubHTTPClient() *http.Client {
@@ -185,6 +189,51 @@ func hubGitHubResolveTokenLogin(ctx context.Context, token string) string {
 		return ""
 	}
 	return strings.TrimSpace(body.Login)
+}
+
+// hubGitHubCredentialConfigured reports whether the hub has any GitHub identity
+// (App env vars or the legacy token). It reads env only and makes no network
+// call.
+func hubGitHubCredentialConfigured() bool {
+	return readHubGitHubAppEnv().configured() || hubGitHubToken() != ""
+}
+
+var hubGitHubRateLimitFailure = struct {
+	sync.Mutex
+	until time.Time
+	err   error
+}{}
+
+// hubGitHubRateLimitsWithBackoff calls /rate_limit unless a recent call failed,
+// in which case it returns that failure until the backoff window passes.
+func hubGitHubRateLimitsWithBackoff(ctx context.Context, now time.Time) (*hgithub.RateLimitInfo, error) {
+	hubGitHubRateLimitFailure.Lock()
+	if now.Before(hubGitHubRateLimitFailure.until) {
+		err := hubGitHubRateLimitFailure.err
+		hubGitHubRateLimitFailure.Unlock()
+		return nil, err
+	}
+	hubGitHubRateLimitFailure.Unlock()
+
+	limits, err := hubGitHubRateLimits(ctx)
+
+	hubGitHubRateLimitFailure.Lock()
+	defer hubGitHubRateLimitFailure.Unlock()
+	if err != nil {
+		hubGitHubRateLimitFailure.until = now.Add(hubGitHubRateLimitFailureBackoff)
+		hubGitHubRateLimitFailure.err = fmt.Errorf("%w (retrying after %s)", err, hubGitHubRateLimitFailure.until.UTC().Format(time.RFC3339))
+		return nil, err
+	}
+	hubGitHubRateLimitFailure.until = time.Time{}
+	hubGitHubRateLimitFailure.err = nil
+	return limits, nil
+}
+
+func resetHubGitHubRateLimitBackoffForTest() {
+	hubGitHubRateLimitFailure.Lock()
+	hubGitHubRateLimitFailure.until = time.Time{}
+	hubGitHubRateLimitFailure.err = nil
+	hubGitHubRateLimitFailure.Unlock()
 }
 
 func hubGitHubRateLimits(ctx context.Context) (*hgithub.RateLimitInfo, error) {

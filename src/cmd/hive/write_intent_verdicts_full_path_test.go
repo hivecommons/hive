@@ -360,14 +360,13 @@ func TestWriteIntentVerdictsAlignmentModelWithoutEndpointDisablesReviewer(t *tes
 }
 
 // A linked issue the API cannot serve (404) must not fail the verdict: the
-// issue-text fetch error is logged and alignment proceeds on the PR text
-// alone. This is the issueErr warn branch inside the success path.
+// ref is skipped and alignment proceeds on the PR text alone.
 func TestWriteIntentVerdictsIssueTextFetchFailureIsNonFatal(t *testing.T) {
 	redirectVerdictsFile(t)
 
 	srv := &evidenceServer{
 		// Body links #42 for evidence, but the canned API serves no issues,
-		// so fetchIntentIssueTexts fails while the verdict still evaluates.
+		// so fetchIntentIssueTexts skips the ref and the verdict still evaluates.
 		prBody: "Fixes the widgets crash in pkg/widgets.\n\nCloses #42",
 		filePages: [][]map[string]any{{
 			changedFileJSON("pkg/widgets/widgets.go", "modified", 5, 1),

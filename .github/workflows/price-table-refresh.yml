@@ -9,8 +9,11 @@ name: Price table refresh
 # fetches OpenRouter's public model catalogue (https://openrouter.ai/api/v1/models,
 # no key), maps each catalogue id onto the table's normalised keys with the
 # same tokens.NormalizeModelID the dashboard uses, rewrites only the literals
-# that moved, bumps priceTableDate, and writes a markdown report of every
-# change plus every row OpenRouter does not list (those keep their value).
+# that moved, bumps priceTableDate, regenerates
+# src/pkg/tokens/testdata/price-table-snapshot.json (the fixture
+# TestGeneratePriceTableSnapshot compares the table against, #22022), and
+# writes a markdown report of every change plus every row OpenRouter does not
+# list (those keep their value).
 #
 # A non-empty diff becomes ONE PR on bot/price-table-refresh (refreshed in
 # place on later runs). It is deliberately NOT auto-merged: a human compares
@@ -86,7 +89,7 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            git --no-pager diff --stat -- pkg/tokens/pricing.go
+            git --no-pager diff --stat -- pkg/tokens/pricing.go pkg/tokens/testdata/price-table-snapshot.json
           fi
           echo "date=$(sed -n 's/^const priceTableDate = "\(.*\)"$/\1/p' pkg/tokens/pricing.go)" >> "$GITHUB_OUTPUT"
 
@@ -105,7 +108,7 @@ jobs:
         run: |
           echo "Dry run: the table would change as follows, but no branch or PR is created."
           cat "$RUNNER_TEMP/report.md"
-          git --no-pager diff -- src/pkg/tokens/pricing.go
+          git --no-pager diff -- src/pkg/tokens/pricing.go src/pkg/tokens/testdata/price-table-snapshot.json
 
       - name: Find the open refresh PR
         if: steps.refresh.outputs.changed == 'true' && inputs.dry_run != true
@@ -143,7 +146,7 @@ jobs:
             printf -- '- Re-verified the model list-price table against OpenRouter (no rate moved; list prices as of %s).\n' "$DATE" \
               > "changelog.d/changed-price-table-${DATE}.md"
           fi
-          git add src/pkg/tokens/pricing.go changelog.d
+          git add src/pkg/tokens/pricing.go src/pkg/tokens/testdata/price-table-snapshot.json changelog.d
           {
             echo "🌱 tokens: refresh model price table ${DATE}"
             echo

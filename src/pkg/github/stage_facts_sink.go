@@ -193,6 +193,14 @@ func (c *Client) enrichStageFacts(ctx context.Context, f stageengine.Facts) (sta
 			f.Issue.Bucket = stageengine.BucketHiveAdvisory
 		}
 	}
+	// A tracker whose every item is delivered keeps its covered rest out of
+	// cycle too (hivecommons/hive#22571): a claim released under a cover
+	// that merged must not drop the issue to 010 for the one pass until the
+	// sweep re-derives it. The verdict is the one the sweep's evidence read
+	// cached; no API call of its own.
+	if f.Issue != nil && f.Issue.Bucket == stageengine.BucketActionable {
+		f.Issue.RemainderCovered = trackerCoveredVerdict(f.Ref.Key())
+	}
 	if f.Issue != nil {
 		// Who filed it, from the same fresh read: an out-of-cycle fact
 		// carries no author, and a trusted author's issue a triage bot

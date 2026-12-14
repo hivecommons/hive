@@ -463,3 +463,78 @@ func mustAttempt(t *testing.T, store *rebasemerge.Attempts, repo string, number 
 	}
 	return a
 }
+
+// hivecommons/hive#22779: the client's hold gate counts the sentinel alert
+// label as a hold, so an adopted, dirty, sentinel-flagged PR arrives in
+// PRs.Held. The alert blocks the merge only: the PR must still be routed to
+// the fixer for its rebase. A real hold label on the same PR still holds.
+func TestWriteMergeEligible_AdoptedConflictHeldOnlyBySentinelGetsRebaseKick(t *testing.T) {
+	useMemoryRebaseAttempts(t)
+	const repo = "projectbluefin/media-writer"
+	adoptInPlace(t, repo, 372, "a1091bd9")
+	adoptInPlace(t, repo, 373, "b2092ce0")
+	sentinel := github.PullRequest{Number: 372, Repo: "media-writer", Author: "kylerankin", HeadSHA: "a1091bd9",
+		HeadRef: "macos-move", HeadRepo: "kylerankin/media-writer", FromFork: true, MaintainerCanModify: true,
+		BaseRef: "main", Mergeable: github.MergeableNo, MergeableState: "dirty", CIStatus: "success",
+		Labels: []string{"sentinel-alert", "stage/074-adopted-by-hive", "role/trusted", "author/clanker", "dco"}}
+	alsoHeld := sentinel
+	alsoHeld.Number, alsoHeld.HeadSHA = 373, "b2092ce0"
+	alsoHeld.Labels = append([]string{"hold"}, sentinel.Labels...)
+	hold := github.HoldResult{Items: []github.HoldItem{
+		{Number: 372, Repo: "media-writer", Type: "pr", Labels: sentinel.Labels},
+		{Number: 373, Repo: "media-writer", Type: "pr", Labels: alsoHeld.Labels},
+	}}
+
+	_, failing := runWriteMergeEligible(t, nil, mergeEligibleInputs{org: "projectbluefin",
+		heldPRs: []github.PullRequest{sentinel, alsoHeld}, hold: hold})
+	var row *failingEntry
+	for i := range failing {
+		switch failing[i].Number {
+		case 372:
+			row = &failing[i]
+		case 373:
+			t.Errorf("PR held by a hold label was routed: %+v", failing[i])
+		}
+	}
+	if row == nil {
+		t.Fatalf("ci_failing = %+v, want the adopted dirty sentinel-flagged PR routed for rebase", failing)
+	}
+	if !row.Conflict || row.MergeableState != "dirty" || row.RebaseAttempt != 1 {
+		t.Errorf("row = %+v, want a dirty conflict row at rebase attempt 1", row)
+	}
+	if row.Agent != "scanner" || row.ReachableAction != github.ReachableActionPush {
+		t.Errorf("row = %+v, want a push row owned by the fallback fixer", row)
+	}
+	if !row.Adopted || !row.SentinelAlert || row.Held {
+		t.Errorf("row = %+v, want adopted=true sentinel_alert=true held=false so the fixer rebases and leaves the label", row)
+	}
+}
+
+// hivecommons/hive#22780 review: the sentinel-only hold is released only for
+// a conflicting PR. An adopted, clean, green, sentinel-flagged PR stays held:
+// it must reach neither merge-eligible nor the fixer.
+func TestWriteMergeEligible_AdoptedCleanSentinelPRStaysHeld(t *testing.T) {
+	useMemoryRebaseAttempts(t)
+	const repo = "projectbluefin/media-writer"
+	adoptInPlace(t, repo, 374, "c3093cf1")
+	clean := github.PullRequest{Number: 374, Repo: "media-writer", Author: "kylerankin", HeadSHA: "c3093cf1",
+		HeadRef: "macos-move", HeadRepo: "kylerankin/media-writer", FromFork: true, MaintainerCanModify: true,
+		BaseRef: "main", Mergeable: github.MergeableYes, MergeableState: "clean", CIStatus: "success",
+		Labels: []string{"sentinel-alert", "stage/074-adopted-by-hive", "role/trusted", "author/clanker", "dco"}}
+	hold := github.HoldResult{Items: []github.HoldItem{
+		{Number: 374, Repo: "media-writer", Type: "pr", Labels: clean.Labels},
+	}}
+
+	eligible, failing := runWriteMergeEligible(t, nil, mergeEligibleInputs{org: "projectbluefin",
+		heldPRs: []github.PullRequest{clean}, hold: hold})
+	for _, e := range eligible {
+		if e.Number == 374 {
+			t.Errorf("clean sentinel-flagged PR reached merge-eligible: %+v", e)
+		}
+	}
+	for _, f := range failing {
+		if f.Number == 374 && !f.Held {
+			t.Errorf("clean sentinel-flagged PR was released from its hold: %+v", f)
+		}
+	}
+}

@@ -302,3 +302,59 @@ func TestAgentGitHubRefusedSinceRecordsCapAndReserveRefusals(t *testing.T) {
 		t.Fatal("a nil proxy's AgentGitHubRefusal reads as refused")
 	}
 }
+
+// TestAgentGitHubBudgetReplicasShareBaseLane pins hivecommons/hive#21236: a
+// replica spends its base lane's hourly budget, so autoscaling a lane does
+// not multiply the GitHub API allowance. Without a resolver, names stay
+// isolated.
+func TestAgentGitHubBudgetReplicasShareBaseLane(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	p := &GitHubProxy{
+		githubBudget:    newAgentGitHubBudget(func() time.Time { return now }),
+		githubBudgetCap: func(string) int { return 3 },
+		githubBudgetKey: func(name string) string {
+			if name == "scanner-2" || name == "scanner-3" {
+				return "scanner"
+			}
+			return name
+		},
+	}
+	p.recordAgentGitHubBudget("scanner", "/x", http.StatusOK, 300)
+	p.recordAgentGitHubBudget("scanner-2", "/x", http.StatusOK, 300)
+	p.recordAgentGitHubBudget("scanner-3", "/x", http.StatusOK, 300)
+	if count, _, over := p.githubBudget.check("scanner", 3); !over || count != 3 {
+		t.Fatalf("lane bucket = %d over=%v, want 3/true", count, over)
+	}
+	if st := p.githubBudgetRefusal("scanner-2", http.MethodGet, "/repos/o/r", true); st == nil || st.BudgetKey != "scanner" || st.Reason != "cap" {
+		t.Fatalf("replica refusal = %+v, want cap on the scanner lane", st)
+	}
+	if count, _, over := p.githubBudget.check("quality", 3); over || count != 0 {
+		t.Fatalf("other lane isolated: %d over=%v", count, over)
+	}
+}
+
+// TestAgentGitHubBudgetReplicaLaneGetsReplicaCountCap pins
+// hivecommons/hive#23205: with reviewer autoscaled to 3 replicas and a 300/h
+// agent cap, the cap function the hive installs sizes the shared reviewer
+// bucket by the replica count, so 3 x 120 proxied calls in one hour all pass.
+func TestAgentGitHubBudgetReplicaLaneGetsReplicaCountCap(t *testing.T) {
+	now := time.Date(2026, 12, 11, 23, 0, 0, 0, time.UTC)
+	lane := map[string]string{"reviewer": "reviewer", "reviewer-2": "reviewer", "reviewer-3": "reviewer"}
+	p := &GitHubProxy{
+		githubBudget:       newAgentGitHubBudget(func() time.Time { return now }),
+		githubBudgetCap:    func(string) int { return 300 * len(lane) },
+		githubBudgetKey:    func(name string) string { return lane[name] },
+		githubReserveFloor: func() int { return 0 },
+	}
+	for _, agent := range []string{"reviewer", "reviewer-2", "reviewer-3"} {
+		for i := 0; i < 120; i++ {
+			if st := p.githubBudgetRefusal(agent, http.MethodGet, "/repos/o/r/pulls/1", true); st != nil {
+				t.Fatalf("%s call %d refused: %+v", agent, i+1, st)
+			}
+			p.recordAgentGitHubBudget(agent, "/repos/o/r/pulls/1", http.StatusOK, p.agentGitHubCap(agent))
+		}
+	}
+	if got := p.AgentGitHubCallsLastHour()["reviewer"]; got != 360 {
+		t.Fatalf("reviewer bucket = %d, want 360", got)
+	}
+}

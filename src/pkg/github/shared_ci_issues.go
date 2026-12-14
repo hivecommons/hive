@@ -35,11 +35,12 @@ import (
 // main predated the cause and finpilot's validate does not run on main.
 //
 // SweepSharedCIIssues closes that gap from the governor's own snapshot, at
-// no extra cost per PR: when one check is failing on MinPRs or more open
-// PRs in a repository, or has tripped the red-main breaker, it files one
-// tracking issue under the same title the agents use, or keeps the one it
-// filed earlier up to date. An incident someone else opened is left alone:
-// it has already reached the triage queue. It never comments on the PRs.
+// no extra cost per PR: when one check is failing with the same failure
+// signature on MinPRs or more open PRs in a repository, or has tripped the
+// red-main breaker, it files one tracking issue under the same title the
+// agents use, or keeps the one it filed earlier up to date. An incident
+// someone else opened is left alone: it has already reached the triage
+// queue. It never comments on the PRs.
 
 const (
 	// SharedCIIssueMarker marks a tracking issue this sweep filed; only
@@ -108,12 +109,12 @@ func (cl SharedCICluster) key() string {
 }
 
 // SharedCIClusters groups red PRs by repository and failing check and keeps
-// each group of at least minPRs PRs, plus every tripped red-main fact.
-// repoKey normalizes a PR's repo to "owner/repo" (facts are keyed that
-// way). A failing check that only refuses fork PRs (ForkGuardChecksFor) is
-// not counted: it is red on every fork PR by design. The result is sorted
-// by PR count, then repo and check, so a capped pass handles the widest
-// failure first.
+// each group of at least minPRs PRs that share one failure signature, plus
+// every tripped red-main fact. repoKey normalizes a PR's repo to "owner/repo"
+// (facts are keyed that way). A failing check that only refuses fork PRs
+// (ForkGuardChecksFor) is not counted: it is red on every fork PR by design.
+// The result is sorted by PR count, then repo and check, so a capped pass
+// handles the widest failure first.
 func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey func(string) string, minPRs int) []SharedCICluster {
 	if minPRs < 2 {
 		minPRs = 2
@@ -124,6 +125,10 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 	byKey := map[string]*SharedCICluster{}
 	seenPR := map[string]bool{}
 	seenLine := map[string]bool{}
+	// sigPRs maps each check's failure line (without its "<check>: " prefix)
+	// to the distinct PRs that carry it, so a cluster is only reported when
+	// minPRs PRs share one failure signature (see sharedCISignatureShared).
+	sigPRs := map[string]map[int]bool{}
 	ordered := append([]PullRequest(nil), prs...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Number < ordered[j].Number })
 	for _, pr := range ordered {
@@ -155,17 +160,25 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 			for _, line := range strings.Split(pr.CIFailureExcerpt, "\n") {
 				msg, ok := strings.CutPrefix(strings.TrimSpace(line), check+": ")
 				msg = strings.TrimSpace(msg)
-				if !ok || msg == "" || seenLine[k+"\x00"+msg] || len(entry.Excerpt) >= sharedCIIssueMaxExcerptLines {
+				if !ok || msg == "" {
 					continue
 				}
-				seenLine[k+"\x00"+msg] = true
+				sig := k + "\x00" + msg
+				if sigPRs[sig] == nil {
+					sigPRs[sig] = map[int]bool{}
+				}
+				sigPRs[sig][pr.Number] = true
+				if seenLine[sig] || len(entry.Excerpt) >= sharedCIIssueMaxExcerptLines {
+					continue
+				}
+				seenLine[sig] = true
 				entry.Excerpt = append(entry.Excerpt, msg)
 			}
 		}
 	}
 	var out []SharedCICluster
 	for _, cl := range byKey {
-		if len(cl.PRs) >= minPRs {
+		if len(cl.PRs) >= minPRs && sharedCISignatureShared(*cl, sigPRs, minPRs) {
 			out = append(out, *cl)
 		}
 	}
@@ -200,6 +213,38 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 		return out[i].Check < out[j].Check
 	})
 	return out
+}
+
+// sharedCISignatureShared reports whether at least minPRs of cl's PRs carry
+// the same failure annotation line. A shared cause leaves the same failure
+// on the PRs it breaks, while unrelated PR-local failures do not; without
+// this a roll-up check such as `test` or `coverage` looks shared merely
+// because each PR is red on a different shard or test (hivecommons/hive#23206).
+// Red-main facts are filed regardless. When fewer than minPRs PRs have any
+// annotation to compare, the evidence is unavailable, so the check-name
+// rule stands rather than suppressing an incident on no evidence.
+func sharedCISignatureShared(cl SharedCICluster, sigPRs map[string]map[int]bool, minPRs int) bool {
+	if cl.Main != nil {
+		return true
+	}
+	prefix := cl.key() + "\x00"
+	annotated := map[int]bool{}
+	best := 0
+	for sig, prs := range sigPRs {
+		if !strings.HasPrefix(sig, prefix) {
+			continue
+		}
+		for n := range prs {
+			annotated[n] = true
+		}
+		if len(prs) > best {
+			best = len(prs)
+		}
+	}
+	if len(annotated) < minPRs {
+		return true
+	}
+	return best >= minPRs
 }
 
 // sharedCIIssueExcerptLine makes one CI annotation line safe for the issue

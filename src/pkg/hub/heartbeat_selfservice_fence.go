@@ -64,6 +64,12 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"ActivityETag":      heartbeatFieldAllowed,
 	"ActivityEventsAck": heartbeatFieldAllowed,
 	"Protocol":          heartbeatFieldAllowed, // feature negotiation answer (#19237)
+	// Version number of the hub's desired-permissions manifest (#22483);
+	// carries no secret and no instruction.
+	"PermissionsManifestVersion": heartbeatFieldAllowed,
+	// Skin catalogue update pointers (RFC #22969 S-35): public marketplace
+	// data; the spoke verifies every bundle before applying anything.
+	"SkinUpdates": heartbeatFieldAllowed,
 	// Response signature binding.
 	"SigHiveID":   heartbeatFieldAllowed,
 	"SigSeq":      heartbeatFieldAllowed,
@@ -86,7 +92,10 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"Breaker":            heartbeatFieldFenced,
 	"SelfExperimentFlag": heartbeatFieldFenced,
 	// Hub policy over the hive's config and access.
-	"IsPublic":            heartbeatFieldFenced,
+	// Hub-authoritative visibility flag (spoke mirror, #23414): carries the
+	// owner's own toggle from the hub registry back to the spoke. No secret,
+	// no hub policy over the hive — the value originates from the owner.
+	"IsPublic":            heartbeatFieldAllowed,
 	"AuthorizedUsers":     heartbeatFieldFenced,
 	"AuthorizedUserNames": heartbeatFieldFenced,
 	"ProjectConfig":       heartbeatFieldFenced, // claimed project config
@@ -94,6 +103,9 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"ClusterID": heartbeatFieldFenced,
 	// Hub-held cluster network policy: patches the hive's own Deployment.
 	"HostAliases": heartbeatFieldFenced,
+	// Resolved from the spoke-reported App installation (#22483) and tells
+	// the spoke to act on the hub's view of its grant.
+	"PermissionRecheck": heartbeatFieldFenced,
 }
 
 // fenceSelfServiceHeartbeatResponse zeroes every fenced field of resp when

@@ -390,6 +390,11 @@ type AgentSummary struct {
 	// hub needs it to interpret NeedsLogin (interactive CLI vs inference key)
 	// and to phrase a blocked reason.
 	Backend string `json:"backend,omitempty"`
+	// Model is the agent's effective model (honoring ModelOverride, then
+	// PinnedModel, then the configured model). Empty on a spoke that does
+	// not report it. The hub MCP fleet_health tool shows it next to Backend
+	// as the per-agent routing signal (#23448).
+	Model string `json:"model,omitempty"`
 	// Enabled distinguishes "configured and meant to run" from "not running":
 	// a config-enabled-but-stopped agent is otherwise indistinguishable from an
 	// unconfigured one, which is exactly the STUCK-vs-disabled ambiguity the
@@ -463,6 +468,7 @@ type AgentActivity struct {
 	CanOpenPR      bool
 	CanMerge       bool
 	Backend        string
+	Model          string
 	Enabled        bool
 	// StartBlockedReason — see the matching AgentSummary field.
 	StartBlockedReason   string
@@ -500,6 +506,7 @@ func NewAgentSummary(name, state, mode string, act AgentActivity) AgentSummary {
 		CanOpenPR:      act.CanOpenPR,
 		CanMerge:       act.CanMerge,
 		Backend:        act.Backend,
+		Model:          act.Model,
 		Enabled:        act.Enabled,
 		Restarts:       act.Restarts,
 
@@ -1209,6 +1216,13 @@ type HeartbeatPayload struct {
 	// inputs. nil (old spoke, minimal beat, or bundles unreadable this cycle)
 	// leaves the hub's stored summary untouched.
 	Evidence *HeartbeatEvidence `json:"evidence,omitempty"`
+	// Improve is the spoke's Betty continual-improvement summary: open,
+	// filed and resolved item counts, the newest before/after measurements
+	// and the theme keys it currently reports. The hub sanitizes it
+	// (sanitizeImprove) and aggregates it read-only across the fleet. nil
+	// (old spoke, or the loop is off) leaves the hub's stored summary
+	// untouched.
+	Improve *HeartbeatImprove `json:"improve,omitempty"`
 	// StatsStale is true when this beat carries CACHED collected stats rather
 	// than fresh ones, because collect() timed out this cycle (see
 	// sendHeartbeat / collectWithTimeout). The beat is still a genuine liveness
@@ -1233,6 +1247,31 @@ type HeartbeatPayload struct {
 	// (#15963) at send time; nil when hub.activity is off or the tracker has
 	// nothing yet, an etag-only marker when the hub holds it already.
 	Activity *hubactivity.Digest `json:"activity,omitempty"`
+	// Skins is this spoke's installed marketplace skin report (RFC #22969
+	// S-35): id, version and channel per skin, at most 32 entries. The hub
+	// folds it into install/active counts and answers skin_updates.
+	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are skin apply results reported on this beat. Keep the
+	// JSON tags in step with hub.HeartbeatSkinApply.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result this spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// HeartbeatSkinReport is one installed marketplace skin this spoke reports.
+// Keep the JSON tags in step with hub.HeartbeatSkinReport, which is what
+// decodes the wire body on the hub side.
+type HeartbeatSkinReport struct {
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Channel     string `json:"channel,omitempty"`
+	ActiveHives int    `json:"active_hives,omitempty"`
 }
 
 const (
@@ -1281,6 +1320,25 @@ type HeartbeatCompliancePosture struct {
 	Pass    int    `json:"pass"`
 	Fail    int    `json:"fail"`
 	LastRun string `json:"lastRun,omitempty"`
+}
+
+// HeartbeatImprove is the Betty improvement block of a heartbeat.
+type HeartbeatImprove struct {
+	Open     int                     `json:"open"`
+	Filed    int                     `json:"filed"`
+	Resolved int                     `json:"resolved"`
+	Deltas   []HeartbeatImproveDelta `json:"deltas,omitempty"`
+	Themes   []string                `json:"themes,omitempty"`
+}
+
+// HeartbeatImproveDelta is one filed item's latest before/after measurement.
+// MeasuredAt is RFC3339 UTC; DeltaPts is (RateAfter-RateBefore)*100.
+type HeartbeatImproveDelta struct {
+	Theme      string  `json:"theme"`
+	MeasuredAt string  `json:"measuredAt,omitempty"`
+	RateBefore float64 `json:"rateBefore"`
+	RateAfter  float64 `json:"rateAfter"`
+	DeltaPts   float64 `json:"deltaPts"`
 }
 
 // HeartbeatEvidenceCalibrationBuckets is the number of confidence buckets in
@@ -1452,6 +1510,8 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 	var freshCollect FreshStatusCollector
 	var onUpgradePolicy UpgradePolicyCallback
 	var onUpgradeAnnounce UpgradeAnnounceCallback
+	var onPermissionsSignal PermissionsSignalCallback
+	var onSkinUpdates SkinUpdatesCallback
 	var activitySrc *ActivitySource
 	for _, cb := range callbacks {
 		switch fn := cb.(type) {
@@ -1485,6 +1545,10 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 			onUpgradePolicy = fn
 		case UpgradeAnnounceCallback:
 			onUpgradeAnnounce = fn
+		case PermissionsSignalCallback:
+			onPermissionsSignal = fn
+		case SkinUpdatesCallback:
+			onSkinUpdates = fn
 		case ActivitySource:
 			activitySrc = &fn
 		}
@@ -1576,6 +1640,12 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		}
 		if resp.Breaker != "" && onBreaker != nil {
 			onBreaker(resp.Breaker)
+		}
+		if (resp.PermissionsManifestVersion > 0 || resp.PermissionRecheck != nil) && onPermissionsSignal != nil {
+			onPermissionsSignal(resp.PermissionsManifestVersion, resp.PermissionRecheck)
+		}
+		if len(resp.SkinUpdates) > 0 && onSkinUpdates != nil {
+			onSkinUpdates(resp.SkinUpdates)
 		}
 	}
 
@@ -2893,6 +2963,18 @@ type HeartbeatProjectConfig struct {
 	// blank it (the AIAuthor lesson). A non-nil but empty filter is an
 	// explicit clear.
 	IssueFilter *config.IssueFilterConfig `json:"issue_filter,omitempty"`
+	// Forge names the forge family of the claimed project when it is not
+	// GitHub: "forgejo" today (#22076, phase 1 of the forge-parity epic
+	// #22066). Empty means GitHub or "the hub is not speaking to this field",
+	// so a GitHub claim never touches the spoke's project.forge. Keep the
+	// JSON tags in step with the hub-side hub.HeartbeatProjectConfig, which
+	// builds the wire body.
+	Forge string `json:"forge,omitempty"`
+	// ForgejoURL is the Forgejo instance root ("https://codeberg.org") a
+	// Forgejo claim adopts as forgejo.forgejo_url. It travels with Forge and
+	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
+	// forgejo.forgejo_url unchanged.
+	ForgejoURL string `json:"forgejo_url,omitempty"`
 }
 
 // HeartbeatGatewayConfig carries an OpenRouter model gateway (funded via the
@@ -3033,7 +3115,56 @@ type HeartbeatResponse struct {
 	// them (self_host_aliases.go), because on a push-reported cluster the hub
 	// cannot patch it. Empty means the cluster declares none: leave it alone.
 	HostAliases []HostAlias `json:"host_aliases,omitempty"`
+	// PermissionsManifestVersion is the version of the hub's
+	// desired-permissions manifest (#22483), decoded from
+	// hub.HeartbeatResponse.PermissionsManifestVersion. 0 means the hub has
+	// none configured.
+	PermissionsManifestVersion int `json:"permissions_manifest_version,omitempty"`
+	// PermissionRecheck is set when the hub's recorded grant for this hive's
+	// installation is below the manifest: re-run the App permission
+	// preflight now instead of waiting for the poll (#22484).
+	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
+	// SkinUpdates is the hub's skin_updates callback (RFC #22969 S-35): one
+	// entry per installed skin with a newer version available on the spoke's
+	// channel. The spoke fetches, verifies and applies them on its own; the
+	// hub cannot push to a firewalled spoke any other way.
+	SkinUpdates []HeartbeatSkinUpdate `json:"skin_updates,omitempty"`
 }
+
+// HeartbeatSkinUpdate is one available skin update. Keep the JSON tags in
+// step with hub.HeartbeatSkinUpdate, which is what the hub marshals.
+type HeartbeatSkinUpdate struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+	Digest  string `json:"digest"`
+	Tier    string `json:"tier,omitempty"`
+}
+
+// SkinUpdatesCallback is called on every beat whose response carries skin
+// updates. The spoke verifies each bundle's signature and digest before
+// applying anything.
+type SkinUpdatesCallback func(updates []HeartbeatSkinUpdate)
+
+// PermissionRecheck mirrors hub.PermissionRecheck (#22483).
+type PermissionRecheck struct {
+	ManifestVersion int             `json:"manifest_version"`
+	InstallationID  int64           `json:"installation_id"`
+	Missing         []PermissionGap `json:"missing"`
+}
+
+// PermissionGap mirrors hub.PermissionGap: one manifest permission the hub's
+// recorded grant does not meet. Granted is "" when not granted at all.
+type PermissionGap struct {
+	Name     string `json:"name"`
+	Required string `json:"required"`
+	Granted  string `json:"granted,omitempty"`
+}
+
+// PermissionsSignalCallback is called on every beat whose response carries a
+// permissions manifest version or a permission recheck (#22484). recheck is
+// nil when the hub sent none.
+type PermissionsSignalCallback func(manifestVersion int, recheck *PermissionRecheck)
 
 // HubBanner is a message from the hub admin displayed on spoke dashboards.
 type HubBanner struct {

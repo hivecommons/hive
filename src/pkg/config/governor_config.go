@@ -12,7 +12,10 @@ import (
 
 type GovernorConfig struct {
 	// CI is governor.ci (hivecommons/hive#16603); see GovernorCIConfig.
-	CI                   GovernorCIConfig      `yaml:"ci,omitempty" json:"ci,omitempty"`
+	CI GovernorCIConfig `yaml:"ci,omitempty" json:"ci,omitempty"`
+	// CIPressureSetting is governor.ci_pressure (hivecommons/hive#22649); read
+	// it through CIPressure(), which applies the defaults.
+	CIPressureSetting    CIPressureConfig      `yaml:"ci_pressure,omitempty" json:"ci_pressure,omitzero"`
 	Modes                map[string]ModeConfig `yaml:"modes"`
 	EvalIntervalS        int                   `yaml:"eval_interval_s"`
 	EvalIntervalMaxS     int                   `yaml:"eval_interval_max_s,omitempty"`
@@ -29,6 +32,11 @@ type GovernorConfig struct {
 	// for a sweep. Cooldown bounds kicks per PR head (default 600 seconds).
 	CIFailureWebhookKick   *bool `yaml:"ci_failure_webhook_kick,omitempty"`
 	CIFailureKickCooldownS int   `yaml:"ci_failure_kick_cooldown_s,omitempty"`
+	// MaxOpenHivePRs (hivecommons/hive#21371) withholds the governor kicks of
+	// non-reviewer agents while the open hive-authored PR count is at or above
+	// it, so filing converges on the review lane's merge rate. 0 or unset
+	// (the default) turns the gate off.
+	MaxOpenHivePRs int `yaml:"max_open_hive_prs,omitempty" json:"max_open_hive_prs,omitempty"`
 	// ReleaseFeeds is the release-feed watcher (hivecommons/hive#18494): per
 	// agent, the upstream feeds whose new versions kick that agent with a
 	// ${NEW_RELEASES} block. Nil (the default) means off. See
@@ -44,11 +52,36 @@ type GovernorConfig struct {
 	// MergeTrainStallWarnS is the stalled-train warning threshold in seconds
 	// (default DefaultMergeTrainStallWarnS; explicit zero disables warnings;
 	// hivecommons/hive#15395).
-	MergeTrainStallWarnS       int  `yaml:"merge_train_stall_warn_s,omitempty"`
-	mergeTrainStallWarnSet     bool `yaml:"-" json:"-"`
-	ConserveIntervalMultiplier int  `yaml:"conserve_interval_multiplier,omitempty"`
-	OptionalSweepEveryNCycles  int  `yaml:"optional_sweep_every_n_cycles,omitempty"`
-	APIBudgetPacing            bool `yaml:"api_budget_pacing,omitempty" json:"api_budget_pacing,omitempty"` // spread GitHub calls over the rate-limit window; off by default
+	MergeTrainStallWarnS   int  `yaml:"merge_train_stall_warn_s,omitempty"`
+	mergeTrainStallWarnSet bool `yaml:"-" json:"-"`
+	// MergeGateSelfSatisfyEnabled is the kill switch for the Prow merge-gate
+	// self-satisfaction pass (P0-1): nil means on, false disables it
+	// everywhere.
+	MergeGateSelfSatisfyEnabled *bool `yaml:"merge_gate_self_satisfy_enabled,omitempty" json:"merge_gate_self_satisfy_enabled,omitempty"`
+	// FlowBalance is the deterministic auto-balancer (hivecommons/hive#22459):
+	// it suggests cadence changes between modes by agent class; a person
+	// applies them from the dashboard. See flow_balance.go.
+	FlowBalance FlowBalanceConfig `yaml:"flow_balance,omitempty" json:"flow_balance,omitzero"`
+	// StackedPRs is governor.stacked_prs (hivecommons/hive#22615): how the
+	// governor recognises a PR another open PR carries (a stack PR) and
+	// stops treating it as red work of its own. On by default; see
+	// StackedPRsConfig.
+	StackedPRs StackedPRsConfig `yaml:"stacked_prs,omitempty" json:"stacked_prs,omitzero"`
+	// ProducerHold records the state of Drain mode (hivecommons/hive#22459):
+	// while engaged, every producing agent is paused in every governor mode and
+	// the previous cadences are saved here so release restores them exactly.
+	// See producer_hold.go.
+	ProducerHold ProducerHoldConfig `yaml:"producer_hold,omitempty" json:"producer_hold,omitzero"`
+	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
+	// have existed before the pass may apply `lgtm`+`approved`. nil means
+	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.
+	MergeGateSelfSatisfySoak *time.Duration `yaml:"merge_gate_self_satisfy_soak,omitempty" json:"merge_gate_self_satisfy_soak,omitempty"`
+	// MergeGateSelfSatisfyMaxPerPass caps how many PRs one sweep pass
+	// labels. 0 or unset means DefaultMergeGateSelfSatisfyMaxPerPass.
+	MergeGateSelfSatisfyMaxPerPass int  `yaml:"merge_gate_self_satisfy_max_per_pass,omitempty" json:"merge_gate_self_satisfy_max_per_pass,omitempty"`
+	ConserveIntervalMultiplier     int  `yaml:"conserve_interval_multiplier,omitempty"`
+	OptionalSweepEveryNCycles      int  `yaml:"optional_sweep_every_n_cycles,omitempty"`
+	APIBudgetPacing                bool `yaml:"api_budget_pacing,omitempty" json:"api_budget_pacing,omitempty"` // spread GitHub calls over the rate-limit window; off by default
 	// ExplainMode is the hive-wide default explain mode for agents that leave
 	// their own explain_mode unset. "" means "no hive default configured", in
 	// which case ExplainModeEnvVar is consulted and then off — see
@@ -208,6 +241,12 @@ type GovernorConfig struct {
 	// covering the window before a PR exists. Zero value = off; see
 	// ClaimsConfig.
 	Claims ClaimsConfig `yaml:"claims,omitempty" json:"claims,omitempty"`
+	// KickNoProgress configures the no-progress kick ledger
+	// (hivecommons/hive#22337): when the SAME prompt against the SAME head
+	// produces the SAME non-progressing outcome escalate_after times in a
+	// row, the agent's item is parked needs-human and that key is not
+	// re-kicked until it changes. Default ON; see KickNoProgressConfig.
+	KickNoProgress KickNoProgressConfig `yaml:"kick_no_progress,omitempty" json:"kick_no_progress,omitempty"`
 	// QuestionAutoclose closes answered question issues (#9584). Default off.
 	QuestionAutoclose QuestionAutocloseConfig `yaml:"question_autoclose,omitempty" json:"question_autoclose,omitempty"`
 	// ReviewGate configures the swarm-review gate the self-merge lane
@@ -362,6 +401,35 @@ type LabelsConfig struct {
 	// guard, an owner-only delegated decision). Defaults to
 	// DefaultDecisionNeededLabel. Blank or `hold` keeps the default.
 	DecisionNeeded string `yaml:"decision_needed,omitempty"`
+	// PriorityOrder ranks human-filed issues inside the actionable tier
+	// (tier 0: any HIVE_ACTIONABLE_PRIORITY_LABELS label), highest priority
+	// first; issues carrying none of these labels follow, oldest first
+	// (hivecommons/hive#21461). Absent uses
+	// github.DefaultActionablePriorityOrder (priority/critical-urgent, then
+	// priority/important-soon); an explicit empty list turns the ordering
+	// off. It does not admit issues to tier 0 on its own.
+	PriorityOrder []string `yaml:"priority_order,omitempty"`
+	// Priority maps GitHub labels onto the normalised priority scale
+	// (urgent/high/medium/low/none) shared with the Jira and Projects work
+	// sources, and replaces both legacy surfaces: the mapped labels are the
+	// tier-0 membership, and inside tier 0 issues are ordered by mapped
+	// priority (urgent first, then config order), then oldest first
+	// (hivecommons/hive#22215). Absent keeps the legacy behaviour: the
+	// mapping is seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership)
+	// and PriorityOrder (ranking). An explicit empty list turns the
+	// ranking off while membership keeps its legacy source, exactly as
+	// priority_order: [] does. Labels mapped to none stay in tier 0
+	// unranked. When this key and a legacy surface are both set the legacy
+	// one is ignored and a boot warning is logged.
+	Priority []LabelPriorityConfig `yaml:"priority,omitempty"`
+}
+
+// LabelPriorityConfig is one governor.labels.priority entry: a label and
+// the normalised priority (urgent/high/medium/low/none) an issue carrying
+// it resolves to (hivecommons/hive#22215).
+type LabelPriorityConfig struct {
+	Label    string `yaml:"label" json:"label"`
+	Priority string `yaml:"priority" json:"priority"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match
@@ -449,6 +517,20 @@ type StageLabelsConfig struct {
 	// contributor to count as online (default 15m). Online contributors get
 	// the fix-pr relay interrupt immediately; offline ones only the comment.
 	PresenceWindow string `yaml:"presence_window,omitempty"`
+	// Debounce holds a PR's stage-label move until the stage the hive wants
+	// has stayed the same for this long (a Go duration, hivecommons/hive
+	// #22942), so a PR that bounces between two stages does not restart
+	// the repository's labeled/unlabeled workflows on every bounce. The
+	// stage record moves at once; only the label lags. Terminal moves, a
+	// move into the merge queue, a move away from a stage whose label means
+	// the hive approved the head (080/095/100) and a PR's first stage label
+	// are never held. Role, author-kind, stage/stalled, DCO, merge-method
+	// and model labels are written as before; while a stage move is held,
+	// only the stage label waits. Unset or "0" is off (the default):
+	// every move is written at once, as before. Read it through
+	// StageLabelDebounce. Serialize an empty value so a hosted dashboard save
+	// can turn off debounce even when the seed sets a positive duration.
+	Debounce string `yaml:"debounce"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
 	// head before the hive adopts the PR (default 2h).
@@ -869,6 +951,38 @@ func (c ContributorNudgeConfig) EffectiveRenudgeInterval() time.Duration {
 	return parseDurationOr(c.RenudgeInterval, 0)
 }
 
+// MaxStageLabelDebounce caps governor.labels.stage.debounce: a longer hold
+// would leave a PR's label behind its stage for longer than any lane
+// expects.
+const MaxStageLabelDebounce = time.Hour
+
+// NormalizeStageLabelDebounce validates a Settings write. Unlike YAML reads,
+// writes reject durations beyond the cap instead of silently clamping them.
+func NormalizeStageLabelDebounce(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 || d > MaxStageLabelDebounce {
+		return "", fmt.Errorf("must be empty, zero, or a Go duration up to %v (for example 15m)", MaxStageLabelDebounce)
+	}
+	if d == 0 {
+		return "", nil
+	}
+	return value, nil
+}
+
+// StageLabelDebounce parses Debounce (hivecommons/hive#22942): 0 (off) when
+// unset, "0", invalid or non-positive, and at most MaxStageLabelDebounce.
+func (s StageLabelsConfig) StageLabelDebounce() time.Duration {
+	d := parseDurationOr(s.Debounce, 0)
+	if d > MaxStageLabelDebounce {
+		return MaxStageLabelDebounce
+	}
+	return d
+}
+
 // EffectiveAbandonAfter parses AbandonAfter; unset, "0", invalid or
 // non-positive returns 0 (the idle clock is off).
 func (s StageLabelsConfig) EffectiveAbandonAfter() time.Duration {
@@ -1227,7 +1341,23 @@ func SuggestBudgetUnitMistake(totalTokens int64) string {
 type ModeConfig struct {
 	Threshold int                `yaml:"threshold"`
 	Cadences  map[string]Cadence `yaml:"cadences"`
+	// Policies is the per-category shorthand for this mode
+	// (hivecommons/hive#22460): queue_effect → "keep", "pause" or a cadence,
+	// e.g. {produces: pause, resolves: keep, gates: keep}. Config load
+	// compiles it into Cadences for every agent of that category whose
+	// cadence in this mode is not explicit (see
+	// Config.CompileModePolicies).
+	Policies map[string]string `yaml:"policies,omitempty" json:"policies,omitempty"`
+	// compiled records the Cadences entries CompileModePolicies produced, so
+	// they are not persisted as if the operator had written them.
+	compiled map[string]Cadence
+	// shadowed records the (pack-owned) cadence a compiled entry replaced, so
+	// a save writes it back and a recompile restores it.
+	shadowed map[string]Cadence
 }
+
+// modePoliciesKey is the reserved ModeConfig key for the category shorthand.
+const modePoliciesKey = "policies"
 
 // UnmarshalYAML implements custom unmarshaling for ModeConfig.
 // The YAML format has threshold and agent cadences as sibling keys:
@@ -1236,13 +1366,30 @@ type ModeConfig struct {
 //	  threshold: 0
 //	  scanner: 15m
 //	  ci-maintainer: 15m
+//	  policies: {produces: pause, resolves: keep}
 //
-// This method separates "threshold" into the Threshold field and collects
-// all other keys into the Cadences map.
+// This method separates "threshold" into the Threshold field, "policies" into
+// the Policies field, and collects all other keys into the Cadences map.
 func (m *ModeConfig) UnmarshalYAML(value *yaml.Node) error {
-	var raw map[string]Cadence
-	if err := value.Decode(&raw); err != nil {
+	var nodes map[string]yaml.Node
+	if err := value.Decode(&nodes); err != nil {
 		return err
+	}
+	if pn, ok := nodes[modePoliciesKey]; ok {
+		var policies map[string]string
+		if err := pn.Decode(&policies); err != nil {
+			return fmt.Errorf("invalid policies: %w", err)
+		}
+		m.Policies = policies
+		delete(nodes, modePoliciesKey)
+	}
+	raw := make(map[string]Cadence, len(nodes))
+	for k, n := range nodes {
+		var c Cadence
+		if err := n.Decode(&c); err != nil {
+			return err
+		}
+		raw[k] = c
 	}
 
 	m.Cadences = make(map[string]Cadence)
@@ -1267,12 +1414,20 @@ func (m *ModeConfig) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // MarshalYAML produces the flat format expected by UnmarshalYAML:
-// threshold as a sibling key alongside agent cadences.
+// threshold as a sibling key alongside agent cadences. Cadences compiled from
+// Policies are not written: the cadence they replaced (if any) is written in
+// their place, plus Policies itself, so a save keeps the operator's one-line
+// rule rather than its expansion.
 func (m ModeConfig) MarshalYAML() (interface{}, error) {
 	out := make(map[string]interface{})
 	out["threshold"] = m.Threshold
-	for k, v := range m.Cadences {
-		out[k] = v
+	for k := range m.Cadences {
+		if v, ok := m.persistedCadence(k); ok {
+			out[k] = v
+		}
+	}
+	if len(m.Policies) > 0 {
+		out[modePoliciesKey] = m.Policies
 	}
 	return out, nil
 }

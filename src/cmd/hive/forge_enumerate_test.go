@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,8 +13,10 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 const (
@@ -195,12 +198,18 @@ func TestEnumerateForgeActionableAllReposFailKeepsPriorState(t *testing.T) {
 	srv := httptest.NewServer(fake.handler(t))
 	defer srv.Close()
 
-	got, err := enumerateForgeActionable(context.Background(), forgejoOnlyConfig(srv.URL), discardLogger())
+	cfg := forgejoOnlyConfig(srv.URL)
+	got, err := enumerateForgeActionable(context.Background(), cfg, discardLogger())
 	if err == nil || got != nil {
 		t.Fatalf("want an error and no result when every repo fails, got %+v, %v", got, err)
 	}
 	if !strings.Contains(err.Error(), "all 1 repos failed") {
 		t.Errorf("error = %v, want the all-repos-failed message", err)
+	}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	status := dashboard.BuildFrontendStatus(gov.GetState(), got, nil, cfg, nil, gov, nil, nil, t.Context(), nil)
+	if !status.OverviewKPIIncomplete || len(status.Repos) != 1 || !status.Repos[0].CountsIncomplete {
+		t.Fatal("a failed first scan must not publish complete dashboard or repository counts")
 	}
 }
 
@@ -223,12 +232,23 @@ func TestEnumerateForgeActionablePartialFailureMarksRepoStale(t *testing.T) {
 	if got.StaleSince.IsZero() {
 		t.Error("StaleSince is zero with a stale repo")
 	}
-	if _, ok := got.TotalByRepo["missing"]; !ok {
-		t.Error("failed repo has no TotalByRepo entry, so the dashboard would drop it")
+	if _, ok := got.TotalByRepo["missing"]; ok {
+		t.Error("failed repo must not report a count as if it were scanned")
 	}
 	if got.Issues.Count != 1 {
 		t.Errorf("issues = %d, want the healthy repo's 1", got.Issues.Count)
 	}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	status := dashboard.BuildFrontendStatus(gov.GetState(), got, nil, cfg, nil, gov, nil, nil, t.Context(), nil)
+	for _, repo := range status.Repos {
+		if repo.Name == "missing" {
+			if !repo.CountsIncomplete || !repo.CountsStale {
+				t.Fatalf("failed repo counts incomplete=%t stale=%t", repo.CountsIncomplete, repo.CountsStale)
+			}
+			return
+		}
+	}
+	t.Fatal("failed repository must still appear in dashboard status")
 }
 
 func TestEnumerateForgeActionableSkipsPausedRepos(t *testing.T) {
@@ -407,5 +427,48 @@ func TestFillForgePRState(t *testing.T) {
 				t.Errorf("MergeableState = %q, want dirty so the classifier routes it to the conflict bucket", pr.MergeableState)
 			}
 		})
+	}
+}
+
+// A GitLab merge request gets a real CI and mergeability verdict in work
+// discovery, read through the GitLab adapter's forge.ReadAPI
+// (hivecommons/hive#22107), instead of staying at "CI unknown".
+func TestEnumerateForgeRepoFillsGitLabMergeRequestState(t *testing.T) {
+	const project = "/api/v4/projects/acme%2Fwidgets"
+	routes := map[string]string{
+		project + "/issues": `[]`,
+		project + "/merge_requests": `[{"iid":10,"title":"fix: the widget","state":"opened","author":{"username":"carol"},
+			"source_branch":"fix-widget","target_branch":"main","sha":"abc123","created_at":"2026-11-03T12:00:00Z"}]`,
+		project + "/merge_requests/10":                  `{"iid":10,"state":"opened","has_conflicts":false,"sha":"abc123"}`,
+		project + "/repository/commits/abc123/statuses": `[{"name":"build","status":"success"},{"name":"test","status":"failed"}]`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := routes[r.URL.EscapedPath()]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	adapter, err := forge.NewForge(forge.KindGitLab, "gl-token", forge.Options{BaseURL: srv.URL, Org: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := adapter.(forge.ReadAPI); !ok {
+		t.Fatal("the GitLab adapter does not implement forge.ReadAPI, so work discovery leaves its merge requests at CI unknown")
+	}
+	enum, err := enumerateForgeRepo(context.Background(), adapter, "widgets", newForgeIssueGate(&config.Config{}), time.Now(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(enum.prs) != 1 {
+		t.Fatalf("prs = %+v, want the one merge request", enum.prs)
+	}
+	pr := enum.prs[0]
+	if pr.CIStatus != "failure" || !reflect.DeepEqual(pr.FailingChecks, []string{"test"}) || pr.CIRealCheckRuns != 2 ||
+		!pr.CIRealCheckRunsKnown || pr.Mergeable != github.MergeableYes {
+		t.Errorf("merge request state = CI %q failing %v runs %d known %v mergeable %v; want a failure on test, mergeable",
+			pr.CIStatus, pr.FailingChecks, pr.CIRealCheckRuns, pr.CIRealCheckRunsKnown, pr.Mergeable)
 	}
 }

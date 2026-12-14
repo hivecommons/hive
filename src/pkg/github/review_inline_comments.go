@@ -315,3 +315,19 @@ func (c *Client) logInlineFold(req ReviewRequest, n int, reason string) {
 		slog.String("repo", req.Repo), slog.Int("number", req.Number),
 		slog.Int("folded", n), slog.String("reason", reason))
 }
+
+// FoldInlineComments is foldInlineComments for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074): a forge adapter
+// posts no line-anchored threads, so every inline comment rides the review
+// body instead, named with its location, exactly as a comment the GitHub diff
+// could not anchor does.
+func FoldInlineComments(body string, comments []ReviewInlineComment) string {
+	return foldInlineComments(body, comments)
+}
+
+// InlineCommentsShapeError is inlineCommentsShapeError for the relays outside
+// this package (the forge request relay, hivecommons/hive#22074): the same
+// bounds and per-comment checks a GitHub review's inline comments pass.
+func InlineCommentsShapeError(comments []ReviewInlineComment) string {
+	return inlineCommentsShapeError(comments)
+}

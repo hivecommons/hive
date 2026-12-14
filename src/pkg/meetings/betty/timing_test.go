@@ -36,7 +36,7 @@ func TestHiveStatusAnswerBudget(t *testing.T) {
 		return `{"answer":"40 open issues.","confidence":0.9}`, nil
 	}}
 	r = newRig(t, testSettings(), llm, fakeRetriever{hits: []Snippet{{Source: HiveStatusSource, Title: "The hive right now", Text: "Open now: 40 issues."}}})
-	r.e.Observe(Line{Who: "Bo", Text: "Betty, how many open issues are there?"})
+	r.e.Observe(Line{Who: "Bo", Text: "Betty, which agents are running?"})
 	tm := r.reply().Timing
 	if tm == nil || tm.Source != SourceHiveStatus || tm.BudgetMS != HiveStatusBudget.Milliseconds() || !tm.OverBudget {
 		t.Fatalf("timing %+v", tm)

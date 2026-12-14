@@ -14,6 +14,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
@@ -276,6 +277,12 @@ func incompleteIssueReason(issue *gh.Issue) string {
 	}
 	if why, ok := isTrackingIssue(issue); ok {
 		return "issue is a tracking/archive issue (" + why + "); merging does not resolve it"
+	}
+	// A consolidated root (hive:bundle consolidate) is the work package itself:
+	// its children are folded into it, so its task list is the tracking signal
+	// that would otherwise withhold the keyword. Its own PR closes it.
+	if ParseBundleDirective(issue.GetBody()) == BundleDirectiveConsolidate {
+		return ""
 	}
 	labels := make([]string, 0, len(issue.Labels))
 	for _, label := range issue.Labels {
@@ -582,12 +589,16 @@ const prRequestClaimTargetMarker = "<!-- hive:pr-request-claim-target -->"
 
 // prRequestTargetRefusal is one closing reference the claim-target gate
 // refused: the issue, and who holds it — a live claim (Holder) or an open
-// pull request by another author that covers it (CoveringPR).
+// pull request by another author that covers it (CoveringPR). HumanClaim
+// marks a claim an owner or maintainer holds; Reference marks a target the
+// PR only references without a closing keyword (hivecommons/hive#22153).
 type prRequestTargetRefusal struct {
 	Repo       string
 	Issue      int
 	Holder     string
 	CoveringPR string
+	HumanClaim bool
+	Reference  bool
 }
 
 func (r prRequestTargetRefusal) why() string {
@@ -620,7 +631,8 @@ func (c *Client) validatePRRequestTargets(ctx context.Context, req PRRequest, no
 	defaultRepo := owner + "/" + repo
 	var refused []prRequestTargetRefusal
 	seen := make(map[string]bool)
-	for _, ref := range ParseClaimedIssues(req.Title+"\n"+req.Body, defaultRepo) {
+	text := req.Title + "\n" + req.Body
+	for _, ref := range ParseClaimedIssues(text, defaultRepo) {
 		refOwner, refRepo := c.prRequestRepo(ref.Repo)
 		key := claimKey(strings.ToLower(refOwner+"/"+refRepo), ref.Issue)
 		if seen[key] {
@@ -641,18 +653,69 @@ func (c *Client) validatePRRequestTargets(ctx context.Context, req PRRequest, no
 		}
 		if blocked {
 			refused = append(refused, refusal)
+			continue
+		}
+		if human, ok := c.prRequestHumanClaimBlock(ctx, req.Agent, refOwner, refRepo, ref.Issue); ok {
+			refused = append(refused, human)
+		}
+	}
+	// A non-closing reference ("Refs #N", "Part of #N") is still this PR
+	// working the issue: an owner or maintainer claim on it holds the PR for
+	// the owner the way a closing keyword would, or an agent sidesteps the
+	// gate by writing Refs instead of Fixes (hivecommons/hive#22153). Only a
+	// person's claim refuses a reference; an agent or contributor claim on a
+	// merely referenced issue still lets the PR through.
+	for _, ref := range ParseReferencedIssues(text, defaultRepo) {
+		refOwner, refRepo := c.prRequestRepo(ref.Repo)
+		key := claimKey(strings.ToLower(refOwner+"/"+refRepo), ref.Issue)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if human, ok := c.prRequestHumanClaimBlock(ctx, req.Agent, refOwner, refRepo, ref.Issue); ok {
+			human.Reference = true
+			refused = append(refused, human)
 		}
 	}
 	if len(refused) == 0 {
 		return nil, nil
 	}
 	parts := make([]string, 0, len(refused))
+	humanClaim := false
 	for _, r := range refused {
 		parts = append(parts, fmt.Sprintf("%s#%d is %s", r.Repo, r.Issue, r.why()))
+		humanClaim = humanClaim || r.HumanClaim
+	}
+	hint := "Pick other work, or reference the issue without a closing keyword"
+	if humanClaim {
+		hint = "Pick other work: an owner or maintainer claim holds the issue against a Refs or Part of reference too"
 	}
 	return refused, &prRequestPolicyError{reason: strings.Join(parts, "; ") +
-		" — another principal is working it, so this PR may not close it; the owner decides whether to proceed. " +
-		"Pick other work, or reference the issue without a closing keyword"}
+		" — another principal is working it, so this PR may not close it; the owner decides whether to proceed. " + hint}
+}
+
+// prRequestHumanClaimBlock reports a claim an owner or maintainer holds on
+// owner/repo#number (IssueHumanClaimReason: a KindHuman ledger entry, an
+// assignee a maintainer set, a `/claim` comment, a hand-applied
+// hive/claimed-by-human) as a refusal. It catches the person's claim the
+// ledger and its forge marker never recorded (hivecommons/hive#22153). A
+// lookup failure, including a referenced number that does not exist, is not
+// a claim: the closing-reference checks above already fail closed, and a
+// weak reference must not wedge a request on a transient read.
+func (c *Client) prRequestHumanClaimBlock(ctx context.Context, agent, owner, repo string, number int) (prRequestTargetRefusal, bool) {
+	reason, err := c.IssueHumanClaimReason(ctx, owner+"/"+repo, number, agent)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Debug("pr-request watcher: human-claim lookup failed; not refusing the target",
+				slog.String("repo", owner+"/"+repo), slog.Int("issue", number), slog.String("error", err.Error()))
+		}
+		return prRequestTargetRefusal{}, false
+	}
+	login, ok := claims.ParseHumanClaimReason(reason)
+	if !ok {
+		return prRequestTargetRefusal{}, false
+	}
+	return prRequestTargetRefusal{Repo: owner + "/" + repo, Issue: number, Holder: login, HumanClaim: true}, true
 }
 
 // issueRequestStartTargetBlock is the claim-target gate on the kick/start
@@ -726,6 +789,27 @@ func (c *Client) prRequestTargetBlock(ctx context.Context, agent, owner, repo st
 		refusal.CoveringPR += " (@" + author + ")"
 	}
 	return refusal, true, nil
+}
+
+// IssueReauthorBlockReason reports why the hive could not open a fresh PR
+// for repo#number right now ("" when it could): the claim-target gate the
+// fresh PR's hive-open-pr request will meet refuses it while a live claim is
+// held by anyone other than agent (the agent that opened the PR being
+// re-authored), or while another author's open PR covers the issue. The
+// re-author pass asks before it closes the hive's PR as superseded
+// (hivecommons/hive#21806), so it never throws away a PR whose replacement
+// would be refused. A lookup failure is returned as an error; the caller
+// keeps the old PR open on it.
+func (c *Client) IssueReauthorBlockReason(ctx context.Context, repo string, number int, agent string) (string, error) {
+	if c == nil || c.client == nil {
+		return "", ErrNoGitHubClient
+	}
+	owner, name := c.prRequestRepo(repo)
+	refusal, blocked, err := c.prRequestTargetBlock(ctx, agent, owner, name, number, time.Now())
+	if err != nil || !blocked {
+		return "", err
+	}
+	return refusal.why(), nil
 }
 
 // isOwnTargetClaim reports whether claim is the requesting agent's own. A
@@ -814,6 +898,9 @@ func issueRequestStartTargetAction(kind string) prRequestTargetAction {
 // that the owner decides.
 func noticePRRequestTargetRefusalBody(action prRequestTargetAction, r prRequestTargetRefusal) string {
 	asked, outcome := "asked to open a pull request that would close this issue", "No PR was opened"
+	if r.Reference {
+		asked = "asked to open a pull request that references this issue"
+	}
 	switch action {
 	case prRequestTargetActionClaim:
 		asked, outcome = "asked to claim this issue", "The claim was not recorded"

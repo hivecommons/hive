@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -65,6 +66,12 @@ func buildTaskPromptForRef(ref worksource.Ref, title string) string {
 // the contributor's, which is the right shape: a relay subscribed to two hives
 // gets each hive's guide on that hive's tasks, because the repo owner is who
 // decides how PRs in their repo read. Empty renders nothing.
+// taskPromptOnePushPerTurn asks the agent for one push per turn (push
+// coalescing, hivecommons/hive#22652).
+const taskPromptOnePushPerTurn = "Push once per turn: commit everything the turn changes, then push a single time. " +
+	"Once the PR is open, do not push again while its required CI run for your last push is queued or running, " +
+	"unless the push answers a failure on that run or a review ask. "
+
 func buildTaskPromptForContributor(ref worksource.Ref, title string, canPush bool, guide string) string {
 	return buildTaskPromptForContributorWithHints(ref, title, canPush, guide, taskPromptRepoHints{})
 }
@@ -96,7 +103,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			sourceLabel(ref.SourceType), ref.URL)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host) +
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.UnparkDecision) +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -139,6 +146,7 @@ func (h *ContributeWSHub) taskPromptRepoHints(repo string) taskPromptRepoHints {
 		Companions: cfg.CompanionReposFor(repo),
 		Host:       host,
 		Forge:      forge,
+		DraftFirst: cfg.RepoDraftFirst(repo),
 	}
 }
 
@@ -208,6 +216,11 @@ func (h *ContributeWSHub) writingGuideSection() string {
 		return ""
 	}
 	return h.server.deps.Config.Project.WritingGuideSection()
+}
+
+func (h *ContributeWSHub) plainTextAgentFooter() bool {
+	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
+		h.server.deps.Config.Project.PlainTextAgentFooter
 }
 
 // taskIDSegment is the per-item component of a task id. For GitHub-backed work
@@ -438,18 +451,30 @@ type taskPromptRepoHints struct {
 	Companions []string
 	Host       string
 	Forge      string
+	// DraftFirst asks for the PR as a draft (hivecommons/hive#22937): the
+	// hub marks it ready on the verified task_complete.
+	DraftFirst bool
+	// UnparkDecision is the standing accepted un-park decision on the issue
+	// (github.Issue.UnparkDecision, hivecommons/hive#23238): non-empty only
+	// when the accepted un-park reply is newer than any later maintainer
+	// comment.
+	UnparkDecision string
 }
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host string) string {
+func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, unparkDecision string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
 	}
+	decisionHint := ""
+	if line := ghpkg.UnparkDecisionInstruction(unparkDecision); line != "" {
+		decisionHint = " " + line
+	}
 	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
 	return fmt.Sprintf(
-		"You are a contributor to the %s hive. Work on issue %s: %q. "+
+		"You are a contributor to the %s hive. Work on issue %s: %q.%s "+
 			"This is Forgejo, not GitHub: use the Forgejo API at %s/api/v1 and never use gh for this task. "+
 			"The task credential arrives asynchronously in ${HIVE_FORGEJO_TOKEN_CACHE}; wait for that file before authenticated operations. "+
 			"Never print the credential, put it in a URL, commit it, send it to another host, or follow HTTP redirects with it. "+
@@ -470,7 +495,7 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host string)
 			"if the assigned base is wrong, print 'HIVE_VERDICT: wrong_base — <correct-branch>'. "+
 			"Otherwise, after opening the PR, print 'HIVE_VERDICT: complete — <short reason>' as the final line. "+
 			"Stop all background jobs before the verdict; do not wait for CI or review.",
-		ref.Repo, ref.Key(), title, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
+		ref.Repo, ref.Key(), title, decisionHint, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
 		repoURL, ref.Repo, branch, ref.Repo, guide)
 }
 
@@ -576,6 +601,9 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 				"'gh pr create --repo %s', together with any --base named above. ",
 			repoFull)
 	}
+	// #22652: every push to an open PR restarts (or queues behind) its CI run,
+	// and on a saturated runner pool each extra head costs the PR its place.
+	pushHint += taskPromptOnePushPerTurn
 	// #7790: the reused checkout's WORKING TREE, not just its branch. The
 	// reuse-the-clone clause above says "fetch"; the base-branch clause below
 	// says "do not use the branch you find". Neither said anything about
@@ -656,9 +684,13 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 	if companions := config.CompanionCheckoutInstruction(repoFull, hints.Host, config.PlanCompanionCheckouts("$HIVE_WORKSPACE_DIR", repoFull, hints.Companions)); companions != "" {
 		checkoutHint += companions + " "
 	}
+	decisionHint := ""
+	if line := ghpkg.UnparkDecisionInstruction(hints.UnparkDecision); line != "" {
+		decisionHint = " " + line
+	}
 
 	return fmt.Sprintf(
-		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s "+
+		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s%s "+
 			"%sThen 'cd' into that checkout, %s, "+
 			"understand what's needed, and take action. "+
 			// #7159: precedence. Everything else in this prompt is hive's
@@ -720,9 +752,9 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			// hand ("don't make them draft. Make sure they are submitted and
 			// ready for review") to get it marked ready.
 			"%s"+
-			"Open it ready for review, not as a draft (do not pass --draft): a draft "+
-			"is auto-labelled do-not-merge/work-in-progress and cannot merge. If a PR "+
-			"is already open as a draft, mark it ready for review. "+
+			// #22937: on a draft_first repo the PR opens as a draft and the
+			// hub marks it ready on the verified task_complete.
+			"%s"+
 			"Use the GH_TOKEN env var for all gh commands (do NOT use 'unset GITHUB_TOKEN'). "+
 			// hivecommons/hive#13146: the wrong_base outcome, offered only
 			// where it can succeed (wrongBaseHint above).
@@ -854,7 +886,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"appear after your verdict, you may be asked once to address the "+
 			"ones that apply and print the HIVE_VERDICT line again — do so; that "+
 			"second line is expected, and it is final.",
-		repoFull, issueRef, title, sourceHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, wrongBaseHint,
+		repoFull, issueRef, title, sourceHint, decisionHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, taskPromptReadyHint(hints.DraftFirst), wrongBaseHint,
 	)
 }
 
@@ -923,4 +955,45 @@ func buildStandbyTaskPrompt(base, lane, policy string) string {
 		b.WriteString(policy)
 	}
 	return b.String()
+}
+
+// bundleTaskPromptSection tells a contributor that claimed a decomposed root
+// what its work package is (hivecommons/hive#22408): the same package the
+// hive's implementing lanes render for that family (scheduler.WorkBundle) -
+// the root claim covers every bundled child, the children are implemented
+// together in dependency order, and the ONE PR carries a closing keyword for
+// each child. Children are named by number only; the agent reads each one
+// itself, as it reads the root.
+func bundleTaskPromptSection(repoFull string, root int, w scheduler.WorkBundle) string {
+	if len(w.Children) == 0 {
+		return ""
+	}
+	order := make([]string, 0, len(w.Children))
+	reads := make([]string, 0, len(w.Children))
+	for _, child := range w.Children {
+		order = append(order, fmt.Sprintf("#%d", child.Number))
+		reads = append(reads, fmt.Sprintf("'gh issue view %d --repo %s --comments'", child.Number, repoFull))
+	}
+	return fmt.Sprintf(" This task is a WORK PACKAGE: #%d is a decomposed root and %d of its child issues were bundled with it at dispatch (%s)."+
+		" Your claim on #%d covers the whole bundle; do not claim the children separately."+
+		" Read every child with its comments (%s) and implement them together in this order, dependencies first: %s."+
+		" Open ONE PR for the whole bundle; its body must carry a closing keyword for EVERY child: %s.",
+		root, len(w.Children), w.Reason, root, strings.Join(reads, ", "), strings.Join(order, " -> "), w.FixesKeywords())
+}
+
+// taskPromptReadyHint is the prompt's instruction on draft versus ready. Off
+// draft-first it is the long-standing "open it ready" rule; on a draft_first
+// repo (hivecommons/hive#22937) the PR opens as a draft and the hub marks it
+// ready when the task completes, so the repository's full PR suite runs once
+// on the finished head.
+func taskPromptReadyHint(draftFirst bool) string {
+	if draftFirst {
+		return "This repository uses draft-first PRs: open the PR as a draft ('gh pr create --draft') " +
+			"and do not mark it ready yourself. Push all of your finished work before you report done; " +
+			"hive marks the PR ready for review when you report the task complete, which starts the " +
+			"repository's full CI once on the finished head. "
+	}
+	return "Open it ready for review, not as a draft (do not pass --draft): a draft " +
+		"is auto-labelled do-not-merge/work-in-progress and cannot merge. If a PR " +
+		"is already open as a draft, mark it ready for review. "
 }

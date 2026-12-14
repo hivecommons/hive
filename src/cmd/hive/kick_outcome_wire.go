@@ -77,14 +77,35 @@ func kickOutcomeDelivered(s *kickoutcome.Store, ev crux.KickEvent) {
 	}
 }
 
-// kickOutcomeAgentAction files a relay push or comment.
+// kickOutcomeAgentAction files a successful relay write on the agent's kick.
+// A write that changed nothing (AgentAction.NoOp) is not an action.
 func kickOutcomeAgentAction(s *kickoutcome.Store, a github.AgentAction) {
+	if a.NoOp {
+		return
+	}
 	switch a.Kind {
 	case github.AgentActionPush:
 		s.Pushed(a.Agent, a.Branch, a.SHA, a.At)
 	case github.AgentActionComment:
 		s.Commented(a.Agent, a.At)
+	case github.AgentActionReview:
+		s.Reviewed(a.Agent, a.At)
+	default:
+		if kind, ok := kickOutcomeWriteKinds[a.Kind]; ok {
+			s.Wrote(a.Agent, kind, a.Repo, a.Number, a.At)
+		}
 	}
+}
+
+// kickOutcomeWriteKinds maps the relay's other write kinds to the outcome
+// each one stands for (hivecommons/hive#23125).
+var kickOutcomeWriteKinds = map[string]string{
+	github.AgentActionIssueCreate:   kickoutcome.KindFiledIssue,
+	github.AgentActionClose:         kickoutcome.KindClosed,
+	github.AgentActionClaim:         kickoutcome.KindClaimed,
+	github.AgentActionRequestReview: kickoutcome.KindRequestedReview,
+	github.AgentActionEditPR:        kickoutcome.KindEditedPR,
+	github.AgentActionLabel:         kickoutcome.KindLabelled,
 }
 
 // kickOutcomeSender wraps the governor's kick delivery: it says the kick is
@@ -182,6 +203,7 @@ const canaryLeakBeadTitlePrefix = "Canary token leaked via "
 const (
 	ioscanClassifierBeadKey       = "ioscan_classifier"
 	sandboxBrokerRejectionBeadKey = "sandbox_broker_rejection"
+	sandboxTimeoutBeadKey         = "sandbox_timeout"
 	priorArtRefusalBeadKey        = "prior_art"
 )
 
@@ -192,6 +214,7 @@ func hiveFiledBead(b *beads.Bead) bool {
 	return b.IsHiveFiled() || strings.HasPrefix(b.ExternalRef, beads.TopicRefPrefix) || b.Meta("rule") == ioscan.CanaryLeakRule ||
 		strings.HasPrefix(b.Title, canaryLeakBeadTitlePrefix) ||
 		b.Meta(ioscanClassifierBeadKey) != "" || b.Meta(sandboxBrokerRejectionBeadKey) != "" ||
+		b.Meta(sandboxTimeoutBeadKey) != "" ||
 		b.Meta(priorArtRefusalBeadKey) != ""
 }
 

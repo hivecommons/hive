@@ -102,23 +102,42 @@ type CompanionLine struct {
 	At   string `json:"at"`
 }
 
+// CompanionSpeech is the spoken line Quorum synthesized for the companion
+// window to play on the host's own computer (contract "Companion audio",
+// Spoken replies). Audio is the base64 WAV clip and DurationMS its length in
+// whole milliseconds. hive relays it unchanged; it never decodes or plays it.
+type CompanionSpeech struct {
+	ID         int64  `json:"id"`
+	Text       string `json:"text"`
+	Audio      string `json:"audio"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
 // CompanionReplies is what the companion window polls: Betty's lines after
 // a cursor and the meeting's state (so the window notices a "betty leave").
 // Tone asks the window to play the listening chime now (say.tone; Quorum
-// sets it once per tone and only while the window is polling).
+// sets it once per tone and only while the window is polling). Speech is a
+// clip waiting to be played and CancelSpeech the id of one to stop now
+// (barge-in); both are passed through exactly as Quorum sent them and are
+// absent when it sent neither.
 type CompanionReplies struct {
-	Lines   []CompanionLine `json:"lines"`
-	NextSeq int64           `json:"next_seq"`
-	State   State           `json:"state"`
-	Tone    bool            `json:"tone"`
+	Lines        []CompanionLine  `json:"lines"`
+	NextSeq      int64            `json:"next_seq"`
+	State        State            `json:"state"`
+	Tone         bool             `json:"tone"`
+	Speech       *CompanionSpeech `json:"speech,omitempty"`
+	CancelSpeech *int64           `json:"cancel_speech,omitempty"`
 }
 
 // CompanionPage is Quorum's /companion/outbox answer: the lines after a
-// cursor, the next cursor, and whether a listening tone is waiting.
+// cursor, the next cursor, whether a listening tone is waiting, and the
+// spoken clip or cancellation waiting for the window, if any.
 type CompanionPage struct {
-	Lines   []CompanionLine `json:"lines"`
-	NextSeq int64           `json:"next_seq"`
-	Tone    bool            `json:"tone"`
+	Lines        []CompanionLine  `json:"lines"`
+	NextSeq      int64            `json:"next_seq"`
+	Tone         bool             `json:"tone"`
+	Speech       *CompanionSpeech `json:"speech,omitempty"`
+	CancelSpeech *int64           `json:"cancel_speech,omitempty"`
 }
 
 // ChunkGapError is an out-of-order chunk; Expected is the seq to send next.
@@ -307,7 +326,20 @@ func (m *Manager) CompanionReplies(ctx context.Context, id, user string, asOwner
 		out.Lines = page.Lines
 	}
 	out.NextSeq, out.Tone = page.NextSeq, page.Tone
+	// Speech and CancelSpeech go through unchanged; nil stays absent.
+	out.Speech, out.CancelSpeech = page.Speech, page.CancelSpeech
 	return out, nil
+}
+
+// CompanionTurn checks the companion's additive smart-turn hint
+// (hivecommons/hive#22308) against companion meeting id. The hint is
+// advisory: it is not stored and never ends a turn or changes the meeting.
+func (m *Manager) CompanionTurn(id, user string, asOwner bool, channel string, seq int, probability float64) error {
+	if !IsCompanionChannel(channel) || seq < 0 || !(probability >= 0 && probability <= 1) {
+		return fmt.Errorf("%w: channel must be call or mic, seq non-negative and probability from 0 to 1", ErrInvalidRequest)
+	}
+	_, err := m.companionMeeting(id, user, asOwner)
+	return err
 }
 
 // EndCompanion ends a companion meeting (the person stopped capturing).

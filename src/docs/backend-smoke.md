@@ -139,8 +139,8 @@ trend toward zero, and treat a jump as a regression to root-cause.
 
 The same response's `models` array (also served alone by
 `GET /api/contribute/run-stats/models`) gives the per-model view: `runs`,
-`verified_pr_share` and `failure_rate` (failed ÷ runs; abandonments are not
-failures), plus, since #18721, `abandoned`, `scenarios` (the keys above plus
+`verified_pr_share` and `failure_rate` (task and unspecified failures ÷ runs
+less environment failures; abandonments are not failures), plus, since #18721, `abandoned`, `scenarios` (the keys above plus
 `abandoned_handback`, `abandoned_disconnect` and `abandoned_other`, summing to
 `runs`) and `failure_kinds` (`environment`, `task`, `unspecified`, summing to
 the failed runs). That is the split that tells "this model's contributors have

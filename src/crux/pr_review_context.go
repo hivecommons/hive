@@ -48,6 +48,11 @@ type PRChangedFile struct {
 	Status       string `json:"status,omitempty"`
 	Additions    int    `json:"additions"`
 	Deletions    int    `json:"deletions"`
+	// PathIgnored is true when the path is on the repo's ignore_paths list
+	// (#21574): lanes skip working on it, but the file is still part of the
+	// PR and ships when it merges, so the reviewer must see and judge it
+	// (#22244). It is a marker, never a drop.
+	PathIgnored bool `json:"path_ignored,omitempty"`
 }
 
 // PRReviewComment is one conversation comment, review body or inline review

@@ -969,6 +969,10 @@
       const ago = agentNowAgo((hiveNowMs || Date.now()) - Date.parse(sr.lastRunAt));
       const dur = sr.durationS >= 60 ? Math.round(sr.durationS / 60) + ' min' : (sr.durationS || 0) + ' s';
       let text = (sr.succeeded ? 'last run succeeded' : (sr.failReason === 'node_unhealthy' ? 'node unhealthy' : (sr.failReason === 'waiting_for_node' ? 'no node available' : (sr.failReason === 'setup_failed' ? 'setup failed' : (sr.timedOut ? 'last run timed out' : 'last run failed'))))) + (sr.node ? ' on ' + sr.node : '') + ' \u00b7 ' + ago + ' \u00b7 ' + dur;
+      // A timeout says what it was doing and what it last touched, so an
+      // operator can act without opening the log (hivecommons/hive#21425).
+      if (sr.timedOut && sr.timeoutPhase) text += ' \u00b7 phase: ' + sr.timeoutPhase;
+      if (sr.timedOut && sr.lastAction) text += ' \u00b7 last activity: ' + sr.lastAction;
       if (sr.commitCount) text += ' \u00b7 ' + sr.commitCount + (sr.commitCount === 1 ? ' commit' : ' commits');
       return text;
     }
@@ -1138,13 +1142,22 @@
         }
         const indEl = agentIndicators(a.name);
         const compactCls = isAgentCompact(a.name) ? ' compact' : '';
-        const autoscale = (window._lastStatus || {}).reviewerAutoscale;
-        const autoLane = autoscale && autoscale.enabled && autoscale.agent === (a.replicaBase || a.name);
-        const autoTitle = autoLane ? ` — reviewer autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
+        // Either lane may size a queue-bound agent: the reviewer lane and the
+        // scanner lane share the autoscaler's status shape and its `auto`
+        // badge, distinguished only by the lane noun (hivecommons/hive#21236).
+        const statusNow = window._lastStatus || {};
+        const laneBase = a.replicaBase || a.name;
+        const reviewerAuto = statusNow.reviewerAutoscale;
+        const scannerAuto = statusNow.scannerAutoscale;
+        const autoscale = (reviewerAuto && reviewerAuto.enabled && reviewerAuto.agent === laneBase) ? reviewerAuto
+          : (scannerAuto && scannerAuto.enabled && scannerAuto.agent === laneBase ? scannerAuto : null);
+        const autoLaneName = autoscale && autoscale === scannerAuto ? 'scanner' : 'reviewer';
+        const autoLane = !!autoscale;
+        const autoTitle = autoLane ? ` — ${autoLaneName} autoscale: ${autoscale.current} active, target ${autoscale.target}, band ${autoscale.min}–${autoscale.max}${autoscale.lastDecision ? '; last ' + reviewerAutoscaleDecisionText(autoscale.lastDecision) : ''}` : '';
         const autoDraining = autoLane && Array.isArray(autoscale.draining) && autoscale.draining.includes(a.name);
         const replicaBadge = (a.replicaBase && a.replicaIndex > 1)
           ? ` <span class="status-badge" title="Replica ${a.replicaIndex} of ${a.replicaCount} for ${esc(a.replicaBase)}${esc(autoTitle)}">${esc(a.replicaBase)} · replica ${a.replicaIndex} of ${a.replicaCount}${autoLane ? ' · auto' : ''}${autoDraining ? ' · draining' : ''}</span>`
-          : (autoLane ? ` <span class="status-badge" title="Reviewer lane sized by backlog${esc(autoTitle)}">${autoscale.current} reviewer${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
+          : (autoLane ? ` <span class="status-badge" title="${esc(autoLaneName)} lane sized by backlog${esc(autoTitle)}">${autoscale.current} ${esc(autoLaneName)}${autoscale.current === 1 ? '' : 's'} · auto</span>` : '');
         const configTarget = a.replicaBase || a.name;
         /* Says why the card is grey. Without it the only visible difference
            between "switched off" and "crashed" is the absence of a session,
@@ -1201,7 +1214,7 @@
           ${agentSandboxWarningsHtml(a)}
           <div class="agent-card-details" data-agent-resize-y data-agent="${esc(a.name)}"${layoutHeightAttr}>
           <div class="agent-field"><span class="label" title="${isInferenceBackendName(a.cli) ? 'Inference backend (self-hosted model server)' : 'The CLI backend running this agent (e.g. claude, copilot). Pin to prevent governor from switching it.'}">${isInferenceBackendName(a.cli) ? 'method' : 'cli'}</span><span class="value">${cliChip(a.cli, a.pinnedBoth || a.pinnedCli, a.name)}${(a.pinnedBoth || a.pinnedCli) ? '' : ` <button class="hv-btn pin-toggle btn-icon btn-sm" data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="cli" data-unpin="false" title="Pin CLI — lock current backend">📌</button>`}</span></div>
-          <div class="agent-field"><span class="label" title="The LLM model powering this agent. Governor may change it based on budget or mode. Pin to lock.">model</span><span class="value">${modelChip(a.model, a.govReason, a.pinnedBoth || a.pinnedModel, a.name)}${(a.pinnedBoth || a.pinnedModel) ? '' : ` <button class="hv-btn pin-toggle btn-icon btn-sm" data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="model" data-unpin="false" title="Pin model — lock current model">📌</button>`}</span></div>
+          <div class="agent-field"><span class="label" title="The LLM model powering this agent. Governor may change it based on budget or mode. Pin to lock.">model</span><span class="value">${modelChip(a.model, a.govReason, a.pinnedBoth || a.pinnedModel, a.name, a.cli)}${(a.pinnedBoth || a.pinnedModel) ? '' : ` <button class="hv-btn pin-toggle btn-icon btn-sm" data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="model" data-unpin="false" title="Pin model — lock current model">📌</button>`}</span></div>
           ${agentCurrentRunRow(a)}
           <div class="agent-field"><span class="label" title="Agent operating mode — controls what GitHub actions this agent can take (advisory, issues, PRs, merge).">mode</span><span class="value">${modeLabel(a)}${a.needsRestart ? ' ' + statusBadgeHTML('needs_context', '⚠ restart needed', 'CLI flags are stale — restart agent to apply new mode', 'needs-context') : ''}</span></div>
           <div class="agent-field"><span class="label" title="Number of HTTP requests blocked by the ACMM proxy for this agent. Non-zero means the agent attempted actions above its mode.">proxy</span><span class="value">${a.proxyViolations > 0 ? '<span style="color:var(--danger)">⛔ ' + a.proxyViolations + ' blocked</span>' : '✓ clean'}</span></div>

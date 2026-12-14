@@ -29,8 +29,11 @@ import (
 // with a short-lived token in a one-shot credential helper that never reaches
 // the clone's config or remotes, then handed to the sessions group; the remote
 // stays the plain https URL and no session ever holds a hive credential, so
-// pushing is the person's own business with their own login. `git fetch` is
-// never automatic.
+// pushing from inside a session is the person's own business with their own
+// login. On request the hive pushes a session's own hive-session/<id> branch
+// itself (usersession_publish.go), without running an authenticated git in the
+// clone and without the token ever reaching the session. `git fetch` is never
+// automatic.
 //
 // Sessions share the clone's objects and refs but not a working tree: each
 // one has its own checked-out branch (hive-session/<id>) and its own

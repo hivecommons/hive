@@ -29,10 +29,29 @@ import (
 // outside the namespace range is rejected there); elsewhere the hive image's
 // default user is root, which runAsNonRoot refuses, so it runs as
 // DefaultRelayRunAsUser unless Options.RelayRunAsUser says otherwise.
+//
+// The hive image is several GB, and the init container needs only the relay
+// scripts and cp (#22883). A hive image built by the release workflow carries
+// RelayImageEnv: the digest of the small hive-relays image published by the
+// same run beside it. With relay_image unset, the relays come from that image
+// when it is the running hive image's sibling repository (<repo>-relays), so a
+// hive pulled from a mirror never points a Job at a registry it does not use.
+// Anything else (no variable, a tag instead of a digest, another repository)
+// keeps the running hive image. The copy transport needs crux, which only the
+// hive image carries, so it always resolves the hive image.
 
 const (
 	// RelayImageNone in Options.RelayImage skips the relays.
 	RelayImageNone = "none"
+	// RelayImageHive in Options.RelayImage takes the relays from the running
+	// hive image even when a small relay image is known (#22883).
+	RelayImageHive = "hive"
+	// RelayImageEnv names the small relay image (repo@sha256:...) the hive
+	// image was built with; the release workflow bakes it into the image.
+	RelayImageEnv = "HIVE_RELAY_IMAGE"
+	// relayRepoSuffix makes the relay image's repository from the hive
+	// image's: ghcr.io/hivecommons/hive -> ghcr.io/hivecommons/hive-relays.
+	relayRepoSuffix = "-relays"
 	// DefaultRelayRunAsUser is the relay init container's uid off OpenShift
 	// (nobody). It only reads the relays and writes the emptyDir.
 	DefaultRelayRunAsUser int64 = 65534
@@ -110,10 +129,24 @@ type selfPod struct {
 
 // resolveRelays builds the relay plan, or nil when relays are switched off.
 // Hive's own pod is read only when the image or the uid is not configured.
+// With no relay_image the small relay image is used when it is known.
 func (l *Launcher) resolveRelays(ctx context.Context, ns string) (*relayPlan, error) {
+	return l.resolveImagePlan(ctx, ns, true)
+}
+
+// resolveHiveImagePlan is resolveRelays for an init container that needs the
+// full hive image (the copy transport's crux), never the small relay image.
+func (l *Launcher) resolveHiveImagePlan(ctx context.Context, ns string) (*relayPlan, error) {
+	return l.resolveImagePlan(ctx, ns, false)
+}
+
+func (l *Launcher) resolveImagePlan(ctx context.Context, ns string, relaysOnly bool) (*relayPlan, error) {
 	image := strings.TrimSpace(l.Options.RelayImage)
 	if image == RelayImageNone {
 		return nil, nil
+	}
+	if image == RelayImageHive {
+		image, relaysOnly = "", false
 	}
 	plan := &relayPlan{image: image, runAsUser: l.Options.RelayRunAsUser}
 	if image != "" && plan.runAsUser != nil {
@@ -127,8 +160,14 @@ func (l *Launcher) resolveRelays(ctx context.Context, ns string) (*relayPlan, er
 		if plan.image = pod.hiveImage(); plan.image == "" {
 			return nil, fmt.Errorf("kubejob: hive's own pod reports no image to supply the sandbox relays from; set job.relay_image, or job.relay_image: %s to skip the relays", RelayImageNone)
 		}
-		// The init container pulls the hive image, so it needs the
-		// credentials hive's own pod pulled it with.
+		if relaysOnly {
+			if small := siblingRelayImage(plan.image, os.Getenv(RelayImageEnv)); small != "" {
+				plan.image = small
+			}
+		}
+		// The init container pulls the hive image (or its sibling relay
+		// image in the same registry), so it needs the credentials hive's
+		// own pod pulled it with.
 		plan.pullSecrets = pod.Spec.ImagePullSecrets
 	}
 	if plan.runAsUser == nil {
@@ -211,6 +250,34 @@ func pullableDigest(imageID string) string {
 	repo, digest, ok := strings.Cut(ref, "@")
 	if !ok || repo == "" || !strings.HasPrefix(digest, "sha256:") {
 		return ""
+	}
+	return ref
+}
+
+// siblingRelayImage returns relayImage when it is a digest reference in the
+// running hive image's sibling repository (<hive repo>-relays), else "". A
+// hive image pulled from a mirror, or built without the relay image, keeps
+// using the hive image itself.
+func siblingRelayImage(hiveImage, relayImage string) string {
+	relayImage = strings.TrimSpace(relayImage)
+	relayRepo, digest, ok := strings.Cut(relayImage, "@")
+	if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) <= len("sha256:") {
+		return ""
+	}
+	hiveRepo := imageRepository(hiveImage)
+	if hiveRepo == "" || relayRepo != hiveRepo+relayRepoSuffix {
+		return ""
+	}
+	return relayImage
+}
+
+// imageRepository strips the digest and tag from an image reference:
+// ghcr.io/o/hive:v6@sha256:.. and ghcr.io/o/hive:v6 both give ghcr.io/o/hive.
+// A port in the registry host (registry:5000/hive) is not a tag.
+func imageRepository(ref string) string {
+	ref, _, _ = strings.Cut(strings.TrimSpace(ref), "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
 	}
 	return ref
 }

@@ -57,6 +57,24 @@ func TestBackupResolveKeyFilePrecedesEnv(t *testing.T) {
 	}
 }
 
+// A key file whose 64 hex characters are split across lines — a terminal
+// wrap, an editor hard-wrap, a heredoc — holds the SAME key: all whitespace
+// is stripped, not just the ends (#21215). TrimSpace left the interior
+// newline in place and hex decoding rejected the key.
+func TestBackupResolveKeyJoinsWrappedFile(t *testing.T) {
+	t.Setenv(BackupKeyEnv, "")
+	wrapped := backupCfgTestKey[:32] + "\r\n" + backupCfgTestKey[32:] + "\n"
+	bc := BackupConfig{KeyFile: writeBackupKeyFile(t, wrapped)}
+
+	key, source := bc.ResolveKeyWithSource()
+	if key != backupCfgTestKey {
+		t.Fatalf("key = %q, want the wrapped file's joined value", key)
+	}
+	if source != "file:"+bc.KeyFile {
+		t.Fatalf("source = %q, want file:%s", source, bc.KeyFile)
+	}
+}
+
 // A whitespace-only file is the same hazard as no file at all: it must not
 // look configured, or the hive would claim backups work and then fail.
 func TestBackupResolveKeyIgnoresBlankFile(t *testing.T) {

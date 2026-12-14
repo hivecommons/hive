@@ -161,3 +161,35 @@ func TestSortFixPRsIsStableAcrossConfirmed(t *testing.T) {
 		}
 	}
 }
+
+func TestFixMainTask(t *testing.T) {
+	var nilFact *Fact
+	if nilFact.FixMainTask() != "" {
+		t.Error("nil fact must give no task")
+	}
+	f := &Fact{Repo: "o/r", Check: "ci", TrackingIssue: 5}
+	if got := f.FixMainTask(); !strings.Contains(got, "Fixes #5") {
+		t.Errorf("no fix PR with tracker: %q", got)
+	}
+	f.TrackingIssue = 0
+	if got := f.FixMainTask(); !strings.Contains(got, "[shared-ci] ci failing across o/r") {
+		t.Errorf("no fix PR, no tracker: %q", got)
+	}
+	f.FixPRs = []FixPR{{Number: 9, WaitingOn: "@a"}}
+	if got := f.FixMainTask(); !strings.Contains(got, "land #9 (waiting on @a)") {
+		t.Errorf("fix PR preferred: %q", got)
+	}
+	f.FixPRs = []FixPR{{Number: 9, WaitingOn: "stack #12", CarriedBy: 12}}
+	if got := f.FixMainTask(); !strings.Contains(got, "the fix #9 is the bottom of stack #12") || !strings.Contains(got, "land the stack") {
+		t.Errorf("carried fix must target the stack: %q", got)
+	}
+	if got := f.FixMainTask(); strings.Contains(got, "land #9 (") {
+		t.Errorf("a carried fix must not read as a standalone land: %q", got)
+	}
+	if r := f.PauseReason(); !strings.Contains(r, "The fix is #9, carried by stack #12") || !strings.Contains(r, "help the stack land") {
+		t.Errorf("PauseReason must name the stack of a carried fix:\n%s", r)
+	}
+	if got := f.CardLine(); !strings.HasSuffix(got, "fix: #9 waiting on stack #12") {
+		t.Errorf("card line must name what a carried fix waits on: %q", got)
+	}
+}

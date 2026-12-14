@@ -130,7 +130,7 @@ func TestCommentBodyPlainWords(t *testing.T) {
 		"**Hive decided:** Close this PR and open a fresh hive-authored PR with the same commits.",
 		"**Why:** The author hasn't been reachable since the nudge.",
 		"**What happens next:** The hive closes this PR and opens a fresh hive-authored PR with the same commits and sign-off, then finishes that one — expected within 30 min.",
-		"**If it doesn't happen:** A maintainer can merge this PR by hand, re-run the decision, close it as superseded, or send it back for a new commit.",
+		"**If it doesn't happen:** A maintainer can merge this PR by hand, re-run the decision, close it as superseded, or send it back for a new commit. Where the hive cannot direct the PR, leave a changes-requested review on GitHub instead of sending it back.",
 		MarkerPrefix,
 	} {
 		if !strings.Contains(body, want) {

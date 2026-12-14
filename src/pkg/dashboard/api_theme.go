@@ -160,6 +160,11 @@ func (s *Server) handleDashboardThemePut(w http.ResponseWriter, r *http.Request)
 	}
 	s.deps.Config.Dashboard.Theme = defaultDashboardThemeID(body.Theme)
 	s.deps.Config.Dashboard.ThemeOverrides = body.ThemeOverrides
+	// The theme keys are the back-compat alias of dashboard.skin: using them
+	// hands the default look back to the theme selection, so a stale
+	// dashboard.skin cannot silently override the theme the owner just set
+	// (RFC #22969 S-05).
+	s.deps.Config.Dashboard.Skin = ""
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after dashboard theme update", "error", err)
 		jsonError(w, "failed to save config", http.StatusInternalServerError)

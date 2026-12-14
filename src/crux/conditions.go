@@ -16,6 +16,13 @@ var ErrRuntimeUnavailable = errors.New("crux runtime unavailable")
 // ErrAppNotInstalled and the runtime classifies it separately.
 var ErrGitHubAppNotInstalled = errors.New("github app has no installation for this hive's org")
 
+// ErrAgentIdentityUnprovisioned marks a Start refused because the agent's OS
+// identity (hive-<name> user, private group, readable token cache) is missing
+// and could not be provisioned at runtime. Only a container restart, which
+// reruns the entrypoint's provisioning, fixes it. Callers that cannot use
+// errors.Is (a sidecar runtime returns the text only) match on its message.
+var ErrAgentIdentityUnprovisioned = errors.New("agent OS identity unprovisioned")
+
 // ConditionReporter receives the runtime's self-reported error conditions:
 // a (class, key) pair observed with a message and a scrubbed diagnostics
 // excerpt, and cleared when the condition recovers. The runtime opts an
@@ -47,6 +54,19 @@ const (
 	ClassAgentStall       = "agent_stall"
 	ClassAgentCrashLoop   = "agent_crash_loop"
 	ClassCIPollNudge      = "ci_poll_nudge"
+	// A configured Claude caveman plugin references a missing hook script.
+	ClassCavemanPluginMissing = "caveman_plugin_missing"
+	// ClassSandboxJobNeverStarted: a Job-runtime kick's pod was placed on a
+	// node but its sandbox or containers never started within the start grace
+	// (a hung container-runtime sandbox or volume mount, hivecommons/hive#22253).
+	// It is keyed per (agent, node, pod-start detail) so a bad node or storage
+	// backend is reported rather than showing up as an ordinary kick timeout.
+	ClassSandboxJobNeverStarted = "sandbox_job_never_started"
+	// ClassSandboxJobStartStalled: a Job-runtime kick's pod was placed and kept
+	// pulling its images past the extended start grace (hivecommons/hive#22507):
+	// a cold node pulling large images or a registry auth/back-off cycle, not a
+	// silent node. Keyed like ClassSandboxJobNeverStarted.
+	ClassSandboxJobStartStalled = "sandbox_job_start_stalled"
 	// ClassRuntimeUnavailable is raised by the HOST, not the runtime: a
 	// sidecar host whose runtime API stopped answering (hivecommons/hive#14138
 	// stage 4). The runtime cannot report its own absence.

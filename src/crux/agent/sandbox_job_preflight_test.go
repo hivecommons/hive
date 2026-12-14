@@ -153,11 +153,11 @@ func TestOrdinaryJobFailureStillFailsTheAgent(t *testing.T) {
 
 func TestBuildSandboxRunCarriesTheInfrastructureReason(t *testing.T) {
 	now := time.Now()
-	run := buildSandboxRun("job", now, now, SandboxKickResult{Sandbox: sandbox.Result{Node: "n1", FailReason: sandbox.FailReasonNodeUnhealthy}}, errors.New("x"))
+	run := buildSandboxRun("job", "deps", "", 0, now, now, SandboxKickResult{Sandbox: sandbox.Result{Node: "n1", FailReason: sandbox.FailReasonNodeUnhealthy}}, errors.New("x"))
 	if run.FailReason != sandbox.FailReasonNodeUnhealthy || run.Node != "n1" || run.Succeeded {
 		t.Errorf("run = %+v", run)
 	}
-	if ok := buildSandboxRun("job", now, now, SandboxKickResult{Sandbox: sandbox.Result{Node: "n2"}}, nil); ok.FailReason != "" || ok.Node != "n2" || !ok.Succeeded {
+	if ok := buildSandboxRun("job", "deps", "", 0, now, now, SandboxKickResult{Sandbox: sandbox.Result{Node: "n2"}}, nil); ok.FailReason != "" || ok.Node != "n2" || !ok.Succeeded {
 		t.Errorf("a successful run still names its node: %+v", ok)
 	}
 }

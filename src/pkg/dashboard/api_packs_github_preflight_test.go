@@ -152,6 +152,56 @@ func TestPackPreflightGitHubAppProbeFailureIsNotMissingGrant(t *testing.T) {
 	}
 }
 
+// The GitHub App rows link to the installation's settings page — where an
+// operator accepts permission changes — instead of describing the navigation
+// in prose (#21216).
+func TestPackPreflightGitHubAppRowsLinkInstallationSettings(t *testing.T) {
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+
+	// Missing permission: the probe resolved, so the link uses its id and the
+	// installation's account.
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{InstallationID: 55, Account: "testorg", Permissions: map[string]string{}}, nil
+	}
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	srv.deps.Config.Project.Repos = []string{"testorg/one"}
+	_, resp := getPackPreflight(t, srv, "2")
+	const wantURL = "https://github.com/organizations/testorg/settings/installations/55"
+	var linked bool
+	for _, item := range resp.Unmet {
+		if item.ID != config.PackRequirementGitHubAppPermissions {
+			continue
+		}
+		if item.URL != wantURL {
+			t.Errorf("url = %q, want %q", item.URL, wantURL)
+		}
+		linked = true
+	}
+	if !linked {
+		t.Fatalf("no GitHub App requirement row: %+v", resp.Unmet)
+	}
+
+	// Probe failure: the link falls back to the CONFIGURED installation id
+	// and the repo owner — a stale or suspended installation is exactly when
+	// the operator needs that page, and the reason names the cause.
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return nil, errors.New("resolving installation 55: 404 Not Found")
+	}
+	srv.deps.GHAppAuth.AdoptInstallationID(55)
+	_, resp = getPackPreflight(t, srv, "2")
+	if len(resp.Unmet) != 1 {
+		t.Fatalf("unmet = %+v, want one row", resp.Unmet)
+	}
+	if resp.Unmet[0].URL != wantURL {
+		t.Errorf("probe-failure url = %q, want %q", resp.Unmet[0].URL, wantURL)
+	}
+	if !strings.Contains(resp.Unmet[0].Reason, "404 Not Found") {
+		t.Errorf("probe-failure reason should name the cause: %s", resp.Unmet[0].Reason)
+	}
+}
+
 func TestPackPreflightWithoutGitHubApp(t *testing.T) {
 	srv := newFullServer(t)
 	srv.deps.GHAppAuth = nil
@@ -163,5 +213,58 @@ func TestPackPreflightWithoutGitHubApp(t *testing.T) {
 	_, resp = getPackPreflight(t, srv, "4")
 	if !resp.Ready || len(resp.Unmet) != 0 || len(resp.Notes) == 0 {
 		t.Fatalf("no App configured should only report tier notes: %+v", resp)
+	}
+}
+
+func TestPackPreflightMissingPermissionUserAccountNamesBothSteps(t *testing.T) {
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{
+			InstallationID: 156191969, Account: "testorg", AccountType: "User", AppSlug: "my-hive",
+			Permissions: map[string]string{"metadata": "read"},
+		}, nil
+	}
+	oldIdentity := appIdentityProbe
+	t.Cleanup(func() { appIdentityProbe = oldIdentity })
+	// The App is owned by a USER account here, which selects the personal
+	// settings URL form rather than the organization one.
+	appIdentityProbe = func(context.Context, *ghpkg.AppAuth) (ghpkg.AppIdentity, error) {
+		return ghpkg.AppIdentity{Owner: "testorg", OwnerType: "User", Slug: "my-hive"}, nil
+	}
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	srv.deps.Config.Governor.LiteLLM.Endpoint = "http://litellm:4000"
+	srv.deps.Config.Governor.LiteLLM.DefaultModel = "m"
+	srv.deps.Config.Project.Forge = config.ForgeGitHub
+	srv.deps.Config.Project.Repos = []string{"git"}
+	_, resp := getPackPreflight(t, srv, "6")
+	var checked bool
+	for _, item := range resp.Unmet {
+		if item.ID != config.PackRequirementGitHubAppPermissions || !strings.Contains(item.Reason, "the App lacks `") {
+			continue
+		}
+		checked = true
+		if strings.HasPrefix(strings.TrimPrefix(item.URL, "https://github.com"), "/organizations/") {
+			t.Errorf("user-account URL uses the organization form: %s", item.URL)
+		}
+		if item.URL != "https://github.com/settings/installations/156191969" {
+			t.Errorf("URL = %q", item.URL)
+		}
+		for _, want := range []string{
+			"Permissions & events",
+			"https://github.com/settings/apps/my-hive/permissions",
+			"https://github.com/settings/installations/156191969",
+		} {
+			if !strings.Contains(item.Reason, want) {
+				t.Errorf("reason missing %q: %s", want, item.Reason)
+			}
+		}
+		if !strings.Contains(item.Settings, "Developer settings") {
+			t.Errorf("settings text does not name the App settings path: %s", item.Settings)
+		}
+	}
+	if !checked {
+		t.Fatalf("no missing-permission row: %+v", resp.Unmet)
 	}
 }

@@ -17,7 +17,7 @@ import (
 const (
 	// maxOutputSignalTextLen bounds Text and Detail on an output-signal
 	// event, in runes.
-	maxOutputSignalTextLen = 500
+	maxOutputSignalTextLen = crux.MaxOutputSignalTextLen
 	// maxOutputSignalDedupe bounds the per-agent set of lines already
 	// delivered for the current kick; a pane redraw re-diffs old lines.
 	maxOutputSignalDedupe = 256

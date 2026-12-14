@@ -123,7 +123,7 @@ func nonActionableIssueInfo(item github.RepoWorkIssue, repoName string, cfg conf
 		HumanAcknowledged: item.HumanAcknowledged,
 	}, false, cfg, now, selfAuthorizationHoldActive)
 	info.Band = nonActionableIssueBand(item)
-	if named := blockedReasonSignal(item.Reason); named != "" {
+	if named := blockedReasonSignal(item.Reason, nonEmpty(item.Repo, repoName)); named != "" {
 		for i := range info.Signals {
 			if info.Signals[i].Label == blockedNoReasonSignal {
 				info.Signals[i].Label = named
@@ -288,6 +288,10 @@ const (
 	// newest comment by a person is a maintainer's (decideIssueOwnership
 	// rule 6b); a reporter_triage row waits for no other reason.
 	waitingCauseMaintainerReply = "maintainer_reply"
+	// waitingCauseTriageAccepted: a reporter_triage row whose labels
+	// already carry a triage-accept label (decideIssueOwnership rule 6c);
+	// the hive re-evaluates it on its next pass.
+	waitingCauseTriageAccepted = "triage_accepted"
 	// waitingCauseOther: a waiting PR row no rule above names.
 	waitingCauseOther = "other"
 )
@@ -300,10 +304,11 @@ var overviewWaitingCauseLabels = map[string]string{
 	waitingCauseDecider:         "review asked a named person",
 	waitingCauseAnswered:        "a person answered the review",
 	waitingCauseMaintainerReply: "waiting on a reply a maintainer asked for",
+	waitingCauseTriageAccepted:  "triage accepted, re-evaluating",
 	waitingCauseOther:           "waiting for another reason",
 }
 
-var overviewWaitingCauseOrder = []string{waitingCauseHold, waitingCauseAdjudicator, waitingCauseDecider, waitingCauseAnswered, waitingCauseReporter, waitingCauseCovered, waitingCauseMaintainerReply, waitingCauseOther}
+var overviewWaitingCauseOrder = []string{waitingCauseHold, waitingCauseAdjudicator, waitingCauseDecider, waitingCauseAnswered, waitingCauseReporter, waitingCauseCovered, waitingCauseTriageAccepted, waitingCauseMaintainerReply, waitingCauseOther}
 
 // overviewIssueWaitingCause names why a not-your-turn issue waits on someone
 // else: a hold, an open PR that covers it, a maintainer's reply on an
@@ -364,7 +369,11 @@ func overviewPartitionOf(status *StatusPayload, autoMergeLabel string) overviewP
 			if term == overviewTermOutside {
 				continue
 			}
-			part.issues.add(term, o, overviewIssueWaitingCause(false, item.Bucket))
+			cause := overviewIssueWaitingCause(false, item.Bucket)
+			if o != nil && o.Reason == ownershipReasonTriageAccepted {
+				cause = waitingCauseTriageAccepted
+			}
+			part.issues.add(term, o, cause)
 			part.issues.nonActionable++
 			part.issues.leftOutside[nonActionableOutsideKey(item)]++
 		}

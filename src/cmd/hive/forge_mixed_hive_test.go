@@ -174,8 +174,8 @@ func TestMergeForgeIntoGitHubResultForgeFailureKeepsGitHubShare(t *testing.T) {
 	if !got.RepoStale("widgets") || got.RepoStale("gh-repo") || got.StaleSince.IsZero() {
 		t.Errorf("stale = %v since %v, want only widgets", got.StaleRepos, got.StaleSince)
 	}
-	if c, ok := got.TotalByRepo["widgets"]; !ok || c != (github.RepoCounts{}) {
-		t.Errorf("TotalByRepo[widgets] = %+v (present %v), want a zero entry", c, ok)
+	if _, ok := got.TotalByRepo["widgets"]; ok {
+		t.Error("failed forge listing must not retain the GitHub count or report zero")
 	}
 }
 

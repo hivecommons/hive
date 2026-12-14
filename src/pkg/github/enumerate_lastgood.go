@@ -42,6 +42,7 @@ type repoEnumeration struct {
 	prs         []PullRequest
 	heldPRs     []PullRequest
 	staleDrafts []PullRequest
+	draftFirst  []PullRequest
 	attributed  []PullRequest
 	counts      RepoCounts
 	breakdown   RepoWorkBreakdown

@@ -212,7 +212,7 @@ const inferenceRetryDrainLimit = 64 << 10
 // An unchanged key is not retried: the same request with the same key would
 // 401 again and only double the gateway's failed-auth traffic. If the retry
 // cannot be sent, the original 401 is returned untouched.
-func (p *GitHubProxy) retryInferenceOnAuthFailure(ctx context.Context, client *http.Client, route *InferenceRoute, agentName, upstreamURL string, body []byte, resp *http.Response) (*http.Response, *InferenceRoute) {
+func (p *GitHubProxy) retryInferenceOnAuthFailure(ctx context.Context, client *http.Client, route *InferenceRoute, agentName, upstreamURL string, body []byte, resp *http.Response, onRetry ...func()) (*http.Response, *InferenceRoute) {
 	if resp == nil || resp.StatusCode != http.StatusUnauthorized || route == nil || route.KeyResolver == nil {
 		return resp, route
 	}
@@ -230,6 +230,9 @@ func (p *GitHubProxy) retryInferenceOnAuthFailure(ctx context.Context, client *h
 	applyInferenceAuth(req, &retryRoute)
 	p.logger.Info("inference upstream 401; retrying once with the re-resolved key",
 		"agent", agentName, "backend", route.Backend, "key_source", source)
+	for _, fn := range onRetry {
+		fn()
+	}
 	retryResp, err := client.Do(req)
 	if err != nil {
 		p.logger.Warn("inference auth retry failed to send; keeping the original 401",

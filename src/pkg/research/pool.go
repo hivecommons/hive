@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
@@ -85,6 +86,16 @@ const (
 	EventFailed  = "failed"
 )
 
+// Truncation reasons on an EventDone whose summary is known to be incomplete
+// (hivecommons/hive#21358).
+const (
+	// TruncatedNoSummary: the agent's turn ended without a [COMPLETE] line.
+	TruncatedNoSummary = "no_summary"
+	// TruncatedLengthCeiling: the [COMPLETE] summary reached the runtime's
+	// output-signal length ceiling (crux.MaxOutputSignalTextLen runes).
+	TruncatedLengthCeiling = "length_ceiling"
+)
+
 // ErrUnsupportedRuntime means the runtime does not offer queued kicks and
 // fan-out observers (the sidecar runtime today).
 var ErrUnsupportedRuntime = errors.New("research pool: runtime does not support queued kicks")
@@ -129,6 +140,14 @@ type Event struct {
 	// the reason (EventFailed). It may be empty for EventDone when the
 	// agent's turn ended without a [COMPLETE] line.
 	Text string
+	// Truncated marks an EventDone whose summary is incomplete, so a
+	// consumer need not infer it from the summary's wording.
+	Truncated bool
+	// TruncatedReason is one of the Truncated* constants when Truncated.
+	TruncatedReason string
+	// TruncatedLimit is the ceiling hit, in runes, for
+	// TruncatedLengthCeiling.
+	TruncatedLimit int
 	// Meta is the map passed to Dispatch.
 	Meta map[string]string
 }
@@ -609,6 +628,9 @@ func (p *Pool) translate(ev crux.KickEvent) (Event, bool, func()) {
 			out.Kind, out.Text = EventFinding, ev.Text
 		case crux.OutputSignalComplete:
 			out.Kind, out.Text = EventDone, ev.Text
+			if utf8.RuneCountInString(ev.Text) >= crux.MaxOutputSignalTextLen {
+				out.Truncated, out.TruncatedReason, out.TruncatedLimit = true, TruncatedLengthCeiling, crux.MaxOutputSignalTextLen
+			}
 		case crux.OutputSignalError:
 			out.Kind, out.Text = EventFailed, ev.Text
 		default:
@@ -616,6 +638,7 @@ func (p *Pool) translate(ev crux.KickEvent) (Event, bool, func()) {
 		}
 	case crux.KickEventCompleted:
 		out.Kind = EventDone
+		out.Truncated, out.TruncatedReason = true, TruncatedNoSummary
 	case crux.KickEventFailed:
 		out.Kind, out.Text = EventFailed, ev.Detail
 	default:

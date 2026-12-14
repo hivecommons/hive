@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,8 +21,8 @@ const (
 
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
-// mode, the attribution-trailer toggle, issues.write_for_floor_tier and the
-// issue-writing agents) so the Governor dialog's General tab can prefill
+// mode, the attribution-trailer toggle, the plain-text agent footer toggle,
+// issues.write_for_floor_tier and the issue-writing agents) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -46,10 +47,28 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	// Held through the save so a chat proposal Apply (#23516) is bound to
+	// the value it was made against and cannot interleave with a save.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	var raw json.RawMessage
 	var body generalAdvancedBody
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBody(r, &raw); err != nil || json.Unmarshal(raw, &body) != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
+	}
+	// A chat card Apply carries X-Hive-Chat-Proposal and is checked against
+	// its stored proposal (governor.explain_mode only); without the header
+	// this is a normal save.
+	apply, applyOK := s.chatConfigHiveApplyBegin(w, r, "governor", raw)
+	if !applyOK {
+		return
+	}
+	var viaProposal *chatConfigProposal
+	if apply != nil {
+		w = apply.w
+		defer apply.finish()
+		viaProposal = &apply.p
 	}
 
 	// --- validate before mutating anything ---
@@ -92,6 +111,10 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	if body.WriteForFloorTier != nil {
 		cfg.Issues.WriteForFloorTier = *body.WriteForFloorTier
 	}
+	// Read when an agent session launches: new sessions pick it up.
+	if body.PlainTextAgentFooter != nil {
+		cfg.Project.PlainTextAgentFooter = *body.PlainTextAgentFooter
+	}
 	// Empty is a real value here — it CLEARS the hive default and hands the
 	// question back to HIVE_EXPLAIN_MODE — so this writes whatever was sent
 	// rather than skipping on "".
@@ -102,7 +125,7 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after general-advanced update", "error", err)
 	}
-	s.auditFromRequest(r, "config_governor_general_advanced", auditDetail("section", "general_advanced"), "")
+	s.auditFromRequest(r, "config_governor_general_advanced", chatConfigViaDetail(auditDetail("section", "general_advanced"), viaProposal, viaProposal != nil, "", ""), "")
 	s.refreshAndPersist()
 	jsonResponse(w, s.generalAdvancedSectionResponse(cfg))
 }
@@ -114,6 +137,8 @@ func (s *Server) generalAdvancedSectionResponse(cfg *config.Config) map[string]i
 	return map[string]interface{}{
 		"eval_interval_s":     cfg.Governor.EvalIntervalS,
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
+		// project.plain_text_agent_footer: footers without the emoji.
+		"plain_text_agent_footer": cfg.Project.PlainTextAgentFooter,
 		// issues.write_for_floor_tier: how the hive's agents write the work
 		// items they file for contributors. It never changes who may take one.
 		"write_for_floor_tier": cfg.Issues.WriteForFloorTierEnabled(),

@@ -126,6 +126,9 @@ type UserSessionRuntime struct {
 	// (usersession_workspace.go); cloneMinter mints its scoped token.
 	git         gitRunFunc
 	cloneMinter pushbroker.TokenMinter
+	// privStream runs the session-uid bundle step of a hive-side branch push
+	// (usersession_publish.go) with its stdout streamed to a file.
+	privStream privStreamFunc
 	// forgeRemotes names the forge and minter of a repo that is not on
 	// github.com (SetForgeRemotes); nil keeps every repo on github.com.
 	forgeRemotes pushbroker.ForgeRemoteResolver
@@ -153,15 +156,16 @@ func NewUserSessionRuntime(logger *slog.Logger) *UserSessionRuntime {
 		logger = slog.Default()
 	}
 	return &UserSessionRuntime{
-		logger:   logger,
-		run:      execUserSessionTmux,
-		priv:     execUserSessionPriv,
-		statUID:  statPathUID,
-		lookPath: exec.LookPath,
-		environ:  os.Environ,
-		now:      time.Now,
-		git:      execUserSessionGit,
-		orphaned: procClientOrphaned,
+		logger:     logger,
+		run:        execUserSessionTmux,
+		priv:       execUserSessionPriv,
+		statUID:    statPathUID,
+		lookPath:   exec.LookPath,
+		environ:    os.Environ,
+		now:        time.Now,
+		git:        execUserSessionGit,
+		orphaned:   procClientOrphaned,
+		privStream: execUserSessionPrivStream,
 	}
 }
 
@@ -274,7 +278,7 @@ func (r *UserSessionRuntime) Start(spec crux.UserSessionSpec) error {
 	// (usersession_startup.go).
 	r.seedOnboarding(spec, uid, cwd)
 	session := UserSessionTmuxName(spec.ID)
-	create := newSessionCommands(session, cwd)
+	create := userSessionCreateCommands(session, cwd)
 	// Keep the pane (and its scrollback) after the CLI exits so a late viewer
 	// can still read what happened; Probe reports it as Dead. The clipboard
 	// escape is refused server-wide: a session has no business writing to the
@@ -301,6 +305,36 @@ func (r *UserSessionRuntime) Start(spec crux.UserSessionSpec) error {
 	}
 	r.logger.Info("user session started", "id", spec.ID, "vendor", spec.Vendor, "uid", uid, "cwd", cwd)
 	return nil
+}
+
+// userSessionCreateCommands is the tmux argv that creates a user session's
+// server and pane (#23435). It is NOT newSessionCommands: that setup is built
+// for headless agent panes whose output the manager archives as a log, and two
+// of its parts are wrong for a terminal a person works in:
+//
+//   - alternate-screen off (#9579) pushes every full-screen redraw of the CLI
+//     into scrollback, so copy-mode history and the log capture fill with
+//     repeated frames. A user session keeps tmux's default (on): a CLI that
+//     renders on the alternate screen leaves history untouched and the capture
+//     shows its current frame.
+//   - the live-clock status line redrawn every 2 seconds (#4399) is an agent
+//     pane label; ttyd-tmux.sh already sets its own status line for the length
+//     of each attach and restores it afterwards.
+//
+// What a user session does keep: the deep history-limit, raised before
+// new-session for the same pane-creation reason as the agent setup (#3694);
+// an initial -x/-y size, because the CLI starts and the startup-screen
+// detector reads the pane before any client attaches (tmux's window-size
+// default then hands the window to the attaching client); and the wheel
+// binding that enters copy-mode.
+func userSessionCreateCommands(session, dir string) []string {
+	return []string{
+		"set-option", "-g", "history-limit", strconv.Itoa(tmuxHistoryLimit()), ";",
+		"new-session", "-d", "-s", session, "-c", dir,
+		"-x", strconv.Itoa(tmuxPaneWidth()), "-y", strconv.Itoa(defaultTmuxPaneHeight), ";",
+		"bind-key", "-n", tmuxWheelBindingKey,
+		"if-shell", "-F", tmuxWheelBindingCond, tmuxWheelBindingThen, tmuxWheelBindingElse,
+	}
 }
 
 // environmentCommands removes every credential name from the session
@@ -338,8 +372,14 @@ func (r *UserSessionRuntime) launchArgv(spec crux.UserSessionSpec) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("%s is not installed on this spoke", v.binary)
 	}
+	// Fixed, hive-chosen vendor flags go before any resume words and are never
+	// taken from the caller-supplied resume command.
+	base := []string{bin}
+	if v.id == "codex" {
+		base = append(base, "-c", codexNoDaemonConfig)
+	}
 	if spec.ResumeCommand == "" {
-		return []string{bin}, nil
+		return base, nil
 	}
 	if !userSessionResumeCmdPattern.MatchString(spec.ResumeCommand) {
 		return nil, fmt.Errorf("resume command rejected")
@@ -356,7 +396,7 @@ func (r *UserSessionRuntime) launchArgv(spec crux.UserSessionSpec) ([]string, er
 			return nil, fmt.Errorf("resume command rejected")
 		}
 	}
-	return append([]string{bin}, fields[1:]...), nil
+	return append(base, fields[1:]...), nil
 }
 
 // Probe reads the session's live tmux state in one call.
@@ -366,15 +406,37 @@ func (r *UserSessionRuntime) Probe(id string) crux.UserSessionProbe {
 	}
 	uid, err := r.sessionUID(id)
 	if err != nil {
-		return crux.UserSessionProbe{}
+		return crux.UserSessionProbe{Unknown: true}
 	}
 	return r.probeAs(uid, id)
+}
+
+// userSessionAbsentMarkers are the tmux messages that mean the session or its
+// server is really gone. Any other probe failure is unknown, not absent.
+var userSessionAbsentMarkers = []string{"can't find session", "no server running"}
+
+// userSessionProbeFailure classifies a failed tmux probe. Only tmux saying the
+// session (or its server socket) is gone counts as absent; a timeout, a busy
+// server or a failed su-exec leaves the session's state unknown.
+func userSessionProbeFailure(out []byte, err error) crux.UserSessionProbe {
+	// tmux writes its complaint to the output while the error may only carry
+	// the exit status, so both are classified.
+	msg := err.Error() + "\n" + string(out)
+	for _, m := range userSessionAbsentMarkers {
+		if strings.Contains(msg, m) {
+			return crux.UserSessionProbe{}
+		}
+	}
+	if strings.Contains(msg, "error connecting to") && strings.Contains(msg, "No such file or directory") {
+		return crux.UserSessionProbe{}
+	}
+	return crux.UserSessionProbe{Unknown: true}
 }
 
 func (r *UserSessionRuntime) probeAs(uid int, id string) crux.UserSessionProbe {
 	out, err := r.tmuxAs(uid, id, "", "display-message", "-p", "-t", UserSessionTmuxName(id), userSessionProbeFormat)
 	if err != nil {
-		return crux.UserSessionProbe{}
+		return userSessionProbeFailure(out, err)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != userSessionProbeFields {

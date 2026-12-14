@@ -3,9 +3,13 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -138,6 +142,69 @@ func TestCreateFact_NoEndpoint(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("expected error when no endpoint configured")
+	}
+}
+
+func TestCreateFact_ReadOnlyGitSource(t *testing.T) {
+	api := &KnowledgeAPI{
+		config: KnowledgeConfig{Enabled: true},
+		logger: testLogger(),
+	}
+
+	err := api.CreateFact(context.Background(), CreateFactRequest{
+		Title: "test", Body: "body", Layer: "git_source:services-wiki",
+	})
+	if !errors.Is(err, ErrReadOnlyLayer) {
+		t.Fatalf("error = %v, want ErrReadOnlyLayer", err)
+	}
+	if !strings.Contains(err.Error(), "git_source:services-wiki cannot accept facts") {
+		t.Fatalf("error = %v, want a clear read-only-layer message", err)
+	}
+}
+
+func TestCreateFact_ReservedChannel(t *testing.T) {
+	dir := t.TempDir()
+	api := &KnowledgeAPI{
+		config: KnowledgeConfig{Enabled: true},
+		logger: testLogger(),
+	}
+	if err := api.ConnectVault(dir, reservedVaultName); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, state := range []string{"", "approved", "draft"} {
+		err := api.CreateFact(context.Background(), CreateFactRequest{
+			Title: "test", Body: "body", Layer: reservedVaultName, State: state,
+		})
+		if !errors.Is(err, ErrReservedChannel) {
+			t.Fatalf("state %q: error = %v, want ErrReservedChannel", state, err)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("reserved channel received %d writes", len(entries))
+	}
+}
+
+// TestCreateFact_LocalChannel covers #21678: an approved fact can be written
+// to a connected local channel, the same target ImportFacts supports.
+func TestCreateFact_LocalChannel(t *testing.T) {
+	dir := t.TempDir()
+	api := &KnowledgeAPI{
+		config: KnowledgeConfig{Enabled: true},
+		logger: testLogger(),
+	}
+	if err := api.ConnectVault(dir, "notes"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := api.CreateFact(context.Background(), CreateFactRequest{
+		Title: "Local note", Body: "body", Layer: "notes",
+	}); err != nil {
+		t.Fatalf("CreateFact to a local channel: %v", err)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	if len(files) != 1 {
+		t.Fatalf("local channel has %v, want one entry", files)
 	}
 }
 

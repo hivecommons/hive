@@ -194,6 +194,10 @@ func (k *KickServer) authorized(r *http.Request) bool {
 
 // ServeHTTP implements http.Handler.
 func (k *KickServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serveInstrumented(surfaceKick, w, r, k.serve)
+}
+
+func (k *KickServer) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == PathHealth && r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, "ok\n")
 		return

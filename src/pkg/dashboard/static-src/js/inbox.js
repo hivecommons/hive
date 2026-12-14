@@ -653,6 +653,11 @@
       // seed API live with the session code below). An audio-only item is
       // transcribed first and seeds the session when its transcript is ready.
       { id: 'spek', dest: 'spek', label: 'spek…', enabled: (it, role) => !inboxCanShare(role) ? false : inboxShareGate(it, 'spek') || true, run: it => inboxOpenSessionDialog([inboxItemKey(it)]), bulkLabel: 'spek…', bulk: keys => inboxOpenSessionDialog(keys) },
+      // Mark complete and link issue: the item already became an issue
+      // outside the hive (a spek run on someone's own machine), so record
+      // that it is handled and where it went instead of kicking an agent
+      // to draft a duplicate.
+      { id: 'complete-link', label: 'Mark complete and link issue…', enabled: (it, role) => !inboxCanShare(role) ? false : true, run: it => inboxOpenCompleteLink(it.source, it.id) },
       { id: 'knowledge', dest: 'dismiss', label: it => it.dismissed ? 'Back to inbox' : 'Knowledge', enabled: (it, role) => !inboxCanShare(role) ? false : (it.dismissed ? true : inboxShareGate(it, 'dismiss') || true), run: it => it.dismissed ? inboxUndismiss(it.source, it.id) : inboxDismiss(it.source, it.id), bulkLabel: 'Knowledge', bulk: () => inboxDismissSelected() },
       { id: 'dibs', dest: 'dibs', label: 'DIBS', enabled: (it, role) => !inboxCanShare(role) ? false : inboxDibsReady() ? true : 'Not configured: set the dibs URL in Settings → Inbox → dibs URL', run: it => inboxOpenRoute(it.source, it.id, 'dibs') },
       { id: 'tx-settings', label: '⚙ Transcription settings…', enabled: (it, role) => role === 'owner' && inboxTxBlocked(it) ? true : false, run: () => inboxOpenSettings() },
@@ -997,6 +1002,41 @@
       }
     }
 
+    // Share → Hive → Mark complete and link issue…: the item already became
+    // an issue outside the hive, so POST /api/inbox/complete marks it
+    // processed and records the link. Nothing is created and no agent runs;
+    // the row then shows the filed route with the issue link.
+    function inboxOpenCompleteLink(src, id) {
+      const it = inboxFind(src, id);
+      if (!it) return;
+      const body = '<p class="muted-note m-0"><strong>' + escapeHtml(it.title || it.id) + '</strong></p>' +
+        '<p class="muted-note">Marks this item complete and links the issue that was created for it outside the hive (for example a spek RFC published by hand). The Inbox then shows the item as handled, pointing at that issue. No agent is kicked and no issue is created.</p>' +
+        '<label class="muted-note inbox-field">Issue URL<input class="field-input field-input-block mt-2" id="inbox-complete-url" type="url" placeholder="https://github.com/owner/repo/issues/50" autocomplete="off"></label>' +
+        '<label class="muted-note inbox-field">Child issue URLs, one per line (optional)<textarea class="field-input field-input-block mt-2" id="inbox-complete-children" rows="3" placeholder="https://github.com/owner/repo/issues/51"></textarea></label>' +
+        '<div class="hive-dialog-error" role="alert" id="inbox-complete-error"></div>' +
+        '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal">Cancel</button>' +
+        '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxConfirmCompleteLink" data-arg0="' + escapeHtml(src) + '" data-arg1="' + escapeHtml(id) + '">Mark complete</button></div>';
+      kbShowModal('Mark complete and link issue', body, { width: '520px' });
+    }
+    async function inboxConfirmCompleteLink(src, id) {
+      const urlEl = document.getElementById('inbox-complete-url');
+      const chEl = document.getElementById('inbox-complete-children');
+      const errEl = document.getElementById('inbox-complete-error');
+      const url = urlEl ? urlEl.value.trim() : '';
+      const children = (chEl ? chEl.value : '').split('\n').map(s => s.trim()).filter(Boolean);
+      if (!url) { if (errEl) errEl.textContent = 'Paste the issue URL this item became.'; return; }
+      try {
+        const r = await fetch('/api/inbox/complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: src, item_id: id, url, children }) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        kbCloseModal();
+        showToast(data.linked ? 'Marked complete and linked to the issue' : 'That issue was already linked', 'success');
+        await fetchInbox();
+      } catch (e) {
+        if (errEl) errEl.textContent = e.message; else showToast('Could not link the issue: ' + e.message, 'error');
+      }
+    }
+
     // Share → Hive → spek…: send items into an interactive Inception (spek)
     // session, a new one (name from the first item, group "inbox", the last
     // CLI this browser used) or a running one the viewer may type into. The
@@ -1028,6 +1068,26 @@
     function inboxSessionTargets(sessions) {
       return (sessions || []).filter(s => s && s.status === 'running');
     }
+    // inboxSessionDefaultRepo: the repository a new session for these items
+    // opens in by default (#23446): the one repository the items name (their
+    // spek_rfc route repository) when it is one the hive offers and they
+    // agree on it, else the hive's configured workspace repo. The server
+    // derives the same default for a seed that carries no explicit repo.
+    function inboxSessionDefaultRepo(items, data) {
+      const ws = (data && data.workspace) || {};
+      const repos = Array.isArray(ws.repos) ? ws.repos.filter(function(r) { return r && typeof r === 'string'; }) : [];
+      let found = '';
+      for (const it of (items || [])) {
+        const st = it && it.routes ? it.routes.spek_rfc : null;
+        const r = st && st.repo ? String(st.repo) : '';
+        if (!r) continue;
+        const hit = repos.find(function(x) { return x === r; }) || repos.find(function(x) { return x.toLowerCase() === r.toLowerCase(); });
+        if (!hit) return ws.repo || '';
+        if (!found) found = hit;
+        else if (found !== hit) return ws.repo || '';
+      }
+      return found || ws.repo || '';
+    }
     function inboxSessionDialogHtml(items, data, last) {
       const vendors = (data.vendors || []).filter(v => v && v.available);
       const running = inboxSessionTargets(data.sessions);
@@ -1042,7 +1102,9 @@
         '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="inbox-session-name" maxlength="' + INBOX_SESSION_NAME_MAX + '" autocomplete="off" value="' + escapeHtml(inboxSessionName(items)) + '"></label>' +
         '<label class="muted-note inbox-field">Group<input class="kb-search-box mt-2" id="inbox-session-group" autocomplete="off" value="' + INBOX_SESSION_GROUP + '"></label>' +
         '<label class="muted-note inbox-field">CLI<select class="field-input field-input-block mt-2" id="inbox-session-vendor">' +
-        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label></div>' +
+        vendors.map(v => '<option value="' + escapeHtml(v.id) + '"' + (v.id === pick ? ' selected' : '') + '>' + escapeHtml(v.label || v.id) + '</option>').join('') + '</select></label>' +
+        (() => { const ws = data.workspace || {}; const repos = Array.isArray(ws.repos) ? ws.repos.filter(r => r && typeof r === 'string') : []; if (!repos.length) return ''; const def = inboxSessionDefaultRepo(items, data); return '<label class="muted-note inbox-field">Repository<select class="field-input field-input-block mt-2" id="inbox-session-repo" data-ux-tier="beginner">' + repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === def ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('') + '</select></label>'; })() +
+        '</div>' +
         (vendors.length ? '' : '<p class="kc-error muted-xs">No CLI is installed on this hive.</p>') +
         '<label class="muted-note"><input type="radio" name="inbox-session-mode" value="existing" data-inbox-session-mode="existing"' + (running.length ? '' : ' disabled') + '> Add to a running session</label>' +
         '<select class="field-input field-input-block mt-2" id="inbox-session-existing" aria-label="Running session"' + (running.length ? '' : ' disabled') + '>' +
@@ -1076,7 +1138,9 @@
     function inboxSessionRequest(mode, keys, fields) {
       const items = keys.map(inboxKeyRef);
       if (mode === 'existing') return { path: '/api/sessions/' + encodeURIComponent(fields.session) + '/seed', body: { items: items } };
-      return { path: '/api/sessions', body: { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items } };
+      const body = { name: fields.name, group: fields.group, vendor: fields.vendor, shared: false, seed_items: items };
+      if (fields.repo) body.repo = fields.repo;
+      return { path: '/api/sessions', body };
     }
     // inboxSessionErrorText: a 409 for an item without text says how to fix it.
     function inboxSessionErrorText(status, data) {
@@ -1089,7 +1153,7 @@
       const modeEl = document.querySelector('[data-inbox-session-mode]:checked');
       const mode = modeEl ? modeEl.value : 'new';
       const errEl = document.getElementById('inbox-session-error');
-      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing') };
+      const fields = { name: val('inbox-session-name'), group: val('inbox-session-group'), vendor: val('inbox-session-vendor'), session: val('inbox-session-existing'), repo: val('inbox-session-repo') };
       const fail = m => { if (errEl) errEl.textContent = m; else showToast(m, 'error'); };
       if (mode === 'new' && (!fields.name || !fields.vendor)) { fail('A new session needs a name and a CLI.'); return; }
       if (mode === 'existing' && !fields.session) { fail('Pick a running session.'); return; }

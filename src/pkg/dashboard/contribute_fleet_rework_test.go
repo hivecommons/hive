@@ -136,8 +136,10 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	hub, _, store := reworkHub(t)
 	got := captureFixDispatch(hub)
 	now := time.Now()
-	// Relay understands fix-pr, single session: capacity 1 / preempt.
+	// Relay understands fix-pr, single session: capacity 1 / preempt. It is
+	// running a primary task, so a fix interrupts it.
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	c.currentTask = &WSTaskAssign{TaskID: "t-issue", Kind: "issue", Repo: "org/r", Number: 100}
 
 	// Three PRs returned to alice last cycle, remembered by the stage store
 	// (this is what survives a hub restart); one of them is also queued in
@@ -162,7 +164,7 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	if fc.ParallelCapacity != 1 || fc.FixMode != "preempt" {
 		t.Fatalf("capacity: %+v", fc.FleetRework)
 	}
-	if len(fc.InFlight) != 1 || fc.InFlight[0].Number != 1 || fc.InFlight[0].Kind != FleetWorkKindRework || fc.InFlight[0].Mode != "preempt" {
+	if len(fc.InFlight) != 2 || fc.InFlight[0].Number != 100 || fc.InFlight[1].Number != 1 || fc.InFlight[1].Kind != FleetWorkKindRework || fc.InFlight[1].Mode != "preempt" {
 		t.Fatalf("in flight: %+v", fc.InFlight)
 	}
 	if fc.FixQueueDepth != 1 {
@@ -186,6 +188,11 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	if !hub.completeFixTask(c, taskID) {
 		t.Fatal("completeFixTask should settle the dispatched fix")
 	}
+	// The resumed primary then ends too; nothing re-dispatches before the
+	// relay's next ready.
+	c.mu.Lock()
+	c.currentTask = nil
+	c.mu.Unlock()
 	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReviewPending, "")
 	fc = snapshotFor(t, hub, "alice")
 	if fc.PendingRework != 2 || len(fc.InFlight) != 0 || fc.FixQueueDepth != 1 || fc.PendingReworkPRs[0].Number != 2 || fc.PendingReworkPRs[1].Number != 3 {
@@ -284,6 +291,7 @@ function esc(s) { return String(s == null ? '' : s); }
 function rel() { return '5m ago'; }
 function tierBadge() { return ''; }
 function ccAdvisorLabel() { return ''; }
+function ccPrewalkLabel() { return ''; }
 function capabilityLine() { return ''; }
 function protocolLine() { return ''; }
 function knowledgeLine() { return ''; }
@@ -517,8 +525,9 @@ func TestFleetReworkDropsRecordTheLaneStoppedObserving(t *testing.T) {
 	if fc.PendingRework != 1 || fc.PendingReworkPRs[0].Number != 2 {
 		t.Fatalf("unobserved #1 must be dropped: %+v", fc.FleetRework)
 	}
-	// With no fix queue entry the hub can only wait for the engine's re-nudge.
-	if fc.PendingReworkBlocked != FleetReworkBlockedNotQueued {
+	// With no fix queue entry the relay's next ready requeues it
+	// (hivecommons/hive#21890).
+	if fc.PendingReworkBlocked != FleetReworkBlockedLostDelivery {
 		t.Fatalf("block reason: %q", fc.PendingReworkBlocked)
 	}
 }
@@ -597,5 +606,37 @@ func TestFleetReworkCompleteFixOnReconnectedSocket(t *testing.T) {
 	}
 	if hub.completeFixTask(c2, "fix-alice-999") {
 		t.Fatal("an unknown task id is not a fix task")
+	}
+}
+
+// A repository whose display name is short ("hive") must still queue the
+// fix under the canonical owner/repo, so the in-flight fix suppresses the
+// stage store's owner/repo#N record (hivecommons/hive#21984).
+func TestFleetReworkNudgeUsesCanonicalRepoNotDisplay(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	got := captureFixDispatch(hub)
+	now := time.Now()
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	store.Observe(stagelabels.Key("hivecommons/hive", 21983), stagelabels.ReturnedToContributor, "check-failing:build")
+	store.NoteAuthor(stagelabels.Key("hivecommons/hive", 21983), "alice")
+
+	nd := fixNudge("hive", 21983, "build")
+	nd.Owner = "hivecommons"
+	nd.Display = "hive"
+	hub.Nudge(context.Background(), nd)
+	if len(*got) != 1 {
+		t.Fatalf("preempt dispatch expected, got %d", len(*got))
+	}
+	if repo := (*got)[0].Repo; repo != "hivecommons/hive" {
+		t.Fatalf("fix task repo = %q, want hivecommons/hive", repo)
+	}
+	inFlight := hub.fixQueue().InFlight("alice")
+	if len(inFlight) != 1 || len(inFlight[0].Items) != 1 || inFlight[0].Items[0].Repo != "hivecommons/hive" {
+		t.Fatalf("in-flight fix item: %+v", inFlight)
+	}
+
+	fc := snapshotFor(t, hub, "alice")
+	if fc.PendingRework != 0 || len(fc.PendingReworkPRs) != 0 || fc.PendingReworkBlocked != "" {
+		t.Fatalf("in-flight fix must not read as blocked pending rework: %+v", fc.FleetRework)
 	}
 }

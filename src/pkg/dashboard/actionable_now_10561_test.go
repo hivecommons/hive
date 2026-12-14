@@ -60,3 +60,21 @@ func TestOverviewAndGovernorBindSharedActionableNowField10561(t *testing.T) {
 		}
 	}
 }
+
+// The gauge needle and Pressure label plot the queue the governor laddered on
+// (gov.issues + gov.prs), not the Overview actionable-now total (#22674).
+func TestGovernorGaugePlotsLadderedQueue22674(t *testing.T) {
+	html := indexHTML(t)
+	for _, want := range []string{
+		"const govPressure = govIssueQueue + govPrQueue;",
+		"Pressure: ${govPressure} (${govIssueQueue} issues + ${govPrQueue} PRs)",
+		"actionable now: ${actionableTotal}",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("governor gauge missing %q", want)
+		}
+	}
+	if strings.Contains(html, "const govPressure = Number(sharedActionable.total") {
+		t.Fatal("governor gauge pressure must not come from the shared actionable-now total")
+	}
+}

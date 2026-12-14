@@ -105,3 +105,32 @@ func TestGitHubAPIBudgetReplicaUsesBaseOverride(t *testing.T) {
 		}
 	}
 }
+
+// TestGitHubAPIBudgetCapScalesWithReplicas pins hivecommons/hive#23205: the
+// replicas of a lane share one budget bucket, so the bucket's cap grows with
+// the replica count instead of three reviewers draining one reviewer's 300.
+func TestGitHubAPIBudgetCapScalesWithReplicas(t *testing.T) {
+	cfg := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+		"reviewer": {Enabled: true, Replicas: 3},
+		"scanner":  {Enabled: true},
+	}}}
+	if err := cfg.ExpandAgentReplicas(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"reviewer", "reviewer-2", "reviewer-3"} {
+		if got := cfg.AgentGitHubAPIHourlyCap(name); got != DefaultAgentsGitHubAPIHourlyCap {
+			t.Fatalf("%s per-agent cap = %d, want %d", name, got, DefaultAgentsGitHubAPIHourlyCap)
+		}
+		if got := cfg.AgentGitHubAPIBudgetCap(name); got != 3*DefaultAgentsGitHubAPIHourlyCap {
+			t.Fatalf("%s budget cap = %d, want %d", name, got, 3*DefaultAgentsGitHubAPIHourlyCap)
+		}
+	}
+	if got := cfg.AgentGitHubAPIBudgetCap("scanner"); got != DefaultAgentsGitHubAPIHourlyCap {
+		t.Fatalf("unscaled lane budget cap = %d, want %d", got, DefaultAgentsGitHubAPIHourlyCap)
+	}
+	zero := 0
+	cfg.AgentsGitHubAPIHourlyCap, cfg.AgentsGitHubAPIHourlyCapSet = zero, true
+	if got := cfg.AgentGitHubAPIBudgetCap("reviewer-2"); got != 0 {
+		t.Fatalf("uncapped fleet budget cap = %d, want 0", got)
+	}
+}

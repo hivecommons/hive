@@ -1,0 +1,100 @@
+package github
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFirstPushCIVerdictPassFailUnknown(t *testing.T) {
+	cases := []struct {
+		name string
+		in   CommitChecksSummary
+		want string // "pass", "fail", "unknown"
+	}{
+		{"all green", CommitChecksSummary{Total: 3, Green: 3}, "pass"},
+		{"one failed", CommitChecksSummary{Total: 3, Green: 2, Red: []string{"test"}, Failed: []string{"test"}}, "fail"},
+		{"failure while others pending is unknown", CommitChecksSummary{Total: 3, Green: 1, Pending: 1, Red: []string{"lint"}, Failed: []string{"lint"}}, "unknown"},
+		{"no checks", CommitChecksSummary{}, "unknown"},
+		{"pending", CommitChecksSummary{Total: 2, Green: 1, Pending: 1}, "unknown"},
+		{"cancelled only", CommitChecksSummary{Total: 2, Green: 1, Red: []string{"build"}}, "unknown"},
+	}
+	for _, tc := range cases {
+		got := "unknown"
+		if v := firstPushCIVerdict(tc.in); v != nil {
+			got = map[bool]string{true: "pass", false: "fail"}[*v]
+		}
+		if got != tc.want {
+			t.Errorf("%s: verdict = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPRFirstPushHead(t *testing.T) {
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	commits := []PRCommit{
+		{SHA: "a", AuthoredAt: created.Add(-2 * time.Hour)},
+		{SHA: "b", AuthoredAt: created.Add(-time.Minute)},
+		{SHA: "c", AuthoredAt: created.Add(time.Hour)},
+	}
+	if got := prFirstPushHead(PullRequest{CreatedAt: created}, commits); got != "b" {
+		t.Fatalf("first head = %q, want b (last commit before the PR opened)", got)
+	}
+	late := []PRCommit{{SHA: "x", AuthoredAt: created.Add(time.Hour)}, {SHA: "y", AuthoredAt: created.Add(2 * time.Hour)}}
+	if got := prFirstPushHead(PullRequest{CreatedAt: created}, late); got != "x" {
+		t.Fatalf("first head = %q, want the oldest commit x", got)
+	}
+	if got := prFirstPushHead(PullRequest{}, commits); got != "" {
+		t.Fatalf("first head without a creation time = %q, want unknown", got)
+	}
+	if got := prFirstPushHead(PullRequest{CreatedAt: created}, nil); got != "" {
+		t.Fatalf("first head without commits = %q, want unknown", got)
+	}
+}
+
+func TestPRMaintainerCommitsHumanVsBot(t *testing.T) {
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	merged := created.Add(5 * time.Hour)
+	pr := PullRequest{Author: "agent-user", CreatedAt: created, MergedAt: merged}
+	commits := []PRCommit{
+		{SHA: "1", Author: "agent-user", AuthoredAt: created, ParentCount: 1},
+		{SHA: "2", Author: "pre-commit-ci[bot]", AuthoredAt: created.Add(time.Hour), ParentCount: 1},
+		{SHA: "3", Author: "maintainer", AuthoredAt: created.Add(2 * time.Hour), ParentCount: 1},
+		{SHA: "4", Author: "maintainer", AuthoredAt: created.Add(3 * time.Hour), ParentCount: 2},
+		{SHA: "5", Author: "hive-fixer", Message: "fix\n\n-- hive: agent=scanner backend=claude model=claude-opus-5", AuthoredAt: created.Add(4 * time.Hour), ParentCount: 1},
+		{SHA: "6", Author: "", AuthoredAt: created.Add(4 * time.Hour), ParentCount: 1},
+	}
+	n, known := prMaintainerCommits(pr, commits)
+	if !known || n != 1 {
+		t.Fatalf("maintainer commits = %d (known %v), want 1 human commit, bot/merge/agent/unknown commits ignored", n, known)
+	}
+
+	botOnly := commits[:2]
+	if n, known := prMaintainerCommits(pr, botOnly); !known || n != 0 {
+		t.Fatalf("bot-only commits = %d (known %v), want 0 known", n, known)
+	}
+
+	if _, known := prMaintainerCommits(PullRequest{CreatedAt: created}, commits); known {
+		t.Fatal("unknown PR author must leave authorship unknown, not count as 0")
+	}
+
+	afterMerge := []PRCommit{{SHA: "z", Author: "maintainer", AuthoredAt: merged.Add(time.Hour), ParentCount: 1}}
+	if n, _ := prMaintainerCommits(pr, afterMerge); n != 0 {
+		t.Fatalf("commit after merge counted: %d", n)
+	}
+}
+
+func TestBuildPRReworkStatsStampsMaintainerCommits(t *testing.T) {
+	isolateReworkState(t)
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	pr := PullRequest{Author: "agent-user", CreatedAt: created, MergedAt: created.Add(time.Hour)}
+	got := BuildPRReworkStats(pr, nil, []PRCommit{
+		{SHA: "1", Author: "agent-user", AuthoredAt: created, ParentCount: 1},
+		{SHA: "2", Author: "maintainer", AuthoredAt: created.Add(30 * time.Minute), ParentCount: 1},
+	})
+	if !got.MaintainerCommitsKnown || got.MaintainerCommits != 1 {
+		t.Fatalf("stats = %+v, want one known maintainer commit", got)
+	}
+	if got.FirstPushCIPassed != nil {
+		t.Fatal("BuildPRReworkStats must not invent a first-push CI verdict")
+	}
+}

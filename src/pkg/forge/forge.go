@@ -263,6 +263,19 @@ type Merger interface {
 	Merge(ctx context.Context, repo string, number int, opts MergeOptions) error
 }
 
+// CommitStatusReader is an OPTIONAL extension interface for the combined
+// commit status at a SHA, so a caller such as the merge relay can check CI
+// before landing a forge merge. It is kept off the core Forge interface
+// because not every adapter implements it; the Gitea and Forgejo adapters
+// do, and a caller that needs it type-asserts and refuses cleanly when
+// absent.
+type CommitStatusReader interface {
+	// CombinedStatus returns the combined commit status state at sha
+	// ("success", "pending", "failure", "error" or "") and how many statuses
+	// it combines. Zero statuses means no CI reported at sha.
+	CombinedStatus(ctx context.Context, repo, sha string) (state string, total int, err error)
+}
+
 // Options configures a forge at construction time. All fields are optional; a
 // zero Options yields sensible defaults (public forge endpoints).
 type Options struct {

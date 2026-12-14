@@ -171,7 +171,7 @@ case "$subcmd $action" in
   "pr reviews"|"pr comments"|"issue comments") gh_args[action_idx]=view ;;
 esac
 
-# ── Forgejo repos (#20230) ─────────────────────────────────────────────────
+# ── Forgejo and GitLab repos (#20230, #22110) ──────────────────────────────
 # On a forge-only hive the agent holds no forge credential and gh has no
 # GitHub repo to talk to. There, `pr view` / `issue view` / `pr checks` on a
 # repo that is not on github.com are answered by the hive's read relay
@@ -352,13 +352,14 @@ if ! $full && $has_own_projection && ! $interactive && [ -d "$READ_DIR" ] && _is
   case "$subcmd $action" in
     "pr view")
       if [[ ",$json_flag," =~ ,(reviews|latestReviews), ]]; then forge_kind=reviews
-      elif $own_comments || [[ ",$json_flag," == *,comments,* ]]; then forge_kind=comments
+      elif $own_comments || [[ ",$json_flag," == *,comments,* ]]; then forge_kind=pr-comments
       else forge_kind=pr; fi ;;
     "issue view")
       if $own_comments || [[ ",$json_flag," == *,comments,* ]]; then forge_kind=comments; else forge_kind=issue; fi ;;
     "pr checks") forge_kind=checks ;;
     "pr reviews") forge_kind=reviews ;;
-    "pr comments"|"issue comments") forge_kind=comments ;;
+    "pr comments") forge_kind=pr-comments ;;
+    "issue comments") forge_kind=comments ;;
   esac
   if [ -n "$forge_kind" ] && forge_repo="$(_forge_repo)"; then
     echo "hive-gh: $forge_repo is not on GitHub; the hive's read relay answers this as its $forge_kind read, in its own JSON (--json field selection, --jq and --template are not applied)" >&2
@@ -387,7 +388,8 @@ case "$subcmd $action" in
         "issue view") _forge_read issue "$forge_repo" "$target" ;;
         "pr checks") _forge_read checks "$forge_repo" "$target" ;;
         "pr reviews") _forge_read reviews "$forge_repo" "$target" ;;
-        "pr comments"|"issue comments") _forge_read comments "$forge_repo" "$target" ;;
+        "pr comments") _forge_read pr-comments "$forge_repo" "$target" ;;
+        "issue comments") _forge_read comments "$forge_repo" "$target" ;;
       esac
     fi ;;
 esac

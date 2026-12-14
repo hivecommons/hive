@@ -17,6 +17,8 @@ type ProjectContext struct {
 	ACMMLevel       int
 	PRsAllowed      bool
 	PolicyDir       string
+	// PlainTextAgentFooter is read at launch so config changes apply to new sessions.
+	PlainTextAgentFooter func() bool
 	// GHHost is the bare hostname of the source forge when it is NOT public
 	// github.com (e.g. "github.ibm.com" for a GHE spoke), derived from the
 	// configured github.api_url. Exported to agents as GH_HOST so the gh CLI
@@ -110,6 +112,17 @@ type ProjectContext struct {
 	// that cannot become a PR. Live, like RepoPaused. Nil means every repo
 	// may receive PRs (PRsAllowed still applies).
 	RepoPRRefusal func(agent, repo, message string) string
+	// SparseCheckoutPatterns returns the non-cone sparse-checkout patterns
+	// that leave a repo's ignore paths out of the working tree the sandbox
+	// clones for (agent, repo) (hivecommons/hive#22190), or nil when that
+	// checkout must stay full: the repo has not opted in, it declares no
+	// ignore paths, or agent is a lane that needs the whole tree
+	// (ci-maintainer, test lanes). A review kick stays full whatever this
+	// returns (hivecommons/hive#22388). repo is "owner/name". Live, like
+	// RepoPaused, so a key saved in the dashboard reaches the next kick
+	// without a restart. Nil means every checkout is full, which is every
+	// hive that does not use the feature.
+	SparseCheckoutPatterns func(agent, repo string) []string
 }
 
 func (p ProjectContext) PrimaryRepo() string {

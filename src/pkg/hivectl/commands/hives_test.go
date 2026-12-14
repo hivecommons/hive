@@ -309,6 +309,31 @@ func TestHivesUseReordersTheProjection(t *testing.T) {
 	}
 }
 
+func TestHivesInstanceProjectsProfile(t *testing.T) {
+	h := newHivesHarness(t)
+	set := twoHives()
+	set.Profiles[0].Backend = "claude"
+	set.Profiles[0].Model = "opus"
+	if err := h.store.Save(set); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.run(t, "", "hives", "instance", "acme"); err != nil {
+		t.Fatalf("hives instance: %v", err)
+	}
+	wantDir := filepath.Join(h.dir, "instances", "acme")
+	if got := strings.TrimSpace(h.out.String()); got != wantDir {
+		t.Fatalf("instance output = %q, want %q", got, wantDir)
+	}
+	instance, err := hivectl.NewProfileStore(wantDir).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instance.Profiles) != 1 || instance.Profiles[0].Name != "acme" {
+		t.Fatalf("instance profiles = %#v, want only acme", instance.Profiles)
+	}
+}
+
 func TestHivesUseSignalsRunningRelay(t *testing.T) {
 	h := newHivesHarness(t)
 	h.signalResult = hivectl.RelaySwitchResult{Running: true, Target: "pid 1234"}

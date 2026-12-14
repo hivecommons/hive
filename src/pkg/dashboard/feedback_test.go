@@ -41,7 +41,7 @@ func TestFeedbackRedactsAndBuildsPrefillURL(t *testing.T) {
 	if !strings.Contains(body, "## Diagnostics included") || !strings.Contains(body, "Recent failed /api calls") {
 		t.Fatalf("feedback body missing diagnostics disclosure:\n%s", body)
 	}
-	prefill := feedbackPrefillURL(req, "https://github.com/hivecommons/hive/blob/hive-feedback/feedback-bundles/x/report.md")
+	prefill := feedbackPrefillURL(req, "https://github.com/hivecommons/hive/blob/hive-feedback/feedback-bundles/x/report.md", "")
 	if !strings.Contains(prefill, "github.com/hivecommons/hive/issues/new") {
 		t.Fatalf("prefill did not target hive repo: %s", prefill)
 	}
@@ -159,6 +159,9 @@ func TestFeedbackReportWithoutAppTokenStillReturnsPrefill(t *testing.T) {
 	if !out.OK || out.IssueNumber != 0 || out.IssueURL != "" || out.BundleURL != "" || out.Warning == "" {
 		t.Fatalf("unexpected response: %+v", out)
 	}
+	if !strings.Contains(out.BundleMarkdown, "A useful bug report") || !strings.Contains(out.Warning, "Copy the diagnostics") {
+		t.Fatalf("unstored bundle must be offered as a download: %+v", out)
+	}
 	if !strings.Contains(out.PrefillURL, "github.com/hivecommons/docs/issues/new") {
 		t.Fatalf("prefill did not target docs repo: %s", out.PrefillURL)
 	}
@@ -170,7 +173,9 @@ func TestFeedbackReportWithoutAppTokenStillReturnsPrefill(t *testing.T) {
 	if q.Get("title") != "A useful bug report" {
 		t.Fatalf("title = %q", q.Get("title"))
 	}
-	if pb := q.Get("body"); !strings.HasPrefix(pb, "Opened by ") || strings.Contains(pb, "Opened by the hive") || !strings.Contains(pb, "Diagnostic bundle: not stored") {
+	// With the new BundleMarkdown feature, when the bundle cannot be stored,
+	// the full diagnostic markdown is included directly in the prefill body.
+	if pb := q.Get("body"); !strings.HasPrefix(pb, "Opened by ") || strings.Contains(pb, "Opened by the hive") || !strings.Contains(pb, "Diagnostic bundle (not stored") {
 		t.Fatalf("prefill body is wrong:\n%s", pb)
 	}
 	if len(q.Get("body")) > 6<<10 {
@@ -381,7 +386,7 @@ func TestFeedbackStaticUIWiring(t *testing.T) {
 		t.Fatal("feedback submit does not hand off to the prefilled GitHub issue")
 	}
 	render := jsFunctionBody(t, html, "function renderFeedbackPrefillResult(data)")
-	for _, want := range []string{"window.open(prefill, '_blank')", "data-action=\"copyFeedbackPrefillURL\"", "id=\"feedback-prefill-url\"", "data.bundle_url"} {
+	for _, want := range []string{"window.open(prefill, '_blank')", "data-action=\"copyFeedbackPrefillURL\"", "id=\"feedback-prefill-url\"", "data.bundle_url", "data.bundle_markdown", "copyFeedbackDiagnostics"} {
 		if !strings.Contains(render, want) {
 			t.Errorf("prefill result handler missing %q (popup-blocked / copyable-link fallback)", want)
 		}

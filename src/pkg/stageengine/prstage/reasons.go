@@ -26,9 +26,14 @@ const (
 
 // Lane reasons are shared by the producers and the stage classifier.
 const (
-	ReviewGateOutcomeAwaiting             = "awaiting-review-approval"
-	ReviewGateOutcomeChangesRequested     = "changes-requested"
-	ReviewGateOutcomeNoBundle             = "no-review-bundle"
+	ReviewGateOutcomeAwaiting         = "awaiting-review-approval"
+	ReviewGateOutcomeChangesRequested = "changes-requested"
+	ReviewGateOutcomeNoBundle         = "no-review-bundle"
+	// ReviewGateOutcomeDispatchDisabled: the gate is enforcing a head with no
+	// verdict while the review planner is not dispatching at all. Reporting
+	// it as no-review-bundle would read as "waiting for a review that is on
+	// its way" when nothing will ever arrive (hivecommons/hive#22933).
+	ReviewGateOutcomeDispatchDisabled     = "review-dispatch-disabled"
 	AutoMergeReasonBehindBudgetExhausted  = "behind-update-budget-exhausted"
 	AutoMergeReasonForkNotEditable        = "fork-not-editable"
 	AutoMergeReasonForkWorkflowUpdate     = "fork-workflow-update"
@@ -71,6 +76,7 @@ const (
 	ContributorLaneReasonClaimTier         = "contributor-lane:claim-tier-untrusted"
 	ContributorLaneReasonClaimUnverified   = "contributor-lane:claim-unverified"
 	ContributorLaneReasonFilesEvidence     = "contributor-lane:files-evidence"
+	ContributorLaneReasonNoDCO             = "contributor-lane:no_dco"
 	ContributorLaneReasonNoAppBotLogin     = "contributor-lane:no-app-bot-login"
 	// ContributorLaneReasonOperatorApproval is the admit reason when a
 	// person's Approve admitted the head (hivecommons/hive#15136).
@@ -87,6 +93,7 @@ const (
 	ContributorLaneReasonTestsRemoved      = "contributor-lane:tests-removed"
 	ContributorLaneReasonWorkflowPath      = "contributor-lane:workflow-path"
 	LinkedIssueReasonCheck                 = "linked-issue-check"
+	FiledForHelpReasonPrefix               = stagelabels.LaneReasonFiledForHelpPrefix
 	LinkedIssueReasonHoldPrefix            = "linked-issue:hold:"
 	LinkedIssueReasonNeedsDecisionPrefix   = "linked-issue:needs-decision:"
 	StageLaneContributor                   = "contributor-lane"
@@ -143,6 +150,14 @@ const (
 	// cannot gate on it and no other check vouches for the head. A person
 	// (or a per-repo required_checks override) resolves it.
 	RequiredCheckNeverReportedPrefix = "required-check-never-reported:"
+	// RequiredCheckSkippedPrefix: branch protection requires a context
+	// whose producing job concluded `skipped` on the head (a reusable
+	// workflow's caller job whose `if:` was false, such as a job a fork
+	// pull request is refused), so the context never reports and no push,
+	// re-run or label brings it back. A person decides: push the branch to
+	// the base repository, change the workflow, or merge by hand
+	// (hivecommons/hive#22898). The rest is the missing context.
+	RequiredCheckSkippedPrefix = "required-check-skipped:"
 )
 
 // AutoMergeReasonNativeQueueRejectedRepeatedly: GitHub's merge queue failed

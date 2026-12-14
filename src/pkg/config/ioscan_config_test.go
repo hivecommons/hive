@@ -244,6 +244,11 @@ func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 		{"timeout at ceiling", IoscanClassifierConfig{TimeoutS: 300}, false},
 		{"timeout above ceiling", IoscanClassifierConfig{TimeoutS: 301}, true},
 		{"negative timeout", IoscanClassifierConfig{TimeoutS: -1}, true},
+		{"reasoning effort empty", IoscanClassifierConfig{ReasoningEffort: ""}, false},
+		{"reasoning effort none", IoscanClassifierConfig{ReasoningEffort: "none"}, false},
+		{"reasoning effort normalized", IoscanClassifierConfig{ReasoningEffort: "  NONE "}, false},
+		{"reasoning effort high", IoscanClassifierConfig{ReasoningEffort: "high"}, false},
+		{"reasoning effort invalid", IoscanClassifierConfig{ReasoningEffort: "bogus"}, true},
 		// Backend names are refused at boot with a log line, not at load.
 		{"refused backend still loads", IoscanClassifierConfig{Backend: "copilot"}, false},
 	}
@@ -253,5 +258,16 @@ func TestIoscanClassifierConfig_ValidateCLI(t *testing.T) {
 				t.Fatalf("ValidateCLI() err = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestIoscanClassifierConfig_NormalizedReasoningEffort(t *testing.T) {
+	var c IoscanClassifierConfig
+	if got := c.NormalizedReasoningEffort(); got != "" {
+		t.Fatalf("NormalizedReasoningEffort() = %q, want empty", got)
+	}
+	c.ReasoningEffort = "  NONE  "
+	if got := c.NormalizedReasoningEffort(); got != "none" {
+		t.Fatalf("NormalizedReasoningEffort() = %q, want %q", got, "none")
 	}
 }

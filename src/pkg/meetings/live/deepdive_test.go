@@ -48,6 +48,9 @@ func deepDiveHarness(t *testing.T, m meetings.Meeting, progress, timeout time.Du
 		}
 		o.IsLeave = meetings.NewLeaveMatcher(resolved.LeavePhrases).Match
 		o.ResearchProgressAfter, o.ResearchTimeout, o.ResearchCheckEvery = progress, timeout, 10*time.Millisecond
+		// Fast enough for the tests to see the dots move; production is
+		// DefaultProgressEditEvery (2 s).
+		o.ProgressEditEvery, o.ProgressMaxDuration = 15*time.Millisecond, 10*time.Second
 	})
 	h.drops = drops
 	h.m.Platform, h.m.VoiceEnabled = m.Platform, m.VoiceEnabled
@@ -72,7 +75,8 @@ func TestDeepDiveDispatchFailureIsSaidInChat(t *testing.T) {
 	h.res.err = reasonErr{reason: "no research agent is available on this hive"}
 	h.live()
 	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
-	h.eventually("dig in", h.posted("I'll dig into that and report back."))
+	// The dive could not start, so there is no "Looking." line to animate:
+	// the failure notice is the answer.
 	h.eventually("failure said", h.posted("I couldn't look that up: no research agent is available on this hive."))
 	it := h.state().Research[0]
 	if it.Status != ResearchFailed || !it.Posted {
@@ -91,20 +95,19 @@ func TestDeepDiveFailureIsSpokenWhenAskedByVoice(t *testing.T) {
 	h.res.err = errors.New("queue full")
 	h.live()
 	h.line(meetings.EventSegment, "Bo", "Betty, how does the cert rotation work?", true)
-	// She already said "one moment" aloud: the dig-in goes to chat, not a
-	// second spoken ack back to back.
-	h.eventually("dig in posted", h.posted("I'll dig into that and report back."))
+	// No long "I'll dig into that" sentence is said: the failure notice is
+	// the answer, and it is spoken.
+	h.eventually("failure spoken", h.said("I couldn't look that up: the research could not be started."))
 	if _, says := h.mt.got(); func() bool {
 		for _, x := range says {
-			if strings.Contains(x, "I'll dig into that") {
+			if strings.Contains(x, "dig into") || strings.Contains(x, "report back") {
 				return true
 			}
 		}
 		return false
 	}() {
-		t.Fatal("the dig-in must not be spoken after the spoken ack")
+		t.Fatal("no long dig-in sentence may be spoken")
 	}
-	h.eventually("failure spoken", h.said("I couldn't look that up: the research could not be started."))
 	if !h.state().Research[0].Voice {
 		t.Fatal("a spoken deep dive is marked voice")
 	}
@@ -128,14 +131,26 @@ func TestDeepDiveProgressNoteThenTimeout(t *testing.T) {
 	h.live()
 	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
 	h.eventually("dispatched", func() bool { r := h.state().Research; return len(r) == 1 && r[0].KickID != "" })
-	h.eventually("progress note", h.posted("Still looking into that"))
+	h.eventually("progress indicator", h.posted("Looking."))
 	h.eventually("timeout said", h.posted("I couldn't look that up: it took too long."))
 	it := h.state().Research[0]
 	if it.Status != ResearchFailed || !it.ProgressSent {
 		t.Fatalf("item %+v", it)
 	}
-	if n := h.countPosts("Still looking into that"); n != 1 {
-		t.Fatalf("one progress note, got %d", n)
+	// A chat question gets the live indicator, not a second "Still
+	// looking." line; the indicator stops and is left as "Done.".
+	if n := h.countPosts("Still looking"); n != 0 {
+		t.Fatalf("chat progress is the live line, got %d still-looking posts", n)
+	}
+	h.eventually("indicator left done", h.edited("Done."))
+	n := len(h.mt.edited())
+	// Not time.Sleep (the repo's sleep ratchet): the animation must not
+	// keep editing after the timeout.
+	select {
+	case <-time.After(80 * time.Millisecond):
+	}
+	if after := len(h.mt.edited()); after != n {
+		t.Fatalf("animation still editing after the timeout: %d -> %d", n, after)
 	}
 	// A late answer after the give-up is not routed: the loop is closed.
 	if h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "late"}) {
@@ -153,6 +168,62 @@ func TestSpokenDeepDiveFollowsUpByVoice(t *testing.T) {
 	if h.countPosts("Update:") != 0 {
 		t.Fatal("a spoken question's follow-up is spoken, not posted")
 	}
+	// Its live chat line stops and is left as "Done." (the answer was
+	// spoken, so nothing replaces it in chat).
+	h.eventually("indicator left done", h.edited("Done."))
+}
+
+// The live chat indicator (operator request): one "Looking." line whose
+// dots advance on the interval, then the answer replaces it; no second
+// chat line.
+func TestDeepDiveProgressDotsThenAnswerReplacesLine(t *testing.T) {
+	h := deepDiveHarness(t, meetings.Meeting{Platform: meetings.PlatformGoogleMeet}, time.Hour, time.Hour)
+	h.live()
+	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
+	h.eventually("indicator posted", h.posted("Looking."))
+	h.eventually("dots advance", h.edited("Looking.."))
+	if n := h.countPosts("Looking."); n != 1 {
+		t.Fatalf("one progress line, got %d posts", n)
+	}
+	it := h.state().Research[0]
+	h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "cert-manager renews it every night."})
+	h.eventually("answer replaces the line", h.edited("Update: cert-manager renews it nightly."))
+	if n := h.countPosts("Update:"); n != 0 {
+		t.Fatalf("the answer edits the line, it is not posted again: %d", n)
+	}
+	if _, says := h.mt.got(); len(says) != 0 {
+		t.Fatalf("a chat question stays in chat: %q", says)
+	}
+}
+
+// A platform without message ids (Vexa) keeps the static line: no edits,
+// and the answer still reaches the meeting.
+func TestDeepDiveProgressStaticWithoutMessageIDs(t *testing.T) {
+	h := deepDiveHarness(t, meetings.Meeting{Platform: meetings.PlatformGoogleMeet}, time.Hour, time.Hour)
+	h.mt.noID = true
+	h.live()
+	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
+	h.eventually("indicator posted", h.posted("Looking."))
+	if n := len(h.mt.edited()); n != 0 {
+		t.Fatalf("no edits without a message id, got %d", n)
+	}
+	it := h.state().Research[0]
+	h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "cert-manager renews it every night."})
+	h.eventually("answer posted", h.posted("Update: cert-manager renews it nightly."))
+}
+
+// An edit failure leaves the static line and stops the animation, and the
+// answer still posts.
+func TestDeepDiveProgressEditFailureFallsBack(t *testing.T) {
+	h := deepDiveHarness(t, meetings.Meeting{Platform: meetings.PlatformGoogleMeet}, time.Hour, time.Hour)
+	h.mt.editErr = errors.New("no edit permission")
+	h.live()
+	h.line(meetings.EventChat, "Bo", "Betty, how does the cert rotation work?", false)
+	h.eventually("indicator posted", h.posted("Looking."))
+	it := h.state().Research[0]
+	h.r.DeliverResearch(ResearchSignal{KickID: it.KickID, Kind: SignalComplete, Text: "cert-manager renews it every night."})
+	// The replace edit fails, so the answer is posted as its own line.
+	h.eventually("answer posted", h.posted("Update: cert-manager renews it nightly."))
 }
 
 func TestSpekResearchFailureStaysOnThePanel(t *testing.T) {

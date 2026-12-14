@@ -375,7 +375,7 @@
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
     function acmmPreflightChoice(level, pack, unmet, notes) {
       const classifier = unmet.some(u => u && u.id === 'ioscan-classifier');
-      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
+      const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.url ? ' <a class="text-accent" href="' + hiveDialogEscape(u.url) + '" target="_blank" rel="noopener">Open installation settings ↗</a>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
       // The body is white-space: pre-wrap, so it is built without layout whitespace.
       const body = [
         `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
@@ -628,6 +628,7 @@
         // recording anything in hiddenAgents, reopening the diagnostic gap
         // #6581/#6652 closed. The server decision is the only pack gate; the
         // client no longer second-guesses it.
+        if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
 
     function focusAuthorizedUsersAccessList() {

@@ -278,3 +278,23 @@ func TestReviewConversationBlockerWritebackOutcome(t *testing.T) {
 		t.Fatal("a posted notice did not mark the repo writable")
 	}
 }
+
+// A rejected credential fails every PR alike: stop the pass at the first 401.
+func TestReviewConversationBlockerStopsOnBadCredentials(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetAppBotLogin("hive-app[bot]")
+	pr := PullRequest{Repo: "o/r", Number: 5, Author: "hive-app[bot]", AppAuthored: true, MergeableState: "clean", CommentCount: 1, reviewConversationKnown: true}
+	next := pr
+	next.Number = 6
+	c.PostReviewConversationBlockers(context.Background(), []PullRequest{pr, next})
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("made %d requests after a 401, want 1", n)
+	}
+}

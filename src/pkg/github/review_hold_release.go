@@ -39,6 +39,8 @@ type ReviewHoldRelease struct {
 	By     string    `json:"by"`
 	Person bool      `json:"person"`
 	At     time.Time `json:"at"`
+	// ID is the review's or comment's ID, when known.
+	ID int64 `json:"id,omitempty"`
 	// HoldHeadSHA and HeldSince are the hold the release was found against:
 	// the head of its latest blocking verdict and the time the hold began on
 	// that verdict's content (ReviewHoldSince). They let the review pipeline
@@ -138,6 +140,7 @@ func FindReviewHoldRelease(ctx context.Context, client *gh.Client, owner, repo s
 				By:     SafeGetLogin(r.GetUser()),
 				Person: isPerson != nil && isPerson(r.GetUser()),
 				At:     r.GetSubmittedAt().Time,
+				ID:     r.GetID(),
 			}
 			if accept(release) {
 				return found(release), true, nil
@@ -164,6 +167,7 @@ func FindReviewHoldRelease(ctx context.Context, client *gh.Client, owner, repo s
 				By:     SafeGetLogin(comment.GetUser()),
 				Person: isPerson != nil && isPerson(comment.GetUser()),
 				At:     comment.GetCreatedAt().Time,
+				ID:     comment.GetID(),
 			}
 			if accept(release) {
 				return found(release), true, nil

@@ -13,7 +13,7 @@ spec.loader.exec_module(generator)
 class CompositionTest(unittest.TestCase):
     def setUp(self):
         self.documents = {
-            name: generator.yaml.load((generator.ROOT / ".github/workflows" / name).read_text(),
+            name: generator.yaml.load((generator.ROOT / ".github/workflows" / name).read_text(encoding="utf-8"),
                                       Loader=generator.WorkflowLoader)
             for name in generator.SOURCES
         }
@@ -37,6 +37,9 @@ class CompositionTest(unittest.TestCase):
                 self.assertIn("needs.subject.result == 'success'", job["if"])
         script = next(step["run"] for step in jobs["tests-test"]["steps"] if step.get("name") == "Check shard results")
         self.assertIn('Candidate shards must all complete"; exit 1', script)
+        coverage_script = next(step["run"] for step in jobs["tests-coverage"]["steps"]
+                               if step.get("name") == "Classify test shard results before scoring")
+        self.assertIn('Candidate coverage shards must all complete"; exit 1', coverage_script)
         self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
 
     def test_unqualified_producer_permissions_or_context_drift_cannot_generate_green_aliases(self):

@@ -143,6 +143,32 @@ func TestKnowledgeIntegrationsModalContext7Card(t *testing.T) {
 	}
 }
 
+func TestKnowledgeNewFactOnlyOffersWritableChannels(t *testing.T) {
+	b, err := staticFS.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatalf("reading embedded static/index.html: %v", err)
+	}
+	html := string(b)
+	for _, want := range []string{
+		"l && l.type && l.type !== RESERVED_KB_CHANNEL",
+		"!String(l.type).startsWith('git_source:')",
+		"No writable channel configured",
+		"Create a channel in Knowledge Sources, then try again.",
+		"data-action=\"kbOpenSubscriptions\">Open Knowledge Sources (+ New channel)",
+		"data-action=\"kbSubmitCreate\"${layers.length ? '' : ' disabled'}",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("New Fact modal missing writable-channel behavior %q", want)
+		}
+	}
+	if strings.Contains(html, "l && l.type && l.url") {
+		t.Error("New Fact modal filters on url, which drops local channels CreateFact can write to (#21678)")
+	}
+	if strings.Contains(html, `if (!layerOpts) layerOpts = '<option value="project">Project</option>';`) {
+		t.Error("New Fact modal still falls back to an unwritable project layer")
+	}
+}
+
 // TestKnowledgeIntegrationsModalPlaudCard guards the Plaud entry: the card
 // exposes Connect/Disconnect/Check wired to the connector auth endpoints,
 // the Knowledge pane links to it, and no browser-native dialog is used.

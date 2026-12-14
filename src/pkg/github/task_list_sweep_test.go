@@ -107,6 +107,8 @@ type taskListSweepFixture struct {
 	IsPR        bool
 	AuthorLogin string
 	AuthorType  string // "User" (default) or "Bot"
+	// SubIssues is the issue's sub_issues_summary block (nil = none).
+	SubIssues *IssueChildren
 }
 
 // taskListMergedPR is a closed+merged PR on the wire whose title/body may
@@ -129,6 +131,16 @@ type sweepObservations struct {
 	comments       map[int][]sweepMockComment // issue number → current in-mock comment list
 	labelsAdded    map[int][]string
 	nextCommentID  int64
+	// remote serves GET /issues/{n} for items that are not open-issue
+	// fixtures (a blocker a remainder names); an unknown number is a 404.
+	remote  map[int]sweepRemoteItem
+	fetched []int
+}
+
+// sweepRemoteItem is one issue or pull request served by GET /issues/{n}.
+type sweepRemoteItem struct {
+	State string // "open" or "closed"
+	IsPR  bool
 }
 
 type sweepMockComment struct {
@@ -144,6 +156,7 @@ func newSweepObservations() *sweepObservations {
 		comments:       map[int][]sweepMockComment{},
 		labelsAdded:    map[int][]string{},
 		nextCommentID:  1_000_000,
+		remote:         map[int]sweepRemoteItem{},
 	}
 }
 
@@ -204,6 +217,9 @@ func taskListSweepServer(t *testing.T, org, repo string, issues []taskListSweepF
 			entry["user"] = map[string]any{"login": iss.AuthorLogin, "type": authorType}
 			if iss.IsPR {
 				entry["pull_request"] = map[string]any{"url": fmt.Sprintf("/repos/%s/%s/pulls/%d", org, repo, iss.Number)}
+			}
+			if iss.SubIssues != nil {
+				entry["sub_issues_summary"] = iss.SubIssues
 			}
 			wire = append(wire, entry)
 		}
@@ -328,6 +344,24 @@ func taskListSweepServer(t *testing.T, org, repo string, issues []taskListSweepF
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
 				return
 			}
+		}
+
+		if len(parts) == 1 && r.Method == "GET" {
+			obs.mu.Lock()
+			item, ok := obs.remote[n]
+			obs.fetched = append(obs.fetched, n)
+			obs.mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "Not Found"})
+				return
+			}
+			entry := map[string]any{"number": n, "state": item.State}
+			if item.IsPR {
+				entry["pull_request"] = map[string]any{"url": fmt.Sprintf("/repos/%s/%s/pulls/%d", org, repo, n)}
+			}
+			_ = json.NewEncoder(w).Encode(entry)
+			return
 		}
 
 		if len(parts) == 1 && r.Method == "PATCH" {

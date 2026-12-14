@@ -30,6 +30,24 @@
     element('span', 'reader-source', 'Source: changes pushed by hive · public allowlisted repos', bar);
     var status = element('span', 'reader-status', 'Waiting for pushed changes…', bar);
     status.setAttribute('role', 'status');
+    // Close button: tries window.close(), falls back to navigating to the dashboard root
+    var closeBtn = element('button', 'reader-close', 'Close', bar);
+    closeBtn.setAttribute('type', 'button');
+    closeBtn.setAttribute('title', 'Close code activity and return to the dashboard');
+    closeBtn.setAttribute('aria-label', 'Close code activity');
+    closeBtn.addEventListener('click', function(){
+      try { window.close(); } catch {}
+      if (!window.closed) {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.delete('kiosk');
+          url.searchParams.delete('view');
+          window.location.assign(url.toString());
+        } catch (e) {
+          window.location.href = '/';
+        }
+      }
+    });
     var button = element('button', 'reader-pause', 'Pause', bar);
     button.setAttribute('type', 'button');
     button.setAttribute('aria-pressed', 'false');

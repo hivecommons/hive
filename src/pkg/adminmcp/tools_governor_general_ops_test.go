@@ -59,6 +59,7 @@ func govGeneralFixture() map[string]any {
 		"provider_budget_probe_interval_s": 0,
 		"api_budget_pacing":                false,
 		"write_for_floor_tier":             false,
+		"plain_text_agent_footer":          false,
 		"write_for_floor_tier_writers": []any{
 			map[string]any{"agent": "architect", "backend": "claude", "model": "big-model"},
 			map[string]any{"agent": "scanner", "backend": "codex", "model": ""},

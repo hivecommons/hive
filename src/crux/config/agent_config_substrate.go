@@ -120,6 +120,66 @@ type SandboxSubstrateConfig struct {
 	// PolicyProfile names an operator-side profile; hive records it on the
 	// template so pools and in-actor tooling can act on it.
 	PolicyProfile string `yaml:"policy_profile,omitempty" json:"policy_profile,omitempty"`
+	// Broker is the phase-3 broker (ADR-0026, #17933): an actor reaches hive
+	// through atenet-egress, which injects an actor JWT, and hive does the
+	// kick's GitHub writes for it during the run. Off unless the agent's own
+	// block sets enabled: true.
+	Broker *SandboxSubstrateBrokerConfig `yaml:"broker,omitempty" json:"broker,omitempty"`
+}
+
+// SandboxSubstrateBrokerConfig configures the phase-3 broker. Enabled is a
+// per-agent opt-in and is read only from an agent's own sandbox.substrate
+// block; every other field is a hive-wide fact read from the global
+// agent_sandbox.substrate.broker block, where hive's listener is configured.
+type SandboxSubstrateBrokerConfig struct {
+	// Enabled opts one agent in. Default false: the agent runs phase 2
+	// (credential-free actor, hive pushes after the kick). The global
+	// block's value is ignored.
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// Host is the DNS name the actor dials for the broker. atenet-egress
+	// re-originates TLS to it trusting the public WebPKI roots, so it must
+	// serve a publicly trusted certificate for this name.
+	Host string `yaml:"host,omitempty" json:"host,omitempty"`
+	// Port is the port the actor dials on Host. Default 443.
+	Port int `yaml:"port,omitempty" json:"port,omitempty"`
+	// Listen is the address hive's broker listener binds. Default ":8479".
+	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
+	// TLSCertFile and TLSKeyFile are the listener's serving certificate for
+	// Host. The listener serves TLS only.
+	TLSCertFile string `yaml:"tls_cert_file,omitempty" json:"tls_cert_file,omitempty"`
+	TLSKeyFile  string `yaml:"tls_key_file,omitempty" json:"tls_key_file,omitempty"`
+	// Issuer is the actor JWT issuer hive pins. Default
+	// https://idp.ate-system.svc.
+	Issuer string `yaml:"issuer,omitempty" json:"issuer,omitempty"`
+	// IssuerCAFile is the servicedns ClusterTrustBundle projection the
+	// issuer's certificate must chain to. Empty uses the block's ca_file
+	// (the same signer serves the Control API). No system roots are used.
+	IssuerCAFile string `yaml:"issuer_ca_file,omitempty" json:"issuer_ca_file,omitempty"`
+	// Audience is the audience hive puts in each actor's EgressPolicy and
+	// requires on the token. Empty derives
+	// https://<host>/substrate-broker/<hive_id>, unique to this hive.
+	Audience string `yaml:"audience,omitempty" json:"audience,omitempty"`
+	// TokenLifetimeS is the actor JWT lifetime hive requests (300 to 3600).
+	// Default 600. Tokens longer than this are refused.
+	TokenLifetimeS int `yaml:"token_lifetime_s,omitempty" json:"token_lifetime_s,omitempty"`
+	// RequireGatewaySVID refuses every request whose TLS client certificate
+	// is not atenet-egress's pod SVID. Off by default: Substrate v1.0 does
+	// not yet originate the upstream leg with it.
+	RequireGatewaySVID bool `yaml:"require_gateway_svid,omitempty" json:"require_gateway_svid,omitempty"`
+	// GatewayClientCAFile is the podidentity ClusterTrustBundle the gateway
+	// SVID chains to; required with RequireGatewaySVID.
+	GatewayClientCAFile string `yaml:"gateway_client_ca_file,omitempty" json:"gateway_client_ca_file,omitempty"`
+	// GatewaySPIFFEID is the SVID required. Default
+	// spiffe://cluster.local/ns/ate-system/sa/atenet-egress.
+	GatewaySPIFFEID string `yaml:"gateway_spiffe_id,omitempty" json:"gateway_spiffe_id,omitempty"`
+	// MaxBundleBytes caps one pushed git bundle. Default 64 MiB.
+	MaxBundleBytes int64 `yaml:"max_bundle_bytes,omitempty" json:"max_bundle_bytes,omitempty"`
+}
+
+// BrokerEnabled reports whether this (already merged) block opts its agent
+// into the phase-3 broker.
+func (c SandboxSubstrateConfig) BrokerEnabled() bool {
+	return c.Broker != nil && c.Broker.Enabled
 }
 
 // SandboxSubstrate returns the effective Substrate runtime settings. The
@@ -133,10 +193,29 @@ func (a *AgentConfig) SandboxSubstrate(global AgentSandboxConfig) SandboxSubstra
 	if global.Substrate != nil {
 		g = *global.Substrate
 	}
+	// The broker's settings are hive-wide; only the opt-in is per agent, and
+	// a global enabled: true opts nobody in.
+	var perAgentBroker bool
+	if a != nil && a.Sandbox != nil && a.Sandbox.Substrate != nil && a.Sandbox.Substrate.Broker != nil {
+		perAgentBroker = a.Sandbox.Substrate.Broker.Enabled
+	}
+	brokerFor := func() *SandboxSubstrateBrokerConfig {
+		if g.Broker == nil && !perAgentBroker {
+			return nil
+		}
+		var b SandboxSubstrateBrokerConfig
+		if g.Broker != nil {
+			b = *g.Broker
+		}
+		b.Enabled = perAgentBroker
+		return &b
+	}
 	if a == nil || a.Sandbox == nil || a.Sandbox.Substrate == nil {
+		g.Broker = brokerFor()
 		return g
 	}
 	out := *a.Sandbox.Substrate
+	out.Broker = brokerFor()
 	fallback := func(dst *string, src string) {
 		if strings.TrimSpace(*dst) == "" {
 			*dst = src

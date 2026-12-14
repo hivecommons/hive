@@ -25,7 +25,7 @@ on:
 jobs:
   ok-to-test:
     name: Approve trusted bot workflow runs
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read
@@ -110,7 +110,7 @@ jobs:
           fi
 
           marker="<!-- hive-ok-to-test:${head_sha} -->"
-          if gh api --paginate "repos/${repo}/issues/${issue_number}/comments?per_page=100" --jq '.[].body' | grep -Fq -- "$marker"; then
+          if gh api --paginate "repos/${repo}/issues/${issue_number}/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -Fq -- "$marker"; then
             echo "ok-to-test: runs for ${head_sha} were already approved by this workflow; acknowledging only"
             react '+1'
             exit 0

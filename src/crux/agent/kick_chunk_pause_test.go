@@ -96,6 +96,19 @@ func TestKickChunkPause_ReturnsHoldingTheLock(t *testing.T) {
 			wantWhy: "the agent is gone",
 		},
 		{
+			// Pause/Stop change State but never bump kickEpoch.
+			name:    "paused by operator",
+			mutate:  func(_ *Manager, a *AgentProcess) { a.Paused = true; a.State = StatePaused },
+			wantOK:  false,
+			wantWhy: "an operator pause must stop the typist",
+		},
+		{
+			name:    "stopped by operator",
+			mutate:  func(_ *Manager, a *AgentProcess) { a.State = StateStopped },
+			wantOK:  false,
+			wantWhy: "an operator stop must stop the typist",
+		},
+		{
 			// A replacement AgentProcess starts its kickEpoch at zero, so an
 			// epoch-only comparison would alias it as unchanged and keep typing
 			// into a pane belonging to a different run.
@@ -179,5 +192,71 @@ func TestDeliverKickLocked_BusyPaneIsNotWarning(t *testing.T) {
 	}
 	if strings.Contains(logBuf.String(), "level=WARN") {
 		t.Errorf("busy-pane skip logged at warn: %s", logBuf.String())
+	}
+}
+
+// deliverKickHeld calls deliverKickLocked with m.mu held, honouring the
+// `Locked` contract: deliverKickLocked releases m.mu across its setup pauses
+// and must be entered with it held.
+func deliverKickHeld(m *Manager, agent *AgentProcess, message, trigger string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deliverKickLocked(agent, message, trigger)
+}
+
+// The abandon error must say what actually happened: a restart or an operator
+// halt, and whether text had already been typed. A pause after typing used to
+// be reported as "restarted during setup".
+func TestKickAbandonedErr_LogAttrs(t *testing.T) {
+	var logBuf bytes.Buffer
+	m := NewManager(nil, slog.New(slog.NewTextHandler(&logBuf, nil)), ProjectContext{})
+	agent := &AgentProcess{Name: "scanner"}
+	m.agents["scanner"] = agent
+
+	err := m.kickAbandonedErr(agent, "test", true, "sent_runes", 1200, "total_runes", 4200)
+	if !errors.Is(err, errKickCancelledByRestart) {
+		t.Fatalf("err = %v, want errKickCancelledByRestart", err)
+	}
+	for _, want := range []string{"sent_runes=1200", "total_runes=4200", "agent=scanner"} {
+		if !strings.Contains(logBuf.String(), want) {
+			t.Errorf("log = %q, want %q", logBuf.String(), want)
+		}
+	}
+}
+
+func TestKickAbandonedErr_Classification(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mutate     func(a *AgentProcess)
+		typed      bool
+		wantSent   error
+		wantSubstr string
+		notSubstr  string
+	}{
+		{"restart before typing", func(*AgentProcess) {}, false, errKickCancelledByRestart, "restarted during kick setup", ""},
+		{"restart after typing", func(*AgentProcess) {}, true, errKickCancelledByRestart, "before submit", "during kick setup"},
+		{"paused", func(a *AgentProcess) { a.Paused = true; a.State = StatePaused }, true, errKickCancelledByOperator, "paused", "restarted"},
+		{"stopped", func(a *AgentProcess) { a.State = StateStopped }, false, errKickCancelledByOperator, "cannot be kicked", "restarted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := testManager(2)
+			agent := &AgentProcess{Name: "scanner"}
+			m.agents["scanner"] = agent
+			tc.mutate(agent)
+			err := m.kickAbandonedErr(agent, "test", tc.typed)
+			if !errors.Is(err, tc.wantSent) {
+				t.Fatalf("err = %v, want sentinel %v", err, tc.wantSent)
+			}
+			if !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Errorf("err = %q, want substring %q", err, tc.wantSubstr)
+			}
+			if tc.notSubstr != "" && strings.Contains(err.Error(), tc.notSubstr) {
+				t.Errorf("err = %q must not contain %q", err, tc.notSubstr)
+			}
+			recordKickFailureLocked(agent, err)
+			if agent.ConsecutiveKickFailures != 0 {
+				t.Error("an abandoned kick must not count as a delivery failure")
+			}
+		})
 	}
 }

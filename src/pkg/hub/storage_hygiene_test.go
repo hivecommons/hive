@@ -37,6 +37,46 @@ func TestDataVolumeAlerts(t *testing.T) {
 		t.Fatalf("reason lacks the fill level: %q", got[0].Reason)
 	}
 
+	byFiles := &spoke.DataVolumeReport{Files: 200000, GuardFiles: 150000, GuardPercent: 80, GuardTripped: true, GuardReason: "files"}
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || !strings.Contains(got[0].Reason, "200000 files") || !strings.Contains(got[0].Reason, "150000-file guard") {
+		t.Fatalf("file guard reason: got %+v", got)
+	}
+	// An older spoke sends no relabel_applies and keeps the relabel wording.
+	if !strings.Contains(got[0].Reason, "pod starts relabel every file") {
+		t.Fatalf("older spoke wording: got %q", got[0].Reason)
+	}
+	for _, tc := range []struct {
+		applies      bool
+		want, reject string
+	}{
+		{true, "pod starts relabel every file", "backups and scans"},
+		{false, "a large tree slows backups and scans", "relabel"},
+	} {
+		report := *byFiles
+		report.RelabelApplies = &tc.applies
+		alerts := dataVolumeAlerts(false, &report)
+		if len(alerts) != 1 || !strings.Contains(alerts[0].Reason, tc.want) || strings.Contains(alerts[0].Reason, tc.reject) {
+			t.Fatalf("relabel_applies=%v: got %+v", tc.applies, alerts)
+		}
+	}
+	byFiles.GuardStuck = true
+	byFiles.GuardTopDirs = []spoke.DataVolumeTopDir{
+		{Path: "/data/cache", Files: 120000, Rule: "caches", Partial: true},
+		{Path: "/data/repos", Files: 40000, Rule: "repos"},
+	}
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || !strings.Contains(got[0].Reason, "stuck") ||
+		!strings.Contains(got[0].Reason, "/data/cache: 120000 files (rule: caches, partial count)") ||
+		!strings.Contains(got[0].Reason, "/data/repos: 40000 files (rule: repos)") {
+		t.Fatalf("stuck guard reason: got %+v", got)
+	}
+	byFiles.GuardStuck = false
+	got = dataVolumeAlerts(false, byFiles)
+	if len(got) != 1 || strings.Contains(got[0].Reason, "stuck") || strings.Contains(got[0].Reason, "/data/cache") {
+		t.Fatalf("unstuck guard reason: got %+v", got)
+	}
+
 	big := &spoke.DataVolumeReport{Bytes: 10 * gib}
 	if got := dataVolumeAlerts(false, big); len(got) != 0 {
 		t.Fatalf("a claimed hive is never reported as a stale slot: %+v", got)
@@ -337,7 +377,13 @@ func TestResetStaleSlotBacksOffWhenClaimedDuringSettle(t *testing.T) {
 	if got := loadSaaSHive(slot.ID); got == nil || got.Status != statusAssigned {
 		t.Fatalf("claimed hive was torn down: %+v", got)
 	}
+	// A rollout watcher leaked by an earlier self-upgrade test probes the hub
+	// deployment through whatever kubectl is on PATH; that is not a slot call.
 	if _, err := os.Stat(logPath); err == nil {
-		t.Fatalf("kubectl touched a claimed hive: %v", readCalls(t, logPath))
+		for _, c := range readCalls(t, logPath) {
+			if !strings.Contains(c, "deployment/"+hubDeploymentName) {
+				t.Fatalf("kubectl touched a claimed hive: %v", c)
+			}
+		}
 	}
 }

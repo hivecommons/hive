@@ -67,6 +67,11 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		if len(r.reasoningEfforts) > 0 {
 			entry["reasoning_efforts"] = r.reasoningEfforts
 		}
+		// The model's own advertised default, so the picker can say what
+		// "default" means without claiming the hive applied it (#23087).
+		if len(r.defaultReasoningEfforts) > 0 {
+			entry["default_reasoning_efforts"] = r.defaultReasoningEfforts
+		}
 		if r.notice != nil {
 			entry["notice"] = r.notice
 		}
@@ -87,6 +92,14 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		return entry
 	}
 
+	// litellm models that advertise reasoning-effort support carry their
+	// levels, so the dashboard offers an effort picker for exactly those
+	// models (hivecommons/hive#21416).
+	litellmEntry := map[string]interface{}{"id": "litellm", "name": "LiteLLM (proxy)", "models": litellmModels, "inference": true}
+	if efforts := s.liteLLMReasoningEfforts(); len(efforts) > 0 {
+		litellmEntry["reasoning_efforts"] = efforts
+	}
+
 	w.Header().Add("Server-Timing", fmt.Sprintf("dashboard_config_backends;dur=%.1f, dashboard_lock_wait;dur=0", float64(time.Since(start).Microseconds())/1000))
 	jsonResponse(w, []map[string]interface{}{
 		cliBackendEntry("claude", "Claude Code", claudeCLI),
@@ -101,7 +114,7 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		cliBackendEntry(opencodeBackendID, "OpenCode", opencodeCLI),
 		{"id": "vllm", "name": "vLLM (self-hosted)", "models": vllmModels, "inference": true},
 		{"id": "llm-d", "name": "llm-d (self-hosted)", "models": llmdModels, "inference": true},
-		{"id": "litellm", "name": "LiteLLM (proxy)", "models": litellmModels, "inference": true},
+		litellmEntry,
 	})
 }
 

@@ -45,7 +45,7 @@ Shapes are selected by an optional leading positional keyword (`comment`,
 keyword is `issue`):
 
 ```sh
-hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--needs-decision] [--no-consolidate <reason>] [--step-kind release --release-tag <tag> --release-target <sha>] [--claim]
+hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--needs-decision] [--no-consolidate <reason>] [--bundle-directive <consolidate|separate|parallel>] [--step-kind release --release-tag <tag> --release-target <sha>] [--claim]
 hive-open-issue comment --repo <owner/repo> <number|url> --body "<b>" [--needs-decision|--withdraw-decision] [--blocked-by <n[,n]>] [--blocked-on-pr <n|owner/repo#n>] [--not-agent-work <verdict>]
 hive-open-issue claim   --repo <owner/repo> <number|url>
 hive-open-issue label   --repo <owner/repo> <number|url> [--label a,b] [--remove-label c]
@@ -72,6 +72,7 @@ hive-open-issue edit-pr --repo <owner/repo> <number|url> [--title "<t>"] [--body
 | `--withdraw-decision` | — | comment | take back a decision park you placed yourself; see [Withdrawing your own park](#withdrawing-your-own-park). Cannot be combined with `--needs-decision` |
 | `--claim` | — | issue | file the new issue **and** claim it for this agent in the same request (see [Filing your own next step](#filing-your-own-next-step)). The request carries `"claim": true`; the result reports `claimed`, or `claim_error` when the claim did not land |
 | `--no-consolidate` | — | issue | requires a non-empty reason; the watcher skips open-issue consolidation (same-subject, file-set and component folds) and files a new issue, echoing the reason as `consolidation_skipped_reason` in the result and logging it. Use it for unrelated work that only shares a file or component with an open issue ([#14360](https://github.com/hivecommons/hive/issues/14360)). The request carries `"no_consolidate_reason"`. A request that declares `--parent` or `--blocked-by` needs no reason: it is a distinct DAG node and never takes the file-set, component or canonical-subject folds, and a genuine create reports `consolidation_skipped_reason` as `parent` or `blocked_by` ([#16065](https://github.com/hivecommons/hive/issues/16065)) |
+| `--bundle-directive` | — | issue | requires `--parent`; rules how the family being decomposed groups at dispatch time ([#22364](https://github.com/hivecommons/hive/issues/22364)). The watcher stamps the directive on the ROOT when it files this child, so the family is one work package (one claim on the root, one PR carrying a Fixes keyword per child) from the moment the children exist - that is also the default with no flag. Pass `separate` (or `parallel`, its synonym for deliberately parallel concerns) to stamp the separate marker instead, so every child stays its own PR. A root that already carries a directive is left alone unless the instruction is explicit; the last marker wins, so a maintainer can always re-rule (see [A decomposition stamps the root's bundle directive](#a-decomposition-stamps-the-roots-bundle-directive)) |
 | `--blocked-on-pr` | — | comment | park the issue on open PR `<n>` in the same repo, or on `owner/repo#n` in another repository (the request then also carries `"blocked_on_pr_repo"`): the watcher prefixes the note with `<!-- hive:blocked-on pr=owner/repo#n -->`, strips `@`-mentions from it, adds the `blocked` label and removes `help wanted` (see [Blocked on an unmerged PR](#blocked-on-an-unmerged-pr)) |
 | `--not-agent-work` | — | comment | record a triage verdict that the issue is not agent work (`not-a-defect`, `needs-human` or `needs-environment`, hivecommons/hive#18675): the watcher posts the note once with `<!-- hive:not-agent-work verdict=<v> -->` and adds `needs-human`, so the issue leaves the Actionable lane and the scanner's work list; the same verdict with no human comment since is dropped (`already_existed`), and a person's later comment re-queues the issue |
 | `--number` | — | comment, claim, close, label, request-review, edit-pr | the issue/PR number; a bare positional number or a `.../issues/N` or `.../pull/N` URL is also accepted |
@@ -133,6 +134,12 @@ To retract an issue you filed by mistake, use `hive-open-issue close --repo
 <owner/repo> <number>` — it goes through the watcher with the App token, so it
 works even when the agent's own scoped token cannot edit or comment.
 
+Use `hive-open-issue close --repo <owner/repo> <number> --state-reason
+not_planned` when declining work rather than completing it. The `close`-only
+flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
+Omitting it leaves GitHub's default (`completed`). The flag is ignored when
+closing a pull request and does not bypass any close gate for issues.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open
@@ -146,6 +153,19 @@ comment on the issue parked for a maintainer (`hive-open-issue comment
 [Parking an issue that needs a decision](#parking-an-issue-that-needs-a-decision)),
 and leave its sub-issues alone. A `close` request for a pull request is not
 affected.
+The same call closes an issue you verified complete, including one filed in a
+different repository from where the fix landed. Close only when the verifying
+PR is merged, the change is confirmed on the target repository's default
+branch (for a **synced copy** such as `hivecommons/crux`, the `.hive-sync` file
+at that branch names the source-of-truth repository and the synced `hive_sha`),
+no open PR still references the issue, and no draft/RFC dependency is pending.
+Post one summary naming the PR and the evidence; never repeat "closing left to
+a maintainer". The close strips stale `has-open-pr`,
+`hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`,
+`stage/stalled` and other `stage/*` labels and keeps provenance labels
+(`agent/*`, `kind/*`). See
+[labels-and-control-signals.md](labels-and-control-signals/reference.md)
+for the sweep's side.
 
 ### `issue` (default)
 
@@ -185,6 +205,66 @@ only inside the child's own repo. The parent's tracker progress counts such
 children too. A parent repo this hive does not manage is refused; a child
 repo it does not manage falls back to the parent's repo, and the result's
 `repo_fallback_from` names the repo that was asked for.
+
+A parent is broken down once. The watcher refuses a `--parent` child, before
+creating anything, when the parent already has open children the relay filed
+(the `<!-- hive:parent … -->` marker or the split-parent ledger names them) and
+the newest of them was filed more than 30 minutes before the request was
+written: that is a second breakdown, not the next child of the current one.
+The result's `error` names the open children; work or comment on those, or
+comment on the parent if the breakdown missed something. Sub-issues a person
+linked by hand never block, and a sub-issue list the watcher cannot read lets
+the child through. The refusal is audited as
+`agent_issue_repeat_breakdown_refused`
+([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
+issue list such a parent carries an `already broken down` line.
+
+## A decomposition stamps the root's bundle directive
+
+Filing a `--parent` child is a decomposition, and a decomposed family is
+dispatch work that belongs together: the moment the watcher files a child it
+also stamps the consolidator's grouping instruction on the ROOT issue's body
+as the typed marker `<!-- hive:bundle consolidate -->`
+([#22364](https://github.com/hivecommons/hive/issues/22364)). The
+dispatch-time bundler reads exactly that marker, so the whole family bundles
+into ONE work package - one claim on the root, one PR carrying a Fixes
+keyword per child, sequenced by dependency - from the moment the children
+exist, with no waiting on a maintainer ruling and regardless of whether the
+children's files overlap. Roots decomposed before this stamp carry no marker
+and keep the default overlap rule; non-decomposed issues are untouched.
+
+The stamp is best-effort exactly like the sub-issue link (it never fails the
+child's create; the result reports `root_bundle_directive` on success and
+`root_bundle_directive_error` on failure) and idempotent: the first child of
+a breakdown stamps the root, the rest find it present. A root that already
+carries a directive - the stamp from an earlier child, a maintainer's typed
+marker, or the plain-language "Dispatch directive" form - is left alone.
+
+When the children are deliberately parallel concerns (the author asked for
+independent pieces), pass `--bundle-directive separate` (or its synonym
+`parallel`) on the child filings: the watcher stamps
+`<!-- hive:bundle separate -->` instead, and every child stays its own PR
+even where files overlap. That is the only decision the decomposing agent
+makes; with no flag the default is consolidate. An explicit instruction also
+flips the root's earlier stamp, because the typed markers' precedence is
+last-wins - the same way a maintainer re-rules a family by appending a new
+marker.
+
+## Role credit on decomposed and planned items
+
+Every role that worked a hive-made item is credited, in order, in one hidden
+body marker that only grows
+([#23629](https://github.com/hivecommons/hive/issues/23629)):
+`<!-- hive:credit=spektacular,decomposer:scanner,consolidator:bundle -->`.
+An entry is a role, optionally qualified by what played it. The watcher
+credits a `--parent` child to its filing agent as `decomposer:<agent>`, and a
+task spektacular releases as an issue is credited `spektacular`. A credit
+marker in the agent's own text is dropped first: the relay, not the filer,
+says who worked the item. The GitHub author is unchanged; the Activity
+Monitor draws the list as one badge per role next to the title (for example
+`spektacular · decomposer: scanner · consolidator: bundle`), and on a PR row
+next to the PR number when the PR body carries the marker, as a bundled PR's
+does ([#23707](https://github.com/hivecommons/hive/issues/23707)).
 
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies
@@ -380,6 +460,37 @@ release creation. The agent `gh release create` gate remains unchanged.
 
 Every lane that can comment or file issues carries this rule in its policy (ci-maintainer, sec-check, quality, architect, outreach, strategist, guide and scanner), including the ADR-0019 `needs-direction` escalation and workflow-file hand-offs. Lanes that only record beads (advisory) note the owner-only step in the bead instead.
 
+##### A Summary line that asks a maintainer parks without the flag
+
+A create the hive files itself (the request names an agent or carries an
+`agent/*` label) also parks when its Summary asks a person to rule
+([#21747](https://github.com/hivecommons/hive/issues/21747)). The watcher reads
+the first `What I need from you` line above the first `---` rule (the whole body
+if there is no rule), or the next non-empty line when the label stands alone. It
+parks when that answer has `maintainer(s)` or `owner(s)` followed by
+`decide(s)`, `confirm(s)` or `accept(s)`, optionally joined by `to`, `must`,
+`should`, `needs to`, `has to` or `have to` — for example "A maintainer accepts
+the shared recipe set design." Answers such as "Nothing" or "Review the PR" do
+not match.
+
+Such an issue gets the configured needs-decision label and needs no `Risk:`
+line. Whether the policy can lift that park depends on how it was asked for
+([#22304](https://github.com/hivecommons/hive/issues/22304)):
+
+- With `--needs-decision` the park is explicit and is never downgraded, under
+  every policy.
+- Without the flag the park comes only from the Summary wording. When
+  `project.agent_issue_decision_policy` is set to `resolve` explicitly in
+  `hive.yaml`, the watcher treats that wording as a hint and files the issue
+  in its ordinary queue, unless the title or body names a risk category (a
+  `Risk:` line or a risk term), which still parks. A lifted park is
+  recorded like any downgrade: the body gets a `Decision taken by hive: …`
+  line and the decision-resolved audit is written. With `escalate`, or with
+  the key unset, the park stays as before.
+
+To keep an engineering question actionable under any policy, take the
+decision yourself and do not ask a maintainer or owner for it on that line.
+
 ### `comment`
 
 `--repo`, a number or URL, and `--body` are all required, or the script exits
@@ -414,7 +525,10 @@ blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,
 and strips `help wanted` again should the org workflow re-add it while the
 PR is open. The review backlog applies the same parking itself when it files
-a finding whose file does not exist on the reviewed PR's base branch. The
+a finding whose file is absent on the reviewed PR's base branch **and the PR's
+changed files include that path**; an absent path the PR does not touch (a
+reusable workflow in another repository, a mistyped path) is filed as normal
+work with a note, never parked. The
 review-backlog reconciler and the blocked sweep can both lift the same block;
 whichever runs second sees the first one's note for that PR (newer than the
 last blocked-on marker) and posts nothing. On an issue `project.issue_filter`
@@ -514,6 +628,26 @@ the agent's `hive-open-pr --issues` request opens the PR, and cleared when the
 claim is released or at enumeration once PR evidence exists or the marker
 lapsed (default 2h).
 
+A claim on a correlated child is claimed as its work bundle
+([#22416](https://github.com/hivecommons/hive/issues/22416)). When the child
+has a same-file sibling under the same root and the root and those siblings
+are free (not claimed by or listed to anyone else, not parked), the claim
+lands on the family ROOT instead: the result carries `number` (the root),
+`redirected_from` (the child asked for), `bundle_children` and `bundle_note`
+(the one-PR rule with a `Fixes` keyword per child, and the order), and the
+root's claim covers the whole family — do not claim the children
+separately. A claim on a root that anchors a bundle reports the same
+`bundle_children` and `bundle_note` without a redirect. When no bundle is
+formable — the root or the siblings are claimed or parked — the claim
+proceeds on the issue asked for: the gate holds work for the bundle, it never
+deadlocks it. A claim on a correlated child whose root another holder has
+claimed, or whose family has an open bundle PR, is refused with the bundle
+named: that child is held for the bundle and joins it through the holder,
+never as individual work. Kicks apply the same rule: such children are
+withheld from every other lane's list (named in its in-flight note) and from
+the contributor relay's offers, and a work package is listed ahead of single
+issues — only a human-filed, priority-labelled issue precedes it.
+
 ### Filing your own next step
 
 An issue filed without `--claim` is open to anyone: the org's help-wanted
@@ -537,10 +671,18 @@ that reused issue, the same outcome as an explicit `hive-open-issue claim` on it
 An issue filed **without** `--claim` carries a hidden
 `<!-- hive:filed-for-help <agent> -->` marker: the hive asked for outside
 help, so a later `claim` of it by the same agent — or the hub dispatching it
-back to that agent — is refused. A marker already in the request body is
+back to that agent — is refused. The GitHub PR relay also checks the marker
+before recording a start or opening a PR. If a PR from the filer already
+exists, Hive parks it at `stage/085-needs-decision` and names the marker on
+the linked issue. A marker already in the request body is
 replaced by the filer's own, so the body cannot name someone else. Other
 agents and contributors may still claim it; a maintainer who wants the filer to take it
-after all removes the marker from the issue body. Children filed with
+after all removes the marker from the issue body. A hive can also hand such issues
+back on its own with `project.filed_for_help_release_after`
+([#23105](https://github.com/hivecommons/hive/issues/23105)): a duration
+such as `24h` admits the filer's claim, its PR and that PR's merge once the issue is that old, and `off`
+writes no marker at all, for a hive with no outside contributors (see
+[agent configuration](agent-configuration.md#releasing-a-filed-for-help-issue-to-its-filer-projectfiled_for_help_release_after)). Children filed with
 `--parent` are not marked: they are the hive's own decomposition output, and
 the next kick dispatches them normally.
 

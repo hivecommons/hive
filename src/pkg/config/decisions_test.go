@@ -107,3 +107,38 @@ func TestDelegateDecisionEffectTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiresHumanDefaultApproveOptIn(t *testing.T) {
+	t.Parallel()
+	if (DelegateDecisionConfig{}).RequiresHumanDefaultApproveEnabled() {
+		t.Error("unset block must be off")
+	}
+	if (DelegateDecisionConfig{RequiresHumanDefaultApprove: &RequiresHumanDefaultApproveConfig{}}).RequiresHumanDefaultApproveEnabled() {
+		t.Error("block without enabled must be off")
+	}
+	var cfg DecisionsConfig
+	if err := yaml.Unmarshal([]byte("delegate:\n  requires_human_default_approve:\n    enabled: true\n    soak: 30m\n    sensitive_soak: 6h\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Delegate.RequiresHumanDefaultApproveEnabled() {
+		t.Fatal("enabled: true must turn it on")
+	}
+	if n, s := cfg.Delegate.RequiresHumanDefaultApproveSoaks(); n != 30*time.Minute || s != 6*time.Hour {
+		t.Errorf("soaks = %v/%v, want 30m/6h", n, s)
+	}
+}
+
+func TestRequiresHumanDefaultApproveSoaks(t *testing.T) {
+	t.Parallel()
+	n, s := (DelegateDecisionConfig{}).RequiresHumanDefaultApproveSoaks()
+	if n != DefaultRequiresHumanDefaultApproveSoak || s != DefaultRequiresHumanDefaultApproveSensitiveSoak {
+		t.Errorf("defaults = %v/%v", n, s)
+	}
+	if s <= n {
+		t.Errorf("sensitive soak %v must be longer than the normal soak %v by default", s, n)
+	}
+	c := DelegateDecisionConfig{RequiresHumanDefaultApprove: &RequiresHumanDefaultApproveConfig{Soak: "8h", SensitiveSoak: "2h"}}
+	if n, s := c.RequiresHumanDefaultApproveSoaks(); n != 8*time.Hour || s != 8*time.Hour {
+		t.Errorf("sensitive soak shorter than normal must clamp up: %v/%v", n, s)
+	}
+}

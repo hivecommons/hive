@@ -219,3 +219,25 @@ func TestTrackerTrackingIssue(t *testing.T) {
 		t.Fatal("nil tracker must report 0")
 	}
 }
+
+// The fact names the commit the red result settled at, which follows the
+// newest red run the tracker sees (#22659).
+func TestActiveCarriesSettledSHA(t *testing.T) {
+	tr := NewTracker()
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {URL: "u1", SHA: "abc1234def5678", CompletedAt: t0}}, t0)
+	f := tr.Active("acme/widget", time.Hour, t0.Add(2*time.Hour))
+	if f == nil || f.SettledSHA != "abc1234def5678" {
+		t.Fatalf("Active = %+v, want SettledSHA abc1234def5678", f)
+	}
+	if got, want := f.CardLine(), "main red since 2026-10-22 08:00 UTC on unit (settled at abc1234); fix: no fix PR yet"; got != want {
+		t.Fatalf("CardLine = %q, want %q", got, want)
+	}
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {URL: "u2", SHA: "fedcba9"}}, t0.Add(3*time.Hour))
+	f = tr.Active("acme/widget", time.Hour, t0.Add(3*time.Hour))
+	if f == nil || f.SettledSHA != "fedcba9" || !f.Since.Equal(t0) {
+		t.Fatalf("Active = %+v, want SettledSHA fedcba9 with since unchanged", f)
+	}
+	if (&Fact{SettledSHA: "  "}).ShortSHA() != "" || (*Fact)(nil).ShortSHA() != "" {
+		t.Fatal("blank or nil SHA must give no short SHA")
+	}
+}

@@ -1,0 +1,128 @@
+# First Time - the hive before it is set up. A calm, warm, low-chrome look for
+# the getting-started surface: a honey-and-linen palette that reads as an
+# invitation rather than a dashboard, generous space, and no motion. Every
+# layout shows ONLY the getting-started surface (only:true with no sections
+# listed), so on every form factor the three first-time steps are the whole
+# screen. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/first-time
+  name: First Time
+  version: "1.0.0"
+  description: The first-run look. Warm honey and linen, quiet chrome, and only the getting-started surface on every screen.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [onboarding, beginner, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: first-time
+    name: First Time
+    description: Warm honey and linen with soft teal accents, tuned for a calm first session.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#faf6ee'
+      --surface-1: '#fffaf0'
+      --surface-2: '#fffdf8'
+      --surface-3: '#f2ead9'
+      --surface-terminal: '#2c2a24'
+      --line-subtle: '#e7dcc6'
+      --line-strong: '#d3c3a4'
+      --text: '#3a3326'
+      --text-muted: '#6f6452'
+      --text-faint: '#9a8d76'
+      --brand: '#c08a3e'
+      --accent: '#3f8f86'
+      --status-ok: '#5f8f54'
+      --status-warn: '#a8792f'
+      --status-attention: '#b5743f'
+      --status-error: '#a95b52'
+      --status-info: '#4f7f95'
+      --acmm-level-1: '#8a9b78'
+      --acmm-level-2: '#7b93a8'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* The gate card is the whole screen: make it a generous, centered
+         column with the three steps as calm cards. */
+      .onboarding-gate-card {
+        max-width: 46rem;
+        border: 1px solid var(--line-subtle);
+        border-radius: var(--radius-lg, 16px);
+        background: var(--surface-2);
+        box-shadow: var(--shadow-card, 0 8px 28px rgba(58, 51, 38, 0.08));
+        padding: 2.25rem;
+      }
+      .onboarding-gate-eyebrow {
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .onboarding-gate-step {
+        border: 1px solid var(--line-subtle);
+        border-radius: var(--radius, 12px);
+        background: var(--surface-1);
+        padding: 1rem 1.25rem;
+      }
+      .onboarding-gate-step.done {
+        border-color: var(--status-ok);
+      }
+      .onboarding-gate-step-state {
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .onboarding-gate-reclaim {
+        color: var(--status-warn);
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .onboarding-gate-optional {
+        border-style: dashed;
+        opacity: 0.95;
+      }
+      .onboarding-gate-optional-tag {
+        font-size: 0.8em;
+        color: var(--text-muted);
+      }
+  feel:
+    density: roomy
+    corners: soft
+    shadows: soft
+    motion: none
+    sound: off
+  layouts:
+    # only:true with no sections listed hides every dashboard section. The
+    # getting-started surface is the gate overlay, not a section, so this is
+    # how the skin "shows ONLY getting started" on every form factor.
+    spoke:
+      base:
+        only: true
+        order: []
+      phone:
+        only: true
+        order: []
+      tablet:
+        only: true
+        order: []
+      desktop:
+        only: true
+        order: []
+      wide:
+        only: true
+        order: []
+      tv:
+        only: true
+        order: []
+  charts:
+    defaults:
+      series: line
+      share: donut
+    gridlines: none
+    curve: monotone

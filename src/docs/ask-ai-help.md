@@ -38,15 +38,43 @@ already holds, and the notice says so.
 |---|---|---|---|
 | The hub | always `direct` | the hub | yes, from a Secret |
 | A hosted hive | `hub` | the hub, through `POST /api/hub/ask/relay` | no |
+| A self-hosted hive registered with a hub | `hub` (opt-in) | the hub, through the same relay | no |
 | A self-hosted hive | `direct` | the hive | yes, from a Secret |
 
-A hosted hive in hub mode authenticates to the relay with the per-hive
+A hive in hub mode authenticates to the relay with the per-hive
 heartbeat bearer it already has; no new secret is issued and the key never
 leaves the hub. The hub applies a per-hive hourly quota and its own hub-wide
 limits, and a hub operator can turn the relay off (`HIVE_ASK_RELAY_HIVES=none`)
-or refuse single hives (`HIVE_ASK_RELAY_DISABLED_HIVES`). In this round the
-relay serves hosted hives only; a self-hosted hive registered with a hub uses
-direct mode with its own key, or stays off.
+or refuse single hives (`HIVE_ASK_RELAY_DISABLED_HIVES`). By default the relay
+serves hosted hives only. A hub admin can opt in to serving self-hosted hives
+registered with the hub (`HIVE_ASK_RELAY_HIVES=registered`); see
+[A self-hosted hive on the hub relay](#a-self-hosted-hive-on-the-hub-relay).
+
+## A self-hosted hive on the hub relay
+
+A self-hosted hive registered with a hub can use Ask Hive without ever holding
+the Kapa key: the hub holds it and relays the question. Both sides opt in.
+Registering a hive ([register-self-hosted-hive.md](register-self-hosted-hive.md)) does not turn Ask Hive on by itself: until the hub admin sets `registered` and the hive opts in below, a registered hive has no Ask Hive. The hub relay refuses a hive it does not serve with the docs link, not an answer; configure `ask.kapa.api_key_file` instead.
+
+- **Hub admin:** set `HIVE_ASK_RELAY_HIVES=registered` on the hub (Ask must be on
+  at the hub). Registered hives get a lower hourly cap than hosted ones
+  (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`, default 20, never above
+  `HIVE_ASK_LIMIT_HIVE_PER_HOUR`). `HIVE_ASK_RELAY_DISABLED_HIVES` still
+  refuses single hives, and every relayed request is audit-logged by hive id.
+- **Self-hosted operator:** the hive needs `hub.url` and `hive_id` (it is
+  registered with the hub), and an explicit opt-in. It is never on by default:
+
+  ```yaml
+  ask:
+    enabled: true
+    mode: hub
+  ```
+
+  The features API (`/api/features`) reports `askServedBy` ("served by your
+  hub relay; no key on this hive"); the Settings view shows it once the Ask
+  settings UI lands. Each person still confirms the consent notice, and the hive applies
+  its per-person limits before anything leaves it. If the hub does not serve
+  registered hives, the panel shows the docs link instead.
 
 ## A hosted hive: on by default
 
@@ -72,9 +100,10 @@ switched on there, Settings says why it stays off.
 
 ## Turning it on for a self-hosted hive
 
-A self-hosted hive is **off by default**: it has no vendor key, and the hub
-relay does not serve registered self-hosted hives in this round (#19177). A
-self-hosted hive (no hub, or registered with a hub) calls Kapa.ai itself with
+A self-hosted hive is **off by default**: it has no vendor key. If it is
+registered with a hub that serves registered hives, use
+[the hub relay](#a-self-hosted-hive-on-the-hub-relay) instead. Otherwise (no
+hub, or a hub that does not serve it) it calls Kapa.ai itself with
 its own key:
 
 1. In the Kapa project, create an HTTP API integration and an API key.
@@ -109,6 +138,8 @@ vendor quota shows "Busy, try again in N seconds" and the docs link.
 
 ## Using the panel
 
+A self-hosted hive with no hub link shows **Ask Hive** in the Help menus even with Ask off. It opens a note explaining that registering with the Hive Commons hub is not enough on its own: the hub must serve registered hives and this hive must opt in (see [A self-hosted hive on the hub relay](#a-self-hosted-hive-on-the-hub-relay)). Operators with their own Kapa.ai key set `ask.kapa.api_key_file` in `hive.yaml` ([Turning it on for a self-hosted hive](#turning-it-on-for-a-self-hosted-hive)), which works whether or not the hive is registered.
+
 With Ask on, the hive dashboard shows **Ask Hive** in the Help menu, right
 after Getting started: in the top bar **? Help** menu and in the sidebar
 **Help** group. The hive dashboard header has no separate **Ask** button; the
@@ -142,10 +173,66 @@ the page loads nothing for it.
 | `ask.limits.person_per_minute`, `ask.limits.person_per_hour` | `HIVE_ASK_LIMIT_PERSON_PER_MINUTE`, `HIVE_ASK_LIMIT_PERSON_PER_HOUR` | 3, 20 | Per person, with one question in flight. |
 | `ask.limits.global_per_minute`, `ask.limits.in_flight`, `ask.limits.daily` | `HIVE_ASK_LIMIT_GLOBAL_PER_MINUTE`, `HIVE_ASK_LIMIT_IN_FLIGHT`, `HIVE_ASK_LIMIT_DAILY` | 4, 2, 500 | Process-wide. The per-minute cap is a fifth of Kapa.ai's 20 per minute per-team limit and is never allowed above half of it. |
 | `ask.limits.hive_per_hour` | `HIVE_ASK_LIMIT_HIVE_PER_HOUR` | 60 | Read by the hub: relayed questions per hive per hour. |
+| `ask.discord.enabled` | `HIVE_ASK_DISCORD_ENABLED` | off | The Discord front-end ([Ask on Discord](#ask-on-discord)). Needs Ask itself on too. |
+| `ask.discord.channel_ids` | `HIVE_ASK_DISCORD_CHANNEL_IDS` (comma list) | unset | The watched text or forum channels, by id. Required. |
+| `ask.discord.bot_token_file` | `HIVE_ASK_DISCORD_BOT_TOKEN_FILE` | `/data/secrets/ask_discord_bot_token` | The bot token, under `/secrets` or `/data/secrets`. Read through the keystore; never logged. |
+| `ask.discord.escalation_channel_id` | `HIVE_ASK_DISCORD_ESCALATION_CHANNEL_ID` | unset | Where a link to an unanswered question is posted. Unset: the 🙋 reaction only. |
+| `ask.discord.channel_per_hour` | `HIVE_ASK_DISCORD_CHANNEL_PER_HOUR` | 30 | Questions per watched channel per hour, its threads included. |
 
 If `ask.enabled` is on but a value is missing or the key file is unreadable,
 Ask stays off, Settings shows the reason, and one warning line is logged that
 names no value.
+
+## Ask on Discord
+
+The hive can answer questions in a community Discord channel through the
+same Ask path as the panel (#22099): direct mode with this hive's own key,
+or the hub relay in hub mode. It runs inside the hive process, so it shares
+the panel's limits, breaker, daily budget and audit log. It is off by
+default.
+
+- **Trigger.** A person mentions the bot in a watched channel, or in a thread
+  or forum post under one: `@Ask Hive how do I pause an agent?`. Replying to
+  one of its answers mentions it too (while the reply ping is on, Discord's
+  default) and continues that conversation, for the person who asked only. A
+  reply with the ping turned off does not mention the bot, so it is ignored. Nothing else is read: the bot asks Discord for no
+  privileged intent, and without the Message Content intent Discord sends the
+  text of a message only when it mentions the bot.
+- **Consent.** The bot posts and pins a notice in each watched text channel
+  saying what is sent to Kapa.ai and that answers are AI generated. Mentioning
+  the bot under that notice is the consent the panel asks for with its dialog.
+  A forum channel takes no plain messages: copy the notice (the bot's reply to
+  a bare mention) into the forum's guidelines.
+- **What is sent.** The question text only, with mentions removed. A message
+  that looks like a token, password or key is refused before anything leaves
+  the hive; the reply asks the person to delete it. The person is counted
+  under a hash of their Discord id; the id, name and server are not sent.
+- **Answers.** A reply to the question with the answer, its cited sources and
+  the AI label. With no cited answer the bot says so, adds 🙋 to the question
+  and, if `escalation_channel_id` is set, posts a link to it there for the
+  maintainers (the link, not the text).
+- **Limits.** The panel's per-person limits apply per Discord account, and
+  `channel_per_hour` caps each watched channel. Every reply counts against
+  that cap, including the notice for a bare mention and refusals. Past the cap
+  the bot says so once and then stays quiet until the hour resets.
+
+To set it up:
+
+1. Create a bot in the Discord developer portal. Leave every privileged
+   intent off. Invite it with the `bot` scope and View Channel, Send Messages,
+   Send Messages in Threads, Read Message History, Add Reactions and Pin
+   Messages (or Manage Messages) in the watched channels, and Send Messages
+   in the escalation channel.
+2. Put the token in a file under `/data/secrets` (or mount a Secret under
+   `/secrets`), for example `/data/secrets/ask_discord_bot_token`. A
+   plaintext file under `/data/secrets` is sealed by the keystore on first
+   read.
+3. Set `ask.discord.enabled: true` and `ask.discord.channel_ids` (turn on
+   Developer Mode in Discord, then Copy Channel ID). Ask must be on.
+
+The hive checks the settings every 30 seconds, so changes need no restart;
+turning it off closes the Discord connection. If it stays off, one log line
+names the reason without any value.
 
 ## Failure and fallback
 

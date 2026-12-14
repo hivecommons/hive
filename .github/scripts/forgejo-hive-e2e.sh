@@ -53,6 +53,23 @@ mask() {
 	if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::$1"; fi
 }
 
+# codeberg.org's registry has returned transient 503s on the Forgejo image
+# pull (hivecommons/hive#22161); retry with backoff instead of failing the
+# whole lane on one flaky pull.
+pull_with_retry() {
+	local image=$1 attempt=1 max=6 delay=5
+	until docker pull "$image"; do
+		if [ "$attempt" -ge "$max" ]; then
+			echo "::error::docker pull $image failed after $max attempts" >&2
+			return 1
+		fi
+		echo "docker pull $image failed (attempt $attempt/$max); retrying in ${delay}s" >&2
+		sleep "$delay"
+		attempt=$((attempt + 1))
+		delay=$((delay * 2))
+	done
+}
+
 # The agents' request queues live where the spoke keeps them. The lane runs
 # the relay and the agent tools as one unprivileged user, so that user owns
 # the directory, as the hive does on a spoke.
@@ -71,6 +88,7 @@ openssl req -newkey rsa:2048 -nodes -keyout "$STATE/pki/srv.key" -out "$STATE/pk
 openssl x509 -req -in "$STATE/pki/srv.csr" -CA "$STATE/pki/ca.crt" -CAkey "$STATE/pki/ca.key" \
 	-CAcreateserial -out "$STATE/pki/srv.crt" -days 1 \
 	-extfile <(printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth' "$EDGE") 2>/dev/null
+pull_with_retry "$FORGEJO_IMAGE"
 docker run --rm --entrypoint cat "$FORGEJO_IMAGE" /etc/ssl/certs/ca-certificates.crt >"$STATE/pki/bundle.pem"
 cat "$STATE/pki/ca.crt" >>"$STATE/pki/bundle.pem"
 cat /etc/ssl/certs/ca-certificates.crt "$STATE/pki/ca.crt" >"$STATE/host-bundle.pem"
@@ -189,6 +207,38 @@ fj admin user create-authorized-integration --username "$OWNER" --name hive-cont
 AUDIENCE=$(sed -n 's/^ *"audience": *"\([^"]*\)".*/\1/p' "$STATE/contributor.json")
 [ -n "$AUDIENCE" ] || { echo "no audience in the integration output" >&2; cat "$STATE/contributor.json" >&2; exit 1; }
 
+# Two contributors with their own Forgejo users (forgejo.integration.
+# contributor_identities, #21072), each a write collaborator with one
+# integration limited to the repo, created as forge-app-setup.md documents:
+# repository and issue scopes only (Forgejo refuses read:user on an
+# integration limited to repositories) and the hive:relay-contributor claim.
+# The canary is the private probe repository both users can write to and no
+# contributor integration lists. Two more integrations must be refused: one
+# not limited to the repo, and one created for the hive's own user.
+CONTRIB_A=hive-e2e-alice CONTRIB_B=hive-e2e-bob CANARY=e2e-canary
+CONTRIB_SCOPES=write:repository,read:issue
+api "$TOKEN" POST /user/repos \
+	"$(jq -nc --arg n "$CANARY" '{name:$n,private:true,auto_init:true,default_branch:"main"}')" >/dev/null
+for u in "$CONTRIB_A" "$CONTRIB_B"; do
+	fj admin user create --username "$u" --password "Ctb-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+		--email "$u@example.invalid" --must-change-password=false >/dev/null
+	api "$TOKEN" PUT "$R/collaborators/$u" '{"permission":"write"}' >/dev/null
+	api "$TOKEN" PUT "/repos/$OWNER/$CANARY/collaborators/$u" '{"permission":"write"}' >/dev/null
+done
+integration() { # name user create-authorized-integration args...: prints the new integration's audience
+	local name=$1 user=$2 aud
+	shift 2
+	fj admin user create-authorized-integration --username "$user" --name "$name" --issuer "$ISSUER" \
+		--claim-eq sub=hive:relay-contributor "$@" >"$STATE/$name.json"
+	aud=$(sed -n 's/^ *"audience": *"\([^"]*\)".*/\1/p' "$STATE/$name.json")
+	[ -n "$aud" ] || { echo "no audience in the $name integration output" >&2; cat "$STATE/$name.json" >&2; exit 1; }
+	echo "$aud"
+}
+AUD_A=$(integration hive-contributor-a "$CONTRIB_A" --scope "$CONTRIB_SCOPES" --repo "$OWNER/$REPO")
+AUD_B=$(integration hive-contributor-b "$CONTRIB_B" --scope "$CONTRIB_SCOPES" --repo "$OWNER/$REPO")
+AUD_WIDE=$(integration hive-contributor-wide "$CONTRIB_A" --scope "$CONTRIB_SCOPES,read:user")
+AUD_HIVE=$(integration hive-contributor-hive "$OWNER" --scope "$CONTRIB_SCOPES" --repo "$OWNER/$REPO")
+
 cd "$SRC"
 FORGEJO_TOKEN="$TOKEN" SSL_CERT_FILE="$STATE/host-bundle.pem" GIT_SSL_CAINFO="$STATE/host-bundle.pem" \
 	FJHIVE_URL="$URL" FJHIVE_OWNER="$OWNER" FJHIVE_REPO="$REPO" FJHIVE_ISSUE="$ISSUE" FJHIVE_PR="$PR" \
@@ -196,4 +246,7 @@ FORGEJO_TOKEN="$TOKEN" SSL_CERT_FILE="$STATE/host-bundle.pem" GIT_SSL_CAINFO="$S
 	FJHIVE_REVIEWER="$REVIEWER" FJHIVE_REVIEW_BODY="$REVIEW_BODY" FJHIVE_COMMENT_BODY="$COMMENT_BODY" \
 	FJHIVE_CHECK_CONTEXT="$CHECK_CONTEXT" FJHIVE_MERGE_LABEL="$MERGE_LABEL" FJHIVE_JWT_ISSUER="$ISSUER" FJHIVE_JWT_KEY="$STATE/jwt-signing.pem" \
 	FJHIVE_JWT_AUDIENCE="$AUDIENCE" FJHIVE_BIN="$ROOT/bin" \
+	FJHIVE_CONTRIB_A_LOGIN="$CONTRIB_A" FJHIVE_CONTRIB_A_AUDIENCE="$AUD_A" \
+	FJHIVE_CONTRIB_B_LOGIN="$CONTRIB_B" FJHIVE_CONTRIB_B_AUDIENCE="$AUD_B" \
+	FJHIVE_CONTRIB_WIDE_AUDIENCE="$AUD_WIDE" FJHIVE_CONTRIB_HIVE_AUDIENCE="$AUD_HIVE" FJHIVE_PROBE_REPO="$OWNER/$CANARY" \
 	go test -tags forgejo_hive_e2e -run '^TestForgejoHiveLane$' -count=1 -v -timeout 30m ./cmd/hive

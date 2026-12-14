@@ -43,7 +43,10 @@ out=${3:?output file}
 #   internal/...  sleep/dashboard-import ratchets and settings parity
 #   pkg/config    env-vars.md parity walks all of src/
 #   pkg/rotation  walks src/ for credential-handling call sites
-ALWAYS_PATTERNS=(./internal/... ./pkg/config ./pkg/rotation)
+#   pkg/writeback direct-write ratchet walks src/{pkg,cmd,internal} (#22626:
+#                  #22593 merged green with an un-baselined raw write because
+#                  partial selection never ran it; only the scheduled run caught it)
+ALWAYS_PATTERNS=(./internal/... ./pkg/config ./pkg/rotation ./pkg/writeback)
 
 full() {
   echo "affected-go-packages: running the full suite: $*" >&2

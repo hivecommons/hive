@@ -33,3 +33,18 @@ func myHivesURL(cfg *config.Config) string {
 	}
 	return base + hubMyHivesPath
 }
+
+// accessManagedNote is what the Access view and the authorized-users read say
+// about where a hub-linked hive's access list is changed.
+const accessManagedNote = "Access is changed on the hub's Manage Access screen and syncs to this hive automatically."
+
+// manageAccessURL returns the deep link that opens the hub's Manage Access
+// dialog for this hive, in the form the hub's accessRequestReviewLink builds,
+// or "" when the spoke has no hub link or no hive id.
+func manageAccessURL(cfg *config.Config) string {
+	page := myHivesURL(cfg)
+	if page == "" || cfg.HiveID == "" {
+		return ""
+	}
+	return page + "?manage_access=" + url.QueryEscape(cfg.HiveID)
+}

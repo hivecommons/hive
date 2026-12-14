@@ -84,6 +84,7 @@ func rescanRepos(
 	// Held PRs are enriched on the same terms as the eval tick so a manual
 	// rescan produces the same red-held-PR view (hivecommons/hive#7438).
 	enrichGitHubPRs(cfg, actionable.PRs.Held, func(prs []github.PullRequest) { ghClient.EnrichCIStatus(ctx, prs) })
+	ghClient.DeferNativeStackLayers(actionable)
 	ghClient.EnrichReviewSignalsAndWorkPRs(ctx, actionable.PRs.StaleDrafts, actionable.WorkDetailsByRepo)
 	// Only GitHub PRs, as in the eval cycle (hivecommons/hive#19709).
 	ghPRs := githubPRView(cfg, actionable)

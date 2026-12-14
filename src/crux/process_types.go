@@ -141,15 +141,27 @@ func (u SandboxRunUsage) Total() int64 {
 // or in-pod process between kicks, so this record — not the process state —
 // is what its health derives from.
 type SandboxRun struct {
-	Runtime     string    `json:"runtime,omitempty"`
-	StartedAt   time.Time `json:"startedAt"`
-	EndedAt     time.Time `json:"endedAt"`
-	Succeeded   bool      `json:"succeeded"`
-	TimedOut    bool      `json:"timedOut,omitempty"`
-	Error       string    `json:"error,omitempty"`
-	CommitCount int       `json:"commitCount,omitempty"`
-	Branch      string    `json:"branch,omitempty"`
-	PRURL       string    `json:"prURL,omitempty"`
+	Runtime   string    `json:"runtime,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	EndedAt   time.Time `json:"endedAt"`
+	Succeeded bool      `json:"succeeded"`
+	TimedOut  bool      `json:"timedOut,omitempty"`
+	// Repo is the "org/repo" this run was working, when it was a repo task.
+	// It scopes the timeout postmortem to the repo the next kick is for.
+	Repo string `json:"repo,omitempty"`
+	// TimeoutPhase and LastAction describe a timed-out run: what stage it was
+	// in when the deadline fired, and the transcript line it stopped on. Both
+	// are empty for a run that finished.
+	TimeoutPhase string `json:"timeoutPhase,omitempty"`
+	LastAction   string `json:"lastAction,omitempty"`
+	// TimeoutHint is the actionable sentence shown on the agent card and in
+	// the audit log: how long it ran, what it was doing, and how to raise the
+	// limit or fix the blocker.
+	TimeoutHint string `json:"timeoutHint,omitempty"`
+	Error       string `json:"error,omitempty"`
+	CommitCount int    `json:"commitCount,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	PRURL       string `json:"prURL,omitempty"`
 	// PRWithheld is why the run's commits were NOT pushed or opened as a PR:
 	// the agent's report said failed/blocked, or the sandbox exited non-zero.
 	// Empty when nothing was withheld.

@@ -69,7 +69,17 @@ type webhookSetupResponse struct {
 	AppProbeError   string `json:"app_probe_error,omitempty"`
 	CreateAvailable bool   `json:"create_available"`
 
+	// PollingOnly is the owner's declaration (github.webhooks.polling_only,
+	// #23188) that this hive cannot receive webhooks: the card reads
+	// "polling (owner chose polling)" and offers neither banner nor the
+	// one-click hook creation.
+	PollingOnly bool `json:"polling_only"`
+
 	DocsURL string `json:"docs_url"`
+
+	// InstallationAllowlist is github.allowed_installation_accounts and the
+	// installations it refused (hivecommons/hive#22836).
+	InstallationAllowlist ghpkg.InstallationAllowlistSnapshot `json:"installation_allowlist"`
 }
 
 const (
@@ -183,10 +193,13 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 		SecretConfigured:  secretSource != ghpkg.WebhookSecretSourceNone,
 		SecretSource:      secretSource,
 		CanGenerateSecret: secretSource != ghpkg.WebhookSecretSourceEnv,
-		Health:            ghpkg.WebhookHealthSnapshot(),
+		PollingOnly:       s.webhookPollingOnly(),
+		Health:            s.webhookHealthSnapshot(),
 		Org:               org,
 		Repos:             repos,
 		DocsURL:           webhookDocsURL,
+
+		InstallationAllowlist: ghpkg.InstallationAllowlistState(),
 	}
 	if secretSource == ghpkg.WebhookSecretSourceFile {
 		resp.SecretPath = ghpkg.WebhookSecretPath()
@@ -206,7 +219,12 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 			resp.AppOrgHooks, resp.AppRepoHooks = ghpkg.WebhookHookPermissions(info)
 		}
 	}
-	resp.CreateAvailable = resp.SecretConfigured && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
+	// A hook pointed at a payload host GitHub cannot reach (#23269) would
+	// never deliver, so one-click creation is not offered for it either;
+	// except a *.ts.net host, which Tailscale Funnel may make public: there
+	// the first delivery of the created hook proves it reachable.
+	notReachable := resp.Health.ReasonCode == ghpkg.WebhookReasonNotReachable && !webhookPayloadHostMayBeFunnel(resp.PayloadURL)
+	resp.CreateAvailable = resp.SecretConfigured && !resp.PollingOnly && !notReachable && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
 	jsonResponse(w, resp)
 }
 
@@ -293,16 +311,21 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 		return
 	}
 	orgHooks, repoHooks := ghpkg.WebhookHookPermissions(info)
+	var appIdent ghpkg.AppIdentity
+	if id, ierr := appIdentityProbe(ctx, auth); ierr == nil {
+		appIdent = id
+	}
+	remedy := appPermissionRemedyURL(info, appIdent, auth.APIURL())
 	req := ghpkg.WebhookCreateRequest{Org: org, PayloadURL: payloadURL, Secret: secret, Events: ghpkg.WebhookEvents}
 	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
 	case "", "organization", "org":
 		if !orgHooks {
-			jsonError(w, "the App installation lacks organization_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			jsonError(w, "the App installation lacks organization_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
 			return
 		}
 	case "repository", "repo":
 		if !repoHooks {
-			jsonError(w, "the App installation lacks repository_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			jsonError(w, "the App installation lacks repository_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
 			return
 		}
 		repo := strings.TrimSpace(body.Repo)
@@ -338,6 +361,26 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 	s.audit.LogRecord(user, auditWebhookCreated, auditDetail("scope", res.Scope, "target", res.Target, "payload_url", payloadURL, "hook_id", strconv.FormatInt(res.ID, 10)), "", res.Target, 0)
 	s.webhookLogger().Info("github webhook created through the App", "user", user, "scope", res.Scope, "target", res.Target, "hook_id", res.ID)
 	jsonResponse(w, res)
+}
+
+// appPermissionRemedyURL is the 412 remedy shared with the permission
+// preflight banners (#22441): grant the permission on the App and accept the
+// installation update, linking the App's Permissions & events page when the
+// App owner is known. The owner comes from the authenticated App (GET /app),
+// never the installation account — the two can differ, and the link used to
+// 404 in that case. With no resolved owner it returns prose rather than a
+// guessed URL.
+func appPermissionRemedyURL(_ *ghpkg.InstallationInfo, ident ghpkg.AppIdentity, apiURL string) string {
+	url := ghpkg.AppAuthDiagnosis{
+		AppOwner:     ident.Owner,
+		AppOwnerType: ident.OwnerType,
+		AppSlug:      ident.Slug,
+		APIURL:       apiURL,
+	}.AppPermissionsURL()
+	if url == "" {
+		return "grant it on the App's Permissions & events page and accept the installation update"
+	}
+	return "grant it at " + url + " and accept the installation update"
 }
 
 func containsFold(list []string, v string) bool {

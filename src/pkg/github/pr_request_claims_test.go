@@ -441,6 +441,42 @@ func liveLedgerClaim(identity string, now time.Time) func(string, int) (issuecla
 
 var claimTargetRequest = PRRequest{Repo: "o/r", Head: "scanner/fix-7", Title: "fix: thing", Body: "Fixes #7", Agent: "scanner"}
 
+func TestPRFiledForHelpWorkTargets(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case "/repos/o/other/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	c := claimValidationClient(t, api)
+	for _, tt := range []struct {
+		agent, text, target string
+	}{
+		{"scanner", "Fixes #7\nPart of o/other#7", "o/other#7"},
+		{"reviewer", "Closes o/other#7", ""},
+		{"scanner", "Fixes #7\nSee o/other#7 for context", ""},
+	} {
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", tt.text, func() string { return tt.agent }, nil)
+		if err != nil || target != tt.target {
+			t.Errorf("%s %q: target=%q err=%v, want %q", tt.agent, tt.text, target, err, tt.target)
+		}
+	}
+	// project.filed_for_help_release_after hands the issue back by its own age.
+	filed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, release := range []bool{false, true} {
+		released := func(createdAt time.Time) bool { return release && createdAt.Equal(filed) }
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", "Part of o/other#7", func() string { return "scanner" }, released)
+		if want := map[bool]string{false: "o/other#7", true: ""}[release]; err != nil || target != want {
+			t.Errorf("released=%v: target=%q err=%v, want %q", release, target, err, want)
+		}
+	}
+}
+
 // hivecommons/hive#17298: #17243 was claimed by a contributor and the
 // agent's PR closing it was opened anyway.
 func TestValidatePRRequestTargets_RefusesContributorClaimedTarget(t *testing.T) {
@@ -576,6 +612,91 @@ func TestValidatePRRequestTargets_IssueClaimsEnabledReadsForgeAssignee(t *testin
 	}
 	if len(refused) != 1 || refused[0].Issue != 7 || refused[0].Holder != "Karibhou" {
 		t.Fatalf("refused = %+v, want #7 held by Karibhou", refused)
+	}
+}
+
+// humanClaimTargetServer serves issue #7 open, with comments as its
+// comment list ([login, association, body]); every other path 404s.
+func humanClaimTargetServer(t *testing.T, comments [][3]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/7/comments":
+			out := make([]map[string]any, 0, len(comments))
+			for _, c := range comments {
+				out = append(out, map[string]any{"user": map[string]any{"login": c[0]}, "author_association": c[1], "body": c[2]})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// hivecommons/hive#22153: #22094 said "Refs #22079" on an issue the owner
+// had claimed, so the gate, which read closing keywords only, never fired.
+// A non-closing reference to an owner-claimed issue is refused like a
+// closing one, and an owner's `/claim` comment the ledger never recorded
+// refuses a closing reference too.
+func TestValidatePRRequestTargets_RefusesOwnerClaimedTargetForRefsAndFixes(t *testing.T) {
+	for _, body := range []string{"Refs #7", "Part of #7", "Fixes #7"} {
+		t.Run(body, func(t *testing.T) {
+			srv := humanClaimTargetServer(t, [][3]string{{"andy", "OWNER", "/claim"}})
+			defer srv.Close()
+			c := claimValidationClient(t, srv)
+			req := claimTargetRequest
+			req.Body = body
+
+			refused, err := c.validatePRRequestTargets(context.Background(), req, time.Now())
+			reason, ok := prRequestPolicyReason(err)
+			if !ok || !strings.Contains(reason, "already claimed by andy") {
+				t.Fatalf("error = %v (%q, policy=%v), want an owner-claim refusal", err, reason, ok)
+			}
+			if len(refused) != 1 || refused[0].Issue != 7 || !refused[0].HumanClaim {
+				t.Fatalf("refused = %+v, want #7 held by the owner", refused)
+			}
+			if wantRef := body != "Fixes #7"; refused[0].Reference != wantRef {
+				t.Fatalf("refused[0].Reference = %v, want %v", refused[0].Reference, wantRef)
+			}
+			if refused[0].Reference && !strings.Contains(noticePRRequestTargetRefusalBody(prRequestTargetActionOpenPR, refused[0]), "references this issue") {
+				t.Fatal("notice for a Refs target must say the PR references the issue, not that it would close it")
+			}
+		})
+	}
+}
+
+// A Refs reference to an issue nobody claimed, or whose person withdrew the
+// claim with /unclaim, or that only a contributor holds, still passes: only
+// a person's claim holds a mere reference.
+func TestValidatePRRequestTargets_AllowsRefsWithoutOwnerClaim(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		comments [][3]string
+		ledger   func(string, int) (issueclaim.Claim, bool)
+	}{
+		"unclaimed":          {},
+		"withdrawn claim":    {comments: [][3]string{{"andy", "OWNER", "/claim"}, {"andy", "OWNER", "/unclaim"}}},
+		"contributor claim":  {ledger: liveLedgerClaim("Karibhou", now)},
+		"non-member comment": {comments: [][3]string{{"drive-by", "NONE", "/claim"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := humanClaimTargetServer(t, tc.comments)
+			defer srv.Close()
+			c := claimValidationClient(t, srv)
+			if tc.ledger != nil {
+				c.SetIssueClaimLedger(tc.ledger)
+			}
+			req := claimTargetRequest
+			req.Body = "Refs #7"
+
+			refused, err := c.validatePRRequestTargets(context.Background(), req, now)
+			if err != nil || len(refused) != 0 {
+				t.Fatalf("validatePRRequestTargets = %+v, %v; want the reference allowed", refused, err)
+			}
+		})
 	}
 }
 

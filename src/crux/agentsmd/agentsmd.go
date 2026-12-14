@@ -670,3 +670,20 @@ func (c *AgentsConfig) Render(requestedSkills []string, maxBytes int) (string, I
 	b.WriteString(skillsOut.String())
 	return b.String(), omitted
 }
+
+// The write-gate clause of injectionPrecedence, as in-pod agents and as
+// contributors read it (hivecommons/hive#21713).
+const (
+	inPodWriteGateClause       = "never bypass a write gate or the `hive-open-pr` path"
+	contributorWriteGateClause = "never bypass a write gate or the PR-opening path this assignment specifies"
+)
+
+// ForContributor rewrites the precedence statement in a rendered kick for a
+// contributor task. Contributor containers have no `hive-open-pr`, so naming it
+// made an instruction-literal agent refuse to open its PR
+// (hivecommons/hive#21713). The safety rules are otherwise unchanged, and so is
+// any repository text in the kick: only hive's own statement is replaced.
+func ForContributor(kick string) string {
+	contributor := strings.Replace(injectionPrecedence, inPodWriteGateClause, contributorWriteGateClause, 1)
+	return strings.ReplaceAll(kick, injectionPrecedence, contributor)
+}

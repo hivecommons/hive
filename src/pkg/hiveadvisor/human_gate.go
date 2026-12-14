@@ -60,6 +60,7 @@ var gateReasons = map[string]gateReason{
 	"bot_pr_review_changes":         {"bots' PRs the hive's review asked to change, which the hive will not push fixes to", "close or wait out the bots' PRs the review asked to change in %s"},
 	"bot_pr_review_rerun":           {"bots' PRs the hive's review asked to change, with a failed required check to re-run", "re-run the failed required checks on the bots' PRs the review asked to change in %s"},
 	"bot_pr_optional_red":           {"bots' PRs a person merges, red only on checks the base does not require, which the hive will not fix", "merge by hand, re-run, or close the bots' PRs red only on non-required checks in %s"},
+	"workflow_runs_held":            {"with workflow runs GitHub holds for a maintainer's approval", "review the change and click Approve and run on the held workflow runs in %s"},
 	"adopted_push_refused":          {"adopted by the hive on branches it cannot push", "push the fixes or close the adopted PRs the hive cannot push in %s"},
 	"stale_safety_net":              {"untouched long enough that the safety net handed them to a person", "look at the long-untouched items in %s"},
 	"blocked_unexplained":           {"labelled blocked with no blocker named", "name the blocker or lift the label"},
@@ -77,6 +78,15 @@ var gateReasons = map[string]gateReason{
 	"run_stale_plan":                {"runs with a stale plan", "re-plan, approve or abandon the stale runs"},
 	"run_stage_exhausted":           {"runs whose stage used up its retries", "reset or abandon the stuck runs"},
 	"approval_pending":              {"waiting in Approvals", "approve or reject what waits in Approvals"},
+
+	// A hand merge GitHub blocks until a maintainer approves the head's
+	// workflow runs (hivecommons/hive#21668).
+	"hand_merge_runs_awaiting_approval": {"that only a person can merge, with workflow runs waiting for approval", "approve the waiting workflow runs, then merge the PRs by hand in %s"},
+	// The same, with a required check that never reported.
+	"hand_merge_required_check_missing": {"that only a person can merge, with a required check not reported", "find out why the required checks have not reported in %s"},
+	// A review question a person answered whose required check still has
+	// not reported (hivecommons/hive#23468).
+	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

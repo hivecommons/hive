@@ -671,7 +671,9 @@ Phase 5 registers the fleet-level write operations under that contract:
   abandoned PRs. It also writes the person-PR takeover timer under
   `governor.labels.stage.adoption` (`person_after`, `person_grace`, and the `person_repos` /
   `person_human_repos` lists, merged the same way), disclosing every repository where the hive
-  may now take over a person's PR. It sends only the keys it changes.
+  may now take over a person's PR. The `debounce` argument sets `governor.labels.stage.debounce`
+  and previews how long a proposed stage must hold before an existing PR stage label moves.
+  It sends only the keys it changes.
 - `agent.cadences` and `writeback.kind_policy` wrap `PUT /api/config/agent/{name}/cadences` and
   `PUT /api/config/governor/features` (its `writebackKinds` field) for two settings that had no
   operation: one agent's per-mode cadences and the write-back gate's per-kind overrides. They use
@@ -718,7 +720,7 @@ Phase 5 registers the fleet-level write operations under that contract:
   Unlike the endpoints above, every field of its body is a pointer, so a partial update is
   native: the op sends only the fields the caller names and never reads the section to send it
   back whole, which would overwrite a concurrent dashboard edit. Sub-objects (`severity`,
-  `backlog`, `reviewer_autoscale`, `contributor_prs`, `review_bots`) are changed field by field;
+  `backlog`, `reviewer_autoscale`, `contributor_prs`, `own_threads`, `review_bots`) are changed field by field;
   for `verdict_labels` and `recommendations`, which the endpoint replaces whole, the preview
   shows every key the change clears. The preview reads `settings_read` section `review` for the
   before/after, and its `ConfirmGuard` fingerprints the named fields, so a stale preview is
@@ -804,11 +806,14 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
 | `agent_log_read` | `/api/diag/agents/{name}/log` | `/api/agents/{name}/log` | any authenticated role |
 | `agent_kicks_list` | `/api/diag/agents/{name}/kicks` | `/api/agents/{name}/kicks` | any authenticated role |
 | `agent_kick_read` | `/api/diag/agents/{name}/kicks/{id}` | `/api/agents/{name}/kicks/{id}` | any authenticated role |
+| `kick_outcomes_read` | `/api/diag/kick-outcomes` | `/api/kick-outcomes` | any authenticated role; detail for owner/read-write |
 | `run_log_read` | `/api/diag/runs/{key}/log` | `/api/runs/{key}/log` | `RoleRead`, in `handleRunLog` |
 | `run_detail_read` | `/api/diag/runs/{key}/detail` | `/api/runs/{key}/detail` | any authenticated role; pane tails only for `paneTailViewer` |
 | `health_deep_read` | `/api/diag/health` | `/api/health/deep` | public |
 | `prompt_history_read` | `/api/diag/prompt-history` | `/api/prompt-history` | `RoleReadWrite`, in `handlePromptHistory` |
 | `config_effective_read` | `/api/diag/config` | the merge `/api/config/provenance` computes | `requireOwnerRole` (owner plus the hive-set verified marker) |
+| `sessions_list` | `/api/diag/sessions` | `/api/sessions` | any authenticated role; a private session only for its creator and owners (`canViewSession`) |
+| `session_log_read` | `/api/diag/sessions/{id}/log` | `/api/sessions/{id}/log` | any authenticated role; `canViewSession`, so a hidden id is not found |
 
 - **Text shape.** Plain-text sources come back as `diag_text`: `text`, `content_type`,
   `truncated`, `bytes_total` (the full size), `bytes_returned`, `max_bytes` (default 64 KiB,
@@ -823,6 +828,20 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
 - **Prompt history.** Each entry's agent, trigger and prompt are scrubbed. A prompt over 8 KiB
   keeps its first 8 KiB and is flagged `cut` with `full_bytes`. Entries are kept newest first
   while the result fits, with `entries_total` and `cut_entries` reported.
+- **Kick outcomes.** `kick_outcomes_read` (`api_diag_kick_outcomes.go`) adds the selections the
+  endpoint has no parameter for: `role` reads the same per-agent list for every configured agent
+  whose effective agent role matches (the configured role, or the agent name when unset), and
+  `outcome` / `since` filter the selection by derived kind and outcome time. `counts` is a count
+  per outcome kind for the selection, zero included, so an unproductive share is read without
+  paging. Each agent in a role read is fetched through the same wrapped endpoint as the caller,
+  so a read-only caller still gets only each agent's latest one-line summary; the role read does
+  not invent a wider role rule. The quoted text stays redacted and capped and the result carries
+  `untrusted_content`; no terminal log is read.
+- **Inception sessions.** `sessions_list` returns the wrapped list under `response`, with the
+  oldest sessions dropped first. `session_log_read` (`api_diag_sessions.go`) joins the
+  endpoint's lines into one text, so it takes the plain-text shape and bounds, and adds
+  `session` and `session_status`. Those two fields are set before the result is fitted, so
+  they count against the cap. Neither tool widens the endpoint's visibility rule.
 - **Configuration.** The effective configuration is the seed merged with the dashboard overlay
   by `config.MergeLayersYAML`, as provenance computes it. Every key of the effective
   configuration and of each raw layer is listed with `layer`: the tracked provenance layer,
@@ -930,6 +949,20 @@ explicitly not to.
   from who the caller is, not from the owner role, and there is no owner override. A
   credential carrying no personal identity gets 401. Every other contributor operation is an
   ordinary `requireOwnerRole` write and is in scope.
+- **`access.update`** (granting, changing or revoking a hive user's role). The admin MCP has
+  no operation that changes who may sign in to a hive, or with what role. On a hub-linked
+  hive that list is stored on the hub, whose Manage Access endpoints accept only a signed-in
+  hub user who owns the hive, not the hive itself; the hive holds a copy that the hub sends
+  by heartbeat, so change access on the hub's Manage Access screen (the settings_read
+  section authorized_users returns the link in manage_access_url). On a standalone hive the
+  list is the hive's own dashboard.authorized_users, which an owner changes under Access
+  allowlist in the dashboard settings. What would have to change: for a
+  hub-linked hive, a hub route that accepts an access change from the hive on behalf of an owner
+  the hive verified, or a hub-issued credential scoped to access changes on one hive; for a
+  standalone hive, a registered write operation for `dashboard.authorized_users`. Any of these
+  would cap grants at `merger` and leave owner grants, changes to the caller's own role and
+  removal of the last owner to those screens
+  ([#21660](https://github.com/hivecommons/hive/issues/21660)).
 - **Fan-out across hives.** Exactly one hive is active at a time by design, so an all-hives
   mode would contradict the surface rather than extend it.
 

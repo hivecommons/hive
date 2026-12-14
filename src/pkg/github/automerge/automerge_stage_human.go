@@ -18,6 +18,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/oktotest"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -119,6 +120,12 @@ type humanApprovalEntry struct {
 	head  string
 	at    time.Time
 	login string
+}
+
+type humanReviewsEntry struct {
+	head     string
+	at       time.Time
+	requests []prstage.ChangeRequestRef
 }
 
 // headTrustedApproval is the trusted approval on obs's head for a route
@@ -532,6 +539,9 @@ func blockedGateClause(repo string, number int) string {
 
 // humanEvidence gathers the Evidence for one human-routed observation.
 func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key string, obs stageObservation, cause stagelabels.HumanCause, now time.Time) stagelabels.Evidence {
+	if strings.HasPrefix(obs.Reason, prstage.FiledForHelpReasonPrefix) {
+		return stagelabels.Evidence{Head: obs.HeadSHA, LaneReason: obs.Reason, Cause: cause, CauseReason: decisionCause(obs.Reason), SelfAuthored: obs.Lane == stageLaneSelf, AuthorKind: obs.AuthorKind}
+	}
 	contributorVerdict := normalizeContributorLaneVerdict(c.contributorLaneVerdictFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))
 	if by := authorReplyApprovedBy(obs.Detail.Verdict); by != "" && obs.Detail.VerdictKnown {
 		// The pass read a maintainer's approval as the answer to the
@@ -563,6 +573,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		Head:             obs.HeadSHA,
 		HeadDirty:        headDirty,
 		Verdict:          humanVerdict(contributorVerdict),
+		ReviewPaused:     contributorVerdict.ReviewPaused,
 		ApprovedAsIsBy:   authorReplyApprovedBy(contributorVerdict),
 		Conflict:         humanConflict(obs) || stageGatedConflict(obs, headDirty),
 		Holds:            stagelabels.Holds(obs.Labels),
@@ -577,6 +588,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		ManualMerge:      manualMergeReason(obs.Reason),
 		LaneReason:       obs.Reason,
 		ManualMergeRule:  manualMergeRuleReasonFor(obs.Reason, workflowManual),
+		WorkflowRunsHeld: strings.HasPrefix(obs.Reason, prstage.WorkflowRunsHeldPrefix),
 		// The 085 actions ask for the approval that releases the fence
 		// instead of saying none helps (hivecommons/hive#14664).
 		ApprovalReleasesFence: obs.Reason == contributorLaneReasonWorkflowPath && !workflowManual,
@@ -696,6 +708,12 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	// Nothing has reported on the head yet: it was just pushed (a repo
 	// with no CI at all would not pass the lane's evidence gate either).
 	e.HeadFresh = known && summary.Total == 0
+	// An agent or a person parked this PR for a decision: needs-human next
+	// to the 085 label. A pending verdict must not turn it into 050
+	// (hivecommons/hive#23096). A trusted merger's approval of this head
+	// is the answer, and releases it.
+	e.DecisionParked = e.HumanApprover == "" &&
+		hasLabelFold(obs.Labels, config.DefaultNeedsHumanLabel) && hasLabelFold(obs.Labels, stagelabels.NeedsDecision.Label())
 	if soak := c.currentContributorLanePolicy().Soak; soak > 0 {
 		e.Soak = soak
 		if known && summary.Total > 0 && summary.Pending == 0 && len(summary.Red) == 0 {
@@ -768,6 +786,75 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 		cause = stagelabels.CauseDecision
 	}
 	e := c.humanEvidence(ctx, tracker, key, obs, cause, now)
+	route := stagelabels.RouteHuman(e)
+	if route.Stage != stagelabels.ReadyForHumanMerge {
+		return route, e
+	}
+
+	requests := obs.Detail.StandingChangeRequests
+	known := obs.Detail.ReviewsKnown
+	fresh := known
+	if !known {
+		tracker.mu.Lock()
+		detail := tracker.details[key]
+		entry, cached := tracker.humanReviews[key]
+		tracker.mu.Unlock()
+		if detail.ReviewsKnown {
+			requests, known, fresh = detail.StandingChangeRequests, true, true
+		} else if cached && entry.head == obs.HeadSHA && now.Sub(entry.at) < humanChecksTTL {
+			requests, known = entry.requests, true
+		}
+	}
+	if !known {
+		if c.gh == nil {
+			e.Cause = stagelabels.CauseDecision
+			e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+			e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+			return stagelabels.RouteHuman(e), e
+		}
+		opts := &gh.ListOptions{PerPage: 100}
+		var reviews []*gh.PullRequestReview
+		for {
+			page, resp, err := c.gh.PullRequests.ListReviews(ctx, obs.Owner, obs.Repo, obs.Number, opts)
+			if err != nil {
+				c.warn("stage labels: could not read PR reviews", "repo", obs.Display, "pr", obs.Number, "error", err)
+				e.Cause = stagelabels.CauseDecision
+				e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+				e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+				return stagelabels.RouteHuman(e), e
+			}
+			reviews = append(reviews, page...)
+			if resp == nil || resp.NextPage == 0 {
+				break
+			}
+			opts.Page = resp.NextPage
+		}
+		requests = c.standingChangeRequests(reviews)
+		fresh = true
+	}
+	if fresh {
+		tracker.mu.Lock()
+		if tracker.humanReviews == nil {
+			tracker.humanReviews = map[string]humanReviewsEntry{}
+		}
+		tracker.humanReviews[key] = humanReviewsEntry{head: obs.HeadSHA, at: now, requests: requests}
+		tracker.mu.Unlock()
+	}
+	var clauses []string
+	for _, request := range requests {
+		trusted, configured := c.isTrustedMerger(request.Login)
+		if request.CommitID == obs.HeadSHA && obs.HeadSHA != "" && configured && trusted {
+			e.HumanChangeRequester = request.Login
+			return stagelabels.RouteHuman(e), e
+		}
+		clauses = append(clauses, changeRequestClause(request, obs.HeadSHA, "the author"))
+	}
+	if len(clauses) == 0 {
+		return route, e
+	}
+	e.Cause = stagelabels.CauseDecision
+	e.CauseReason = "A change request still stands: " + strings.Join(clauses, "; ") + ". Ask the reviewer to re-review or a maintainer to dismiss the request before merging"
+	e.ManualMergeRule, e.CauseAwaitsApproval = false, false
 	return stagelabels.RouteHuman(e), e
 }
 
@@ -871,13 +958,16 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseWorkflowApprovalRequired()
 	case reason == "approval-desk-withheld":
 		return prstage.CauseApprovalDeskWithheld
+	case strings.HasPrefix(reason, prstage.FiledForHelpReasonPrefix):
+		target, filer, _ := strings.Cut(strings.TrimPrefix(reason, prstage.FiledForHelpReasonPrefix), ":")
+		return target + " carries `" + hgithub.FiledForHelpMarker(filer) + "`: this PR's agent filed the issue for outside help. Leave it to another contributor, or have a maintainer remove the marker from the issue to release this PR"
 	case strings.HasPrefix(reason, "linked-issue:"):
 		if kind, issue, label, ok := prstage.ParseLinkedIssueReason(reason); ok {
 			ref := "#" + strconv.Itoa(issue)
 			if kind == linkedIssueReasonHoldPrefix {
 				return "issue " + ref + ", which this PR closes, is on hold (`" + label + "`); remove `" + label + "` from " + ref + " to release this PR"
 			}
-			return "issue " + ref + ", which this PR closes, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
+			return "issue " + ref + ", which this PR works on, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
 		}
 	case reason == autoMergeReasonMergeRefusedReview:
 		return "GitHub refused the merge: branch protection requires an approving review from someone with write access, and the Hive App cannot give it. A GitHub **Approve** review on this head (or an App bypass in the branch rules) lets the hive merge it; the hive retries once GitHub reports the PR unblocked, or within 30 minutes"
@@ -1335,7 +1425,15 @@ func (c *Engine) fixDispatchStatusFor(obs stageObservation, pass *stageengine.PR
 	if !hiveFixedPR(obs, pass) && !adoptedInPlace {
 		return review.FixDispatchStatus{}, false
 	}
-	return c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	status, ok := c.fixDispatch(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if ok {
+		// A person's direction recorded after the fixer gave up earns the
+		// head one more fix, which the dispatcher kicks on its next cycle
+		// (review.DirectionGrantOpen, hivecommons/hive#23538): until it
+		// does, the PR stays fixing instead of re-parking at 085.
+		status = status.WithDirectionGrant(c.humanChangeRequests, obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	}
+	return status, ok
 }
 
 // hiveFixedPR reports whether obs is the hive's own PR for the fixer's

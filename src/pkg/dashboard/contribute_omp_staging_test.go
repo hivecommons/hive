@@ -214,31 +214,30 @@ func TestOmpRefreshedCredentialIsCopiedBackWhileTheContainerRuns(t *testing.T) {
 	}
 }
 
-// TestOmpHostNetworkingOnlyForALocalPrimary pins the omp half of pi's H6
-// host-networking exception. Under bridge networking an omp whose primary
-// model is on a host-local server (ollama on 127.0.0.1:11434) cannot reach
-// it and silently works on a hosted model, so the omp case grants
-// --network host, but only when the operator opted in with
-// HIVE_OMP_HOST_NETWORK=1 AND bin/omp-backend.js --needs-host-network says
-// the primary is served on this host; anything else keeps bridge networking.
+// TestOmpHostNetworkingOnlyForALocalWorkingModel pins the omp half of pi's
+// H6 host-networking exception. Under bridge networking an omp whose primary
+// or enabled prewalk target is on a host-local server cannot reach it, so the
+// omp case grants --network host only when the operator opted in with
+// HIVE_OMP_HOST_NETWORK=1 AND bin/omp-backend.js --needs-host-network says a
+// working model is served on this host; anything else keeps bridge networking.
 // src/deploy/test_contributor_container_resources.sh exercises the launch.
-func TestOmpHostNetworkingOnlyForALocalPrimary(t *testing.T) {
+func TestOmpHostNetworkingOnlyForALocalWorkingModel(t *testing.T) {
 	block := contributeHiveOmpStagingBlock(t)
 
 	gate := strings.Index(block, `if OMP_LOCAL_MODEL="$(node bin/omp-backend.js --needs-host-network "${HOME}/.omp" "${AGENT_MODEL:-}"`)
 	if gate < 0 {
-		t.Fatal("the omp case must ask bin/omp-backend.js --needs-host-network whether the primary model is served on this host before granting host networking")
+		t.Fatal("the omp case must ask bin/omp-backend.js --needs-host-network whether a working model is served on this host before granting host networking")
 	}
 	grant := strings.Index(block, `NET_FLAGS="--network host"`)
 	if grant < 0 {
 		t.Fatal("the omp case never grants host networking, so an omp on a host-local model server cannot reach it from the container")
 	}
 	if grant < gate {
-		t.Error("the omp case grants host networking before (outside) the local-primary check; a hosted omp must keep bridge networking")
+		t.Error("the omp case grants host networking before (outside) the local-working-model check; a hosted omp must keep bridge networking")
 	}
 	optIn := strings.Index(block, `[[ "${HIVE_OMP_HOST_NETWORK:-}" == "1" ]]`)
 	if optIn < 0 || optIn < gate || optIn > grant {
-		t.Error("host networking for omp is opt-in: the grant must sit behind an explicit HIVE_OMP_HOST_NETWORK=1 check inside the local-primary check")
+		t.Error("host networking for omp is opt-in: the grant must sit behind an explicit HIVE_OMP_HOST_NETWORK=1 check inside the local-working-model check")
 	}
 	if !strings.Contains(block[gate:], "uses host networking") {
 		t.Error("taking the exception must be announced at launch")

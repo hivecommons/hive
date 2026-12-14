@@ -176,6 +176,10 @@ const (
 	// overview breakdown but are not pipeline work.
 	repoWorkBucketHiveAdvisory        = "hive_advisory"
 	repoWorkBucketDependencyDashboard = "dependency_dashboard"
+	// repoWorkBucketCarried is a PR-only bucket: a PR an open stack PR
+	// carries, or a native-stack layer waiting on a lower red layer
+	// (hivecommons/hive#22615).
+	repoWorkBucketCarried = "carried"
 )
 
 // Ownership is the server's your-turn decision for one issue or pull
@@ -312,9 +316,16 @@ type ownershipEnv struct {
 	// author in repo (automerge.Engine.MergeLaneTakesAuthor); nil turns the
 	// hand-merge rule off.
 	mergeLaneTakesAuthor func(repo, author string) bool
+	// trustedBotReviewAdvisory reports whether the merge sweeps read the
+	// review verdict as advisory for a PR by author in repo (a trusted bot
+	// while auto_merge.trusted_bot_skip_review is on). Nil means never.
+	trustedBotReviewAdvisory func(repo, author string) bool
 	// admitLabels are project.issue_filter.require_labels: the labels that
 	// let an issue the filter refuses onto the agent queues.
 	admitLabels []string
+	// triageAcceptLabels are the reporter-trust gate's admission labels
+	// (reporterTriageAcceptLabels). Nil reads the default.
+	triageAcceptLabels []string
 	// workers are the agents busy on an item this refresh, read from the
 	// snapshot's agents the way the Overview card and the Activity monitor
 	// read them (stageTrackerWorkersFromStatus). Nil reads as none.
@@ -504,6 +515,30 @@ func holdSourcesHide(sources []string) bool {
 	return false
 }
 
+// issueDecisionGateOnly distinguishes a decision request from a person's
+// separate hold. A dashboard pause always remains a hands-off signal.
+func issueDecisionGateOnly(labels, sources []string) bool {
+	person, decision := false, false
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+		if source == github.HoldSourcePerson {
+			person = true
+		}
+	}
+	for _, label := range labels {
+		name := strings.ToLower(strings.TrimSpace(label))
+		if strings.EqualFold(name, github.DecisionNeededLabelName()) ||
+			strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
+			decision = true
+		} else if github.HasHoldLabel([]string{label}) || name == "do-not-merge" || strings.HasPrefix(name, "do-not-merge/") {
+			return false
+		}
+	}
+	return person && decision
+}
+
 // holdSourcesOwnership maps a held pull request's hold sources to ownership
 // ("Hold sources" in #11507). No sources reads as `unknown`: the detection
 // lists `unknown` for a hold label nothing explains, so an empty list means
@@ -615,7 +650,8 @@ func issueHasOpenLinkedPR(issue github.Issue) bool {
 func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	labels := labelSet(in.labels)
 	// (1) a person's hold or the dashboard's pause.
-	if in.held && holdSourcesHide(in.holdSources) {
+	decisionGate := in.held && issueDecisionGateOnly(in.labels, in.holdSources)
+	if in.held && holdSourcesHide(in.holdSources) && !decisionGate {
 		return waitingElsewhere()
 	}
 	// (2) sentinel-flagged.
@@ -642,6 +678,9 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 	} else {
 		parking = env.parkingBucket(in.labels)
+	}
+	if decisionGate {
+		parking = config.DefaultNeedsDecisionLabel
 	}
 	if parking != "" {
 		// A decision park that an open hive PR closes waits on that PR:
@@ -672,7 +711,13 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	// waits on whoever it asked (projectbluefin/server#655 and #679 sat
 	// in Admit after a maintainer had asked others for a fix or a design
 	// decision). The Overview card derives its waiting cause from the same helpers.
+	// (6c) first: the labels already carry a triage-accept label the
+	// enumeration has not re-read yet; the hive re-evaluates the issue on
+	// its next pass (hivecommons/hive#22591).
 	if in.bucket == repoWorkBucketReporterTriage {
+		if reporterTriageAccepted(in.labels, env.triageAcceptLabels) {
+			return waitingElsewhereFor(ownershipReasonTriageAccepted)
+		}
 		if reporterTriageOpenForDiscussion(labels) {
 			return yourTurn(OwnershipReasonOpenForDiscussion, "Design proposal open for discussion: decide or close")
 		}
@@ -832,9 +877,13 @@ func ownershipVerifiedDone(in issueOwnershipInput, labels map[string]bool, env o
 // unheld actionable issue in the Unclaimed or Claimed band, or an actionable
 // hive/likely-done issue (hive/verified-open cancels likely-done), whose
 // routed lane may open PRs and which no lane has claimed (label, live claim or
-// unexpired task lease).
+// unexpired task lease). An epic or tracking issue stays open on purpose and is
+// never covered (#21679).
 func issueSafetyNetCovers(in issueOwnershipInput, labels map[string]bool, env ownershipEnv) bool {
 	if !in.actionable || in.held || !env.laneCanOpenPRFor(in.lane, in.repo) {
+		return false
+	}
+	if labels["epic"] || labels["tracking"] || labels["tracker"] {
 		return false
 	}
 	if issueClaimed(in.labels) || in.liveClaim || env.leasedFor(in.repo, in.number) {
@@ -847,14 +896,38 @@ func safetyNetOwnership(days int) Ownership {
 	return yourTurn(OwnershipReasonStaleSafetyNet, fmt.Sprintf("untouched for %d days", days))
 }
 
+// prDecisionGateOnly reports a pull request whose only hold label is the
+// hive's decision-needed gate (#21667), whatever source the hold was read as.
+// A dashboard pause always remains a hands-off signal, and so does prow's
+// do-not-merge(/*), which HasHoldLabel does not match by name.
+func prDecisionGateOnly(labels, sources []string) bool {
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+	}
+	decision := false
+	for _, label := range labels {
+		name := strings.TrimSpace(label)
+		lower := strings.ToLower(name)
+		if strings.EqualFold(name, github.DecisionNeededLabelName()) || strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
+			decision = true
+		} else if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || github.HasHoldLabel([]string{name}) {
+			return false
+		}
+	}
+	return decision
+}
+
 // decidePROwnership applies the precedence rules of #11507 to a pull request.
 func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Ownership {
 	labels := labelSet(pr.Labels)
 	var sources []string
+	decisionGate := held && prDecisionGateOnly(pr.Labels, pr.HoldSources)
 	if held {
 		sources = pr.HoldSources
 		// (1) a person's hold or the dashboard's pause.
-		if holdSourcesHide(sources) {
+		if holdSourcesHide(sources) && !decisionGate {
 			return waitingElsewhere()
 		}
 	}
@@ -878,6 +951,9 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	}
 	// (10) a held PR is decided by its hold sources and nothing later.
 	if held {
+		if decisionGate {
+			return parkedOwnership(config.DefaultNeedsDecisionLabel)
+		}
 		return holdSourcesOwnership(sources)
 	}
 	hive := prAgentRole(pr) != ""
@@ -1213,6 +1289,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	if cfg != nil {
 		org = cfg.Project.Org
 	}
+	env.reviewSwarm.org = org
 	env.reviewSwarm.answer = decisionAnswerLookup(org)
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
@@ -1236,6 +1313,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.unparkCommandsRefused = func(repo string) bool { return labelDrivenRefusesUnparkCommands(cfg, repo) }
 	env.releaseOnApprove = cfg.RepoReleaseOnApprove
 	env.admitLabels = cfg.Project.IssueFilter.RequireLabelsForNotice()
+	env.triageAcceptLabels = reporterTriageAcceptLabels(cfg)
 	env.requiredChecksDeclared = func(repo string) bool {
 		set, ok := cfg.AutoMerge.RequiredCheckSetForRepo(repo)
 		return ok && len(set) > 0

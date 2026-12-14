@@ -4,7 +4,7 @@ name: Mutation (advisory)
 # mutants on changed Go packages. Advisory only — never blocks a PR.
 on:
   pull_request:
-    branches: [v4, v5, v6]
+    branches: [v5, v6, v7]
     paths:
       - 'src/**.go'
       - 'src/scripts/mutation-report.sh'

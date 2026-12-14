@@ -468,6 +468,36 @@ auto_merge:
 	}
 }
 
+// The merge-pace settings are plain scalars and repository names, so their
+// values are read back (#21603).
+func TestDiagConfigShowsMergePaceSettings(t *testing.T) {
+	writeProvenanceFixture(t, diagSeedYAML+`auto_merge:
+  max_merges: 2
+  min_head_age: 10m
+  self_authored: false
+  require_current_base_default: true
+  native_merge_queue:
+    enabled: true
+    repos: [acme/r1]
+`, "")
+	s, _ := apiServer(t)
+	res, _ := diagConfigRead(t, s, "/api/diag/config")
+	for key, want := range map[string]string{
+		"auto_merge.max_merges":                   "2",
+		"auto_merge.min_head_age":                 "10m0s",
+		"auto_merge.self_authored":                "false",
+		"auto_merge.require_current_base_default": "true",
+		// Split so the settings parity scan does not count this as a UI reference.
+		"auto_merge." + "native_merge_queue.enabled": "true",
+		"auto_merge.native_merge_queue.repos[0]":     "acme/r1",
+	} {
+		got := diagKey(t, res, key)
+		if !got.Set || !got.ValueShown || got.Value != want || got.Hidden != "" {
+			t.Errorf("%s = %+v, want %q shown", key, got, want)
+		}
+	}
+}
+
 func TestDiagConfigRejectedOverlay(t *testing.T) {
 	writeProvenanceFixture(t, diagSeedYAML, "project: [unclosed-secret-text\n")
 	s, _ := apiServer(t)

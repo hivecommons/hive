@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/teamslink"
 )
 
 // Platform names, the same strings pkg/meetings uses.
@@ -49,7 +51,7 @@ func joinPlatform(link string) string {
 	switch {
 	case host == "meet.google.com":
 		return PlatformGoogleMeet
-	case host == "teams.microsoft.com", host == "teams.live.com":
+	case teamslink.IsTeamsHost(host):
 		return PlatformTeams
 	case host == "zoom.us", strings.HasSuffix(host, ".zoom.us"):
 		return PlatformZoom
@@ -75,17 +77,34 @@ func cleanLink(s string) string {
 // meeting id and passcode where the platform uses them.
 func findJoin(fields []string, location, description string) JoinDetails {
 	var d JoinDetails
+	// pick accepts a candidate link for its platform. A Teams launcher page
+	// is rewritten to the join link it carries; a launcher with no join link
+	// is skipped so another field or the description can supply one, and
+	// the join path never receives a page it cannot join.
+	pick := func(link string) bool {
+		platform := joinPlatform(link)
+		if platform == "" {
+			return false
+		}
+		if platform == PlatformTeams {
+			canonical, ok := teamslink.Canonical(link)
+			if !ok {
+				return false
+			}
+			link = canonical
+		}
+		d.URL, d.Platform = link, platform
+		return true
+	}
 	for _, f := range fields {
-		if l := cleanLink(f); joinPlatform(l) != "" {
-			d.URL = l
+		if pick(cleanLink(f)) {
 			break
 		}
 	}
 	if d.URL == "" {
 		for _, text := range []string{location, description} {
 			for _, m := range urlRE.FindAllString(text, -1) {
-				if l := cleanLink(m); joinPlatform(l) != "" {
-					d.URL = l
+				if pick(cleanLink(m)) {
 					break
 				}
 			}
@@ -97,8 +116,10 @@ func findJoin(fields []string, location, description string) JoinDetails {
 	if d.URL == "" {
 		return d
 	}
-	d.Platform = joinPlatform(d.URL)
-	u, _ := url.Parse(d.URL)
+	u, err := url.Parse(d.URL)
+	if err != nil || u == nil {
+		return d
+	}
 	switch d.Platform {
 	case PlatformZoom:
 		if m := zoomPathIDRE.FindStringSubmatch(u.Path); m != nil {

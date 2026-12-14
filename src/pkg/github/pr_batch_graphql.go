@@ -42,7 +42,7 @@ query($owner: String!, $name: String!, $first: Int!, $cursor: String) {
                   totalCount
                   nodes {
                     __typename
-                    ... on CheckRun { id databaseId name conclusion status detailsUrl startedAt completedAt checkSuite { app { databaseId } commit { oid } } }
+                    ... on CheckRun { id databaseId name conclusion status detailsUrl startedAt completedAt checkSuite { databaseId app { databaseId } commit { oid } } }
                     ... on StatusContext { id context state targetUrl createdAt }
                   }
                 }
@@ -135,7 +135,8 @@ type graphQLPRBatchContext struct {
 	CompletedAt *time.Time `json:"completedAt"`
 	CreatedAt   *time.Time `json:"createdAt"`
 	CheckSuite  *struct {
-		App *struct {
+		DatabaseID *int64 `json:"databaseId"`
+		App        *struct {
 			DatabaseID *int64 `json:"databaseId"`
 		} `json:"app"`
 		Commit *struct {
@@ -345,6 +346,9 @@ func graphQLCheckRuns(n graphQLPRBatchNode) ([]*gh.CheckRun, bool) {
 			if ctx.CheckSuite != nil && ctx.CheckSuite.Commit != nil && ctx.CheckSuite.Commit.OID != "" {
 				run.HeadSHA = gh.Ptr(ctx.CheckSuite.Commit.OID)
 			}
+			if ctx.CheckSuite != nil && ctx.CheckSuite.DatabaseID != nil {
+				run.CheckSuite = &gh.CheckSuite{ID: clonePtr(ctx.CheckSuite.DatabaseID)}
+			}
 			if ctx.CheckSuite != nil && ctx.CheckSuite.App != nil {
 				run.App = &gh.App{ID: clonePtr(ctx.CheckSuite.App.DatabaseID)}
 			}
@@ -488,6 +492,9 @@ func cloneCheckRuns(in []*gh.CheckRun) []*gh.CheckRun {
 			app := *cr.App
 			app.ID = clonePtr(cr.App.ID)
 			out[len(out)-1].App = &app
+		}
+		if cr.CheckSuite != nil {
+			out[len(out)-1].CheckSuite = &gh.CheckSuite{ID: clonePtr(cr.CheckSuite.ID)}
 		}
 	}
 	return out

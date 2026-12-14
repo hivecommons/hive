@@ -108,6 +108,31 @@ type prWait struct {
 	// anyway (its review gate does not enforce, hivecommons/hive#19421);
 	// "" otherwise. The section then does not say the review holds the PR.
 	TrustedAuthorMerges string
+	// ChangeRequests are the standing change requests from writers. Every
+	// approve path refuses while one is open (hivecommons/hive#20067), so the
+	// section names who has to act instead of offering an approval.
+	ChangeRequests []ChangeRequestBlock
+}
+
+// standingChangeRequestsText names each reviewer with the commit they
+// reviewed and a link to the review.
+func standingChangeRequestsText(blocks []ChangeRequestBlock) string {
+	var b strings.Builder
+	b.WriteString("This pull request waits on a change request that still stands:\n\n")
+	for _, blk := range blocks {
+		b.WriteString("- @" + strings.TrimPrefix(blk.Reviewer, "@"))
+		if commit := strings.TrimSpace(blk.CommitID); commit != "" {
+			b.WriteString(" on `" + shortSHA(commit) + "`")
+		}
+		if u := strings.TrimSpace(blk.URL); u != "" {
+			b.WriteString(" ([review](" + u + "))")
+		} else {
+			b.WriteString(" (review " + strconv.FormatInt(blk.ReviewID, 10) + ")")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nThe reviewer re-reviews, or a maintainer dismisses the review if the request no longer applies. Approving here is refused until then.\n\n")
+	return b.String()
 }
 
 // renderPRReplyOptions is the section text for w; "" when the PR waits on
@@ -117,6 +142,7 @@ func renderPRReplyOptions(w prWait) string {
 		return ""
 	}
 	var b strings.Builder
+	standing := len(w.ChangeRequests) > 0
 	b.WriteString("**Your move:** ")
 	switch {
 	case w.Held:
@@ -131,20 +157,38 @@ func renderPRReplyOptions(w prWait) string {
 		if hold := strings.TrimSpace(w.TrustedAuthorMerges); hold != "" {
 			// The trusted-author lane's review gate does not enforce, so the
 			// verdict does not stop its merge (hivecommons/hive#19421).
-			b.WriteString(") asks a person a question, but the trusted-author lane will still merge this pull request once its checks are green. Add the `" + hold + "` label to stop it until the question is answered.\n\nReply on this PR with one of these:\n\n")
-			b.WriteString("- `" + ReviewHoldReleaseCommand + "` approves the current head and answers the question.\n")
+			b.WriteString(") asks a person a question, but the trusted-author lane will still merge this pull request once its checks are green. Add the `" + hold + "` label to stop it until the question is answered.\n\n")
+			if standing {
+				b.WriteString(standingChangeRequestsText(w.ChangeRequests))
+			} else {
+				b.WriteString("Reply on this PR with one of these:\n\n")
+				b.WriteString("- `" + ReviewHoldReleaseCommand + "` approves the current head and answers the question.\n")
+			}
 			break
 		}
 		b.WriteString(") holds this pull request for a person")
 		if w.Parked {
 			b.WriteString(", and it is parked for your decision")
 		}
-		b.WriteString(".\n\nReply on this PR with one of these:\n\n")
-		b.WriteString("- `" + ReviewHoldReleaseCommand + "` approves the current head and releases the hold. The other merge checks still apply.\n")
+		b.WriteString(".\n\n")
+		if standing {
+			b.WriteString(standingChangeRequestsText(w.ChangeRequests))
+		} else {
+			b.WriteString("Reply on this PR with one of these:\n\n")
+			b.WriteString("- `" + ReviewHoldReleaseCommand + "` approves the current head and releases the hold. The other merge checks still apply.\n")
+		}
 	default:
-		b.WriteString("this pull request is parked for your decision (`" + PRNeedsDecisionStageLabel + "`).\n\nReply on this PR with one of these:\n\n")
+		b.WriteString("this pull request is parked for your decision (`" + PRNeedsDecisionStageLabel + "`).\n\n")
+		if standing {
+			b.WriteString(standingChangeRequestsText(w.ChangeRequests))
+		} else {
+			b.WriteString("Reply on this PR with one of these:\n\n")
+		}
 	}
-	if w.Parked {
+	if standing {
+		b.WriteString("To send it back meanwhile:\n\n")
+	}
+	if w.Parked && !standing {
 		b.WriteString("- `/hive decision approve <why>` approves the current head, with your reason on the record.\n")
 	}
 	if w.HiveAuthored {
@@ -154,6 +198,10 @@ func renderPRReplyOptions(w prWait) string {
 	} else {
 		b.WriteString("- To ask for changes, leave a GitHub **Request changes** review. The hive does not push to a PR it did not open.\n")
 	}
+	if standing {
+		b.WriteString("\n`/hive help` lists every command.")
+		return b.String()
+	}
 	b.WriteString("\nA GitHub **Approve** review on the current head does the same as approving here, except on a PR you opened: GitHub refuses that. Only a trusted merger on this hive can approve. `/hive help` lists every command.")
 	return b.String()
 }
@@ -161,6 +209,15 @@ func renderPRReplyOptions(w prWait) string {
 // prWaitFor reads what the PR waits on a person for. An error means the
 // PR's reviews or comments could not be read to look for a release.
 func (c *Client) prWaitFor(ctx context.Context, owner, repo string, issue *gh.Issue, labels []string) (prWait, error) {
+	w, err := c.prWaitForHold(ctx, owner, repo, issue, labels)
+	if err != nil || (!w.Parked && !w.Held) {
+		return w, err
+	}
+	w.ChangeRequests, err = c.OpenChangeRequests(ctx, owner+"/"+repo, issue.GetNumber())
+	return w, err
+}
+
+func (c *Client) prWaitForHold(ctx context.Context, owner, repo string, issue *gh.Issue, labels []string) (prWait, error) {
 	w := prWait{
 		Parked:       labelPresent(labels, PRNeedsDecisionStageLabel),
 		HiveAuthored: c.isHiveAccount(issue.GetUser()) || labelPresent(labels, authorkind.Hive.Label()),

@@ -1,6 +1,9 @@
 package claims
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // ClaimedByPrefix is the namespace of the "who" modifier label,
 // `hive/claimed-by-<who>`. The stage family says WHERE an issue is; this
@@ -56,6 +59,33 @@ var backendNames = map[string]bool{
 // ignored.
 func IsBackendName(s string) bool {
 	return backendNames[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s), "@"))]
+}
+
+// MaxReplicaSuffix is the highest derived-replica index: config caps an
+// agent's replicas at config.MaxAgentReplicas (5), so a name ending in "-2" …
+// "-5" can be a materialized replica.
+const MaxReplicaSuffix = 5
+
+// ReplicaBase maps a materialized replica name to its lane base: the derived
+// names are "<base>-<index>" for index >= 2 (config.replicaAgentName). The
+// lane, not the individual replica, is the accountable party for a claim:
+// every replica of one lane shares the single `hive/claimed-by-<base>` label,
+// so a sibling can SEE the hold instead of each replica checking only its own
+// label (hivecommons/hive#21860). A name that is not replica-shaped is
+// returned unchanged. Callers that know the config should prefer
+// Config.BaseAgentName and use this only for a replica that has been scaled
+// out of the current config.
+func ReplicaBase(agent string) string {
+	s := strings.TrimSpace(agent)
+	i := strings.LastIndexByte(s, '-')
+	if i <= 0 || i == len(s)-1 {
+		return s
+	}
+	n, err := strconv.Atoi(s[i+1:])
+	if err != nil || n < 2 || n > MaxReplicaSuffix {
+		return s
+	}
+	return s[:i]
 }
 
 // ClaimedBySuffix derives the `hive/claimed-by-` suffix for a holder of the

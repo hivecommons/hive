@@ -852,6 +852,13 @@
     function evSentinelSparkline(series) {
       const weeks = (series && Array.isArray(series.weeks) ? series.weeks : []).map((wk) => ({ week: String((wk && wk.week) || ''), hits: Number(wk && wk.hits) || 0 }));
       if (!weeks.length) return '<div class="ev-empty">— no sentinel hits recorded in this window</div>';
+      // RFC #22969 S-15: a skin may switch the sentinel sparkline to
+      // another chart kind; the default (the per-week line below) renders
+      // exactly as before when the skin does not override it.
+      const skinned = typeof hiveChartSkin === 'function' && hiveChartSkin('evidence.sentinel', {
+        values: weeks.map((wk) => wk.hits)
+      }, { ariaLabel: 'Sentinel hits per ISO week' });
+      if (skinned) return skinned;
       const w = EV_SVG_W, h = 44, l = 4, r = 4, t = 6, b = 14;
       const pw = w - l - r, ph = h - t - b;
       const maxHits = Math.max(1, ...weeks.map((wk) => wk.hits));
@@ -1189,7 +1196,7 @@
       const scope = evWindowLabel() + (dto.repo ? ` · ${dto.repo}` : '');
       const windowHint = Number(dto.n) > 0 ? '' : evWindowHint(dto);
       card.setAttribute('aria-busy', evFetch ? 'true' : 'false');
-      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}<span class="ev-n" title="PRs (latest evidence bundle per PR) in this window">n=${Number(dto.n) || 0} PRs</span></div>${evWindowControls()}</div>`
+      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}${evHeadHelpMark()}<span class="ev-n" title="PRs (latest evidence bundle per PR) in this window">n=${Number(dto.n) || 0} PRs</span></div>${evWindowControls()}</div>`
         + evStatusHtml(true)
         + (windowHint ? `<div class="ev-note ev-window-hint">No PRs opened in this window${escapeHtml(windowHint)}.</div>` : '')
         + evPanel('outcome-by-author', 'Outcome by author kind', outcomeN, evOutcomesSvg(outcomes) + evOutcomesByModelHtml(dto.outcomes_by_author_model) + evControlArmHtml(dto.control_arm),
@@ -1213,6 +1220,13 @@
           'Shadow mode only records; no merge was held or blocked. Closed-without-merge is known only from backfilled records and the review-outcome ledger; a PR with no recorded outcome is shown as unknown rather than as open, and a revert only shows once the reverting PR is linked. Merged is not the same as correct.');
     }
 
+    // The card's "?" help mark, the same mark every section header carries:
+    // hover for one line, click for "How to read the Evidence card".
+    function evHeadHelpMark() {
+      return settingHelpMark('review-evidence', 'how-to-read-the-evidence-card', 'Evidence',
+        'What the review evidence recorded for pull requests in this window: how they landed, how well reviewers judged them, and whether the gates held. Each panel’s ⓘ explains that panel.'
+        + `<span class="section-help-tip-action">${DASHBOARD_HELP_CLICK_LINE}</span>`);
+    }
     // The selection a response answers: window query plus repo filter.
     function evSelectionKey() {
       return evWindowQuery() + '|' + (prtRepo || '');
@@ -1253,7 +1267,7 @@
       if (!card) return;
       const scope = evWindowLabel() + (prtRepo ? ` · ${prtRepo}` : '');
       card.setAttribute('aria-busy', evFetch ? 'true' : 'false');
-      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}</div>${evWindowControls()}</div>`
+      card.innerHTML = `<div class="prt-head"><div class="lc-window">🔬 Evidence · ${escapeHtml(scope)}${evHeadHelpMark()}</div>${evWindowControls()}</div>`
         + (evStatusHtml(false) || `<div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence for this window…</div>`);
     }
     function retryEvidenceSummary() {

@@ -44,7 +44,7 @@ func TestAgentCopilotConfigPaths_PerUIDFirst(t *testing.T) {
 
 // TestAgentCopilotConfigPaths_NoDuplicateSharedPath: when AgentHome resolves to
 // the same place the shared credential lives, the shared path must not be
-// appended twice. containsPath exists precisely to prevent that.
+// appended twice.
 func TestAgentCopilotConfigPaths_NoDuplicateSharedPath(t *testing.T) {
 	emptySharedPaths(t)
 	for _, backend := range []string{"claude", "copilot", "watsonx", ""} {

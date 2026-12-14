@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"os"
+
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/agent"
 )
@@ -20,6 +22,54 @@ func (p *GitHubProxy) SetTokenSink(sink UsageSink) {
 	p.tokenSink = sink
 }
 
+// SetToolResultWorkspaceRoot installs the root under which per-agent
+// workspaces live (<root>/<agent>). Oversized tool results on proxy-built
+// inference requests are spilled to <workspace>/.hive/tool-results/<sha256>.txt
+// (hivecommons/hive#22342). An empty root, an unresolvable agent, or a root
+// that is not absolute and traversal-free disables the spill; the translator
+// then truncates without one. Wired once at boot, before Start().
+func (p *GitHubProxy) SetToolResultWorkspaceRoot(root string) {
+	p.toolResultWorkspaceRoot = root
+}
+
+// newToolResultCompactor returns the compactor for one translated inference
+// request, or nil-safe zero-value fields when nothing is configured. The cap
+// follows the route's per-backend override, then the hive-wide
+// inference_resilience setting, then DefaultToolResultMaxBytes.
+func (p *GitHubProxy) newToolResultCompactor(route *InferenceRoute, agentName string) *toolResultCompactor {
+	maxBytes := 0
+	if route != nil {
+		maxBytes = route.ToolResultMaxBytes
+	}
+	if maxBytes <= 0 {
+		maxBytes = currentInferenceResilience().ToolResultMaxBytes
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultToolResultMaxBytes
+	}
+	return &toolResultCompactor{
+		maxBytes:  maxBytes,
+		workspace: p.toolResultWorkspace(agentName),
+		agent:     agentName,
+		logger:    p.logger,
+		warned:    &p.toolResultWarned,
+	}
+}
+
+// toolResultWorkspace resolves the agent's workspace directory, or "" when it
+// is unknown (no root, an unsafe name, or a directory that does not exist).
+func (p *GitHubProxy) toolResultWorkspace(agentName string) string {
+	ws, ok := agentWorkspacePath(p.toolResultWorkspaceRoot, agentName)
+	if !ok {
+		return ""
+	}
+	info, err := os.Stat(ws)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return ws
+}
+
 // SetAgentTokenSource wires the resolver from identified agent name to that
 // agent's hub-held scoped token (#1861). Wired once at boot, before Start(),
 // so no lock is needed on the read path.
@@ -34,6 +84,14 @@ func (p *GitHubProxy) SetAgentGitHubBudgetConfig(capForAgent func(agentName stri
 	if reserveFloor != nil {
 		p.githubReserveFloor = reserveFloor
 	}
+}
+
+// SetAgentGitHubBudgetIdentity installs the resolver that maps a replica
+// caller (scanner-2) to the budget bucket it spends from (scanner). With the
+// default identity, every caller name has its own hourly budget
+// (hivecommons/hive#21236).
+func (p *GitHubProxy) SetAgentGitHubBudgetIdentity(fn func(agentName string) string) {
+	p.githubBudgetKey = fn
 }
 
 func (p *GitHubProxy) SetAgentGitHubBudgetNudgeFunc(fn func(agentName, message string)) {

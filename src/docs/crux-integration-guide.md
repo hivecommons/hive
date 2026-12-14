@@ -387,7 +387,7 @@ The code of every slice lives in hive `src/crux` and reaches
 which the crux repository is the source of truth and hive pins a tagged
 release.
 
-| Concern | Hive today (`v5`) | After the cutover |
+| Concern | Hive today (`v5`/`v6`) | After the cutover |
 |---|---|---|
 | Where the code lives | `src/crux`, same module as hive; the crux repo is a generated copy | `hivecommons/crux` at a tag; hive depends on it like any consumer |
 | Running agents | in-process `crux.Runtime` behind `cmd/hive` (`agent_runtime.go`); no `crux serve` between hive and its agents | unchanged for hive's own agents — the work services are for *work*, not for hosting hive's agents |

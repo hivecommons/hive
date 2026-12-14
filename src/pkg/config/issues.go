@@ -53,8 +53,8 @@ type IssuesConfig struct {
 	// file path, and issues carrying sha-waived.
 	SHAHoldTrustedLabel *string `yaml:"sha_hold_trusted_label,omitempty" json:"sha_hold_trusted_label,omitempty"`
 	// LiftHiveHardSuppress enables the reconcile that lifts a `hold`/`blocked`
-	// label hive itself applied once a PR referencing the issue has merged
-	// since. Default true; a human-applied label is never lifted.
+	// label hive itself applied once the reason for the park lapses. Named
+	// blockers must settle. Default true; a human-applied label is never lifted.
 	LiftHiveHardSuppress *bool `yaml:"lift_hive_hard_suppress,omitempty" json:"lift_hive_hard_suppress,omitempty"`
 	// HardSuppressReconcileInterval is the reconcile cadence; see
 	// DefaultHardSuppressReconcileInterval.

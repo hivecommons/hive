@@ -21,7 +21,7 @@ func TestKioskModeWiring(t *testing.T) {
 		// Must out-specify theme.go's layoutGuardCSS, which forces the topbar visible with id specificity.
 		`html body.kiosk-mode #oc-topbar[id] { display: none !important; }`,
 		`body.kiosk-mode #hive-dashboard-root > [data-dashboard-section]:not(#activity-monitor-section) { display: none !important; }`,
-		`if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode())) openWelcomeDialog();`,
+		`if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode()) && !window.hiveOnboardingGateOpen) openWelcomeDialog();`,
 		`if (window.hiveKioskMode && window.hiveKioskMode()) return;`,
 		`if (!el._countdownWired && !(window.hiveKioskMode && window.hiveKioskMode())) {`,
 	} {

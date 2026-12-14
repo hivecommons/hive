@@ -64,6 +64,14 @@ type fakeFiler struct {
 	issues map[int]IssueOutcome
 	getErr error
 	gotten []int
+
+	// updates records UpdateIssue calls, closes records CloseIssue calls;
+	// updateErr and closeErr fail every call when set.
+	updates    []Issue
+	updateNums []int
+	updateErr  error
+	closes     []int
+	closeErr   error
 }
 
 func (f *fakeFiler) FindMarker(_ context.Context, marker string) (Existing, bool, error) {
@@ -80,7 +88,12 @@ func (f *fakeFiler) File(_ context.Context, issue Issue) (int, error) {
 		return 0, errors.New("create failed")
 	}
 	f.filed = append(f.filed, issue)
-	return 100 + len(f.filed) - 1, nil
+	number := 100 + len(f.filed) - 1
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = IssueOutcome{Open: true, Body: issue.Body}
+	return number, nil
 }
 
 func (f *fakeFiler) GetIssue(_ context.Context, number int) (IssueOutcome, bool, error) {
@@ -93,6 +106,34 @@ func (f *fakeFiler) GetIssue(_ context.Context, number int) (IssueOutcome, bool,
 		return IssueOutcome{Open: true}, true, nil
 	}
 	return out, true, nil
+}
+
+func (f *fakeFiler) UpdateIssue(_ context.Context, number int, issue Issue) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.updates = append(f.updates, issue)
+	f.updateNums = append(f.updateNums, number)
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = IssueOutcome{Open: true, Body: issue.Body}
+	return nil
+}
+
+func (f *fakeFiler) CloseIssue(_ context.Context, number int) error {
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	f.closes = append(f.closes, number)
+	out := f.issues[number]
+	out.Open = false
+	out.Ported = true
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = out
+	return nil
 }
 
 var t0 = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -269,6 +310,44 @@ func TestWatchRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWatchRun_ExcludePaths proves Options.ExcludePaths reaches Judge (#23217):
+// an upstream PR touching only excluded files the fork still carries is
+// skipped with the exclusion reason, and a mixed PR is filed listing only the
+// files that count.
+func TestWatchRun_ExcludePaths(t *testing.T) {
+	store := &memStore{state: State{}}
+	src := &fakeSource{items: []Item{
+		prItem(1, t0.Add(time.Hour), "macos/a.sh"),
+		prItem(2, t0.Add(2*time.Hour), "macos/b.sh", "a.go"),
+	}}
+	contents := &fakeContents{exists: map[string]bool{"macos/a.sh": true, "macos/b.sh": true, "a.go": true}}
+	filer := &fakeFiler{}
+	w := New(Options{Repo: "widgets", Upstream: testUpstream, Label: "upstream/port", ExcludePaths: []string{"macos/**"},
+		Now: func() time.Time { return t0.Add(72 * time.Hour) }},
+		src, contents, store, filer)
+	res, err := w.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Skipped, []string{RefPR(1)}) || !reflect.DeepEqual(res.Filed, []string{RefPR(2)}) {
+		t.Fatalf("Skipped/Filed = %v/%v, want [%s]/[%s]", res.Skipped, res.Filed, RefPR(1), RefPR(2))
+	}
+	rs := store.state["widgets"]
+	if rs == nil {
+		t.Fatal("no repo state saved")
+	}
+	rec, ok := rs.Record(RefPR(1))
+	if !ok || rec.Status != StatusSkipped || rec.Reason != ExcludedReason {
+		t.Errorf("%s record = %+v, want skipped with %q", RefPR(1), rec, ExcludedReason)
+	}
+	if len(filer.filed) != 1 {
+		t.Fatalf("filed %d issues, want 1", len(filer.filed))
+	}
+	if body := filer.filed[0].Body; !strings.Contains(body, "`a.go`") || strings.Contains(body, "macos/b.sh") {
+		t.Errorf("filed body must list a.go and not the excluded macos/b.sh:\n%s", body)
 	}
 }
 

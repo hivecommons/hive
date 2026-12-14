@@ -39,6 +39,12 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 	}
 	owner, name := c.splitRepo(pr.Repo)
 	repo := owner + "/" + name
+	if _, carried := c.CarriedIn(repo, pr.Number, pr.HeadSHA); carried {
+		// A carried PR gates nothing on its own: its stack PR's CI is what
+		// lands it (hivecommons/hive#22615). Unsettled, so the head's one
+		// re-run is still owed if the stack closes without merging.
+		return TransientCIRerunOutcome{Skipped: RerunSkippedCarried}, nil
+	}
 	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (transient CI triage)", repo, pr.Number, shortSHA(pr.HeadSHA))
 	if d := c.WritebackAllowed(repo, c.WritebackItemForPR(pr), writeback.KindCIRerun, preview); !d.Allowed {
 		return TransientCIRerunOutcome{Settled: true, Skipped: d.Reason}, nil
@@ -55,6 +61,11 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 		// Failed on a check no Actions run backs (an external CI), or it was
 		// already re-run by hand: nothing the hive can re-run.
 		return TransientCIRerunOutcome{Settled: true, Skipped: "no-failed-runs"}, nil
+	}
+	if saturated, queued := c.rerunQueueSaturated(ctx, owner, name); saturated {
+		// Unsettled: a later pass re-runs once the queue drains.
+		c.logger.Info("transient CI rerun deferred: runner queue saturated", "repo", repo, "pr", pr.Number, "queued", queued)
+		return TransientCIRerunOutcome{Skipped: RerunSkippedQueueSaturated}, nil
 	}
 	out := TransientCIRerunOutcome{Settled: true}
 	for _, run := range runs {

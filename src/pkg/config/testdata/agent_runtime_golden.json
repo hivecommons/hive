@@ -149,6 +149,11 @@
     },
     "pr_follow_up": {}
   },
+  "skills": {
+    "default": [
+      "company-context"
+    ]
+  },
   "Governor": {
     "ci": {},
     "Modes": {
@@ -198,6 +203,7 @@
           "CIFailureCooldown": ""
         },
         "PresenceWindow": "",
+        "Debounce": "",
         "ContributorGraceOnline": "",
         "ContributorGraceOffline": "",
         "AbandonAfter": "",
@@ -238,7 +244,9 @@
         "Hive": ""
       },
       "ReadyForReview": "",
-      "DecisionNeeded": ""
+      "DecisionNeeded": "",
+      "PriorityOrder": null,
+      "Priority": null
     },
     "Sensing": {
       "GHRatePatterns": [
@@ -365,6 +373,9 @@
       "headroom_source": "provider",
       "agents": {
         "supervisor": "premium"
+      },
+      "auth_failover": {
+        "enabled": false
       }
     },
     "provider_budget": {
@@ -432,6 +443,7 @@
     "acmm": {},
     "fleet_report": {},
     "claims": {},
+    "kick_no_progress": {},
     "question_autoclose": {},
     "review_gate": {}
   },
@@ -458,18 +470,25 @@
     "AppSignedCommits": null,
     "notifications": {},
     "attention": {},
+    "webhooks": {},
     "OAuthBaseURLOverride": "",
     "OAuthAPIURLOverride": ""
   },
   "GitLab": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Gitea": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Forgejo": {
     "URL": "",
@@ -499,9 +518,12 @@
         "mono": ""
       }
     },
+    "skins": {},
+    "onboarding": {},
     "issue_bands": {},
     "stage_tracker": {},
-    "sessions": {}
+    "sessions": {},
+    "effective_models": {}
   },
   "Data": {
     "MetricsDir": "/data/metrics",
@@ -512,7 +534,11 @@
     "AgentsDir": "/data/agent-configs",
     "NousDir": "/data/nous",
     "WorkflowsDir": "",
+    "SkinsDir": "",
     "SessionRetentionDays": null
+  },
+  "tokens": {
+    "wire_ledger": {}
   },
   "deployment": {},
   "Knowledge": {
@@ -550,7 +576,8 @@
       "MaxFacts": 0,
       "Priority": null,
       "MergeStrategy": "",
-      "MaxBytes": 0
+      "MaxBytes": 0,
+      "MMRLambda": 0
     },
     "BeadSynthesizer": {
       "Enabled": null,
@@ -618,6 +645,9 @@
     "ContributeSuspended": false,
     "activity": {},
     "ContributeWallEnabled": false,
+    "ContributeEvalEnabled": false,
+    "EvalJudgeModel": "",
+    "EvalJudgeMaxPerDay": 0,
     "ContributeWallRetentionDays": 0,
     "NPSEnabled": null,
     "NPSRelayURL": "",
@@ -654,6 +684,7 @@
     "ContributeRejectUnknownModels": false,
     "ContributeMinReasoningEffort": "",
     "ContributeRejectUnknownEffort": false,
+    "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
     "ContributeCooldownHours": 0,
@@ -670,7 +701,6 @@
     "StandbyModelTiers": null,
     "StandbyItemTiers": null,
     "StandbyAllowPrivateRepos": false,
-    "contribute_umbrella": {},
     "contribute_announcement": {},
     "DisabledRepos": null,
     "DisabledTiers": null,
@@ -735,7 +765,8 @@
   "Tracing": {},
   "debug": {},
   "network": {
-    "upstream_proxy": {}
+    "upstream_proxy": {},
+    "tunnel_egress": {}
   },
   "Mint": {
     "Enabled": false,
@@ -755,7 +786,9 @@
     "learning": {}
   },
   "intent": {},
-  "sentinel": {},
+  "sentinel": {
+    "auto_refine": {}
+  },
   "session_taint": {},
   "security": {},
   "evidence": {
@@ -786,6 +819,8 @@
     "spektacular": {
       "hub_executor": {}
     },
+    "openspec": {},
+    "speckit": {},
     "external": {
       "flue": {
         "enabled": false
@@ -812,13 +847,14 @@
   "swarm": {},
   "autonomy": {},
   "review": {
+    "analysis_factcheck": {},
     "severity": {},
     "backlog": {},
-    "analysis_factcheck": {},
     "contributor_prs": {},
+    "own_threads": {},
+    "preflight": {},
     "recommendations": {},
-    "plan_match": {},
-    "preflight": {}
+    "plan_match": {}
   },
   "auto_merge": {
     "bot_takeover": {},
@@ -827,6 +863,10 @@
     "trusted_authors": {},
     "contributor_lane": {},
     "contributor_tier": {},
+    "fork_prs": {
+      "ok_to_test": {},
+      "rehome": {}
+    },
     "decision_gate": {},
     "merge_train": {},
     "native_merge_queue": {},
@@ -845,24 +885,28 @@
   },
   "customers": {
     "inference": {},
+    "mention_search": {},
     "avatars": {},
     "hub_import": {},
-    "profile_fill": {},
     "enrichment": {
       "gitdm": {},
       "devstats": {},
       "crowddev": {}
     },
-    "mention_search": {}
+    "profile_fill": {}
   },
   "ask": {
     "kapa": {},
-    "limits": {}
+    "limits": {},
+    "discord": {}
   },
   "duplicate_sweep": {},
   "good_first_issue": {},
   "supersession_sweep": {},
   "shared_ci_rerun": {},
+  "consolidator": {
+    "stack_prs": {}
+  },
   "search": {},
   "scanner": {},
   "upstream_watch": {},

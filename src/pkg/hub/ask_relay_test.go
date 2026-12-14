@@ -142,24 +142,48 @@ func TestHubAskRelayNoneTurnsTheRelayOff(t *testing.T) {
 	if _, r := relayDo(s, "hosted-a", "hosted-a", `{"question":"q?"}`); r.Outcome != askai.OutcomeRelayDisabled {
 		t.Fatalf("relay none: %+v", r)
 	}
-	t.Setenv(config.EnvAskRelayHives, config.AskRelayRegistered)
-	s2, logs := newAskTestHub(t, true, up)
-	mkHostedHive(t, "hosted-a")
-	if _, r := relayDo(s2, "hosted-a", "hosted-a", `{"question":"q?"}`); r.Outcome != askai.OutcomeOK {
-		t.Fatalf("registered behaves as hosted: %+v", r)
-	}
-	if w, r := relayDo(s2, "byo-bob--x", "byo-bob--x", `{"question":"q?"}`); w.Code != http.StatusUnauthorized && r.Outcome != askai.OutcomeRelayDisabled {
-		t.Fatalf("self-hosted on registered: %d %+v", w.Code, r)
-	}
-	if !strings.Contains(logs.String(), "relay for registered self-hosted hives is not served yet") && !registeredWarned() {
-		t.Fatalf("no registered-mode warning:\n%s", logs)
-	}
 }
 
-// registeredWarned reports whether the once-only warning already fired in an
-// earlier test of this process.
-func registeredWarned() bool {
-	fired := true
-	registeredRelayWarnOnce.Do(func() { fired = false })
-	return fired
+// With the default (hosted) scope a self-hosted hive is refused; with
+// registered it is served under the lower hourly cap, still honoring the
+// disable list, and no vendor credential is in the answer.
+func TestHubAskRelayRegisteredServesSelfHostedHives(t *testing.T) {
+	const q = `{"question":"q?"}`
+	up := &relayFakeUpstream{}
+	hosted, _ := newAskTestHub(t, true, up)
+	if w, r := relayDo(hosted, "selfhost-a", "selfhost-a", q); w.Code != http.StatusOK || r.Outcome != askai.OutcomeRelayDisabled {
+		t.Fatalf("hosted scope must refuse a self-hosted hive: %d %+v", w.Code, r)
+	}
+
+	t.Setenv(config.EnvAskRelayHives, config.AskRelayRegistered)
+	t.Setenv(config.EnvAskRelayDisabledHives, "selfhost-off")
+	t.Setenv(config.EnvAskLimitRegisteredHivePerHour, "1")
+	s, logs := newAskTestHub(t, true, up)
+	mkHostedHive(t, "hosted-a")
+	if _, r := relayDo(s, "hosted-a", "hosted-a", q); r.Outcome != askai.OutcomeOK {
+		t.Fatalf("hosted hive on registered scope: %+v", r)
+	}
+	if w, _ := relayDo(s, "selfhost-b", "selfhost-a", q); w.Code != http.StatusUnauthorized {
+		t.Fatalf("another hive's bearer: %d", w.Code)
+	}
+	if _, r := relayDo(s, "selfhost-off", "selfhost-off", q); r.Outcome != askai.OutcomeRelayDisabled {
+		t.Fatalf("disabled self-hosted hive: %+v", r)
+	}
+	w, r := relayDo(s, "selfhost-a", "selfhost-a", q)
+	if r.Outcome != askai.OutcomeOK {
+		t.Fatalf("registered self-hosted hive: %d %+v", w.Code, r)
+	}
+	if strings.Contains(w.Body.String(), askTestKey) || strings.Contains(w.Body.String(), askTestProject) || strings.Contains(w.Body.String(), askTestIntegration) {
+		t.Fatalf("relay response carries vendor material: %s", w.Body)
+	}
+	if _, r := relayDo(s, "selfhost-a", "selfhost-a", q); r.Outcome != askai.OutcomeRateLimited {
+		t.Fatalf("registered hive hourly cap: %+v", r)
+	}
+	// The lower cap is per hive; a hosted hive keeps its own.
+	if _, r := relayDo(s, "hosted-a", "hosted-a", q); r.Outcome != askai.OutcomeOK {
+		t.Fatalf("hosted hive charged the registered cap: %+v", r)
+	}
+	if !strings.Contains(logs.String(), "hive=selfhost-a") {
+		t.Fatalf("no audit line for the self-hosted hive:\n%s", logs)
+	}
 }

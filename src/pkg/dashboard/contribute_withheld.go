@@ -72,6 +72,12 @@ const (
 	// withheldReasonAssignedToOther: the issue is assigned to someone else and
 	// the skip-assigned toggle is on.
 	withheldReasonAssignedToOther = "assigned_to_other"
+	// withheldReasonLiveGate: the live assign gate refused this issue on a
+	// recent forge read (a hold, a lost triage label, a closed issue, a skip
+	// label added since the snapshot, or a failed read) and the remembered
+	// refusal is still in force, so selection skips it without another read.
+	// The value is the filtered-map key the gate already counted under.
+	withheldReasonLiveGate = filterLiveGate
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -85,6 +91,7 @@ var withheldReasonLabels = map[string]string{
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed by a merged pull request; the issue is still open — close it or say what remains",
 	contributorAdmissionReasonMergedPRClaim:     "Fixed by a merged pull request; waiting for the issue to be closed",
+	contributorAdmissionReasonClosesOnNextRun:   "Waiting for the repository's workflow, which closes it after its next passing run",
 	contributorAdmissionReasonIssueChurn:        "Too many pull requests on one issue — needs maintainer triage",
 	contributorAdmissionReasonWorkflowBlocked:   "Workflow label: blocked",
 	contributorAdmissionReasonLabelSkipped:      "Contribute skip label",
@@ -107,6 +114,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonInFlight:                      "Already in flight",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
+	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -135,6 +143,7 @@ var withheldReasonTags = map[string]string{
 	contributorAdmissionReasonIssueClaim:        "Claimed by someone",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed, still open",
 	contributorAdmissionReasonMergedPRClaim:     "Merged PR covers it",
+	contributorAdmissionReasonClosesOnNextRun:   "Workflow closes it",
 	contributorAdmissionReasonIssueChurn:        "Several PRs merged",
 	contributorAdmissionReasonWorkflowBlocked:   "Blocked",
 	contributorAdmissionReasonLabelSkipped:      "Skip label",
@@ -157,6 +166,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonInFlight:                      "Agent working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
+	withheldReasonLiveGate:                      "Live check refused",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
@@ -257,6 +267,7 @@ func isConvergenceWithheldReason(reason string) bool {
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonMergedClaimStale,
 		contributorAdmissionReasonMergedPRClaim,
+		contributorAdmissionReasonClosesOnNextRun,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
@@ -272,7 +283,8 @@ func isConvergenceWithheldReason(reason string) bool {
 		withheldReasonFailureCooldown,
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
-		withheldReasonAssignedToOther:
+		withheldReasonAssignedToOther,
+		withheldReasonLiveGate:
 		return false
 	}
 	// What remains is the convergence vocabulary: dependency_blocked,
@@ -399,8 +411,19 @@ func withheldNoWorkVerdictItem(c withheldCandidate, rec noWorkVerdictRecord) Adm
 	if rec.NeedsDecision {
 		item.Reason = completionVerdictNeedsDecision
 		item.Detail = "Waiting on a maintainer decision"
+		if rec.OwnerAction {
+			item.Detail = "Waiting on a one-shot owner action (re-nudged on a cadence)"
+		}
 		if rec.Reason != "" {
-			item.Detail = fmt.Sprintf("Waiting on a maintainer decision: %s", rec.Reason)
+			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
+		}
+		return item
+	}
+	if rec.AwaitsNextRun {
+		item.Reason = contributorAdmissionReasonClosesOnNextRun
+		item.Detail = "Waiting for the next green run to confirm the fix"
+		if rec.Reason != "" {
+			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
 		}
 		return item
 	}
@@ -500,6 +523,16 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 		item.ClaimURL = d.claim.PRURL
 		item.ClaimAuthor = d.claim.PRAuthor
 		item.Detail = mergedPRClaimDetail(d.claim, time.Now())
+		return item
+	case contributorAdmissionReasonClosesOnNextRun:
+		item := newWithheldItem(c, d.reason)
+		item.ClaimURL = d.claim.PRURL
+		item.ClaimAuthor = d.claim.PRAuthor
+		item.Detail = "Fixed by " + mergedClaimBy(d.claim) + "; its workflow closes it after the next run passes"
+		if d.claim.PRURL == "" && !d.claim.MergedPR {
+			// A maintainer's `/hive wait-for-run`, no merged fix (#22381).
+			item.Detail = "A maintainer decided to leave it for its workflow, which closes it after the next run passes"
+		}
 		return item
 	case contributorAdmissionReasonCoveringPRStalled:
 		// The covering PR came from the ledger (claim) or the live link

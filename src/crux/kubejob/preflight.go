@@ -127,6 +127,14 @@ func (o Options) scheduleTimeout() time.Duration {
 	return DefaultScheduleTimeout
 }
 
+// startGrace is Options.StartGrace with the default applied.
+func (o Options) startGrace() time.Duration {
+	if o.StartGrace > 0 {
+		return o.StartGrace
+	}
+	return DefaultStartGrace
+}
+
 // validatePreflight reports the preflight and schedule-timeout settings that
 // could not run.
 func (o Options) validatePreflight() error {
@@ -141,7 +149,7 @@ func (o Options) validatePreflight() error {
 	for _, f := range []struct {
 		name string
 		d    time.Duration
-	}{{"preflight timeout", o.PreflightTimeout}, {"preflight total timeout", o.PreflightTotalTimeout}, {"preflight retry delay", o.PreflightRetryDelay}, {"schedule timeout", o.ScheduleTimeout}} {
+	}{{"preflight timeout", o.PreflightTimeout}, {"preflight total timeout", o.PreflightTotalTimeout}, {"preflight retry delay", o.PreflightRetryDelay}, {"schedule timeout", o.ScheduleTimeout}, {"start grace", o.StartGrace}} {
 		if f.d < 0 {
 			return errors.New("kubejob: " + f.name + " must not be negative")
 		}
@@ -213,9 +221,30 @@ const (
 	EventWaitingForNode = "waiting_for_node"
 	// EventScheduled: the pod no longer waits for a node; Node is where it landed.
 	EventScheduled = "scheduled"
-	// EventNodeRetry: a preflight failed on Node and the Job is being
-	// re-created on another; Detail is the preflight's failure line.
+	// EventNodeRetry: a preflight failed on Node, or the pod never started
+	// there (job_never_started, #22507), and the Job is being re-created on
+	// another; Detail is the failure line.
 	EventNodeRetry = "node_retry"
+	// EventWaitingForStart: the pod is placed on Node but its sandbox has not
+	// started; Detail is the pod phase, PodReadyToStartContainers and the last
+	// waiting reason (hivecommons/hive#22253).
+	EventWaitingForStart = "waiting_for_start"
+	// EventStarted: the placed pod's sandbox started, so a waiting-for-start
+	// state can be cleared.
+	EventStarted = "started"
+	// EventStartExtended: the pod on Node passed the start grace while
+	// pulling its images, so the grace is extended to its cap (#22507);
+	// Detail is the pod-start detail.
+	EventStartExtended = "start_extended"
+	// EventNodeAvoided: Node failed job_never_started often enough that the
+	// per-node circuit breaker keeps kicks off it for a while (#22507).
+	EventNodeAvoided = "node_avoided"
+	// EventNeverStartedRetry: the pod on Node never started
+	// (job_never_started) and the kick is being retried on another node, so
+	// the sick node is reported even when the retry succeeds; Detail is the
+	// stable pod-start detail and Message the failure line. EventNodeRetry is
+	// sent as well.
+	EventNeverStartedRetry = "never_started_retry"
 )
 
 // Event is one thing worth surfacing while a Job runs.
@@ -223,6 +252,8 @@ type Event struct {
 	Kind   string
 	Node   string
 	Detail string
+	// Message is the failure line, set on EventNeverStartedRetry.
+	Message string
 }
 
 func (l *Launcher) emit(e Event) {

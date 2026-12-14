@@ -41,9 +41,17 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if pr.GetDraft() {
 		return reject("draft")
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reject(reason)
+	}
 	labels := hgithub.ExtractPRLabels(pr.Labels)
 	if !hasLabel(labels, label) {
 		return AutoMergeSweepEvent{}, "label-removed", nil
+	}
+	if reason, err := c.filedForHelpGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {
 		return AutoMergeSweepEvent{}, reason, nil
@@ -173,12 +181,18 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	// A hold on an issue the PR closes outranks the merger queue, as a hold
 	// on the PR does.
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
 	} else if linkedReason != "" {
 		return reject(linkedReason)
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 
 	// Approval desk (RFC #4000) for the trusted human merge-queue lane.
@@ -196,6 +210,10 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 		HeadSHA:     headSHA,
 	}); !allow {
 		return AutoMergeSweepEvent{}, deskReason, nil
+	}
+
+	if skip, reason := c.emptyDiffMergeSkip(ctx, owner, repo, pr); skip {
+		return AutoMergeSweepEvent{}, reason, nil
 	}
 
 	requiredNative, integrationReason, integrationErr := c.routeIntegrationMerge(ctx, pr, mergeClaim)

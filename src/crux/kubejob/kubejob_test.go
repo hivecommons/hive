@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/podlint"
 	"github.com/hivecommons/hive/crux/sandbox"
 )
 
@@ -77,6 +78,11 @@ type fakeAPI struct {
 	logGets      int
 	podListGets  int
 	jobCreations int
+	// eventLists is the body per pod-events GET (the start grace's pull
+	// progress, #22507); empty serves no events. eventsForbidden answers 403.
+	eventLists      []string
+	eventGets       int
+	eventsForbidden bool
 }
 
 // pick returns the i-th entry of a script, repeating the last.
@@ -190,6 +196,11 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			if err := json.Unmarshal(body, &m); err != nil {
 				t.Errorf("manifest is not JSON: %v", err)
 			}
+			// Every Job any test sends must keep the pod-spec invariants
+			// (hivecommons/hive#22928), whatever the test itself asserts.
+			for _, v := range podlint.Check(m) {
+				t.Errorf("created Job breaks a pod-spec invariant: %s", v)
+			}
 			f.created = m
 			f.createdAll = append(f.createdAll, m)
 			f.jobCreations++
@@ -240,6 +251,15 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 				body = pick(f.logs, f.logGets, "")
 				f.logGets++
 			}
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
+			if f.eventsForbidden {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"events is forbidden"}`))
+				return
+			}
+			body := pick(f.eventLists, f.eventGets, `{"items":[]}`)
+			f.eventGets++
 			_, _ = w.Write([]byte(body))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/serviceaccounts/"):
 			if f.saForbidden {
@@ -310,6 +330,9 @@ func newLauncher(srv *httptest.Server, opts Options) *Launcher {
 		TokenPath:  filepath.Join("/nonexistent", "token"),
 		Now:        func() time.Time { return time.Unix(1700000000, 0) },
 		PodName:    testSelfPod,
+		// Each test gets its own breaker: the process-wide one would carry
+		// one test's job_never_started failures into the next.
+		Breaker: NewNodeBreaker(),
 	}
 }
 
@@ -561,6 +584,44 @@ func TestManifestShape(t *testing.T) {
 	for _, leak := range []string{"GITHUB_TOKEN", "MY_SECRET", "leak"} {
 		if strings.Contains(m, leak) {
 			t.Errorf("credential-shaped env %q reached the Job manifest:\n%s", leak, m)
+		}
+	}
+}
+
+func TestManifestMountsEachClaimOnce(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{
+		WorkspaceClaim: "hive-data",
+		ExtraVolumes: []VolumeMount{
+			// The venv-cache shape: the workspace claim again, at its own
+			// subPath (#21499). It must ride the workspace volume, not add a
+			// second volume for the same claim.
+			{Name: "hive-venv-cache", Claim: "hive-data", MountPath: "/data/cache/sandbox-venvs", SubPath: "cache/sandbox-venvs"},
+			{Name: "compile-cache", Claim: "compile-cache", MountPath: "/cache", ReadOnly: true},
+			{Claim: "compile-cache", MountPath: "/also-cache"},
+		},
+	})
+	if _, err := l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123")); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, _ := json.Marshal(api.created)
+	m := string(raw)
+	if got := strings.Count(m, `"claimName":"hive-data"`); got != 1 {
+		t.Fatalf("workspace claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	if got := strings.Count(m, `"claimName":"compile-cache"`); got != 1 {
+		t.Fatalf("compile-cache claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	for _, want := range []string{
+		`"mountPath":"/data/cache/sandbox-venvs","name":"workspace","readOnly":false,"subPath":"cache/sandbox-venvs"`,
+		`"mountPath":"/cache","name":"compile-cache","readOnly":true`,
+		`"mountPath":"/also-cache","name":"compile-cache","readOnly":false`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("manifest missing %s\n%s", want, m)
 		}
 	}
 }
@@ -1277,5 +1338,29 @@ func TestNetworkHostAndDefaultManifests(t *testing.T) {
 		if host := network == NetworkHost; (podSpec["hostNetwork"] == true) != host || (podSpec["dnsPolicy"] == "ClusterFirstWithHostNet") != host {
 			t.Fatalf("network %q: hostNetwork=%v dnsPolicy=%v", network, podSpec["hostNetwork"], podSpec["dnsPolicy"])
 		}
+	}
+}
+
+func TestManifestMountsOnlyTheVenvCacheEntry(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{
+		WorkspaceClaim: "hive-data",
+		VenvCache:      &VolumeMount{Name: "hive-venv-cache", Claim: "hive-data", MountPath: "/data/cache/sandbox-venvs", SubPath: "cache/sandbox-venvs"},
+	})
+	spec := specFor("/data/agents/sandbox/deps-123")
+	spec.VenvEntryDir = "/data/cache/sandbox-venvs/abc123"
+	if _, err := l.Run(context.Background(), spec); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, _ := json.Marshal(api.created)
+	m := string(raw)
+	if want := `"mountPath":"/data/cache/sandbox-venvs/abc123","name":"workspace","readOnly":false,"subPath":"cache/sandbox-venvs/abc123"`; !strings.Contains(m, want) {
+		t.Errorf("manifest missing %s\n%s", want, m)
+	}
+	if strings.Contains(m, `"mountPath":"/data/cache/sandbox-venvs"`) {
+		t.Errorf("cache root mounted:\n%s", m)
 	}
 }

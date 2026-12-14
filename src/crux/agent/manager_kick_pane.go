@@ -109,8 +109,12 @@ func stripExplainLines(pane string) string {
 //
 // Copilot CLI 1.0.88 collapses its footer to "◉ Working - autopilot esc
 // interrupt" mid-turn (no "to", no ellipsis), so that shape is matched too.
+// Copilot CLI 1.0.118 rotates the spinner glyph ("◎ Working") and swaps the
+// hint for "ctrl+c interrupt"; panesignal.ShowsCopilotBusyFooter covers both
+// (#23126).
 func paneShowsActiveWork(pane string) bool {
 	return paneShowsBusyFooter(pane) ||
+		panesignal.ShowsCopilotBusyFooter(pane) ||
 		strings.Contains(pane, cliWorkingMarker) ||
 		strings.Contains(pane, cliActiveCounterMarker) ||
 		strings.Contains(pane, "Working…") ||

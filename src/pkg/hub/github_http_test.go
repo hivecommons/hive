@@ -150,7 +150,9 @@ func TestHubGHRateLimitsEndpointShape(t *testing.T) {
 	t.Setenv(hubGitHubAppIDEnv, "")
 	t.Setenv(hubGitHubInstallationIDEnv, "")
 	t.Setenv(hubGitHubAppKeyFileEnv, "")
-	t.Setenv(hubGitHubTokenEnv, "")
+	t.Setenv(hubGitHubTokenEnv, "test-token")
+	resetHubGitHubRateLimitBackoffForTest()
+	t.Cleanup(resetHubGitHubRateLimitBackoffForTest)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/rate_limit" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
@@ -178,5 +180,78 @@ func TestHubGHRateLimitsEndpointShape(t *testing.T) {
 		if _, ok := got[key]; !ok {
 			t.Fatalf("missing %s in %v", key, got)
 		}
+	}
+}
+
+// #22976: with no GitHub credential the hub must not call /rate_limit at all,
+// and tells the dashboard to hide the panel.
+func TestHubGHRateLimitsNoCredentialSkipsGitHub(t *testing.T) {
+	t.Setenv(hubGitHubAppIDEnv, "")
+	t.Setenv(hubGitHubInstallationIDEnv, "")
+	t.Setenv(hubGitHubAppKeyFileEnv, "")
+	t.Setenv(hubGitHubTokenEnv, "")
+	resetHubGitHubRateLimitBackoffForTest()
+	t.Cleanup(resetHubGitHubRateLimitBackoffForTest)
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer api.Close()
+	oldBase := githubAPIBase
+	githubAPIBase = api.URL
+	t.Cleanup(func() { githubAPIBase = oldBase })
+
+	srv := &HubServer{logger: slog.Default()}
+	rec := httptest.NewRecorder()
+	srv.handleGHRateLimits(rec, httptest.NewRequest(http.MethodGet, "/api/gh-rate-limits", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got["available"] != false {
+		t.Fatalf("available = %v, want false (body %s)", got["available"], rec.Body.String())
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("GitHub called %d times without a credential, want 0", n)
+	}
+}
+
+// #22976: a failed /rate_limit call is not retried until the backoff passes.
+func TestHubGHRateLimitsFailureBacksOff(t *testing.T) {
+	t.Setenv(hubGitHubAppIDEnv, "")
+	t.Setenv(hubGitHubInstallationIDEnv, "")
+	t.Setenv(hubGitHubAppKeyFileEnv, "")
+	t.Setenv(hubGitHubTokenEnv, "test-token")
+	resetHubGitHubRateLimitBackoffForTest()
+	t.Cleanup(resetHubGitHubRateLimitBackoffForTest)
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer api.Close()
+	oldBase := githubAPIBase
+	githubAPIBase = api.URL
+	t.Cleanup(func() { githubAPIBase = oldBase })
+
+	now := time.Now()
+	if _, err := hubGitHubRateLimitsWithBackoff(context.Background(), now); err == nil {
+		t.Fatal("first call: want error from 403")
+	}
+	if _, err := hubGitHubRateLimitsWithBackoff(context.Background(), now.Add(time.Minute)); err == nil {
+		t.Fatal("call inside backoff: want cached error")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("GitHub calls inside backoff = %d, want 1", n)
+	}
+	if _, err := hubGitHubRateLimitsWithBackoff(context.Background(), now.Add(hubGitHubRateLimitFailureBackoff+time.Second)); err == nil {
+		t.Fatal("call after backoff: want error from 403")
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("GitHub calls after backoff = %d, want 2", n)
 	}
 }

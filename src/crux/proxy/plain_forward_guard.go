@@ -134,8 +134,8 @@ func plainForwardDenyReason(address string) string {
 // allowPrivateForward choice, so the policy stays a property of the
 // deployment, not of the request.
 var (
-	guardedPlainForwardTransport   = newPlainForwardTransport(true)
-	unguardedPlainForwardTransport = newPlainForwardTransport(false)
+	guardedPlainForwardTransport   = newPlainForwardTransport(true, nil)
+	unguardedPlainForwardTransport = newPlainForwardTransport(false, nil)
 )
 
 // guardedMarkDialer is markDialer with the destination check layered into the
@@ -175,14 +175,19 @@ func (p *GitHubProxy) tunnelDialer(timeout time.Duration) *net.Dialer {
 // agent-named destination and evaluate the wrong peer — and replaces the dialer so every plain forward is SO_MARKed like the proxy's
 // other upstream dials — without the mark, forwarding `http://host:443` dials
 // :443 and the forced-egress redirect sends it straight back into this proxy —
-// and, when guarded, destination-checked at resolution time.
-func newPlainForwardTransport(guard bool) *http.Transport {
+// and, when guarded, destination-checked at resolution time. A non-nil pol
+// (the opt-in operator policy, tunnel_egress_policy.go) is layered on the same
+// Control hook; the shared transports pass nil.
+func newPlainForwardTransport(guard bool, pol *tunnelEgressPolicy) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		dialer := markDialer(upstreamDialTimeout)
 		if guard {
 			dialer = guardedMarkDialer(upstreamDialTimeout)
+		}
+		if pol != nil {
+			dialer = pol.wrapDialer(dialer, address)
 		}
 		return dialer.DialContext(ctx, network, address)
 	}
@@ -194,6 +199,9 @@ func newPlainForwardTransport(guard bool) *http.Transport {
 // GitHubProxy built as a struct literal (tests, embedders) is protected
 // without opting in.
 func (p *GitHubProxy) plainForwardTransport() http.RoundTripper {
+	if pol := p.tunnelPolicy.Load(); pol != nil {
+		return pol.transport
+	}
 	if p.allowPrivateForward {
 		return unguardedPlainForwardTransport
 	}

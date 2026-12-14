@@ -48,6 +48,9 @@ const workflowApprovalCacheTTL = 90 * time.Second
 type workflowApprovalEntry struct {
 	at  time.Time
 	val *PRWorkflowApproval
+	// startup is the same listing's startup_failure runs
+	// (hivecommons/hive#22916).
+	startup []PRWorkflowStartupFailure
 }
 
 var workflowApprovalCache sync.Map // repo@sha → workflowApprovalEntry
@@ -82,14 +85,22 @@ func evictStaleWorkflowApprovals(now time.Time) {
 // ones gated on approval. It returns nil when none are, or when the listing
 // failed: absence of evidence is not evidence.
 func (c *Client) workflowRunsAwaitingApproval(ctx context.Context, repo, sha string) *PRWorkflowApproval {
+	approval, _ := c.headWorkflowRunsProbe(ctx, repo, sha)
+	return approval
+}
+
+// headWorkflowRunsProbe lists the head's workflow runs once per head per
+// window and derives both the approval-gated runs and the runs that failed
+// to start from that one listing. Both are nil when the listing failed.
+func (c *Client) headWorkflowRunsProbe(ctx context.Context, repo, sha string) (*PRWorkflowApproval, []PRWorkflowStartupFailure) {
 	if c == nil || c.client == nil || strings.TrimSpace(sha) == "" {
-		return nil
+		return nil, nil
 	}
 	key := repo + "@" + sha
 	evictStaleWorkflowApprovals(time.Now())
 	if cached, ok := workflowApprovalCache.Load(key); ok {
 		if e, ok := cached.(workflowApprovalEntry); ok && time.Since(e.at) < workflowApprovalCacheTTL {
-			return e.val
+			return e.val, e.startup
 		}
 	}
 	owner, name := c.splitRepo(repo)
@@ -99,11 +110,12 @@ func (c *Client) workflowRunsAwaitingApproval(ctx context.Context, repo, sha str
 	})
 	if err != nil || runs == nil {
 		c.logger.Debug("failed to list workflow runs for head", "repo", repo, "sha", sha, "error", err)
-		return nil
+		return nil, nil
 	}
 	val := workflowApprovalFromRuns(runs.WorkflowRuns, time.Now().UTC())
-	workflowApprovalCache.Store(key, workflowApprovalEntry{at: time.Now(), val: val})
-	return val
+	startup := workflowStartupFailuresFromRuns(runs.WorkflowRuns)
+	workflowApprovalCache.Store(key, workflowApprovalEntry{at: time.Now(), val: val, startup: startup})
+	return val, startup
 }
 
 // workflowApprovalFromRuns is the pure half: the approval-gated subset of a

@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
@@ -43,8 +46,14 @@ type pushHarness struct {
 	configErr     error
 	// crs and crsErr answer the open change-request listing of the
 	// person's-PR check (#20631).
-	crs    []forge.ChangeRequest
-	crsErr error
+	crs         []forge.ChangeRequest
+	crsErr      error
+	remoteHead  string
+	headErr     error
+	shallow     string
+	history     string
+	historyErr  error
+	ancestorErr error
 }
 
 func newPushHarness(t *testing.T) *pushHarness {
@@ -52,6 +61,9 @@ func newPushHarness(t *testing.T) *pushHarness {
 	t.Setenv(forgejoTestTokenEnv, forgePushTestToken)
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 	h := &pushHarness{relayHarness: newRelayHarness(t), checkout: t.TempDir()}
+	h.remoteHead = "abcdef0123456789abcdef0123456789abcdef01"
+	h.shallow = "false\n"
+	h.history = forgePushTestSHA + "\x00worker\x00worker@" + gitidentity.BotEmailDomain() + "\x00worker\x00worker@" + gitidentity.BotEmailDomain() + "\x00"
 	uid := os.Getuid()
 	h.relay.withPushRelay(func(agent string, fileUID int) error {
 		if agent != "worker" || fileUID != uid {
@@ -76,15 +88,31 @@ func newPushHarness(t *testing.T) *pushHarness {
 	forgePushExec = func(_ context.Context, dir string, env []string, args ...string) (string, error) {
 		h.calls = append(h.calls, gitCall{dir: dir, env: env, args: args})
 		switch args[0] {
+		case "ls-remote":
+			if h.headErr != nil {
+				return "", h.headErr
+			}
+			if h.remoteHead == "" {
+				return "", nil
+			}
+			return h.remoteHead + "\trefs/heads/fix-1\n", nil
 		case "rev-parse":
+			if strings.Contains(strings.Join(args, " "), "--is-shallow-repository") {
+				return h.shallow, nil
+			}
 			if strings.Contains(strings.Join(args, " "), "--git-common-dir") {
 				return commonDir + "\nsha1\n", nil
 			}
 			return "0123456789abcdef0123456789abcdef01234567\n", nil
 		case "log":
+			if len(args) > 1 && args[1] == "-z" {
+				return h.history, h.historyErr
+			}
 			return h.log, h.logErr
 		case "config":
 			return h.configListing, h.configErr
+		case "merge-base":
+			return "", h.ancestorErr
 		case "push":
 			if h.pushErr != nil {
 				return "! [rejected] fix-1 -> fix-1 (non-fast-forward)\n", h.pushErr
@@ -155,6 +183,85 @@ func TestForgeRelayPushesBranchToForgeRemote(t *testing.T) {
 		t.Errorf("resp = %+v", resp)
 	}
 	assertExists(t, path, false)
+}
+
+// A Gitea-only hive serves push-requests the same way (#22079): the branch
+// goes to the gitea block's instance with the gitea token, scoped to that
+// remote, and the default branch and open pull requests the relay checks are
+// read from Gitea's REST API with the same token.
+func TestForgeRelayPushesBranchToGiteaRemote(t *testing.T) {
+	realDef, realCRs := forgeRepoDefaultBranch, forgeRepoOpenChangeRequests
+	h := newPushHarness(t)
+	forgeRepoDefaultBranch, forgeRepoOpenChangeRequests = realDef, realCRs
+
+	const giteaTokenEnv, giteaToken = "HIVE_TEST_GITEA_PUSH_TOKEN", "gt-push-token"
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s: the push relay only reads the forge", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/repos/acme/widgets":
+			_, _ = w.Write([]byte(`{"name": "widgets", "full_name": "acme/widgets", "default_branch": "main", "owner": {"login": "acme"}}`))
+		case "/api/v1/repos/acme/widgets/pulls":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(giteaTokenEnv, giteaToken)
+	h.cfg.Project.Forge = config.ForgeGitea
+	h.cfg.Forgejo = config.ForgejoConfig{}
+	h.cfg.Gitea.URL = srv.URL
+	h.cfg.Gitea.TokenEnv = giteaTokenEnv
+
+	path := writeRelayRequest(t, h.relay.pushDir, "a.json", h.goodPush())
+	h.relay.scanOnce(context.Background())
+
+	var resp github.PushBranchResponse
+	readRelayResult(t, path, &resp)
+	if !resp.OK || resp.Branch != "fix-1" {
+		t.Fatalf("resp = %+v, calls = %+v", resp, h.calls)
+	}
+	pushes := h.pushCalls()
+	if len(pushes) != 1 {
+		t.Fatalf("git calls = %+v, want one push", h.calls)
+	}
+	remote := srv.URL + "/acme/widgets.git"
+	if want := []string{"push", remote, "refs/heads/fix-1:refs/heads/fix-1"}; strings.Join(pushes[0].args, " ") != strings.Join(want, " ") {
+		t.Errorf("push args = %v, want %v", pushes[0].args, want)
+	}
+	env := strings.Join(pushes[0].env, "\n")
+	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+giteaToken))
+	if !strings.Contains(env, "http."+remote+".extraHeader") || !strings.Contains(env, header) {
+		t.Errorf("push env does not scope the gitea token to the remote:\n%s", env)
+	}
+	if strings.Contains(env, forgePushTestToken) {
+		t.Errorf("the forgejo block's token reached a gitea push:\n%s", env)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{
+		"GET /api/v1/repos/acme/widgets token " + giteaToken,
+		"GET /api/v1/repos/acme/widgets/pulls token " + giteaToken,
+	} {
+		found := false
+		for _, s := range seen {
+			found = found || s == want
+		}
+		if !found {
+			t.Errorf("fake gitea saw %q, want %q", seen, want)
+		}
+	}
 }
 
 func TestForgeRelayPushRefusals(t *testing.T) {
@@ -488,19 +595,17 @@ func TestForgeRelayAuditsPushedBranch(t *testing.T) {
 	}
 }
 
-// Review and merge requests are answered with a reason on a forge-only hive,
-// so the agent does not wait on a queue nothing reads (#19916).
-//
-// Only record_verdict is served on the review queue (#20292): every review
-// event that writes to the forge, thread events included, is still rejected
-// with the same reason.
+// Review events that post to the forge and merge requests fail closed on a
+// relay without their authorizers (#22074), and resolve_thread, whose guard
+// reads GitHub thread nodes, is rejected with a reason so the agent does not
+// wait on a queue nothing serves (#19916, #22074).
 func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	h := newPushHarness(t)
 	reviews := map[string]github.ReviewRequest{
 		"approve.json":         {Repo: "widgets", Number: 7, Event: "approve", Agent: "worker"},
 		"request_changes.json": {Repo: "widgets", Number: 7, Event: "request_changes", Body: "fix it", Agent: "worker"},
 		"comment.json":         {Repo: "widgets", Number: 7, Event: "comment", Body: "looks fine", Agent: "worker"},
-		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "PRRT_1", Agent: "worker"},
+		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "12", Agent: "worker"},
 		"resolve.json":         {Repo: "widgets", Number: 7, Event: "resolve_thread", ThreadID: "PRRT_1", Agent: "worker"},
 	}
 	reviewPaths := map[string]string{}
@@ -513,19 +618,26 @@ func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	for name, review := range reviewPaths {
 		var rr github.ReviewResponse
 		readRelayResult(t, review, &rr)
-		if rr.OK || rr.Number != 7 || rr.Error != forgeRelayReviewUnsupported {
-			t.Errorf("%s: review resp = %+v", name, rr)
+		if name == "resolve.json" {
+			if rr.OK || rr.Number != 7 || rr.Error != forgeRelayThreadUnsupported {
+				t.Errorf("%s: review resp = %+v", name, rr)
+			}
+			assertExists(t, review+".rejected", true)
+			continue
 		}
-		assertExists(t, review+".rejected", true)
+		if rr.OK || rr.Number != 7 || !strings.Contains(rr.Error, "no authorizer configured") {
+			t.Errorf("%s: review resp = %+v, want a fail-closed denial", name, rr)
+		}
+		assertExists(t, review+".denied", true)
 	}
 	var mr github.MergeResponse
 	readRelayResult(t, merge, &mr)
-	if mr.OK || mr.Number != 8 || mr.Error != forgeRelayMergeUnsupported {
-		t.Errorf("merge resp = %+v", mr)
+	if mr.OK || mr.Number != 8 || !strings.Contains(mr.Error, "no authorizer configured") {
+		t.Errorf("merge resp = %+v, want a fail-closed denial", mr)
 	}
-	assertExists(t, merge+".rejected", true)
+	assertExists(t, merge+".denied", true)
 	if len(h.writer.comments)+len(h.writer.specs) != 0 {
-		t.Errorf("a rejected request wrote to the forge: %+v", h.writer)
+		t.Errorf("a refused request wrote to the forge: %+v", h.writer)
 	}
 }
 
@@ -627,13 +739,14 @@ func TestForgeRelayPersonPRBranch(t *testing.T) {
 		pushed bool
 		denied bool
 	}{
-		"person's change request is denied":     {crs: []forge.ChangeRequest{cr(7, "fix-1", "bob")}, denied: true},
-		"branch name match ignores case":        {crs: []forge.ChangeRequest{cr(7, "Fix-1", "bob")}, denied: true},
-		"unknown author is denied":              {crs: []forge.ChangeRequest{cr(7, "fix-1", "")}, denied: true},
-		"hive's own change request is pushed":   {crs: []forge.ChangeRequest{cr(8, "fix-1", "hive-bot")}, pushed: true},
-		"exempt change request is pushed":       {crs: []forge.ChangeRequest{cr(9, "fix-1", "bob", "merge-method/merge")}, pushed: true},
-		"another branch's change request":       {crs: []forge.ChangeRequest{cr(10, "fix-2", "bob")}, pushed: true},
-		"listing failure retries, never pushes": {crsErr: errors.New("forgejo API returned status 502")},
+		"person's change request is denied":               {crs: []forge.ChangeRequest{cr(7, "fix-1", "bob")}, denied: true},
+		"branch name match ignores case":                  {crs: []forge.ChangeRequest{cr(7, "Fix-1", "bob")}, denied: true},
+		"unknown author is denied":                        {crs: []forge.ChangeRequest{cr(7, "fix-1", "")}, denied: true},
+		"hive's own change request is pushed":             {crs: []forge.ChangeRequest{cr(8, "fix-1", "hive-bot")}, pushed: true},
+		"nonexempt request still denied alongside exempt": {crs: []forge.ChangeRequest{cr(9, "fix-1", "bob", "merge-method/merge"), cr(7, "fix-1", "bob")}, denied: true},
+		"exempt change request is pushed":                 {crs: []forge.ChangeRequest{cr(9, "fix-1", "bob", "merge-method/merge")}, pushed: true},
+		"another branch's change request":                 {crs: []forge.ChangeRequest{cr(10, "fix-2", "bob")}, pushed: true},
+		"listing failure retries, never pushes":           {crsErr: errors.New("forgejo API returned status 502")},
 	}
 	for name, tc := range cases {
 		for _, force := range []bool{false, true} {
@@ -672,5 +785,133 @@ func TestForgeRelayPersonPRBranch(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestForgeRelayExemptPersonPRIdentity(t *testing.T) {
+	laneEmail := "worker@" + gitidentity.BotEmailDomain()
+	otherEmail := "scanner@" + gitidentity.BotEmailDomain()
+	record := func(author, ae, committer, ce string) string {
+		return forgePushTestSHA + "\x00" + author + "\x00" + ae + "\x00" + committer + "\x00" + ce + "\x00"
+	}
+	cases := []struct {
+		name        string
+		history     string
+		headMissing bool
+		headErr     error
+		historyErr  error
+		shallow     bool
+		ancestorErr error
+		force       bool
+		pushed      bool
+		retried     bool
+	}{
+		{name: "lane identities", history: record("worker", laneEmail, "worker", laneEmail), pushed: true},
+		{name: "other lane", history: record("scanner", otherEmail, "scanner", otherEmail), pushed: true, force: true},
+		{name: "person author", history: record("bob", "bob@example.com", "worker", laneEmail)},
+		{name: "forced person author", history: record("bob", "bob@example.com", "worker", laneEmail), force: true},
+		{name: "person committer", history: record("worker", laneEmail, "bob", "bob@example.com")},
+		{name: "missing remote branch", headMissing: true, retried: true},
+		{name: "remote lookup failed", headErr: errors.New("offline"), retried: true},
+		{name: "unreadable history", historyErr: errors.New("missing object"), retried: true},
+		{name: "truncated history", history: forgePushTestSHA + "\x00worker", retried: true},
+		{name: "too many commits", history: strings.Repeat(record("worker", laneEmail, "worker", laneEmail), 10001), retried: true},
+		{name: "shallow history", shallow: true, retried: true},
+		{name: "non fast forward", ancestorErr: errors.New("not ancestor"), retried: true},
+		{name: "forced non fast forward", ancestorErr: errors.New("not ancestor"), force: true},
+		{name: "forced fast forward", force: true, pushed: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPushHarness(t)
+			h.crs = []forge.ChangeRequest{{Number: 9, SourceBranch: "fix-1", Author: "bob", Labels: []string{"merge-method/merge"}}}
+			if tc.history != "" {
+				h.history = tc.history
+			}
+			if tc.headMissing {
+				h.remoteHead = ""
+			}
+			h.headErr, h.historyErr, h.ancestorErr = tc.headErr, tc.historyErr, tc.ancestorErr
+			if tc.shallow {
+				h.shallow = "true\n"
+			}
+			req := h.goodPush()
+			req.ForceWithLease = tc.force
+			path := writeRelayRequest(t, h.relay.pushDir, "a.json", req)
+			h.relay.scanOnce(context.Background())
+			var resp github.PushBranchResponse
+			readRelayResult(t, path, &resp)
+			for _, c := range h.calls {
+				joined := strings.Join(c.env, "\n")
+				if c.args[0] == "merge-base" && (!strings.Contains(joined, "GIT_NO_REPLACE_OBJECTS=1") || !strings.Contains(joined, "=core.commitGraph")) {
+					t.Errorf("fast-forward check reads the agent-owned commit-graph or replace refs: %v", c.env)
+				}
+			}
+			pushes := h.pushCalls()
+			if tc.pushed {
+				if !resp.OK || len(pushes) != 1 {
+					t.Fatalf("resp = %+v, calls = %+v, want push", resp, h.calls)
+				}
+				lease := "--force-with-lease=refs/heads/fix-1:" + h.remoteHead
+				if !strings.Contains(strings.Join(pushes[0].args, " "), lease) {
+					t.Fatalf("push args = %v, want %s", pushes[0].args, lease)
+				}
+			} else if tc.retried {
+				// A transient read failure is retried, never denied.
+				if resp.OK || len(pushes) != 0 || resp.Attempts != 1 || strings.Contains(resp.Error, "authorization denied") {
+					t.Fatalf("resp = %+v, calls = %+v, want retry", resp, h.calls)
+				}
+				assertExists(t, path, true)
+				assertExists(t, path+".denied", false)
+			} else {
+				if resp.OK || len(pushes) != 0 || !strings.Contains(resp.Error, "authorization denied") {
+					t.Fatalf("resp = %+v, calls = %+v, want denial", resp, h.calls)
+				}
+				assertExists(t, path+".denied", true)
+			}
+		})
+	}
+}
+
+func TestForgeRelayExemptPersonPRAppIdentity(t *testing.T) {
+	const appEmail = "123+hive[bot]@users.noreply.github.com"
+	cases := []struct {
+		name    string
+		author  string
+		id      int64
+		login   string
+		pushed  bool
+		retried bool
+	}{
+		{name: "own app identity", author: "worker", id: 123, login: "hive[bot]", pushed: true},
+		{name: "other lane app identity", author: "scanner", id: 123, login: "hive[bot]"},
+		// A pending App identity resolves shortly: retried, never denied.
+		{name: "unresolved app identity", author: "worker", id: proxy.AppBotIdentityPending, login: "hive[bot]", retried: true},
+		{name: "wrong app identity", author: "worker", id: 456, login: "hive[bot]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPushHarness(t)
+			h.crs = []forge.ChangeRequest{{Number: 9, SourceBranch: "fix-1", Author: "bob", Labels: []string{"merge-method/merge"}}}
+			h.relay.pushAppBotIdentity = func() (int64, string) { return tc.id, tc.login }
+			h.history = forgePushTestSHA + "\x00" + tc.author + "\x00" + appEmail + "\x00" + tc.author + "\x00" + appEmail + "\x00"
+			path := writeRelayRequest(t, h.relay.pushDir, "a.json", h.goodPush())
+			h.relay.scanOnce(context.Background())
+			var resp github.PushBranchResponse
+			readRelayResult(t, path, &resp)
+			if resp.OK != tc.pushed || (len(h.pushCalls()) == 1) != tc.pushed {
+				t.Fatalf("resp = %+v, calls = %+v, want pushed=%v", resp, h.calls, tc.pushed)
+			}
+			switch {
+			case tc.retried:
+				if resp.Attempts != 1 || strings.Contains(resp.Error, "authorization denied") {
+					t.Fatalf("resp = %+v, want a counted retry", resp)
+				}
+				assertExists(t, path, true)
+				assertExists(t, path+".denied", false)
+			case !tc.pushed:
+				assertExists(t, path+".denied", true)
+			}
+		})
 	}
 }

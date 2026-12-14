@@ -128,6 +128,7 @@ var autoMergeFields = []amField{
 	{key: "native_merge_queue.bases", kind: amList, entry: amEntryBase, widen: amWidenAdd, why: "more base branches hand pull requests to GitHub's merge queue"},
 	{key: "native_merge_queue.skip_current_base_gate", kind: amBool, widen: amWidenOn, why: "queue-enabled bases skip the current-base gate"},
 	{key: "native_merge_queue.probe_ttl", kind: amDuration},
+	{key: "queue_aware_base_sync", kind: amEnum, enum: config.QueueAwareBaseSyncModes},
 	{key: "trusted_authors.enabled", kind: amBool, widen: amWidenOn, why: "pull requests by authors who hold merge authority merge with no review"},
 	{key: "trusted_authors.repos", kind: amList, entry: amEntryRepo, widen: amWidenAllowList, why: "the trusted-author lane merges in more repositories"},
 	{key: "trusted_authors.require_role", kind: amEnum, enum: []string{config.RoleMerger, config.RoleOwner}, widen: amWidenRole, why: "authors at the merger role qualify, not only owners"},

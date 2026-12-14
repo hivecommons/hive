@@ -1,0 +1,168 @@
+# Broadcast - a live news desk. One dominant stream column with a lower-third
+# ticker and a thin rail of counters, flat midnight with an amber readout
+# accent, hairline dividers only. Ten-foot TV type. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/broadcast
+  name: Broadcast
+  version: "1.0.0"
+  description: Live news desk. One dominant activity stream, a lower-third ticker and a thin counter rail, flat midnight with amber readouts and ten-foot TV type.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [broadcast, stream, ticker, tv, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: broadcast
+    name: Broadcast
+    description: Flat midnight desk with amber lower-third readouts and hairline rules.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: "'IBM Plex Mono', 'SF Mono', ui-monospace, Menlo, monospace"
+      --surface-0: '#08090b'
+      --surface-1: '#0e1013'
+      --surface-2: '#14171b'
+      --surface-3: '#1c2026'
+      --surface-terminal: '#050607'
+      --line-subtle: '#242830'
+      --line-strong: '#3d434d'
+      --text: '#f4f5f7'
+      --text-muted: '#a6abb5'
+      --text-faint: '#737985'
+      --brand: '#f5a623'
+      --accent: '#ff6b57'
+      --status-ok: '#4ade80'
+      --status-warn: '#f5a623'
+      --status-attention: '#ff8a3d'
+      --status-error: '#ff5d5d'
+      --status-info: '#5ec8ff'
+      --acmm-level-2: '#5ec8ff'
+      --acmm-level-5: '#b18cff'
+      --chart-1: '#f5a623'
+      --chart-2: '#ff6b57'
+      --chart-3: '#5ec8ff'
+      --chart-4: '#a6abb5'
+      --tv-type-scale: '1.5'
+      --tv-root-font-size: '20px'
+      --tv-safe-inset: '2.5rem'
+      --shadow-card: 'none'
+      --shadow-raised: 'none'
+      --shadow-modal: 'none'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: "'IBM Plex Mono', 'SF Mono', ui-monospace, Menlo, monospace"
+    custom_css: |
+      /* A single amber bloom over a flat midnight desk; no scanlines. */
+      body {
+        background:
+          radial-gradient(ellipse at 50% -10%, rgba(245, 166, 35, 0.10), rgba(0, 0, 0, 0) 55%),
+          linear-gradient(180deg, #0a0b0e, #08090b);
+      }
+      /* Extreme contrast: a huge ticker display over tiny stencil labels. */
+      :root {
+        --fs-2xs: 0.55rem;
+        --fs-3xl: 3rem;
+        --fs-2xl: 2rem;
+      }
+      /* Hairline dividers instead of cards: the desk is flat. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 0;
+        border-top: 1px solid var(--line-subtle);
+        border-radius: 0;
+        box-shadow: none;
+      }
+      /* Lower-third labels: amber stencils under each readout. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        text-transform: uppercase;
+        letter-spacing: 0.18em;
+        color: var(--brand);
+      }
+      /* Ticker headlines run in the UI face, oversized and tight. */
+      .overview-header {
+        font-family: var(--font-ui);
+        font-size: var(--fs-3xl);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        line-height: 1.02;
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        box-shadow: none;
+      }
+  feel:
+    density: roomy
+    corners: soft
+    shadows: flat
+    motion: subtle
+    type_scale: 1.15
+  layouts:
+    spoke:
+      base:
+        only: true
+        order: [overview-section, activity-monitor-section, pr-throughput-section, runs-section, agents-section]
+        regions:
+          main: [activity-monitor-section]
+          ticker: [pr-throughput-section]
+          aside: [overview-section, runs-section, agents-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, prs-open, merged-24h, runs-active]
+          throughput.trend:
+            chart: sparkline
+            range: 24h
+          throughput.metric-sparks:
+            chart: sparkline
+            range: 24h
+      phone:
+        order: [activity-monitor-section, pr-throughput-section, overview-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, prs-open]
+      tablet:
+        order: [overview-section, activity-monitor-section, pr-throughput-section, runs-section, agents-section]
+      desktop:
+        order: [activity-monitor-section, pr-throughput-section, overview-section, runs-section, agents-section]
+        spans:
+          activity-monitor-section: full
+          pr-throughput-section: full
+          overview-section: third
+          runs-section: third
+          agents-section: third
+      wide:
+        order: [activity-monitor-section, pr-throughput-section, overview-section, runs-section, agents-section]
+        spans:
+          activity-monitor-section: full
+          pr-throughput-section: full
+          overview-section: third
+          runs-section: third
+          agents-section: third
+      tv:
+        order: [activity-monitor-section, pr-throughput-section, overview-section, runs-section, agents-section]
+        spans:
+          activity-monitor-section: full
+          pr-throughput-section: full
+          overview-section: third
+          runs-section: third
+          agents-section: third
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, merged-24h]
+  charts:
+    defaults:
+      series: sparkline
+      share: bars
+    palette: [--chart-1, --chart-2, --chart-3]
+    gridlines: none
+    curve: linear

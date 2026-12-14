@@ -96,6 +96,11 @@ func (c *Client) validatePRRequestContent(ctx context.Context, req PRRequest) er
 		base = resolved
 	}
 	head := strings.TrimSpace(req.Head)
+	// Unlike two distinct branches with no current diff, a branch compared
+	// with itself cannot become a valid PR even if the ref moves.
+	if branch := strings.TrimPrefix(head, "refs/heads/"); branch == strings.TrimPrefix(base, "refs/heads/") {
+		return &prSameBranchError{branch: branch}
+	}
 	comparison, resp, err := c.client.Repositories.CompareCommits(ctx, owner, repo, base, head,
 		&gh.ListOptions{PerPage: githubCompareFileLimit})
 	if err != nil {
@@ -167,11 +172,19 @@ func attributionMarker(body string) (kind, key string) {
 		}
 	}
 	trimmed := strings.TrimSpace(strings.TrimLeft(lower, "—-"))
-	if strings.HasPrefix(trimmed, hivePrefix) {
+	// Only the run footer's shape counts: "hive:" followed by its first
+	// key=value field (agent=…, backend=…). A bare "hive:" prefix is ordinary
+	// code or config in managed repositories: a JS/TS object key
+	// (`hive: { ...shared },`) or a YAML map (`hive:`) (hivecommons/hive#23347).
+	if rest, ok := strings.CutPrefix(trimmed, hivePrefix); ok && hiveFooterFieldRE.MatchString(rest) {
 		return "hive run", hivePrefix
 	}
 	return "", ""
 }
+
+// hiveFooterFieldRE matches the first key=value field of the run footer, as it
+// follows the footer's "hive:" lead.
+var hiveFooterFieldRE = regexp.MustCompile(`^\s+[a-z][a-z0-9_]*=\S`)
 
 // addedInternalMetadata scans a unified patch and returns the new-file line of
 // the first leaked attribution marker. A marker on an added line is tolerated

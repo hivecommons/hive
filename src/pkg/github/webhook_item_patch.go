@@ -157,41 +157,53 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 	headRef, headRepo, fromFork := prHeadOrigin(pr)
 	reqLogins, reqTeams := prRequestedReviews(pr)
 	full := PullRequest{
-		Repo:                repo,
-		Number:              pr.GetNumber(),
-		Title:               pr.GetTitle(),
-		Author:              author,
-		AppAuthored:         strings.EqualFold(author, c.appBotLogin) && c.appBotLogin != "",
-		AuthorAssociation:   pr.GetAuthorAssociation(),
-		AuthorNonHuman:      !c.isHumanAuthor(pr.GetUser()),
-		Labels:              labels,
-		Draft:               pr.GetDraft(),
-		CreatedAt:           pr.GetCreatedAt().Time,
-		UpdatedAt:           pr.GetUpdatedAt().Time,
-		State:               pr.GetState(),
-		URL:                 pr.GetHTMLURL(),
-		ReviewClass:         ClassifyReviewClass(pr.GetTitle(), labels),
-		HiveAttributed:      hasAttr,
-		HiveAgent:           attrMeta.Agent,
-		HiveBackend:         attrMeta.Backend,
-		HiveModel:           attrMeta.Model,
-		HiveEffort:          attrMeta.Effort,
-		HiveRun:             runKey,
-		HivePlan:            planRef,
-		ScopeContract:       scopeContract,
-		BodyDigest:          review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
-		Supersedes:          prSupersedesNumberOrZero(pr.GetBody()),
-		MergeableState:      pr.GetMergeableState(),
-		HeadSHA:             prHeadSHA(pr),
-		HeadRef:             headRef,
-		HeadRepo:            headRepo,
-		FromFork:            fromFork,
-		MaintainerCanModify: pr.GetMaintainerCanModify(),
-		BaseRef:             prBaseRef(pr),
-		RequestedReviewers:  reqLogins,
-		RequestedTeams:      reqTeams,
-		ReferencedIssues:    PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
-		DependsOn:           ParseDependsOn(pr.GetBody(), repo),
+		Repo:                           repo,
+		Number:                         pr.GetNumber(),
+		Title:                          pr.GetTitle(),
+		Author:                         author,
+		AppAuthored:                    strings.EqualFold(author, c.appBotLogin) && c.appBotLogin != "",
+		AuthorAssociation:              pr.GetAuthorAssociation(),
+		AuthorNonHuman:                 !c.isHumanAuthor(pr.GetUser()),
+		Labels:                         labels,
+		Draft:                          pr.GetDraft(),
+		CreatedAt:                      pr.GetCreatedAt().Time,
+		UpdatedAt:                      pr.GetUpdatedAt().Time,
+		State:                          pr.GetState(),
+		URL:                            pr.GetHTMLURL(),
+		ReviewClass:                    ClassifyReviewClass(pr.GetTitle(), labels),
+		HiveAttributed:                 hasAttr,
+		HiveAgent:                      attrMeta.Agent,
+		HiveBackend:                    attrMeta.Backend,
+		HiveModel:                      attrMeta.Model,
+		HiveEffort:                     attrMeta.Effort,
+		HiveAdvisor:                    attrMeta.AdvisorModel,
+		HiveAdvisorEffort:              attrMeta.AdvisorEffort,
+		HivePrewalkPlanner:             attrMeta.PrewalkPlannerModel,
+		HivePrewalkPlannerEffort:       attrMeta.PrewalkPlannerEffort,
+		HivePrewalkExecutor:            attrMeta.PrewalkExecutorModel,
+		HivePrewalkExecutorEffort:      attrMeta.PrewalkExecutorEffort,
+		HiveOrchestratorPlanner:        attrMeta.OrchestratorPlannerModel,
+		HiveOrchestratorPlannerEffort:  attrMeta.OrchestratorPlannerEffort,
+		HiveOrchestratorExecutor:       attrMeta.OrchestratorExecutorModel,
+		HiveOrchestratorExecutorEffort: attrMeta.OrchestratorExecutorEffort,
+		HiveRun:                        runKey,
+		HivePlan:                       planRef,
+		ScopeContract:                  scopeContract,
+		BodyDigest:                     review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+		Credits:                        ParseCreditMarker(pr.GetBody()),
+		Supersedes:                     prSupersedesNumberOrZero(pr.GetBody()),
+		Reverts:                        PRRevertsReference(pr.GetBody()),
+		MergeableState:                 pr.GetMergeableState(),
+		HeadSHA:                        prHeadSHA(pr),
+		HeadRef:                        headRef,
+		HeadRepo:                       headRepo,
+		FromFork:                       fromFork,
+		MaintainerCanModify:            pr.GetMaintainerCanModify(),
+		BaseRef:                        prBaseRef(pr),
+		RequestedReviewers:             reqLogins,
+		RequestedTeams:                 reqTeams,
+		ReferencedIssues:               PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
+		DependsOn:                      ParseDependsOn(pr.GetBody(), repo),
 	}
 	if pr.GetBase() != nil {
 		full.BaseSHA = pr.GetBase().GetSHA()
@@ -214,14 +226,30 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 			Labels:      labels,
 			HoldSources: sources,
 		}}
-		if pr.GetDraft() {
+		cp, carried := c.CarriedIn(repo, pr.GetNumber(), prHeadSHA(pr))
+		switch {
+		case pr.GetDraft():
 			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft")
 			patch.WorkPR = &row
-		} else {
+		case carried:
+			// Kept out of the held-repair list, as the enumeration does
+			// (hivecommons/hive#22615).
+			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, cp.Reason())
+			row.CarriedIn = cp.Stack
+			patch.WorkPR = &row
+		default:
 			full.HoldSources = sources
 			patch.PR = &full
 		}
 		return patch
+	}
+	// Carried as of the last enumeration, at this same head: a push to the
+	// constituent has new commits the stack does not carry, so it falls
+	// through to the ordinary placement until the next pass re-classifies.
+	if cp, carried := c.CarriedIn(repo, pr.GetNumber(), prHeadSHA(pr)); carried {
+		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, cp.Reason())
+		row.CarriedIn = cp.Stack
+		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkPR: &row}
 	}
 	if c.isExempt(labels) {
 		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRFiltered, "Exempt label")
@@ -247,6 +275,7 @@ func (r *ActionableResult) Clone() *ActionableResult {
 	out.PRs.Items = append([]PullRequest(nil), r.PRs.Items...)
 	out.PRs.Held = append([]PullRequest(nil), r.PRs.Held...)
 	out.PRs.StaleDrafts = append([]PullRequest(nil), r.PRs.StaleDrafts...)
+	out.PRs.DraftFirst = append([]PullRequest(nil), r.PRs.DraftFirst...)
 	out.PRs.Attributed = append([]PullRequest(nil), r.PRs.Attributed...)
 	out.Hold.Items = append([]HoldItem(nil), r.Hold.Items...)
 	out.StaleRepos = append([]string(nil), r.StaleRepos...)
@@ -451,7 +480,7 @@ func (r *ActionableResult) ReplayWebhookPatches(prev *ActionableResult) int {
 // updated_at of that copy (zero when the list has none).
 func (r *ActionableResult) listedUpdatedAt(repo string, number int, isPR bool) (time.Time, bool) {
 	if isPR {
-		for _, list := range [][]PullRequest{r.PRs.Items, r.PRs.Held, r.PRs.StaleDrafts, r.PRs.Attributed} {
+		for _, list := range [][]PullRequest{r.PRs.Items, r.PRs.Held, r.PRs.StaleDrafts, r.PRs.DraftFirst, r.PRs.Attributed} {
 			for _, pr := range list {
 				if sameItem(pr.Repo, pr.Number, repo, number) {
 					return pr.UpdatedAt, true
@@ -768,6 +797,10 @@ func (r *ActionableResult) removeItem(repo string, number int, isPR bool) (remov
 			found = true
 		})
 		r.PRs.StaleDrafts = filterPRs(r.PRs.StaleDrafts, repo, number, func(pr PullRequest) {
+			rem.noteLinkedIssues(pr.LinkedIssues)
+			found = true
+		})
+		r.PRs.DraftFirst = filterPRs(r.PRs.DraftFirst, repo, number, func(pr PullRequest) {
 			rem.noteLinkedIssues(pr.LinkedIssues)
 			found = true
 		})

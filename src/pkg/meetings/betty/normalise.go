@@ -74,6 +74,9 @@ const (
 	// sttCueOrAsk: corrected; without such a cue the correction is unsure
 	// and she asks.
 	sttCueOrAsk
+	// sttWithBuildCue: corrected only when the rest of the request names a
+	// build, CI or branch (buildCues).
+	sttWithBuildCue
 )
 
 // sttRule is one row of the table: a misheard phrase (word-boundary,
@@ -122,6 +125,12 @@ var sttTable = []sttRule{
 	// hive's work; with no such word she asks.
 	{re: regexp.MustCompile(`(?i)\bin\s+(the|our)\s+high\s+school\b`), out: "in ${1} hive queue", when: sttCueOrAsk, ask: hiveQueueTerm},
 	{re: regexp.MustCompile(`(?i)\b(the|our)\s+high\s+school\b`), out: "${1} hive queue", when: sttWithCue},
+	// main (the default branch): "what's the latest build on Maine?"
+	// (hivecommons/hive#21585). The state is left alone unless the
+	// request is about a build or a branch.
+	{re: regexp.MustCompile(`(?i)\bmaine(\s+branch(?:es)?)\b`), out: "main${1}"},
+	{re: regexp.MustCompile(`(?i)\b(on|of|for|in|into|to|from|against|off|at)\s+maine\b`), out: "${1} main", when: sttWithBuildCue},
+	{re: regexp.MustCompile(`(?i)\bmaine(\s+(?:is|was)\s+(?:green|red|broken|failing|passing))\b`), out: "main${1}", when: sttWithBuildCue},
 	// hive's: "Hives competitors". Only before a noun the product has, so
 	// the plural ("how many hives are connected") is left alone.
 	{re: regexp.MustCompile(`(?i)\bhives\s+(competitors?|roadmap|docs|documentation|dashboard|agents|queue|backlog|issues|prs|pull requests|repos?|status|website|license|governance|maintainers|contributors|features|architecture|community|inbox|board)\b`), out: "hive's ${1}"},
@@ -143,6 +152,17 @@ var productCues = map[string]bool{
 
 // productCuePhrases are the multi-word cues.
 var productCuePhrases = []string{"pull request", "pull requests", "work item", "work items"}
+
+// buildCues are words that say a request is about a build or a branch.
+var buildCues = []string{
+	"build", "builds", "built", "ci", "checks", "tests", "branch", "branches", "commit", "commits",
+	"merge", "merged", "pipeline",
+}
+
+// hasBuildCue reports whether text names a build, CI or branch.
+func hasBuildCue(text string) bool {
+	return hasPhrase(plainText(text), buildCues)
+}
 
 // hasProductCue reports whether text names something of the hive.
 func hasProductCue(text string) bool {
@@ -251,7 +271,11 @@ func normalise(text, cue string) Normalised {
 			continue
 		}
 		unsure := false
-		if r.when != sttAlways {
+		if r.when == sttWithBuildCue {
+			if !hasBuildCue(r.re.ReplaceAllString(cue, " ")) {
+				continue
+			}
+		} else if r.when != sttAlways {
 			has := hasProductCue(r.re.ReplaceAllString(cue, " "))
 			if !has && r.when == sttWithCue {
 				continue

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/tokens"
 )
 
 // fixtureTable is a miniature pricing.go with the same shape as the real one:
@@ -181,6 +184,53 @@ func TestParseRealTable(t *testing.T) {
 	if len(tb.Entries) < 10 {
 		t.Fatalf("real table parsed only %d entries", len(tb.Entries))
 	}
+}
+
+// TestRenderSnapshotMatchesCompiledTable: the snapshot the tool renders from
+// the real pricing.go carries the float64 the compiler gives each literal, so
+// a regenerated snapshot passes pkg/tokens' TestGeneratePriceTableSnapshot.
+func TestRenderSnapshotMatchesCompiledTable(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "pkg", "tokens", "pricing.go"))
+	if err != nil {
+		t.Skip("real pricing.go not available:", err)
+	}
+	raw, err := renderSnapshot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered map[string]tokens.ModelPrice
+	if err := json.Unmarshal(raw, &rendered); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for key, p := range rendered {
+		if tokens.NormalizeModelID(key) != key {
+			continue // LookupPrice cannot reach this key
+		}
+		compiled, ok := tokens.LookupPrice(key)
+		if !ok || compiled != p {
+			t.Errorf("%s: rendered %+v, compiled %+v (found=%v)", key, p, compiled, ok)
+		}
+		checked++
+	}
+	if checked < 10 {
+		t.Fatalf("compared only %d rows", checked)
+	}
+}
+
+// readSnapshot decodes testdata/price-table-snapshot.json beside pricing, the
+// path pkg/tokens' TestGeneratePriceTableSnapshot reads.
+func readSnapshot(t *testing.T, pricing string) (map[string]tokens.ModelPrice, []byte) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(pricing), "testdata", "price-table-snapshot.json"))
+	if err != nil {
+		t.Fatalf("snapshot not written beside %s: %v", pricing, err)
+	}
+	var m map[string]tokens.ModelPrice
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	return m, raw
 }
 
 func TestReconcile(t *testing.T) {
@@ -636,6 +686,30 @@ func TestRunRefreshWritesFileAndReport(t *testing.T) {
 	}
 }
 
+func TestRunRefreshWritesSnapshot(t *testing.T) {
+	pricing := writeFixtureTable(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--source", filepath.Join("testdata", "openrouter.json"), "--pricing", pricing, "--date", fixtureDate}, &stdout, &stderr, fixedNow); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	got, raw := readSnapshot(t, pricing)
+	// Byte for byte what TestGeneratePriceTableSnapshot's UPDATE_SNAPSHOT=1 path writes.
+	if want, _ := json.MarshalIndent(got, "", "  "); !bytes.Equal(raw, want) {
+		t.Errorf("snapshot is not json.MarshalIndent(modelPrices, \"\", \"  \"):\n%s", raw)
+	}
+	if len(got) != 9 {
+		t.Errorf("snapshot has %d rows, want 9", len(got))
+	}
+	for key, want := range map[string]tokens.ModelPrice{
+		"claude-sonnet-5": {InputPerMTok: 2, OutputPerMTok: 10, CacheReadPerMTok: 0.2, CacheWritePerMTok: 2.5},  // moved
+		"claude-opus-4-8": {InputPerMTok: 5, OutputPerMTok: 25, CacheReadPerMTok: 0.5, CacheWritePerMTok: 6.25}, // kept
+	} {
+		if got[key] != want {
+			t.Errorf("snapshot %s = %+v, want %+v", key, got[key], want)
+		}
+	}
+}
+
 func TestRunDryRunLeavesFile(t *testing.T) {
 	pricing := writeFixtureTable(t)
 	var stdout, stderr bytes.Buffer
@@ -653,6 +727,9 @@ func TestRunDryRunLeavesFile(t *testing.T) {
 	got, _ := os.ReadFile(pricing)
 	if string(got) != fixtureTable {
 		t.Fatal("dry run modified pricing.go")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(pricing), "testdata")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry run wrote a snapshot: %v", err)
 	}
 }
 

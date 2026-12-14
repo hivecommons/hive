@@ -60,7 +60,9 @@ Kapa documentation at the time of writing (see [References](#references)).
    key of its own (see [Default on for hosted hives](#default-on-for-hosted-hives-19739)).
 7. **Hosted hives use the hub as the relay.** The Kapa key never leaves the hub;
    a hive authenticates to the relay with the per-hive bearer it already has.
-   A self-hosted hive with no hub runs direct mode with its own key, or stays off.
+   A self-hosted hive with no hub runs direct mode with its own key, or stays off;
+   one registered with a hub may opt in to the relay when the hub admin serves
+   registered hives (#21395).
 8. **Answers are cited or they are not shown as answers.** Every answer carries
    at least one allowlisted source link and an "AI generated, may be wrong" label.
 9. **Audit lines carry outcomes and counts, never text.** Nothing the person
@@ -72,7 +74,7 @@ Every row was read in code.
 
 | Thing | Where | What it does | Gap for this design |
 |---|---|---|---|
-| Hive dashboard CSP | `securityHeaders` (`src/pkg/dashboard/server.go:2003`), policy string at `src/pkg/dashboard/server.go:2100` | `default-src 'self'`, `connect-src 'self' ws: wss:`, no `frame-src` (so it falls back to `default-src`), `script-src-attr 'none'`. | A server-side relay needs no change. Any third-party origin would need one. |
+| Hive dashboard CSP | `securityHeaders` (`src/pkg/dashboard/server.go:2004`), policy string at `src/pkg/dashboard/server.go:2101` | `default-src 'self'`, `connect-src 'self' ws: wss:`, no `frame-src` (so it falls back to `default-src`), `script-src-attr 'none'`. | A server-side relay needs no change. Any third-party origin would need one. |
 | Inline-script hashes | `baseScriptSrcElem` (`src/pkg/dashboard/csp_script_src.go:52`), `ApplyDocumentScriptSrcElem` (`src/pkg/dashboard/webstatic/csp_script_src.go:111`) | `script-src-elem` is `'self'` plus sha256 hashes of the exact inline scripts served. Hashes, not nonces, by design. | A vendor script that cannot take a nonce can only be admitted by adding its host to this list. |
 | Node proxy CSP | `src/proxy/server.js:985-996` | Sets its own CSP for the routes it serves: `script-src 'self' https://cdn.redoc.ly`, `connect-src 'self' https: ws: wss:`. | `connect-src` already allows any `https:` host here, so CSP is not what would contain a hostile script's network access. Which document is fronted by this and by the Go policy is not traced **(unverified)**. |
 | Hub dashboard document | `dashboardHTMLETag` (`src/pkg/hub/saas_pages.go:18`) serves the embedded dashboard | The hub activity page sets its own strict CSP (`activityPageCSP`, `src/pkg/hub/activity_page.go:32`). No hub code sets a CSP for the main dashboard document. | Whether the proxy or ingress supplies one for it is not traced **(unverified)**. The relay design does not depend on it. |
@@ -316,7 +318,7 @@ toggle with a help mark that names what is sent. Names are proposals.
 | `ask.kapa.api_key_file` | `HIVE_ASK_KAPA_API_KEY_FILE` | unset | Path to the key, under the allowed secret directory, mounted from a Secret. No inline key and no env var holding the key. |
 | `ask.send_section_label` | `HIVE_ASK_SEND_SECTION_LABEL` | `true` | Whether the closed-vocabulary section label is included. |
 | `ask.limits.*` | `HIVE_ASK_LIMIT_*` | see [Limits](#rate-and-cost-limits) | Named, tunable. |
-| `ask.relay.hives` | hub only | `hosted` | Which hives may use the hub relay: `none`, `hosted`, or `registered`. A hub admin can also disable one hive. |
+| `ask.relay.hives` | hub only | `hosted` | Which hives may use the hub relay: `none`, `hosted`, or `registered` (also self-hosted hives registered with the hub, each capped at `HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`, default 20). A hub admin can also disable one hive. |
 
 If `enabled` is true but a required value is missing or the key file is unreadable,
 the feature stays off, the Settings toggle shows why, and one warning line is
@@ -590,17 +592,73 @@ requested and on, in hub mode (`Config.AskHostedDefault`, `resolveAsk` in
   still confirms the notice before their first question.
 - **The hub keeps its gates.** The relay still refuses a hive listed in
   `ask.relay.disabled_hives` (`HIVE_ASK_RELAY_DISABLED_HIVES`), every hive with
-  `ask.relay.hives: none`, and anything that is not a hosted hive. The hub's own
+  `ask.relay.hives: none`, and, unless `ask.relay.hives: registered`, anything
+  that is not a hosted hive. The hub's own
   switch stays off by default.
 - **Settings shows the default.** Settings, Features shows the **Ask Hive**
   toggle on, mode `hub`, with "On by default for this hosted hive" when nothing
   is saved. Switching it off saves an explicit `ask.enabled: false`. The visible
   label is **Ask Hive** everywhere; the yaml keys are unchanged.
 - **Non-hosted hives stay off by default.** A self-hosted or standalone hive
-  has no key, and the relay does not serve registered self-hosted hives in this
-  round (open question 2, still hosted-only). A hosted hive with no hub link or
+  has no key. It may opt in to the relay (open question 2, resolved as opt-in,
+  #21395): the hub admin sets `ask.relay.hives: registered` and the hive sets
+  `ask.enabled: true`, `ask.mode: hub`. Never defaulted on. A hosted hive with no hub link or
   no hive id gets no default either; switched on in hub mode it stays off with
-  "ask.mode hub needs a hub link (hub.url) and a hive id".
+  "ask.mode hub needs a hub link (hub.url) and a hive id; the hub relay holds the key, this hive holds none".
+
+## Settings controls and the self-hosted Help item
+
+Settings, Features, **Ask Hive** holds the switch (`ask.enabled`), the mode
+select (`ask.mode`) and the section-label switch. When the hive has a hub link
+(`hub.url` and `hive_id`), `hub` is labelled recommended: the hub holds the
+Kapa.ai key, so no key is stored on the hive. The section shows the effective
+state and, when Ask is requested but off, the `askEffective` problem text. It
+also shows whether hub mode is available (`askHubAvailable`, `askHubProblem`,
+computed by running `askEffective` on a hub-mode probe, so it follows whichever
+hives the hub serves). Switch and mode apply live through the existing
+fingerprint rebuild in `askAsker`; no restart.
+
+The dashboard has no key entry. Direct mode (an operator's own Kapa.ai project)
+stays in `hive.yaml` (`ask.kapa.*`) or `HIVE_ASK_KAPA_*` env, and Settings only
+shows a read-only note saying so. Hive does not distribute its own Kapa key to
+hives.
+
+A self-hosted hive with Ask off and no hub link still shows **Ask Hive** in the
+top bar Help menu and the sidebar Help group. `GET /api/config` carries
+`ask_needs_hub` (`askNeedsHub`: not hosted, Ask not on, no hub link), so the
+page needs no Ask endpoint, which stay 404 while Ask is off. Choosing the item
+opens an overlay: register the hive with the hub to use Ask Hive (primary
+button: Settings, Hub; secondary link: the hub registration docs) and a small
+"use your own key" link to Settings, Features for operators on direct mode.
+Serving registered self-hosted hives on the relay is separate work (#19177).
+
+## Discord front-end (#22099)
+
+The community Discord gets a second front-end on the same server-side path,
+not a new integration. `pkg/askdiscord` runs in the hive process and calls the
+dashboard's own asker (`dashboard.Server.AskAsker`), so direct mode, hub
+relay, limits, breaker, daily budget and the content-free audit line are the
+panel's. What differs, and why it stays isolated:
+
+- **Trigger and read surface.** The bot connects to the gateway with the
+  Guilds and Guild Messages intents only, neither privileged. Without Message
+  Content, Discord delivers message text only when the bot is mentioned, so
+  the hive never receives unaddressed chat. A mention in a watched channel (or
+  a thread under one) is the only trigger.
+- **Consent.** The pinned notice plus the explicit mention stand in for the
+  consent dialog. `askai.Request.TriggerConsent` carries that; it is
+  `json:"-"`, and `handleAsk` clears it, so no dashboard request can claim it.
+- **Identity.** The person key is a hash of `discord:<user id>`; no Discord id,
+  name or server reaches Kapa.ai or the hub. Follow-ups reuse the
+  conversation only for the person who asked.
+- **Secrets.** The bot token is a keystore-sealed file under an allowed secret
+  dir, read at connect time. It is separate from `notifications.discord`, the
+  operator bot, so a community bot never holds operator command access.
+- **Abuse.** Credential-shaped text is refused before the asker; a
+  per-channel hourly cap sits on top of the per-person limits; at most eight
+  questions are handled at once and more are dropped.
+- **Escalation.** No cited answer: a 🙋 reaction and, optionally, a message
+  link in a maintainers' channel; the question text is not copied.
 
 ## Open questions
 
@@ -609,7 +667,10 @@ The recommended defaults are stated; the operator may overrule any.
 1. **Send the section label?** Recommended yes (closed vocabulary, no data).
    Dropping it costs navigation accuracy only.
 2. **Should the relay be on for self-hosted hives registered with a hub**, or
-   hosted only? Recommended hosted only at first (`ask.relay.hives: hosted`).
+   hosted only? **Decided (#21395): allow it, opt-in.** The default stays
+   `ask.relay.hives: hosted`; a hub admin sets `registered` and a self-hosted
+   hive opts in with `ask.enabled: true`, `ask.mode: hub`. Registered hives
+   get a lower hourly cap and the key still never leaves the hub.
 3. **Per-person consent versus a single hive-owner consent.** Recommended per
    person, as the issue suggests, with the owner switch as the per-hive gate.
 4. **Who funds the vendor quota** if usage grows past the program's limits.

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // TestBuildReleaseChannelStatus pins the honest channel resolution (#7092): a
@@ -359,5 +361,50 @@ func TestSupersededAttemptAgesTheRunningBuild(t *testing.T) {
 	guarded := enforceRunningCommitInvariant(UpgradeAttemptStatus{State: upgradeAttemptSucceeded, Target: "54e5c90"}, "2a9e3f5")
 	if !guarded.Superseded || !guarded.RolledExternally || guarded.RunningCommit != "2a9e3f5" {
 		t.Errorf("enforceRunningCommitInvariant = %+v, want superseded + rolledExternally", guarded)
+	}
+}
+
+// TestApplyHubDesiredChannel pins the fix for a hub-managed hive running a
+// moving branch tag: the hub's target channel resolves the panel instead of
+// "unknown", while an image tag that names a channel stays authoritative.
+func TestApplyHubDesiredChannel(t *testing.T) {
+	hub := &spoke.HeartbeatUpgradePolicy{HubManaged: true, Channel: "edge"}
+	unresolved := buildReleaseChannelStatus("ghcr.io/hivecommons/hive:v6-latest", "edge")
+	if unresolved.Resolved {
+		t.Fatalf("precondition: v6-latest must not resolve as a channel on its own: %+v", unresolved)
+	}
+	got := applyHubDesiredChannel(unresolved, hub)
+	if !got.Resolved || got.Channel != "edge" || got.DesiredChannel != "edge" {
+		t.Fatalf("hub desired channel not applied: %+v", got)
+	}
+	if got.ImageTag != "v6-latest" {
+		t.Errorf("observed image tag lost: %q", got.ImageTag)
+	}
+	if !strings.Contains(got.Detail, "hub's desired") || !strings.Contains(got.Detail, "v6-latest") {
+		t.Errorf("detail does not explain the hub target: %q", got.Detail)
+	}
+
+	// The observed image tag wins when it names a channel.
+	stable := buildReleaseChannelStatus("ghcr.io/hivecommons/hive:stable", "")
+	if got := applyHubDesiredChannel(stable, hub); got.Channel != "stable" || got.DesiredChannel != "" {
+		t.Fatalf("image channel overridden by hub policy: %+v", got)
+	}
+
+	// No valid hub channel, or no hub management: nothing is invented.
+	for _, p := range []*spoke.HeartbeatUpgradePolicy{
+		nil,
+		{HubManaged: false, SpokeManaged: false, Channel: "edge"},
+		{HubManaged: true, Channel: ""},
+		{HubManaged: true, Channel: "nightly"},
+	} {
+		if got := applyHubDesiredChannel(unresolved, p); got.Resolved || got.DesiredChannel != "" {
+			t.Errorf("policy %+v invented a channel: %+v", p, got)
+		}
+	}
+
+	// No readable image tag at all: the hub still resolves the channel.
+	empty := buildReleaseChannelStatus("", "")
+	if got := applyHubDesiredChannel(empty, hub); !got.Resolved || got.Channel != "edge" {
+		t.Fatalf("hub channel not applied without an image tag: %+v", got)
 	}
 }

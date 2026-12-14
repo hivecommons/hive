@@ -65,7 +65,9 @@ func BuildCombinedPrompt(pr PullRequest, perspectives []Perspective, opts Prompt
 	b.WriteString(scopeContractSection(pr))
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(deltaSection(pr, opts.Delta))
+	b.WriteString(backlogRecheckSection(pr))
 	b.WriteString(buildReviewBotFindingsInstruction(pr, opts.ReviewBotLogins, opts.ReviewBotMinPriority))
+	b.WriteString(buildOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 	b.WriteString(groundingSectionWithBudget(pr, combinedGroundingBudget(len(perspectives)), fmt.Sprintf("this whole review, across all %d perspectives", len(perspectives))))
 	b.WriteString(preflightSection(pr))
 	for _, p := range perspectives {
@@ -83,9 +85,11 @@ func BuildCombinedPrompt(pr PullRequest, perspectives []Perspective, opts Prompt
 	b.WriteString(modelStampInstruction(pr, opts))
 	b.WriteString(findingSchemaInstruction)
 	b.WriteString("Give each perspective its OWN verdict. Use approve only when THAT perspective finds no in-scope blocker. Use changes_requested for agent-fixable in-scope issues. Use requires_human for ambiguous/high-risk in-scope judgment. Use reject for fundamentally unsuitable or harmful PRs. Out-of-scope findings alone must not lower any verdict.\n")
+	b.WriteString(nonBlockingFindingsGuidanceFor(opts.BlockAt))
 	b.WriteString("For Hive-authored PRs, resolve sequencing, naming, config-shape, scope, and land-now-vs-later questions yourself: prefer approve with an advisory note, or changes_requested only for a concrete in-scope fix. Use requires_human only for risk a human must own: security, data loss, irreversible or public-facing behavior, policy/governance, licensing, spend, or when you could not read the diff.\n")
 	b.WriteString(permissionsTighteningGuidance)
 	b.WriteString(hiveSupersedingGuidance)
+	b.WriteString(aiCreditTrailerGuidance)
 	b.WriteString("A Hive-authored incomplete fix with concrete remediation is changes_requested, not requires_human. If there are two engineering remedies (for example, add producer code OR reword a changelog), choose the best route yourself and state it as the requested change; do not escalate the choice to a human unless it falls into one of the risk categories above. Intent-alignment cleanup such as trimming a PR summary or changelog fragment that duplicates already-landed work is also changes_requested when the remediation is concrete.\n")
 	b.WriteString("A perspective you could not meaningfully assess is requires_human, not approve. Approving a perspective you did not actually consider is the one failure mode that makes this whole review worthless, because it is indistinguishable from having considered it.\n")
 	if head := strings.TrimSpace(opts.HeadRecordOnly); head != "" {
@@ -96,6 +100,9 @@ func BuildCombinedPrompt(pr PullRequest, perspectives []Perspective, opts Prompt
 		b.WriteString(buildHeadFanOutInstruction(pr, perspectives, opts.ReviewBackend, opts.ReviewModel))
 	} else if opts.PostComments {
 		b.WriteString(buildCombinedPublishInstruction(pr, perspectives, opts))
+	} else {
+		b.WriteString(buildRecordOnlyInstruction(pr))
+		fmt.Fprintf(&b, "The verdict file carries all %d verdicts as ONE JSON array, including the clean ones, recorded with a single --record-verdict call. A perspective missing from the array is dispatched to you again.\n", len(perspectives))
 	}
 	b.WriteString(buildProposeOnlyInstruction(pr, opts))
 

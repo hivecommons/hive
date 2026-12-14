@@ -70,8 +70,9 @@ const (
 )
 
 // adoptionCloseFirstCause is the plain-words reason the close note gives
-// for the supersession.
-func adoptionCloseFirstCause(reason string) string {
+// for the supersession. forcedBy is the operator login of an Adopt now
+// mark ("" when unknown).
+func adoptionCloseFirstCause(reason, forcedBy string) string {
 	switch reason {
 	case AdoptReasonOffline:
 		return "the author's clanker is offline"
@@ -79,6 +80,11 @@ func adoptionCloseFirstCause(reason string) string {
 		return "the author has no registered clanker here and is not a trusted author"
 	case AdoptReasonOperator:
 		return "an operator asked for it"
+	case AdoptReasonOperatorForced:
+		if by := adoptionOperatorLogin(forcedBy); by != "" {
+			return "an operator (@" + by + ") asked for it with Adopt now"
+		}
+		return "an operator asked for it with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "it stayed idle past this repository's takeover timer and nobody answered the notice"
 	case AdoptReasonDCORehome, AdoptReasonSignoffRehome:
@@ -86,18 +92,20 @@ func adoptionCloseFirstCause(reason string) string {
 	case AdoptReasonInPlaceStalled, AdoptReasonRebaseRehome, AdoptReasonPushRehome:
 		return "the hive could not finish it on the contributor's branch"
 	}
+	// AdoptReasonGrace: the automatic adoption after the grace window.
 	return "CI stayed red and the author was unavailable"
 }
 
 // AdoptionCloseFirstComment is the one note left on an original closed in
 // favour of its copy. It opens with the supersede marker so the marker
-// scan still finds the adoption when the store forgot it.
-func AdoptionCloseFirstComment(obs stageObservation, hiveID string, superseding int, reason string) string {
+// scan still finds the adoption when the store forgot it. forcedBy is the
+// operator login behind an operator-forced adoption, "" otherwise.
+func AdoptionCloseFirstComment(obs stageObservation, hiveID string, superseding int, reason, forcedBy string) string {
 	return fmt.Sprintf("%s by=%s reason=%s mode=%s superseded_by=%d head=%s close_first=true -->\n"+
 		"Superseded by hive: re-authored as #%d with the same commits and sign-off because %s. "+
 		"This PR is closed; if #%d fails, hive reopens it.",
 		AdoptionMarkerPrefix, nonEmpty(hiveID, "hive"), reason, stagelabels.AdoptModeSupersede, superseding, obs.HeadSHA,
-		superseding, adoptionCloseFirstCause(reason), superseding)
+		superseding, adoptionCloseFirstCause(reason, forcedBy), superseding)
 }
 
 // adoptionCopyFailedWhy is the plain-words clause of the reopen note.
@@ -152,10 +160,10 @@ func closeFirstGateItem(obs stageObservation, policy StageLabelPolicy, supersedi
 // merge-time close does); any other close failure leaves the record on
 // the keep-open path, where settleSuperseder closes it when the copy merges.
 // A write-back gate refusal writes nothing and leaves it on that path too.
-func (c *Engine) closeSupersededOriginalFirst(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, superseding int, reason, fence string, now time.Time) (int, error) {
+func (c *Engine) closeSupersededOriginalFirst(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, superseding int, reason, forcedBy, fence string, now time.Time) (int, error) {
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	logArgs := []any{"repo", obs.Display, "pr", number, "head", obs.HeadSHA, "superseded_by", superseding, "reason", reason}
-	body := AdoptionCloseFirstComment(obs, policy.HiveID, superseding, reason) + adoptionFenceNote(fence)
+	body := AdoptionCloseFirstComment(obs, policy.HiveID, superseding, reason, forcedBy) + adoptionFenceNote(fence)
 	item, onMerge := closeFirstGateItem(obs, policy, superseding)
 	if onMerge {
 		c.info("stage labels: agent-authored original left open until the copy merges (close_superseded: on_merge)", logArgs...)

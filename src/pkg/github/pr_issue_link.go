@@ -150,6 +150,11 @@ func (c *Client) EnsureClosingIssueLink(ctx context.Context, repo string, prNumb
 		if node.Number == issueNumber && strings.EqualFold(node.Repository.NameWithOwner, wantRepo) {
 			res.AlreadyLinked = true
 			c.closingLinks.mark(key)
+			// A retract memo taken before this link existed ("not-linked")
+			// must not replay forever now that the pair is linked
+			// (hivecommons/hive#23769): forget it so a later downgrade to
+			// a reference claim re-checks and removes the link.
+			c.closingLinks.forget(c.closingLinks.retractKey(owner, name, issueNumber, prNumber))
 			return res, nil
 		}
 	}
@@ -186,6 +191,7 @@ func (c *Client) EnsureClosingIssueLink(ctx context.Context, repo string, prNumb
 	}
 	res.Linked = true
 	c.closingLinks.mark(key)
+	c.closingLinks.forget(c.closingLinks.retractKey(owner, name, issueNumber, prNumber))
 	return res, nil
 }
 
@@ -321,8 +327,19 @@ func (c *Client) EnsureIssueStagePRLink(ctx context.Context, repo string, issueN
 		res.Skipped = "pr-not-open"
 		return res, nil
 	}
-	if _, ok := FindClosingKeywordReference(pr.Body, owner+"/"+name, owner+"/"+name, issueNumber); ok {
+	// A prose-only closing match ("**Review fix — #838 stays open:**") is
+	// not GitHub closing anything; when the body explicitly leaves the
+	// issue open, fall through to the partial-reference handling below
+	// instead of reporting already-closing (hivecommons/hive#23769).
+	if _, ok := FindClosingKeywordReference(pr.Body, owner+"/"+name, owner+"/"+name, issueNumber); ok && !bodyExplicitlyLeavesIssueOpen(pr.Body, owner+"/"+name, issueNumber) {
 		res.Skipped = "already-closing"
+		return res, nil
+	}
+	if ref := strings.TrimSpace(claim.UpstreamRef); ref != "" {
+		// Covered by upstream ref (hivecommons/hive#23070): never edit the
+		// PR to close the issue; the stage comment is the link.
+		res.Skipped = "upstream-ref"
+		res.StageComment = issueStagePRLinkComment(prURL, claim.PRNumber, upstreamRefStageExplanation(ref))
 		return res, nil
 	}
 	defaultBranch := strings.TrimSpace(out.Repository.DefaultBranchRef.Name)
@@ -347,7 +364,19 @@ func (c *Client) EnsureIssueStagePRLink(ctx context.Context, repo string, issueN
 	if claim.Reference {
 		// An edited Refs body may be an intentional downgrade from Closes.
 		// Without edit-history proof, preserve it rather than re-arm auto-close.
-		if body, ok := rewriteRefsIssueLinkToClosing(pr.Body, owner+"/"+name, issueNumber); !claim.KeepReference && pr.LastEditedAt == "" && ok && c.isOwnBotLogin(pr.Author.Login) {
+		body, ok := rewriteRefsIssueLinkToClosing(pr.Body, owner+"/"+name, issueNumber)
+		ok = ok && !claim.KeepReference && pr.LastEditedAt == "" && c.isOwnBotLogin(pr.Author.Login)
+		if ok {
+			// A parent epic is closed by its owner, never by one child PR
+			// (hivecommons/hive#22850): a PR that closes a child issue and
+			// only references the child's parent must keep that Refs.
+			parent, err := c.prClosesChildOf(ctx, owner, name, pr.Body, issueNumber)
+			if err != nil {
+				return res, fmt.Errorf("EnsureIssueStagePRLink %s#%d->#%d parent check: %w", repo, issueNumber, claim.PRNumber, err)
+			}
+			ok = !parent
+		}
+		if ok {
 			if _, _, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:issue_stage_pr_link"), owner, name, claim.PRNumber, &gh.PullRequest{Body: gh.Ptr(body)}); err != nil {
 				return res, fmt.Errorf("EnsureIssueStagePRLink %s#%d->#%d edit body: %w", repo, issueNumber, claim.PRNumber, err)
 			}
@@ -394,6 +423,18 @@ func rewriteRefsIssueLinkToClosing(body, repo string, issue int) (string, bool) 
 	if loc == nil {
 		return "", false
 	}
+	// Leave-open wording on the Refs line itself ("Refs #1730 (other
+	// sub-issues remain open)") is the author declining auto-close for
+	// that issue; rewriting it to Fixes would arm exactly that close
+	// (hivecommons/hive#22850).
+	lineStart := strings.LastIndex(body[:loc[0]], "\n") + 1
+	lineEnd := len(body)
+	if i := strings.IndexByte(body[loc[1]:], '\n'); i >= 0 {
+		lineEnd = loc[1] + i
+	}
+	if refsLineSaysStaysOpen(body[lineStart:lineEnd], issue) {
+		return "", false
+	}
 	out := body[:loc[0]] + "Fixes" + body[loc[2]:]
 	// The marker goes above the attribution trailer when there is one, so
 	// the trailer stays the last content line the PR-models count reads.
@@ -408,6 +449,41 @@ func rewriteRefsIssueLinkToClosing(body, repo string, issue int) (string, bool) 
 	}
 	out = strings.TrimRight(out, " \t\r\n") + "\n\n" + issueLinkFixedMarker
 	return out, true
+}
+
+// refsLineLeaveOpenPattern is leave-open wording that, on the same line as
+// a `Refs #N`, says the referenced issue is meant to stay open: "remain
+// open", "stays open", "left open", "keep it open", "does not close",
+// "partial". The issue number need not be named in it, since the line's
+// own reference supplies it.
+var refsLineLeaveOpenPattern = regexp.MustCompile(`(?i)\b(?:stays?|staying|remains?|remaining|left|leaves?|leaving|keeps?|keeping|kept|still)\s+(?:\w+\s+){0,2}?open\b|(?:\bnot|n't)\s+(?:auto-?)?close\b|\bpartial(?:ly)?\b`)
+
+// refsLineSaysStaysOpen reports whether line, the body line carrying the
+// `Refs #issue` a repair would rewrite, says the issue stays open.
+func refsLineSaysStaysOpen(line string, issue int) bool {
+	line = stripClosingFalsePositiveText(line)
+	return refsLineLeaveOpenPattern.MatchString(line) || issueStaysOpenPhrase(line, issue)
+}
+
+// prClosesChildOf reports whether any issue body closes (GitHub's closing
+// keyword form, same repo) carries a `<!-- hive:parent N -->` marker naming
+// parent. Such a PR is one child's fix; adding a closing keyword for the
+// parent would close the whole epic on merge (hivecommons/hive#22850).
+func (c *Client) prClosesChildOf(ctx context.Context, owner, name, body string, parent int) (bool, error) {
+	repoFull := owner + "/" + name
+	for _, n := range GitHubClosingRefs(body, repoFull) {
+		if n == parent || n <= 0 {
+			continue
+		}
+		child, _, err := c.client.Issues.Get(WithRESTCaller(ctx, "hive:issue_stage_pr_link"), owner, name, n)
+		if err != nil {
+			return false, fmt.Errorf("read closing target #%d: %w", n, err)
+		}
+		if markerNamesParent(child.GetBody(), repoFull, parent) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // crossRepoIssueStagePRLink is EnsureIssueStagePRLink for a PR that lives in
@@ -464,6 +540,32 @@ func crossRepoIssueStagePRLinkComment(prRepo, prURL string, prNumber int) string
 
 func issueStagePRLinkComment(prURL string, prNumber int, explanation string) string {
 	return fmt.Sprintf("<!-- hive:issue-stage-pr-link pr=%d -->\nPR #%d covers this issue: %s\n\n%s", prNumber, prNumber, prURL, explanation)
+}
+
+// bodyExplicitlyLeavesIssueOpen reports whether the text says in so many
+// words that repo#issue stays open — or is only partly done on a reference
+// line — while GitHub's own closing-keyword form would not close it
+// (hivecommons/hive#23769). The claim parser's prose gap matches noun
+// phrases like the "fix" in "**Review fix — #838 stays open:** `Refs #838`",
+// which GitHub never acts on; without this check that false closing match
+// outranks the explicit stays-open statement everywhere it is read (claim
+// grading, the stage-link lane, close-on-merge). A genuine `Fixes #N` next
+// to stays-open wording contains the GitHub form, so it stays closing here
+// and remains the ClosingContradictions merge gate's case.
+func bodyExplicitlyLeavesIssueOpen(body, repo string, issue int) bool {
+	if body == "" || issue <= 0 {
+		return false
+	}
+	text := stripClosingFalsePositiveText(body)
+	if !issueStaysOpenPhrase(text, issue) && !referenceLineSaysPartial(text, repo, issue) {
+		return false
+	}
+	for _, n := range GitHubClosingRefs(body, repo) {
+		if n == issue {
+			return false
+		}
+	}
+	return true
 }
 
 func bodySaysIssueStaysOpen(body, repo string, issue int) bool {

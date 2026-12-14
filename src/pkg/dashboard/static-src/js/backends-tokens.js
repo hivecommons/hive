@@ -74,11 +74,24 @@
       { value: 'haiku', label: 'Haiku (alias)' },
       { value: 'fable', label: 'Fable (alias)' },
     ];
+    // COPILOT_AUTO_LABEL is how the Copilot `auto` sentinel is shown in every
+    // picker and status chip (hivecommons/hive#23087).
+    const COPILOT_AUTO_LABEL = 'Copilot Fusion (Auto)';
+    // modelDisplayName is the operator-facing name for a stored model id on a
+    // backend: Copilot's `auto` sentinel reads as Copilot Fusion (Auto);
+    // every other id is returned unchanged.
+    function modelDisplayName(backend, model) {
+      if (backend === 'copilot' && model === 'auto') return COPILOT_AUTO_LABEL;
+      return model;
+    }
     const COPILOT_CLI_MODELS = [
       // Auto sentinel: `copilot --model auto` lets the Copilot CLI pick/adjust
       // the optimal model per task. Not a concrete model id — treated as an
       // always-valid selection that reconcileModelsAfterDiscovery never heals.
-      { value: 'auto', label: 'Auto (Copilot picks)' },
+      // Labelled as Copilot Fusion, the name the CLI itself shows for Auto;
+      // the stored id stays `auto` (hivecommons/hive#23087). The label names
+      // no Fusion tier: Auto alone does not imply standard, high or max.
+      { value: 'auto', label: COPILOT_AUTO_LABEL },
       { value: 'mai-code-1-flash-picker', label: 'MAI Code 1 Flash' },
       // The -5 family is DASHED in copilot CLI nomenclature (claude-fable-5,
       // not claude-fable.5) while the 4.x family is DOTTED — keep in sync with
@@ -90,7 +103,7 @@
       { value: 'claude-sonnet-4.6', label: 'Sonnet 4.6' },
       { value: 'claude-sonnet-4.5', label: 'Sonnet 4.5' },
       { value: 'claude-haiku-4.5', label: 'Haiku 4.5' },
-      { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+      { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
       { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
       { value: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
       { value: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
@@ -104,8 +117,7 @@
       { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
       { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
       { value: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
-      { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-      { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+      { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
       // Gemini CLI aliases: they follow whatever model the installed CLI maps
       // them to (see geminiAlwaysIncludeModels in cli_models.go and the
       // Gemini note in docs/cli-pins.md). `auto` routes each turn between a
@@ -120,15 +132,18 @@
     // using Codex with a ChatGPT account"), so codex must NOT fall through to
     // the copilot list. The server discovers the live catalog via
     // `codex app-server` model/list (per-CLI-version, baked into the binary);
-    // this is only the pre-discovery fallback. Snapshot of codex 0.170.0
-    // (live model/list capture, 2026-11-18; the 0.159.0 capture was #9804):
-    // visible ids in picker order (GPT-6.2 Sol is the default; GPT-6.2 Astra
+    // this is only the pre-discovery fallback. Snapshot of codex 0.177.4
+    // (`codex debug models` bundled catalog, 2026-12-14, #23822; the
+    // 0.170.0 capture was 2026-11-18 live model/list; the 0.159.0 capture was #9804):
+    // visible ids in picker order (GPT-6.3 Astra is priority 1 in 0.177.4; GPT-6.2 Sol was the
+    // default in 0.170.0; GPT-6.2 Astra
     // arrived after 0.167.0; GPT-6.1 Terra arrived in 0.165.0; GPT-6 Sol and Luna arrived in 0.156.1, #8417), then
     // hidden ids — hidden entries are still valid --model values. gpt-5.2 and
     // gpt-5.4-mini were retired in 0.155.0; gpt-5.4 was retired between
     // 0.156.1 and 0.159.0.
     // Keep in sync with codexStaticModels in cli_models.go.
     const CODEX_CLI_MODELS = [
+      { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
       { value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
       { value: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
       { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
@@ -158,21 +173,30 @@
       { value: 'default', label: 'Default' },
     ];
     // Google Antigravity exposes an account-aware catalog through `agy models`.
-    // This is the first-paint / failed-probe fallback, captured from agy 1.1.18
-    // on 2026-08-31 in the CLI's own order. Keep in sync with agyStaticModels
+    // This is the first-paint / failed-probe fallback, captured from agy 1.5.30
+    // in the CLI's own order. Keep in sync with agyStaticModels
     // in cli_models_agy.go.
     const AGY_CLI_MODELS = [
-      { value: 'gemini-3.7-flash-high', label: 'Gemini 3.7 Flash (High)' },
-      { value: 'gemini-3.7-flash-medium', label: 'Gemini 3.7 Flash (Medium)' },
-      { value: 'gemini-3.7-flash-low', label: 'Gemini 3.7 Flash (Low)' },
-      { value: 'gemini-3.6-flash-high', label: 'Gemini 3.6 Flash (High)' },
-      { value: 'gemini-3.6-flash-medium', label: 'Gemini 3.6 Flash (Medium)' },
-      { value: 'gemini-3.6-flash-low', label: 'Gemini 3.6 Flash (Low)' },
-      { value: 'gemini-3.1-pro-high', label: 'Gemini 3.1 Pro (High)' },
-      { value: 'gemini-3.1-pro-low', label: 'Gemini 3.1 Pro (Low)' },
-      { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Thinking)' },
-      { value: 'claude-opus-4-6-thinking', label: 'Claude Opus 4.6 (Thinking)' },
-      { value: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium)' },
+      { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+      { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+      { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+      { value: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
+      { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
+      { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
+      { value: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
+      { value: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+      { value: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)' },
+      { value: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+      { value: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+      { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+      { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
+      { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
+      { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
+      { value: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+      { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
+      { value: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
+      { value: 'claude-sonnet-5-5-medium', label: 'Claude Sonnet 5.5 (Medium)' },
+      { value: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' },
     ];
     // Oh My Pi is a multi-provider CLI; selectors keep their provider prefix.
     // Keep in sync with ompStaticModels in pkg/dashboard/cli_models_omp.go.
@@ -250,11 +274,25 @@
       claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     };
     const MODEL_REASONING_EFFORTS = {};
+    // MODEL_DEFAULT_REASONING_EFFORTS[backend][model] is the effort a model
+    // advertises as its own default (Copilot's SDK catalog,
+    // hivecommons/hive#23087). It labels the "default" choice; it is never
+    // shown as an effort the hive configured or observed.
+    const MODEL_DEFAULT_REASONING_EFFORTS = {};
+    // Backends whose effort levels belong to the selected model, read from
+    // MODEL_REASONING_EFFORTS[backend] (filled from /api/config/backends):
+    // omp's per-model thinking levels, and the models a LiteLLM gateway
+    // advertises reasoning_effort for (hivecommons/hive#21416), and the
+    // levels Copilot's SDK catalog advertises per model, applied with
+    // --reasoning-effort (hivecommons/hive#23087). A model with no entry gets
+    // no picker — including Copilot Fusion (Auto), whose effort is not a
+    // per-model setting. Mirrors config.HasModelReasoningEffort.
+    const MODEL_SCOPED_EFFORT_BACKENDS = ['omp', 'litellm', 'copilot'];
 
     function reasoningEffortsForAgent(a) {
       if (!a) return [];
-      if (a.cli === 'omp') {
-        const perModel = MODEL_REASONING_EFFORTS.omp || {};
+      if (MODEL_SCOPED_EFFORT_BACKENDS.includes(a.cli)) {
+        const perModel = MODEL_REASONING_EFFORTS[a.cli] || {};
         const model = a.model || '';
         if (perModel[model]) return perModel[model];
         const tail = model.split('/').pop();
@@ -269,6 +307,13 @@
     // the union of the per-backend effort vocabularies
     // (BACKEND_REASONING_EFFORTS), ordered on the server's canonical ladder,
     // always keeping the currently-configured floor even if unknown.
+    // advertisedDefaultEffort is the effort the agent's selected model
+    // advertises as its default, or '' when the catalog does not say.
+    function advertisedDefaultEffort(a) {
+      if (!a) return '';
+      const perModel = MODEL_DEFAULT_REASONING_EFFORTS[a.cli] || {};
+      return perModel[a.model || ''] || '';
+    }
     function contributeEffortFloorOptions(effortLadder, minEffort) {
       const known = new Set();
       for (const b in BACKEND_REASONING_EFFORTS) {
@@ -285,9 +330,14 @@
       const efforts = reasoningEffortsForAgent(a);
       if (!efforts.length) return '';
       const cur = a.reasoningEffort || '';
-      return `<select class="hv-btn btn-secondary btn backend-select" data-change-action="switchEffort" data-agent="${esc(a.name)}" title="Set this agent's reasoning effort (restarts the session). 'default' uses the backend's own default effort.">
+      // "default" names the model's advertised default when the catalog
+      // gives one — what the model runs at with nothing configured, not a
+      // value the hive sets.
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      return `<select class="hv-btn btn-secondary btn backend-select" data-change-action="switchEffort" data-agent="${esc(a.name)}" title="Set this agent's model reasoning effort (restarts the session; applies to the new session). 'default' uses the model's own default effort. Not a Copilot Fusion tier.">
             <option value="" disabled selected>${cur ? esc(cur) : 'effort'} ▾</option>
-            <option value="default"${cur ? '' : ' disabled'}>default</option>
+            <option value="default"${cur ? '' : ' disabled'}>${defaultLabel}</option>
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
@@ -561,7 +611,13 @@
         if (document.getElementById('rotation-providers-table')) renderConfigTab('Features');
         let anyRefreshing = false;
         (list || []).forEach(b => {
-          if (!CLI_BACKENDS.includes(b.id)) return; // inference backends handled by fetchInferenceModels
+          if (!CLI_BACKENDS.includes(b.id)) {
+            // Inference backends' models are handled by fetchInferenceModels;
+            // only a LiteLLM gateway's per-model effort levels are read here
+            // (hivecommons/hive#21416).
+            if (b.reasoning_efforts) MODEL_REASONING_EFFORTS[b.id] = b.reasoning_efforts;
+            return;
+          }
           // b.notice: discovery did not merely fail, it was REJECTED — the
           // backend told hive this account cannot run inference (a Copilot
           // seat that is no longer licensed, #6500). Say that instead of
@@ -621,7 +677,8 @@
               : 'ℹ the hive just started and is re-reading this CLI\'s model catalog. Until it answers, this is the built-in list of common models.',
           } : null));
           if (b.reasoning_efforts) MODEL_REASONING_EFFORTS[b.id] = b.reasoning_efforts;
-          const models = (b.models || []).map(m => ({ value: m, label: (b.id === 'omp' ? m : m.split('/').pop()) + labelSuffix, suffix: labelSuffix }));
+          if (b.default_reasoning_efforts) MODEL_DEFAULT_REASONING_EFFORTS[b.id] = b.default_reasoning_efforts;
+          const models = (b.models || []).map(m => ({ value: m, label: modelDisplayName(b.id, b.id === 'omp' ? m : m.split('/').pop()) + labelSuffix, suffix: labelSuffix }));
           if (!models.length) return; // keep prior (possibly fallback) list rather than blanking the dropdown
           BACKEND_MODELS[b.id] = models;
           // A degraded list is not authority either: absence from it proves
@@ -929,10 +986,10 @@
       return ` <span class="model-chip ${tier}" title="billing: ${backend}">${backend}</span>`;
     }
 
-    function modelChip(model, reason, pinned, agent) {
+    function modelChip(model, reason, pinned, agent, backend) {
       if (!model || model === '?' || model === 'unknown') return '?';
       const normalized = model.toLowerCase().replace(/\s+/g, '-');
-      const shortModel = normalized.replace(/^claude-/, '').replace(/-(\d[\d-]*\d)$/, (_, v) => '-' + v.replace(/-/g, '.'));
+      const shortModel = modelDisplayName(backend, model) !== model ? modelDisplayName(backend, model) : normalized.replace(/^claude-/, '').replace(/-(\d[\d-]*\d)$/, (_, v) => '-' + v.replace(/-/g, '.'));
       const tier = _modelTier(normalized);
       const chipCls = tier;
       const isBudgetOverride = reason && (reason.includes('budget_downgrade') || reason.includes('budget_critical'));

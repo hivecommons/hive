@@ -23,9 +23,10 @@ package automerge
 //     non-bot reviewer) means a person is engaged, so the hive keeps
 //     waiting for the author.
 //
-// Then the hive posts one notice and waits person_grace (default 24h). Any
-// activity in the grace, or a stop label, cancels the countdown; a fresh
-// read of comments and reviews comes before the takeover. The takeover
+// Then the hive posts one notice (write-back kind person_takeover_notice)
+// and waits person_grace (default 24h). Any activity in the grace, or a
+// stop label, cancels the countdown; the write-back gate and a fresh read
+// of comments and reviews come before the takeover. The takeover
 // itself is the operator's Adopt now: the timer records the same forced
 // mark (stagelabels.Store.MarkPersonTakeover, actor
 // stagelabels.AdoptForcedByPersonTimer) and the adoption/supersede block of
@@ -243,6 +244,18 @@ func (c *Engine) takeOverPersonPRIfDue(ctx context.Context, store *stagelabels.S
 	if !rec.PersonTakeoverDue(grace, now) {
 		return 0, false, nil
 	}
+	// The gate is asked again when the grace runs out, before any read: a
+	// person_takeover_notice policy (or pause, or repo mode) that no longer
+	// allows the notice withdraws the countdown it started. The notice path
+	// then asks the gate again and backs off an hour while it refuses, and
+	// a fresh notice and a full grace follow once it allows. No body is
+	// passed, so the content layer cannot mistake the check for a repeat
+	// of the notice it already let through.
+	if d := c.writebackAllowed(obs.Display, writebackItemForObservation(obs), writeback.KindPersonTakeoverNotice, ""); !d.Allowed {
+		store.ResetPersonNotice(key, now)
+		c.info("stage labels: person PR not taken over: the write-back gate no longer allows the takeover", append(logArgs, "writeback_reason", d.Reason, "writeback_detail", d.Detail)...)
+		return 0, false, nil
+	}
 	// A fresh read before the takeover: a reply or review the lane's counts
 	// never saw keeps the PR with its author and restarts the clock.
 	at, err := c.lastOutsideActivitySince(ctx, obs, rec.PersonNoticeAt)
@@ -285,10 +298,11 @@ func (c *Engine) postPersonTakeoverNotice(ctx context.Context, store *stagelabel
 		return 0, false, nil
 	}
 	// The write-back gate is asked before any read: a notice it refuses
-	// (supersession_notice needs the opt-in label below full mode) would
-	// otherwise cost the reads every sweep. A refusal backs off an hour.
+	// (person_takeover_notice needs the opt-in label below full mode unless
+	// an operator lifted that, hivecommons/hive#23229) would otherwise cost
+	// the reads every sweep. A refusal backs off an hour.
 	body := PersonTakeoverNoticeComment(obs, rec, personTakeoverWork(obs), grace, now)
-	if d := c.writebackAllowed(obs.Display, writebackItemForObservation(obs), writeback.KindSupersessionNotice, body); !d.Allowed {
+	if d := c.writebackAllowed(obs.Display, writebackItemForObservation(obs), writeback.KindPersonTakeoverNotice, body); !d.Allowed {
 		store.NotePersonCheck(key, now)
 		c.info("stage labels: person PR takeover notice suppressed by the write-back gate", append(logArgs, "writeback_reason", d.Reason, "writeback_detail", d.Detail)...)
 		return 0, false, nil

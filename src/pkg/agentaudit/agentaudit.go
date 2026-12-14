@@ -85,6 +85,11 @@ const (
 	// user; the detail carries key/from/to and the evidence counts. It never
 	// names an agent because no agent permission is involved.
 	AuditPersonaAdjusted = "persona_adjusted"
+
+	// AuditContributorPROutsideTask records a PR a contributor task reported
+	// that closes an issue other than the task's own (hivecommons/hive#21282).
+	// Audit only: the PR still goes through the normal review gate.
+	AuditContributorPROutsideTask = "contributor_pr_outside_task"
 )
 
 // Audit action names recorded by the hub for the ClankeR contributor relay
@@ -109,6 +114,11 @@ const (
 	AuditRelayTaskFailed      = "relay_task_failed"
 	AuditRelayTaskRevoked     = "relay_task_revoked"
 	AuditRelayTaskAbandoned   = "relay_task_abandoned"
+	// AuditRelayFixTaskFinished records a fix-pr task the relay reported done
+	// (hivecommons/hive#23086). It is a finished attempt on an existing PR,
+	// not proof that CI passed or the PR merged, so it is kept apart from
+	// relay_task_completed.
+	AuditRelayFixTaskFinished = "relay_fix_task_finished"
 	// AuditRelayTaskAttested records audit rows a contributor CHOSE to share
 	// with a terminal frame (hivecommons/hive#13458). Opt-in only: a relay
 	// without `--share-audit` never sends any, and this row is never written.

@@ -35,6 +35,14 @@ const (
 	feedbackTypeBug                = "bug"
 	feedbackTypeFeature            = "feature"
 	feedbackMaxIssueRefs           = 50
+
+	// feedbackGatewayPassthroughStatus is sent instead of 502/503 from
+	// handleFeedbackIssues so the hosted hub Ingress (which intercepts
+	// 502/503/504 with its generic "hive unavailable" body) passes the JSON
+	// error reason through to the spoke, mirroring pkg/dashboard's #18598
+	// passthrough.
+	feedbackGatewayPassthroughStatus    = http.StatusFailedDependency
+	feedbackGatewayOriginalStatusHeader = "X-Hive-Status"
 )
 
 var feedbackGitHubAPIBase = "https://api.github.com"
@@ -310,9 +318,17 @@ func (s *HubServer) feedbackAppIssueToken(ctx context.Context, hiveID string) (s
 	return strings.TrimSpace(token), slug + "[bot]"
 }
 
+// feedbackGatewayJSONError writes a JSON error under 424 Failed Dependency with
+// the logical status in X-Hive-Status so the hub Ingress passes the body
+// through instead of replacing 502/503 with the generic "hive unavailable" page.
+func feedbackGatewayJSONError(w http.ResponseWriter, msg string, origCode int) {
+	w.Header().Set(feedbackGatewayOriginalStatusHeader, fmt.Sprintf("%d", origCode))
+	npsJSONError(w, msg, feedbackGatewayPassthroughStatus)
+}
+
 func (s *HubServer) handleFeedbackIssues(w http.ResponseWriter, r *http.Request) {
 	if s.hubSecret == "" {
-		npsJSONError(w, "feedback issue lookup requires a configured hub secret", http.StatusServiceUnavailable)
+		feedbackGatewayJSONError(w, "feedback issue lookup requires a configured hub secret", http.StatusServiceUnavailable)
 		return
 	}
 	auth := r.Header.Get("Authorization")
@@ -343,7 +359,7 @@ func (s *HubServer) handleFeedbackIssues(w http.ResponseWriter, r *http.Request)
 		token = hubGitHubToken()
 	}
 	if token == "" {
-		npsJSONError(w, "hub GitHub token is not configured", http.StatusServiceUnavailable)
+		feedbackGatewayJSONError(w, "hub GitHub token is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	items, err := fetchHubFeedbackIssueStatuses(r.Context(), hubGitHubHTTPClient(), feedbackGitHubAPIBase, token, refs)
@@ -351,7 +367,7 @@ func (s *HubServer) handleFeedbackIssues(w http.ResponseWriter, r *http.Request)
 		if s.logger != nil {
 			s.logger.Warn("feedback: issue lookup failed", "hive", hiveID, "error", err)
 		}
-		npsJSONError(w, "failed to refresh issue status", http.StatusBadGateway)
+		feedbackGatewayJSONError(w, "failed to refresh issue status", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

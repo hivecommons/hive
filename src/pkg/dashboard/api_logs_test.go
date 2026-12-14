@@ -49,6 +49,7 @@ func logTestServer(t *testing.T, dir string) *Server {
 	t.Helper()
 	t.Cleanup(config.SetSecretFileRootsForTest(t.TempDir()))
 	s := &Server{mux: http.NewServeMux(), deps: logTestDeps(dir)}
+	openTestConsoleDiag(t, s)
 	s.registerLogReadRoutes()
 	return s
 }
@@ -98,7 +99,7 @@ func TestLogReadRequiresReadWrite(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("sources: %d %s", rec.Code, rec.Body.String())
 	}
-	if list.Default != logread.SourceHive || len(list.Sources) != 7 || !list.Sources[0].Available {
+	if list.Default != logread.SourceHive || len(list.Sources) != 8 || !list.Sources[0].Available {
 		t.Fatalf("sources = %+v", list)
 	}
 }

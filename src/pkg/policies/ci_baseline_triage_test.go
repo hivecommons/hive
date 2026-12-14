@@ -36,6 +36,12 @@ func TestFixPoliciesRequireSharedCIBaselineTriage(t *testing.T) {
 		[]byte("one repository incident, not one failure per PR"),
 		[]byte("[shared-ci] <check name> failing across <owner/repo>"),
 		[]byte("Never repost an existing"),
+		[]byte("One outage is one incident"),
+		[]byte("you may list the open\n`[shared-ci]` issues for this repository to find the incident to reuse"),
+		[]byte("listing is a further exception to the work-list prohibition"),
+		[]byte("shares at least one PR number with the PRs this\ncheck is failing on"),
+		[]byte("with no shared PR number there is no overlap"),
+		[]byte("never retitle it"),
 	}
 
 	for _, name := range policyNames {

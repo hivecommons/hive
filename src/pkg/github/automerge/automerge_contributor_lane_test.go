@@ -175,6 +175,8 @@ type contributorLaneFixture struct {
 	// commitMessages are the branch commits GET pulls/7/commits serves;
 	// nil serves one signed commit.
 	commitMessages []string
+	commitStatus   int
+	commitHead     string
 	commitLists    int
 	// mergeBody is the JSON body of the last PUT pulls/7/merge.
 	mergeBody map[string]any
@@ -188,6 +190,16 @@ type contributorLaneFixture struct {
 	// answers with, carrying updateMessage.
 	updateStatus  int
 	updateMessage string
+	// refsCreated records POST git/refs bodies (adoption branches);
+	// prsCreated records POST pulls bodies (superseding PRs); closed counts
+	// PATCH pulls/7 close requests.
+	refsCreated []map[string]any
+	prsCreated  []map[string]any
+	closed      int
+	// checkRuns overrides the default single green build run; when set,
+	// annotationsByRun serves GET check-runs/<id>/annotations.
+	checkRuns        []map[string]any
+	annotationsByRun map[int64][]map[string]any
 }
 
 func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.Server {
@@ -342,13 +354,32 @@ func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.S
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/commits":
 			fx.commitLists++
+			if fx.commitStatus != 0 {
+				http.Error(w, "commit list error", fx.commitStatus)
+				return
+			}
 			msgs := fx.commitMessages
 			if msgs == nil {
 				msgs = []string{"Fix the widget\n\nSigned-off-by: " + author + " <" + author + "@example.com>"}
 			}
 			commits := make([]map[string]any, 0, len(msgs))
 			for i, msg := range msgs {
-				commits = append(commits, map[string]any{"sha": fmt.Sprintf("c%d", i), "commit": map[string]any{"message": msg}, "parents": []map[string]any{{"sha": "p"}}})
+				sha := fmt.Sprintf("c%d", i)
+				if i == len(msgs)-1 {
+					sha = "sha7"
+					if fetches > 2 && fx.recheckHeadSHA != "" {
+						sha = fx.recheckHeadSHA
+					}
+					if fx.commitHead != "" {
+						sha = fx.commitHead
+					}
+				}
+				commits = append(commits, map[string]any{
+					"sha":     sha,
+					"author":  map[string]string{"login": author},
+					"commit":  map[string]any{"message": msg, "author": map[string]string{"email": author + "@example.com"}},
+					"parents": []map[string]any{{"sha": "p"}},
+				})
 			}
 			json.NewEncoder(w).Encode(commits)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/issues/42/comments":
@@ -405,6 +436,12 @@ func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.S
 				statuses = []map[string]any{}
 			}
 			json.NewEncoder(w).Encode(statuses)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/commits/sha7/check-runs" && fx.checkRuns != nil:
+			json.NewEncoder(w).Encode(map[string]any{"total_count": len(fx.checkRuns), "check_runs": fx.checkRuns})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/check-runs/") && strings.HasSuffix(r.URL.Path, "/annotations"):
+			idText := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/check-runs/"), "/annotations")
+			id, _ := strconv.ParseInt(idText, 10, 64)
+			json.NewEncoder(w).Encode(fx.annotationsByRun[id])
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/commits/") && strings.HasSuffix(r.URL.Path, "/statuses"):
 			statuses := fx.earlierStatuses[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/"), "/statuses")]
 			if statuses == nil {
@@ -562,6 +599,30 @@ func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.S
 			}
 			fx.commentEdits = append(fx.commentEdits, payload.Body)
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "body": payload.Body})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/git/refs":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fx.refsCreated = append(fx.refsCreated, payload)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"ref": payload["ref"], "object": map[string]any{"sha": payload["sha"]}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fx.prsCreated = append(fx.prsCreated, payload)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":   99,
+				"html_url": "https://github.com/acme/widget/pull/99",
+				"head":     map[string]string{"sha": "sha7"},
+				"state":    "open",
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget/pulls/7":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload["state"] == "closed" {
+				fx.closed++
+			}
+			json.NewEncoder(w).Encode(pull("sha7"))
 		case r.Method == http.MethodGet && otherPRCommentsNumber(r.URL.Path) > 0:
 			comments := fx.otherPRComments[otherPRCommentsNumber(r.URL.Path)]
 			if comments == nil {
@@ -645,6 +706,50 @@ func approvedVerdict(string, int, string) ContributorLaneVerdict {
 	return ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
 }
 
+func TestContributorLaneRefusesNoDCO(t *testing.T) {
+	signed := "Fix the widget\n\nSigned-off-by: Alice <" + contributorLaneTestAuthor + "@example.com>"
+	for _, tc := range []struct {
+		name   string
+		labels []string
+		msgs   []string
+		head   string
+		status int
+		want   string
+	}{
+		{name: "hive label overrides signed commits", labels: []string{"no-dco", "dco-signoff: yes"}, msgs: []string{signed}, want: "contributor-lane:no_dco"},
+		{name: "unsigned commit after signed commit", msgs: []string{signed, "Unsigned fix"}, want: "contributor-lane:no_dco"},
+		{name: "wrong signer", msgs: []string{"Fix\n\nSigned-off-by: Someone else <other@users.noreply.github.com>"}, want: "contributor-lane:no_dco"},
+		{name: "commit list cannot be read", status: http.StatusInternalServerError, want: "contributor-lane:dco-check"},
+		{name: "commit list is for another head", head: "old", want: "contributor-lane:dco-check"},
+		{name: "signed-off by commit author", msgs: []string{signed}},
+		{name: "signed-off with author noreply", msgs: []string{"Fix\n\nSigned-off-by: Alice <123+" + contributorLaneTestAuthor + "@users.noreply.github.com>"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.labels, fx.commitMessages, fx.issueComments = tc.labels, tc.msgs, nil
+			fx.commitHead, fx.commitStatus = tc.head, tc.status
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			policy := defaultContributorLanePolicy()
+			policy.RegistryTiersSufficient = true
+			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(api.URL, policy, clock, Options{
+				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
+				ContributorSoak:         soakedTracker(clock),
+			})
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			wantMerges := 0
+			if tc.want == "" {
+				wantMerges = 1
+			}
+			wantErr := tc.status != 0 || tc.head != ""
+			if (err != nil) != wantErr || reason != tc.want || fx.merges != wantMerges {
+				t.Fatalf("reason=%q err=%v merges=%d; want %q, error=%v, merges=%d", reason, err, fx.merges, tc.want, wantErr, wantMerges)
+			}
+		})
+	}
+}
+
 func newContributorLaneEngine(apiURL string, policy ContributorLanePolicy, clock *contributorLaneClock, opts Options) *Engine {
 	return newContributorLaneEngineRepos(apiURL, []string{"widget"}, policy, clock, opts)
 }
@@ -726,7 +831,14 @@ func TestTrySweepContributorLanePRSkipReasons(t *testing.T) {
 		{name: "sentinel label blocks", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"hive-sentinel"} }, wantReason: contributorLaneReasonSentinelBlocked},
 		{name: "hold label", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"hold"} }, wantReason: "label:hold"},
 		{name: "do-not-merge slash label", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"do-not-merge/wip"} }, wantReason: "label:do-not-merge/wip"},
-		{name: "needs-rebase label returns author fix", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"needs-rebase"} }, wantReason: "label:needs-rebase"},
+		// The label speaks for the head only while GitHub still reads a
+		// conflict: a stale needs-rebase on a mergeable head is ignored
+		// (automerge_needs_rebase_stale.go, hivecommons/hive#21903).
+		{name: "needs-rebase label on a conflicting head returns author fix", mutate: func(fx *contributorLaneFixture) {
+			fx.labels = []string{"needs-rebase"}
+			fx.mergeableState = "dirty"
+		}, wantReason: "label:needs-rebase"},
+		{name: "stale needs-rebase label on a mergeable head is ignored", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"needs-rebase"} }, wantMerges: 1},
 		{name: "blocked label (shared merge gate)", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"blocked"} }, wantReason: autoMergeReasonLabelBlocked},
 		{name: "conflict outranks untrusted claim tier", mutate: func(fx *contributorLaneFixture) {
 			fx.mergeableState = "dirty"
@@ -2350,6 +2462,59 @@ func TestContributorTrustedChangeRequestAnswersRequiresHuman(t *testing.T) {
 	o := stageObservation{AuthorKind: authorkind.Clanker, Lane: stageLaneContributor, HeadSHA: "sha7", Reason: reason, Detail: detail}
 	if v := classifyStage(o); v.Stage != stagelabels.ReturnedToContributor {
 		t.Fatalf("stage=%+v, want returned to contributor", v)
+	}
+}
+
+// TestContributorTrustedChangeRequestAnswersEveryReader pins
+// hivecommons/hive#22404: a fork PR whose head carries a requires_human
+// verdict and a later trusted CHANGES_REQUESTED review. The lane noted the
+// request on the stage (072) but never wrote it to the durable store, so
+// the dashboard card (answeredChangeRequest, which reads the store) still
+// said "Hive's review needs a human decision", and a later pass whose lane
+// stopped at the workflow-path fence without reading reviews derived 085.
+func TestContributorTrustedChangeRequestAnswersEveryReader(t *testing.T) {
+	fx := validContributorFixture()
+	fx.headRepo = "contributor/widget"
+	fx.reviews = []map[string]any{humanReview(6204532736, "clubanderson", "CHANGES_REQUESTED", "sha7", "drop the workflow change")}
+	api := newContributorLaneAPI(t, &fx)
+	defer api.Close()
+	policy := defaultContributorLanePolicy()
+	clock := &contributorLaneClock{at: time.Date(2026, 10, 28, 3, 0, 0, 0, time.UTC)}
+	store := hreview.NewHumanChangeRequests("")
+	requiresHuman := ContributorLaneVerdict{Configured: true, Verdict: "requires_human"}
+	engine := newContributorLaneEngine(api.URL, policy, clock, Options{
+		HumanChangeRequests:    store,
+		ContributorLaneVerdict: func(string, int, string) ContributorLaneVerdict { return requiresHuman },
+	})
+	engine.SetMergerAuthorizer(func(login string) bool { return login == "clubanderson" })
+	engine.stageTracker = NewStageTracker()
+	engine.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true} }
+
+	_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+	if err != nil || reason != contributorLaneReasonChangesRequested || fx.merges != 0 {
+		t.Fatalf("reason=%s err=%v merges=%d", reason, err, fx.merges)
+	}
+	// The card's read: the person's instruction recorded on the head, at
+	// the review's submission time (after the verdict hold began).
+	req, ok := hreview.DecisionAnswerFor(store, "acme/widget", 7, "sha7")
+	if !ok || req.IsApproval() || req.Actor != "clubanderson" || req.Source != hreview.HumanChangeRequestSourceReview || req.SourceID != 6204532736 {
+		t.Fatalf("store answer = %+v, %v; want clubanderson's review recorded on sha7", req, ok)
+	}
+	if want := time.Date(2026, 10, 9, 17, 29, 0, 0, time.UTC); !req.RecordedAt.Equal(want) {
+		t.Fatalf("recorded at %v, want the review's submission %v", req.RecordedAt, want)
+	}
+
+	// A second stage pass after the drain cleared the tracker: the lane
+	// stopped at the workflow-path fence and noted no requester. The
+	// recorded request still answers the park.
+	list := []stageObservation{{
+		AuthorKind: authorkind.Clanker, Owner: "acme", Repo: "widget", Number: 7,
+		Lane: stageLaneContributor, HeadSHA: "sha7", Reason: contributorLaneReasonWorkflowPath,
+		Detail: stageDetail{Verdict: requiresHuman, VerdictKnown: true},
+	}}
+	engine.foldRecordedDecision(context.Background(), list)
+	if v := classifyStage(list[0]); v.Stage != stagelabels.ReturnedToContributor {
+		t.Fatalf("workflow-path pass stage = %+v, want returned to contributor (not 085)", v)
 	}
 }
 

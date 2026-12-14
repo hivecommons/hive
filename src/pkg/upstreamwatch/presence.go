@@ -160,10 +160,10 @@ func presentUntil(ctx context.Context, h CommitHistory, item Item, until time.Ti
 }
 
 // upstreamCommitRef names the upstream commit carrying item's change: a PR's
-// merge commit SHA or a release's tag.
+// merge commit SHA, a release's tag, or a commits-source commit SHA.
 func upstreamCommitRef(item Item) string {
 	switch item.Kind {
-	case KindPR:
+	case KindPR, KindCommit:
 		return strings.TrimSpace(item.MergeCommitSHA)
 	case KindRelease:
 		return strings.TrimPrefix(item.Ref, releaseRefPrefix)

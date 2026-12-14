@@ -23,8 +23,8 @@ import (
 // Both files can hold a ROTATING refresh token: Codex's ChatGPT login, and an
 // OpenCode provider entry of type "oauth". The agents link to the shared file
 // (Codex: each agent's CODEX_HOME/auth.json is a symlink to it,
-// setupCodexHome; OpenCode: each agent's $XDG_DATA_HOME/opencode is a symlink
-// to the shared directory, xdgDataSharedBridges), so the shared file is the
+// setupCodexHome; OpenCode: each agent's $XDG_DATA_HOME/opencode/auth.json is a
+// symlink to the shared file, xdgDataSharedBridges), so the shared file is the
 // single owner of each login, and the CLIs of the agents write their own
 // refreshes into it. A session used to get a full copy: when the CLI in the
 // session refreshed it, the refresh rotated the token, the session's copy

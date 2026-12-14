@@ -58,6 +58,7 @@ func TestProductBrief(t *testing.T) {
 		{"tell me which voice memo providers hive supports", []string{"Plaud", "Wispr Flow", "Otter.ai", "Granola", "inbox-voice-sources.md"}, []string{"Fullsend"}},
 		{"tell me all that you know about hive right now", []string{"flagship of Hive Commons", "CNCF sandbox", "go deeper", "ACMM", "GitHub Issues"}, []string{"Fullsend"}},
 		{"which meeting platforms do you support", []string{"Google Meet", "Microsoft Teams", "Discord"}, nil},
+		{"can you join a recurring Teams meeting", []string{"recurring meeting is joined at each occurrence"}, nil},
 	}
 	for _, c := range cases {
 		got := ProductBrief(c.q)

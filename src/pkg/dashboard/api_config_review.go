@@ -188,6 +188,10 @@ type reviewConfigPutBody struct {
 	ContributorPRs                  *struct {
 		BaseSync *bool `json:"base_sync"`
 	} `json:"contributor_prs"`
+	// OwnThreads is review.own_threads (hivecommons/hive#21666).
+	OwnThreads *struct {
+		ResolveFixedBlocking *bool `json:"resolve_fixed_blocking"`
+	} `json:"own_threads"`
 	AcknowledgeNoFind  *bool   `json:"acknowledge_no_findings"`
 	HumanDecisionLabel *string `json:"human_decision_label"`
 	SelfDecisionPolicy *string `json:"self_authored_decision_policy"`
@@ -210,6 +214,9 @@ type reviewConfigPutBody struct {
 	// PendingTTL is a Go duration; empty or "0" uses the default and a
 	// negative value disables expiry, exactly as the loader reads it.
 	PendingTTL                 *string `json:"pending_ttl"`
+	// SpareCIPending is review.spare_ci_pending (hivecommons/hive#21829):
+	// always | never | when_headroom_above:<pct>.
+	SpareCIPending             *string `json:"spare_ci_pending"`
 	MaxRedispatch              *int    `json:"max_redispatch"`
 	HeadMaxRetries             *int    `json:"head_max_retries"`
 	OutOfScopeBacklogDisabled  *bool   `json:"out_of_scope_backlog_disabled"`
@@ -344,6 +351,11 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, f.name+" must be >= 0", http.StatusBadRequest)
 			return
 		}
+	}
+
+	if body.MaxPerspectives != nil && *body.MaxPerspectives > 0 && s.deps.Config.Review.FinalReview.Enabled {
+		jsonError(w, "max_perspectives_per_pr cannot be set while review.final_review is on: the cap would stop the final pass from ever being asked", http.StatusBadRequest)
+		return
 	}
 
 	if body.VerdictLabels != nil {
@@ -511,6 +523,14 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	if body.PendingTTL != nil {
 		dispatch.PendingTTL = strings.TrimSpace(*body.PendingTTL)
 	}
+	if body.SpareCIPending != nil {
+		spare, err := config.ParseSpareCIPending(*body.SpareCIPending)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		dispatch.SpareCIPending = spare
+	}
 	if err := dispatch.ValidateReviewEventDispatch(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -633,6 +653,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	if body.ContributorPRs != nil && body.ContributorPRs.BaseSync != nil {
 		cfg.Review.ContributorPRs.BaseSync = *body.ContributorPRs.BaseSync
 	}
+	if body.OwnThreads != nil && body.OwnThreads.ResolveFixedBlocking != nil {
+		cfg.Review.OwnThreads.ResolveFixedBlocking = *body.OwnThreads.ResolveFixedBlocking
+	}
 	if body.AcknowledgeNoFind != nil {
 		cfg.Review.AcknowledgeNoFindings = *body.AcknowledgeNoFind
 	}
@@ -684,6 +707,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Review.EventDebounceS = dispatch.EventDebounceS
 	cfg.Review.PendingTTL = dispatch.PendingTTL
+	cfg.Review.SpareCIPending = dispatch.SpareCIPending
 	if body.MaxRedispatch != nil {
 		cfg.Review.MaxRedispatch = *body.MaxRedispatch
 	}

@@ -73,15 +73,13 @@
 #
 # WHY THE PUSH PREFERS TOPUP_PUSH_TOKEN (#11923)
 #
-# A GITHUB_TOKEN push does not trigger `pull_request_target` workflows at all,
-# so the required `verify PR contents` context (pr-verifier.yml, the only
-# required context that runs on pull_request_target alone) never appears on
-# the autofix head and the PR waits forever. Pushing with TOPUP_PUSH_TOKEN —
-# the same optional PAT the top-up workflows use (#7930) — fires
-# `pull_request` and `pull_request_target` normally. When the secret is unset
-# the push falls back to GITHUB_TOKEN and this job records the verifier
-# context itself as `skipped`: pr-verifier skips Dependabot heads by policy,
-# and the autofix commit only regenerates NOTICE from the validated artifact.
+# Pushing with TOPUP_PUSH_TOKEN, the same optional PAT the top-up workflows
+# use (#7930), fires the `pull_request` workflows under a real identity. When
+# the secret is unset the push falls back to GITHUB_TOKEN. The required
+# `verify PR contents` context is no longer a workflow: the hive posts it as a
+# commit status, and its backstop sweep covers an autofix head pushed with
+# GITHUB_TOKEN, so this job records nothing under that name (#19040). Posting
+# a check run of a required name here would be a second source for it.
 
 name: NOTICE Autofix
 
@@ -90,13 +88,11 @@ on:
     workflows: ['Go Security Analysis']
     types: [completed]
 
-# contents:write to push the regenerated NOTICE; checks:write to record the
-# skipped verifier context on a GITHUB_TOKEN push
-# (#11923).
+# contents:write to push the regenerated NOTICE; actions:write to re-run the
+# pushed head's 0-job startup failures.
 permissions:
   contents: write
   actions: write
-  checks: write
 
 concurrency:
   group: notice-autofix-${{ github.event.workflow_run.head_branch }}
@@ -161,30 +157,32 @@ jobs:
           git push origin "HEAD:${HEAD_BRANCH}"
           echo "pushed=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # See "WHY THE PUSH PREFERS TOPUP_PUSH_TOKEN" above. A GITHUB_TOKEN push
-      # never triggers pr-verifier.yml (pull_request_target), so report its
-      # required context here exactly as the verifier would for Dependabot.
-      - name: Record skipped pull_request_target-only required contexts
+      # The self-hosted HIVE_RUNNER_LABELS pool ships without gh, so the
+      # re-run step below died with `gh: command not found` (exit 127) after
+      # a successful push, turning every autofix run red (#21954). Same
+      # pinned, checksum-verified install as v5-topup.yml (#7976): this job's
+      # checkout persists a push credential.
+      - name: Ensure gh CLI is available
         if: steps.push.outputs.pushed != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD: ${{ steps.push.outputs.pushed }}
-          HAS_PUSH_TOKEN: ${{ secrets.TOPUP_PUSH_TOKEN != '' }}
         run: |
           set -euo pipefail
-          if [ "$HAS_PUSH_TOKEN" = "true" ]; then
-            echo "Pushed with TOPUP_PUSH_TOKEN — pr-verifier runs on its own."
-            exit 0
-          fi
-          gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" \
-            -f name="verify PR contents" \
-            -f head_sha="$HEAD" \
-            -f status=completed \
-            -f conclusion=skipped \
-            -f "output[title]=Skipped: autofix-pushed Dependabot head" \
-            -f "output[summary]=This head was pushed by NOTICE Autofix (GITHUB_TOKEN) onto a Dependabot branch, which never triggers pull_request_target workflows. PR Verifier is skipped for dependabot[bot] by policy, so the context is recorded as skipped (#11923)." \
-            >/dev/null
-          echo "recorded skipped 'verify PR contents' on ${HEAD}"
+          command -v gh >/dev/null 2>&1 && exit 0
+          VER=2.63.2
+          # Values from gh_${VER}_checksums.txt.
+          SHA256_amd64=912fdb1ca29cb005fb746fc5d2b787a289078923a29d0f9ec19a0b00272ded00
+          SHA256_arm64=0f31e2a8549c64b5c1679f0b99ce5e0dac7c91da9e86f6246adb8805b0f0b4bb
+          ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          case "$ARCH" in
+            amd64) SHA256="$SHA256_amd64" ;;
+            arm64) SHA256="$SHA256_arm64" ;;
+            *) echo "::error::no pinned gh checksum for arch ${ARCH}"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${VER}/gh_${VER}_linux_${ARCH}.tar.gz" -o /tmp/gh.tgz
+          echo "${SHA256}  /tmp/gh.tgz" | sha256sum -c -
+          tar -xzf /tmp/gh.tgz -C /tmp
+          mkdir -p "$HOME/.local/bin"
+          install "/tmp/gh_${VER}_linux_${ARCH}/bin/gh" "$HOME/.local/bin/gh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # See "WHY HELD RUNS SURFACE AFTER A GITHUB_TOKEN PUSH" above. Re-run
       # 0-job startup failures on the head just pushed;

@@ -24,6 +24,9 @@ const (
 	laneTrustedBot = "trusted-bot"
 	// requiredCheckNeverReportedPrefix: see prstage.RequiredCheckNeverReportedPrefix.
 	requiredCheckNeverReportedPrefix = prstage.RequiredCheckNeverReportedPrefix
+	// requiredCheckSkippedPrefix: the job producing the missing required
+	// context was skipped on the head (hivecommons/hive#22898).
+	requiredCheckSkippedPrefix = prstage.RequiredCheckSkippedPrefix
 	// requiredCheckNeverReportedWarnEvery bounds the operator warning to one
 	// line per repo per check per hour.
 	requiredCheckNeverReportedWarnEvery = time.Hour

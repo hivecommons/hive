@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -110,6 +111,12 @@ type CommitCIState struct {
 	SkippedByDesign []string
 	// Observed names every status context/check-run name seen on the SHA.
 	Observed map[string]bool
+	// SkippedCheckRuns names every completed check run on the SHA that
+	// concluded `skipped`, gating or not. A job whose `if:` skipped it
+	// reports under its own name, so a required context the job would
+	// have produced through a reusable workflow ("<job> / <inner job>")
+	// never appears (hivecommons/hive#22898); SkippedProducer reads it.
+	SkippedCheckRuns map[string]bool
 	// NotGreen names every status context and check run on the SHA that is
 	// red or still running, gating or not (for a check run, the run the walk
 	// judged). A caller asking about one named check reads it here: Reason
@@ -139,6 +146,34 @@ type CommitCIState struct {
 	// was measured from HeadFirstSeenAt instead; callers log it so a
 	// skew-handled head is distinguishable from a normally aged one.
 	HeadTimeAheadBy time.Duration
+}
+
+// SkippedProducer returns the name of the skipped job that would have
+// produced the required context missing on this head, or "" when none did.
+// A job that calls a reusable workflow reports its inner jobs as
+// "<job> / <inner job>"; when the caller job is skipped GitHub creates one
+// check run named "<job>" with conclusion skipped and never creates the
+// inner context, so no push, re-run or label brings it back while the
+// job's condition stays false (a fork head a workflow refuses, for one).
+// A skipped check run with the missing name itself also counts, though
+// the walk reads that one as present. The longest match wins.
+func (st CommitCIState) SkippedProducer(missing string) string {
+	missing = strings.TrimSpace(missing)
+	if missing == "" {
+		return ""
+	}
+	best := ""
+	for name := range st.SkippedCheckRuns {
+		if name == "" {
+			continue
+		}
+		if name == missing || strings.HasPrefix(missing, name+" / ") {
+			if len(name) > len(best) {
+				best = name
+			}
+		}
+	}
+	return best
 }
 
 // CommitCIOptions carries policy facts that are known to callers before the
@@ -220,26 +255,37 @@ func RequiredStatusCheckContextsDetailedWithSource(ctx context.Context, client *
 // authoritative read as the compatibility name-set APIs. Config fallback is
 // deliberately distinguished from observed forge policy.
 func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, repo, branch string, configSet map[string]bool, configKnown bool) (required map[string]bool, known bool, fromConfig bool, fallback bool, source string, bindings []PRRequiredCheck) {
-	if client == nil || strings.TrimSpace(branch) == "" {
+	fallbackConfig := func() (map[string]bool, bool, bool, bool, string, []PRRequiredCheck) {
 		if configKnown {
 			return configSet, true, true, true, "config", nil
 		}
 		return nil, false, false, false, "none", nil
+	}
+	if client == nil || strings.TrimSpace(branch) == "" {
+		return fallbackConfig()
 	}
 	cacheKey := requiredChecksForbiddenCacheKey(client, owner, repo, branch)
 	if !sharedRequiredChecksForbiddenCache.get(cacheKey) {
 		names, checks, err := requiredStatusChecksFromProtectionEndpoint(ctx, client, owner, repo, branch)
 		if err == nil {
 			if len(names) == 0 {
-				if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+				rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+				if ok {
 					return rules, true, false, false, "rules", bindings
+				}
+				if rulesErr != nil {
+					return fallbackConfig()
 				}
 			}
 			return names, true, false, false, "protection", checks
 		}
 		if errors.Is(err, gh.ErrBranchNotProtected) {
-			if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+			rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+			if ok {
 				return rules, true, false, false, "rules", bindings
+			}
+			if rulesErr != nil {
+				return fallbackConfig()
 			}
 			return map[string]bool{}, true, false, false, "protection-unprotected", nil
 		}
@@ -250,8 +296,12 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 
 	if branchRequired, branchKnown, err, checks := requiredStatusChecksFromBranchEndpointWithBindings(ctx, client, owner, repo, branch); err == nil && branchKnown {
 		if len(branchRequired) == 0 {
-			if rules, ok, bindings := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch); ok {
+			rules, ok, bindings, rulesErr := rulesetRequiredWhenClassicEmpty(ctx, client, owner, repo, branch)
+			if ok {
 				return rules, true, false, false, "rules", bindings
+			}
+			if rulesErr != nil {
+				return fallbackConfig()
 			}
 		}
 		return branchRequired, true, false, false, "branch", checks
@@ -259,10 +309,17 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 	if rulesRequired, rulesKnown, err, checks := requiredStatusChecksFromRulesEndpointWithBindings(ctx, client, owner, repo, branch); err == nil && rulesKnown {
 		return rulesRequired, true, false, false, "rules", checks
 	}
-	if configKnown {
-		return configSet, true, true, true, "config", nil
-	}
-	return nil, false, false, false, "none", nil
+	return fallbackConfig()
+}
+
+// isRulesEndpointNotFound reports a plain 404 from GET rules/branches/{branch},
+// returned by older GitHub Enterprise instances without the rulesets REST API
+// (and minimal classic-only test fixtures). Any other error — 5xx, 403, rate
+// limit, timeout, transport or decode failure — means rulesets could not be
+// read and must never be mistaken for "nothing required".
+func isRulesEndpointNotFound(err error) bool {
+	var er *gh.ErrorResponse
+	return errors.As(err, &er) && er.Response != nil && er.Response.StatusCode == http.StatusNotFound
 }
 
 // rulesetRequiredWhenClassicEmpty reads the ruleset required checks for a
@@ -272,14 +329,25 @@ func RequiredStatusCheckPolicy(ctx context.Context, client *gh.Client, owner, re
 // rulesets-only repository that answer is not authoritative; GitHub still
 // enforces the ruleset's checks at merge time (projectbluefin/testsuite and
 // bluefin-bling read as known-empty and their held fork runs were never
-// approved). It reports false when the rules endpoint fails or lists no
-// required check, leaving the classic answer standing.
-func rulesetRequiredWhenClassicEmpty(ctx context.Context, client *gh.Client, owner, repo, branch string) (map[string]bool, bool, []PRRequiredCheck) {
+// approved).
+//
+// It returns ok=true when rulesets list at least one required check, ok=false
+// with err=nil when rulesets answered cleanly with no required checks (or 404
+// where the rulesets endpoint is absent), and ok=false with err!=nil when
+// reading rulesets failed so callers fall back to config or unknown instead of
+// treating a rules-read error as "nothing required".
+func rulesetRequiredWhenClassicEmpty(ctx context.Context, client *gh.Client, owner, repo, branch string) (map[string]bool, bool, []PRRequiredCheck, error) {
 	rules, known, err, bindings := requiredStatusChecksFromRulesEndpointWithBindings(ctx, client, owner, repo, branch)
-	if err != nil || !known || len(rules) == 0 {
-		return nil, false, nil
+	if err != nil {
+		if isRulesEndpointNotFound(err) {
+			return nil, false, nil, nil
+		}
+		return nil, false, nil, err
 	}
-	return rules, true, bindings
+	if !known || len(rules) == 0 {
+		return nil, false, nil, nil
+	}
+	return rules, true, bindings, nil
 }
 
 func requiredContextsFromRequiredStatusChecks(contexts *[]string, checks *[]*gh.RequiredStatusCheck) map[string]bool {
@@ -637,6 +705,8 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		}
 	}
 
+	// checkRunsForPR above already dropped the foreign runs that must not hide
+	// a required red; a non-required check keeps the newest run of any suite.
 	for _, cr := range latestCheckRunsByNameAndApp(allCheckRuns) {
 		name := cr.GetName()
 		st.Evidence++
@@ -647,6 +717,11 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		noteActivity(cr.GetStartedAt().Time)
 		if cr.GetStatus() != "completed" {
 			st.InFlight++
+		} else if strings.EqualFold(cr.GetConclusion(), CheckConclusionSkipped) {
+			if st.SkippedCheckRuns == nil {
+				st.SkippedCheckRuns = make(map[string]bool)
+			}
+			st.SkippedCheckRuns[name] = true
 		}
 		if requiredKnown {
 			if !required[name] {
@@ -1155,9 +1230,25 @@ type checkRunIdentity struct {
 }
 
 func latestCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
-	groups := groupedCheckRuns(checks)
+	return latestCheckRunsForPR(checks, 0)
+}
+
+// latestCheckRunsForPR is latestCheckRunsByNameAndApp with GitHub's required-
+// check semantics for a known PR: a newer run of the same name and app from a
+// different check suite (another event or branch, e.g. a workflow_dispatch on a
+// canary branch) must not hide a red run unless GitHub links that run to the
+// PR. A re-run inside the same suite still supersedes (#21002). A cancelled
+// unexpanded matrix placeholder with expanded siblings is dropped first
+// (dropSupersededMatrixPlaceholders, #23645).
+func latestCheckRunsForPR(checks []*gh.CheckRun, prNumber int) []*gh.CheckRun {
+	groups := groupedCheckRuns(dropSupersededMatrixPlaceholders(checks))
 	var out []*gh.CheckRun
 	for _, group := range groups {
+		// Fold oldest first: the foreign-suite rule only stops a newer run
+		// replacing a red one, so a newer foreign green listed before the
+		// PR's red run would otherwise win, and the answer would follow the
+		// order GitHub listed the runs in (hivecommons/hive#21753).
+		sort.SliceStable(group, func(i, j int) bool { return checkRunIsNewer(group[j], group[i]) })
 		knownIDs := true
 		for _, check := range group {
 			knownIDs = knownIDs && check.GetID() > 0
@@ -1172,13 +1263,36 @@ func latestCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
 				}
 				continue
 			}
-			if checkRunIsNewer(candidate, best) {
+			if checkRunIsNewer(candidate, best) && !foreignSuiteHidesRed(candidate, best, prNumber) {
 				best = candidate
 			}
 		}
 		out = append(out, best)
 	}
 	return sortedCheckRuns(out)
+}
+
+// foreignSuiteHidesRed reports whether candidate, a newer run, would replace a
+// red best run although it comes from a different check suite that GitHub does
+// not associate with prNumber. Unknown suites or PR number keep the old rule.
+func foreignSuiteHidesRed(candidate, best *gh.CheckRun, prNumber int) bool {
+	if prNumber <= 0 || !checkRunIsRed(best) {
+		return false
+	}
+	cs, bs := candidate.GetCheckSuite().GetID(), best.GetCheckSuite().GetID()
+	if cs == 0 || bs == 0 || cs == bs {
+		return false
+	}
+	for _, pr := range candidate.PullRequests {
+		if pr.GetNumber() == prNumber {
+			return false
+		}
+	}
+	return true
+}
+
+func checkRunIsRed(cr *gh.CheckRun) bool {
+	return cr.GetStatus() == "completed" && checkConclusionIsRed(cr.GetConclusion())
 }
 
 func groupedCheckRuns(checks []*gh.CheckRun) map[checkRunIdentity][]*gh.CheckRun {
@@ -1222,7 +1336,7 @@ func groupedCheckRuns(checks []*gh.CheckRun) map[checkRunIdentity][]*gh.CheckRun
 // that holds such a run costs a lookup more, and a run whose suite cannot be
 // read is kept, as before.
 func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, checks []*gh.CheckRun, number int, required map[string]bool) []*gh.CheckRun {
-	type head struct{ repo, branch string }
+	type head = suiteHead
 	var (
 		prHead     head
 		prHeadRead bool
@@ -1245,16 +1359,7 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 		if h, ok := suiteHeads[id]; ok {
 			return h
 		}
-		var h head
-		runs, _, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &gh.ListWorkflowRunsOptions{CheckSuiteID: id, ListOptions: gh.ListOptions{PerPage: 1}})
-		if err == nil && len(runs.WorkflowRuns) > 0 {
-			run := runs.WorkflowRuns[0]
-			h = head{repo: run.GetHeadRepository().GetFullName(), branch: run.GetHeadBranch()}
-		} else if err == nil {
-			if suite, _, err := client.Checks.GetCheckSuite(ctx, owner, repo, id); err == nil {
-				h.branch = suite.GetHeadBranch()
-			}
-		}
+		h := readSuiteHead(ctx, client, owner, repo, id)
 		suiteHeads[id] = h
 		return h
 	}
@@ -1324,10 +1429,117 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 	return kept
 }
 
+// suiteHead is the head repository and branch a check suite or PR is for.
+// An empty field is unknown.
+type suiteHead struct{ repo, branch string }
+
+// readSuiteHead reads the head of a check suite from its Actions workflow
+// run, falling back to the suite itself (branch only) when it has none.
+func readSuiteHead(ctx context.Context, client *gh.Client, owner, repo string, id int64) suiteHead {
+	var h suiteHead
+	runs, _, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &gh.ListWorkflowRunsOptions{CheckSuiteID: id, ListOptions: gh.ListOptions{PerPage: 1}})
+	if err == nil && len(runs.WorkflowRuns) > 0 {
+		run := runs.WorkflowRuns[0]
+		h = suiteHead{repo: run.GetHeadRepository().GetFullName(), branch: run.GetHeadBranch()}
+	} else if err == nil {
+		if suite, _, err := client.Checks.GetCheckSuite(ctx, owner, repo, id); err == nil {
+			h.branch = suite.GetHeadBranch()
+		}
+	}
+	return h
+}
+
+// linkOwnSuiteRuns adds prNumber to the pull_requests of a newer non-red run
+// that could supersede a red one from another check suite, when its workflow
+// run is for the PR's own head repository and branch, and no other open PR
+// has that head: a workflow run's head does not say which base it ran for.
+// GitHub omits pull_requests on fork runs, so without this
+// foreignSuiteHidesRed reads the PR's own later run in a new suite as foreign
+// (#21753). Anything that cannot
+// be read stays unlinked, so the red run is kept. Lookups happen only for such
+// runs. The input runs are not modified.
+func linkOwnSuiteRuns(ctx context.Context, client *gh.Client, owner, repo string, number int, checks []*gh.CheckRun) []*gh.CheckRun {
+	var (
+		prHead     suiteHead
+		prHeadRead bool
+		headShared *bool
+		suiteHeads = map[int64]suiteHead{}
+		linked     = map[*gh.CheckRun]*gh.CheckRun{}
+	)
+	for _, group := range groupedCheckRuns(checks) {
+		for _, cr := range group {
+			suiteID := cr.GetCheckSuite().GetID()
+			if suiteID == 0 || checkRunIsRed(cr) || checkRunNamesPR(cr, owner, repo, number) {
+				continue
+			}
+			if !slices.ContainsFunc(group, func(red *gh.CheckRun) bool {
+				return checkRunIsNewer(cr, red) && foreignSuiteHidesRed(cr, red, number)
+			}) {
+				continue
+			}
+			if !prHeadRead {
+				prHeadRead = true
+				if pr, _, err := client.PullRequests.Get(ctx, owner, repo, number); err == nil {
+					prHead = suiteHead{repo: pr.GetHead().GetRepo().GetFullName(), branch: pr.GetHead().GetRef()}
+				}
+			}
+			if prHead.repo == "" || prHead.branch == "" {
+				return checks
+			}
+			h, ok := suiteHeads[suiteID]
+			if !ok {
+				h = readSuiteHead(ctx, client, owner, repo, suiteID)
+				suiteHeads[suiteID] = h
+			}
+			// The head repository must be known: a branch name alone can
+			// match another repository's.
+			if h.repo == "" || !sameHead(h, prHead) {
+				continue
+			}
+			if headShared == nil {
+				shared := headMayBeShared(ctx, client, owner, repo, number, prHead)
+				headShared = &shared
+			}
+			if *headShared {
+				return checks
+			}
+			own := *cr
+			own.PullRequests = append(slices.Clone(cr.PullRequests), &gh.PullRequest{Number: gh.Ptr(number)})
+			linked[cr] = &own
+		}
+	}
+	if len(linked) == 0 {
+		return checks
+	}
+	out := slices.Clone(checks)
+	for i, cr := range out {
+		if own := linked[cr]; own != nil {
+			out[i] = own
+		}
+	}
+	return out
+}
+
+// headMayBeShared reports whether an open PR other than number has head as its
+// head repository and branch, e.g. one into another base. A failed lookup
+// counts as shared.
+func headMayBeShared(ctx context.Context, client *gh.Client, owner, repo string, number int, head suiteHead) bool {
+	headOwner, _, _ := strings.Cut(head.repo, "/")
+	opts := &gh.PullRequestListOptions{State: "open", Head: headOwner + ":" + head.branch, ListOptions: gh.ListOptions{PerPage: 100}}
+	prs, resp, err := client.PullRequests.List(ctx, owner, repo, opts)
+	if err != nil || resp.NextPage != 0 {
+		return true
+	}
+	return slices.ContainsFunc(prs, func(pr *gh.PullRequest) bool {
+		other := suiteHead{repo: pr.GetHead().GetRepo().GetFullName(), branch: pr.GetHead().GetRef()}
+		return pr.GetNumber() != number && sameHead(other, head)
+	})
+}
+
 // foreignHead reports whether a check suite's head is known to differ from
 // the PR's: a different head repository when both are known, else a
 // different head branch when both are known. Unknown is not foreign.
-func foreignHead(suite, pr struct{ repo, branch string }) bool {
+func foreignHead(suite, pr suiteHead) bool {
 	if suite.repo != "" && pr.repo != "" && !strings.EqualFold(suite.repo, pr.repo) {
 		return true
 	}
@@ -1337,7 +1549,7 @@ func foreignHead(suite, pr struct{ repo, branch string }) bool {
 // sameHead reports whether a check suite's head is known to be the PR's:
 // both head branches are known and match, and the head repositories match
 // where both are known.
-func sameHead(suite, pr struct{ repo, branch string }) bool {
+func sameHead(suite, pr suiteHead) bool {
 	return suite.branch != "" && pr.branch != "" && !foreignHead(suite, pr)
 }
 
@@ -1369,8 +1581,14 @@ func checkRunsOnHead(checks []*gh.CheckRun, head string) []*gh.CheckRun {
 // Activity keeps ambiguous producer/run observations; it must not change the
 // canonical merge/DCO selector's one-observation-per-identity contract.
 func activityCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
+	return activityCheckRunsForPR(checks, 0)
+}
+
+// activityCheckRunsForPR applies the same foreign-suite rule as
+// latestCheckRunsForPR so ci_activity agrees with the enforced run (#21002).
+func activityCheckRunsForPR(checks []*gh.CheckRun, prNumber int) []*gh.CheckRun {
 	var out []*gh.CheckRun
-	for key, group := range groupedCheckRuns(checks) {
+	for key, group := range groupedCheckRuns(dropSupersededMatrixPlaceholders(checks)) {
 		ambiguous := key.appID == 0
 		for _, check := range group {
 			ambiguous = ambiguous || check.GetID() <= 0
@@ -1379,7 +1597,7 @@ func activityCheckRunsByNameAndApp(checks []*gh.CheckRun) []*gh.CheckRun {
 			out = append(out, group...)
 			continue
 		}
-		best := latestCheckRunsByNameAndApp(group)[0]
+		best := latestCheckRunsForPR(group, prNumber)[0]
 		out = append(out, best)
 		for _, check := range group {
 			if check.GetID() == best.GetID() && check.GetStartedAt().Time.Equal(best.GetStartedAt().Time) &&

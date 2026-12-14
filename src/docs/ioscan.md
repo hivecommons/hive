@@ -96,6 +96,7 @@ ioscan:
     cli_daily_quota: 500     # CLI backend only: calls per UTC day
     endpoint_calls_per_eval: 256  # model endpoint only: calls per scheduler pass (max 4096)
     timeout_s: 20                 # model endpoint only: seconds per request (1 to 300)
+    reasoning_effort: ""          # model endpoint only: OpenAI reasoning_effort (e.g. "none"); empty omits it
     warn_threshold: 0.55
     block_threshold: 0.85
   source_memory_days: 30 # default 30; 0 turns the source memory off
@@ -162,7 +163,10 @@ override either way.
 **Fail mode.** When the classifier cannot answer (endpoint down, timeout,
 unreadable reply), `open` passes the rule-cleaned text on and records a skip.
 `closed` withholds the text with an `injection.semantic_classifier_unavailable`
-marker and records a fail-closed entry. `classifier.fail_mode` left unset
+marker and records a fail-closed entry. Fail mode also covers text the
+classifier never calls on because the per-pass call limit or the daily quota
+is spent: `closed` withholds it the same way and `open` passes it on
+unscored (see **What still passes** below; #23735). `classifier.fail_mode` left unset
 follows `ioscan.fail_mode`, so it is `closed` at L5–L6 and `open` below. At
 L5–L6 a hive with no model endpoint configured therefore withholds all
 untrusted text until one is set (including a model gateway, see **Which model
@@ -210,13 +214,23 @@ per scheduler pass, one per uncached untrusted string: 256 with a model
 endpoint (`classifier.endpoint_calls_per_eval`, at most 4096) and 8 with a
 CLI backend (`classifier.cli_budget_per_eval`, see below). This limit is a
 count of calls, not money: it has nothing to do with spend or a budget in
-the model gateway. Text beyond the limit is passed on with a
-`budget_exhausted` skip in the audit log, in either fail mode; the reason
-string is kept as is so existing audit readers keep working. With a CLI
-backend, text beyond the daily quota passes on the same way. Text from a
-flagged source (see **Source memory** below) is the exception: it is always
-classified. Review-bot threads are not sent to the classifier; the rules
-alone cover them.
+the model gateway. Text beyond the limit gets a `budget_exhausted` skip in
+the audit log in either fail mode, with `fail_mode=closed` or
+`fail_mode=open`; the reason string is kept as is so existing audit readers
+keep working. With `fail_mode: closed` that text is withheld with an
+`injection.semantic_classifier_unavailable(budget_exhausted)` marker and a
+fail-closed entry, like a classifier error, so the kick that carries it is
+blocked; with `fail_mode: open` it passes on unscored (#23735). The first
+such skip in a pass also logs one WARN, `ioscan classifier per-pass call
+limit reached`, with the limit, the fail mode and whether the text is
+withheld. A spent limit under `closed` does not raise the
+`ioscan-classifier-blocked` alert, since the classifier works; the
+`ioscan fail-closed blocked kick` WARN names the limit and the setting to
+raise. On a busy hive raise the limit rather than switch to `open`. With a
+CLI backend, text beyond the daily quota is handled the same way, with a
+`daily_quota_exhausted` skip. Text from a flagged source (see **Source
+memory** below) is the exception: it is always classified. Review-bot
+threads are not sent to the classifier; the rules alone cover them.
 
 **Failed calls.** When a call fails, the audit entry names the cause after
 the skip reason, for example `reason=error_fail_closed, error=timeout`. The
@@ -236,6 +250,17 @@ timeout (seconds)" and the card shows the timeout in effect; the boot log
 line `ioscan semantic classifier enabled` names it in `timeout_s`. A CLI
 backend keeps its own timeout.
 
+**Reasoning effort.** Model endpoint requests cap replies at 180 tokens so
+the classifier stays cheap. A reasoning model that thinks before writing
+its JSON verdict can spend that entire budget on reasoning and fail with
+`invalid_reply`. Set `classifier.reasoning_effort` (for example `none`,
+or `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) to send
+`reasoning_effort` on every model endpoint request while keeping the
+180-token cap; empty (the default) omits `reasoning_effort` so existing
+deployments do not change. Settings → Security → Input Defense shows and
+saves it as "Endpoint reasoning effort", and the boot log line
+`ioscan semantic classifier enabled` names it in `reasoning_effort`.
+
 **Stopped calls.** A `no_endpoint` error, or two `timeout` errors in a row,
 stops classifier calls for the rest of the scheduler pass, so a hung
 endpoint does not hold the pass for the whole call limit times the timeout.
@@ -250,8 +275,9 @@ either fail mode. The next pass tries the endpoint again.
 **Outcome counts.** Settings → Security → Input Defense shows how the
 classifier's work came out over the last 24 hours, counted from the
 `ioscan_classifier` audit entries: scored, skipped for the per-pass call
-limit (`budget_exhausted`), skipped for the daily quota, and failed, split
-by cause with the number withheld under fail-closed. When any text was not
+limit (`budget_exhausted`) and skipped for the daily quota, each with the
+number withheld under fail-closed, and failed, split by cause with the
+number withheld under fail-closed. When any text was not
 scored the card says how much. The counts come from
 `GET /api/ioscan/classifier-outcomes?hours=N` (read-write role, default 24).
 
@@ -315,14 +341,16 @@ and `omp`.
   call limit is `cli_budget_per_eval` (default 8, at most 64) instead of
   the endpoint's `endpoint_calls_per_eval` (default 256).
   This is the bound for a pass with many uncached texts: a pass with 64
-  uncached texts makes at most 8 CLI calls, and the other 56 pass on with a
-  `budget_exhausted` skip, in either fail mode. They are classified on later
-  passes as the budget refills, and cached results cost nothing.
+  uncached texts makes at most 8 CLI calls, and the other 56 get a
+  `budget_exhausted` skip: withheld under `fail_mode: closed`, passed on
+  under `open`. They are classified on later passes as the budget refills,
+  and cached results cost nothing.
 * **Daily quota.** At most `cli_daily_quota` (default 500) CLI calls per UTC
-  day. Once reached, text passes on unclassified with a
-  `daily_quota_exhausted` skip in the audit log, in either fail mode, just as
-  for an exhausted per-pass budget, and the scheduler logs one WARN per UTC
-  day. The count starts again at 00:00 UTC. Cache hits do not count.
+  day. Once reached, text gets a `daily_quota_exhausted` skip in the audit
+  log and is withheld under `fail_mode: closed` or passes on unclassified
+  under `open`, just as for an exhausted per-pass budget, and the scheduler
+  logs one WARN per UTC day. The count starts again at 00:00 UTC. Cache hits
+  do not count.
 * The backend is chosen at boot and again on every Input Defense save or
   runtime ACMM level change in the dashboard; a direct `hive.yaml` edit takes
   effect after a restart.

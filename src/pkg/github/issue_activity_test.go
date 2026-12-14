@@ -79,6 +79,18 @@ func TestIssueActivityAuthorKindClassification(t *testing.T) {
 			issueActivityKindAgent,
 		},
 		{
+			"agent by plain identity footer",
+			"hivecommons-hive[bot]", "Bot",
+			"body\n\n---\n**Hive Agent**: `scanner` | **SHA:** `abc1234`",
+			issueActivityKindAgent,
+		},
+		{
+			"inline plain Hive Agent marker is human",
+			"alice", "User",
+			"Reported via **Hive Agent** relay",
+			issueActivityKindHuman,
+		},
+		{
 			"body mentioning hive without trailer stays human",
 			"bob", "User",
 			"the hive: agent crashed",

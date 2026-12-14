@@ -71,12 +71,15 @@ func TestIssueRequestFailureClassification(t *testing.T) {
 		{"needs reconciliation", fmt.Errorf("creating: %w", effects.ErrNeedsReconciliation), false, false},
 		{"relay repo refusal", permanentIssueRequestErrorf("refusing repo"), true, false},
 		{"structural repo refusal", fmt.Errorf("CreateIssue: %w", validateRepoRef("<org>", "<repo>")), true, false},
+		{"unfilled template refusal", fmt.Errorf("CreateIssue: %w", permanentIssueRequestErrorf("%v", validateIssueTemplateFilled("[x] <form>", "b"))), true, false},
 		{"other local error", errors.New("boom"), false, false},
 		{"writeback backfill suppression", fmt.Errorf("%w: #26 was created 2026-10-09T13:10:11Z, before hive could write to o/r; writeback.unsolicited.backfill is off", writeback.ErrSuppressed), true, false},
 		{"writeback repo paused", fmt.Errorf("%w: %s", writeback.ErrSuppressed, writeback.ReasonRepoPaused), false, false},
 		{"repo paused error", &RepoPausedError{Repo: "o/r"}, false, false},
 		{"wrapped writeback repo paused", fmt.Errorf("issue attention o/r#3: %w: %s", writeback.ErrSuppressed, writeback.ReasonRepoPaused), false, false},
 		{"backfill on a repo named repo-paused", fmt.Errorf("issue attention o/repo-paused#3: %w: backfill: #3 was created before hive could write to o/repo-paused", writeback.ErrSuppressed), true, false},
+		{"tracking issue close refusal", fmt.Errorf("closing issue kubestellar/docs#7924: %w", ErrTrackingIssue), true, false},
+		{"closes-on-next-run close refusal", fmt.Errorf("closing issue o/r#12: %w", ErrClosesOnNextRun), true, false},
 	} {
 		if got := issueRequestFailureIsPermanent(tc.err); got != tc.permanent {
 			t.Errorf("%s: issueRequestFailureIsPermanent = %v, want %v", tc.name, got, tc.permanent)

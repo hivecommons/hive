@@ -104,20 +104,16 @@ func TestManualMergeNamedWhileSentinelBlocks(t *testing.T) {
 	}
 }
 
-// A hold label on an approved, green head is a gate, not a stage
-// (hivecommons/hive#17327): the head sits at its real 090 with the hold as
-// a pill, and the entry comment names the label and says the hive never
-// merges while it stands, without offering an approval as the way out.
+// A hold on a green, approved head must be resolved before human merge.
 func TestManualMergeNamedWhileHoldLabelBlocks(t *testing.T) {
-	_, closeAPI, sweep := manualMergeSweepTo(t, stagelabels.ReadyForHumanMerge, nil, []string{".github/workflows/ci.yml"}, ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"},
+	_, closeAPI, sweep := manualMergeSweepTo(t, stagelabels.NeedsDecision, nil, []string{".github/workflows/ci.yml"}, ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"},
 		"label:hold", "role/trusted", "author/clanker", "stage/050-review-pending", "hold")
 	defer closeAPI()
 
 	comments := sweep()
-	if len(comments) != 1 || !strings.Contains(comments[0], "Held: the `hold` label is set") ||
-		!strings.Contains(comments[0], "The hive never merges this head while the gate stands") ||
-		strings.Contains(comments[0], "approves this head") {
-		t.Fatalf("090 comment = %q", comments)
+	if len(comments) != 1 || !strings.Contains(comments[0], "the `hold` label is set") ||
+		!strings.Contains(comments[0], "remove that label") {
+		t.Fatalf("085 comment = %q", comments)
 	}
 }
 

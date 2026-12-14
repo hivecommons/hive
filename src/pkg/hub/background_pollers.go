@@ -35,6 +35,9 @@ func (s *HubServer) StartBackgroundPollers(ctx context.Context) <-chan struct{} 
 			poller(ctx)
 		}()
 	}
+	// Recover any provisioning job lost with the previous process's in-memory
+	// queue BEFORE the watcher starts timing records out (#21226).
+	s.reconcileProvisioningQueue()
 	start(s.startProvisionWatcher)
 	start(s.StartLatestSHAPoller)
 	// Periodically probe every spoke's unauthenticated /api/status and alert
@@ -57,10 +60,18 @@ func (s *HubServer) StartBackgroundPollers(ctx context.Context) <-chan struct{} 
 	start(s.StartBenchmarksPublisher)
 	// Workflow marketplace nightly ingest + first-boot seed (#17620 phase 7).
 	start(s.StartMarketplaceRefresh)
+	// Skin marketplace hourly soak promotion (RFC #22969 S-35).
+	start(s.StartSkinSoakPromotion)
 	// Self-service (byo-) registrations past HIVE_HUB_SELFSERVICE_EXPIRY with
 	// no accepted heartbeat are revoked and dropped from the registry (#18146).
 	start(s.startSelfServiceExpirySweep)
 	start(s.startCustomerConsentSweep)
+	// Desired-permissions manifest (#22483): load now, then re-read so an
+	// edited file or ConfigMap applies without a restart.
+	start(s.startPermissionsManifestReload)
+	// App permission fleet report (#22485): files one issue per App,
+	// permission and manifest version for grants below the manifest.
+	start(s.startPermissionReports)
 	s.githubActivityMu.Lock()
 	s.githubActivityCtx = ctx
 	feed := s.githubActivityFeed

@@ -49,6 +49,9 @@ type prLinkStatus struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 	State  string `json:"state"` // prLinkStateOpen | prLinkStateMerged
+	// draft is not serialised: the queue treats a draft like any open PR, the
+	// stage tracker does not count it as covering the issue.
+	draft bool
 }
 
 // prLinkCacheEntry is one memoised lookup. status may be nil (no linked PR); the
@@ -126,6 +129,21 @@ func (r *prLinkResolver) resolve(ctx context.Context, repo string, number int) *
 	r.cache[key] = prLinkCacheEntry{status: status, resolved: r.now()}
 	r.mu.Unlock()
 	return status
+}
+
+// cached returns the memoised lookup for an issue without calling GitHub;
+// ok is false when there is none or it is past its TTL.
+func (r *prLinkResolver) cached(repo string, number int) (status *prLinkStatus, ok bool) {
+	if r == nil || repo == "" || number <= 0 {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, found := r.cache[prLinkKey(repo, number)]
+	if !found || r.now().Sub(e.resolved) >= prLinkCacheTTL {
+		return nil, false
+	}
+	return e.status, true
 }
 
 // searchLinkedPR asks GitHub which PR (if any) fixes this issue. It runs one
@@ -208,6 +226,7 @@ func prLinkCandidate(iss *gh.Issue) (*prLinkStatus, bool) {
 	}
 	if iss.GetState() == "open" {
 		st.State = prLinkStateOpen
+		st.draft = iss.GetDraft()
 		return st, false
 	}
 	return nil, false

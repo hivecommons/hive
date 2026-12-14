@@ -103,7 +103,7 @@ func TestDirectWeather(t *testing.T) {
 	if len(got) != 1 || got[0].Source != SourceOpenMeteo || got[0].Title != "Weather in Boston, Massachusetts, United States" {
 		t.Fatalf("weather %+v", got)
 	}
-	for _, w := range []string{"Now (forecast-model estimate, not a station reading, can be off by several degrees): 8.4 C (47.1 F)", "feels like 4.7 C", "clear sky", "wind 13 km/h", "humidity 65%", "Today (forecast): high 11.8 C (53.2 F), low -0.7 C (30.7 F)", "Tomorrow (forecast): high 9.0 C", "According to Open-Meteo"} {
+	for _, w := range []string{"Now (forecast-model estimate, not a station reading, can be off by several degrees): 8.4 celsius (47.1 fahrenheit)", "feels like 4.7 celsius", "clear sky", "wind 13 km/h", "humidity 65%", "Today (forecast): high 11.8 celsius (53.2 fahrenheit), low -0.7 celsius (30.7 fahrenheit)", "Tomorrow (forecast): high 9.0 celsius", "According to Open-Meteo"} {
 		if !strings.Contains(got[0].Text, w) {
 			t.Errorf("weather text lacks %q: %s", w, got[0].Text)
 		}
@@ -494,13 +494,13 @@ func TestWeatherCityWithStateUsesStationReading(t *testing.T) {
 	if len(got) != 1 || got[0].Source != SourceNWS || got[0].Title != "Weather in Carmel, New York, United States" {
 		t.Fatalf("got %+v", got)
 	}
-	for _, w := range []string{"Now (measured at station KPOU at 11:51 UTC): 9.4 C (48.9 F), mostly cloudy", "Today (forecast): high 17.0 C", "According to National Weather Service"} {
+	for _, w := range []string{"Now (measured at station KPOU at 11:51 UTC): 9.4 celsius (48.9 fahrenheit), mostly cloudy", "Today (forecast): high 17.0 celsius", "According to National Weather Service"} {
 		if !strings.Contains(got[0].Text, w) {
 			t.Errorf("lacks %q: %s", w, got[0].Text)
 		}
 	}
 	// The model's own "now" (3.9 C) is not presented as current.
-	if strings.Contains(got[0].Text, "3.9 C (39.0 F), feels") {
+	if strings.Contains(got[0].Text, "3.9 celsius (39.0 fahrenheit), feels") {
 		t.Errorf("model value stated as current: %s", got[0].Text)
 	}
 	// "carmel, ny" is the same place.

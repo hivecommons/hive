@@ -22,6 +22,35 @@ var errNoInferenceModel = errors.New("no inference model configured: select an a
 // leave the system prompt unchanged (used by tests and non-inference paths).
 // stream reports whether the CLI asked for a streamed response.
 func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen int, preamble string) (out []byte, stream bool, err error) {
+	return translateAnthropicToOpenAIWithEffort(body, targetModel, maxContextLen, preamble, "")
+}
+
+// translateInferenceRequest translates body for route: the route's model,
+// context window, preamble and reasoning effort.
+func translateInferenceRequest(body []byte, route *InferenceRoute, agentName string) (out []byte, stream bool, err error) {
+	return translateInferenceRequestCompacting(body, route, agentName, nil)
+}
+
+// translateInferenceRequestCompacting is translateInferenceRequest that also
+// caps and spills oversized tool_result blocks with c (hivecommons/hive#22342).
+// A nil compactor leaves every block verbatim.
+func translateInferenceRequestCompacting(body []byte, route *InferenceRoute, agentName string, c *toolResultCompactor) (out []byte, stream bool, err error) {
+	return translateAnthropicToOpenAICompacting(body, route.Model, route.MaxContextLen, resolveInferencePreamble(route, agentName), route.ReasoningEffort, c)
+}
+
+// translateAnthropicToOpenAIWithEffort is translateAnthropicToOpenAI that
+// also sets the OpenAI `reasoning_effort` field when effort is non-empty
+// (hivecommons/hive#21416). Empty effort omits the field, leaving the
+// gateway's default in charge.
+func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxContextLen int, preamble, effort string) (out []byte, stream bool, err error) {
+	return translateAnthropicToOpenAICompacting(body, targetModel, maxContextLen, preamble, effort, nil)
+}
+
+// translateAnthropicToOpenAICompacting is translateAnthropicToOpenAIWithEffort
+// that compacts oversized tool_result blocks with c when non-nil. Only the
+// proxy builds requests through this path; a CLI talking to its provider
+// directly is never touched.
+func translateAnthropicToOpenAICompacting(body []byte, targetModel string, maxContextLen int, preamble, effort string, c *toolResultCompactor) (out []byte, stream bool, err error) {
 	// The CLI's model is a Claude alias, not necessarily a gateway model ID.
 	// Never use it as a fallback or send an empty model to the provider.
 	if strings.TrimSpace(targetModel) == "" {
@@ -33,8 +62,9 @@ func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen i
 	}
 
 	openaiReq := openaiRequest{
-		Model:  targetModel,
-		Stream: req.Stream,
+		Model:           targetModel,
+		Stream:          req.Stream,
+		ReasoningEffort: strings.TrimSpace(effort),
 	}
 	if req.Stream {
 		// Request the terminal usage chunk so streamed inference responses
@@ -66,7 +96,7 @@ func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen i
 	}
 
 	for _, msg := range req.Messages {
-		translated := translateAnthropicMessage(msg)
+		translated := translateAnthropicMessage(msg, c)
 		for _, tm := range translated {
 			totalChars += len(tm.Content)
 			if tm.ToolCallID != "" {
@@ -100,7 +130,8 @@ func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen i
 // translateAnthropicMessage converts a single Anthropic message into one or
 // more OpenAI messages. An Anthropic assistant message can contain both text
 // and tool_use blocks; a user message can contain tool_result blocks.
-func translateAnthropicMessage(msg anthropicMessage) []openaiMessage {
+// c, when non-nil, caps and spills oversized tool results.
+func translateAnthropicMessage(msg anthropicMessage, c *toolResultCompactor) []openaiMessage {
 	var str string
 	if json.Unmarshal(msg.Content, &str) == nil {
 		return []openaiMessage{{Role: msg.Role, Content: str}}
@@ -146,7 +177,7 @@ func translateAnthropicMessage(msg anthropicMessage) []openaiMessage {
 			}
 			toolResults = append(toolResults, openaiMessage{
 				Role:       "tool",
-				Content:    content,
+				Content:    c.compact(content),
 				ToolCallID: block.ToolUseID,
 			})
 		case "text":
@@ -523,6 +554,9 @@ type openaiRequest struct {
 	StreamOptions *openaiStreamOptions `json:"stream_options,omitempty"`
 	Tools         []openaiTool         `json:"tools,omitempty"`
 	ToolChoice    json.RawMessage      `json:"tool_choice,omitempty"`
+	// ReasoningEffort is the agent's chosen effort; omitted when unset so
+	// the gateway keeps its own default (hivecommons/hive#21416).
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // openaiStreamOptions asks the gateway to emit a terminal usage chunk on

@@ -1,0 +1,18 @@
+# kubectl apply -k src/deploy/vllm-d/ceph-usage-report  (README.md)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - cronjob.yaml
+configMapGenerator:
+  - name: ceph-usage-report-script
+    namespace: hive-ceph-report
+    files:
+      - report.py
+images:
+  # Default: upstream Ceph Reef, which matches the ODF 4.16+ cluster release.
+  # Prefer the exact image the rook-ceph-tools deployment runs (README.md).
+  - name: ceph-tools
+    newName: quay.io/ceph/ceph
+    newTag: v18.2.4

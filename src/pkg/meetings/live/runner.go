@@ -57,6 +57,15 @@ type Options struct {
 	// PersonaName names the attendee in hive's notices when no persona
 	// engine runs; empty means "Hive".
 	PersonaName string
+	// Jam relays meeting speech into a shared design session (the
+	// dashboard's SendJamInput, jam.go); nil leaves the jam relay off.
+	Jam JamRelay
+	// JamPoll is how often the jam tail re-reads the session's pluk log
+	// while waiting for more, and JamLogWait how long it waits for the log
+	// to appear (the session may still be preparing). Zero means the
+	// defaults.
+	JamPoll    time.Duration
+	JamLogWait time.Duration
 	// IsLeave reports a leave command (the persona's leave phrases); nil
 	// means meetings.IsLeaveCommand.
 	IsLeave func(text string) bool
@@ -68,11 +77,20 @@ type Options struct {
 	// ResearchQueueWait is the extra time a deep dive queued behind another
 	// question gets; zero means DefaultResearchQueueWait.
 	ResearchQueueWait time.Duration
+	// ProgressEditEvery is how often the live chat indicator advances its
+	// dots, ProgressMaxDuration how long it keeps doing so; zero means the
+	// defaults. Edits are never closer than ProgressEditEvery (2 s).
+	ProgressEditEvery   time.Duration
+	ProgressMaxDuration time.Duration
 	// UnreachableWarnAfter and UnreachableLeaveAfter time the meeting
 	// being marked unreachable and the bot leaving it when no reply gets
 	// out (reach.go); zero means the defaults.
 	UnreachableWarnAfter  time.Duration
 	UnreachableLeaveAfter time.Duration
+	// TranscribeSilence is how long transcription may stay silent after a
+	// segment was heard before the meeting is told it looks down
+	// (health.go); zero means DefaultTranscribeSilence.
+	TranscribeSilence time.Duration
 }
 
 // Runner starts a live session when a meeting goes live and ends it when
@@ -95,6 +113,9 @@ type Runner struct {
 
 	// actions builds each meeting's draft sink (actions.go, #18406).
 	actions actionsHook
+	// jamRelay is the shared-design-session relay (jam.go), set after the
+	// runner is built.
+	jamRelay jamRelayHolder
 }
 
 // NewRunner builds a runner. Start subscribes it to meeting updates.
@@ -120,11 +141,26 @@ func NewRunner(opts Options) (*Runner, error) {
 	if opts.ResearchQueueWait <= 0 {
 		opts.ResearchQueueWait = DefaultResearchQueueWait
 	}
+	if opts.ProgressEditEvery <= 0 {
+		opts.ProgressEditEvery = DefaultProgressEditEvery
+	}
+	if opts.ProgressMaxDuration <= 0 {
+		opts.ProgressMaxDuration = DefaultProgressMaxDuration
+	}
 	if opts.UnreachableWarnAfter <= 0 {
 		opts.UnreachableWarnAfter = DefaultUnreachableWarnAfter
 	}
 	if opts.UnreachableLeaveAfter <= 0 {
 		opts.UnreachableLeaveAfter = DefaultUnreachableLeaveAfter
+	}
+	if opts.TranscribeSilence <= 0 {
+		opts.TranscribeSilence = DefaultTranscribeSilence
+	}
+	if opts.JamPoll <= 0 {
+		opts.JamPoll = DefaultJamPoll
+	}
+	if opts.JamLogWait <= 0 {
+		opts.JamLogWait = DefaultJamLogWait
 	}
 	opts.Policy = opts.Policy.withDefaults()
 	log := opts.Logger
