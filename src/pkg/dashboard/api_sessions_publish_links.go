@@ -40,10 +40,15 @@ var sessionFilePathPattern = regexp.MustCompile(`(?:\./)?\.spektacular/[A-Za-z0-
 // plain text it was written as.
 var sessionFileLinkPattern = regexp.MustCompile("\\[(`?)([^\\]`\\s]+)(`?)\\]\\((https://github\\.com/[^)\\s]+)\\)")
 
+// sessionFileRef is the commit or branch a publish links the session's files
+// at. A distinct type so it cannot be passed where a repository or session ID
+// is expected.
+type sessionFileRef string
+
 // sessionFileLinker links the session file paths it found on the pushed ref.
 type sessionFileLinker struct {
 	repo   string
-	ref    string
+	ref    sessionFileRef
 	exists map[string]bool
 }
 
@@ -70,10 +75,10 @@ func trimSessionFileMatch(match string) string {
 // newSessionFileLinker checks which session file paths named in texts exist
 // in repo at ref, with gh, and returns a linker for those. An unreadable
 // check leaves that path plain: a link must never be broken.
-func (s *Server) newSessionFileLinker(ctx context.Context, gh sessionPublishClient, repo, ref string, texts []string) sessionFileLinker {
+func (s *Server) newSessionFileLinker(ctx context.Context, gh sessionPublishClient, repo string, ref sessionFileRef, texts []string) sessionFileLinker {
 	l := sessionFileLinker{repo: repo, ref: ref, exists: map[string]bool{}}
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.TrimSpace(ref) == "" {
+	if !ok || owner == "" || name == "" || strings.TrimSpace(string(ref)) == "" {
 		return l
 	}
 	checked := map[string]bool{}
@@ -87,7 +92,7 @@ func (s *Server) newSessionFileLinker(ctx context.Context, gh sessionPublishClie
 				return l
 			}
 			checked[p] = true
-			found, err := gh.PathExistsAtRef(ctx, owner, name, p, ref)
+			found, err := gh.PathExistsAtRef(ctx, owner, name, p, string(ref))
 			if err != nil {
 				if s.logger != nil {
 					s.logger.Warn("sessions: publish left a session file path unlinked", "repo", repo, "ref", ref, "path", p, "error", err)
@@ -108,7 +113,7 @@ func (l sessionFileLinker) url(p string) string {
 	for i, seg := range segs {
 		segs[i] = url.PathEscape(seg)
 	}
-	return "https://github.com/" + l.repo + "/blob/" + l.ref + "/" + strings.Join(segs, "/")
+	return "https://github.com/" + l.repo + "/blob/" + string(l.ref) + "/" + strings.Join(segs, "/")
 }
 
 // link rewrites every linkable path in text; text without one comes back
@@ -198,18 +203,7 @@ func (l sessionFileLinker) linkPlan(plan sessionPublishPlan) sessionPublishPlan 
 	out := plan
 	rfcBody := l.link(plan.RFC.Body)
 	if len(plan.Tasks) > 0 {
-		tasks := make([]spekmarker.PlanTask, len(plan.Tasks))
-		for i, t := range plan.Tasks {
-			t.Body = l.link(t.Body)
-			if len(t.Acceptance) > 0 {
-				acc := make([]string, len(t.Acceptance))
-				for j, a := range t.Acceptance {
-					acc[j] = l.link(a)
-				}
-				t.Acceptance = acc
-			}
-			tasks[i] = t
-		}
+		tasks := mapSessionPlanText(plan.Tasks, l.link)
 		block, err := spekmarker.FormatPlan(tasks)
 		if err != nil || len(rfcBody)+2+len(block) > sessionPublishMaxRFCWithPlanBytes {
 			return plan
@@ -268,22 +262,28 @@ func unlinkSessionFiles(text, repo string) string {
 	})
 }
 
-// unlinkSessionPlan is plan with unlinkSessionFiles applied to every body
-// and acceptance item.
-func unlinkSessionPlan(plan []spekmarker.PlanTask, repo string) []spekmarker.PlanTask {
+// mapSessionPlanText is a copy of plan with f applied to every task's body
+// and acceptance items, the plan text that names session files.
+func mapSessionPlanText(plan []spekmarker.PlanTask, f func(string) string) []spekmarker.PlanTask {
 	out := make([]spekmarker.PlanTask, len(plan))
 	for i, t := range plan {
-		t.Body = unlinkSessionFiles(t.Body, repo)
+		t.Body = f(t.Body)
 		if len(t.Acceptance) > 0 {
 			acc := make([]string, len(t.Acceptance))
 			for j, a := range t.Acceptance {
-				acc[j] = unlinkSessionFiles(a, repo)
+				acc[j] = f(a)
 			}
 			t.Acceptance = acc
 		}
 		out[i] = t
 	}
 	return out
+}
+
+// unlinkSessionPlan is plan with unlinkSessionFiles applied to every body
+// and acceptance item.
+func unlinkSessionPlan(plan []spekmarker.PlanTask, repo string) []spekmarker.PlanTask {
+	return mapSessionPlanText(plan, func(text string) string { return unlinkSessionFiles(text, repo) })
 }
 
 // sessionPlansEqual compares two plans of repo as spekmarker.PlansEqual

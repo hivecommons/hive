@@ -631,11 +631,11 @@ func (s *Server) endSessionPublish(id string) {
 
 // sessionPublishLinkRef is the ref a publish links the session's files at
 // (hivecommons/hive#23936): the commit it pushed, else the session branch.
-func sessionPublishLinkRef(sessionID string, pushed *sessionPushedBranch) string {
+func sessionPublishLinkRef(sessionID string, pushed *sessionPushedBranch) sessionFileRef {
 	if pushed != nil && pushed.Commit != "" {
-		return pushed.Commit
+		return sessionFileRef(pushed.Commit)
 	}
-	return sessionBranch(sessionID)
+	return sessionFileRef(sessionBranch(sessionID))
 }
 
 // publishSessionIssues files the plan's RFC in repo and then each child, all
@@ -648,7 +648,7 @@ func sessionPublishLinkRef(sessionID string, pushed *sessionPushedBranch) string
 // blocked-by links are reported on the child and do not stop the publish.
 // Paths of the session's files that exist in repo at ref become links to
 // them first (api_sessions_publish_links.go).
-func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo, ref, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
+func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClient, repo string, ref sessionFileRef, sessionID string, actor dashboardActor, plan sessionPublishPlan) (sessionPublishResult, error) {
 	res := sessionPublishResult{Repo: repo, Kind: plan.Kind, Children: []sessionPublishedIssue{}}
 	labels, missing, err := sessionPublishRepoLabels(ctx, gh, repo, plan.Labels)
 	if err != nil {
