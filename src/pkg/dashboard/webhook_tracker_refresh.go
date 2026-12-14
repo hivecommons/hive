@@ -486,20 +486,7 @@ func (s *Server) forgetClosedStageRecords(snaps []github.WebhookItemSnapshot) {
 			continue
 		}
 		repo := qualify(snap.Repo)
-		keys := []string{stagelabels.Key(repo, snap.Number)}
-		if rawKey := stagelabels.Key(snap.Repo, snap.Number); rawKey != keys[0] {
-			keys = append(keys, rawKey)
-		}
-		for _, store := range []*stagelabels.Store{srvStore, hubStore} {
-			if store == nil {
-				continue
-			}
-			for _, key := range keys {
-				if rec, ok := store.Get(key); ok && rec.Stage.WaitsOnPush() && !rec.SupersededClosedFirst {
-					store.Forget(key)
-				}
-			}
-		}
+		forgetClosedStageRecordIn(repo, snap.Repo, snap.Number, srvStore, hubStore)
 		if s.contributeHub != nil {
 			s.contributeHub.reworkCacheNoteClosed(repo, snap.Number)
 			s.contributeHub.forgetClosedQueuedFixes(repo, snap.Number)

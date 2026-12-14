@@ -120,6 +120,49 @@ func TestFleetReworkDropsUnknownStateWhenLookupFails(t *testing.T) {
 	}
 }
 
+func TestFleetRework404IsUnknownWhile410Forgets(t *testing.T) {
+	hub, srv, store := reworkHub(t)
+	srv.stageStore = store
+	fixConn(hub, "repires", fixCaps(capFixPRInterrupt), time.Now())
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/r/pulls/23809":
+			http.NotFound(w, r)
+		case "/repos/org/r/pulls/23826":
+			w.WriteHeader(http.StatusGone)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	srv.deps.GHClient = github.NewClientForTest(api.URL, "org", []string{"r"}, hub.logger)
+
+	noteRework(store, "org/r", 23809, stagelabels.ReturnedToContributor, "repires")
+	hub.fixQueue().Enqueue("repires", fixqueue.Item{Repo: "org/r", Number: 23809, Title: "404"})
+	hub.rememberFixOwner("repires", fixqueue.Key("org/r", 23809))
+
+	noteRework(store, "org/r", 23826, stagelabels.ReturnedToContributor, "repires")
+	hub.fixQueue().Enqueue("repires", fixqueue.Item{Repo: "org/r", Number: 23826, Title: "410"})
+	hub.rememberFixOwner("repires", fixqueue.Key("org/r", 23826))
+
+	setReworkStatus(srv, FrontendRepo{Name: "r", Full: "org/r", UnlistedPRs: 1})
+
+	fc := snapshotFor(t, hub, "repires")
+	if fc.PendingRework != 0 || len(fc.PendingReworkPRs) != 0 {
+		t.Fatalf("404 and 410 PRs must not appear as awaiting rework: %+v", fc.FleetRework)
+	}
+	if _, ok := store.Get(stagelabels.Key("org/r", 23809)); !ok {
+		t.Fatal("404 lookup must not delete stage record")
+	}
+	if _, ok := store.Get(stagelabels.Key("org/r", 23826)); ok {
+		t.Fatal("410 Gone lookup must forget stage record")
+	}
+	if q := hub.fixQueue().Queued("repires"); len(q) != 1 || q[0].Number != 23809 {
+		t.Fatalf("queued fixes = %+v, want only #23809 kept on 404", q)
+	}
+}
+
 func TestFleetReworkForgeStateSnapshotAndTombstoneDropClosedPRs(t *testing.T) {
 	hub, srv, store := reworkHub(t)
 	srv.stageStore = store
