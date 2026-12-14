@@ -1054,6 +1054,9 @@ var publicExactPaths = map[string]struct{}{
 	spokeWidgetPanelContributors:   {},
 	spokeWidgetPanelCustomers:      {},
 	spokeWidgetPanelActivityDetail: {},
+	// The per-widget source endpoint an installed Übersicht widget polls to
+	// update itself. It is a prefix (/api/widget/source/<name>), so it lives
+	// in publicTreePaths below rather than this exact-path set.
 	// The desktop companion's settings route (#18596); see
 	// spokeCompanionMeetingsPath.
 	spokeCompanionInfoPath: {},
@@ -1093,7 +1096,7 @@ const taskWorkflowHooksPath = "/api/task-workflows/hooks"
 // no other route can be reached without a hub session through it.
 var taskWorkflowHookPathRe = regexp.MustCompile("^" + regexp.QuoteMeta(taskWorkflowHooksPath) + `/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64})?$`)
 
-var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath}
+var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath, spokeWidgetSourcePath}
 
 var publicStaticAssetPrefixes = []string{"/static/infra/", "/static/integrations/"}
 
@@ -1184,6 +1187,14 @@ const (
 	spokeWidgetPanelContributors   = "/api/widget/contributors"
 	spokeWidgetPanelCustomers      = "/api/widget/customers"
 	spokeWidgetPanelActivityDetail = "/api/widget/activity-detail"
+	// spokeWidgetSourcePath is the per-widget source tree an installed
+	// Übersicht widget fetches its own latest file from (GET
+	// /api/widget/source/<name>). It is the one widget read surface with a
+	// path segment, so it is matched as a tree. The spoke admits it only with
+	// the owner-minted widget token and only for a name in the shipped
+	// allowlist (dashboard widgetReadPathAllowed), so the hub's wave-through
+	// does not open any other path or name.
+	spokeWidgetSourcePath = "/api/widget/source"
 )
 
 // spokeCompanionInfoPath and spokeCompanionMeetingsPath are the spoke's

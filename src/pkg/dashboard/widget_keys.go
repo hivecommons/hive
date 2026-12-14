@@ -255,7 +255,7 @@ func touchWidgetKey(id, hash string, now time.Time) {
 // path, with the key in X-Hive-Widget-Token only). On success it marks the
 // request with a read-role identity naming the key.
 func linuxWidgetKeyAuthenticates(r *http.Request) bool {
-	if !widgetReadPaths[r.URL.Path] {
+	if !widgetReadPathAllowed(r.URL.Path) {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
