@@ -1063,6 +1063,7 @@ type HubServer struct {
 	hostedPodIncidents  map[string]hostedPodIncident
 	hostedPodNotified   map[string]time.Time
 	activity            activityStore       // per-hive activity digests, memory only (#15951); leaf lock
+	hubMCPTokens        hubMCPTokenStore    // scoped read-only hub MCP tokens, hashed on disk (#23448); leaf lock
 	hubMCPConfirms      hubMCPConfirmStore  // hub MCP write confirmations this hub issued, memory only (#23472); leaf lock
 	publicActivity      publicActivityCache // short-TTL anonymous activity body (#16111)
 	saveCh              chan struct{}
@@ -1919,6 +1920,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// Public skins MCP and authenticated hub inventory MCP.
 	s.registerSkinMCPRoutes()
 	s.mux.HandleFunc("POST /api/hub/mcp", s.handleHubMCP)
+	s.mux.HandleFunc("/api/hub/mcp/tokens", s.handleHubMCPTokens)
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
