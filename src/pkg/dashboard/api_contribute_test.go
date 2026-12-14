@@ -846,7 +846,7 @@ func TestLeaderboardAPISorted(t *testing.T) {
 	}
 
 	// Verify avatar URL format
-	if resp.Leaderboard[0].AvatarURL != "https://github.com/bob.png" {
+	if resp.Leaderboard[0].AvatarURL != "https://avatars.githubusercontent.com/bob" {
 		t.Errorf("unexpected avatar URL: %s", resp.Leaderboard[0].AvatarURL)
 	}
 }
