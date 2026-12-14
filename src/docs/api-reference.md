@@ -26,7 +26,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Customers | [`api-reference/customers.md`](api-reference/customers.md) | 13 |
 | Dashboard miscellaneous | [`api-reference/dashboard-misc.md`](api-reference/dashboard-misc.md) | 57 |
 | Hub SaaS | [`api-reference/hub-saas.md`](api-reference/hub-saas.md) | 102 |
-| Hub server | [`api-reference/hub-server.md`](api-reference/hub-server.md) | 46 |
+| Hub server | [`api-reference/hub-server.md`](api-reference/hub-server.md) | 50 |
 
 ## Health, status, events
 

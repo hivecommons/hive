@@ -25,13 +25,14 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 	// hive argument that passed the DNS-label check and an allowlisted
 	// operation name, so no free-form argument reaches the audit log.
 	var target, operation, writeOutcome, tokenID, scopeHive string
+	viaToken := false
 	defer func() {
 		s.logger.Info("audit: hub mcp", "actor", actor, "tool", tool, "outcome", outcome, "target", target, "operation", operation, "token_id", tokenID)
 	}()
 	w.Header().Set("Cache-Control", "no-store")
 
-	// Only Hub sessions are accepted here, not a spoke key or a general
-	// GitHub bearer. A scoped agent credential is a separate auth lane.
+	// Accepted here: a scoped read-only Hub MCP token (bearer, handled first),
+	// else a Hub session cookie. A spoke key or a general GitHub bearer is not.
 	var user *SaaSUser
 	var session string
 	if raw, isToken := hubMCPBearer(r); isToken {
@@ -39,7 +40,7 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 		rec, ok := s.hubMCPTokens.verify(raw, time.Now())
 		if ok {
 			if user = loadSaaSUser(rec.Owner); user != nil && s.hubMCPOwnsHive(rec.Owner, user, rec.Hive) {
-				actor, tokenID, scopeHive = rec.Owner, rec.ID, rec.Hive
+				actor, tokenID, scopeHive, viaToken = rec.Owner, rec.ID, rec.Hive, true
 			} else {
 				user = nil
 			}
@@ -53,11 +54,11 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome = "forbidden"
-	if user.Blocked || (tokenID == "" && !isCSRFSafe(r)) {
+	if user.Blocked || (!viaToken && !isCSRFSafe(r)) {
 		writeJSONError(w, http.StatusForbidden, "hub session not permitted for this request")
 		return
 	}
-	if tokenID == "" && s.blockIfImpersonatingWrite(w, r) {
+	if !viaToken && s.blockIfImpersonatingWrite(w, r) {
 		return
 	}
 	offsetSchema := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
@@ -147,7 +148,7 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 			return data, true
 		},
 	}}
-	if tokenID != "" {
+	if viaToken {
 		// A scoped token never writes: the write tools are not even listed.
 		tools = slices.DeleteFunc(tools, func(t adminmcp.ReadOnlyTool) bool { return t.Write })
 	}

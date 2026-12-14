@@ -126,3 +126,99 @@ func TestHubMCPTokenExpires(t *testing.T) {
 		t.Fatal("expired token accepted")
 	}
 }
+
+func TestHubMCPTokenOwnerOnlyAndOwnershipLoss(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	old := hubMarketplaceDir
+	hubMarketplaceDir = t.TempDir()
+	defer func() { hubMarketplaceDir = old }()
+	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hub.example.com")
+	t.Setenv("HIVE_HUB_ADMINS", "admin")
+	for _, u := range []string{"alice", "admin", "rw", "granted", "expired"} {
+		mkUser(t, u)
+	}
+	if err := saveSaaSHive(&SaaSHive{ID: "hosted-a", Owner: "alice", WebhookRelayKey: "fixture-key-a"}); err != nil {
+		t.Fatal(err)
+	}
+	setUser := func(name string, hives, expiry map[string]string) {
+		if err := saveSaaSUser(&SaaSUser{GitHubUsername: name, Hives: hives, HiveExpiry: expiry}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setUser("rw", map[string]string{"hosted-a": "read-write"}, nil)
+	setUser("granted", map[string]string{"hosted-a": roleOwner, "self-x": roleOwner}, nil)
+	setUser("expired", map[string]string{"hosted-a": roleOwner}, map[string]string{"hosted-a": time.Now().Add(-time.Hour).Format(time.RFC3339)})
+	s := newHandlerHub()
+	var audit bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&audit, nil))
+
+	mint := func(user, hive string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/hub/mcp/tokens", strings.NewReader(`{"hive":"`+hive+`"}`))
+		r.Header.Set("Origin", "https://hub.example.com")
+		r.AddCookie(testAuthCookie(user))
+		w := httptest.NewRecorder()
+		s.handleHubMCPTokens(w, r)
+		return w
+	}
+	for _, c := range []struct{ user, hive string }{
+		{"admin", "hosted-a"},   // hub admin is not an owner
+		{"rw", "hosted-a"},      // read-write is not an owner
+		{"expired", "hosted-a"}, // expired owner grant
+		{"granted", "self-x"},   // owner grant on a hive fleet_health would not report
+	} {
+		if w := mint(c.user, c.hive); w.Code != http.StatusForbidden {
+			t.Fatalf("%s minting %s: %d", c.user, c.hive, w.Code)
+		}
+	}
+	if w := mint("granted", "hosted-a"); w.Code != http.StatusCreated {
+		t.Fatalf("unexpired owner grant mint: %d %s", w.Code, w.Body.String())
+	}
+
+	w := mint("alice", "hosted-a")
+	var minted struct{ Token string }
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &minted) != nil {
+		t.Fatalf("owner mint: %d", w.Code)
+	}
+	call := func() int {
+		r := httptest.NewRequest(http.MethodPost, "/api/hub/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_hives"}}`))
+		r.Header.Set("Authorization", "Bearer "+minted.Token)
+		w := httptest.NewRecorder()
+		s.handleHubMCP(w, r)
+		return w.Code
+	}
+	if call() != http.StatusOK {
+		t.Fatal("owner's token rejected")
+	}
+	// Ownership removed after the mint: the token must stop working.
+	if err := saveSaaSHive(&SaaSHive{ID: "hosted-a", Owner: "someone-else", WebhookRelayKey: "fixture-key-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if call() != http.StatusUnauthorized {
+		t.Fatal("token survived loss of ownership")
+	}
+}
+
+func TestHubMCPTokenStoreFailsClosedOnCorruptFile(t *testing.T) {
+	defer helperSetupTempDirs(t)()
+	old := hubMarketplaceDir
+	hubMarketplaceDir = t.TempDir()
+	defer func() { hubMarketplaceDir = old }()
+	var st hubMCPTokenStore
+	now := time.Now()
+	raw, _, ok := st.mint("alice", "hosted-a", 1, now)
+	if !ok {
+		t.Fatal("mint failed")
+	}
+	if err := os.WriteFile(hubMCPTokenFile(), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := st.mint("alice", "hosted-a", 1, now); ok {
+		t.Fatal("mint over a corrupt store would drop every live token")
+	}
+	if _, ok := st.verify(raw, now); ok {
+		t.Fatal("verify accepted a token from a corrupt store")
+	}
+	if got, _ := os.ReadFile(hubMCPTokenFile()); string(got) != "{not json" {
+		t.Fatal("corrupt store was overwritten")
+	}
+}

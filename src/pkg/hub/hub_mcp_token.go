@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,8 +43,10 @@ type hubMCPTokenRecord struct {
 }
 
 // hubMCPTokenStore keeps token records in one JSON file under the marketplace
-// volume. The zero value is ready to use; the file is read on every call so a
-// revocation made by any hub replica takes effect at once. Leaf lock.
+// volume. The zero value is ready to use; the file is read on every call. The
+// mutex is per process, so the store assumes a single writer: with several hub
+// replicas sharing the volume, a concurrent mint and revoke can lose the
+// revocation. Run one replica, or add a cross-process lock first. Leaf lock.
 type hubMCPTokenStore struct {
 	mu sync.Mutex
 }
@@ -51,16 +55,22 @@ func hubMCPTokenFile() string {
 	return filepath.Join(hubMarketplaceDir, "hub-mcp-tokens.json")
 }
 
-func (st *hubMCPTokenStore) loadLocked() []hubMCPTokenRecord {
+// loadLocked returns the stored records. A missing file is an empty store; any
+// other read or parse error is returned so callers fail closed instead of
+// rewriting the file and dropping every live token.
+func (st *hubMCPTokenStore) loadLocked() ([]hubMCPTokenRecord, error) {
 	raw, err := os.ReadFile(hubMCPTokenFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var recs []hubMCPTokenRecord
-	if json.Unmarshal(raw, &recs) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &recs); err != nil {
+		return nil, err
 	}
-	return recs
+	return recs, nil
 }
 
 func (st *hubMCPTokenStore) saveLocked(recs []hubMCPTokenRecord) error {
@@ -88,7 +98,10 @@ func hubMCPRandom(n int) string {
 func (st *hubMCPTokenStore) mint(owner, hive string, days int, now time.Time) (string, hubMCPTokenRecord, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	recs := st.loadLocked()
+	recs, err := st.loadLocked()
+	if err != nil {
+		return "", hubMCPTokenRecord{}, false
+	}
 	live := recs[:0:0]
 	count := 0
 	for _, r := range recs {
@@ -121,7 +134,11 @@ func (st *hubMCPTokenStore) verify(raw string, now time.Time) (hubMCPTokenRecord
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	want := hubMCPTokenHash(secret)
-	for _, r := range st.loadLocked() {
+	recs, err := st.loadLocked()
+	if err != nil {
+		return hubMCPTokenRecord{}, false
+	}
+	for _, r := range recs {
 		if r.ID == id {
 			if subtle.ConstantTimeCompare([]byte(r.Hash), []byte(want)) != 1 || r.Revoked || !now.Before(r.ExpiresAt) {
 				return hubMCPTokenRecord{}, false
@@ -136,7 +153,8 @@ func (st *hubMCPTokenStore) list(owner string, now time.Time) []hubMCPTokenRecor
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	var out []hubMCPTokenRecord
-	for _, r := range st.loadLocked() {
+	recs, _ := st.loadLocked()
+	for _, r := range recs {
 		if canonicalEqual(r.Owner, owner) && !r.Revoked && now.Before(r.ExpiresAt) {
 			r.Hash = ""
 			out = append(out, r)
@@ -150,7 +168,10 @@ func (st *hubMCPTokenStore) list(owner string, now time.Time) []hubMCPTokenRecor
 func (st *hubMCPTokenStore) revoke(owner, id string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	recs := st.loadLocked()
+	recs, err := st.loadLocked()
+	if err != nil {
+		return false
+	}
 	for i := range recs {
 		if recs[i].ID == id && canonicalEqual(recs[i].Owner, owner) && !recs[i].Revoked {
 			recs[i].Revoked = true
@@ -160,18 +181,23 @@ func (st *hubMCPTokenStore) revoke(owner, id string) bool {
 	return false
 }
 
-// hubMCPOwnsHive is the owner-only test for scoped tokens: the hive's owner
-// a hosted hive's recorded owner, a self-service owner, or an unexpired owner grant. Hub admin and read-write roles do not count.
+// hubMCPOwnsHive is the owner-only test for scoped tokens. It passes for a
+// hosted hive's recorded owner, an unexpired owner grant on a hosted hive, or a
+// self-service hive's owner: exactly the hives fleet_health reports. Hub admin
+// and read-write roles do not count.
 func (s *HubServer) hubMCPOwnsHive(actor string, user *SaaSUser, hiveID string) bool {
 	if user == nil || user.Blocked || hiveID == "" {
 		return false
 	}
-	if user.Hives[hiveID] == roleOwner && !accessGrantExpired(user.HiveExpiry[hiveID], time.Now()) {
-		return true
-	}
-	// A spoke's self-reported registry owner is not proof of ownership.
-	if sh := loadSaaSHive(hiveID); sh != nil && canonicalEqual(sh.Owner, actor) {
-		return true
+	// A spoke's self-reported registry owner is not proof of ownership, so only
+	// hosted hives (which have a SaaS record) count for the owner checks.
+	if sh := loadSaaSHive(hiveID); sh != nil {
+		if canonicalEqual(sh.Owner, actor) {
+			return true
+		}
+		if user.Hives[hiveID] == roleOwner && !accessGrantExpired(user.HiveExpiry[hiveID], time.Now()) {
+			return true
+		}
 	}
 	for _, h := range s.selfService.list() {
 		if h.ID == hiveID && selfServiceOwns(h, actor) {
