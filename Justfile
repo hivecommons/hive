@@ -277,16 +277,19 @@ contribute-check-backend backend="claude":
           # installs the agy binary (#5048; it did not before). agy signs in
           # through an interactive Google OAuth flow with no API-key mode.
           # A host sign-in transfers only when agy wrote a credential FILE
-          # under ~/.gemini; a keyring-backed host login (agy logs
-          # "authenticated via keyring", no oauth_creds.json / token file)
-          # does not transfer — the host keyring is never mounted (#23921).
-          # The supported container sign-in is therefore the interactive one
-          # inside the container, and it lasts only for that container run.
+          # under ~/.gemini, and this recipe no longer stages it: a
+          # keyring-backed host login (agy logs "authenticated via keyring", no
+          # oauth_creds.json / token file) has nothing to transfer, and the
+          # host keyring is never mounted (#23921). The supported container
+          # sign-in is the interactive one inside the container. The host's
+          # agy home is never read (#23818); with HIVE_AGY_PERSIST_AUTH=1 in
+          # contributor.env that in-container sign-in is saved under the hive
+          # data directory (not mounted into the container) and reused by
+          # later bounded runs.
           echo "  Sign in:   inside the CONTAINER when the relay banner appears (attach to the pane)."
-          echo "             A host sign-in transfers only from a credential file under ~/.gemini;"
-          echo "             a keyring-backed host login does NOT transfer (host keyring never mounted, #23921)."
-          echo "  Note:      an in-container sign-in lives in the disposable staged home — expect"
-          echo "             to sign in again on the next run."
+          echo "             A host sign-in is never staged; a keyring-backed host login cannot transfer (#23921)."
+          echo "  Persist:   set HIVE_AGY_PERSIST_AUTH=1 to reuse that in-container sign-in across bounded runs;"
+          echo "             without it, a sign-in lives in the disposable staged home and you sign in again next run."
           echo "  Recommended: run this backend CONTAINERIZED:"
           echo "    just contribute-hive agy"
           echo "  Local mode has no sandbox for agy and REFUSES to launch unless you set"
@@ -2507,71 +2510,88 @@ contribute-hive backend="" mode="docker": check-version
           fi
           ;;
         agy)
-          # agy 1.1.x keeps its state under ${HOME}/.gemini/antigravity-cli,
-          # NOT the ${HOME}/.antigravitycli this recipe staged before — on a
-          # 1.1.13 install that legacy path does not exist at all, so the mount
-          # was a silent no-op. Stage whichever is present (legacy first-run
-          # installs may still use the old path) so neither layout is dropped.
+          # agy keeps its state under the host's agy home (the .gemini
+          # directory). The contributor's real one is NEVER read or written by
+          # this recipe (#23818): it belongs to the host's own Google sign-in
+          # and OS keyring, and a container must not inherit or disturb either.
           #
-          # CORRECTION (#5048): an earlier version of this comment claimed agy
-          # "keeps no credential file under HOME that a container can inherit."
-          # That was wrong. agy DOES persist OAuth state under ${HOME}/.gemini —
-          # ${HOME}/.gemini/oauth_creds.json (with a refresh_token, not just a
-          # short-lived access_token) and ${HOME}/.gemini/google_accounts.json —
-          # but as SIBLINGS of antigravity-cli/, one level up from what this
-          # recipe staged. Staging only antigravity-cli/ mounted agy's state
-          # directory (conversations, cache, settings) while silently omitting
-          # both credential files, so a "clean container asks for a browser
-          # login regardless of what is mounted" was actually observing an
-          # incomplete mount, not an absence of inheritable credentials. Stage
-          # the whole ${HOME}/.gemini directory so the credential files travel
-          # alongside the state dir.
+          # Instead the container gets a fresh, ephemeral agy home, and an
+          # opted-in, container-only credential store carries a sign-in minted
+          # INSIDE a container across bounded runs (HIVE_AGY_PERSIST_AUTH=1).
+          # The store is deliberately NOT under {{config_dir}}: that directory
+          # is mounted read-write into the container at /home/dev/.config/hive,
+          # which would make the store container-writable and defeat the
+          # allowlisted sync-back. It lives in the XDG data directory instead
+          # (not mounted), separated per named contributor instance.
+          # The store is never seeded from the host: agy's OAuth refresh token
+          # is single-use, so the host and a container copying the same token
+          # would silently log each other out after the first refresh, the
+          # failure #7922 and #22403 closed for omp and claude. Only the
+          # credential agy wrote in a container, a separate grant, ever reaches
+          # the store.
           #
-          # This still does NOT make agy's headless/unattended container
-          # authentication a verified path: whether a mounted refresh_token
-          # actually re-authenticates a headless agy (vs. agy consulting an OS
-          # keyring/Secret Service in some auth modes — the binary links
-          # go-keyring) has not been confirmed end-to-end. Treat a mounted
-          # ${HOME}/.gemini as "gives agy in the container the best chance of
-          # inheriting a signed-in session," not as a guarantee. If the mount
-          # is insufficient, sign in interactively inside the container once
-          # (same `agy` interactive OAuth flow as on a host).
+          # Verified on #23818 in a container with no desktop keyring: an
+          # interactive agy 1.5.x login writes
+          # .gemini/antigravity-cli/antigravity-oauth-token (0600, about 584
+          # bytes), and staging only that file into a clean home skips the
+          # Google login and lets `agy models` and `agy -p` run unattended.
+          # oauth_creds.json and google_accounts.json, named in the original
+          # request, were not written by agy 1.5.x and are not staged.
           #
-          # #23921: on hosts where agy authenticates via the OS keyring
-          # ("ChainedAuth: authenticated via keyring" / "keyringAuth: loaded
-          # token", agy 1.5.30), there is NO credential file under
-          # ~/.gemini to stage — oauth_creds.json is absent and the token
-          # lives in the host keyring. Staging ~/.gemini then transfers
-          # state, not the login, and agy inside the container correctly
-          # reports "needs authentication" even though host `agy` works.
-          # The host keyring/socket is deliberately never mounted (that
-          # would expose host credentials to the agent container), so the
-          # supported path is the in-container sign-in, which lives only in
-          # this disposable staged home: re-authentication on the next run
-          # is expected. Detect the no-file-credential case here, on the
-          # host, and say so before the relay starts waiting — do not fail
-          # the launch, because the in-container sign-in still works. The
-          # check names the files agy versions have used for a file-backed
-          # login; absence proves "no file credential to stage", not which
-          # of never-signed-in vs keyring-backed applies, so the warning
-          # offers both readings instead of asserting the keyring.
-          #
-          # H6 (CWE-668) is unaffected: this stages into the same ephemeral,
-          # 0700, cleanup_container-destroyed staging dir as every other
-          # backend below, not the host's real ${HOME}/.gemini. A poisoned
-          # agent still cannot write back to the host's real credentials.
-          if [ -d "${HOME}/.gemini" ]; then
-            stage_copy "${HOME}/.gemini" ".gemini"
-            CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
-            if [ ! -f "${HOME}/.gemini/oauth_creds.json" ] \
-               && [ ! -f "${HOME}/.gemini/antigravity-cli/antigravity-oauth-token" ]; then
-              echo "⚠  agy: no credential file under ~/.gemini (no oauth_creds.json, no antigravity-cli/antigravity-oauth-token), so there is no file-backed host login to stage (#23921)." >&2
-              echo "   If standalone host agy works, its sign-in is most likely backed by the OS keyring (agy logs 'authenticated via keyring'); that login does NOT transfer into the container — the host keyring is deliberately never mounted. Expect the relay's 'Antigravity (agy) needs authentication' banner: sign in inside the container (attach to the pane). That sign-in lives only in this run's disposable staged home, so expect to sign in again on the next run." >&2
+          # #23921: the host agy home is never read or staged here. A host
+          # sign-in that lives in the OS keyring (agy logs "authenticated via
+          # keyring", no credential file under ~/.gemini) could not transfer
+          # anyway, and the host keyring is deliberately never mounted. The
+          # supported container sign-in is the interactive one inside the
+          # container; HIVE_AGY_PERSIST_AUTH=1 keeps it across bounded runs
+          # through the container-only store below (#23818).
+          # H6 (CWE-668) is intact: the container writes only the ephemeral,
+          # cleanup_container-destroyed staging copy, and bin/agy-backend.js
+          # syncs back exactly one allowlisted regular file, atomically at
+          # 0600, into the host-owned store. The sync never follows a symlink,
+          # is size-bounded, and only replaces a credential the store did not
+          # install at least as recently (a host-recorded install time gates
+          # it). It runs once, at exit, not on a timer while the container is
+          # live.
+          mkdir -p "${CLI_STAGE}/.gemini"
+          chmod 700 "${CLI_STAGE}/.gemini"
+          AGY_AUTH_STORE="${XDG_DATA_HOME:-${HOME}/.local/share}/hive"
+          # AGY_PERSIST is the validated decision that both this staging and
+          # cleanup_container read. The flag accepts the same spellings as the
+          # other hive on/off switches (1|true|yes|on), not only the literal 1.
+          # Validating the instance name here means an invalid value disables
+          # persistence for the whole run instead of staging from one store and
+          # saving to another.
+          AGY_PERSIST=""
+          case "$(printf '%s' "${HIVE_AGY_PERSIST_AUTH:-}" | LC_ALL=C tr 'A-Z' 'a-z')" in
+            1|true|yes|on) AGY_PERSIST=1 ;;
+          esac
+          if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" && "${AGY_PERSIST}" == "1" ]]; then
+            # The instance name becomes a path component. Match
+            # hive_instance_name (bin/contributor-local-relay.sh): at most 64
+            # characters, and "." and ".." refused, since a ".." would put the
+            # store back at the shared default and two containers would race
+            # one single-use refresh token.
+            if [[ "${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]{1,64}$ \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != "." \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != ".." ]]; then
+              AGY_AUTH_STORE="${AGY_AUTH_STORE}/instances/${HIVE_CONTRIBUTOR_INSTANCE}"
+            else
+              echo "⚠  HIVE_CONTRIBUTOR_INSTANCE must be 1-64 characters of letters, digits, '.', '_' or '-', and not '.' or '..'; not persisting the agy sign-in this run (#23818)." >&2
+              AGY_PERSIST=""
             fi
-          elif [ -d "${HOME}/.antigravitycli" ]; then
-            stage_copy "${HOME}/.antigravitycli" ".antigravitycli"
-            CLI_MOUNTS="-v ${CLI_STAGE}/.antigravitycli:/home/dev/.antigravitycli${VOLSUF}"
           fi
+          AGY_AUTH_STORE="${AGY_AUTH_STORE}/agy-auth"
+          if [[ "${AGY_PERSIST}" == "1" ]]; then
+            if command -v node >/dev/null 2>&1; then
+              node bin/agy-backend.js --stage "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
+                || echo "⚠  could not stage the container-only agy credential store; agy starts signed out this run (#23818)." >&2
+            else
+              echo "⚠  HIVE_AGY_PERSIST_AUTH=1 needs node on the host to stage the container-only agy credential; agy starts signed out this run. Install node or unset HIVE_AGY_PERSIST_AUTH (#23818)." >&2
+              AGY_PERSIST=""
+            fi
+          fi
+          CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
           ;;
         opencode)
           # opencode auth login writes a credential file (not an interactive
@@ -2725,6 +2745,39 @@ contribute-hive backend="" mode="docker": check-version
           node bin/omp-backend.js --sync-back "${HOME}/.omp" "${CLI_STAGE}/.omp" "${AGENT_MODEL:-}" \
             || echo "⚠  could not write the container's refreshed omp sign-in back to ${HOME}/.omp; if omp on the host now fails to refresh, run omp and /login again (#7922)." >&2
         fi
+        # A Ctrl-C in the launcher interrupts `logs -f`/`wait` before the
+        # recipe sets FINAL_EXIT, so the EXIT trap would otherwise find it
+        # unset and skip the agy save below. The INT/TERM handler stops the
+        # container first; read the container's own exit code here so a clean
+        # stop (entrypoint cleanup exits 0) still counts as a clean exit.
+        if [ -z "${FINAL_EXIT:-}" ] && [ -n "${CONTAINER_NAME:-}" ]; then
+          FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
+        fi
+        # #23818: agy's OAuth refresh token is single-use too. Save the
+        # credential an interactive login minted in the container before the
+        # throwaway copy is destroyed, so the next bounded run starts signed
+        # in. This is the only sync-back: it runs here, after the container has
+        # exited cleanly (exit code 0), never on a timer while the container is
+        # live and never from a failed run. Narrow by construction: one
+        # allowlisted regular file, atomic 0600 install, no symlink following,
+        # and a host-recorded install time gates rollback (see
+        # syncBackAgyAuth in bin/agy-backend.js).
+        if [ "${BACKEND}" = "agy" ] && [ "${AGY_PERSIST:-}" = "1" ] \
+           && [ "${FINAL_EXIT:-}" = "0" ] \
+           && [ -n "${AGY_AUTH_STORE:-}" ] && [ -d "${CLI_STAGE:-}/.gemini" ]; then
+          # Rootless Docker (below) leaves the container-written file owned by
+          # an unmapped sub-uid, which the host user cannot read. Hand the
+          # staged tree back to the host user before reading it; the later
+          # chown-back is then a no-op. Podman uses keep-id, so it is Docker
+          # only.
+          if [ -n "${DOCKER_ROOTLESS}" ]; then
+            rootless_stage_owner 0:0 "${CLI_STAGE}/.gemini" >/dev/null 2>&1 || true
+          fi
+          if command -v node >/dev/null 2>&1; then
+            node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
+              || echo "⚠  could not save the container's agy sign-in to ${AGY_AUTH_STORE}; a later bounded run may need a new Google sign-in (#23818)." >&2
+          fi
+        fi
         # Remove the ephemeral CLI config staging dir (H6). Any config the
         # container wrote — including a malicious injection — dies with it and
         # never touches the contributor's real host config.
@@ -2751,6 +2804,18 @@ contribute-hive backend="" mode="docker": check-version
         done
         "$RUNTIME" run --rm --user 0:0 --entrypoint chown "${vols[@]}" {{hive_image}} -R "$owner" "${paths[@]}"
       }
+      # Ctrl-C in the launcher (or on the krun "Ctrl-C here stops" prompt)
+      # normally interrupts `logs -f`/`wait` before FINAL_EXIT is set, and the
+      # EXIT trap then sees an unset value and skips the agy save. Stop the
+      # container cleanly instead (its entrypoint cleanup exits 0); the EXIT
+      # trap's inspect then reads that 0 and the sign-in is still saved.
+      stop_container_on_signal() {
+        if [ -n "${CONTAINER_NAME:-}" ]; then
+          "$RUNTIME" stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        fi
+        exit 130
+      }
+      trap stop_container_on_signal INT TERM
       trap cleanup_container EXIT
       report_container_termination() {
         local exit_code="$1" oom_killed
@@ -2883,6 +2948,7 @@ contribute-hive backend="" mode="docker": check-version
           echo "docker failed with 'Permission denied' on the mounted config (UID mapping); retrying with podman."
           cleanup_container
           trap - EXIT
+          trap - INT TERM
           HIVE_CONTAINER_RUNTIME=podman HIVE_RUNTIME_FALLBACK=1 \
             exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
         fi
@@ -2942,6 +3008,7 @@ contribute-hive backend="" mode="docker": check-version
         } | _console_launcher
         if [[ "${HIVE_KEEP_CONTAINER:-}" == "true" ]]; then
           trap - EXIT
+          trap - INT TERM
           echo "Container kept: ${RUNTIME} logs ${CONTAINER_NAME}" | _console_launcher
         fi
         exit 1
