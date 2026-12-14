@@ -5856,6 +5856,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// always wins; with none, recognized no-work and routing outcomes
 			// are honoured while unknown values remain idle for compatibility.
 			verdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, verifiedPR)
+			// The relay itself reported an idle; the hub's own reclassifications
+			// below may demote other verdicts to idle and keep their own booking.
+			relayIdle := verdict == completionVerdictIdle
 			verdictReason := strings.TrimSpace(msg.VerdictReason)
 			wrongBaseTarget := ""
 			// A parked wrong_base keeps the agent's own words: the hub's
@@ -5981,6 +5984,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// still recorded.
 					h.releaseIdleCompletionKey(completedTask.identityKey(),
 						s.contributor.profile.GitHubUsername, verdictReason, msg.CompletionSignal)
+				} else if relayIdle && verifiedPR == "" && verdict == completionVerdictIdle && strings.TrimSpace(msg.PRURL) == "" {
+					// hivecommons/hive#23906: one contributor's idle drop
+					// keeps THAT contributor off the issue (reclaim
+					// cooldown) and holds it from everyone else only
+					// briefly, until several contributors have dropped it.
+					h.markIdleNoPRCompletionFor(identityOf(s.contributor), accountOf(s.contributor),
+						completedTask.identityKey(), s.contributor.profile.GitHubUsername,
+						verdictReason, msg.CompletionSignal)
 				} else {
 					// #2393 item 7 + #2565: the full week-long cooldown is applied
 					// only for a VERIFIED PR; an unverified or no-PR completion gets
