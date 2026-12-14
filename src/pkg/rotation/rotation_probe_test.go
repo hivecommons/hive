@@ -1067,8 +1067,11 @@ func TestClaudeHeadroomUnreadablePercentIsUnknown(t *testing.T) {
 	if h.ProbeErr == nil {
 		t.Fatalf("ProbeErr = nil, want unknown; got %+v", h)
 	}
-	if h.Available {
-		t.Errorf("Available = true on an unreadable binding window, want false")
+	// Fail-open (failOpen) keeps Available true with ProbeErr set: unknown to
+	// the guard, not a healthy reading. No window from the readable remainder
+	// may be reported as the binding one.
+	if len(h.Limits) != 0 {
+		t.Errorf("unreadable window must yield no windows, got %+v", h.Limits)
 	}
 }
 
