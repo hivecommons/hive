@@ -555,17 +555,19 @@ func checkRemoteCodeExecution(pr PR, _ Config) *Finding {
 
 // filesWithAddedLineMatching returns the sorted, de-duplicated paths among
 // pr.Files matching patterns that have at least one added line satisfying
-// match.
+// match. Both paths of a rename count (GHSA-g7f3-mc7r-ffvm).
 func filesWithAddedLineMatching(pr PR, patterns []string, match func(string) bool) []string {
 	var hit []string
 	for _, f := range pr.Files {
-		if !intent.PathMatchesAny(f.Path, patterns) {
-			continue
-		}
-		for _, line := range addedLines(f.Patch) {
-			if match(line) {
-				hit = append(hit, f.Path)
-				break
+		for _, p := range f.paths() {
+			if !intent.PathMatchesAny(p, patterns) {
+				continue
+			}
+			for _, line := range addedLines(f.Patch) {
+				if match(line) {
+					hit = append(hit, p)
+					break
+				}
 			}
 		}
 	}
