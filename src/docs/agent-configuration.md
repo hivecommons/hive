@@ -2034,7 +2034,10 @@ A relay counts as covering the role only when all of these hold:
   for) for two minutes is connected but working nothing, so it stops covering.
   An idle relay asks again about every 30 seconds, so one empty answer between
   two tasks never drops it. A task or a fix-pr task handed to the relay ends
-  the idle stretch at once.
+  the idle stretch at once. An `app_not_installed` answer (the GitHub App is
+  missing on the hub) does not count as idle: it is a hub configuration state
+  an operator has to fix, not an empty queue, so the relay keeps covering
+  until the App is installed.
 
 A relay that is busy on a task still counts, including one holding its
 tier's `max_concurrent` tasks.
