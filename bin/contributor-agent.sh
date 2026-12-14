@@ -453,6 +453,34 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    qwen)
+      # `qwen --version` exits 0 with no credential selected, so probing the
+      # binary alone would report OK for a CLI whose first one-shot run fails
+      # with "No auth type is selected". Probe the documented credentials:
+      # OPENAI_API_KEY / DASHSCOPE_API_KEY / QWEN_API_KEY env (the OpenAI
+      # compatible path also takes --openai-api-key) or a non-empty
+      # ~/.qwen/settings.json.
+      if ! qwen --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENAI_API_KEY:-}" || -n "${DASHSCOPE_API_KEY:-}" || -n "${QWEN_API_KEY:-}" || -s "${HOME}/.qwen/settings.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    crush)
+      # `crush --version` exits 0 with no provider configured; a first run
+      # then fails with "No providers configured". Probe the config file
+      # crush itself reads (~/.config/crush/crush.json, see `crush dirs`)
+      # or an ambient provider key.
+      if ! crush --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -s "${HOME}/.config/crush/crush.json" || -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;

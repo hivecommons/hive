@@ -118,6 +118,8 @@ var localBackendPostures = map[string]localConfinementPosture{
 	"omp":       postureRefusalGated,
 	"openhands": postureRefusalGated,
 	"omnigent":  postureRefusalGated,
+	"qwen":      postureRefusalGated,
+	"crush":     postureRefusalGated,
 }
 
 func shellKnownLocalBackends(t *testing.T) []string {
@@ -551,7 +553,7 @@ func TestLocalModeBannerNamesCopilotSandbox(t *testing.T) {
 func TestBackendsConfDocumentsWhyUnconfinedBackendsHaveNoWiring(t *testing.T) {
 	src := backendsConfSource(t)
 	for _, want := range []string{
-		"goose, agy, bob, pi, aider, kilo, omp, openhands, and omnigent expose no OS-level sandbox",
+		"goose, agy, bob, pi, aider, kilo, omp, openhands, omnigent, qwen, and crush expose no OS-level sandbox",
 		"unconfined_local_backend_env_var",
 		"unconfined_local_perm_flag_shell",
 	} {

@@ -497,6 +497,29 @@ test('opencode runs headless whatever CONTRIBUTOR_MODE says: the relay has no pa
   } finally { teardown(relay); }
 });
 
+test('qwen runs headless whatever CONTRIBUTOR_MODE says, with approval-mode and model before the positional prompt', () => {
+  const relay = loadRelay({ backend: 'qwen', backendPerm: '--approval-mode yolo', mode: 'interactive', model: 'qwen-test-model' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'qwen');
+    assert.deepStrictEqual(built.args, ['--approval-mode', 'yolo', '--model', 'qwen-test-model', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('crush headless argv puts -y and --model after the run subcommand and never -yy', () => {
+  const relay = loadRelay({ backend: 'crush', backendPerm: '-y', mode: 'interactive', model: 'anthropic/claude-sonnet-4-6' });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_HEADLESS);
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('fix the thing');
+    assert.strictEqual(built.bin, 'crush');
+    assert.deepStrictEqual(built.args, ['run', '-y', '--model', 'anthropic/claude-sonnet-4-6', 'fix the thing']);
+    assert.ok(!built.args.includes('-yy'), `crush headless must never allow dangerous commands: ${JSON.stringify(built.args)}`);
+  } finally { teardown(relay); }
+});
+
 test('Cline stdin EPIPE is a bounded task failure, not an uncaught relay error', () => {
   const relay = loadRelay({ backend: 'cline', mode: 'headless', model: 'openrouter/test', execFileResult: { defer: true } });
   try {

@@ -356,7 +356,7 @@ const MODE_HEADLESS = 'headless';
 // interactive tmux launch never reads as ready and no task is ever sent. An
 // opencode contributor in local mode sat at "CLI is not ready yet —
 // withholding ready" in front of an idle opencode prompt.
-const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode']);
+const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush']);
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
@@ -7412,8 +7412,21 @@ const HEADLESS_BACKENDS = {
   // no --model flag — the model is LLM_MODEL in the environment, which
   // headlessChildEnv() derives from AGENT_MODEL (see NO_MODEL_FLAG_BACKENDS).
   openhands: { flag: ['--headless', '-t'] },
+  // qwen: Qwen Code 0.30.0 treats a positional prompt as one-shot by
+  // default ("Defaults to one-shot; use -i/--prompt-interactive for
+  // interactive", qwen --help), so no one-shot token precedes the prompt:
+  // the argv is perm flags, --model, then the prompt positional. Verified
+  // against @qwen-code/qwen-code 0.30.0: an invalid --approval-mode value
+  // exits 1 listing the accepted choices, and a run with no credential
+  // selected fails before any task work. Headless-only: hive has no
+  // interactive-tmux wiring for qwen, so it joins HEADLESS_ONLY_BACKENDS.
+  qwen: { flag: [] },
+  // crush: Crush's documented one-shot sub-command (crush v1.0.0 run
+  // --help). `run` owns -m/--model and -y/--yolo, so flagsAfterCommand
+  // puts perm and model flags after it. Headless-only: hive has no
+  // interactive-tmux wiring for crush, so it joins HEADLESS_ONLY_BACKENDS.
+  crush: { flag: 'run', flagsAfterCommand: true },
 };
-
 // headlessSupportsBackend reports whether the configured backend has a known
 // one-shot invocation. Used to fail fast at startup and per task.
 function headlessSupportsBackend() {
