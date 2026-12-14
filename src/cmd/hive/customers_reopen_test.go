@@ -90,8 +90,8 @@ func TestCustomersReopenAfterColonyLockFrees(t *testing.T) {
 	t.Cleanup(stop)
 }
 
-// Only a lock is retried; each retry is logged once; the store attaches when
-// an attempt succeeds.
+// Only a lock is retried; the first retry logs at Warn and repeats at Debug
+// (#23450); the store attaches when an attempt succeeds.
 func TestCustomersReopenRetriesOnlyLock(t *testing.T) {
 	fastCustomersReopenTiming(t)
 	want := &customersDashboard{}
@@ -104,7 +104,7 @@ func TestCustomersReopenRetriesOnlyLock(t *testing.T) {
 		return want, func() {}, nil
 	}
 	var logs syncBuffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	got, stop := reopenCustomersWhenUnlocked(context.Background(), logger, open, time.Minute)
 	if got != want || stop == nil {
 		t.Fatalf("reopen = %v, want the store opened on the third attempt", got)
@@ -114,6 +114,9 @@ func TestCustomersReopenRetriesOnlyLock(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "colony.db locked by another process; retrying"); n != 3 {
 		t.Fatalf("logged %d retries, want one per attempt (3):\n%s", n, logs.String())
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("logged %d Warn retries, want one (repeats at Debug):\n%s", n, logs.String())
 	}
 
 	calls = 0
@@ -127,8 +130,8 @@ func TestCustomersReopenRetriesOnlyLock(t *testing.T) {
 	}
 }
 
-// A lock still held past the wait leaves the section off, logging once per
-// attempt, not more.
+// A lock still held past the wait leaves the section off, logging one Warn
+// and Debug repeats, not more (#23450).
 func TestCustomersReopenGivesUpAfterWait(t *testing.T) {
 	fastCustomersReopenTiming(t)
 	calls := 0
@@ -137,16 +140,19 @@ func TestCustomersReopenGivesUpAfterWait(t *testing.T) {
 		return nil, nil, errTestLocked
 	}
 	var logs syncBuffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	got, _ := reopenCustomersWhenUnlocked(context.Background(), logger, open, 200*time.Millisecond)
 	if got != nil {
 		t.Fatal("a lock held past the wait opened a store")
 	}
-	if calls == 0 {
-		t.Fatal("no retry before giving up")
+	if calls < 2 {
+		t.Fatalf("only %d attempts before giving up, want a repeat", calls)
 	}
 	if n := strings.Count(logs.String(), "colony.db locked by another process; retrying"); n != calls {
 		t.Fatalf("logged %d retries for %d attempts", n, calls)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("logged %d Warn retries, want one (repeats at Debug):\n%s", n, logs.String())
 	}
 	if !strings.Contains(logs.String(), "the Customers section stays off until a restart") {
 		t.Fatalf("no give-up line:\n%s", logs.String())

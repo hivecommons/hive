@@ -1,0 +1,23 @@
+{
+  "KPlugin": {
+    "Id": "org.hivecommons.hive.activity-detail",
+    "Name": "Hive Activity Detail",
+    "Description": "Open work by lane with chevron progress, needs-human flags and the BP issue/PR split. Read-only.",
+    "Icon": "view-statistics",
+    "Category": "System Information",
+    "Authors": [
+      {
+        "Name": "Hive contributors"
+      }
+    ],
+    "License": "Apache-2.0",
+    "Version": "1.0",
+    "Website": "https://github.com/hivecommons/hive",
+    "FormFactors": [
+      "desktop",
+      "panel"
+    ]
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

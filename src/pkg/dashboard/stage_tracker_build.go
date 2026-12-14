@@ -41,6 +41,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if status == nil {
 		return resp
 	}
+	if !overviewKPISnapshotComplete(status) {
+		resp.OpenCountsStaleReason = "The repository scan has not returned a complete, current list."
+	}
 	resp.HiveID = status.HiveID
 	qualifyRepo := stageTrackerRepoQualifier(status)
 	superseded := map[string]github.ReviewQueueSuperseded{}
@@ -271,6 +274,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Rework = stageTrackerReworkFor(*it, login, stage, rec, hasRec, fixWork, now)
 		}
 		if it.Takeover = stageTrackerTakeover(*it, rec, hasRec, presence, rerouteCandidates, adoptionClock, now); it.Takeover != nil {
+			s.stageTrackerTakeoverWorkflowFence(it.Takeover, *it, rec, hasRec)
 			it.Caption = stageTrackerTakeoverCaption(it.Caption, it.Takeover)
 		}
 		it.PersonTakeover = s.stageTrackerPersonTakeover(*it, rec, hasRec, now)
@@ -384,6 +388,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		finish(&it, issue.Labels, stage, rec, ok, false)
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
+		it.Credits = github.ParseCreditMarker(issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		stageTrackerBlockedOnPR(&it, issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
@@ -446,6 +451,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 				}
 			}
 		}
+		if advisory == nil {
+			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
+		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
@@ -465,6 +473,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			Bucket: bucket, BucketReason: bucketReason,
 			URL: overviewItemURL(pr.URL, pr.Repo, pr.Number, "pr", status.GitHubBaseURL)}
 		it.BaseRef = pr.BaseRef
+		it.Credits = append([]string(nil), pr.Credits...)
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
@@ -561,7 +570,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, review.FixDispatchStatusFor(dispatchState, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
@@ -617,7 +626,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			default:
 				w := it.WorkPR
 				addPR(repoName, repo.Ownership, github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: w.Labels, Draft: w.Draft,
-					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues}, nil, w.Bucket, w.Reason)
+					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues, Credits: w.Credits}, nil, w.Bucket, w.Reason)
 			}
 		}
 	}
@@ -705,6 +714,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanGates(resp.Items, now)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
+	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp
 }
 
@@ -754,7 +764,7 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerOnHold(it) || it.Advisory != nil {
 		return false
 	}
-	if it.BlockedOwnerReason != "" {
+	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
 	if slices.ContainsFunc(it.Modifiers, func(m string) bool { return slices.Contains(stageTrackerNeedsHumanMods, m) }) {

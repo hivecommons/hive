@@ -36,6 +36,16 @@ func (s *Server) handleWidgetExport(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
 	}
+	// Linux desktops (#23679) get named per-widget keys and installable
+	// packages; no target, or ubersicht, keeps the macOS export below.
+	if target := strings.TrimSpace(r.URL.Query().Get("target")); target != "" && target != widgetTargetUbersicht {
+		if target != widgetTargetKDE && target != widgetTargetGNOME {
+			jsonError(w, "unknown widget target "+target, http.StatusBadRequest)
+			return
+		}
+		s.handleLinuxWidgetExport(w, r, target)
+		return
+	}
 	hiveURL := widgetHiveURL(r, "")
 	skinMode := strings.TrimSpace(r.URL.Query().Get("skin"))
 	if skinMode == "" {

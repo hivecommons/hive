@@ -603,6 +603,11 @@ func reviewBacklogReason(f outputschema.Finding, blockAt string) string {
 		return "an out-of-scope finding"
 	}
 	b, _ := config.NormalizeReviewSeverityBlockAt(blockAt)
+	if b == "" {
+		// Only a dependency bot's PR files an in-scope finding with no
+		// blocking line (reviewBacklogBotNote).
+		return "a non-blocking note on a dependency bot's PR, to fix on the base branch"
+	}
 	return fmt.Sprintf("a finding below the blocking line (%s)", b)
 }
 

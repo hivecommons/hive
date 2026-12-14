@@ -170,6 +170,11 @@ fi
 # corrupt value leaves no half-written credential behind. The variable is
 # unset afterwards — the relay and CLI children have no reason to inherit a
 # second copy of the credential in their environment.
+# The marker beside the materialized file tells hive-quota-publisher this
+# login is the launcher's own, so it may refresh an expired access token
+# there (#23422); a stale marker from an earlier run is removed first so a
+# credential this launcher did not write is never treated as its own.
+rm -f "${HOME}/.claude/.credentials.json.hive-launcher" 2>/dev/null || true
 if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
   mkdir -p "${HOME}/.claude"
   _cred_tmp="$(mktemp "${HOME}/.claude/.credentials.json.tmp.XXXXXX")"
@@ -177,6 +182,7 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
       && [[ -s "$_cred_tmp" ]]; then
     chmod 600 "$_cred_tmp"
     mv "$_cred_tmp" "${HOME}/.claude/.credentials.json"
+    ( umask 077 && : > "${HOME}/.claude/.credentials.json.hive-launcher" )
     echo "Claude credential materialized from the delivered secret."
   else
     rm -f "$_cred_tmp"
@@ -442,6 +448,100 @@ detect_cli() {
       if ! omnigent --version &>/dev/null; then
         echo "NOT_AUTHED"
       elif [[ -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DATABRICKS_TOKEN:-}" || -n "${OMNIGENT_API_KEY:-}" || -s "${HOME}/.omnigent/auth_tokens.json" || -s "${HOME}/.omnigent/config.yaml" || -s "${HOME}/.databrickscfg" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    qwen)
+      # `qwen --version` exits 0 with no credential selected, so probing the
+      # binary alone would report OK for a CLI whose first one-shot run fails
+      # with "No auth type is selected". Probe the documented credentials:
+      # OPENAI_API_KEY / DASHSCOPE_API_KEY / QWEN_API_KEY env (the OpenAI
+      # compatible path also takes --openai-api-key) or a non-empty
+      # ~/.qwen/settings.json.
+      if ! qwen --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENAI_API_KEY:-}" || -n "${DASHSCOPE_API_KEY:-}" || -n "${QWEN_API_KEY:-}" || -s "${HOME}/.qwen/settings.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    crush)
+      # `crush --version` exits 0 with no provider configured; a first run
+      # then fails with "No providers configured". Probe the config file
+      # crush itself reads (~/.config/crush/crush.json, see `crush dirs`)
+      # or an ambient provider key.
+      if ! crush --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -s "${HOME}/.config/crush/crush.json" || -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    droid)
+      # `droid --version` exits 0 with no credential; a first exec run then
+      # fails with "Authentication failed... set a valid FACTORY_API_KEY".
+      # Probe the documented env credential; a browser /login on the host
+      # is the other supported path and is not probed here.
+      if ! droid --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${FACTORY_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    codewhale)
+      # `codewhale --version` exits 0 with no provider key; a first exec run
+      # fails at provider preflight naming the provider env var (default
+      # deepseek: DEEPSEEK_API_KEY). Probe the common provider env vars or
+      # a populated secret store (a failed fresh-HOME run creates neither
+      # config nor secrets, so the directory existing is a real signal).
+      if ! codewhale --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${DEEPSEEK_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" ]] || [[ -d "${HOME}/.codewhale/secrets" && -n "$(ls -A "${HOME}/.codewhale/secrets" 2>/dev/null)" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    kiro)
+      # `kiro-cli --version` exits 0 logged out. Probe the documented env
+      # credential or ask whoami (exit 1 logged out, verified against
+      # 3.10.2). Do not probe config file existence: kiro-cli creates
+      # settings and a data store even when logged out.
+      if ! kiro-cli --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${KIRO_API_KEY:-}" ]] || kiro-cli whoami &>/dev/null; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    grok)
+      # `grok --version` and `grok models` exit 0 with no credential. Probe
+      # the documented resolution order: XAI_API_KEY env fallback or the
+      # session token file a login writes (verified against 1.0.112).
+      if ! grok --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${XAI_API_KEY:-}" || -s "${HOME}/.grok/auth.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    hermes)
+      # `hermes --version` exits 0 with no provider configured; a first -z
+      # run then fails with "No LLM provider configured". Probe the
+      # documented credential sources: a provider env key, or the pooled
+      # auth / env files under HERMES_HOME (default ~/.hermes). Presence is
+      # not validity, matching the other env-key probes.
+      if ! hermes --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${OPENROUTER_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${ANTHROPIC_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DEEPSEEK_API_KEY:-}" || -s "${HERMES_HOME:-${HOME}/.hermes}/.env" || -s "${HERMES_HOME:-${HOME}/.hermes}/auth.json" ]]; then
         echo "OK"
       else
         echo "NOT_AUTHED"

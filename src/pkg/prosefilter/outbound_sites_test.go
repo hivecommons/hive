@@ -163,6 +163,7 @@ var outboundSites = map[string]outboundSite{
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
+	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
 	"hub.(*HubServer).relayWebhookToSpoke":               machine(reasonSpokeToHub),

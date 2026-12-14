@@ -528,8 +528,9 @@ type StageLabelsConfig struct {
 	// and model labels are written as before; while a stage move is held,
 	// only the stage label waits. Unset or "0" is off (the default):
 	// every move is written at once, as before. Read it through
-	// StageLabelDebounce.
-	Debounce string `yaml:"debounce,omitempty"`
+	// StageLabelDebounce. Serialize an empty value so a hosted dashboard save
+	// can turn off debounce even when the seed sets a positive duration.
+	Debounce string `yaml:"debounce"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
 	// head before the hive adopts the PR (default 2h).
@@ -954,6 +955,23 @@ func (c ContributorNudgeConfig) EffectiveRenudgeInterval() time.Duration {
 // would leave a PR's label behind its stage for longer than any lane
 // expects.
 const MaxStageLabelDebounce = time.Hour
+
+// NormalizeStageLabelDebounce validates a Settings write. Unlike YAML reads,
+// writes reject durations beyond the cap instead of silently clamping them.
+func NormalizeStageLabelDebounce(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 || d > MaxStageLabelDebounce {
+		return "", fmt.Errorf("must be empty, zero, or a Go duration up to %v (for example 15m)", MaxStageLabelDebounce)
+	}
+	if d == 0 {
+		return "", nil
+	}
+	return value, nil
+}
 
 // StageLabelDebounce parses Debounce (hivecommons/hive#22942): 0 (off) when
 // unset, "0", invalid or non-positive, and at most MaxStageLabelDebounce.

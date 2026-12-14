@@ -35,10 +35,13 @@ import (
 // only when every latest check run on the head started after the re-target
 // and passed: a green from the old base never counts.
 //
-// It acts only when the layer AND #N are the App's own PRs from branches in
+// It acts only when the layer AND #N are the hive's own PRs from branches in
 // the repository, and #N's head branch is the layer's base: a stack a person
-// built is left to its author. Every write goes through the write-back gate
-// (stack_retarget). An error leaves the PR as it is and is retried next pass.
+// built is left to its author. "The hive's own" is the App author or a PR
+// the relay's ownership record names (#22914 trusted relay PRs as
+// prerequisites; #22911 extends the same proof to re-targeting). Every write
+// goes through the write-back gate (stack_retarget). An error leaves the PR
+// as it is and is retried next pass.
 
 // StackRetargetedLabel marks a layer the hive re-targeted after the layer
 // below it closed unmerged; the automerge lanes refuse a PR that carries it.
@@ -71,11 +74,17 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 			openHeads[ref] = true
 		}
 	}
+	repo := owner + "/" + name
 	for _, pr := range prs {
-		if pr == nil || !c.isAppLogin(safeGetLogin(pr.GetUser())) {
+		if pr == nil {
 			continue
 		}
+		// The fork check runs first: a fork head never qualifies, relay
+		// record or not (#22911).
 		if _, _, fork := prHeadOrigin(pr); fork {
+			continue
+		}
+		if !c.stackPRHiveOwned(repo, pr.GetNumber(), safeGetLogin(pr.GetUser())) {
 			continue
 		}
 		retargeted := false
@@ -90,6 +99,54 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 
 func (c *Client) isAppLogin(login string) bool {
 	return c.appBotLogin != "" && strings.EqualFold(strings.TrimSpace(login), c.appBotLogin)
+}
+
+// stackPRHiveOwned reports whether repo#number, authored by login, counts
+// as the hive's own stack PR: the App author, or a PR the relay's ownership
+// record says the relay opened for a lane — the same proof that trusts it
+// as a prerequisite (#22914).
+//
+// The helper knows nothing about forks — its inputs carry no head
+// repository — so the fork rule (a fork head never qualifies, record or
+// not, #22911) is applied per caller, not here:
+//   - sweepStackRetargets checks prHeadOrigin on the layer before calling;
+//   - retargetOrphanLayer's switch takes the prereqFork case before the
+//     stackPRHiveOwned case for the prerequisite;
+//   - stackRetargetWritebackItem checks prHeadOrigin itself before marking
+//     an item hive-authored (below), so no caller — including the
+//     restart-recovery chain reopenPendingLayers -> reopenLayer ->
+//     finishRetargetReopen, which reaches it with a fetched PR — can widen
+//     the OwnOnly stack_retarget gate to a fork head;
+//   - recoverPendingReopens cannot check: it iterates Issue objects from
+//     the closed-issue listing, which carry no head info. It is bounded by
+//     the re-target label, the recovery window, this ownership check, and
+//     findOwnMarkerComment — a hive-account `reopen=pending` note, which
+//     in the normal flow only retargetLayer posts, and only after
+//     sweepStackRetargets' fork check. It only queues the number; the
+//     fork rule is enforced downstream when the fetched PR's write-back
+//     item is built. The reopen edit itself stays ungated by design: it
+//     undoes a close the gate admitted.
+func (c *Client) stackPRHiveOwned(repo string, number int, login string) bool {
+	return c.isAppLogin(login) || c.RelayOpenedPR(repo, number)
+}
+
+// stackRetargetWritebackItem is sentinelWritebackItem with the relay record
+// honoured. stack_retarget is OwnOnly, so a relay layer — authored on the
+// contributor's credentials — would be refused as foreign unless the record
+// marks it hive-authored, as stackPRHiveOwned does. A fork head is never
+// marked hive-authored here, record or App author notwithstanding
+// (#22911): this is the one place HiveAuthored is decided for the gate,
+// and not every caller chain passes sweepStackRetargets' fork check first.
+func (c *Client) stackRetargetWritebackItem(owner, name string, pr *gh.PullRequest) writeback.Item {
+	item := c.sentinelWritebackItem(pr)
+	if _, _, fork := prHeadOrigin(pr); fork {
+		item.HiveAuthored = false
+		return item
+	}
+	if c.stackPRHiveOwned(owner+"/"+name, pr.GetNumber(), safeGetLogin(pr.GetUser())) {
+		item.HiveAuthored = true
+	}
+	return item
 }
 
 // retargetOrphanLayer re-targets pr when it is an orphaned hive layer. It
@@ -133,7 +190,7 @@ func (c *Client) retargetOrphanLayer(ctx context.Context, owner, name string, pr
 		// GitHub re-stacks after a merge; the bottom-up flow is untouched.
 	case prereqFork || prereqHead != base:
 		// #N is not the layer this PR is built on.
-	case !c.isAppLogin(safeGetLogin(prereq.GetUser())):
+	case !c.stackPRHiveOwned(repo, prereq.GetNumber(), safeGetLogin(prereq.GetUser())):
 		// A stack a person built: left to its author.
 	case newBase == "" || newBase == base:
 	default:
@@ -151,7 +208,7 @@ func (c *Client) retargetOrphanLayer(ctx context.Context, owner, name string, pr
 func (c *Client) retargetLayer(ctx context.Context, owner, name string, pr *gh.PullRequest, below int, oldBase, newBase string) bool {
 	repo := owner + "/" + name
 	number := pr.GetNumber()
-	item := c.sentinelWritebackItem(pr)
+	item := c.stackRetargetWritebackItem(owner, name, pr)
 	preview := fmt.Sprintf("re-target #%d from %s to %s: #%d closed without merging", number, oldBase, newBase, below)
 	if d := c.WritebackAllowed(repo, item, writeback.KindStackRetarget, preview); !d.Allowed {
 		return false
@@ -254,7 +311,7 @@ func (c *Client) releaseRetargetedLayer(ctx context.Context, owner, name string,
 		}
 		return
 	}
-	if d := c.WritebackAllowed(repo, c.sentinelWritebackItem(pr), writeback.KindStackRetarget, "release re-targeted stack layer"); !d.Allowed {
+	if d := c.WritebackAllowed(repo, c.stackRetargetWritebackItem(owner, name, pr), writeback.KindStackRetarget, "release re-targeted stack layer"); !d.Allowed {
 		return
 	}
 	if _, err := c.client.Issues.RemoveLabelForIssue(ctx, owner, name, number, url.PathEscape(StackRetargetedLabel)); err != nil && !githubStatusError(err, 404) { // writeback:gated: WritebackAllowed(KindStackRetarget) consulted above

@@ -26,13 +26,13 @@ import (
 // test can tell a stream-fed frame from a polled one:
 //
 //   - scanner is enabled in config but PAUSED live (poll alone: running)
-//   - quality is enabled and running (poll alone: running — the control)
+//   - quality is enabled and working (poll alone: running — the control)
 //   - reviewer is disabled and carries a lastError (poll alone: paused)
 const statusFixture = `{
   "timestamp": "2026-08-30T12:00:00Z",
   "agents": [
     {"name": "scanner", "enabled": true, "paused": true, "state": "running"},
-    {"name": "quality", "enabled": true, "paused": false, "state": "running"},
+    {"name": "quality", "enabled": true, "paused": false, "state": "running", "busy": "working"},
     {"name": "reviewer", "enabled": false, "paused": false, "state": "stopped",
      "lastError": "backend auth failed"}
   ],

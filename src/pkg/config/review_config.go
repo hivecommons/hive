@@ -54,23 +54,47 @@ type ReviewModelSelection struct {
 // annotation does. pinnedBackend/pinnedModel are the reviewer agent's own
 // launch backend and model, returned under the "pinned" (default) fallback.
 // Author and candidate models are compared normalized (modelfamily.Normalize),
-// and family on the vendor prefix (modelfamily.Family). An empty pool with no
-// exclusions configured still returns the pinned model as a fallback, so a
-// caller that wants "no instruction" must check Configured() first.
+// and family independence uses modelfamily.SameFamily so an unknown author or
+// candidate family (such as "auto" or an agy Orchestrator id) fails closed to
+// the configured fallback when ExcludeAuthorFamily is enabled. An empty pool
+// with no exclusions configured still returns the pinned model as a fallback,
+// so a caller that wants "no instruction" must check Configured() first.
 //
 // A package function rather than a method because ReviewModelsConfig is
 // defined in the stdlib-only pkg/crux/config leaf and the model-family
 // normalizer lives on the Hive side (hivecommons/hive#13536).
 func SelectReviewModel(r ReviewModelsConfig, authorModel, pinnedBackend, pinnedModel string) ReviewModelSelection {
+	return SelectReviewModelForRun(r, authorModel, "", "", pinnedBackend, pinnedModel)
+}
+
+// SelectReviewModelForRun is SelectReviewModel with the author run's
+// recorded agy Orchestrator pair (hivecommons/hive#23577): authorPlanner
+// and authorExecutor are the trailer's orchestrator_* models, empty or
+// "unknown" when the run recorded none. Family exclusion then compares
+// the candidate against the run's family set (modelfamily.RunFamilies):
+// a Claude candidate is excluded when either member of the pair is
+// Claude, a Gemini candidate only when both members are Gemini, and an
+// unknown pair fails closed exactly like an unknown author family.
+func SelectReviewModelForRun(r ReviewModelsConfig, authorModel, authorPlanner, authorExecutor, pinnedBackend, pinnedModel string) ReviewModelSelection {
 	author := modelfamily.Normalize(authorModel)
-	authorFamily := modelfamily.Family(author)
+	authorFamilies := modelfamily.RunFamilies(authorModel, authorPlanner, authorExecutor)
 	for _, entry := range r.Pool {
 		candidate := modelfamily.Normalize(entry.Model)
 		if r.ExcludeAuthorModelEnabled() && candidate == author {
 			continue
 		}
-		if r.ExcludeAuthorFamily && modelfamily.Family(candidate) == authorFamily {
-			continue
+		if r.ExcludeAuthorFamily {
+			candidateFamily := modelfamily.Family(candidate)
+			same := false
+			for _, f := range authorFamilies {
+				if f == candidateFamily {
+					same = true
+					break
+				}
+			}
+			if candidateFamily == modelfamily.Unknown || len(authorFamilies) == 0 || same {
+				continue
+			}
 		}
 		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model), Effort: strings.TrimSpace(entry.Effort)}
 	}

@@ -136,8 +136,10 @@ func (c *rest404NegativeCache) clear() {
 // that cache and key it by host:port; the kernel reuses a closed server's
 // ephemeral port for a later test, so a 404 cached against the old server
 // would be replayed for the new one even though the new server answers 200
-// (hivecommons/hive#21152). It is race-safe: the store pointer is never
-// swapped, only its entries are cleared under the cache's lock.
+// (hivecommons/hive#21152). NewClientForTest calls it; tests that build a
+// client with NewClient call it themselves. It is race-safe: the store
+// pointer is never swapped, only its entries are cleared under the cache's
+// lock.
 func ResetREST404NegativeCacheForTest() {
 	sharedREST404NegativeCache.clear()
 }

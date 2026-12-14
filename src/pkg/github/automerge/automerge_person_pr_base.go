@@ -70,7 +70,9 @@ func (c *Engine) gatePersonPRBase(ctx context.Context, owner, repo string, numbe
 	if reason == "" {
 		return nil
 	}
-	c.warn("person's-PR base gate: merge refused", "repo", owner+"/"+repo, "pr", number, "reason", reason)
+	// A deliberate policy refusal, repeated every sweep while the PR stays
+	// stacked: INFO keeps it out of unclassified_error_repeated (#23830).
+	c.info("person's-PR base gate: merge refused", "repo", owner+"/"+repo, "pr", number, "reason", reason)
 	return fmt.Errorf("%w: %s", errPersonPRBase, reason)
 }
 

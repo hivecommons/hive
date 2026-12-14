@@ -123,9 +123,13 @@ type Evidence struct {
 	// `needs-human` or answers; a pending reviewer verdict does not turn it
 	// back into 050 (hivecommons/hive#23096).
 	DecisionParked bool
-	Verdict        VerdictState
-	Checks         CheckSummary
-	DCO            DCOState
+	// WorkflowRunsHeld means GitHub is waiting for a maintainer to approve
+	// workflow runs on this head. The missing CI or reviewer verdict cannot
+	// turn that decision into a review wait.
+	WorkflowRunsHeld bool
+	Verdict          VerdictState
+	Checks           CheckSummary
+	DCO              DCOState
 	// Sentinel is true when the sentinel alert label is on the PR.
 	Sentinel bool
 	// Conflict is true when the head does not merge cleanly (lane reason,
@@ -818,7 +822,7 @@ func routeProgress(e Evidence) Route {
 	//
 	// A decision park (DecisionParked) is not waiting on the reviewer: a
 	// person was asked, so it stays at 085 below whatever the verdict.
-	if !e.DecisionParked && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
+	if !e.DecisionParked && !e.WorkflowRunsHeld && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
 		return Route{Stage: ReviewPending, Reasons: []string{"no reviewer verdict for this head yet"}, Summary: summary}
 	}
 	var decide []string

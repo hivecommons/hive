@@ -6086,6 +6086,10 @@
                     "author_kind_labels": {
                       "type": "boolean"
                     },
+                    "rows": {
+                      "type": "integer",
+                      "description": "The Hive activity monitor's count pill: the rows its default view draws. items lists every open issue and PR; rows leaves out the PRs drawn on a listed issue's row (nested_under), the review notes folded under their PR (review_note_of) and the standing meta issues (bot Dependency Dashboard, Hive Advisory Report) the monitor never lists, so a reader that shows the monitor's number uses rows, not the length of items."
+                    },
                     "stages": {
                       "type": "array",
                       "items": {
@@ -24815,6 +24819,187 @@
         }
       }
     },
+    "/api/contribute/rework": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Rework queue",
+        "description": "Returns every open pull request at a rework stage on the stage tracker (070 fixing, 071 needs-author, 072 returned-to-contributor, 074 adopted-by-hive), grouped Waiting on author, Reworking and Hive fixing, with who owes the fix, who is running it now, why it came back, nudges and the hive's take-over time. Projected per request from the memoised stage tracker plus the fleet snapshot; available is false while the hive has no tracker yet. Public, GET only, read-only; a caller without a dashboard role sees only the hive's public repositories.",
+        "responses": {
+          "200": {
+            "description": "Rework queue snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "reworking",
+                              "hive"
+                            ]
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "rows": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "author": {
+                                  "type": "string"
+                                },
+                                "author_kind": {
+                                  "type": "string"
+                                },
+                                "stage": {
+                                  "type": "integer"
+                                },
+                                "stage_label": {
+                                  "type": "string"
+                                },
+                                "group": {
+                                  "type": "string"
+                                },
+                                "owed_by": {
+                                  "type": "object",
+                                  "description": "Who owes the fix: hive, clanker or person.",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "login": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "reworker": {
+                                  "type": "object",
+                                  "nullable": true,
+                                  "description": "Who is running the fix now; absent while nobody is.",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "login": {
+                                      "type": "string"
+                                    },
+                                    "hive": {
+                                      "type": "string"
+                                    },
+                                    "agent": {
+                                      "type": "string"
+                                    },
+                                    "backend": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "task_id": {
+                                      "type": "string"
+                                    },
+                                    "since": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                "why": {
+                                  "type": "string"
+                                },
+                                "why_text": {
+                                  "type": "string"
+                                },
+                                "checks_failing": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "caption": {
+                                  "type": "string"
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "nudges": {
+                                  "type": "integer"
+                                },
+                                "last_nudge_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "takeover_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "takeover_due": {
+                                  "type": "boolean"
+                                },
+                                "presence": {
+                                  "type": "string",
+                                  "enum": [
+                                    "online",
+                                    "offline",
+                                    "unknown"
+                                  ]
+                                },
+                                "rework_state": {
+                                  "type": "string"
+                                },
+                                "rework_since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "adopt_now": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/triage": {
       "get": {
         "tags": [
@@ -24842,6 +25027,7 @@
                               "ready",
                               "implementing",
                               "reviewing",
+                              "rework",
                               "closed"
                             ]
                           },
@@ -24898,6 +25084,15 @@
                                 "withheld_detail": {
                                   "type": "string",
                                   "description": "Held back rows only: the full reason sentence, shown as the tag's hover text."
+                                },
+                                "rework_group": {
+                                  "type": "string",
+                                  "enum": [
+                                    "waiting",
+                                    "reworking",
+                                    "hive"
+                                  ],
+                                  "description": "Rework rows only: the Rework queue group the issue's pull request sits in."
                                 }
                               }
                             }
@@ -38706,6 +38901,221 @@
         }
       }
     },
+    "/api/diag/sessions": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Diagnostic list of Inception (spek) sessions",
+        "description": "Wraps GET /api/sessions (any authenticated role; a private session is listed only for its creator and owners) as the caller. Read-only. Built for the admin MCP sessions_list tool (#23425): the wrapped endpoint is called as the caller, so its own visibility rule applies; a refusal keeps its status with a fixed message. The list is oldest first; the oldest sessions are dropped to stay under 128 KiB, reported in trimmed. The result is scrubbed as log lines are.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Diagnostic list of sessions result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "read": {
+                      "type": "string"
+                    },
+                    "untrusted_content": {
+                      "type": "string",
+                      "description": "Fixed marker: wrapped fields are untrusted content."
+                    },
+                    "response": {
+                      "type": "object",
+                      "description": "The wrapped endpoint's JSON, scrubbed: enabled, sessions (id, name, status, message, error, startup, attached, keyboard holder, workspace, queue), vendors, limits, workspace and publish; replaced by response_json_tail (newest part of its JSON text) only if trimming was not enough."
+                    },
+                    "response_json_tail": {
+                      "type": "string"
+                    },
+                    "bytes_total": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "trimmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "kept": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "result_byte_cap": {
+                      "type": "integer"
+                    },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What scrubbing replaced, by kind, with counts.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The wrapped endpoint refused the caller's role"
+          }
+        }
+      }
+    },
+    "/api/diag/sessions/{id}/log": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Diagnostic read of a session's terminal text",
+        "description": "Wraps GET /api/sessions/{id}/log (any authenticated role; a private session is readable only by its creator and owners) in the structured text shape, with the session's status. Read-only. Built for the admin MCP session_log_read tool (#23425): the wrapped endpoint is called as the caller, so its own visibility rule applies; a refusal keeps its status with a fixed message. The result is scrubbed as log lines are and stays under 128 KiB with truncation disclosed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Session id, as /api/diag/sessions lists it",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "description": "Lines of scrollback to capture, passed through (default 1000, at most 5000).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max_bytes",
+            "in": "query",
+            "required": false,
+            "description": "Newest bytes of text to return; default 65536, at most 131072 (larger values are clamped and max_bytes_clamped is set).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Diagnostic read of a session's terminal text result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "description": "Always diag_text."
+                    },
+                    "read": {
+                      "type": "string"
+                    },
+                    "untrusted_content": {
+                      "type": "string",
+                      "description": "Fixed marker: text is untrusted content."
+                    },
+                    "content_type": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string",
+                      "description": "Newest part of the scrubbed scrollback and visible screen."
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "bytes_total": {
+                      "type": "integer",
+                      "description": "Full size of the captured text in bytes."
+                    },
+                    "bytes_returned": {
+                      "type": "integer"
+                    },
+                    "max_bytes": {
+                      "type": "integer"
+                    },
+                    "max_bytes_clamped": {
+                      "type": "boolean"
+                    },
+                    "result_byte_cap": {
+                      "type": "integer"
+                    },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What scrubbing replaced, by kind, with counts.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "pre_existing_marker_lines": {
+                      "type": "integer"
+                    },
+                    "session": {
+                      "type": "string",
+                      "description": "The session id."
+                    },
+                    "session_status": {
+                      "type": "string",
+                      "description": "The session's status: preparing, running, ended, failed or deleting."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "403": {
+            "description": "The wrapped endpoint refused the caller's role"
+          },
+          "404": {
+            "description": "Sessions are not enabled, or the session does not exist or is not visible to the caller"
+          },
+          "502": {
+            "description": "The session's terminal could not be read"
+          }
+        }
+      }
+    },
     "/api/prompt-history": {
       "get": {
         "tags": [
@@ -42225,9 +42635,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["ubersicht"]
+              "enum": ["ubersicht", "kde", "gnome"]
             },
-            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+            "description": "Widget target: ubersicht (macOS, the default when omitted), kde (KDE Plasma) or gnome (GNOME Shell). Every target gets the same palette, fonts and feel metrics, with the target echoed."
           },
           {
             "name": "skin",
@@ -42423,14 +42833,113 @@
         }
       }
     },
+    "/api/widget/activity-detail": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get the activity-detail widget payload",
+        "description": "The hive's work lanes and the Hive activity monitor's rows on them, each with its lane progress and age, needs-human rows flagged and counted, for the taller focused Ubersicht activity-detail widget. backlog and total are the monitor's row count (the stage-tracker payload's rows, not the length of its items): a PR drawn on its issue's row is listed once, on that issue's line, which takes the PR's lane, age and needs-human flag (pr names it). truncated is true when items holds fewer than total. Reuses the memoised stage-tracker payload; titles are the hive's own work queue, never customer data. Accepts the read-only widget token in the X-Hive-Widget-Token header, like the widget summary.",
+        "responses": {
+          "200": {
+            "description": "Focused widget payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/widget/source/{name}": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get a shipped widget's own source for self-update",
+        "description": "The current embedded source of one shipped Ubersicht widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) with its release digest in the X-Hive-Widget-Version response header and the matching hive-widget-version marker in the body. An installed widget fetches this on start and at most once a day, carries its configuration block into the new source and atomically replaces its own file; it never executes the payload. Read-only: accepts the owner-minted read-only widget token in the X-Hive-Widget-Token header (never a write credential), GET or HEAD only, and an unknown name is a 404.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["hive-status", "activity", "activity-detail", "contributors", "cost", "customers", "governor"]
+            },
+            "description": "Shipped widget name (closed allowlist)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget source with the X-Hive-Widget-Version digest header",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid widget token"
+          },
+          "404": {
+            "description": "Unknown widget name"
+          }
+        }
+      }
+    },
     "/api/widget/export": {
       "get": {
         "tags": [
           "Status"
         ],
         "summary": "Export a ready Übersicht widget",
-        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1. With target=kde or target=gnome it exports Linux desktop widgets instead: it validates the request first, then creates one named, individually revocable Linux widget key per selected widget (never touching the macOS/iPhone token) and returns each widget's package files, key name and a single install command; format=zip with one widget returns the installable archive itself.",
         "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht", "kde", "gnome"]
+            },
+            "description": "Widget target: ubersicht (macOS, the default), kde (KDE Plasma 6 plasmoids) or gnome (GNOME Shell 45+ extensions)."
+          },
+          {
+            "name": "widgets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Linux targets only: comma-separated widgets (hive-status, activity, activity-detail, contributors, cost, customers, governor) or all. Default: all."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Linux targets only: key name prefix; each key is named '<name> · <widget>'. Default: the desktop's name (KDE or GNOME)."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["zip"]
+            },
+            "description": "Linux targets only: zip returns the installable archive (.plasmoid for KDE, .zip for GNOME) of exactly one widget instead of JSON."
+          },
           {
             "name": "skin",
             "in": "query",
@@ -42501,14 +43010,186 @@
                     },
                     "createdAt": {
                       "type": "string"
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Linux targets: kde or gnome."
+                    },
+                    "widgets": {
+                      "type": "array",
+                      "description": "Linux targets: one entry per exported widget.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "widget": {
+                            "type": "string"
+                          },
+                          "keyId": {
+                            "type": "string"
+                          },
+                          "keyName": {
+                            "type": "string"
+                          },
+                          "token": {
+                            "type": "string",
+                            "description": "The new Linux widget key plaintext, shown once."
+                          },
+                          "packageName": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contents": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "installCommand": {
+                            "type": "string",
+                            "description": "One shell line that installs the widget with kpackagetool6 or gnome-extensions."
+                          }
+                        }
+                      }
+                    },
+                    "keysUsed": {
+                      "type": "integer"
+                    },
+                    "keysMax": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel, target, widget, format or name, or a Linux desktop whose widgets are not available"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          },
+          "404": {
+            "description": "Unknown pinned skin (Linux targets)"
+          },
+          "409": {
+            "description": "The hive already holds the maximum number of Linux widget keys; nothing was created"
+          }
+        }
+      }
+    },
+    "/api/widget/keys": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "List Linux widget keys",
+        "description": "Owner only. Every named Linux widget key with its target, widget, creation and last-use time. Key values are never returned. The macOS/iPhone widget token is managed separately under /api/widget/token.",
+        "responses": {
+          "200": {
+            "description": "Linux widget keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "max": {
+                      "type": "integer"
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "widget": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
                 }
               }
             }
           },
-          "400": {
-            "description": "Unknown panel"
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
+    "/api/widget/keys/{id}": {
+      "delete": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Revoke a Linux widget key",
+        "description": "Owner only. Revokes one Linux widget key; only the widgets using it stop. Every other Linux key and the macOS/iPhone widget token keep working. Idempotent.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Key id from GET /api/widget/keys."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "Caller is not a verified owner"
@@ -42673,7 +43354,7 @@
           "Audit"
         ],
         "summary": "Input classifier outcome counts",
-        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were passed on unscored because the per-pass call limit or the CLI daily quota was used up, and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
+        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were left unscored because the per-pass call limit or the CLI daily quota was used up (withheld under fail_mode closed, passed on under open), and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
         "parameters": [
           {
             "name": "hours",
@@ -42718,11 +43399,19 @@
                     },
                     "skippedCallLimit": {
                       "type": "integer",
-                      "description": "Passed on unscored because the per-pass call limit was used up."
+                      "description": "Left unscored because the per-pass call limit was used up."
+                    },
+                    "skippedCallLimitWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedCallLimit withheld under fail-closed; the rest passed on unscored."
                     },
                     "skippedDailyQuota": {
                       "type": "integer",
-                      "description": "Passed on unscored because the CLI daily quota was reached."
+                      "description": "Left unscored because the CLI daily quota was reached."
+                    },
+                    "skippedDailyQuotaWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedDailyQuota withheld under fail-closed; the rest passed on unscored."
                     },
                     "failed": {
                       "type": "integer"
@@ -55194,7 +55883,7 @@
           "Sessions"
         ],
         "summary": "File the session's RFC issue and child issues on GitHub and optionally push its own branch, hive-side (opt-in, session creator only)",
-        "description": "Off unless dashboard.sessions.publish is true. The hive files the RFC issue and then each child issue in the session's own workspace repository (the session record's workspace_repo, never a repository the request chooses), with the hive's own GitHub credential; the session never receives a credential. Only the session's creator may publish (a write role and a signed-in identity are required; owning the hive or sharing the session is not enough). A cross-site request is refused and the body must be application/json. The body is capped at 1 MiB, each title at 200 characters and each body at 48 KiB, with at most 20 children. `repo`, when given, must equal the session's repository. Each new child says `Part of #<rfc>` and is linked as a GitHub sub-issue of the RFC. Every issue carries a `hive:dashboard-actor kind=publish` note naming the person who asked; an open issue the exact-title dedupe reused gets the note as a comment. HTML comment openers in the session's text are escaped so it cannot plant hive markers. With `push: true` the hive first pushes the session's own hive-session/<id> branch to that repository with one fixed, non-force refspec, from a private repository of its own and with a token the session never sees; a body of only `{push: true}` files no issue, and a failed push files nothing. Audited as session_publish. Answers 201 {ok, publish: {repo, push, rfc, children}}.",
+        "description": "Off unless dashboard.sessions.publish is true. The hive files the RFC issue and then each child issue in the session's own workspace repository (the session record's workspace_repo, never a repository the request chooses), with the hive's own GitHub credential; the session never receives a credential. Only the session's creator may publish (a write role and a signed-in identity are required; owning the hive or sharing the session is not enough). A cross-site request is refused and the body must be application/json. The body is capped at 1 MiB, each title at 200 characters and each body at 48 KiB, with at most 20 children. `repo`, when given, must equal the session's repository. Each new child says `Part of #<rfc>` and is linked as a GitHub sub-issue of the RFC. After every child exists, optional `blocked_by` 0-based child indexes are recorded as native GitHub blocked-by dependencies (linked blocker issue numbers in `blocked_by_linked`, failures in `blocked_by_errors` without failing the publish). Every issue carries a `hive:dashboard-actor kind=publish` note naming the person who asked; an open issue the exact-title dedupe reused gets the note as a comment. HTML comment openers in the session's text are escaped so it cannot plant hive markers. With `push: true` the hive first pushes the session's own hive-session/<id> branch to that repository with one fixed, non-force refspec, from a private repository of its own and with a token the session never sees; a body of only `{push: true}` files no issue, and a failed push files nothing. Audited as session_publish. Answers 201 {ok, publish: {repo, push, rfc, children}}.",
         "responses": {
           "201": {
             "description": "The RFC and every child were filed (or reused)",
@@ -55251,6 +55940,18 @@
                               },
                               "link_error": {
                                 "type": "string"
+                              },
+                              "blocked_by_linked": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "blocked_by_errors": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           }
@@ -55263,7 +55964,7 @@
             }
           },
           "400": {
-            "description": "Malformed body, unknown field, missing title or body, a title or body over its cap, a repeated title, or more than 20 children"
+            "description": "Malformed body, unknown field, missing title or body, a title or body over its cap, a repeated title, more than 20 children, or invalid blocked_by"
           },
           "401": {
             "description": "No signed-in user on the request"
@@ -55321,6 +56022,12 @@
                         },
                         "body": {
                           "type": "string"
+                        },
+                        "blocked_by": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
                         }
                       }
                     }
@@ -55328,6 +56035,147 @@
                 }
               }
             }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}/publish-attempts/{attempt}": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Read the outcome of one publish-request attempt (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. A publish keeps running after its client disconnects, so a client whose POST /api/sessions/{id}/publish-request response was lost reads that attempt's outcome here (by the attempt id it sent) instead of publishing again (#23691). state is running, published, partial or failed, or unknown when the hive never started the attempt (refused before it began, never received, or expired an hour after it finished). Files and pushes nothing.",
+        "responses": {
+          "200": {
+            "description": "The attempt's state; publish and error once it finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "attempt": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "publish": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid attempt id"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}/publish-guidance": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Queue publishing hand-off instructions for a running session (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. Queues the publishing hand-off guidance (naming .hive/outbound/publish-<name>.json, its exact schema and limits) for a running session through the ordinary queued-Send path (delivered when idle, audited as session_input, cancellable in the queue). Lets sessions created before publishing was enabled receive the hand-off instructions without retyping them (#23544).",
+        "responses": {
+          "202": {
+            "description": "Queued; body carries the item id, its position and the session's queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "queued": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "queue": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, cross-site request, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session is not running, is closing, or has no workspace repository"
+          },
+          "415": {
+            "description": "Content-Type must be application/json"
+          },
+          "429": {
+            "description": "The session's Send queue is full"
           }
         },
         "parameters": [
@@ -55416,6 +56264,18 @@
                               },
                               "link_error": {
                                 "type": "string"
+                              },
+                              "blocked_by_linked": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "blocked_by_errors": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           }
@@ -55428,7 +56288,7 @@
             }
           },
           "400": {
-            "description": "Malformed body, no name, a missing or invalid request file, or an issue over its caps"
+            "description": "Malformed body, no name, a missing or invalid request file, an issue over its caps, or invalid blocked_by"
           },
           "401": {
             "description": "No signed-in user on the request"
@@ -55440,7 +56300,7 @@
             "description": "Unknown session, a private session of someone else, or sessions disabled"
           },
           "409": {
-            "description": "The session has no workspace repository, the repository is paused, a publish is already running, or the outbound path is a symlink"
+            "description": "The session has no workspace repository, the repository is paused, a publish is already running, this attempt id was already used, or the outbound path is a symlink"
           },
           "415": {
             "description": "The body is not declared application/json"
@@ -55464,10 +56324,76 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "string"
                   }
                 }
               }
             }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}/publish-requests": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "List the names of the publish requests a session has handed over (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true (the outbound directory is not listed when off). Lists the names of the session's publish-*.json requests, read as the session's uid through the same boundary as POST /api/sessions/{id}/publish-request (a signed-in creator with a write role and a workspace repository); it files and pushes nothing. An empty list is a 200, not an error (#23442).",
+        "responses": {
+          "200": {
+            "description": "The names of the requests the session has handed over (empty when it has handed over none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Listing the handed-over requests failed"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, or the outbound path (.hive or .hive/outbound) is a symlink"
+          },
+          "501": {
+            "description": "The hive's session runtime cannot list publish requests"
           }
         },
         "parameters": [
@@ -57908,6 +58834,111 @@
           },
           "503": {
             "description": "Customers or the profile fill (customers.profile_fill.enabled) is off"
+          }
+        }
+      }
+    },
+    "/api/canvas/ci": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "CI runs by repo as canvas components",
+        "description": "Read-only CI view for the /ask canvas: total CI runs in the window and runs per managed repo, from the same cached workflow-runs listing /api/ci-cost reads, rendered as composable canvas components (#23503). Answers 503 when the hive manages no repos and 502 when no repo's runs could be read.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "Window in hours (default 24, capped at 168)",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CI components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timestamp": {
+                      "type": "string"
+                    },
+                    "hours": {
+                      "type": "integer"
+                    },
+                    "components": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "timestamp",
+                    "hours",
+                    "components"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "hours is not a positive integer"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "502": {
+            "description": "Workflow runs unavailable for every managed repo"
+          },
+          "503": {
+            "description": "No managed repos"
+          }
+        }
+      }
+    },
+    "/api/canvas/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Health view as canvas components",
+        "description": "Read-only health view for the /ask canvas: the same status snapshot the dashboard health section reads, rendered as composable canvas components. Answers 503 until the first status snapshot exists (#23416).",
+        "responses": {
+          "200": {
+            "description": "Health components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timestamp": {
+                      "type": "string"
+                    },
+                    "components": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "timestamp",
+                    "components"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "503": {
+            "description": "No status snapshot yet"
           }
         }
       }

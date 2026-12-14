@@ -1659,6 +1659,58 @@ func TestIssueRequestWatcher_CloseQuarantinesMissingIssue(t *testing.T) {
 	}
 }
 
+// A close request for a tracking/archive issue is refused by policy on
+// every attempt (ErrTrackingIssue), so it can never succeed: the request is
+// quarantined as .failed on the first attempt instead of retrying with
+// backoff until the 24h horizon and self-reporting as issue_request_stuck
+// (hivecommons/hive#23675: close of kubestellar/docs#7924 failed 11 times
+// over 1h32m with this refusal).
+func TestIssueRequestWatcher_CloseQuarantinesTrackingIssue(t *testing.T) {
+	payload := issueCloseRequestPayload(nil, false)
+	payload["title"] = "Weekly competitor report"
+	payload["body"] = trackingTestBody
+	stub := &issueCloseRequestServer{payload: payload}
+	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Kind: "close", Repo: "o/r", Number: 12, Agent: "scanner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	c.processIssueRequests(context.Background(), clock)
+
+	if got := stub.closes.Load() + stub.writes.Load(); got != 0 {
+		t.Fatalf("writes for a tracking issue = %d, want none", got)
+	}
+	if _, err := os.Stat(reqPath + ".failed"); err != nil {
+		t.Fatalf("a tracking-issue refusal must quarantine the request as .failed: %v", err)
+	}
+	if _, err := os.Stat(reqPath); !os.IsNotExist(err) {
+		t.Fatalf("quarantined request must leave the queue, stat err=%v", err)
+	}
+	if _, err := os.Stat(reqPath + ".denied"); !os.IsNotExist(err) {
+		t.Fatalf("a tracking issue is a failure, not a denial, stat err=%v", err)
+	}
+	if res := readIssueCloseRequestResult(t, reqPath); res.OK || !strings.Contains(res.Error, "closing issue o/r#12") || !strings.Contains(res.Error, "tracking/archive") {
+		t.Fatalf("result = %+v, want the tracking-issue refusal", res)
+	}
+	if st := c.issueRetries[reqPath]; st != nil {
+		t.Fatalf("a tracking-issue refusal must not schedule a retry: %+v", st)
+	}
+
+	// Not retried: a pass an hour later makes no request.
+	reads := stub.reads.Load()
+	now = now.Add(time.Hour)
+	c.processIssueRequests(context.Background(), clock)
+	if got := stub.reads.Load(); got != reads {
+		t.Fatalf("quarantined request was tried again: %d reads, want %d", got, reads)
+	}
+}
+
 // A comment-only grant (an ADVISORY agent with `converse`) passes the
 // authorizer for kind=comment but not for kind=label. A comment that would
 // park the item (--blocked-on-pr, or a not-agent-work verdict as a field or a

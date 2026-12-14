@@ -671,7 +671,9 @@ Phase 5 registers the fleet-level write operations under that contract:
   abandoned PRs. It also writes the person-PR takeover timer under
   `governor.labels.stage.adoption` (`person_after`, `person_grace`, and the `person_repos` /
   `person_human_repos` lists, merged the same way), disclosing every repository where the hive
-  may now take over a person's PR. It sends only the keys it changes.
+  may now take over a person's PR. The `debounce` argument sets `governor.labels.stage.debounce`
+  and previews how long a proposed stage must hold before an existing PR stage label moves.
+  It sends only the keys it changes.
 - `agent.cadences` and `writeback.kind_policy` wrap `PUT /api/config/agent/{name}/cadences` and
   `PUT /api/config/governor/features` (its `writebackKinds` field) for two settings that had no
   operation: one agent's per-mode cadences and the write-back gate's per-kind overrides. They use
@@ -810,6 +812,8 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
 | `health_deep_read` | `/api/diag/health` | `/api/health/deep` | public |
 | `prompt_history_read` | `/api/diag/prompt-history` | `/api/prompt-history` | `RoleReadWrite`, in `handlePromptHistory` |
 | `config_effective_read` | `/api/diag/config` | the merge `/api/config/provenance` computes | `requireOwnerRole` (owner plus the hive-set verified marker) |
+| `sessions_list` | `/api/diag/sessions` | `/api/sessions` | any authenticated role; a private session only for its creator and owners (`canViewSession`) |
+| `session_log_read` | `/api/diag/sessions/{id}/log` | `/api/sessions/{id}/log` | any authenticated role; `canViewSession`, so a hidden id is not found |
 
 - **Text shape.** Plain-text sources come back as `diag_text`: `text`, `content_type`,
   `truncated`, `bytes_total` (the full size), `bytes_returned`, `max_bytes` (default 64 KiB,
@@ -833,6 +837,11 @@ and nothing else. Neither applies `CapResult`. A refusal becomes the typed `ErrF
   so a read-only caller still gets only each agent's latest one-line summary; the role read does
   not invent a wider role rule. The quoted text stays redacted and capped and the result carries
   `untrusted_content`; no terminal log is read.
+- **Inception sessions.** `sessions_list` returns the wrapped list under `response`, with the
+  oldest sessions dropped first. `session_log_read` (`api_diag_sessions.go`) joins the
+  endpoint's lines into one text, so it takes the plain-text shape and bounds, and adds
+  `session` and `session_status`. Those two fields are set before the result is fitted, so
+  they count against the cap. Neither tool widens the endpoint's visibility rule.
 - **Configuration.** The effective configuration is the seed merged with the dashboard overlay
   by `config.MergeLayersYAML`, as provenance computes it. Every key of the effective
   configuration and of each raw layer is listed with `layer`: the tracked provenance layer,

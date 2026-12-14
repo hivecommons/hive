@@ -191,7 +191,10 @@ type IssueStageInput struct {
 	// Title is the issue title; the only derivation that reads it is the
 	// RFC-title discussion signal ("[RFC]" / "RFC:" opener stages an
 	// unlabelled RFC 018, hivecommons/hive#18141).
-	Title     string
+	Title string
+	// Body is the issue body when enumerated; used to parse a referenced
+	// GitHub Actions run URL without an extra issue read (hivecommons/hive#23245).
+	Body      string
 	Bucket    string // "" for an issue still in the actionable set
 	Reason    string // the bucket's reason; for "filtered", the label that parked it
 	ClaimKind string
@@ -481,18 +484,50 @@ func issueDiscussionSignal(labels []string, title string) string {
 
 // isRFCTitle reports whether title opens with "[RFC]" or "RFC:"
 // (case-insensitive) once any leading emoji, punctuation or whitespace is
-// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count.
+// skipped, so "📝 [RFC] v6 ..." and "RFC: ..." both count. A leading filer
+// tag such as "[dashboard] " (the origin CreateIssue prefixes) is skipped
+// too, so an RFC published from the dashboard still reads as one
+// (hivecommons/hive#23558).
 func isRFCTitle(title string) bool {
-	rest := strings.TrimLeftFunc(title, func(r rune) bool {
-		return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	rest = strings.ToLower(rest)
+	trim := func(s string) string {
+		return strings.TrimLeftFunc(s, func(r rune) bool {
+			return r != '[' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+	}
+	rest := strings.ToLower(trim(title))
+	if tagged, ok := stripFilerTag(rest); ok {
+		rest = trim(tagged)
+	}
 	for _, p := range rfcTitlePrefixes {
 		if strings.HasPrefix(rest, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// stripFilerTag returns s without one leading filer tag: a bracketed
+// identifier (letters, digits, '-', '_', '.', '/') followed by a space, as
+// in "[dashboard] RFC: ...". "[rfc] " is the RFC marker itself, never a
+// filer tag, so it is left in place.
+func stripFilerTag(s string) (string, bool) {
+	if !strings.HasPrefix(s, "[") {
+		return s, false
+	}
+	end := strings.IndexByte(s, ']')
+	if end <= 1 || !strings.HasPrefix(s[end+1:], " ") {
+		return s, false
+	}
+	tag := s[1:end]
+	if strings.EqualFold(tag, "rfc") {
+		return s, false
+	}
+	for _, r := range tag {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' && r != '/' {
+			return s, false
+		}
+	}
+	return s[end+1:], true
 }
 
 // issueAuthorKind is the stage input's author kind from the enumeration's
@@ -526,7 +561,7 @@ func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
 
 // issueStageInputFrom is the stage input for one actionable issue.
 func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
 }
 
 // IssueStageInputs flattens an enumeration result into one row per open
@@ -565,7 +600,7 @@ func IssueStageInputs(result *ActionableResult) []IssueStageInput {
 			if row.Number <= 0 {
 				continue
 			}
-			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
+			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
 		}
 	}
 	return out
@@ -675,12 +710,22 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		res.ClaimedByHealed += healBackendClaimedByLabels(ctx, client, in, logger)
 		if reconcileDoneVerdictLabels(ctx, client, in, logger) {
 			res.Writes++
+		} else if reconcileAlreadyDoneCheckFailure(ctx, client, in, logger) {
+			res.Writes++
+			res.Comments++
+			in.Labels = removeIssueLabel(removeIssueLabel(in.Labels, client.configuredAlreadyDoneLabel()), AlreadyDoneLabel)
+			in.Labels = removeIssueLabel(in.Labels, LikelyDoneLabel)
 		}
 		res.ClaimedByLapsed += removeLapsedClaimedByLabels(ctx, client, in, policy.AgentNames, now, logger)
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
 		awaitingChildren := false
+		// Tick the parent's checklist box for each child that closed as
+		// completed (hivecommons/hive#23562), before a possible close.
+		if in.Children != nil && in.Children.Completed > 0 && client.tickParentChecklist(ctx, in, key, logger) {
+			res.Writes++
+		}
 		if in.Children != nil && in.Children.Total > 0 {
 			if in.Children.AllClosed() && client.closeDecomposedParent(ctx, in, store, key, logger) {
 				res.ParentsClosed++

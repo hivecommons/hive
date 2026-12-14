@@ -36,8 +36,16 @@ clone, fetch, and push against the configured GitHub host):
 | `agent` | both | Agent name - `HIVE_AGENT` (gh) / `AGENT` (git); `"unknown"` when unset. |
 | `uid` | both | Numeric UID of the writing process (`id -u`). |
 | `op` | both | `"gh"` or `"git-credential"`. |
-| `cmd` | `op:"gh"` only | The full command line, `"gh "` + all arguments verbatim. |
+| `cmd` | `op:"gh"` only | The full command line, `"gh "` + all arguments verbatim, cut to fit the size bound below. |
+| `cmd_bytes` | `op:"gh"`, truncated `cmd` only | The original byte length of `cmd` before it was cut. |
 | `host` | `op:"git-credential"` only | The host git asked a credential for; `"unknown"` when git sent none. |
+
+Each event is size bounded (#23387). The wrapper cuts a `cmd` longer than
+6144 bytes, and the hive ingester reads spool files up to 64 KiB and cuts
+`cmd` again so every log line fits 8 KiB (`tokenAccessMaxEventBytes`). A cut
+`cmd` keeps the command and its leading arguments and ends in
+` ...[truncated]`, with `cmd_bytes` holding the original length. Only a spool
+file over 64 KiB, or an event still over 8 KiB without its `cmd`, is dropped.
 
 `cmd` is recorded **verbatim and unredacted** - it includes `--title`,
 `--body`, repo names, and anything else the agent passed on the command line.

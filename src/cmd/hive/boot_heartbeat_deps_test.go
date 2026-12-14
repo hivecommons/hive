@@ -420,7 +420,7 @@ func TestHeartbeatAgents_CarriesLaneQueuedWork(t *testing.T) {
 	cfg.ACMMLevel = &level
 	cfg.Agents = map[string]config.AgentConfig{
 		"adjudicator": {Role: "reviewer", Mode: "ISSUES_AND_PRS"},
-		"scanner":     {Mode: "ISSUES_AND_PRS"},
+		"scanner":     {Mode: "ISSUES_AND_PRS", Model: "scanner-fixture-model"},
 	}
 	b := newBootHeartbeatBoot(t, f, cfg)
 	b.sched = scheduler.New(cfg, b.logger)
@@ -441,6 +441,9 @@ func TestHeartbeatAgents_CarriesLaneQueuedWork(t *testing.T) {
 		}
 		if other := byName["scanner"]; other.LaneQueuedWork != nil {
 			t.Errorf("blocking=%v: non-lane agent reported lane depth %d, want nil", blocking, *other.LaneQueuedWork)
+		}
+		if other := byName["scanner"]; other.Model != "scanner-fixture-model" {
+			t.Errorf("blocking=%v: scanner must report its configured model on the heartbeat, got %q", blocking, other.Model)
 		}
 	}
 }

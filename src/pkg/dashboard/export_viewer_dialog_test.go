@@ -58,7 +58,7 @@ func TestExportViewerLinkDialog(t *testing.T) {
 		}
 	}
 	// Token-only CSS (ADR-0018) for the viewer block.
-	start := strings.Index(html, "/* Export / link viewer (hiveExportViewer)")
+	start := strings.Index(html, ".hive-export-dialog {")
 	end := strings.Index(html, ".hive-export-link:focus-visible")
 	if start < 0 || end < start {
 		t.Fatal("export viewer CSS block not found")

@@ -6,8 +6,8 @@
 # from pkg/dashboard must route through an existing seam or be added here with
 # PR justification; removed imports must be deleted so the ratchet tightens.
 # v6-only seams (admin MCP, log scrub, mentions, output schema, standby, task MCP) added on forward-merge; see hivecommons/hive#9643.
-# (and github.com/hivecommons/crux, crux/<x>: the external Crux module on
-# this line) from pkg/dashboard must route through an existing
+# (and github.com/hivecommons/crux, crux/<x>: the nested Crux module,
+# hivecommons/hive#13536) from pkg/dashboard must route through an existing
 # seam or be added here with PR justification; removed imports must be
 # deleted so the ratchet tightens. Entries are sorted.
 # escalation: your-turn ownership rules read the escalation ledger (needs-human
@@ -146,6 +146,11 @@ github.com/hivecommons/hive/pkg/search
 # and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
 # document package and pkg/spoke, wired through Dependencies.SkinLibrary.
 github.com/hivecommons/hive/pkg/skinlib
+# spekmarker: Publish spec keeps the first well-formed spek:publish marker by
+# re-rendering it with the same Parse/Format the claim and stage paths read, so
+# the published RFC stays recognisable as spek output; a leaf with no hive
+# imports (hivecommons/hive#23558).
+github.com/hivecommons/hive/pkg/spekmarker
 # spoke: the skin-signature contract (pkg/spoke) verified-install checks
 # bundle signatures against, shared with the hub so both sides cannot drift
 # (RFC #22969 S-33).

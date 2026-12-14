@@ -681,10 +681,10 @@ whole grid area. Press `z` (or `enter`) to zoom the focused pane, and `z` or
 | Pane | Source | Cadence |
 |---|---|---|
 | **Agents** | `GET /api/agents`, joined with live per-agent state pushed over SSE | reconciliation loop |
-| **Governor** | `GET /api/status` (live mode/queue), `GET /api/config/governor` (eval interval) | reconciliation loop |
+| **Governor** | `GET /api/status` (live mode, queue, next evaluation, held lanes), `GET /api/config/governor` (eval interval) | reconciliation loop |
 | **Tokens** | `GET /api/tokens` (counts, required) + `GET /api/cost` (estimate, optional) | activity loop, fixed |
 | **Events** | `GET /api/audit` (newest-first operator/governor activity) | activity loop, fixed |
-| **Runs** | `GET /api/runs` (active run rows); approve/reject verifies `GET /api/runs/{key}` before posting to the plan gate | activity loop, fixed |
+| **Runs** | `GET /api/runs` (active run rows); approve/reject verifies `GET /api/runs/{key}` before posting to the plan gate; `GET /api/plans` and draft plans' `GET /api/plan/{epic}` for the plan gates section | activity loop, fixed |
 
 The **reconciliation loop** is what the SSE connection status affects: every
 5 seconds while the stream is down or has not proven itself yet, stretching to
@@ -702,6 +702,16 @@ what `tui T32` / [#5421](https://github.com/hivecommons/hive/issues/5421)
 fixed — earlier builds hung all seven reads off one timer, so a connected
 stream paradoxically made the Tokens and Events panes twelve times staler.)
 
+The **Governor** pane's `next eval` row counts down to the governor's next
+evaluation from the status payload's `nextKickAt` (`in 4m`). It reads `due now`
+for the first minute past that instant and `delayed 13m` after it, as the web
+dashboard's Governor section does. The activity loop re-measures it on every
+tick, so it keeps moving while a healthy stream only reconciles once a minute.
+A hive too old to send `nextKickAt` shows `within 5m`, the configured interval
+as an upper bound. The `next` row lists the agents queued for that evaluation
+(`nextAgents`), and `held` names the standby lanes the governor is holding,
+with the reason (`outreach (out of budget)`).
+
 Both loops fetch once immediately on startup, so the frame fills in before
 either interval elapses. A failed fetch never blanks a pane: the previous
 successful frame stays on screen until the next successful read replaces it.
@@ -718,6 +728,29 @@ a read-only token gets a 403 there like any other forbidden read, and it
 travels the same swallowed-error path as a network failure — the Events pane
 simply keeps its last successful snapshot rather than showing an error.
 
+The **Agents** pane shows one row per agent with these columns:
+
+- **STATE**: the state the web dashboard's agent card shows. It is one of
+  `working`, `waiting on CI`, `idle`, `starting`, `paused`, `disabled`,
+  `on demand`, `no cadence` (the current governor mode does not schedule the
+  agent), `blocked`, `needs login`, `bridge broken`, `out of quota`, `down`,
+  `stopped` (stopped by an operator), or a sandboxed run's failure (`no node`,
+  `setup failed`, `run timed out`, `run failed`, `run overdue`,
+  `node unhealthy`). The glyph beside the name groups these states: `●`
+  working or waiting on CI; `○` idle, on demand or no cadence; `◐` starting;
+  `Ⅱ` paused or disabled; and `×` anything you have to fix, including an agent
+  that recorded an error. After a pause or resume from the TUI, the row reads
+  `paused` or `resumed` until the next live state arrives.
+- **MODEL** and **BACKEND**: the agent's configured model and backend.
+- **LAST** and **NEXT**: when the agent was last kicked, and when the governor
+  will next kick it.
+
+Under the table, the selected agent's detail line says why it is in that
+state, for example `blocked: …`, `paused: …` or `no cadence in surge`.
+Otherwise it names the issue or pull request the agent is working on. Live
+states arrive on the SSE stream. Until the stream delivers one, a row shows
+only the configured enabled bit, with `—` in STATE.
+
 #### Keybindings
 
 | Key | Action | Scope |
@@ -728,23 +761,33 @@ simply keeps its last successful snapshot rather than showing an error.
 | `p` | Pause or resume the selected agent (opens a y/n confirm) | Agents pane |
 | `m` | Open the model picker for the selected agent | Agents pane |
 | `K` | Kick the selected agent now | Agents pane |
+| `i` | Open the read-only detail view of the selected agent: live output and recent kicks | Agents pane |
+| `c` | Open the agent controls — restart, reset restarts, reasoning effort, backend switch, pin/unpin | Agents pane |
 | `r` | Focus the Runs pane | global |
 | `A` | Open the ACMM level overlay | global |
-| `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint | Agents / Runs panes |
+| `a` | Attach to the selected agent's tmux session, or approve the selected run checkpoint or plan gate | Agents / Runs panes |
 | `x` | Reject the selected run checkpoint | Runs pane |
 | `H` | Open the Hives overlay — your contributor profiles, with `enter` to switch | global |
+| `C` | Open the read-only Contributors roster (`r` refresh, `esc` close) | global |
+| `S` | List the hive's Inception sessions and attach to one | global |
+| `F` | Open the fleet controls overlay — circuit breaker, Drain mode, governor boost | global |
+| `D` | Open the approvals desk — list pending approvals and approve or deny them | global |
+| `Q` | Open the read-only review queue | global |
 | `?` | Toggle the help overlay (lists this table; dismisses on any key) | global |
 | `q` / `ctrl+c` | Quit | global |
 
-Case is meaningful and deliberate: `K` (kick), `A` (ACMM) and `H` (hives) are
-the actions with the widest blast radius bound to a bare key, so each sits on
-the shifted member of a pair whose lowercase twin (`k` navigate, `a` attach,
-`h` unbound) is pressed constantly during normal use — a missed shift never
-fires the bigger action by accident. Actions apply to the selection in the
-**focused** pane only; pressing `p`/`m`/`K` while a pane other than Agents
-is focused, or `a`/`x` while they do not apply to the focused pane, is a no-op, never a guess at "the current agent". `A` and `H` are
-the exceptions and are global: an ACMM level is a property of the whole hive,
-and the hives list is not a property of this hive at all.
+Case is meaningful and deliberate: `K` (kick), `A` (ACMM), `H` (hives), `F`
+(fleet controls) and `D` (approvals) are the actions with the widest blast
+radius bound to a bare key, so each sits on the shifted member of a pair whose
+lowercase twin (`k` navigate, `a` attach, `h`, `f` and `d` unbound) is pressed
+constantly during normal use — a missed shift never fires the bigger action by
+accident. Actions apply to the selection in the **focused** pane only; pressing
+`p`/`m`/`K`/`i`/`c` while a pane other than Agents is focused, or `a`/`x` while they do
+not apply to the focused pane, is a no-op, never a guess at "the current
+agent". `A`, `C`, `H`, `S`, `F`, `D` and `Q` are the exceptions and are global: an ACMM
+level, the contributors, the Inception sessions, the fleet controls, the approval inbox
+and the review queue are properties of the whole hive, and the hives list is not a property of this hive
+at all.
 
 **Every overlay below is modal**: while one is open it consumes *every* key,
 including `q`, `tab`, and the other action letters — closing or resolving the
@@ -752,6 +795,27 @@ overlay is the only way those reach the frame underneath again. The ACMM
 overlay is the one exception to "letters are bindings": once its typed
 confirmation is open, ordinary letters (including `p`, `a`, `A`, `K`) are
 literal text being typed into the confirmation phrase, not actions.
+
+#### Contributors
+
+`C` opens a read-only overlay listing the hive's contributors from
+`GET /api/contributors`: id, GitHub login, connection status (`connected` for a
+live relay connection, `online` for a recent heartbeat, otherwise `offline`),
+trust tier, session count and current task. Rows are keyed by contributor id,
+so two registrations under the same login stay two rows. `j`/`k` move the
+selection, `r` refreshes, and the roster also refreshes on the activity poll
+while the overlay is open. A failed read says so; it is never shown as an
+empty roster, and a failed refresh keeps the last good rows with a notice.
+
+#### Header health
+
+After `hive:`, `governor:` and `ws:`, the header shows `alerts:` (the system
+alerts from `GET /api/status`, with the count, worst severity and the most
+severe message) and `version:` (the running release or commit from
+`GET /api/version`, with `upgrade available` only when the server reports
+it). When either read fails or has not happened yet the field reads
+`unknown`, never `none`. Fields that do not fit the terminal width are shortened or
+dropped whole, after the original three fields, so the header never wraps.
 
 #### Runs
 
@@ -762,6 +826,24 @@ checkpoint; `x` rejects it. Before either write the TUI checks `/api/role`,
 refetches the selected row via `GET /api/runs/{key}`, and then posts to the
 plan approve/reject route named by `plan_epic_id`. Non-human waits are no-ops
 with a footer explanation, and a 403 reads `owner access required`.
+
+Below the runs, a **PLAN GATES** section lists the plan gates waiting on the
+owner, read from `GET /api/plans` (and `GET /api/plan/{epic}` for draft plans).
+A `design` row is a plan whose design is `requested` or `needs_human`; a
+`child` row is an open `human_required` task in a draft plan. Each row names
+the plan, and a child row also names the child. `a` on a gate row opens a
+confirmation (`y` confirm, `n` / `esc` cancel) that shows the gate kind, the
+target plan and, for a child gate, the child. On `y` the TUI checks
+`/api/role`, re-reads `GET /api/plan/{epic}`, and sends only the selected
+gate's action: `POST /api/plan/{epic}/design/approve` for a design gate, or
+`POST /api/plan/{epic}/child/{child}` with
+`{"action":"retag","execution":"agent_suitable"}` for a child gate, which hands
+the task to the agent fleet as the web dashboard's plan review does. If the
+gate changed since it was listed, nothing is sent. Either way, the footer shows
+the server's result (a 403 reads `owner access required`) and the panes
+refresh; a gate leaves the list only when the next read says it is no longer
+pending. `x` on a gate row does nothing: there is no reject route for these
+gates.
 
 #### Pause / resume
 
@@ -792,6 +874,54 @@ a preview; choosing a model takes effect and interrupts in-flight work.
 Applying is refused while a previous apply is still pending, so repeated
 `enter` presses cannot queue a second restart. A 403 here renders as `Model
 change failed: owner access required`.
+
+#### Agent controls
+
+`c` opens the controls the web dashboard's agent card offers beyond pause,
+model and kick, for the selected agent, over the same owner-only endpoints:
+
+| Row | Write | Effect |
+|---|---|---|
+| Restart | `POST /api/restart/{agent}` | Kills the session; the supervisor starts a fresh one. A kick still being delivered is cancelled, not replayed. |
+| Reset restarts | `POST /api/reset-restarts/{agent}` | Zeroes the restart count the crash-loop breaker escalates on. |
+| Reasoning effort | `POST /api/effort/{agent}/{effort}` | Saves the level (`default` clears it) and restarts the session. |
+| Backend | `POST /api/switch/{agent}/{backend}` | Saves the backend and restarts the session; an agent that is not running picks it up when it starts. |
+| Backend pin / Model pin | `POST /api/pin/{agent}/{cli,model}` or `/api/unpin/…` | Pins the current value, or releases the pin, so the governor stops (or resumes) changing it. |
+
+The overlay reads the agent's current backend, model, effort, pins and restart
+count from `GET /api/status`. The effort levels and backend choices are the
+web card's: one level list per backend for `claude`, `codex` and `agy`, per
+model from `GET /api/config/backends` for `omp`, `copilot` and `litellm`, and
+the known backends plus every gateway `GET /api/config/governor/gateways`
+lists. A backend with no effort control shows none, and a pin row offers pin or
+unpin from the state the hive last reported, never a guess.
+
+`enter` on effort or backend opens the choice list; on any other row, and on a
+chosen value, it opens a y/n question naming the agent and the change. Nothing
+is sent until `y`; `n` or `esc` sends nothing. The overlay stays bound to the
+agent it was opened for, so a roster refresh that moves the Agents pane's
+selection cannot retarget the write. A refused or failed write shows the
+server's answer in the overlay (`… failed: owner access required` for a 403).
+After a write the overlay re-reads the agent, and a successful write also
+refreshes the Agents pane and puts the receipt in the footer. `r` re-reads the
+agent and `esc` closes the overlay.
+
+#### Agent detail
+
+`i` on a selected agent opens a read-only view of it: the agent's live terminal
+output (`GET /api/pane/{agent}`) and its recent kick outcomes
+(`GET /api/kick-outcomes?agent=`). A read that is denied or unavailable says so
+instead of showing an empty view.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the Agents pane selection and show the agent now under it |
+| `r` | Re-read the output and kicks |
+| `esc` / `i` | Close the view, back on the same row |
+
+Every read is tied to the agent it was issued for, so output from one agent is
+never shown under another's name after the selection moves. To act on the
+agent, close the view and use `p`, `m`, `K` or `c`.
 
 #### Kick
 
@@ -825,6 +955,85 @@ partial failure (the level persisted server-side but the fleet has not yet
 reconciled to it — a 500 after the write took effect), the overlay still
 shows an apply error, but the app also triggers an immediate refresh anyway,
 because the panes underneath may already describe a hive that has moved.
+
+#### Fleet controls
+
+`F` opens the fleet controls overlay from anywhere. It reads the three
+fleet-wide controls the web dashboard offers and shows each one as the hive
+reports it:
+
+| Row | Read | Actions |
+|---|---|---|
+| Circuit breaker | `GET /api/breaker` | engage (`POST /api/breaker/engage`), release (`POST /api/breaker/release`) |
+| Drain mode | `GET /api/producers/hold` | enable or disable (`POST /api/producers/hold` with `action` `hold` or `release`) |
+| Governor boost | `GET /api/governor/boost` | set (`POST /api/governor/boost`), clear (`DELETE /api/governor/boost`) |
+
+`j` / `k` select a row, and the footer names the one action the row's
+current state allows: release an engaged breaker, engage a released one, and so
+on. A row whose state could not be read — for example `unavailable: owner
+access required`, because the Drain mode and boost reads are owner-only —
+offers no action. `enter` opens a y/n confirmation that states the effect; `y`
+sends that single request, and `n` or `esc` sends nothing. While the request is
+in flight the overlay ignores every key. Afterwards it re-reads all three
+controls, so the rows show what the server now reports, and the footer shows
+the receipt, for example `Circuit breaker engaged`. A refused or failed request
+is shown as a failure in the overlay, such as `Engage the circuit breaker
+failed: owner access required`, with no receipt.
+
+Drain mode is enabled without a deadline, so it lasts until it is disabled.
+The boost is set with the server defaults: 24 hours, every scanner-role agent.
+Use the web dashboard for a custom Drain deadline or boost duration. `esc`
+closes the overlay.
+
+#### Approvals desk
+
+`D` opens the approvals desk from anywhere. It lists the requests waiting in
+the hive's approval inbox (`GET /api/approvals`), one per entry: the agent, the
+tool and the repository or issue it targets, with the request's title, then
+when it was queued, when it expires, the operator rule that would resolve it
+and the policy's rationale. A request queued while the hive was at ACMM L6 or
+above is marked `POLICY BUG`, as on the web dashboard.
+
+| Key | Action |
+|---|---|
+| `j` / `k` | Move the cursor |
+| `space` | Select or unselect the request under the cursor |
+| `*` | Select every request, or clear the selection when all are selected |
+| `a` / `x` | Approve / deny the selection, or the request under the cursor when nothing is selected |
+| `r` | Re-read the list |
+| `esc` | Close the desk |
+
+`a` and `x` open a y/n confirmation that states the decision, its effect and
+the requests it applies to; `y` sends it and `n` or `esc` sends nothing. One
+request is resolved with `POST /api/approvals/resolve` and a selected group with
+one `POST /api/approvals/bulk` of at most 200 requests. While the request is in
+flight the desk ignores every key. Afterwards it re-reads the list and reports
+only what the server confirmed: `Approved 3 requests` when every request was
+resolved, otherwise a failure naming each request that was not, for example one
+another operator resolved first (`a3: already resolved`). A refused request is
+shown as a failure with no receipt.
+
+The list and both resolutions are owner-only. A non-owner sees `unavailable:
+owner access required` and is offered no decision. A hive without the approval
+desk configured says so. To attach a rationale to a decision, use the web
+dashboard.
+
+#### Review queue
+
+`Q` opens the **review queue** from anywhere. It lists `GET /api/review/queue`
+in the server's order, each item with its reference, the action it needs and
+why. It is read-only: resolving an item stays in the web dashboard and the
+approvals desk. An empty queue and one that could not be read are shown
+differently.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the cursor |
+| `r` | Re-read the queue |
+| `esc` | Close the overlay |
+
+The cursor follows the item across re-reads, because the queue is re-ranked
+between reads. When the item has left the queue the cursor goes back to the top.
 
 #### Attach: local tmux, or the dashboard's terminal proxy
 
@@ -862,6 +1071,44 @@ the session (however it ends, on either path) restores the TUI and
 immediately refreshes the fleet, since the agent's state may have moved while
 attached. If the connection drops mid-session rather than closing cleanly,
 the footer says so — your last keystrokes may not have arrived.
+
+#### Inception sessions: list and attach
+
+`S` opens the **Inception sessions** overlay from anywhere. It lists the
+sessions `GET /api/sessions` returns — only the ones you may see: your own,
+shared ones, or all of them for an owner — with each row's name, **id**,
+status, vendor, creator, how many terminals are attached and who holds the
+keyboard. It discovers and attaches only; starting, renaming, closing or
+publishing a session stays in the web dashboard.
+
+| Key | Effect |
+|---|---|
+| `j` / `k`, `↓` / `↑` | Move the cursor |
+| `enter` | Attach to the selected running session |
+| `r` | Re-read the list |
+| `esc` | Close the overlay |
+
+The attach is addressed by the session's **id**, never its name: names are
+free text and two sessions can share one. The cursor follows the id across
+re-reads, the handoff code the TUI mints is bound to that id, and the
+websocket opens `hive-sess-<id>` through the dashboard's `/terminal` proxy —
+the same remote-terminal path, credentials and suspend/resume as a remote `a`
+attach above, and the same one-line banner naming the session before its
+first byte. Sessions are always attached through the dashboard, never a local
+`tmux`, because they run inside the hive. Only the keyboard holder's terminal
+is writable; anyone else attaches read-only, as in the web dashboard.
+
+The overlay keeps these outcomes apart:
+
+- **Sessions off** — `Inception sessions are not enabled on this hive.`
+- **Empty** — `No Inception sessions are visible to you on this hive.`
+- **Denied** — a 401 names `HIVE_DASHBOARD_TOKEN` and `HIVE_DASHBOARD_COOKIE`;
+  a 403 reads `access denied for this credential`.
+- **Gone before attach** — a session removed (404) or stopped (409) between
+  the list and `enter` says so by name and id, and the list is re-read.
+
+Detaching (`prefix + d`) returns to the overlay, which re-reads the list; the
+fleet panes refresh as after any attach.
 
 #### Hives: switching the hive you contribute to
 

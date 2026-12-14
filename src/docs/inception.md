@@ -46,9 +46,17 @@ The guidance the hive sends a new session follows that setting. With
 `dashboard.sessions.publish` on, it points the person at the hive's publish
 action instead of `gh auth login`; with it off (the default) it keeps the manual
 path: `spektacular publish <name>` with the person's own `gh auth login`, or
-copying the spec out and filing it by hand. The session's credential-free
-request helper and the hive-side pickup of its handed-over request are still
-being built (#21733), so the guidance does not describe them yet.
+copying the spec out and filing it by hand. With it on, the guidance also
+tells the agent to write the handed-over request itself —
+`.hive/outbound/publish-<name>.json`, with the exact schema and limits in
+[Publishing a handed-over request](api-reference/sessions.md#publishing-a-handed-over-request)
+— and to tell the person the `<name>`, so **Publish spec…** never asks for a
+name nothing produced (#23442). A session created while the setting was off
+keeps the guidance it was created with; when **Publish spec…** finds no
+handed-over request yet, it shows the exact `.hive/outbound/publish-<name>.json`
+schema and limits and lets the creator click **Send hand-off instructions** on a
+running session to queue those instructions through the ordinary queued-Send
+path (#23544).
 
 ## Retired: the inception API, watcher and brainstorm inception mode
 

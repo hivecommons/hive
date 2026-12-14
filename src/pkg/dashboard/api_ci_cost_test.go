@@ -52,15 +52,21 @@ func TestCICostRunFromGitHubBase(t *testing.T) {
 		Event:        gh.Ptr("pull_request"),
 		RunAttempt:   gh.Ptr(1),
 		HeadCommit:   &gh.HeadCommit{Message: gh.Ptr("Merge branch 'v6' into x"), TreeID: gh.Ptr("t")},
-		PullRequests: []*gh.PullRequest{{Base: &gh.PullRequestBranch{Ref: gh.Ptr("v6")}}},
+		PullRequests: []*gh.PullRequest{{Number: gh.Ptr(42), Base: &gh.PullRequestBranch{Ref: gh.Ptr("v6")}}},
 		Repository:   &gh.Repository{DefaultBranch: gh.Ptr("main")},
 	})
 	if withPR.Base != "v6" || classifyCIHeadKind(withPR) != ciHeadKindBaseSync {
 		t.Fatalf("PR run = %+v, want base v6 classified base_sync", withPR)
 	}
+	if len(withPR.PullRequestNumbers) != 1 || withPR.PullRequestNumbers[0] != 42 {
+		t.Fatalf("PR run numbers = %v, want [42]", withPR.PullRequestNumbers)
+	}
 	noPR := ciCostRunFromGitHub(&gh.WorkflowRun{Repository: &gh.Repository{DefaultBranch: gh.Ptr("main")}})
 	if noPR.Base != "main" || noPR.DefaultBranch != "main" {
 		t.Fatalf("base without PR = %q, want default branch main", noPR.Base)
+	}
+	if len(noPR.PullRequestNumbers) != 0 {
+		t.Fatalf("run without PRs carries numbers %v, want none", noPR.PullRequestNumbers)
 	}
 }
 
@@ -448,6 +454,62 @@ func TestBuildCICostLatency(t *testing.T) {
 	none := buildCICostLatency(nil, runs, since, end)
 	if none.MergedPRs != 0 || none.OpenToMergeP50Hours != nil || none.LastGreenToMergeP50Minutes != nil {
 		t.Fatalf("no merges = %+v, want zero counts and no percentiles", none)
+	}
+	if none.ByStackedCohort != nil {
+		t.Fatalf("no merges = cohort %+v, want no split", none.ByStackedCohort)
+	}
+}
+
+// #22849: the latency report splits open-to-merge percentiles and CI
+// runs per merged PR by stacked cohort. Cohort comes from the PR body
+// marker; runs join by their associated PR numbers, once per cohort
+// per run. Runs naming no merged-in-window PR count toward neither.
+func TestBuildCICostLatencyStackedCohort(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := since.Add(24 * time.Hour)
+	at := func(m int) time.Time { return since.Add(time.Duration(m) * time.Minute) }
+	prs := []ciCostPR{
+		{Number: 1, Body: "Stacked on #99", CreatedAt: at(-120), MergedAt: at(60)},  // 3h, stacked
+		{Number: 2, Body: "Based on #98", CreatedAt: at(0), MergedAt: at(120)},      // 2h, stacked
+		{Number: 3, CreatedAt: at(-300), MergedAt: at(60)},                          // 6h, other
+		{Number: 4, Body: "Stacked on #99", CreatedAt: at(-120), MergedAt: at(-60)}, // before window
+	}
+	runs := []ciCostRun{
+		{PullRequestNumbers: []int{1, 1}}, // stacked, counted once
+		{PullRequestNumbers: []int{2}},    // stacked
+		{PullRequestNumbers: []int{3, 1}}, // both cohorts
+		{},                                // no PR: neither
+		{PullRequestNumbers: []int{77}},   // not merged in window: neither
+		{PullRequestNumbers: []int{4}},    // merged before window: neither
+	}
+	got := buildCICostLatency(prs, runs, since, end)
+	if got.ByStackedCohort == nil {
+		t.Fatal("merged PRs carry no stacked-cohort split")
+	}
+	near := func(name string, v *float64, want float64) {
+		t.Helper()
+		if v == nil || math.Abs(*v-want) > 1e-9 {
+			t.Fatalf("%s = %v, want %v", name, v, want)
+		}
+	}
+	stacked := got.ByStackedCohort[ciCohortStacked]
+	if stacked.MergedPRs != 2 || stacked.Runs != 3 {
+		t.Fatalf("stacked = %+v, want 2 merged and 3 runs", stacked)
+	}
+	near("stacked open-to-merge p50", stacked.OpenToMergeP50Hours, 2.5)
+	near("stacked open-to-merge p90", stacked.OpenToMergeP90Hours, 2.9)
+	near("stacked runs per merged PR", stacked.RunsPerMergedPR, 1.5)
+	other := got.ByStackedCohort[ciCohortOther]
+	if other.MergedPRs != 1 || other.Runs != 1 {
+		t.Fatalf("other = %+v, want 1 merged and 1 run", other)
+	}
+	near("other open-to-merge p50", other.OpenToMergeP50Hours, 6)
+	near("other runs per merged PR", other.RunsPerMergedPR, 1)
+
+	onlyOther := buildCICostLatency(prs[2:3], runs, since, end)
+	empty := onlyOther.ByStackedCohort[ciCohortStacked]
+	if empty.MergedPRs != 0 || empty.OpenToMergeP50Hours != nil || empty.RunsPerMergedPR != nil {
+		t.Fatalf("empty stacked cohort = %+v, want zero counts and no ratios", empty)
 	}
 }
 

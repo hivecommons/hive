@@ -40,7 +40,7 @@ func stageTrackerHumanAttention(it StageTrackerItem) *StageTrackerHumanAttention
 	}
 	if why != nil {
 		switch why.Source {
-		case needsHumanSourceLevelGate, needsHumanSourceHiveHold, needsHumanSourceBlockedOnOwner, needsHumanSourceCIReportingStalled, needsHumanSourceHiveFixStalled:
+		case needsHumanSourceLevelGate, needsHumanSourceHiveHold, needsHumanSourceBlockedOnOwner, needsHumanSourceCIReportingStalled, needsHumanSourceHiveFixStalled, needsHumanSourceFiledForHelp:
 			a.Reason = why.Reason
 		}
 	}

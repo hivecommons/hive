@@ -85,6 +85,7 @@ function ccIssueURL() { return ''; }
 function rel() { return 'now'; }
 ` + extractJSFunc(t, page, "function esc(s){") + "\n" +
 		jsFunc(t, page, "ccEffortWithSource") + "\n" +
+		jsFunc(t, page, "ccModelWithSource") + "\n" +
 		jsFunc(t, page, "ccAdvisorLabel") + "\n" +
 		jsFunc(t, page, "ccFmtDuration") + "\n" +
 		jsFunc(t, page, "ccScenarioLabel") + "\n" +

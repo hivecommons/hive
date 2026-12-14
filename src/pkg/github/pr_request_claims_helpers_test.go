@@ -310,6 +310,14 @@ func TestIncompleteIssueReason_Classification(t *testing.T) {
 			&gh.Issue{Title: strp("focused bug"), Body: strp("one acceptance criterion")},
 			"",
 		},
+		{
+			// hivecommons/hive#23727: a consolidated root's children are
+			// folded into it, so its task list must not withhold the closing
+			// keyword of the PR that is the work package.
+			"consolidated root with delegating task list is not withheld",
+			&gh.Issue{Title: strp("umbrella"), Body: strp("<!-- hive:bundle consolidate -->\n- [ ] #100 child\n- [ ] #101 child\n- [ ] #102 child\n")},
+			"",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

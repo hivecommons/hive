@@ -1,7 +1,10 @@
 package github
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -410,6 +413,91 @@ func TestExtendStackCarriedIndexLandsAfterIsTransitive(t *testing.T) {
 			t.Fatalf("carried = %v, #483 must stay actionable", carried)
 		}
 	})
+}
+
+// hivecommons/hive#23498: a stack head on unrelated history to the
+// default branch makes GitHub's compare answer 404 "No common ancestor"
+// - an immutable verdict for that (base, head) pair, not a transient
+// failure. Recognition must treat it as an empty containment read (and
+// cache it like a successful read) instead of warning "could not read
+// the stack head's commits; retrying next sweep" and re-comparing on
+// every enumeration (113 warnings in 10m for one head).
+func TestExtendStackCarriedIndexNoCommonAncestorCompareIsNotRetried(t *testing.T) {
+	const member, contributor = config.AuthorAssociationMember, config.AuthorAssociationContributor
+	resetStackContainmentCacheForTest()
+	var logBuf bytes.Buffer
+	var compares []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/app", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONStatus(w, http.StatusOK, map[string]any{"default_branch": "mirror-info"})
+	})
+	mux.HandleFunc("GET /repos/acme/app/compare/{basehead}", func(w http.ResponseWriter, r *http.Request) {
+		basehead := r.PathValue("basehead")
+		compares = append(compares, basehead)
+		parts := strings.SplitN(basehead, "...", 2)
+		if len(parts) != 2 {
+			t.Errorf("compare basehead %q is not base...head", basehead)
+			return
+		}
+		if parts[1] == "orphan90" {
+			writeJSONStatus(w, http.StatusNotFound, map[string]any{
+				"message": "404 No common ancestor between mirror-info and orphan90",
+			})
+			return
+		}
+		writeJSONStatus(w, http.StatusOK, map[string]any{
+			"status": "ahead", "ahead_by": 1,
+			"commits": []map[string]any{{"sha": parts[1]}},
+		})
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	c := NewClientForTest(ts.URL, "acme", []string{"app"},
+		slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	prs := []*gh.PullRequest{
+		carriedExtPR(90, "lead", member, "", "orphan90"),
+		carriedExtPR(91, "alice", contributor, "", "c91aaa"),
+	}
+	for sweep := range 2 {
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+		if len(carried) != 0 {
+			t.Fatalf("sweep %d: carried = %v, want none: an orphan head contains nothing over the default branch", sweep, carried)
+		}
+	}
+	orphanCompares := 0
+	for _, basehead := range compares {
+		if strings.HasSuffix(basehead, "...orphan90") {
+			orphanCompares++
+		}
+	}
+	if orphanCompares != 1 {
+		t.Fatalf("compares for the orphan head = %d (%v), want exactly one: the no-common-ancestor verdict is cached, not retried every sweep", orphanCompares, compares)
+	}
+	if strings.Contains(logBuf.String(), "could not read the stack head's commits") {
+		t.Fatalf("logs = %q, want no containment warning for a permanent no-common-ancestor verdict", logBuf.String())
+	}
+
+	// Only the exact 404 verdict is permanent; other failures keep the
+	// warn-and-retry path.
+	notFound := func(code int, message string) error {
+		return &gh.ErrorResponse{Response: &http.Response{StatusCode: code}, Message: message}
+	}
+	if !isNoCommonAncestorCompareError(notFound(http.StatusNotFound, "404 No common ancestor between mirror-info and orphan90")) {
+		t.Fatal("typed 404 no-common-ancestor must be recognised")
+	}
+	if !isNoCommonAncestorCompareError(fmt.Errorf("comparing acme/app mirror-info...orphan90: %w",
+		notFound(http.StatusNotFound, "404 No common ancestor between mirror-info and orphan90"))) {
+		t.Fatal("wrapped 404 no-common-ancestor must be recognised")
+	}
+	if isNoCommonAncestorCompareError(notFound(http.StatusNotFound, "Not Found")) {
+		t.Fatal("a plain 404 is not a no-common-ancestor verdict and must stay retryable")
+	}
+	if isNoCommonAncestorCompareError(notFound(http.StatusInternalServerError, "No common ancestor between a and b")) {
+		t.Fatal("a 500 mentioning no common ancestor is not the permanent 404 verdict")
+	}
+	if isNoCommonAncestorCompareError(errors.New("boom")) {
+		t.Fatal("an untyped failure is not a no-common-ancestor verdict")
+	}
 }
 
 func TestStackCarriedInNilSafe(t *testing.T) {

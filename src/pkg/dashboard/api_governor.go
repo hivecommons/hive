@@ -177,9 +177,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// the Settings table offers as "Restore defaults".
 		"labelPriority":         cfg.Governor.Labels.Priority,
 		"labelPriorityDefaults": github.DefaultLabelPriority,
-		// stageLabelsEnabled/Dwell are governor.labels.stage (#12429).
-		"stageLabelsEnabled": cfg.Governor.Labels.Stage.IsEnabled(),
-		"stageLabelsDwell":   formatStageDwell(cfg.Governor.Labels.Stage.Dwell),
+		"stageLabelsEnabled":    cfg.Governor.Labels.Stage.IsEnabled(),
+		"stageLabelsDwell":      formatStageDwell(cfg.Governor.Labels.Stage.Dwell),
+		"stageLabelsDebounce":   cfg.Governor.Labels.Stage.Debounce,
 		// governor.labels.stage.contributor_nudge.* and presence_window
 		// (hivecommons/hive#12436): the stage-072 contributor nudge.
 		"stageNudgeEnabled": cfg.Governor.Labels.Stage.ContributorNudge.IsEnabled(),
@@ -875,6 +875,8 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// automerge sweep so no restart is needed.
 		StageEnabled *bool   `json:"stage_enabled"`
 		StageDwell   *string `json:"stage_dwell"`
+		// Empty or zero turns off the hold on PR stage-label changes.
+		StageLabelsDebounce *string `json:"stage_labels_debounce"`
 		// Stage-072 contributor nudge (hivecommons/hive#12436):
 		// governor.labels.stage.contributor_nudge.enabled / .renudge_interval
 		// and governor.labels.stage.presence_window (Go durations; empty
@@ -1016,6 +1018,15 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if stageDwell, err = parseStageDwell(*body.StageDwell); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var stageLabelsDebounce string
+	if body.StageLabelsDebounce != nil {
+		var err error
+		stageLabelsDebounce, err = config.NormalizeStageLabelDebounce(*body.StageLabelsDebounce)
+		if err != nil {
+			jsonError(w, "stage_labels_debounce "+err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
@@ -1205,6 +1216,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.StageDwell != nil {
 		s.deps.Config.Governor.Labels.Stage.Dwell = stageDwell
+	}
+	if body.StageLabelsDebounce != nil {
+		s.deps.Config.Governor.Labels.Stage.Debounce = stageLabelsDebounce
 	}
 	if body.StageNudgeEnabled != nil {
 		v := *body.StageNudgeEnabled

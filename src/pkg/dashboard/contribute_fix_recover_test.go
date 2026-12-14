@@ -3,13 +3,17 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -80,6 +84,73 @@ func TestFixRecoverRequeuesLostReworkAtReady(t *testing.T) {
 	want := fmt.Sprintf(FleetReworkBlockedNotQueuedDue, nudgedAt.Add(hub.contributorRenudgeInterval()).UTC().Format(time.RFC3339))
 	if !strings.HasPrefix(fc.PendingReworkBlocked, want) {
 		t.Fatalf("block reason:\n got %q\nwant %q", fc.PendingReworkBlocked, want)
+	}
+}
+
+func TestFixRecoverDoesNotRedispatchHeadFixedWhileDisconnected(t *testing.T) {
+	const oldHead, newHead = "a778c77", "6a70a78"
+	var fixed atomic.Bool
+	var readsAfterRestart atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/r/pulls/37" {
+			http.NotFound(w, r)
+			return
+		}
+		head := oldHead
+		if fixed.Load() {
+			head = newHead
+			readsAfterRestart.Add(1)
+		}
+		fmt.Fprintf(w, `{"state":"open","head":{"sha":%q}}`, head)
+	}))
+	defer api.Close()
+	setup := func(store *stagelabels.Store) (*ContributeWSHub, *ContributorConnection) {
+		hub, srv, _ := reworkHub(t)
+		hub.stageStore = store
+		hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+		srv.deps.GHClient = github.NewClientForTest(api.URL, "org", []string{"r"}, hub.logger)
+		return hub, fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	}
+	reloaded := restartedReworkStore(t, func(store *stagelabels.Store, _ func(time.Time)) {
+		noteRework(store, "org/r", 37, stagelabels.ReturnedToContributor, "alice")
+		store.MarkNudged(stagelabels.Key("org/r", 37), oldHead, 1, true, time.Now())
+		before, c := setup(store)
+		server, relay := wsPipe(t)
+		c.ws = server
+		msg := before.selectFixTask(c)
+		if msg == nil || len(msg.FixPRs) != 1 || msg.FixPRs[0].HeadSHA != oldHead {
+			t.Fatalf("first ready = %+v, want the failing head", msg)
+		}
+		if err := server.WriteJSON(msg); err != nil {
+			t.Fatal(err)
+		}
+		var assigned WSMessage
+		if err := relay.ReadJSON(&assigned); err != nil {
+			t.Fatal(err)
+		}
+		// The hub restarts; the relay pushes the fix but cannot deliver its
+		// completion. Only the old stage-072 nudge survives in the store.
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := relay.Close(); err != nil {
+			t.Fatal(err)
+		}
+		fixed.Store(true)
+		if err := relay.WriteJSON(WSMessage{Type: "task_complete", TaskID: assigned.TaskID}); err == nil {
+			t.Fatal("completion unexpectedly sent on a closed socket")
+		}
+	})
+	after, c := setup(reloaded)
+	got := captureFixDispatch(after)
+	if msg := after.selectFixTask(c); msg != nil || len(*got) != 0 {
+		t.Fatalf("reconnect ready = %+v, dispatches = %+v; superseded head must not be assigned", msg, *got)
+	}
+	if st := after.FixQueueStatus("alice"); st.Queued != 0 || st.InFlight != 0 {
+		t.Fatalf("stale fix still booked after restart: %+v", st)
+	}
+	if readsAfterRestart.Load() == 0 {
+		t.Fatal("restart recovery did not read the live PR")
 	}
 }
 

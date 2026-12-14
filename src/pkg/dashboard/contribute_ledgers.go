@@ -253,6 +253,8 @@ type noWorkVerdictRecord struct {
 	EvidencePR            int       `json:"evidence_pr,omitempty"`
 	EvidenceCommit        string    `json:"evidence_commit,omitempty"`
 	AlreadyDoneUnverified bool      `json:"already_done_unverified,omitempty"`
+	AwaitsNextRun         bool      `json:"awaits_next_run,omitempty"`
+	CitedMergedAt         time.Time `json:"cited_merged_at,omitempty"`
 	Blocked               bool      `json:"blocked,omitempty"`
 	WrongBase             bool      `json:"wrong_base,omitempty"`
 	OwnerAction           bool      `json:"owner_action,omitempty"`
@@ -1013,6 +1015,7 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 				SuppressHours: withPRCooldown.Hours(),
 				Reporter:      reporter,
 				Reason:        reason,
+				AwaitsNextRun: ghpkg.AwaitsNextGreenRun(reason),
 			}
 			verdictLedgerDirty = true
 		}

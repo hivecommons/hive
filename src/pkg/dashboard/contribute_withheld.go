@@ -72,6 +72,12 @@ const (
 	// withheldReasonAssignedToOther: the issue is assigned to someone else and
 	// the skip-assigned toggle is on.
 	withheldReasonAssignedToOther = "assigned_to_other"
+	// withheldReasonLiveGate: the live assign gate refused this issue on a
+	// recent forge read (a hold, a lost triage label, a closed issue, a skip
+	// label added since the snapshot, or a failed read) and the remembered
+	// refusal is still in force, so selection skips it without another read.
+	// The value is the filtered-map key the gate already counted under.
+	withheldReasonLiveGate = filterLiveGate
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -108,6 +114,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonInFlight:                      "Already in flight",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
+	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -159,6 +166,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonInFlight:                      "Agent working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
+	withheldReasonLiveGate:                      "Live check refused",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
@@ -275,7 +283,8 @@ func isConvergenceWithheldReason(reason string) bool {
 		withheldReasonFailureCooldown,
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
-		withheldReasonAssignedToOther:
+		withheldReasonAssignedToOther,
+		withheldReasonLiveGate:
 		return false
 	}
 	// What remains is the convergence vocabulary: dependency_blocked,
@@ -405,6 +414,14 @@ func withheldNoWorkVerdictItem(c withheldCandidate, rec noWorkVerdictRecord) Adm
 		if rec.OwnerAction {
 			item.Detail = "Waiting on a one-shot owner action (re-nudged on a cadence)"
 		}
+		if rec.Reason != "" {
+			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
+		}
+		return item
+	}
+	if rec.AwaitsNextRun {
+		item.Reason = contributorAdmissionReasonClosesOnNextRun
+		item.Detail = "Waiting for the next green run to confirm the fix"
 		if rec.Reason != "" {
 			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
 		}

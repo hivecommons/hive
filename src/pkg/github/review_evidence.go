@@ -112,9 +112,9 @@ func evidencePathSegment(s string) string {
 	return out
 }
 
-// LoadReviewEvidence reads one bundle. For a bundle in a PR directory the
-// newest copy across that directory and its <pr>.uid<N> fallback siblings is
-// read. A missing file reports an error wrapping os.ErrNotExist.
+// LoadReviewEvidence reads one bundle. A canonical path reads the newest
+// copy across the canonical directory and its PR- and repo-level fallbacks.
+// A missing file reports an error wrapping os.ErrNotExist.
 func LoadReviewEvidence(path string) (*evidence.Bundle, error) {
 	path = resolveReviewEvidencePath(path)
 	data, err := os.ReadFile(path)
@@ -610,11 +610,14 @@ const evidenceDirMode = os.FileMode(0o775) | os.ModeSetgid
 // the writer that owns its fallback sibling: <pr>.uid<N>.
 const evidenceFallbackDirMarker = ".uid"
 
+// A repo sibling uses a marker that evidencePathSegment cannot produce, so
+// it cannot collide with a different GitHub repo's canonical directory.
+const evidenceRepoFallbackDirMarker = "~" + evidenceFallbackDirMarker
+
 // writeReviewEvidence commits b with write-then-rename so a reader never
-// observes a half-written bundle. When the PR directory exists but this uid
-// may not write into it (created by another writer, #13836), the bundle goes
-// to the writer-owned sibling <pr>.uid<N>/ instead; the readers
-// (ListReviewEvidence, LoadReviewEvidence) consult those siblings too.
+// observes a half-written bundle. If another writer owns the PR directory,
+// use <pr>.uid<N>/ (#13836). If the repo directory also denies creation,
+// neither PR directory is usable; use <repo>~.uid<N>/<pr>/ (#23800).
 func writeReviewEvidence(path string, b *evidence.Bundle) error {
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
@@ -626,11 +629,18 @@ func writeReviewEvidence(path string, b *evidence.Bundle) error {
 	}
 	fallback := reviewEvidenceFallbackPath(path)
 	ferr := writeEvidenceBundleFile(fallback, data)
-	// The sibling may be new: the memoised listing of its parent is stale.
-	forgetEvidenceSiblings(reviewEvidenceCanonicalDir(filepath.Dir(fallback)))
-	if ferr != nil {
+	if ferr == nil {
+		forgetEvidenceSiblings(filepath.Dir(fallback))
+		return nil
+	}
+	if !errors.Is(ferr, fs.ErrPermission) {
 		return fmt.Errorf("%w (fallback %s: %v)", err, fallback, ferr)
 	}
+	repoFallback := reviewEvidenceRepoFallbackPath(path)
+	if rerr := writeEvidenceBundleFile(repoFallback, data); rerr != nil {
+		return fmt.Errorf("%w (fallback %s: %v; repo fallback %s: %v)", err, fallback, ferr, repoFallback, rerr)
+	}
+	forgetEvidenceSiblings(filepath.Dir(filepath.Dir(repoFallback)))
 	return nil
 }
 
@@ -651,55 +661,76 @@ func writeEvidenceBundleFile(path string, data []byte) error {
 	return nil
 }
 
-// reviewEvidenceFallbackPath is where this process writes the bundle at path
-// when its directory is not writable: <pr>.uid<N>/<head>.json. path may
-// itself already be inside another writer's <pr>.uid<M>/ sibling (an
-// Entry.Path handed back by ListReviewEvidence); the sibling is always
-// derived from the canonical PR directory so the readers, which only glob
-// <pr>.uid<N> next to <pr>/, still find the bundle.
+// reviewEvidenceFallbackPath is this writer's PR sibling under the canonical
+// repo, including when path came from a fallback entry returned by a reader.
 func reviewEvidenceFallbackPath(path string) string {
 	dir := reviewEvidenceCanonicalDir(filepath.Dir(path))
-	return filepath.Join(dir+evidenceFallbackDirMarker+strconv.Itoa(os.Getuid()), filepath.Base(path))
+	repo := reviewEvidenceCanonicalRepoDir(filepath.Dir(dir))
+	return filepath.Join(repo, filepath.Base(dir)+evidenceFallbackDirMarker+strconv.Itoa(os.Getuid()), filepath.Base(path))
+}
+
+func reviewEvidenceRepoFallbackPath(path string) string {
+	dir := reviewEvidenceCanonicalDir(filepath.Dir(path))
+	repo := reviewEvidenceCanonicalRepoDir(filepath.Dir(dir))
+	return filepath.Join(repo+evidenceRepoFallbackDirMarker+strconv.Itoa(os.Getuid()), filepath.Base(dir), filepath.Base(path))
+}
+
+func reviewEvidenceCanonicalRepoDir(dir string) string {
+	if base, ok := splitEvidenceUIDSibling(filepath.Base(dir), evidenceRepoFallbackDirMarker); ok {
+		return filepath.Join(filepath.Dir(dir), base)
+	}
+	return dir
 }
 
 // reviewEvidenceCanonicalDir is the PR directory for dir, which is either the
 // PR directory itself or one of its <pr>.uid<N> fallback siblings.
 func reviewEvidenceCanonicalDir(dir string) string {
-	base := filepath.Base(dir)
-	i := strings.LastIndex(base, evidenceFallbackDirMarker)
-	if i <= 0 {
-		return dir
+	if base, ok := splitEvidenceUIDSibling(filepath.Base(dir), evidenceFallbackDirMarker); ok {
+		if _, err := strconv.Atoi(base); err == nil {
+			return filepath.Join(filepath.Dir(dir), base)
+		}
 	}
-	if _, err := strconv.Atoi(base[i+len(evidenceFallbackDirMarker):]); err != nil {
-		return dir
-	}
-	if _, err := strconv.Atoi(base[:i]); err != nil {
-		return dir
-	}
-	return filepath.Join(filepath.Dir(dir), base[:i])
+	return dir
 }
 
-// reviewEvidenceDirs is dir followed by its <dir>.uid<N> fallback siblings.
-//
-// The siblings are found by listing dir's parent (the repo directory), which
-// in a hosted hive holds one entry per PR ever reviewed — thousands, on NFS.
-// A Glob per lookup made every tracker build, which looks up one bundle per
-// open PR, re-read that directory once per PR (hivecommons/hive#14681). The
-// listing is memoised per parent for evidenceSiblingListTTL and dropped when
-// this process creates a sibling itself; a sibling another writer creates
-// becomes visible within the TTL.
+func splitEvidenceUIDSibling(name, marker string) (string, bool) {
+	i := strings.LastIndex(name, marker)
+	if i <= 0 {
+		return "", false
+	}
+	_, err := strconv.Atoi(name[i+len(marker):])
+	return name[:i], err == nil
+}
+
+// reviewEvidenceDirs returns the canonical PR directory followed by its
+// <pr>.uid<N> siblings and the PR directory in each repo-level fallback.
 func reviewEvidenceDirs(dir string) []string {
-	dirs := []string{dir}
-	base := filepath.Base(dir)
-	for _, name := range evidenceSiblingNames(filepath.Dir(dir)) {
-		rest, ok := strings.CutPrefix(name, base+evidenceFallbackDirMarker)
+	dirs := appendEvidenceSiblings([]string{dir}, dir, evidenceFallbackDirMarker)
+	for _, repo := range appendEvidenceSiblings(nil, filepath.Dir(dir), evidenceRepoFallbackDirMarker) {
+		dirs = append(dirs, filepath.Join(repo, filepath.Base(dir)))
+	}
+	return dirs
+}
+
+func reviewEvidenceRepoDirs(dir string) []string {
+	return appendEvidenceSiblings([]string{dir}, dir, evidenceRepoFallbackDirMarker)
+}
+
+// Listing a repo directory (thousands of PRs on hosted NFS) once per
+// lookup made tracker builds expensive (#14681). Both sibling levels use
+// the same per-parent cache.
+func appendEvidenceSiblings(dirs []string, dir, marker string) []string {
+	parent := filepath.Dir(dir)
+	prefix := filepath.Base(dir) + marker
+	for _, name := range evidenceSiblingNames(parent) {
+		rest, ok := strings.CutPrefix(name, prefix)
 		if !ok {
 			continue
 		}
 		if _, err := strconv.Atoi(rest); err != nil {
 			continue
 		}
-		m := filepath.Join(filepath.Dir(dir), name)
+		m := filepath.Join(parent, name)
 		if info, err := os.Stat(m); err == nil && info.IsDir() {
 			dirs = append(dirs, m)
 		}
@@ -707,8 +738,8 @@ func reviewEvidenceDirs(dir string) []string {
 	return dirs
 }
 
-// evidenceSiblingListTTL bounds how long a repo directory's list of
-// <pr>.uid<N> fallback siblings is reused before it is read again.
+// evidenceSiblingListTTL bounds how long an owner or repo directory's list
+// of fallback siblings is reused before it is read again.
 const evidenceSiblingListTTL = 60 * time.Second
 
 // evidenceSiblingListMaxParents caps the memo; past it the whole memo is
@@ -763,12 +794,14 @@ func forgetEvidenceSiblings(dir string) {
 	evidenceSiblingMu.Unlock()
 }
 
-// resolveReviewEvidencePath is the most recently written copy of the bundle
-// at path across the PR directory and its fallback siblings, or path itself
-// when no copy exists (so callers still see os.ErrNotExist).
+// resolveReviewEvidencePath picks the newest copy of a canonical bundle path.
+// A concrete fallback path is read as-is, including by the aggregate walkers.
 func resolveReviewEvidencePath(path string) string {
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	if _, err := strconv.Atoi(filepath.Base(dir)); err != nil {
+		return path
+	}
+	if repo := filepath.Dir(dir); reviewEvidenceCanonicalRepoDir(repo) != repo {
 		return path
 	}
 	best := path
@@ -854,7 +887,7 @@ func evidenceAuthor(repo string, number int, user *gh.User) evidence.Author {
 	login := strings.TrimSpace(user.GetLogin())
 	if m := auditAuthorMetaForPR(repo, number, reviewVerdictAuditPath, time.Now().UTC().Add(-reviewVerdictAuditLookback)); m.Agent != "" {
 		runtime, kind := EvidenceAgentContext(m.Agent)
-		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: m.Agent, Backend: m.Backend, Model: m.Model, Runtime: runtime, TaskKind: kind}
+		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: m.Agent, Backend: m.Backend, Model: m.Model, OrchestratorPlanner: m.OrchestratorPlannerModel, OrchestratorExecutor: m.OrchestratorExecutorModel, Runtime: runtime, TaskKind: kind}
 	}
 	switch {
 	case strings.EqualFold(user.GetType(), "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]"):
@@ -926,7 +959,11 @@ func stampEvidenceVerdictFamily(v evidence.Verdict, author evidence.Author) evid
 	if authorModel == "" {
 		authorModel = author.Model
 	}
-	if same, known := modelfamily.SameFamily(v.Model, authorModel); known {
+	// An agy Orchestrator author is compared by its recorded pair's
+	// families (hivecommons/hive#23577): a Claude planner or executor
+	// makes a Claude verdict same-family, a both-Gemini pair makes a
+	// Gemini verdict same-family, and an unknown pair stays unstamped.
+	if same, known := modelfamily.SameFamilyRun(authorModel, author.OrchestratorPlanner, author.OrchestratorExecutor, v.Model); known {
 		v.SameFamily = &same
 	}
 	return v

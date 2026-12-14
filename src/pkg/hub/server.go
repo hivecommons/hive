@@ -255,6 +255,12 @@ type RegistryEntry struct {
 	// private-network hives may be unreachable from the public hub while alive
 	// from their own cluster. Nil means an old spoke did not report it.
 	PublicURLSelfCheck *PublicURLSelfCheck `json:"publicUrlSelfCheck,omitempty"`
+	// PublicReachable is the hub-side verdict on the hive's public URL from
+	// the hub's own probe (urlHealthState.publicReachability), the public
+	// vantage that PublicURLSelfCheck lacks (#23490). Derived at read time on
+	// /api/registry copies only, never persisted. Nil means the hub has not
+	// probed it yet.
+	PublicReachable *bool `json:"publicReachable,omitempty"`
 	// RouteExists is the spoke's in-cluster confirmation that an Ingress or
 	// OpenShift Route exists for DashboardURL's host. Nil means an old spoke
 	// did not report it; unknown means it could not verify (for example RBAC).
@@ -1057,6 +1063,7 @@ type HubServer struct {
 	hostedPodIncidents  map[string]hostedPodIncident
 	hostedPodNotified   map[string]time.Time
 	activity            activityStore       // per-hive activity digests, memory only (#15951); leaf lock
+	hubMCPConfirms      hubMCPConfirmStore  // hub MCP write confirmations this hub issued, memory only (#23472); leaf lock
 	publicActivity      publicActivityCache // short-TTL anonymous activity body (#16111)
 	saveCh              chan struct{}
 	// provisionState* are the in-memory half of the provisioning recovery
@@ -1507,7 +1514,8 @@ type HubServer struct {
 	// urlHealth remembers how many consecutive times each hive's PUBLIC
 	// dashboard URL failed to serve, so a transient blip can be told apart from
 	// a link that has been dead for hours. Populated by the auth-audit loop,
-	// which already probes those URLs. Carries its own leaf mutex and is never
+	// which already probes those URLs, plus the /contribute portal URL of
+	// landing-listed hives that are not hub-fronted (#23490). Carries its own leaf mutex and is never
 	// touched while s.mu is held — see url_reachability.go.
 	urlHealth *urlHealthState
 
@@ -1908,9 +1916,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// and compiled skin CSS the My Hives dashboard links, plus the /skins
 	// redirect to the marketplace storefront in hivecommons/docs.
 	s.registerSkinRoutes()
-	// Public, read-only skins MCP (RFC #22969, S-52) over the marketplace
-	// catalogue: any person's agent can browse and verify skins.
+	// Public skins MCP and authenticated hub inventory MCP.
 	s.registerSkinMCPRoutes()
+	s.mux.HandleFunc("POST /api/hub/mcp", s.handleHubMCP)
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
@@ -2283,14 +2291,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				payload.Agents[i].PausedBy = sanitizeHeartbeatField(payload.Agents[i].PausedBy)
 				payload.Agents[i].PausedReason = sanitizeProseField(payload.Agents[i].PausedReason)
 				payload.Agents[i].PausedAt = sanitizeHeartbeatTime(payload.Agents[i].PausedAt)
-				// Fleet-divergence signals (#hub-fleet-view). Backend is a spoke-
-				// reported identifier (claude/copilot/gemini/…) and is sanitized
-				// like State/Mode. The remaining new signals — ExpectedActive,
+				// Fleet-divergence signals (#hub-fleet-view). Backend and Model are
+				// spoke-reported identifiers (claude/copilot/gemini/…, a model id)
+				// and are sanitized like State/Mode. The remaining new signals — ExpectedActive,
 				// CanOpenIssue, CanOpenPR, CanMerge, Enabled — are bools with no
 				// injectable surface, so they pass through unchanged; they are
 				// acknowledged here so a future reader sees every new field was
 				// considered by the sanitize pass.
 				payload.Agents[i].Backend = sanitizeHeartbeatField(payload.Agents[i].Backend)
+				payload.Agents[i].Model = sanitizeHeartbeatField(payload.Agents[i].Model)
 				payload.Agents[i].Restarts.Total = clampInt(payload.Agents[i].Restarts.Total, 0, 1_000_000)
 				payload.Agents[i].Restarts.Last24h = clampInt(payload.Agents[i].Restarts.Last24h, 0, 1_000_000)
 				payload.Agents[i].Restarts.LastRestartAt = sanitizeHeartbeatTime(payload.Agents[i].Restarts.LastRestartAt)
@@ -2495,6 +2504,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// because the two had been made equal.
 	if saasVisibility != nil {
 		entry.IsPublic = *saasVisibility
+	}
+	// Self-service (byo-) hives carry their owner's public-directory choice
+	// on the stored record; when set it is authoritative over the spoke's
+	// self-report, mirroring the SaaS overlay above (#23411). Legacy
+	// records without a choice keep the spoke's report.
+	if saasVisibility == nil && IsSelfServiceHiveID(payload.HiveID) && s.selfService != nil {
+		if rec, ok := s.selfService.get(payload.HiveID); ok && rec.IsPublic != nil {
+			entry.IsPublic = *rec.IsPublic
+		}
 	}
 	if clusterID == "" && payload.ClusterID != "" {
 		clusterID = sanitizeHeartbeatField(payload.ClusterID)
@@ -3956,21 +3974,49 @@ func (s *HubServer) consumePendingGitHubAppConfig(hiveID string) *HeartbeatGitHu
 	return cfg
 }
 
-func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
+// livePrivateSaaSHiveIDs returns the IDs of the hosted hives whose SaaS
+// record is private now. A registry row carries the SaaS visibility only as
+// of its last heartbeat; the public rule takes the stricter of the two, so a
+// hive made private is hidden at once on every surface (#23626). hives comes
+// from listSaaSHives, which reads the SaaS store: call it without s.mu.
+func livePrivateSaaSHiveIDs(hives []SaaSHive) map[string]bool {
+	private := make(map[string]bool)
+	for _, h := range hives {
+		if !h.IsPublic {
+			private[h.ID] = true
+		}
+	}
+	return private
+}
+
+// sweepStaleHives drops rows past staleRemoveAge and refreshes the stored
+// Online flag, so the public rule reads current rows.
+func (s *HubServer) sweepStaleHives() {
 	s.mu.Lock()
 	offlineEvents := s.markStaleHives()
 	s.mu.Unlock()
 	s.flushOfflineEvents(offlineEvents)
-	s.mu.RLock()
+}
+
+// publicRegistryHivesLocked is the one rule for which registry rows are
+// public. It returns copies of the rows GET /api/registry serves: public
+// hives only (the row's flag and the live SaaS record, livePrivate, must
+// both say public), without a duplicate offline BYO row of a public hosted
+// hive, and without the admin-only fields. The hub MCP's list_registry,
+// contributor_trust_tiers and list_hives read the same rows (#23473,
+// #23626). Online is the stored flag: run sweepStaleHives first. The caller
+// holds s.mu.
+func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []RegistryEntry {
+	public := func(h *RegistryEntry) bool { return h.IsPublic && !livePrivate[h.ID] }
 	hostedNames := make(map[string]bool)
-	for _, h := range s.registry.Hives {
-		if h.IsPublic && h.HiveType == "hosted" {
+	for i := range s.registry.Hives {
+		if h := &s.registry.Hives[i]; public(h) && h.HiveType == "hosted" {
 			hostedNames[h.Name] = true
 		}
 	}
-	filtered := Registry{UpdatedAt: s.registry.UpdatedAt}
+	var out []RegistryEntry
 	for _, h := range s.registry.Hives {
-		if !h.IsPublic {
+		if !public(&h) {
 			continue
 		}
 		if h.HiveType != "hosted" && !h.Online && hostedNames[h.Name] {
@@ -3984,7 +4030,22 @@ func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
-		filtered.Hives = append(filtered.Hives, h)
+		out = append(out, h)
+	}
+	return out
+}
+
+func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
+	livePrivate := livePrivateSaaSHiveIDs(listSaaSHives())
+	s.sweepStaleHives()
+	// urlHealth is a leaf lock: read it before s.mu.
+	reach := s.urlHealth.publicReachability()
+	s.mu.RLock()
+	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked(livePrivate)}
+	for i := range filtered.Hives {
+		if ok, probed := reach[filtered.Hives[i].ID]; probed {
+			filtered.Hives[i].PublicReachable = &ok
+		}
 	}
 	// #5691: repo-ownership overlaps, derived from the repo lists already in the
 	// response. Computed over the FILTERED set so the answer is consistent with
@@ -5283,13 +5344,28 @@ func isCanonicalHubRequest(r *http.Request) bool {
 	return host == hubCanonicalHost()
 }
 
+// contributeLandingEligible is the heartbeat gate for the /contribute landing.
+// It proves the spoke pod is alive, not that its portal is publicly reachable;
+// contributeLandingHives adds the hub-side probe verdict on top.
+func contributeLandingEligible(h RegistryEntry) bool {
+	return h.Online && h.IsPublic && h.Owner != ""
+}
+
 func (s *HubServer) contributeLandingHives() []contributeLandingHive {
+	// urlHealth is a leaf lock: read it before s.mu.
+	reach := s.urlHealth.publicReachability()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	hives := make([]contributeLandingHive, 0, len(s.registry.Hives))
 	for _, h := range s.registry.Hives {
-		if !h.Online || !h.IsPublic || h.Owner == "" {
+		if !contributeLandingEligible(h) {
+			continue
+		}
+		// #23490: a hive whose portal the hub's probe could not reach is not
+		// advertised to public contributors. No probe result yet keeps it
+		// listed.
+		if ok, probed := reach[h.ID]; probed && !ok {
 			continue
 		}
 		contributeURL := registryEntryContributeURL(h)

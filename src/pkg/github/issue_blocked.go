@@ -458,6 +458,10 @@ type reviewBacklogBaseProbe struct {
 	pr      int
 	loaded  bool
 	baseRef string
+	// author and headRef come from the same fetch, for
+	// DependencyBotPR.
+	author  string
+	headRef string
 	exists  map[string]bool
 }
 
@@ -470,15 +474,34 @@ func (p *reviewBacklogBaseProbe) BaseRef(ctx context.Context) string {
 	if p == nil || p.c == nil || p.c.client == nil {
 		return ""
 	}
-	if !p.loaded {
-		p.loaded = true
-		owner, name := p.c.splitRepo(p.repo)
-		pr, _, err := p.c.client.PullRequests.Get(ctx, owner, name, p.pr)
-		if err == nil && pr != nil {
-			p.baseRef = strings.TrimSpace(pr.GetBase().GetRef())
-		}
-	}
+	p.load(ctx)
 	return p.baseRef
+}
+
+// DependencyBotPR reports whether the PR is a dependency bot's
+// (DependencyBotBranch): the bot rewrites its branch on each run, so the
+// hive never fixes it there. False when the PR could not be read.
+func (p *reviewBacklogBaseProbe) DependencyBotPR(ctx context.Context) bool {
+	if p == nil || p.c == nil || p.c.client == nil {
+		return false
+	}
+	p.load(ctx)
+	return DependencyBotBranch(p.headRef, p.author)
+}
+
+// load fetches the PR once per pass; a failure leaves every field empty.
+func (p *reviewBacklogBaseProbe) load(ctx context.Context) {
+	if p.loaded {
+		return
+	}
+	p.loaded = true
+	owner, name := p.c.splitRepo(p.repo)
+	pr, _, err := p.c.client.PullRequests.Get(ctx, owner, name, p.pr)
+	if err == nil && pr != nil {
+		p.baseRef = strings.TrimSpace(pr.GetBase().GetRef())
+		p.author = strings.TrimSpace(pr.GetUser().GetLogin())
+		p.headRef = strings.TrimSpace(pr.GetHead().GetRef())
+	}
 }
 
 // FileMissingOnBase reports true only when the probe can say for certain the

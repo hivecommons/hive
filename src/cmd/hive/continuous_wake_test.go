@@ -260,3 +260,67 @@ func TestRunLoopContinuousWakeServedBetweenBusyTicks(t *testing.T) {
 		t.Fatalf("missing continuous wake: %s", log.String())
 	}
 }
+
+// A continuous re-kick that comes due WHILE an ordinary cadence eval is
+// still running (blocked in runEval), with its wake timer fired and another
+// cadence tick already queued, must be served by the wake's cached eval as
+// soon as the active cycle finishes — before the queued cadence tick — not
+// delayed behind a further ordinary cycle (#23732).
+func TestRunLoopContinuousWakeServedWhileEvalActive(t *testing.T) {
+	b, log, cancel := newLoopBoot(t, 900, 0)
+	defer cancel()
+	b.cfg.Governor.Modes = map[string]config.ModeConfig{"idle": {Cadences: map[string]config.Cadence{"alpha": "continuous"}}}
+	b.gov = governor.New(b.cfg.Governor, b.cfg.EnabledAgents(), b.logger)
+	b.gov.Evaluate(0, 0, 0, 0)
+	clock := time.Now()
+	gov := &fakeTicker{ch: make(chan time.Time, 1)}
+	wake := &fakeTicker{ch: make(chan time.Time, 1)}
+	h := &loopHarness{startupOK: true, pending: []*fakeTicker{gov}, persisted: make(chan struct{}, 8)}
+	deps := h.deps()
+	deps.now = func() time.Time { return clock }
+	deps.newWakeTimer = func(time.Duration) loopTicker { return wake }
+	started := make(chan struct{})
+	release := make(chan struct{})
+	calls := 0
+	eval := deps.runEval
+	deps.runEval = func(b *boot, restarted []string, source evalCycleSource) {
+		calls++
+		if calls == 2 {
+			// The first cadence eval after startup: stay active until the
+			// test has made the re-kick due, fired the wake, and queued
+			// another cadence tick behind it.
+			close(started)
+			<-release
+		}
+		eval(b, restarted, source)
+	}
+	done := runLoopAsync(b, deps)
+	<-h.persisted // startup cycle done
+
+	gov.fire()
+	<-started // ordinary eval is active and blocked
+	b.gov.SeedContinuousNextKickForTest("alpha", clock.Add(-time.Second))
+	wake.fire()
+	gov.fire() // a further cadence tick queues behind the active eval
+	close(release)
+
+	// Startup persist already consumed; cadence, wake, queued cadence follow.
+	<-h.persisted
+	<-h.persisted
+	<-h.persisted
+	cancel()
+	waitDone(t, done)
+
+	want := []evalCycleSource{evalSourceEnumerate, evalSourceEnumerate, evalSourceCached, evalSourceEnumerate}
+	if len(h.sources) != len(want) {
+		t.Fatalf("sources = %v, want %v", h.sources, want)
+	}
+	for i, w := range want {
+		if h.sources[i] != w {
+			t.Fatalf("sources = %v, want %v (wake must precede the queued cadence tick)", h.sources, want)
+		}
+	}
+	if !strings.Contains(log.String(), "continuous re-kick wake: eval cycle complete") || !strings.Contains(log.String(), "due_for=") {
+		t.Fatalf("missing wake latency logs:\n%s", log.String())
+	}
+}

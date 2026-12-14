@@ -36,13 +36,13 @@ func TestSSEObservedAtParsesAndRejects(t *testing.T) {
 func TestSSEAgentStatesSkipsNamelessAgents(t *testing.T) {
 	// A payload of only nameless agents must project to nil — the "leave the
 	// pane's states alone" signal — not to an empty map that would clear them.
-	if got := sseAgentStates([]sseStatusAgent{{Name: ""}}); got != nil {
+	if got := sseAgentStates([]sseStatusAgent{{Name: ""}}, ""); got != nil {
 		t.Errorf("sseAgentStates(nameless only) = %v, want nil", got)
 	}
 	got := sseAgentStates([]sseStatusAgent{
 		{Name: ""},
-		{Name: "scanner", Enabled: true, State: sseAgentStateRunning},
-	})
+		{Name: "scanner", Enabled: true, State: sseAgentStateRunning, Busy: "working"},
+	}, "")
 	if len(got) != 1 {
 		t.Fatalf("states = %v, want exactly the named agent", got)
 	}

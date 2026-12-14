@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 // TestStageTrackerListsSidelinedItems pins the completeness fix of
@@ -86,6 +88,60 @@ func TestStageTrackerListsSidelinedItems(t *testing.T) {
 	}
 	if pr107 := trackerItem(t, resp, "pr", 107); pr107.Bucket != "filtered" || pr107.BucketReason != "Exempt label" || pr107.Stage != 0 {
 		t.Fatalf("exempt pr107 = %+v", pr107)
+	}
+}
+
+func TestStageTrackerMarksFailedEnumerationCountsStale(t *testing.T) {
+	s, _ := stageTrackerFixture(t, time.Date(2026, 12, 14, 11, 24, 0, 0, time.UTC))
+	get := func(ifNoneMatch string) (issues, prs int, reason, etag string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/stage-tracker", nil)
+		req.Header.Set("If-None-Match", ifNoneMatch)
+		rr := httptest.NewRecorder()
+		s.handleStageTracker(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("stage tracker returned %d: %s", rr.Code, rr.Body.String())
+		}
+		var payload struct {
+			Issues int    `json:"open_issues"`
+			PRs    int    `json:"open_prs"`
+			Reason string `json:"open_counts_stale_reason"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload.Issues, payload.PRs, payload.Reason, rr.Header().Get("ETag")
+	}
+
+	if issues, prs, reason, _ := get(""); issues == 0 || prs == 0 || reason != "" {
+		t.Fatalf("initial good scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
+	}
+
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"console", "hive"}}}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	empty := &github.ActionableResult{
+		TotalByRepo: map[string]github.RepoCounts{"console": {}, "hive": {}},
+	}
+	publish := func(result *github.ActionableResult) {
+		s.UpdateStatus(BuildFrontendStatus(gov.GetState(), result, nil, cfg, nil, gov, nil, nil, t.Context(), nil))
+	}
+
+	// When the first enumeration fails outright, there is no last-good
+	// result to pass to the status builder.
+	publish(nil)
+	_, _, reason, etag := get("")
+	if reason == "" {
+		t.Fatal("a failed scan must not present empty counts as complete")
+	}
+	if _, _, cachedReason, _ := get(""); cachedReason != reason {
+		t.Fatalf("cached response lost or changed the stale reason: %q", cachedReason)
+	}
+
+	// A later successful scan may really be empty. It must clear the
+	// warning and invalidate the browser's cached response even at 0/0.
+	publish(empty)
+	if issues, prs, reason, _ := get(etag); issues != 0 || prs != 0 || reason != "" {
+		t.Fatalf("recovered empty scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
 	}
 }
 

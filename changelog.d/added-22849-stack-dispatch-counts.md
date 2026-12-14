@@ -1,0 +1,1 @@
+- **Stacked-dispatch metrics now count every stacking mode.** Family-sibling promotions and red-main stacked dispatches increment hive_stacked_dispatch_total alongside dependent promotions, so stacking activity is comparable across modes. ([#22849](https://github.com/hivecommons/hive/issues/22849))

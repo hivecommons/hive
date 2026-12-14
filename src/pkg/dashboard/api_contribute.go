@@ -325,6 +325,12 @@ func (s *Server) registerContributeRoutes() {
 	// (only public issue metadata + public PR numbers; no tokens, no PII). Fetched
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
+	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on author /
+	// Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// the fleet snapshot. Public like /triage, but a caller without a
+	// dashboard role sees only the hive's public repositories.
+	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)
 	// Operator eval queue (hivecommons/hive#22339). Owner/read-write only,
 	// enforced IN-HANDLER via requireContributorWrite (the prefix is public).
 	s.mux.HandleFunc("GET /api/contribute/eval/tasks", s.handleContributeEvalTasks)
@@ -1201,6 +1207,24 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		heldCount = s.contributeHub.HeldCount()
 		umbrellaCount, humanOnlyCount = s.contributeHub.ExcludedCounts()
 	}
+	// hivecommons/hive#23606: the hive's own agents holding an issue or PR,
+	// as sanitized rows beside the contributor rows. fleetHiveWork copies
+	// named fields only, so no prompt, pane or token reaches a row, but a
+	// row still names its repo, number and URL. A caller without a dashboard
+	// role therefore only sees rows for the hive's public repositories.
+	var hiveAllow func(string) bool
+	if !s.fleetHiveViewerSeesAllRepos(r) {
+		hiveAllow = s.publicRepos().allows
+	}
+	if hive := s.hiveFleetWork(hiveAllow); len(hive) > 0 {
+		snap.Work = append(snap.Work, hive...)
+		sort.SliceStable(snap.Work, func(i, j int) bool {
+			if snap.Work[i].Repo != snap.Work[j].Repo {
+				return snap.Work[i].Repo < snap.Work[j].Repo
+			}
+			return snap.Work[i].Number < snap.Work[j].Number
+		})
+	}
 	// #7317 item 3: the live pane tail is gated exactly like the stored one on
 	// /api/contribute/runs — see paneTailViewer. The snapshot builds it for
 	// every viewer (it is a bounded copy, cheap) and this boundary decides who
@@ -1291,6 +1315,9 @@ func (s *Server) handleContributeQueue(w http.ResponseWriter, r *http.Request) {
 	if username := s.resolveViewerUsername(r); username != "" {
 		if profile := findContributor(username); profile != nil {
 			personalizeQueueByInterests(queue, profile.LabelInterests)
+			// #23728: mark the rows the assigner would refuse this viewer
+			// and keep them off the top, after the interest float.
+			s.contributeHub.markQueueNotOffered(queue, profile, time.Now())
 			// Echo the viewer's own interests so the Operations tab can render the
 			// editor pre-filled without a second round-trip.
 			resp["interests"] = profile.LabelInterests

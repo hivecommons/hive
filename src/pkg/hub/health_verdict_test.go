@@ -889,3 +889,66 @@ func TestHiveHealthFor_OutputFreshnessLegacyKeepsNoWriteRed(t *testing.T) {
 		t.Fatalf("legacy verdict = %s/%q, want red/no write in 4d", v.State, v.Reason)
 	}
 }
+
+func TestHiveHealthFor_AvailablePlaceholderSuppressesBrokenGitHubApp(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	brokenApp := GitHubAppHealth{
+		Bucket: ghAppBucketBroken,
+		Host:   "github.ibm.com",
+		Detail: "GitHub App not installed on github.ibm.com",
+	}
+
+	// Unassigned vllm-d placeholder (status available, no repos): broken App leg
+	// for the cluster forge must not turn the slot red.
+	avail := RegistryEntry{
+		ID:                "hosted-available-vllmd-260806-6vax",
+		Org:               placeholderOrgPrefix + "vllmd-260806-6vax",
+		ClusterID:         "vllm-d",
+		GitHubHost:        "github.ibm.com",
+		ProvStatus:        statusAvailable,
+		Online:            true,
+		ACMMLevel:         2,
+		GitHubAppRequired: true,
+		GitHubAppState:    "not-installed",
+	}
+	v := hiveHealthFor(avail, okRollup(), brokenApp, 0, now)
+	if v.State == HealthStateRed {
+		t.Fatalf("available placeholder with no repos got red verdict: %+v", v)
+	}
+	if v.State != HealthStateGreen {
+		t.Fatalf("available placeholder verdict = %+v, want green", v)
+	}
+
+	// Same cluster with ForgeUnreachable reported: still not red, and
+	// forgeUnreachableLabel continues to drive the amber nudge.
+	availUnreachable := avail
+	availUnreachable.ForgeUnreachable = true
+	vUnreachable := hiveHealthFor(availUnreachable, okRollup(), brokenApp, 0, now)
+	if vUnreachable.State == HealthStateRed {
+		t.Fatalf("forge-unreachable available placeholder got red verdict: %+v", vUnreachable)
+	}
+	if got := forgeUnreachableLabel(availUnreachable); got != "forge unreachable (github.ibm.com)" {
+		t.Fatalf("forgeUnreachableLabel = %q, want %q", got, "forge unreachable (github.ibm.com)")
+	}
+
+	// Once the slot is assigned and has repositories on the same cluster, the
+	// App check applies again and goes red.
+	assigned := avail
+	assigned.Org = "ibm-org"
+	assigned.Repos = []string{"ibm-org/model-svc"}
+	assigned.PrimaryRepo = "model-svc"
+	assigned.ProvStatus = statusAssigned
+	vAssigned := hiveHealthFor(assigned, okRollup(), brokenApp, 0, now)
+	if vAssigned.State != HealthStateRed || vAssigned.cause != causeAppBroken {
+		t.Fatalf("assigned hive on same cluster = %+v, want red %s", vAssigned, causeAppBroken)
+	}
+
+	// An available entry that already carries repos is not repo-less, so the App
+	// check still applies.
+	availWithRepo := avail
+	availWithRepo.Repos = []string{"ibm-org/model-svc"}
+	vWithRepo := hiveHealthFor(availWithRepo, okRollup(), brokenApp, 0, now)
+	if vWithRepo.State != HealthStateRed || vWithRepo.cause != causeAppBroken {
+		t.Fatalf("available hive with repos = %+v, want red %s", vWithRepo, causeAppBroken)
+	}
+}

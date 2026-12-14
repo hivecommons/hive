@@ -311,7 +311,7 @@ func (f *backfillFetcher) mergedBy(ctx context.Context, repo string, pr *backfil
 func backfillAuthor(pr backfillPR, agentLogins []string) (evidence.Author, string) {
 	login := strings.TrimSpace(pr.User.Login)
 	if meta, ok := ghpkg.ParseAttributionTrailer(pr.Body); ok {
-		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: meta.Agent, Backend: meta.Backend, Model: meta.Model}, authorRuleTrailer
+		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: meta.Agent, Backend: meta.Backend, Model: meta.Model, OrchestratorPlanner: meta.OrchestratorPlannerModel, OrchestratorExecutor: meta.OrchestratorExecutorModel}, authorRuleTrailer
 	}
 	for _, l := range agentLogins {
 		if strings.EqualFold(strings.TrimSpace(l), login) {

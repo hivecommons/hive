@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/crux"
 	cruxconfig "github.com/hivecommons/crux/config"
 
 	"github.com/hivecommons/hive/pkg/attention"
@@ -102,8 +103,7 @@ func (b *boot) githubHoldLabels() []string {
 // cfg: the hive's own pause label, the sentinel alert label and the
 // reporter-trust hold labels.
 func githubHoldLabelsFor(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // openPRLinkGuardTimeout bounds the live open-PR listing behind the
@@ -545,7 +545,7 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 			}
 		}
 		tool, toolVersion := github.ResolveToolVersion(backend)
-		return github.InvocationMeta{
+		meta := github.InvocationMeta{
 			Agent:   agentName,
 			Backend: backend,
 			// bob self-selects (no catalog): requested model is honestly
@@ -559,6 +559,15 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 			// `--version` and the hub heartbeat report.
 			HiveVersion: reportedVersion(),
 		}
+		// An agy Orchestrator id runs a planner and an executor saved in the
+		// agent's agy settings (#23583); read them from the agent HOME, or
+		// record unknown. Only the in-process manager can read that HOME.
+		var readPair func() (crux.AgyOrchestratorPair, bool)
+		if r, ok := b.agentMgr.(agyOrchestratorPairReader); ok && known {
+			readPair = func() (crux.AgyOrchestratorPair, bool) { return r.AgyOrchestratorPair(agentName) }
+		}
+		applyAgyOrchestratorPair(&meta, readPair)
+		return meta
 	})
 	client.SetSelfAuthorizationHoldEnabled(b.selfAuthorizationHoldEnabled)
 	// #11313 label-driven approval: the same live resolver the un-park sweep

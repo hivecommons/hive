@@ -119,6 +119,18 @@ func trailerRunConfig(pr ghpkg.PullRequest) RunConfig {
 		AdvisorModel:  strings.TrimSpace(pr.HiveAdvisor),
 		AdvisorEffort: strings.TrimSpace(pr.HiveAdvisorEffort),
 	})
+	// The agy Orchestrator pair (hivecommons/hive#23577): part of the
+	// grouping identity and label, so Neon+Hydrogen never merges with
+	// Opus+Sonnet in model stats. A recorded "unknown" stays told apart
+	// from a trailer that predates the keys (empty here).
+	rc.OrchestratorPlanner = strings.TrimSpace(pr.HiveOrchestratorPlanner)
+	rc.OrchestratorPlannerEffort = strings.TrimSpace(pr.HiveOrchestratorPlannerEffort)
+	rc.OrchestratorExecutor = strings.TrimSpace(pr.HiveOrchestratorExecutor)
+	rc.OrchestratorExecutorEffort = strings.TrimSpace(pr.HiveOrchestratorExecutorEffort)
+	if rc.OrchestratorPlanner != "" || rc.OrchestratorExecutor != "" ||
+		rc.OrchestratorPlannerEffort != "" || rc.OrchestratorExecutorEffort != "" {
+		rc.ID = runConfigID(rc)
+	}
 	if planner := strings.TrimSpace(pr.HivePrewalkPlanner); planner != "" {
 		rc.Prewalk = RunConfigRole{State: roleStateEnabled, Model: planner, Effort: strings.TrimSpace(pr.HivePrewalkPlannerEffort)}
 		if exec := strings.TrimSpace(pr.HivePrewalkExecutor); exec != "" {
@@ -198,6 +210,8 @@ func runConfigRuntime(rc RunConfig) string {
 		seen[rt] = true
 	}
 	add(rc.ExecutorModel)
+	add(rc.OrchestratorPlanner)
+	add(rc.OrchestratorExecutor)
 	if rc.Prewalk.State == roleStateEnabled {
 		add(rc.Prewalk.Model)
 	}
@@ -330,7 +344,7 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		row.Backends, row.Backend = joinedBackends(st.backends)
 		row.ModelSpellings = sortedModelSpellings(st.spellings)
 		row.Runtime = runConfigRuntime(st.rc)
-		row.Unattributed = row.Model == modelfamily.Unknown
+		row.Unattributed = unattributedStatsModel(row.Model)
 		row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 		row.Score = effectiveModelScore(row.contributeEffectiveModelRow)
 		if sample.ranks(row.contributeEffectiveModelRow) {
@@ -469,7 +483,7 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 				Model: b.Model, Backend: b.Backend, PRs: c.PRs, MergedPRs: c.Merged,
 				FirstPassMerged: c.FirstPassMerged, FirstPassMergeRate: c.FirstPassMergeRate,
 				AvgReviewRounds: c.AvgReviewRounds, AvgFixAttempts: c.AvgFixAttempts,
-				Unattributed: b.Model == modelfamily.Unknown,
+				Unattributed: unattributedStatsModel(b.Model),
 			}
 			row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 			row.setRunStats(runStats[c.ConfigID])

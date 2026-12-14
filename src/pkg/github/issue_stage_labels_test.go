@@ -84,6 +84,9 @@ type issueStageServer struct {
 	// pullRequests marks numbers GET /issues/N reports as pull requests,
 	// with their merged_at ("" = not merged), for the verified-close sweep.
 	pullRequests map[int]string
+	// bodyEdits counts PATCH /issues/N requests that set a body (the
+	// edited body lands in bodies).
+	bodyEdits int
 }
 
 func newIssueStageServer(t *testing.T) *issueStageServer {
@@ -267,10 +270,15 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 			var n int
 			_, _ = sscanIssue(rest, &n)
 			var body struct {
-				State       string `json:"state"`
-				StateReason string `json:"state_reason"`
+				State       string  `json:"state"`
+				StateReason string  `json:"state_reason"`
+				Body        *string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Body != nil {
+				s.bodies[n] = *body.Body
+				s.bodyEdits++
+			}
 			if body.State == "closed" && s.closeFails[n] {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -1983,4 +1991,29 @@ func TestSyncIssueStageLabels_HeldParentFallIsProgressNotRegression(t *testing.T
 			t.Fatalf("comments = %q, want the one stage-regression note", fake.commentBodies[64])
 		}
 	})
+}
+
+// TestIsRFCTitleSkipsFilerTag pins hivecommons/hive#23558: CreateIssue
+// prefixes the filer tag, so an RFC published from the dashboard is titled
+// "[dashboard] RFC: ..." and must still stage 018 by its title.
+func TestIsRFCTitleSkipsFilerTag(t *testing.T) {
+	cases := []struct {
+		title string
+		want  bool
+	}{
+		{"[dashboard] RFC: x", true},
+		{"[dashboard] [RFC] sidebar group reorder", true},
+		{"[Dashboard] 📝 RFC: sidebar group reorder", true},
+		{"[RFC] v6 agent runtime", true},
+		{"RFC: v6 agent runtime", true},
+		{"[dashboard] Reorder the sidebar groups", false},
+		{"[dashboard] Fix the RFC: parser", false},
+		{"[dashboard]RFC: no space after the tag", false},
+		{"[two words] RFC: not a filer tag", false},
+	}
+	for _, tc := range cases {
+		if got := isRFCTitle(tc.title); got != tc.want {
+			t.Errorf("isRFCTitle(%q) = %v; want %v", tc.title, got, tc.want)
+		}
+	}
 }

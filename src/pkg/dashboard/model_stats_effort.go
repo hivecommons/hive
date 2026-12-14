@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/crux"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/modelfamily"
 )
 
 // verifiedEffortDefault bounds a Copilot SDK default by successful catalog
@@ -115,6 +116,23 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		projected[i].RunConfig = &rc
 		projected[i].Effort, projected[i].EffortSource = effort, source
 	}
+	// Router aliases (#23362): rank by the resolved upstream, or keep an
+	// unresolved alias in its own bucket. Copies only; stored runs untouched.
+	// The split and configuration rows key on RunConfig.ExecutorModel, which
+	// a contributor run records as the alias, so that copy is rewritten too.
+	for i, rec := range projected {
+		statsModel := routerAliasStatsModel(rec)
+		projected[i].Model = statsModel
+		if rec.RunConfig == nil || statsModel == rec.Model {
+			continue
+		}
+		rc := *rec.RunConfig
+		if strings.EqualFold(strings.TrimSpace(rc.ExecutorModel), strings.TrimSpace(rec.Model)) {
+			rc.ExecutorModel = statsModel
+			rc = rc.finalize()
+			projected[i].RunConfig = &rc
+		}
+	}
 	// Match the effort split's PR numerator to its producing run. A trailer
 	// alone cannot prove when a CLI started, so it cannot infer a default.
 	byPR := map[string]TaskRunRecord{}
@@ -143,6 +161,14 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 			prCopies[i].HiveEffort = rc.ExecutorEffort
 		}
 	}
+	// The PR trailer carries only the alias; its producing run knows whether
+	// that alias resolved (#23362), or whether the hub was told where its
+	// model came from at all (#23794).
+	for i, pr := range prCopies {
+		if rec, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; ok && unconcreteModelSource(rec.ModelSource) {
+			prCopies[i].HiveModel = routerAliasStatsModel(rec)
+		}
+	}
 	return prCopies, projected
 }
 
@@ -155,4 +181,55 @@ func modelStatsEffortLabel(effort string, inferredRuns int) string {
 		return effort + " · default"
 	}
 	return effort
+}
+
+// modelStatsUnresolvedAlias is the model id of the bucket that holds runs
+// whose model is a router alias with no recorded upstream
+// (hivecommons/hive#23356, #23362). It is its own bucket and never a
+// concrete model: an alias name says nothing about the model that answered.
+const modelStatsUnresolvedAlias = "router-alias-unresolved"
+
+// modelStatsUnknownSource is the model id of the bucket that holds runs whose
+// relay sent no recognized model_source (hivecommons/hive#23794): the hub
+// stored "unknown", so the model name is not evidence of a concrete model
+// (an older relay reports a router alias this way). Runs recorded before the
+// hub stored provenance at all carry an empty source and keep their model.
+const modelStatsUnknownSource = "model-source-unknown"
+
+// unattributedStatsModel reports whether a canonical model id names no
+// concrete model, so its row is listed but never ranked.
+func unattributedStatsModel(model string) bool {
+	return model == modelfamily.Unknown || model == modelStatsUnresolvedAlias || model == modelStatsUnknownSource
+}
+
+// unconcreteModelSource reports whether a stored model_source means the
+// reported model is not a concrete model: a router alias, or a source the hub
+// recorded as unknown. An empty source (a record older than the field) is not.
+func unconcreteModelSource(source string) bool {
+	if strings.TrimSpace(source) == "" {
+		return false
+	}
+	switch normalizeModelSource(source) {
+	case modelSourceRouterAlias, modelSourceUnknown:
+		return true
+	}
+	return false
+}
+
+// routerAliasStatsModel is the model a run counts under in rankings. A router
+// alias with a recorded upstream counts under that resolved model; one without
+// goes to the unresolved bucket. A run whose stored source is unknown goes to
+// the unknown-source bucket (#23794). Any other run keeps its reported model.
+// The source is read as stored, never inferred from the alias spelling.
+func routerAliasStatsModel(rec TaskRunRecord) string {
+	if !unconcreteModelSource(rec.ModelSource) {
+		return rec.Model
+	}
+	if normalizeModelSource(rec.ModelSource) == modelSourceUnknown {
+		return modelStatsUnknownSource
+	}
+	if resolved := strings.TrimSpace(rec.ResolvedModel); resolved != "" {
+		return resolved
+	}
+	return modelStatsUnresolvedAlias
 }

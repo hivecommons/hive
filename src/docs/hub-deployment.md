@@ -305,8 +305,8 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   its PVC. When another process holds the lock at boot, the hub retries the
   open with doubling backoff for up to `HIVE_HUB_CUSTOMER_STORE_LOCK_WAIT`
   (default `2m`; `0` means one attempt), logging
-  `hub customer store: colony.db locked by another process; retrying` on each
-  try, and stays in `json` only if the lock is still held after that
+  `hub customer store: colony.db locked by another process; retrying` at Warn
+  on the first try and at Debug on repeats, and stays in `json` only if the lock is still held after that
   ([#20103](https://github.com/hivecommons/hive/issues/20103)). A boot can
   wait up to the setting plus one 5-second attempt. The open runs before the
   hub serves HTTP, so the pod is not Ready while it waits: give the hub a
@@ -589,7 +589,7 @@ counters at `GET /api/ask/stats`.
 
 ### Reserved `byo-` hive IDs (credential fence)
 
-Hive IDs that start with `byo-` are reserved for hives that their owners run and register themselves ([#18060](https://github.com/hivecommons/hive/issues/18060)). A hub lists such a hive as directory metadata only, so its heartbeat response never carries hub-held credentials or management actions, whatever key the spoke authenticated with. The hub withholds these fields: the GitHub App config (including cluster, secondary and webhook relay keys), the pending gateway, the claimed project config, the cluster ID, the authorized-user list, visibility, upgrade and branch-switch instructions, the upgrade announcement and policy, spoke restarts, agent-restart resets, fleet-breaker instructions, and self-experiment flags. Display-only data such as admin banners still flows. When the fence withholds a field, the hub logs `heartbeat: credential fence withheld fields from self-service hive` with the field names, never the values. Do not give an operator-provisioned hive a `byo-` ID.
+Hive IDs that start with `byo-` are reserved for hives that their owners run and register themselves ([#18060](https://github.com/hivecommons/hive/issues/18060)). A hub lists such a hive as directory metadata only, so its heartbeat response never carries hub-held credentials or management actions, whatever key the spoke authenticated with. The hub withholds these fields: the GitHub App config (including cluster, secondary and webhook relay keys), the pending gateway, the claimed project config, the cluster ID, the authorized-user list, upgrade and branch-switch instructions, the upgrade announcement and policy, spoke restarts, agent-restart resets, fleet-breaker instructions, and self-experiment flags. Display-only data such as admin banners still flows, and so does the public-directory flag (`IsPublic`): its value comes from the owner's own choice on the hub record, not from hub policy. When the fence withholds a field, the hub logs `heartbeat: credential fence withheld fields from self-service hive` with the field names, never the values. Do not give an operator-provisioned hive a `byo-` ID.
 
 ### Self-service registration
 

@@ -10,6 +10,15 @@
     const SESSIONS_POLL_MS = 5000;
     const SESSIONS_LOG_POLL_MS = 3000;
     const SESSIONS_LOG_LINES = 500;
+    // View as text asks for the most the log API returns (sessionsLogMaxLines
+    // in api_sessions.go), so a spec that spans many screens fits in one view.
+    const SESSIONS_TEXT_VIEW_LINES = 5000;
+    // How to copy out of the live terminal (#23444). The CLI owns the mouse, so
+    // a plain drag is its own selection, which it copies with an OSC 52 escape
+    // that tmux drops for sessions (set-clipboard off: a session must never
+    // write a viewer's clipboard). xterm.js forces its own selection with Shift,
+    // or on macOS with Option (enabled by the terminal clipboard script).
+    const SESSIONS_COPY_HINT = 'To copy, hold Shift (Option ⌥ on macOS) while you drag to select, then press Ctrl+Shift+C (⌘C on macOS). A plain drag is the CLI\'s own selection and does not reach your clipboard. For more than one screen, use View as text.';
     const SESSIONS_ASSERTION_RENEW_MS = 600000;
     const SESSIONS_TMUX_PREFIX = 'hive-sess-';
     const SESSIONS_UNGROUPED = '';
@@ -92,6 +101,19 @@
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
+    // SESSIONS_PUBLISH_HANDOVER_SCHEMA is the same JSON as
+    // sessionPublishHandoverExample in api_sessions_guidance.go, and must stay
+    // valid as written (#23702). \u003c keeps a literal comment opener out of
+    // the page's script.
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
+    const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_KINDS = [
+      { value: 'rfc', label: 'RFC (needs approval before work)' },
+      { value: 'feature', label: 'Feature issue (worked once published)' }
+    ];
+    function sessionsPublishKind(kind) { return kind === 'feature' ? 'feature' : 'rfc'; }
+    function sessionsPublishKindLabel(kind) { return sessionsPublishKind(kind) === 'feature' ? 'Feature issue' : 'RFC'; }
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -117,10 +139,36 @@
     function sessionsExistingGroups(sessions) {
       return sessionsGroupSessions(sessions).map(function(g) { return g.group; }).filter(Boolean);
     }
+    // The wanted tab while it exists. Once it is gone (closed, deleted, or a
+    // stale id), prefer a live session so the view never silently lands on
+    // an ended one (whose Start again could then be mistaken for New session);
+    // with nothing live, select none and the pane says so. With nothing
+    // wanted at all, the first session is fine.
     function sessionsPickSelected(sessions, wanted) {
-      const list = sessions || [];
-      if (wanted && list.some(function(s) { return s && s.id === wanted; })) return wanted;
-      return list.length && list[0] ? list[0].id : '';
+      const list = (sessions || []).filter(Boolean);
+      if (wanted && list.some(function(s) { return s.id === wanted; })) return wanted;
+      const live = list.find(function(s) { return sessionsIsLive(s); });
+      if (live) return live.id;
+      if (wanted) return '';
+      return list.length ? list[0].id : '';
+    }
+    // What to say when the tab being viewed left the list without the user
+    // deleting it here ('' when nothing needs saying), so a switch of tab is
+    // never silent.
+    function sessionsSelectionGoneText(prev, sessions, next) {
+      if (!prev || !prev.id || prev.status === SESSIONS_STATUS_DELETING) return '';
+      const list = (sessions || []).filter(Boolean);
+      if (list.some(function(s) { return s.id === prev.id; })) return '';
+      const gone = 'Session ' + (prev.name || prev.id) + ' is no longer listed';
+      const to = list.find(function(s) { return s.id === next; });
+      return to ? gone + '; now showing ' + (to.name || to.id) + '.' : gone + '. Pick a tab or start a new session.';
+    }
+    // Start again copies these settings from the ended session; the confirm
+    // dialog names each of them (sharing especially) before anything starts.
+    function sessionsRestartText(s) {
+      const share = s.shared ? 'shared with the team (read-write users can watch and type)' : 'private to you and the hive owners';
+      return 'This creates a new ' + (s.vendor || 'CLI') + ' session copying this ended session\'s settings: name ' + (s.name || s.id)
+        + ', ' + (s.group ? 'group ' + s.group : 'no group') + ', ' + share + '. The ended session and its scrollback stay. To choose different settings, use + New session instead.';
     }
     // Flat tab order as rendered (group order, then session order), used for arrow keys.
     function sessionsTabOrder(sessions, collapsed, selected) {
@@ -152,6 +200,12 @@
       if (session.status === SESSIONS_STATUS_FAILED) return 'failed';
       if (session.status === SESSIONS_STATUS_DELETING) return 'deleting';
       return 'terminal';
+    }
+    // A running session whose terminal handoff failed in this browser shows
+    // the read-only scrollback until the user retries or re-selects its tab.
+    function sessionsPaneMode(role, session, frameFailed) {
+      const mode = sessionsViewMode(role, session);
+      return mode === 'terminal' && frameFailed ? 'scrollback' : mode;
     }
     // Send (and upload) need a write role; the read role only watches.
     function sessionsCanSend(role, session) {
@@ -185,6 +239,27 @@
     function sessionsQueuedToast(name, queued) {
       const pos = Number(queued && queued.position) || 1;
       return pos <= 1 ? 'Sent to ' + name + ' (delivered when the prompt is idle).' : 'Queued for ' + name + ' at position ' + pos + '.';
+    }
+    // A queued send the hive popped without typing it (queue.undelivered,
+    // #23430): "dropped" (no idle prompt) or "failed" (typing it failed).
+    function sessionsUndeliveredText(u) {
+      const what = (u && u.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(u && u.bytes) || 0);
+      return (u && u.outcome === 'dropped' ? 'Dropped' : 'Not delivered') + ': ' + what + (u && u.reason ? ' (' + u.reason + ')' : '');
+    }
+    // Toasts for your own undelivered sends not toasted before in this tab;
+    // seen (an object keyed by session id and item id) is updated in place.
+    function sessionsUndeliveredToasts(sessions, seen) {
+      const out = [];
+      (sessions || []).forEach(function(s) {
+        const list = (s && s.queue && Array.isArray(s.queue.undelivered)) ? s.queue.undelivered : [];
+        list.forEach(function(u) {
+          const key = s.id + ':' + (u && u.id);
+          if (!u || !u.mine || seen[key]) return;
+          seen[key] = true;
+          out.push(sessionsUndeliveredText(u) + ' in ' + (s.name || s.id) + '. Send it again if it is still needed.');
+        });
+      });
+      return out;
     }
     // Running and preparing sessions both hold (or are about to hold) a slot.
     function sessionsIsLive(s) {
@@ -305,14 +380,19 @@
       if (n.length > SESSIONS_PUBLISH_NAME_MAX || !SESSIONS_PUBLISH_NAME_PATTERN.test(n)) return 'Use letters, digits, dot, dash or underscore (up to ' + SESSIONS_PUBLISH_NAME_MAX + ' characters), starting with a letter or digit.';
       return true;
     }
-    // One line for the toast from the 201 {publish: {repo, push, rfc, children}}.
+    // One line for the toast from the 201 {publish: {repo, push, rfc, children, labels, labels_missing}}.
     function sessionsPublishResultText(pub) {
       const p = pub || {};
       const children = Array.isArray(p.children) ? p.children.length : 0;
+      const labels = Array.isArray(p.labels) ? p.labels : [];
+      const missing = Array.isArray(p.labels_missing) ? p.labels_missing : [];
+      const noun = sessionsPublishKind(p.kind) === 'feature' ? 'feature issue' : 'RFC';
       const filed = [];
-      if (p.rfc && p.rfc.number) filed.push('RFC #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
+      if (p.rfc && p.rfc.number) filed.push(noun + ' #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
       if (children) filed.push(children + ' child issue' + (children === 1 ? '' : 's'));
       let text = 'Published to ' + (p.repo || 'the session\'s repository') + (filed.length ? ': ' + filed.join(' and ') : '');
+      if (labels.length) text += '; labelled ' + labels.join(', ');
+      if (missing.length) text += '; not in the repository, so left off: ' + missing.join(', ');
       if (p.push && p.push.branch) text += '; pushed ' + p.push.branch;
       return text + '.';
     }
@@ -322,7 +402,27 @@
       const repo = ws && ws.repo ? String(ws.repo) : '';
       const path = ws && ws.path ? String(ws.path) : '';
       if (!repo) return 'No workspace repo is configured; sessions start in an empty directory.';
-      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', shared by every session on this hive.';
+      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', one persistent clone per repository.';
+    }
+    // The repositories a new session may open in (GET /api/sessions ->
+    // workspace.repos, #23446): the configured default plus the hive's
+    // managed project repos. Empty when the hive offers none.
+    function sessionsWorkspaceRepos(ws) {
+      const repos = ws && Array.isArray(ws.repos) ? ws.repos : [];
+      return repos.filter(function(r) { return r && typeof r === 'string'; });
+    }
+    // The New-session form's repository row: a picker over the offered
+    // repos (defaulting to the configured workspace repo) when there are
+    // any, else the plain workspace note.
+    function sessionsRepoFieldHtml(ws) {
+      const repos = sessionsWorkspaceRepos(ws);
+      if (!repos.length) {
+        return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
+      }
+      const def = ws && ws.repo ? String(ws.repo) : '';
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" data-ux-tier="beginner" class="campaigns-input">'
+        + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
+        + '</select></div>';
     }
     function sessionsSessionWorkspace(s) {
       return s ? { repo: s.workspace_repo || '', path: s.workspace || '' } : {};
@@ -332,6 +432,57 @@
       return '/terminal/?arg=' + encodeURIComponent(sessionsTmuxName(id)) + (code ? '&code=' + encodeURIComponent(code) : '');
     }
     function sessionsIsEnabled() { return window._sessionsEnabled === true; }
+    // Polling re-renders the toolbar and every pane header. A region is
+    // rewritten only when its markup changed, so it does not flash or lose
+    // hover, tooltips and scroll every tick; a region holding an open <details>
+    // menu waits until the menu closes (a later render catches it up).
+    // Returns whether it wrote.
+    const _sessionsRegionHtml = new WeakMap();
+    function sessionsPatchRegion(el, html) {
+      if (!el || _sessionsRegionHtml.get(el) === html) return false;
+      if (el.querySelector('details[open]')) return false;
+      el.innerHTML = html;
+      _sessionsRegionHtml.set(el, html);
+      return true;
+    }
+    // Run write(), then put focus that was inside el and got dropped by the
+    // rewrite back on the same control: by id, else by position.
+    const SESSIONS_FOCUSABLE = 'button, summary, input, select, textarea, a[href]';
+    function sessionsKeepFocus(el, doc, write) {
+      const active = doc.activeElement;
+      const inside = !!(el && active && active !== el && el.contains(active));
+      const id = inside ? active.id || '' : '';
+      const at = inside ? Array.prototype.indexOf.call(el.querySelectorAll(SESSIONS_FOCUSABLE), active) : -1;
+      write();
+      if (!inside || el.contains(active)) return;
+      const next = (id && doc.getElementById(id)) || el.querySelectorAll(SESSIONS_FOCUSABLE)[at];
+      if (next && next.focus) next.focus();
+    }
+    // The New session form's field values by id, so a rewrite (a CLI became
+    // available, a group appeared) keeps what the user already entered.
+    function sessionsFormValues(form) {
+      const values = {};
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (f.id) values[f.id] = f.type === 'checkbox' ? f.checked : f.value;
+      });
+      return values;
+    }
+    // A forgotten open ⋯ menu would hold its pane header stale indefinitely,
+    // so a click anywhere outside it closes it and lets the header update.
+    function sessionsCloseMenuOnOutsideClick(e) {
+      document.querySelectorAll('.sessions-pane-header details.sessions-menu[open]').forEach(function(d) {
+        if (!d.contains(e.target)) d.open = false;
+      });
+    }
+    function sessionsRestoreFormValues(form, values) {
+      Array.prototype.forEach.call(form.querySelectorAll('input, select, textarea'), function(f) {
+        if (!f.id || !Object.prototype.hasOwnProperty.call(values, f.id)) return;
+        const v = values[f.id];
+        if (f.type === 'checkbox') f.checked = !!v;
+        // A CLI that is no longer offered stays unselected rather than blank.
+        else if (f.tagName !== 'SELECT' || Array.prototype.some.call(f.options, function(o) { return o.value === v; })) f.value = v;
+      });
+    }
     // ── Voice notes helpers (unit-tested with a fake SpeechRecognition) ──
     function sessionsVoiceCtor(win) {
       if (!win) return null;
@@ -426,6 +577,7 @@
       if (!resp.ok || data.ok === false) {
         const err = new Error(data.error || ('HTTP ' + resp.status));
         err.status = resp.status;
+        err.data = data;
         throw err;
       }
       return data;
@@ -438,11 +590,24 @@
         _sessionsUser = data.user || '';
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
+    const _sessionsUndeliveredSeen = {};
+    // Polls and action reloads overlap. Each load takes a request number and
+    // a response is dropped only once a newer one has been applied, so an
+    // older list never lands over a newer one; a slow response is still
+    // applied when nothing newer has landed, so the list cannot starve.
+    let _sessionsLoadSeq = 0;
+    let _sessionsAppliedSeq = 0;
     async function loadSessions() {
+      const seq = ++_sessionsLoadSeq;
+      let prevSelected = null;
       try {
         const resp = await fetch(SESSIONS_API, { headers: sessionsHeaders(false), credentials: 'same-origin', cache: 'no-store' });
+        if (seq < _sessionsAppliedSeq) return;
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
+        if (seq < _sessionsAppliedSeq) return;
+        _sessionsAppliedSeq = seq;
+        prevSelected = sessionsSelectedSession();
         _sessionsData = {
           enabled: data.enabled === true,
           sessions: Array.isArray(data.sessions) ? data.sessions : [],
@@ -452,17 +617,24 @@
           publish: data.publish === true,
         };
       } catch (e) {
-        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
-        else return;
+        if (seq < _sessionsAppliedSeq || _sessionsLoaded) return;
+        _sessionsAppliedSeq = seq;
+        _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
       }
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
       _sessionsLoaded = true;
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
-      if (!_sessionsRole) await sessionsLoadRole();
+      if (!_sessionsRole) {
+        await sessionsLoadRole();
+        if (seq < _sessionsAppliedSeq) return;
+      }
       sessionsSettleDeletes(_sessionsData.sessions);
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
+      const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);
+      if (goneText) showToast(goneText, 'info');
+      sessionsUndeliveredToasts(_sessionsData.sessions, _sessionsUndeliveredSeen).forEach(function(msg) { showToast(msg, 'error'); });
       renderSessions();
     }
     // Deep link: #section-sessions-section?session=<id> opens the section
@@ -558,18 +730,36 @@
         + '<datalist id="sessions-group-list">' + groups.map(function(g) { return '<option value="' + esc(g) + '"></option>'; }).join('') + '</datalist></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-vendor">CLI</label><select id="sessions-new-vendor" class="campaigns-input">'
         + vendors.map(function(v) { return '<option value="' + esc(v.id) + '">' + esc(v.label || v.id) + '</option>'; }).join('') + '</select></div>'
+        + '<div class="sessions-form-row"><label for="sessions-new-output">Output</label><select id="sessions-new-output" class="campaigns-input">'
+        + SESSIONS_PUBLISH_KINDS.map(function(k) { return '<option value="' + esc(k.value) + '">' + esc(k.label) + '</option>'; }).join('') + '</select></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-shared">Share</label><input id="sessions-new-shared" type="checkbox"> <span>Let the team watch and type (read-write users)</span></div>'
-        + '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(_sessionsData.workspace)) + '</span></div>'
+        + sessionsRepoFieldHtml(_sessionsData.workspace)
         + '<div class="sessions-form-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsCreate">Start session</button>'
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
     }
-    function sessionsToolbarHtml() {
-      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
-      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions">' + sessionsTabsHtml() + '</div>'
+    // The toolbar shell; the tab strip (#sessions-tabs) and the form
+    // (#sessions-new) are filled as regions of their own by sessionsRenderChrome.
+    function sessionsToolbarHtml(can, formOpen) {
+      return '<div class="sessions-toolbar"><div id="sessions-tabs" class="sessions-tabs" role="tablist" aria-label="Inception (spek) sessions"></div>'
         + (typeof inboxRecordShortcutHtml === 'function' ? inboxRecordShortcutHtml() : '')
-        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsToggleNew"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
-        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (_sessionsNewOpen && can.ok ? '' : ' hidden') + '>' + (_sessionsNewOpen && can.ok ? sessionsNewFormHtml() : '') + '</div>';
+        + '<button type="button" class="hv-btn btn-primary btn-sm sessions-new-btn" data-action="sessionsOpenNew" aria-controls="sessions-new" aria-expanded="' + (formOpen ? 'true' : 'false') + '" data-ux-tier="intermediate"' + (can.ok ? '' : ' disabled title="' + esc(can.reason) + '"') + '>+ New session</button></div>'
+        + '<div id="sessions-new" class="sessions-new" role="group" aria-label="New session"' + (formOpen ? '' : ' hidden') + '></div>';
+    }
+    function sessionsRenderChrome(chrome) {
+      const can = sessionsCanCreate(_sessionsRole, _sessionsData);
+      const formOpen = _sessionsNewOpen && can.ok;
+      sessionsKeepFocus(chrome, document, function() {
+        // Read the form before the shell patch: a shell rewrite replaces
+        // #sessions-new with an empty element and would lose the values.
+        const prev = document.getElementById('sessions-new');
+        const values = prev ? sessionsFormValues(prev) : {};
+        sessionsPatchRegion(chrome, sessionsToolbarHtml(can, formOpen));
+        sessionsPatchRegion(document.getElementById('sessions-tabs'), sessionsTabsHtml());
+        const form = document.getElementById('sessions-new');
+        if (!form) return;
+        if (sessionsPatchRegion(form, formOpen ? sessionsNewFormHtml() : '')) sessionsRestoreFormValues(form, values);
+      });
     }
     // The keyboard button and the "watching" badge of a running session.
     function sessionsKeyboardHtml(s) {
@@ -582,7 +772,7 @@
         const holder = s.keyboard_holder ? ' from ' + s.keyboard_holder : '';
         return '<button type="button" class="hv-btn btn-primary btn-sm sessions-keyboard-btn" data-action="sessionsKeyboard" data-arg0="' + esc(s.id) + '" data-arg1="' + SESSIONS_KEYBOARD_TAKE + '" title="Take the keyboard' + esc(holder) + '; their terminal becomes read-only">Take keyboard</button>';
       }
-      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching · you have the keyboard? no</span>';
+      return '<span class="sessions-watching" title="Your role can watch this session but not type into it">watching (read-only)</span>';
     }
     function sessionsHeaderHtml(s) {
       const canManage = sessionsRoleCanWrite(_sessionsRole);
@@ -603,7 +793,7 @@
           + closeItem + '</div></details>'
         : '';
       return '<div class="sessions-pane-head"><span class="sessions-pane-title">' + esc(s.name || s.id) + '</span>'
-        + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + '</span>'
+        + '<span class="sessions-pane-meta" title="' + esc(sessionsWorkspaceLabel(sessionsSessionWorkspace(s))) + '">' + esc(s.vendor || '') + ' · started by ' + esc(s.creator || 'unknown') + (s.group ? ' · ' + esc(s.group) : '') + (s.workspace_repo ? ' · ' + esc(s.workspace_repo) : '') + ' · ' + esc(sessionsPublishKindLabel(s.output)) + '</span>'
         + presence + sessionsStartupHtml(s)
         + '<span class="sessions-attached sessions-pane-attached" title="' + esc(SESSIONS_TYPING_NOTE) + '">' + attached + ' attached</span>' + sessionsKeyboardHtml(s) + menu + '</div>';
     }
@@ -611,8 +801,13 @@
     function sessionsQueueHtml(s) {
       const q = (s && s.queue) || {};
       const items = Array.isArray(q.items) ? q.items : [];
-      if (!items.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
-      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite"><div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>'
+      const undelivered = Array.isArray(q.undelivered) ? q.undelivered : [];
+      if (!items.length && !undelivered.length) return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" hidden></div>';
+      return '<div class="sessions-queue" id="sessions-queue-' + esc(s.id) + '" aria-live="polite">'
+        + undelivered.map(function(u) {
+          return '<div class="sessions-queue-item sessions-queue-undelivered' + (u.mine ? ' mine' : '') + '" data-outcome="' + esc(u.outcome || '') + '"><span class="sessions-queue-user">' + esc(u.user || '') + '</span><span class="sessions-queue-state">' + esc(sessionsUndeliveredText(u)) + '</span></div>';
+        }).join('')
+        + (items.length ? '<div class="sessions-queue-title">' + items.length + ' queued' + (q.position ? ' · yours is #' + q.position : '') + '</div>' : '')
         + items.map(function(it, i) {
           const what = (it.submit ? 'send and run' : 'send') + ' · ' + sessionsFormatBytes(Number(it.bytes) || 0);
           const state = it.delivering ? '<span class="sessions-queue-state">delivering…</span>' : '';
@@ -653,8 +848,15 @@
       const run = pane.querySelector('.sessions-send-run-btn');
       if (run) run.textContent = sessionsQueueLabel('Send and run', s.queue);
     }
+    // Under every live terminal, for every role: how to copy out of it, and a
+    // plain-text view of the scrollback for content longer than a screen.
+    function sessionsCopyHintHtml(s) {
+      return '<div class="sessions-copy-hint"><span class="sessions-note">' + esc(SESSIONS_COPY_HINT) + '</span>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm sessions-view-text-btn" data-ux-tier="beginner" data-action="sessionsViewText" data-arg0="' + esc(s.id) + '"'
+        + ' title="Open the session\'s scrollback as plain text you can select, copy or save">View as text</button></div>';
+    }
     function sessionsPaneBodyHtml(s, mode) {
-      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsInputBarHtml(s);
+      if (mode === 'terminal') return '<div class="sessions-terminal" data-terminal-host="' + esc(s.id) + '"></div>' + sessionsCopyHintHtml(s) + sessionsInputBarHtml(s);
       const can = sessionsRoleCanWrite(_sessionsRole);
       if (mode === 'preparing') {
         return '<div class="sessions-status sessions-status-preparing" role="status" aria-live="polite"><span class="sessions-spinner" aria-hidden="true"></span>'
@@ -678,19 +880,20 @@
       if (mode === 'ended') {
         const failedResume = s.error ? ' ' + sessionsStatusText(s) : '';
         const idAttr = esc(s.id);
-        const restartBtn = function(cls) { return ' <button type="button" class="hv-btn ' + cls + ' btn-sm" data-action="sessionsRestart" data-arg0="' + idAttr + '">Start again</button>'; };
+        const restartBtn = function(cls) { return ' <button type="button" class="hv-btn ' + cls + ' btn-sm" data-action="sessionsRestart" data-arg0="' + idAttr + '" title="' + esc(sessionsRestartText(s)) + '">Start again…</button>'; };
         let actions = '';
         let lead = 'This session has ended (the hive restarted or the process exited). Scrollback below is the last output.';
         if (s.resumable) {
           actions = can ? ' <button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsResume" data-arg0="' + idAttr + '">Resume</button>' + restartBtn('btn-secondary') : '';
         } else {
           // The CLI left no conversation to continue, so Resume would only 409.
-          lead = 'This session has ended and cannot be resumed (the CLI left no conversation to continue). Start again opens a fresh ' + (s.vendor || 'CLI') + ' session with the same name and group; the scrollback below stays.';
-          actions = can ? restartBtn('btn-primary') : '';
+          lead = 'This session has ended and cannot be resumed (the CLI left no conversation to continue). Start again opens a fresh ' + (s.vendor || 'CLI') + ' session with the same name, group and sharing (you confirm first); the scrollback below stays.';
+          actions = can ? restartBtn('btn-secondary') : '';
         }
         note = deleteFailed + '<div class="sessions-note">' + esc(lead) + esc(failedResume) + actions + '</div>';
       } else {
-        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.</div>';
+        note = '<div class="sessions-note">The live terminal could not be opened, so you see a read-only scrollback that refreshes every few seconds.'
+          + ' <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsRetryTerminal" data-arg0="' + esc(s.id) + '">Retry terminal</button></div>';
       }
       return note + '<pre class="sessions-log" id="sessions-log-' + esc(s.id) + '" tabindex="0" aria-label="Session scrollback">Loading scrollback…</pre>';
     }
@@ -698,7 +901,7 @@
       const host = document.getElementById('sessions-panes');
       if (!host) return null;
       let pane = document.getElementById('sessions-pane-' + s.id);
-      const mode = sessionsViewMode(_sessionsRole, s) === 'terminal' && _sessionsFrameFailed[s.id] ? 'scrollback' : sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (pane && pane.getAttribute('data-mode') !== mode) {
         // Mode changed (ended, resumed, role change): rebuild this pane only.
         delete _sessionsFrames[s.id];
@@ -716,7 +919,7 @@
         host.appendChild(pane);
       }
       const head = pane.querySelector('.sessions-pane-header');
-      if (head) head.innerHTML = sessionsHeaderHtml(s);
+      if (head) sessionsKeepFocus(head, document, function() { sessionsPatchRegion(head, sessionsHeaderHtml(s)); });
       if (mode === 'terminal') { sessionsRefreshQueueUI(s); sessionsSyncKeyboardFrame(s); }
       return pane;
     }
@@ -746,16 +949,16 @@
       if (!root) {
         panel.innerHTML = '<div id="sessions-root" class="sessions-root"><div id="sessions-chrome"></div><div id="sessions-empty" class="sessions-note" hidden></div><div id="sessions-panes" class="sessions-panes"></div></div>';
         root = document.getElementById('sessions-root');
+        root.addEventListener('click', sessionsCloseMenuOnPick);
+        document.addEventListener('click', sessionsCloseMenuOnOutsideClick);
       }
       // Re-render only the chrome so live iframes and a half-typed input survive polling.
-      const chrome = document.getElementById('sessions-chrome');
-      const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs') ? (document.activeElement.id || '') : '';
       const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-new');
-      if (!typing) chrome.innerHTML = sessionsToolbarHtml();
-      if (focusId) { const f = document.getElementById(focusId); if (f) f.focus(); }
+      if (!typing) sessionsRenderChrome(document.getElementById('sessions-chrome'));
       const empty = document.getElementById('sessions-empty');
       empty.hidden = sessions.length > 0;
       empty.textContent = sessions.length ? '' : 'No sessions yet. Start one with “New session” to run a CLI agent here; everyone on this hive can watch or join it.';
+      if (sessions.length && !sessionsSelectedSession()) { empty.hidden = false; empty.textContent = 'No session selected. Pick a tab above, or start one with “New session”.'; }
       const liveIds = {};
       sessions.forEach(function(s) { liveIds[s.id] = true; sessionsEnsurePane(s); });
       Array.prototype.forEach.call(document.querySelectorAll('#sessions-panes .sessions-pane'), function(pane) {
@@ -764,6 +967,13 @@
       });
       sessionsShowSelected();
       sessionsSyncPreparingPoll(sessions);
+    }
+    // A pane header with an open ⋯ menu is not re-rendered, so picking an item
+    // closes the menu: the header then shows the outcome (a rename, a close).
+    function sessionsCloseMenuOnPick(e) {
+      const item = e.target && e.target.closest ? e.target.closest('.sessions-pane-header .sessions-menu-items button') : null;
+      const menu = item ? item.closest('details') : null;
+      if (menu) menu.open = false;
     }
     // Poll faster while any session is preparing, so the tab turns into a
     // terminal (or shows its failure) within seconds of the start finishing,
@@ -785,9 +995,9 @@
       });
       const s = sessionsSelectedSession();
       if (!s) { sessionsStopLogPoll(); return; }
-      const mode = sessionsViewMode(_sessionsRole, s);
+      const mode = sessionsPaneMode(_sessionsRole, s, _sessionsFrameFailed[s.id]);
       if (mode === 'preparing' || mode === 'failed' || mode === 'deleting') { sessionsStopLogPoll(); return; }
-      if (mode === 'terminal' && !_sessionsFrameFailed[s.id]) { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
+      if (mode === 'terminal') { sessionsStopLogPoll(); sessionsAttachTerminal(s); } else sessionsStartLogPoll();
     }
 
     // ── Terminal iframe (lazy, kept alive when hidden) ──
@@ -852,6 +1062,28 @@
         if (atBottom) el.scrollTop = el.scrollHeight;
       } catch (e) { el.textContent = 'Could not load scrollback: ' + e.message; }
     }
+    // A running session's scrollback as plain, selectable text (#23444): the
+    // live terminal selects only what is on screen. A snapshot taken now; the
+    // server redacts tokens, as on every pane surface.
+    async function sessionsViewText(id) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x && x.id === id; });
+      if (!s) return;
+      const name = s.name || s.id;
+      let data;
+      try {
+        data = await sessionsApi('/' + encodeURIComponent(s.id) + '/log?lines=' + SESSIONS_TEXT_VIEW_LINES, 'GET');
+      } catch (e) {
+        showToast('Could not load the text of session ' + name + ': ' + e.message, 'error');
+        return;
+      }
+      const lines = data.lines || [];
+      hiveExportViewer({
+        title: 'Session ' + name + ' as text',
+        filename: name + '.txt',
+        text: lines.join('\n') || '(no output yet)',
+        note: 'The last ' + lines.length + ' lines of this session as of now (tokens redacted); it does not follow new output. Select any part, or copy all of it.',
+      });
+    }
     function sessionsStartLogPoll() {
       sessionsRefreshLog();
       if (_sessionsLogTimerOn) return;
@@ -869,10 +1101,19 @@
       if (!id || id === _sessionsSelected) return;
       sessionsVoiceStop();
       _sessionsSelected = id;
+      // Coming back to a tab whose handoff failed tries the terminal again.
+      delete _sessionsFrameFailed[id];
       sessionsStoreSet(SESSIONS_SELECTED_KEY, id);
       renderSessions();
       const tab = document.getElementById('sessions-tab-' + id);
       if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus();
+    }
+    // "Retry terminal" in the scrollback note: forget the failed handoff so the
+    // pane is rebuilt as a terminal and attaches with a fresh handoff.
+    function sessionsRetryTerminal(id) {
+      if (!id) return;
+      delete _sessionsFrameFailed[id];
+      renderSessions();
     }
     function sessionsTabKey(id, ev) {
       if (!ev) return;
@@ -889,6 +1130,14 @@
       sessionsStoreSet(SESSIONS_COLLAPSED_KEY, JSON.stringify(_sessionsCollapsed));
       renderSessions();
     }
+    // "+ New session" always opens the form (its Cancel closes it), so a
+    // second click never looks like the flow did nothing.
+    function sessionsOpenNew() {
+      _sessionsNewOpen = true;
+      renderSessions();
+      const name = document.getElementById('sessions-new-name');
+      if (name) name.focus();
+    }
     function sessionsToggleNew() {
       _sessionsNewOpen = !_sessionsNewOpen;
       renderSessions();
@@ -898,7 +1147,9 @@
     async function sessionsCreate() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const sharedBox = document.getElementById('sessions-new-shared');
-      const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), shared: !!(sharedBox && sharedBox.checked) };
+      const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), output: sessionsPublishKind(val('sessions-new-output')), shared: !!(sharedBox && sharedBox.checked) };
+      const repo = val('sessions-new-repo');
+      if (repo) body.repo = repo;
       if (!body.name) { showToast('Give the session a name.', 'error'); return; }
       if (!body.vendor) { showToast('Pick a CLI vendor.', 'error'); return; }
       try {
@@ -952,7 +1203,7 @@
     async function sessionsRetry(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!s) return;
-      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, shared: !!s.shared };
+      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, output: sessionsPublishKind(s.output), shared: !!s.shared };
       try {
         await sessionsApi('/' + encodeURIComponent(id), 'DELETE');
         delete _sessionsFrames[id];
@@ -961,12 +1212,14 @@
       } catch (e) { showToast('Could not retry the session: ' + e.message, 'error'); loadSessions(); }
     }
     // Start again: an ended session with nothing to resume. A fresh session is
-    // created with the same name, group, vendor and sharing; the old record
-    // (and its scrollback) is kept so the user can still read it.
+    // created with the same name, group, vendor and sharing, after a confirm
+    // that names them; the old record (and its scrollback) is kept so the
+    // user can still read it.
     async function sessionsRestart(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!s) return;
-      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, shared: !!s.shared };
+      if (!await hiveConfirm({ title: 'Start a new session from ' + (s.name || id) + '?', message: sessionsRestartText(s), confirmLabel: 'Start new session' })) return;
+      const body = { name: s.name || id, group: s.group || '', vendor: s.vendor, output: sessionsPublishKind(s.output), shared: !!s.shared };
       try { await sessionsSubmitCreate(body); }
       catch (e) { showToast('Could not start the session again: ' + e.message, 'error'); }
     }
@@ -1071,17 +1324,165 @@
     }
 
     // ── Publish ──
+    // The names the publish dialog offers: the requests the session actually
+    // handed over (GET .../publish-requests, #23442), validated like the
+    // dialog's own name check so a stray server entry can never be posted.
+    function sessionsPublishRequestNames(data) {
+      const requests = data && Array.isArray(data.requests) ? data.requests : [];
+      return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
+    }
+    // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
+    // (#23544): never points the person at creation-time guidance the session
+    // may not have received, includes the exact schema and limits, and offers
+    // Send hand-off instructions when the session is running.
+    function sessionsPublishEmptyDialog(session) {
+      const running = !!session && session.status === SESSIONS_STATUS_RUNNING;
+      const specHint = '.hive/outbound/publish-<name>.json in its worktree with:\n'
+        + SESSIONS_PUBLISH_HANDOVER_SCHEMA + '\n'
+        + SESSIONS_PUBLISH_HANDOVER_KIND + '\n'
+        + '(' + SESSIONS_PUBLISH_HANDOVER_LIMITS + ')';
+      if (!running) {
+        return {
+          canSend: false,
+          title: 'No spec handed over yet',
+          message: 'This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found.\n\n'
+            + 'This session has ended, so hand-off instructions cannot be sent to it until you resume it. '
+            + 'Resume the session and open Publish spec… again to send the hand-off instructions, or ask it to write ' + specHint + ' and tell you the <name>.'
+        };
+      }
+      return {
+        canSend: true,
+        title: 'No spec handed over yet',
+        message: 'This session has not handed over a spec yet: no .hive/outbound/publish-<name>.json was found.\n\n'
+          + 'Sessions started before publishing was enabled do not have these instructions yet. '
+          + 'Click Send hand-off instructions to queue them to the session now, or ask the session to write ' + specHint + ' and tell you the <name>, then open Publish spec… again.',
+        confirmLabel: 'Send hand-off instructions',
+        cancelLabel: 'Close'
+      };
+    }
+    function sessionsPublishGuidanceQueuedText(name, queued) {
+      const pos = Number(queued && queued.position) || 1;
+      const where = pos <= 1 ? 'delivered when the prompt is idle' : 'queued at position ' + pos;
+      return 'Hand-off instructions sent to ' + name + ' (' + where + '). Open Publish spec… again once it writes the file.';
+    }
     async function sessionsPublish(id) {
       const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
       if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
-      const name = await hivePrompt({ title: 'Publish spec', label: 'Name of the spec the session handed over (.hive/outbound/publish-NAME.json). The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', validate: sessionsCheckPublishName });
-      if (!name) return;
+      let listed;
       try {
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
-        const pub = data.publish || {};
-        const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
-        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: 'Open RFC', onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
-      } catch (e) { showToast('Could not publish: ' + e.message, 'error'); }
+        listed = await sessionsApi('/' + encodeURIComponent(id) + '/publish-requests', 'GET');
+      } catch (e) { showToast('Could not list this session\'s handed-over specs: ' + e.message, 'error'); return; }
+      const requests = sessionsPublishRequestNames(listed);
+      if (!requests.length) {
+        const empty = sessionsPublishEmptyDialog(s);
+        if (!empty.canSend) {
+          await hiveAlert(empty.message, empty.title);
+          return;
+        }
+        const send = await hiveConfirm({ title: empty.title, message: empty.message, confirmLabel: empty.confirmLabel, cancelLabel: empty.cancelLabel, danger: false, scrollBody: true });
+        if (!send) return;
+        try {
+          const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-guidance', 'POST', {});
+          if (data && data.queue && typeof sessionsRefreshQueueUI === 'function') {
+            s.queue = data.queue;
+            sessionsRefreshQueueUI(s);
+          }
+          showToast(sessionsPublishGuidanceQueuedText(s.name || s.id, data && data.queued), 'success');
+        } catch (e) { showToast('Could not send hand-off instructions: ' + e.message, 'error'); }
+        return;
+      }
+      const sessionKind = sessionsPublishKind(s.output);
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      if (!answer) return;
+      const name = typeof answer === 'string' ? answer : answer.value;
+      const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
+      const attempt = sessionsPublishAttemptId();
+      try {
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind, attempt: attempt });
+        sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
+      } catch (e) {
+        if (sessionsPublishDefinitive(e)) {
+          sessionsPublishShow({ state: e.data && e.data.publish ? sessionsPublishFailedState(e.data.publish) : 'failed', publish: e.data && e.data.publish, error: e.message }, kind, e.message);
+          return;
+        }
+        const outcome = await sessionsPublishResolve(id, attempt, s);
+        // With no HTTP status the POST may never have reached the hive's
+        // attempt record, so "unknown" proves nothing: say to check the repo.
+        sessionsPublishShow(outcome.state === 'unknown' && !(Number(e && e.status) > 0) ? { state: 'pending' } : outcome, kind, e.message, s);
+      }
+    }
+    // A publish keeps running on the hive after its response is lost (a
+    // gateway timeout, a dropped connection), so a failed POST is not a
+    // failed publish (#23691). Each click sends a fresh attempt id; on a lost
+    // response the dashboard reads that attempt's outcome from
+    // GET .../publish-attempts/{attempt} and never posts again.
+    const SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS = 5000;
+    // Long enough to outlast the hive's own push-and-file bound (10 minutes).
+    const SESSIONS_PUBLISH_RESOLVE_TRIES = 132;
+    function sessionsPublishAttemptId() {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }
+    // An answer the hive itself gave about this publish: a refusal (4xx with
+    // its reason) or a failed publish carrying what it filed. Anything else
+    // (no status, a gateway's 5xx, the hive's own 5xx refusals) is resolved
+    // through the attempt, which tells a refusal ("unknown") from a lost
+    // response.
+    function sessionsPublishDefinitive(e) {
+      const status = Number(e && e.status) || 0;
+      if (e && e.data && e.data.publish) return true;
+      return status >= 400 && status < 500;
+    }
+    function sessionsPublishFailedState(pub) {
+      return pub && (pub.rfc || pub.push) ? 'partial' : 'failed';
+    }
+    function sessionsPublishSleep(ms) {
+      return new Promise(function(resolve) { setTimeout(resolve, ms); });
+    }
+    // Polls the attempt until it is no longer running. Returns its record, or
+    // {state: 'pending'} when the hive could not say within the wait.
+    async function sessionsPublishResolve(id, attempt, s) {
+      let told = false;
+      for (let i = 0; i < SESSIONS_PUBLISH_RESOLVE_TRIES; i++) {
+        try {
+          const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-attempts/' + encodeURIComponent(attempt), 'GET');
+          const a = data && data.attempt ? data.attempt : {};
+          // The attempt is recorded only once the POST passes its checks, so
+          // an "unknown" on the first poll may just mean it has not got there.
+          if (a.state && a.state !== 'running' && (i > 0 || a.state !== 'unknown')) return a;
+        } catch (e) { /* the hive is still unreachable: keep asking */ }
+        if (!told) {
+          told = true;
+          showToast('The hive\'s answer to this publish was lost, so its outcome is not known yet. Checking the hive for this attempt; do not publish again.', 'info');
+        }
+        await sessionsPublishSleep(SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS);
+      }
+      return { state: 'pending' };
+    }
+    // Shows a publish outcome: published (with the issue link), partial
+    // (what was filed and why it stopped), failed or unknown to the hive (the
+    // error the POST got), or still pending.
+    function sessionsPublishShow(outcome, kind, postError, s) {
+      const o = outcome || {};
+      const pub = o.publish || {};
+      const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
+      const openLabel = sessionsPublishKind(pub.kind || kind) === 'feature' ? 'Open feature issue' : 'Open RFC';
+      const link = url ? { actionLabel: openLabel, onAction: function() { window.open(url, '_blank', 'noopener'); } } : false;
+      if (o.state === 'published') {
+        showToast(sessionsPublishResultText(pub), 'success', link);
+        return;
+      }
+      if (o.state === 'partial') {
+        showToast('Published only part of the spec. ' + sessionsPublishResultText(pub) + ' Then it stopped: ' + (o.error || postError), 'error', link);
+        return;
+      }
+      if (o.state === 'pending') {
+        const repo = (s && s.workspace_repo) || 'the session\'s repository';
+        showToast('The outcome of this publish is still not known: the hive did not answer. Check ' + repo + ' for the filed issues before publishing again.', 'error');
+        return;
+      }
+      showToast('Could not publish: ' + (o.error || postError), 'error');
     }
 
     // ── Input bar ──

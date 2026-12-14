@@ -14,6 +14,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Active stacking: re-target after a closed-unmerged layer
@@ -279,6 +280,191 @@ func TestStackRetarget_LeavesOtherStacksAlone(t *testing.T) {
 	c.sweepStackRetargets(t.Context(), "acme", "widget", []*gh.PullRequest{bottom, nextLayer(retargetAppLogin)}, retargetPolicy(config.StackModeDependent))
 	if len(f.writes) != 0 || f.gets != 0 {
 		t.Errorf("open stack: writes %v, GETs %d", f.writes, f.gets)
+	}
+}
+
+// relayOpenedRecord is a relay ownership record naming the given acme/widget
+// PRs (hivecommons/hive#22911).
+func relayOpenedRecord(numbers ...int) RelayOpenedPRLookup {
+	named := make(map[int]bool, len(numbers))
+	for _, n := range numbers {
+		named[n] = true
+	}
+	return func(repo string, number int) bool {
+		return repo == "acme/widget" && named[number]
+	}
+}
+
+// forkNextLayer is nextLayer with its head on alice's fork.
+func forkNextLayer(author string) *gh.PullRequest {
+	pr := nextLayer(author)
+	pr.Head.Repo.FullName = gh.Ptr("alice/widget")
+	return pr
+}
+
+// forkClosedLayer is the closed bottom layer #10 with its head on a fork.
+func forkClosedLayer(author string) map[string]any {
+	m := closedLayer(author, false)
+	head := m["head"].(map[string]any)
+	head["repo"] = map[string]any{"full_name": "alice/widget", "default_branch": "main"}
+	return m
+}
+
+// A relay-built layer, and a layer on a relay-built prerequisite, is
+// re-targeted like an App-authored one (hivecommons/hive#22911): the relay
+// ownership record is the same proof that makes the prerequisite trusted
+// (#22914). The relay-on-relay case runs behind an installed write-back
+// gate at L4, so an item not marked hive-authored would be refused as
+// foreign (stack_retarget is OwnOnly).
+func TestStackRetarget_RelayLayersRetargetLikeAppLayers(t *testing.T) {
+	cases := []struct {
+		name       string
+		below      string
+		belowRelay bool
+		layer      string
+		layerRelay bool
+		gated      bool
+	}{
+		{"relay layer on relay prerequisite", "alice", true, "alice", true, true},
+		{"relay layer on App prerequisite", retargetAppLogin, false, "alice", true, false},
+		{"App layer on relay prerequisite", "alice", true, retargetAppLogin, false, false},
+	}
+	for _, tc := range cases {
+		f := &fakeRetargetGitHub{pulls: map[int]map[string]any{10: closedLayer(tc.below, false)}}
+		c := newRetargetClient(t, f)
+		var named []int
+		if tc.belowRelay {
+			named = append(named, 10)
+		}
+		if tc.layerRelay {
+			named = append(named, 11)
+		}
+		c.SetRelayOpenedPRLookup(relayOpenedRecord(named...))
+		if tc.gated {
+			c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 4 }}, ""))
+		}
+		c.sweepStackRetargets(t.Context(), "acme", "widget", []*gh.PullRequest{nextLayer(tc.layer)}, retargetPolicy(config.StackModeDependent))
+		joined := strings.Join(f.writes, "\n")
+		label := strings.Index(joined, "POST /issues/11/labels")
+		edit := strings.Index(joined, `PATCH /pulls/11 {"base":"main"}`)
+		note := strings.Index(joined, "POST /issues/11/comments")
+		if label < 0 || edit < 0 || note < 0 {
+			t.Fatalf("%s: want label, base edit to main and a note on #11:\n%s", tc.name, joined)
+		}
+		if label > edit {
+			t.Errorf("%s: label added after the base edit:\n%s", tc.name, joined)
+		}
+		if f.gets != 1 {
+			t.Errorf("%s: GETs = %d, want 1", tc.name, f.gets)
+		}
+	}
+}
+
+// No record, a record for another PR or another repository, a fork head and
+// `mode: off` are never re-targeted, even when a record names the PR: the
+// fork check runs before the ownership check (hivecommons/hive#22911).
+func TestStackRetarget_RelayRecordNeverOverridesPersonForkOrModeOff(t *testing.T) {
+	otherRepo := func(repo string, number int) bool {
+		return repo == "other/widget" && number == 10
+	}
+	cases := []struct {
+		name     string
+		mode     string
+		below    map[string]any
+		layer    *gh.PullRequest
+		record   RelayOpenedPRLookup
+		wantGets int
+	}{
+		{"person layer, no record", config.StackModeDependent, closedLayer(retargetAppLogin, false), nextLayer("alice"), nil, 0},
+		{"person layer, record for another PR", config.StackModeDependent, closedLayer(retargetAppLogin, false), nextLayer("alice"), relayOpenedRecord(99), 0},
+		{"person prerequisite, no record", config.StackModeDependent, closedLayer("alice", false), nextLayer(retargetAppLogin), nil, 1},
+		{"relay prerequisite record for another repo", config.StackModeDependent, closedLayer("alice", false), nextLayer(retargetAppLogin), otherRepo, 1},
+		{"fork layer with a record", config.StackModeDependent, closedLayer(retargetAppLogin, false), forkNextLayer("alice"), relayOpenedRecord(11), 0},
+		{"fork prerequisite with a record", config.StackModeDependent, forkClosedLayer("alice"), nextLayer(retargetAppLogin), relayOpenedRecord(10), 1},
+		{"mode off, relay on relay", config.StackModeOff, closedLayer("alice", false), nextLayer("alice"), relayOpenedRecord(10, 11), 0},
+	}
+	for _, tc := range cases {
+		f := &fakeRetargetGitHub{pulls: map[int]map[string]any{10: tc.below}}
+		c := newRetargetClient(t, f)
+		if tc.record != nil {
+			c.SetRelayOpenedPRLookup(tc.record)
+		}
+		for range 2 {
+			c.sweepStackRetargets(t.Context(), "acme", "widget", []*gh.PullRequest{tc.layer}, retargetPolicy(tc.mode))
+		}
+		if len(f.writes) != 0 {
+			t.Errorf("%s: wrote %v", tc.name, f.writes)
+		}
+		if f.gets != tc.wantGets {
+			t.Errorf("%s: GETs = %d, want %d", tc.name, f.gets, tc.wantGets)
+		}
+	}
+}
+
+// stackRetargetWritebackItem decides HiveAuthored for the OwnOnly
+// stack_retarget gate, and the restart-recovery chain reaches it
+// (finishRetargetReopen) without sweepStackRetargets' fork check. A fork
+// head must not be marked hive-authored there, relay record or App author
+// notwithstanding (#22911); a same-repo relay layer still is, or its
+// writes would be refused as foreign.
+func TestStackRetargetWritebackItem_ForkHeadNeverHiveAuthored(t *testing.T) {
+	cases := []struct {
+		name   string
+		pr     *gh.PullRequest
+		record bool
+		want   bool
+	}{
+		{"fork head with a relay record", forkNextLayer("alice"), true, false},
+		{"fork head, App author", forkNextLayer(retargetAppLogin), false, false},
+		{"same-repo head with a relay record", nextLayer("alice"), true, true},
+		{"same-repo head, App author", nextLayer(retargetAppLogin), false, true},
+		{"same-repo person's head, no record", nextLayer("alice"), false, false},
+	}
+	for _, tc := range cases {
+		f := &fakeRetargetGitHub{pulls: map[int]map[string]any{}}
+		c := newRetargetClient(t, f)
+		if tc.record {
+			c.SetRelayOpenedPRLookup(relayOpenedRecord(11))
+		}
+		item := c.stackRetargetWritebackItem("acme", "widget", tc.pr)
+		if item.HiveAuthored != tc.want {
+			t.Errorf("%s: HiveAuthored = %v, want %v", tc.name, item.HiveAuthored, tc.want)
+		}
+	}
+}
+
+// A labelled relay layer is released when CI is green at the new base, in
+// dependent mode and after mode is turned off; a labelled person's layer
+// with no record is never touched (hivecommons/hive#22911).
+func TestStackRetarget_RelayLayerReleasedWhenFreshGreen(t *testing.T) {
+	run := map[string]any{"id": 1, "name": "test", "status": "completed", "conclusion": "success",
+		"started_at": retargetEditAt.Add(time.Minute).Format(time.RFC3339)}
+	marker := []map[string]any{{
+		"id": 1, "user": map[string]any{"login": retargetAppLogin},
+		"body": fmt.Sprintf("%s#10 base=main at=%s -->\nRe-targeted", stackRetargetMarkerPrefix, retargetEditAt.Format(time.RFC3339)),
+	}}
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		record  RelayOpenedPRLookup
+		release bool
+	}{
+		{"relay layer, dependent", config.StackModeDependent, relayOpenedRecord(11), true},
+		{"relay layer, mode off", config.StackModeOff, relayOpenedRecord(11), true},
+		{"person layer, no record", config.StackModeDependent, nil, false},
+	} {
+		f := &fakeRetargetGitHub{pulls: map[int]map[string]any{}, comments: marker, checkRuns: []map[string]any{run}}
+		c := newRetargetClient(t, f)
+		if tc.record != nil {
+			c.SetRelayOpenedPRLookup(tc.record)
+		}
+		pr := nextLayer("alice", StackRetargetedLabel)
+		pr.Base.Ref = gh.Ptr("main")
+		c.sweepStackRetargets(t.Context(), "acme", "widget", []*gh.PullRequest{pr}, retargetPolicy(tc.mode))
+		removed := strings.Contains(strings.Join(f.writes, "\n"), "DELETE /issues/11/labels/")
+		if removed != tc.release {
+			t.Errorf("%s: label removed = %v, want %v (writes %v)", tc.name, removed, tc.release, f.writes)
+		}
 	}
 }
 

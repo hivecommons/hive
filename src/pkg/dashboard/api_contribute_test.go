@@ -551,6 +551,13 @@ func TestContributeK8sHeadlessCapability(t *testing.T) {
 		{"pi", false, "interactive TUI, no known one-shot entry point"},
 		{"omp", false, "interactive mode only; one-shot pod contract is unverified"},
 		{"omnigent", false, "interactive `omnigent run --server local` only; upstream `run -p` one-shot is documented but not wired or verified by Hive"},
+		{"qwen", false, "headless-capable on host (qwen one-shot) but not installed in the pod image"},
+		{"crush", false, "headless-capable on host (crush run) but not installed in the pod image"},
+		{"droid", false, "headless-capable on host (droid exec) but not installed in the pod image"},
+		{"codewhale", false, "headless-capable on host (codewhale exec) but not installed in the pod image"},
+		{"kiro", false, "headless-capable on host (kiro-cli chat --no-interactive) but not installed in the pod image"},
+		{"grok", false, "headless-capable on host (grok -p) but not installed in the pod image"},
+		{"hermes", false, "headless-capable on host (hermes -z) but not installed in the pod image"},
 	} {
 		// The capability map is emitted as a JS object literal keyed by backend.
 		present := strings.Contains(capabilityMap, tc.backend+":1")

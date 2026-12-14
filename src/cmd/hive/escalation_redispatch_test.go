@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
@@ -82,6 +84,7 @@ func TestReEngagementSharedPoolBackpressure(t *testing.T) {
 		wantLevel   string
 	}{
 		{"busy pool", errors.New("auto-start stopped agent for kick: acquire shared CLI session slot: shared session pool is busy: context deadline exceeded"), 0, "INFO"},
+		{"agent turn in progress", fmt.Errorf("%w: agent scanner CLI did not reach input prompt", crux.ErrAgentBusy), 0, "INFO"},
 		{"pool transport failure", errors.New("auto-start stopped agent for kick: acquire shared CLI session slot: connection refused"), 1, "WARN"},
 		{"other delivery failure", errors.New("agent not running"), 1, "WARN"},
 	} {

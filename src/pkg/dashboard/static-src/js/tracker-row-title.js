@@ -16,3 +16,28 @@
       const chip = tag ? `<span class="ham-badge ham-title-tag" title="${esc('Filed by [' + tag + ']')}">${esc(tag)}</span> ` : '';
       return `${chip}<span class="${cls}" title="${esc(full)}">${esc(text)}</span>`;
     }
+    // Role credit (hivecommons/hive#23629): every role that worked a
+    // hive-made item, in order, one badge each (`spektacular · decomposer:
+    // scanner · consolidator: bundle`). A role keeps its own glyph so "when
+    // did the decomposer work, when did the consolidator" reads at a glance;
+    // an unknown role still draws, with a neutral glyph.
+    const TRACKER_CREDIT_ROLES = {
+      spektacular: { glyph: '\u2726', tip: 'spektacular produced the plan and task this came from' },
+      decomposer: { glyph: '\u2442', tip: 'the decomposer split this out of its parent' },
+      consolidator: { glyph: '\u2295', tip: 'the consolidator folded this into one work package' },
+    };
+    function stageTrackerCreditHtml(credits) {
+      const list = Array.isArray(credits) ? credits.map(c => String(c || '').trim()).filter(Boolean) : [];
+      if (!list.length) return '';
+      const badges = list.map(entry => {
+        const cut = entry.indexOf(':');
+        const role = cut < 0 ? entry : entry.slice(0, cut);
+        const who = cut < 0 ? '' : entry.slice(cut + 1);
+        const known = Object.prototype.hasOwnProperty.call(TRACKER_CREDIT_ROLES, role) ? TRACKER_CREDIT_ROLES[role] : null;
+        const glyph = known ? known.glyph : '\u2022';
+        const tip = (known ? known.tip : 'credited role: ' + role) + (who ? ' (' + who + ')' : '');
+        const slug = /^[a-z0-9_-]+$/.test(role) ? role : 'other';
+        return `<span class="ham-badge ham-credit ham-credit-${esc(slug)}" data-credit-role="${esc(role)}" title="${esc(tip)}"><span class="ham-credit-ico" aria-hidden="true">${glyph}</span>${esc(role)}${who ? ': ' + esc(who) : ''}</span>`;
+      });
+      return `<span class="ham-credits" aria-label="${esc('Credited: ' + list.join(', '))}">${badges.join('<span class="ham-credit-sep" aria-hidden="true"> \u00b7 </span>')}</span>`;
+    }

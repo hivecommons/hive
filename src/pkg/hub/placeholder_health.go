@@ -90,6 +90,30 @@ func agentsFailIsLoginPending(detail string) bool {
 		!strings.Contains(detail, agentsDetailDown)
 }
 
+// isAvailablePlaceholderWithoutRepos reports whether e is an unassigned pool
+// placeholder with no configured repositories. Such a slot has nothing to do
+// on a forge yet, so absent or uncovered forge GitHub App credentials are by
+// design and must not fail its App health check or verdict. ProvStatus ==
+// statusAvailable is authoritative; an empty ProvStatus falls back to the
+// "available-" org prefix, whereas any non-available status (such as
+// statusAssigned) returns false immediately.
+func isAvailablePlaceholderWithoutRepos(e RegistryEntry) bool {
+	if e.ProvStatus != statusAvailable {
+		if e.ProvStatus != "" || !strings.HasPrefix(e.Org, placeholderOrgPrefix) {
+			return false
+		}
+	}
+	if strings.TrimSpace(e.PrimaryRepo) != "" {
+		return false
+	}
+	for _, r := range e.Repos {
+		if strings.TrimSpace(r) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // placeholderDesignedCheckNote reports whether a check's non-passing state is
 // the DESIGNED state of an unassigned pool slot, and if so returns the hover
 // note that replaces its error detail. It takes the check's detail because the
