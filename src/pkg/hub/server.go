@@ -2291,14 +2291,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				payload.Agents[i].PausedBy = sanitizeHeartbeatField(payload.Agents[i].PausedBy)
 				payload.Agents[i].PausedReason = sanitizeProseField(payload.Agents[i].PausedReason)
 				payload.Agents[i].PausedAt = sanitizeHeartbeatTime(payload.Agents[i].PausedAt)
-				// Fleet-divergence signals (#hub-fleet-view). Backend is a spoke-
-				// reported identifier (claude/copilot/gemini/…) and is sanitized
-				// like State/Mode. The remaining new signals — ExpectedActive,
+				// Fleet-divergence signals (#hub-fleet-view). Backend and Model are
+				// spoke-reported identifiers (claude/copilot/gemini/…, a model id)
+				// and are sanitized like State/Mode. The remaining new signals — ExpectedActive,
 				// CanOpenIssue, CanOpenPR, CanMerge, Enabled — are bools with no
 				// injectable surface, so they pass through unchanged; they are
 				// acknowledged here so a future reader sees every new field was
 				// considered by the sanitize pass.
 				payload.Agents[i].Backend = sanitizeHeartbeatField(payload.Agents[i].Backend)
+				payload.Agents[i].Model = sanitizeHeartbeatField(payload.Agents[i].Model)
 				payload.Agents[i].Restarts.Total = clampInt(payload.Agents[i].Restarts.Total, 0, 1_000_000)
 				payload.Agents[i].Restarts.Last24h = clampInt(payload.Agents[i].Restarts.Last24h, 0, 1_000_000)
 				payload.Agents[i].Restarts.LastRestartAt = sanitizeHeartbeatTime(payload.Agents[i].Restarts.LastRestartAt)
