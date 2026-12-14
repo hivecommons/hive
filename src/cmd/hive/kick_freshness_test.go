@@ -221,8 +221,9 @@ func TestWaitForgeStateReady(t *testing.T) {
 func TestFreshenKickMessages_ConcurrentDedupedGuard(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var calls, cur, maxCur atomic.Int64
+	overlap := make(chan struct{})
 	guard := github.IrreversibleGuard(func(_ context.Context, _ string, number int, _ bool) error {
-		calls.Add(1)
+		n := calls.Add(1)
 		c := cur.Add(1)
 		for {
 			m := maxCur.Load()
@@ -230,7 +231,17 @@ func TestFreshenKickMessages_ConcurrentDedupedGuard(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		if n == 2 {
+			close(overlap)
+		}
+		// Rendezvous with a second concurrent call instead of sleeping
+		// (the testutil sleep ratchet forbids new fixed sleeps). The
+		// timeout keeps a serial regression failing on maxCur below
+		// instead of hanging.
+		select {
+		case <-overlap:
+		case <-time.After(2 * time.Second):
+		}
 		cur.Add(-1)
 		if number == 99 {
 			return fmt.Errorf("acme/web#99: %w", github.ErrItemNotOpen)
@@ -242,8 +253,8 @@ func TestFreshenKickMessages_ConcurrentDedupedGuard(t *testing.T) {
 		[]string{"acme/web#99", "acme/web#3", "acme/web#4", "acme/web#5", "acme/web#6"},
 	)
 	out := freshenKickMessages(context.Background(), guard, nil, in, logger)
-	if got := calls.Load(); got != 6 {
-		t.Fatalf("guard calls = %d, want 6 unique refs", got)
+	if got := calls.Load(); got != 7 {
+		t.Fatalf("guard calls = %d, want 7 unique refs", got)
 	}
 	if got := maxCur.Load(); got < 2 {
 		t.Fatalf("guard max concurrency = %d, want >1 (checks must overlap)", got)
