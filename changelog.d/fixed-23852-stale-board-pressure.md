@@ -1,1 +1,0 @@
-- When a repository scan is incomplete, Board Pressure keeps available last-good counts or shows `—/—` when counts are unavailable; the Activity Monitor marks its counts stale ([#23852](https://github.com/hivecommons/hive/issues/23852)).

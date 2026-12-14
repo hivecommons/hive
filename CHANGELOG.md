@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.203.1)
+
+### Fixed
+
+- When a repository scan is incomplete, Board Pressure keeps available last-good counts or shows `—/—` when counts are unavailable; the Activity Monitor marks its counts stale ([#23852](https://github.com/hivecommons/hive/issues/23852)).
+
 ## 2026-12-14 (v6.203.0)
 
 ### Added
