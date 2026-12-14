@@ -40,6 +40,9 @@ type PrimerOmitted struct {
 	// Collapsed counts near-duplicate facts the primer folded into a
 	// higher-ranked representative before the render (#22340).
 	Collapsed int
+	// Aged counts facts withheld because their provenance is older than the
+	// primer's max age (#23961).
+	Aged int
 }
 
 // Any reports whether the size cap dropped anything. A collapsed count alone
@@ -49,7 +52,7 @@ func (o PrimerOmitted) Any() bool { return o.Facts > 0 || o.Hints > 0 }
 
 // markerWorthy reports whether the render should emit the omission marker:
 // a drop, a collapse, or both.
-func (o PrimerOmitted) markerWorthy() bool { return o.Any() || o.Collapsed > 0 }
+func (o PrimerOmitted) markerWorthy() bool { return o.Any() || o.Collapsed > 0 || o.Aged > 0 }
 
 func primerTruncLine(o PrimerOmitted) string {
 	var what []string
@@ -63,12 +66,18 @@ func primerTruncLine(o PrimerOmitted) string {
 	fmt.Fprintf(&b, "\n_%s %s", PrimerTruncatedMarker, strings.Join(what, ", "))
 	if len(what) > 0 {
 		fmt.Fprintf(&b, " / %d bytes omitted (size cap)", o.Bytes)
-		if o.Collapsed > 0 {
+		if o.Collapsed > 0 || o.Aged > 0 {
 			b.WriteString("; ")
 		}
 	}
 	if o.Collapsed > 0 {
 		fmt.Fprintf(&b, "%d near-duplicates collapsed", o.Collapsed)
+		if o.Aged > 0 {
+			b.WriteString("; ")
+		}
+	}
+	if o.Aged > 0 {
+		fmt.Fprintf(&b, "%d aged entries withheld pending re-verification", o.Aged)
 	}
 	b.WriteString("._\n")
 	return b.String()
@@ -93,7 +102,7 @@ func primerMaxBytes(n int) int {
 // dropped the output ends with a one-line marker naming the counts, so a
 // reader of the kick knows the primer was bounded rather than exhaustive.
 func (pk *PrimedKnowledge) Render() (string, PrimerOmitted) {
-	omitted := PrimerOmitted{Collapsed: pk.Collapsed}
+	omitted := PrimerOmitted{Collapsed: pk.Collapsed, Aged: pk.Aged}
 	pk.rendered = nil
 	if len(pk.Facts) == 0 {
 		return "", omitted

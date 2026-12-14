@@ -706,7 +706,7 @@ func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsid
 				if strings.HasPrefix(line, "source_url:") {
 					parsed.sourceURL = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "source_url:")), "\"'")
 				}
-				if strings.HasPrefix(line, "synthesized:") || strings.HasPrefix(line, "imported:") || strings.HasPrefix(line, "synced:") {
+				if strings.HasPrefix(line, "verified_at:") || strings.HasPrefix(line, "synthesized:") || strings.HasPrefix(line, "imported:") || strings.HasPrefix(line, "synced:") {
 					_, value, _ := strings.Cut(line, ":")
 					if ts, err := time.Parse(time.RFC3339, strings.Trim(strings.TrimSpace(value), "\"'")); err == nil {
 						parsed.sourceDate = ts
@@ -800,6 +800,7 @@ func (p filePage) applyLifecycle(f *Fact) {
 	f.Author = p.Author
 	f.State = resolveLifecycleState(p.State, p.Status, p.SupersededBy)
 	f.Updated = p.ModTime
+	f.SourceDate = p.SourceDate
 	f.BodySize = len(p.Body)
 	f.Origin = p.SourceURL
 	if f.Origin == "" {

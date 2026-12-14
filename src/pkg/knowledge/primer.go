@@ -169,6 +169,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		merged = scope.Filter(merged)
 	}
 	merged, scopedOut := FilterByKickContext(merged, kc)
+	merged, aged := p.filterAged(merged, start)
 	reranked := p.rerankFisherRao(query, merged)
 	prioritized := p.applyPriority(reranked)
 	prioritized, collapsed := p.collapseAndDiversify(prioritized)
@@ -186,6 +187,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 	p.logger.Info("knowledge primed",
 		"facts", len(prioritized),
 		"scoped_out", scopedOut,
+		"aged", len(aged),
 		"http_layers", len(p.layers),
 		"file_stores", len(p.fileStores),
 		"graph", p.graphStore != nil,
@@ -213,7 +215,65 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		MaxBytes:  p.config.MaxBytes,
 		ScopedOut: scopedOut,
 		Collapsed: collapsed,
+		Aged:      len(aged),
 	}
+}
+
+// DefaultPrimerMaxAgeDays is the provenance age past which the primer stops
+// injecting a fact into kicks (#23961). It matches the "<180d" freshness
+// bucket confidence scoring already reports, so a fact the search layer calls
+// fresh is still primed. Override with knowledge.primer.max_age_days.
+const DefaultPrimerMaxAgeDays = 180
+
+// maxAge returns the configured age gate, or zero when the gate is off.
+func (p *Primer) maxAge() time.Duration {
+	days := p.config.MaxAgeDays
+	if days < 0 {
+		return 0
+	}
+	if days == 0 {
+		days = DefaultPrimerMaxAgeDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// isAged reports whether f's provenance is older than the primer's max age.
+// A fact with no recorded time (an HTTP wiki layer result) is never aged:
+// the gate acts on evidence of age, not on its absence.
+func (p *Primer) isAged(f Fact, now time.Time) bool {
+	limit := p.maxAge()
+	if limit <= 0 {
+		return false
+	}
+	when := f.FreshnessTime()
+	return !when.IsZero() && now.Sub(when) > limit
+}
+
+// filterAged splits facts into those still fresh enough to inject and the
+// slugs of those withheld as aged (#23961). Withheld facts are not deleted or
+// hidden from search; they are logged so they can be re-verified, and the
+// render reports their count.
+func (p *Primer) filterAged(facts []Fact, now time.Time) ([]Fact, []string) {
+	if p.maxAge() <= 0 {
+		return facts, nil
+	}
+	kept := facts[:0:0]
+	var aged []string
+	for _, f := range facts {
+		if p.isAged(f, now) {
+			aged = append(aged, f.Slug)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if len(aged) > 0 {
+		p.logger.Info("knowledge primer withheld aged entries pending re-verification",
+			"count", len(aged),
+			"max_age_days", int(p.maxAge()/(24*time.Hour)),
+			"slugs", aged,
+		)
+	}
+	return kept, aged
 }
 
 // rerankFisherRao reranks facts using Fisher-Rao similarity between the query
@@ -450,6 +510,9 @@ func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext) 
 						break
 					}
 					if !relFact.Scope.Admits(kc) {
+						break
+					}
+					if p.isAged(*relFact, time.Now()) {
 						break
 					}
 					relFact.Confidence *= graphExpansionConfidenceDecay

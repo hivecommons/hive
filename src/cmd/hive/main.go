@@ -1757,6 +1757,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.EffectiveMaxAgeDays(),
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1764,6 +1765,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age_days", primerCfg.MaxAgeDays,
 	)
 	return p
 }

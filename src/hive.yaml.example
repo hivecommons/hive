@@ -1661,6 +1661,11 @@ knowledge:
     # 1 ranks by relevance alone; lower values prefer a different source over
     # a restatement. Near-duplicates always collapse before selection.
     mmr_lambda: 0.7
+    # Stop injecting a fact into kicks once its provenance (verified_at:,
+    # synthesized:, imported:, synced:, else the file time) is older than this
+    # many days. Aged facts stay searchable. 0 means the default 180; a
+    # negative value turns the gate off. Env: HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS.
+    max_age_days: 180
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and

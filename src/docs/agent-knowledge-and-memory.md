@@ -117,6 +117,21 @@ diversity. Selection is deterministic — ties break toward the earlier
 candidate in rank order. This path is local primer only; the remote wiki
 (BM25) ranking is unchanged.
 
+**Aged entries are withheld, not deleted (#23961).** Before ranking, the
+primer drops any fact whose provenance is older than
+`knowledge.primer.max_age_days` (default **180**, `DefaultPrimerMaxAgeDays`,
+matching the `<180d` freshness bucket confidence scoring reports; env
+`HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS`; a negative value turns the gate off).
+Age is measured from the same clock confidence scoring uses
+(`Fact.FreshnessTime`): the `verified_at:`, `synthesized:`, `imported:` or
+`synced:` frontmatter timestamp, else the file's modification or commit time.
+Facts with no recorded time (remote wiki results) and pinned facts are never
+aged out. Withheld facts stay in the store and searchable; the scheduler logs
+`knowledge primer withheld aged entries pending re-verification` with their
+slugs, and the kick's omission marker reports `K aged entries withheld pending
+re-verification` so the agent knows to re-check rather than assume there is
+no knowledge.
+
 **Size caps** (all drop whole units, never clip, and leave a visible marker):
 
 | Block | Cap | Config |

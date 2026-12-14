@@ -207,6 +207,12 @@ type PrimerConfig struct {
 	// the primed facts (#22340): 1 is pure relevance, 0 is pure diversity.
 	// Values outside (0, 1] fall back to DefaultPrimerMMRLambda.
 	MMRLambda float64 `yaml:"mmr_lambda" json:"mmr_lambda,omitempty"`
+	// MaxAgeDays withholds a fact from the kick once its provenance is older
+	// than this many days (#23961): the fact stays in the store and
+	// searchable, but is no longer injected as plain fact. Age is the same
+	// clock confidence scoring uses (Fact.FreshnessTime). Zero means
+	// DefaultPrimerMaxAgeDays; a negative value turns the gate off.
+	MaxAgeDays int `yaml:"max_age_days" json:"max_age_days,omitempty"`
 }
 
 // FactType categorizes knowledge entries.
@@ -305,6 +311,21 @@ type Fact struct {
 	Updated  time.Time `json:"-"`
 	BodySize int       `json:"-"`
 	Origin   string    `json:"-"`
+	// SourceDate is the entry's provenance timestamp (`verified_at:`,
+	// `synthesized:`, `imported:` or `synced:` frontmatter), populated by
+	// file-backed stores only and never serialized. See FreshnessTime.
+	SourceDate time.Time `json:"-"`
+}
+
+// FreshnessTime is the time a fact's age is measured from: its provenance
+// timestamp when it carries one, otherwise its file modification (or commit)
+// time. It is the same clock confidence scoring buckets as "freshness"
+// (confidenceTime). Zero means the source records no time at all.
+func (f Fact) FreshnessTime() time.Time {
+	if !f.SourceDate.IsZero() {
+		return f.SourceDate
+	}
+	return f.Updated
 }
 
 // Source tracks where a fact was extracted from.
@@ -336,6 +357,11 @@ type PrimedKnowledge struct {
 	// higher-ranked representative before spending the budget (#22340). Render
 	// reports it in the omission marker.
 	Collapsed int `json:"collapsed,omitempty"`
+	// Aged counts relevant facts withheld because their provenance is older
+	// than PrimerConfig.MaxAgeDays (#23961). They stay searchable; Render
+	// reports the count in the omission marker so the agent knows to
+	// re-verify rather than assume the topic has no knowledge.
+	Aged int `json:"aged,omitempty"`
 }
 
 // RenderedSlugs returns the slugs of the facts the last Render kept — the

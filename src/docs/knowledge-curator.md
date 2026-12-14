@@ -587,7 +587,13 @@ knowledge:
     max_facts: 25
     max_bytes: 8192        # 0 = default; values under 512 are raised to 512
     mmr_lambda: 0.7        # 0 = default; lower favors diversity
+    max_age_days: 180      # 0 = default; negative turns the gate off
 ```
+
+Facts whose provenance (`verified_at:`, `synthesized:`, `imported:`,
+`synced:`, else the file time) is older than `max_age_days` are no longer
+injected into kicks; they stay searchable, are logged for re-verification, and
+the marker reports `K aged entries withheld pending re-verification` (#23961).
 
 ### Context7 content cap
 

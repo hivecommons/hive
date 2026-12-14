@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -343,6 +345,33 @@ type KnowledgePrimer struct {
 	// favors a different source over a restatement. Zero takes the knowledge
 	// package default (0.7); otherwise it must lie in (0, 1].
 	MMRLambda float64 `yaml:"mmr_lambda"`
+	// MaxAgeDays stops the primer injecting a fact into kicks once its
+	// provenance (`verified_at:`, `synthesized:`, `imported:`, `synced:`
+	// frontmatter, else the file's modification time) is older than this
+	// many days (#23961). Aged facts stay in the store and searchable. Zero
+	// takes the knowledge package default (180, the "<180d" freshness bucket
+	// confidence scoring reports); a negative value turns the gate off.
+	// HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS overrides it.
+	MaxAgeDays int `yaml:"max_age_days"`
+}
+
+// KnowledgePrimerMaxAgeDaysEnvVar overrides knowledge.primer.max_age_days.
+const KnowledgePrimerMaxAgeDaysEnvVar = "HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS"
+
+// EffectiveMaxAgeDays returns knowledge.primer.max_age_days, honouring
+// HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS over the config value. A non-numeric
+// environment value is ignored.
+func (k KnowledgePrimer) EffectiveMaxAgeDays() int {
+	return k.effectiveMaxAgeDaysWith(os.LookupEnv)
+}
+
+func (k KnowledgePrimer) effectiveMaxAgeDaysWith(lookup func(string) (string, bool)) int {
+	if v, ok := lookup(KnowledgePrimerMaxAgeDaysEnvVar); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return n
+		}
+	}
+	return k.MaxAgeDays
 }
 
 // KnowledgeAgentScope is one `knowledge.agent_scopes` entry. Each field is an
