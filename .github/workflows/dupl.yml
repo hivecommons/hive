@@ -14,7 +14,7 @@ concurrency:
 jobs:
   dupl:
     name: dupl (report only)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     # Observe findings for two weeks after this lands before making it blocking.
     continue-on-error: true
