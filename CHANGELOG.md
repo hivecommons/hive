@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.206.0)
+
+### Added
+
+- widgets: animate merges in the activity-detail bersicht widget (#23905)
+
+### Fixed
+
+- The Activity Monitor no longer describes a pull request at review as needing triage: an 018-open-for-discussion issue whose reporter still wears the lingering `needs-triage` label stopped offering Accept triage and stopped captioning its open contributor PR as "Triage needed", and a PR never renders an issue-only stage such as `stage/015-triage-needed` (cited evidence: [#23836](https://github.com/hivecommons/hive/pull/23836)). 015-triage-needed issues awaiting accept-or-close are unchanged.
+- skins: an expired session offers Sign in instead of a raw "Load failed" (#23882)
+
 ## 2026-12-14 (v6.205.0)
 
 ### Added
