@@ -32,10 +32,10 @@ var (
 // (GHSA-5jfc-9x64-jv63).
 const WithheldReplyBody = "reply withheld: the proxy refused it because it contained a credential-shaped string"
 
-// credentialShapeRefusalPrefix opens the proxy's credential-shape guard
-// refusal (crux/proxy inspectGitHubWriteEgress): "credential shape in write
-// body: <category>".
-const credentialShapeRefusalPrefix = "credential shape in write body"
+// writeBodyRefusalPrefix opens the proxy's credential-shape guard refusal
+// (crux/proxy inspectGitHubWriteEgress): "credential shape in write body:
+// <category>".
+const writeBodyRefusalPrefix = "credential shape in write body"
 
 // RedactReplyBody is the body RecordBlockedReply keeps for a refused reply:
 // the drafted text scrubbed of credential shapes, or WithheldReplyBody when
@@ -44,7 +44,7 @@ const credentialShapeRefusalPrefix = "credential shape in write body"
 // so it must never carry a credential the proxy would have blocked
 // (GHSA-5jfc-9x64-jv63).
 func RedactReplyBody(body, reason string) string {
-	if strings.HasPrefix(strings.TrimSpace(reason), credentialShapeRefusalPrefix) {
+	if strings.HasPrefix(strings.TrimSpace(reason), writeBodyRefusalPrefix) {
 		return WithheldReplyBody
 	}
 	scrubbed := logscrub.ScrubString(body)
