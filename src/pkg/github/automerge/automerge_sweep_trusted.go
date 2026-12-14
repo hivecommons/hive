@@ -1246,6 +1246,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// The next head is the hive's merge of the base, not a clanker
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
+		hgithub.RecordStackRefreshHead(owner + "/" + repo)
 	}
 	return err
 }
