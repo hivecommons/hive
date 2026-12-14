@@ -41,12 +41,13 @@
       const ageMs = Math.max(0, nowMs - at);
       const ttlMs = (Number(d.cache_ttl_s) || 0) * 1000;
       const failing = !!pollError;
-      const stale = failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
+      const countsStale = d.open_counts_stale_reason;
+      const stale = !!countsStale || failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
       const source = failing ? 'cache' : (d.source || 'cache');
       const src = source === 'fresh' ? 'built for this request' : 'from the server cache';
       const failTip = failing ? '. Polling is failing (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
       const failTag = failing ? ` · <span class="ham-poll-failing">poll failing (${esc(pollError)})</span>` : '';
-      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip)}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${esc(source)}${failTag}</span>`;
+      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${countsStale ? 'counts stale' : esc(source)}${failTag}</span>`;
     }
     // The ADR-0025 central stage engine's status strip: mode and admission
     // anomalies (governor.labels.stage.engine.mode). Hover text on the
@@ -191,8 +192,9 @@
       // monitor header's own pill, the one chrome-less views can see.
       const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
       const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
-      setSectionSummary('activity-monitor-section', counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
-      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, counts.badgeTitle, !!data || countRefresh);
+      const countsStale = d.open_counts_stale_reason;
+      setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
+      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
       const attnLine = document.getElementById('activity-monitor-attn-line');
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
@@ -209,7 +211,7 @@
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
         stageTrackerSelectionSync(el, []);
-        const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : 'Nothing open is being tracked right now.'}</div>`;
+        const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : esc(countsStale || 'Nothing open is being tracked right now.')}</div>`;
         // The counter goes back to its toolbar home before the header
         // (and its slot) leaves with the rows.
         if (el.querySelector('[data-ham-key]')) {

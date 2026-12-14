@@ -38,8 +38,8 @@ import (
 // StageTrackerResponse is the GET /api/stage-tracker payload.
 type StageTrackerResponse struct {
 	GeneratedAt time.Time `json:"generated_at"`
-	// Source is "fresh" on the request that built the payload and "cache"
-	// on every request served from memory until the TTL lapses.
+	// Source describes how the payload was served, not whether the
+	// underlying repository scan was complete.
 	Source string `json:"source"`
 	// CacheTTLSeconds is the effective dashboard.stage_tracker.cache_ttl_s.
 	CacheTTLSeconds      int64                          `json:"cache_ttl_s"`
@@ -55,6 +55,9 @@ type StageTrackerResponse struct {
 	// and the node-driven tests pin the equality.
 	OpenIssues int `json:"open_issues"`
 	OpenPRs    int `json:"open_prs"`
+	// OpenCountsStaleReason is set when the repository snapshot is stale
+	// or incomplete. Counts then describe only the rows this payload has.
+	OpenCountsStaleReason string `json:"open_counts_stale_reason,omitempty"`
 	// Rows is the Activity Monitor's count pill: the rows its default view
 	// draws (stageTrackerRowIndices). It sits below open_issues + open_prs
 	// by the PRs drawn on a listed issue's row, the review notes folded

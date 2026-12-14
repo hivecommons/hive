@@ -2827,7 +2827,7 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 		if st, ok := agentsmd.StatusFor(full); ok {
 			r.AgentsMd = &st
 		}
-		if actionable != nil && !r.Paused && !countsPresent {
+		if !r.Paused && !countsPresent {
 			r.CountsIncomplete = true
 		}
 		r.ownershipDataMissing = actionable == nil
