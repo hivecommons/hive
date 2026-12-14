@@ -372,10 +372,10 @@
     "CacheWritePerMTok": 0.95
   },
   "kimi-k3": {
-    "InputPerMTok": 1.5,
-    "OutputPerMTok": 7.5,
-    "CacheReadPerMTok": 0.15,
-    "CacheWritePerMTok": 1.5
+    "InputPerMTok": 3,
+    "OutputPerMTok": 15,
+    "CacheReadPerMTok": 0.3,
+    "CacheWritePerMTok": 3
   },
   "llama-3-3-70b": {
     "InputPerMTok": 0.59,

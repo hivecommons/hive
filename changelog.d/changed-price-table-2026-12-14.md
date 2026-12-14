@@ -1,1 +1,1 @@
-- Refreshed the model list-price table from OpenRouter (2 rows moved; list prices as of 2026-12-14); the Cost panel estimate now uses the new rates.
+- Refreshed the model list-price table from OpenRouter (1 row moved; list prices as of 2026-12-14); the `kimi-k3` row keeps its vendor rate, since the vendor page does not show the halved OpenRouter quote.
