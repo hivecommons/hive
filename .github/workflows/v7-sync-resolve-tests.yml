@@ -31,7 +31,7 @@ permissions:
 jobs:
   resolver:
     name: Crux conflict resolver
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Throwaway repos reproduce the v6 -> v7 Crux conflict: the mechanical
