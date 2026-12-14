@@ -1,0 +1,1 @@
+- Activity detail widget: rows now show a stable issue/PR number column, the title column takes the card's extra width instead of truncating at a fixed character count, and the default card width is wider.

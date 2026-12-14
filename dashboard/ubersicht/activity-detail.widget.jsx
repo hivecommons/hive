@@ -35,8 +35,8 @@ const HEIGHT_DEFAULT = 260;
 const WIDTH_KEY = "hive-activity-detail-widget-width";
 const WIDTH_MIN = 280;
 const WIDTH_MAX = 900;
-const WIDTH_DEFAULT = 340;
-const TITLE_MAX = 30;
+const WIDTH_DEFAULT = 480; // wide enough for the kind column, chevrons and a readable title
+const KIND_MIN_W = 54; // reserve a stable column for "issue #123" / "PR #456"
 const CHEVRON_FILLED = "›";
 const CHEVRON_EMPTY = "›";
 const NH_CHIP = "NH";
@@ -288,8 +288,11 @@ export const render = ({ output }) => {
                   }
                 >
                   <span style={chev}>{chevrons(C, lanes.length, it.lane)}</span>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 200, color: C.text }}>
-                    {label.slice(0, TITLE_MAX)}
+                  <span style={{ flex: "0 0 auto", color: C.muted, fontSize: 8, whiteSpace: "nowrap", minWidth: KIND_MIN_W }}>
+                    {(it.kind === "pr" ? "PR" : "issue") + (it.number ? ` #${it.number}` : "")}
+                  </span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0, color: C.text }}>
+                    {label}
                   </span>
                   {it.needsHuman && (
                     <span style={{ fontSize: 8, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 6, padding: "0 4px" }}>
