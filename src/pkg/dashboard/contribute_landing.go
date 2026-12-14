@@ -14,7 +14,8 @@ import (
 )
 
 const contributeDashboardAssetLinksHTML = `<link rel="stylesheet" href="/tokens.css">
-  <link rel="stylesheet" href="/components.css">`
+  <link rel="stylesheet" href="/components.css">
+  <link rel="manifest" href="/manifest.webmanifest">`
 
 // contributeDefaultThemeID is the contributor theme a viewer with no stored
 // preference ends on; it MUST stay equal to ME_LEGACY_THEME_IDS[0] in the page
