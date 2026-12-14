@@ -540,6 +540,13 @@ agent spend, and the `advisor_records` admin MCP tool.
 | `muse` | No | n/a | Nothing; reported not active |
 | `openhands` | No | n/a | Nothing; reported not active |
 | `omnigent` | No | n/a | Nothing; reported not active |
+| `qwen` | No | n/a | Nothing; reported not active |
+| `crush` | No | n/a | Nothing; reported not active |
+| `droid` | No | n/a | Nothing; reported not active |
+| `codewhale` | No | n/a | Nothing; reported not active |
+| `kiro` | No | n/a | Nothing; reported not active |
+| `grok` | No | n/a | Nothing; reported not active |
+| `hermes` | No | n/a | Nothing; reported not active |
 | `vllm` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
 | `llm-d` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
 | `litellm` | No: inference backend, no turn-end hook | n/a | Nothing; reported not active |
@@ -588,6 +595,13 @@ row here differs from the code.
 | `omp` | Hive-owned `tool_result` extension (`--extension`), `details.exitCode` | Covered | stub-provider harness `run.sh`, `omp --version`: omp/18.13.1 | safeguard unavailable | — |
 | `openhands` | Hive reads the saved conversation events (`~/.openhands/conversations/*/events`): `terminal` `ObservationEvent` (`observation.exit_code`) | Covered | real-run saved events (`run.sh`, stub provider), `openhands --version`: OpenHands CLI 1.16.0 | `terminal` `ActionEvent` / `ObservationEvent` | — |
 | `omnigent` | none yet; planned: tool-call policy checkpoint (`ALLOW`/`DENY` verdicts) or saved session events | Not covered: meta-harness driving Claude Code, Codex or Pi through its own policy engine; commands never reach the BASH_ENV route and the backend-specific route is not built yet | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `qwen` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `crush` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `droid` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `codewhale` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `kiro` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `grok` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `hermes` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `vllm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `llm-d` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
 | `litellm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
