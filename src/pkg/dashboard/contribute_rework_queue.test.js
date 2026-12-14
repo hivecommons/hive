@@ -132,4 +132,16 @@ test('adoption-blocked rows never render Hive takes over and show why and what t
   assert.doesNotMatch(noOptions, /Hive takes over/);
   assert.match(noOptions, /Hive won&#39;t take over: author maintains this repository \(maintainer_policy=never\)/);
   assert.doesNotMatch(noOptions, /so decide:/);
+
+  // A block that is already settled elsewhere (operator admission, human
+  // claim, a covering PR) carries no decision: the row must not ask for one.
+  const noQuestion = context.ccReworkRowHTML({
+    ...blocked,
+    adoption_blocked: 'operator-admission',
+    adoption_blocked_text: 'operator approval recorded for this head',
+    decision_question: '',
+    decision_options: [],
+  }, now);
+  assert.match(noQuestion, /Hive won&#39;t take over: operator approval recorded for this head/);
+  assert.doesNotMatch(noQuestion, /so decide:/);
 });

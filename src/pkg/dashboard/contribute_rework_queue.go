@@ -303,12 +303,16 @@ func reworkApplyAdoptionBlock(row *ContributeReworkRow, it StageTrackerItem) {
 }
 
 // reworkGroupFor classifies a 071 / 072 row into Reworking, Waiting on
-// operator (when automatic adoption is blocked), or Waiting on author.
+// operator (the tracker says the operator must settle the adoption hold),
+// or Waiting on author. A hold the tracker does not ask the operator about
+// (operator-admission, human-claim, covered-by-open-pr) stays Waiting on
+// author: the operator has already decided or the wait belongs to someone
+// else.
 func reworkGroupFor(row ContributeReworkRow) string {
 	switch {
 	case row.Reworker != nil || row.ReworkState == reworkStateInProgress || row.ReworkState == reworkStatePushed:
 		return reworkGroupReworking
-	case row.AdoptionBlocked != "":
+	case row.AdoptionBlocked != "" && row.DecisionQuestion != "":
 		return reworkGroupOperator
 	default:
 		return reworkGroupWaiting
@@ -372,31 +376,11 @@ func reworkTakeover(it StageTrackerItem) (*time.Time, bool) {
 }
 
 // reworkAdoptionBlockedText returns the plain-words reason the hive will not
-// take the PR over on its own when BlockedBy is set.
+// take the PR over on its own when BlockedBy is set. The wording lives with
+// the tracker (stageTrackerAdoptionBlockedText) so the Rework row and the
+// Activity monitor's adoption pill cannot disagree.
 func reworkAdoptionBlockedText(blockedBy, policy string) string {
-	switch blockedBy {
-	case stagelabels.AdoptBlockedAuthorPerson:
-		return "author is a person"
-	case stagelabels.AdoptBlockedAuthorMaintainer:
-		if policy == config.AdoptionMaintainerPolicyNever {
-			return "author maintains this repository (maintainer_policy=never)"
-		}
-		return "author maintains this repository"
-	case stagelabels.AdoptBlockedForkRehomeRefused:
-		return "hive cannot push to this fork's branch"
-	case stagelabels.AdoptBlockedHumanClaim:
-		return "an owner or maintainer claimed the issue"
-	case stagelabels.AdoptBlockedOperatorAdmission:
-		return "operator approval recorded for this head"
-	case stagelabels.AdoptBlockedCoveredByOpenPR:
-		return "another open PR covers the issue"
-	case stagelabels.AdoptBlockedSelfAuthored:
-		return "PR is self-authored"
-	case stagelabels.AdoptBlockedSupersedeConflict:
-		return "supersede conflicts with base"
-	default:
-		return strings.ReplaceAll(blockedBy, "-", " ")
-	}
+	return stageTrackerAdoptionBlockedText(blockedBy, policy)
 }
 
 // reworkDecisionOptions extracts the short labels of enabled options from the

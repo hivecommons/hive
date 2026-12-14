@@ -1658,7 +1658,7 @@ The PRs are grouped four ways:
 
 | Group | What is in it |
 | --- | --- |
-| **Waiting on operator** | 071 and 072 PRs where automatic adoption is blocked (so the hive will not take over on its own) and nobody is running a fix yet |
+| **Waiting on operator** | 071 and 072 PRs where automatic adoption is blocked and the tracker has a decision for the operator (`author-is-person`, a `maintainer_policy=ask` hold, or a fork the hive cannot push to), with nobody running a fix yet |
 | **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
@@ -1670,7 +1670,7 @@ Each row shows:
 - who is reworking it now, which can be someone else: the session listed under Fleet work (contributor login, hive, backend and model, with a **Fleet work** button that opens that row), a relay that took the fix task, or one of the hive's own agents. A PR nobody is working on reads **nobody yet**;
 - why it came back: CI failed (with the failing checks), merge conflicts, needs rebase, changes requested, commit sign-off missing, or the lane's own reason;
 - how long it has waited and how many nudges went out;
-- when the hive takes it over, or why the hive won't take over and what the operator can decide instead (`Adopt now / Reroute / Hold`), and whether the author is online or offline;
+- when the hive takes it over, or why the hive won't take over (and, when the tracker still asks, what the operator can decide instead: `Adopt now / Reroute / Hold`), and whether the author is online or offline;
 - the rework state the Activity monitor tracks (`requested`, `acknowledged`, `in_progress` or `pushed`).
 
 The card's **All contributors** / **Mine** chips are the same scope as Fleet work's, so choosing one sets both cards. Mine lists only the pull requests you authored. Owners and read-write operators get **Adopt now** on the rows where the Activity monitor offers it. It sends the same decision the monitor's row menu sends.

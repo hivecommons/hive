@@ -185,6 +185,10 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			// The author-replied park waits on a person: no automatic
 			// adoption is coming, so no countdown and no elapsed grace;
 			// Adopt now stays on offer.
+			// The fallback to the nudge head mirrors stageTrackerAdoption:
+			// without it a tracker payload carrying no head would miss a
+			// block recorded on the nudged head and promise a countdown the
+			// engine will not run.
 			head := it.Head
 			if head == "" {
 				head = rec.NudgeHead

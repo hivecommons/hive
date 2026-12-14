@@ -260,6 +260,19 @@ func serveRework(t *testing.T, s *Server, role string) contributeReworkSnapshot 
 	return snap
 }
 
+// reworkGroupByName looks a group up by its stable group key: a render-order
+// change must not silently change what a test asserts.
+func reworkGroupByName(t *testing.T, snap contributeReworkSnapshot, group string) contributeReworkGroup {
+	t.Helper()
+	for _, g := range snap.Groups {
+		if g.Group == group {
+			return g
+		}
+	}
+	t.Fatalf("group %q missing from %+v", group, snap.Groups)
+	return contributeReworkGroup{}
+}
+
 func TestContributeReworkEndpointLimitsAnonymousViewersToPublicRepos(t *testing.T) {
 	items := []StageTrackerItem{
 		{Repo: "acme/public", Number: 1, Kind: "pr", Stage: trackerNumberReturned, Modifiers: []string{}},
@@ -269,7 +282,8 @@ func TestContributeReworkEndpointLimitsAnonymousViewersToPublicRepos(t *testing.
 	s.authToken = "configured"
 
 	anon := serveRework(t, s, "")
-	if anon.Total != 1 || anon.Groups[1].Group != reworkGroupWaiting || anon.Groups[1].Count != 1 || anon.Groups[1].Rows[0].Repo != "acme/public" {
+	waiting := reworkGroupByName(t, anon, reworkGroupWaiting)
+	if anon.Total != 1 || waiting.Count != 1 || len(waiting.Rows) != 1 || waiting.Rows[0].Repo != "acme/public" {
 		t.Fatalf("anonymous snapshot = %+v, want only the public repository's PR in waiting", anon)
 	}
 	reader := serveRework(t, s, config.RoleRead)
@@ -450,6 +464,27 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			Stage: trackerNumberReturned, StageSince: reworkAt(-60), Reason: "ci-red",
 			WaitingOnYou: true, WaitKind: waitKindApproveNeeded,
 		},
+		{ // The operator already admitted this head: no decision is pending.
+			Repo: "acme/admitted", Number: 745, Kind: "pr", Title: "admitted as-is",
+			Author: "alice", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-30), Reason: "check-failing:unit",
+			Adoption: &StageTrackerAdoption{Author: "alice", Due: true, BlockedBy: stagelabels.AdoptBlockedOperatorAdmission},
+			Takeover: &StageTrackerTakeover{Author: "alice", GraceElapsed: true, AdoptNow: true},
+		},
+		{ // A person holds a claim on the issue: the wait belongs to them.
+			Repo: "acme/claimed", Number: 746, Kind: "pr", Title: "claimed issue",
+			Author: "alice", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-30), Reason: "conflicting",
+			Adoption: &StageTrackerAdoption{Author: "alice", Due: true, BlockedBy: stagelabels.AdoptBlockedHumanClaim},
+			Takeover: &StageTrackerTakeover{Author: "alice", GraceElapsed: true, AdoptNow: true},
+		},
+		{ // Another open PR covers the issue: the hive closes this one.
+			Repo: "acme/covered", Number: 747, Kind: "pr", Title: "covered by another PR",
+			Author: "alice", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-30), Reason: "conflicting",
+			Adoption: &StageTrackerAdoption{Author: "alice", Due: true, BlockedBy: stagelabels.AdoptBlockedCoveredByOpenPR},
+			Takeover: &StageTrackerTakeover{Author: "alice", GraceElapsed: true, AdoptNow: true},
+		},
 	}
 
 	snap := buildContributeReworkQueue(contributeReworkRows(items, FleetSnapshot{}, nil, nil))
@@ -480,8 +515,13 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 	}
 
 	r742 := reworkRowByNumber(t, snap, 742)
-	if r742.TakeoverDue || r742.Group != reworkGroupOperator {
-		t.Fatalf("#742 takeover_due=%v group=%q, want false / operator", r742.TakeoverDue, r742.Group)
+	if r742.TakeoverDue || r742.TakeoverAt != nil {
+		t.Fatalf("#742 takeover_due=%v takeover_at=%v, want false/nil", r742.TakeoverDue, r742.TakeoverAt)
+	}
+	// maintainer_policy=never is the policy's own word, not a decision the
+	// tracker puts to the operator: the row stays with the author.
+	if r742.Group != reworkGroupWaiting {
+		t.Fatalf("#742 group=%q, want %q when no decision is asked", r742.Group, reworkGroupWaiting)
 	}
 	if !strings.Contains(r742.AdoptionBlockedText, "maintainer_policy=never") || len(r742.DecisionOptions) != 0 {
 		t.Errorf("#742 blocked_text=%q options=%v", r742.AdoptionBlockedText, r742.DecisionOptions)
@@ -495,6 +535,22 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 	r744 := reworkRowByNumber(t, snap, 744)
 	if r744.Group != reworkGroupWaiting {
 		t.Fatalf("#744 group=%q, want %q when adoption is not blocked", r744.Group, reworkGroupWaiting)
+	}
+
+	for _, number := range []int{745, 746, 747} {
+		r := reworkRowByNumber(t, snap, number)
+		if r.Group != reworkGroupWaiting {
+			t.Errorf("#%d group=%q, want %q when the adoption block is not an operator decision", number, r.Group, reworkGroupWaiting)
+		}
+		if r.DecisionQuestion != "" || len(r.DecisionOptions) != 0 {
+			t.Errorf("#%d decision=%q %v, want none", number, r.DecisionQuestion, r.DecisionOptions)
+		}
+		if r.TakeoverDue || r.TakeoverAt != nil {
+			t.Errorf("#%d takeover_due=%v takeover_at=%v, want false/nil", number, r.TakeoverDue, r.TakeoverAt)
+		}
+		if r.AdoptionBlockedText == "" {
+			t.Errorf("#%d lost the blocked reason", number)
+		}
 	}
 }
 
