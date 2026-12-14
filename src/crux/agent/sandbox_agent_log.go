@@ -106,9 +106,11 @@ func readFileTail(f *os.File, size, max int64) (string, error) {
 // sandboxJobCommand is the Job runtime's agent command: the CLI (asked for
 // stream-json when it is claude) with its stdout teed to the container log
 // and to .hive/agent-<kickID>.log, capped at sandboxAgentLogMaxBytes. An
-// empty or malformed kickID gets a generated one.
-func sandboxJobCommand(cfg configSnapshot, promptRel, kickID string) ([]string, error) {
-	cli, err := sandboxCLICommand(cfg, true)
+// empty or malformed kickID gets a generated one. untrustedCheckout carries
+// the review-kick agent-config lockdown (GHSA-5vwv-36q6-63ww) onto the Job
+// launch path.
+func sandboxJobCommand(cfg configSnapshot, promptRel, kickID string, untrustedCheckout bool) ([]string, error) {
+	cli, err := sandboxCLICommand(cfg, true, untrustedCheckout)
 	if err != nil {
 		return nil, err
 	}

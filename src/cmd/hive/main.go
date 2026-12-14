@@ -1956,6 +1956,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
