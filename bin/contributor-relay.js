@@ -2911,12 +2911,13 @@ function oneLine(text, max) {
 }
 
 // isWorkflowScopeRefusal reports whether a refused sync is GitHub refusing it
-// for the missing `workflow` scope: its message names workflows, or it is a
-// 403/422 for a token the start probe found without the scope.
-function isWorkflowScopeRefusal(result, scopes = personalTokenScopes) {
+// for the missing `workflow` scope: its message must name workflows. A bare
+// 403 or 422 is not enough, even for a token the start probe found without the
+// scope: a rate limit, SSO enforcement or a branch validation error answers
+// the same way, and must not end the task with a reason that books a push hold.
+function isWorkflowScopeRefusal(result) {
   if (!result || result.ok) return false;
-  if (/\bworkflows?\b/i.test(result.message || '')) return true;
-  return (result.status === 403 || result.status === 422) && tokenCanUpdateWorkflows(scopes) === false;
+  return /\bworkflows?\b/i.test(result.message || '');
 }
 
 // syncContributorFork brings the contributor's fork's copy of the task's base

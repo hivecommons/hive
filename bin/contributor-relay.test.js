@@ -12751,6 +12751,29 @@ test('#23930 a diverged fork base is reported, not overwritten', () => {
   } finally { teardown(relay); }
 });
 
+test('#23930 a bare 403 or 422 from the sync is not a workflow-scope refusal, even for a token without the scope', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    relay.checkPersonalTokenAtStart(() => ['public_repo'], { GH_TOKEN: 'set' });
+    assert.strictEqual(relay.detectCapabilities().can_update_workflows, false);
+    for (const refusal of [
+      { ok: false, status: 403, body: null, message: 'API rate limit exceeded for user ID 1. (HTTP 403)' },
+      { ok: false, status: 403, body: null, message: 'Resource protected by organization SAML enforcement. (HTTP 403)' },
+      { ok: false, status: 422, body: null, message: 'Validation Failed (HTTP 422)' },
+    ]) {
+      const f = fakeForkAPI({ fork: FORK_OK, compare: { ok: true, status: 200, body: { ahead_by: 0, behind_by: 9 } }, sync: refusal });
+      let got;
+      relay.syncContributorFork(FORK_TASK, r => { got = r; }, f.api, 'me');
+      assert.strictEqual(got.outcome, 'failed', `${refusal.message} must let the task go ahead, got ${got.outcome}`);
+    }
+  } finally {
+    console.warn = origWarn;
+    teardown(relay);
+  }
+});
+
 test('#23930 a sync refused for the workflow scope ends the task as an environment failure before the agent starts', () => {
   const relay = loadRelay({ backend: 'claude', execFileResult: { defer: true }, env: { HIVE_CONTRIBUTOR_USERNAME: 'me' } });
   const origWarn = console.warn; const origErr = console.error; const origLog = console.log;
