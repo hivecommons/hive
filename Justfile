@@ -12,11 +12,12 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# :edge is the channel this v6 branch publishes (.github/workflows/docker.yml,
-# "v6 false edge"); :latest is v5's channel and lacks v6 entrypoint features
-# such as the krun VM console (#12278), which left interactive krun sessions
-# unreachable (#13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
-hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:edge")
+# :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
+# "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
+# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
+# entrypoint features such as the krun VM console (#12278, #13248). Pin another
+# tag with HIVE_CONTRIBUTOR_IMAGE.
+hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
 # a WebSocket handshake does not follow and `curl -sf` (no -L) reports as
