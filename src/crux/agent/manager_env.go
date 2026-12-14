@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,25 +46,126 @@ func agentHiveSHA() string {
 	return buildCommit
 }
 
-// agentNoProxy returns the NO_PROXY value handed to agents: loopback plus the
-// host of OMP_AUTH_BROKER_URL, and only that host. An unset, unparsable or
-// host-less URL adds nothing, so every other private address stays behind the
-// proxy's destination guard. The host is appended only when it is an IP
-// literal or a plain DNS hostname: wildcards, leading or trailing dots and
-// any other odd characters fall back to loopback, since NO_PROXY would read
-// them as "bypass everything" or a domain-suffix match.
+// agentNoProxy returns the NO_PROXY value handed to agents: loopback, the
+// host of OMP_AUTH_BROKER_URL, and the host of each http(s) MCP connection the
+// operator configured for the agent. Nothing else is added, so every other
+// private address stays behind the proxy's destination guard. A host is
+// appended only when it is an IP literal or a plain DNS hostname: wildcards,
+// leading or trailing dots and any other odd characters are skipped, since
+// NO_PROXY would read them as "bypass everything" or a domain-suffix match.
+//
+// An exempt MCP host keeps the port from its URI ("host:port", bracketed for
+// IPv6). A bare host would exempt every port on that host, which on a cluster
+// node can include the Kubernetes API server on 6443. The credential broker
+// keeps its host-only exemption (#15432).
+//
+// Link-local and cloud metadata addresses are refused. That is the address
+// class the proxy's plain-forward guard exists to protect, and the NO_PROXY
+// exemption must not reopen it: the reporting hive ran on GKE, where the
+// metadata server answers on 169.254.169.254.
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
-func agentNoProxy() string {
-	u, err := url.Parse(strings.TrimSpace(os.Getenv("OMP_AUTH_BROKER_URL")))
+func agentNoProxy(conns []config.ConnectionConfig) string {
+	hosts := strings.Split(loopbackNoProxy, ",")
+	add := func(rawURL string, withPort bool) {
+		host, port, ok := noProxyHost(rawURL)
+		if !ok {
+			return
+		}
+		entry := host
+		if withPort && port != "" {
+			entry = net.JoinHostPort(host, port)
+		}
+		if slices.Contains(hosts, entry) {
+			return
+		}
+		// A bare host entry already exempts every port on that host, so a
+		// host:port for the same host adds nothing.
+		if withPort && port != "" && slices.Contains(hosts, host) {
+			return
+		}
+		hosts = append(hosts, entry)
+	}
+	add(os.Getenv("OMP_AUTH_BROKER_URL"), false)
+	// An MCP server the operator points an agent at sits on the cluster or
+	// LAN far more often than not, and the plain-forward guard refuses those
+	// addresses, so the CLI could never reach it through the proxy.
+	for _, conn := range conns {
+		uri := strings.TrimSpace(conn.URI)
+		if conn.Type == "mcp" && (strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://")) {
+			add(uri, true)
+		}
+	}
+	return strings.Join(hosts, ",")
+}
+
+// noProxyRefusedNets are the address classes the proxy's plain-forward guard
+// exists to protect: link-local IPv4 (169.254.0.0/16) and IPv6 (fe80::/10),
+// where cloud instance metadata lives, plus the Alibaba Cloud metadata
+// endpoint outside those ranges.
+var noProxyRefusedNets = []*net.IPNet{
+	{IP: net.IPv4(169, 254, 0, 0), Mask: net.CIDRMask(16, 32)},
+	{IP: net.ParseIP("fe80::"), Mask: net.CIDRMask(10, 128)},
+	{IP: net.ParseIP("100.100.100.200"), Mask: net.CIDRMask(32, 32)},
+}
+
+// noProxyRefusedNames are well-formed hostnames that address a cloud metadata
+// endpoint. They are refused before a DNS name reaches NO_PROXY, since the
+// exemption must not reopen what the guard protects.
+var noProxyRefusedNames = []string{
+	"metadata",
+	"metadata.google.internal",
+	"metadata.goog",
+	"instance-data",
+	"instance-data.ec2.internal",
+	"metadata.azure.internal",
+}
+
+func noProxyIPRefused(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range noProxyRefusedNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func noProxyNameRefused(host string) bool {
+	host = strings.ToLower(host)
+	for _, name := range noProxyRefusedNames {
+		if host == name || strings.HasSuffix(host, "."+name) {
+			return true
+		}
+	}
+	return false
+}
+
+// noProxyHost returns the host and port of rawURL when they are safe to list
+// in NO_PROXY. Unsafe names, refused address classes and a URI whose port is
+// empty after the colon all report ok=false, so the caller adds nothing.
+func noProxyHost(rawURL string) (host, port string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return loopbackNoProxy
+		return "", "", false
 	}
-	host := u.Hostname()
-	if net.ParseIP(host) == nil && !noProxyHostRe.MatchString(host) {
-		return loopbackNoProxy
+	if strings.HasSuffix(u.Host, ":") {
+		return "", "", false
 	}
-	return loopbackNoProxy + "," + host
+	host = u.Hostname()
+	if host == "" {
+		return "", "", false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if noProxyIPRefused(ip) {
+			return "", "", false
+		}
+	} else if !noProxyHostRe.MatchString(host) || noProxyNameRefused(host) {
+		return "", "", false
+	}
+	return host, u.Port(), true
 }
 
 func (m *Manager) buildBootstrapPrompt(agent *AgentProcess) string {
@@ -355,8 +457,8 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	// instead of the proxy's 502.
 	// The credential broker (OMP_AUTH_BROKER_URL) usually sits on a private
 	// address the proxy's plain-forward guard refuses, so its host bypasses
-	// the proxy too (#15432).
-	noProxy := agentNoProxy()
+	// the proxy too (#15432), as do the hosts of the agent's MCP connections.
+	noProxy := agentNoProxy(agent.Config.Connections)
 	vars = append(vars, agentEnvPair{"NO_PROXY", noProxy, false})
 	vars = append(vars, agentEnvPair{"no_proxy", noProxy, false})
 	vars = append(vars, agentEnvPair{"HIVE_PROXY_AGENT", agent.Name, false})
