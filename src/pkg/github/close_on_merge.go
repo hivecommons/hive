@@ -306,13 +306,22 @@ func (c *Client) CloseOnMergeLedgerSweep(ctx context.Context, ledger *ClaimLedge
 		}
 		pr, err := c.getPullRequestForCloseOnMerge(ctx, claim.PRRepo, claim.PRNumber)
 		if err != nil {
+			if closeOnMergePRUnreadable(err) {
+				// The PR is gone or this identity cannot see it: a terminal
+				// condition of the data, not a runtime failure. WARN here
+				// fed the repeated-error self-report once per claim of an
+				// unreadable PR (hivecommons/hive#23931). Remember it so it is
+				// re-checked at most once per recheck window.
+				if opts.Logger != nil {
+					opts.Logger.Info("close-on-merge: merged PR not readable; skipping", "repo", claim.PRRepo, "pr", claim.PRNumber, "error", err)
+				}
+				if ledger.MarkCloseOnMergeSettled(claim.Repo, claim.Issue, claim.PRNumber, now) {
+					sweep.Marked++
+				}
+				continue
+			}
 			if opts.Logger != nil {
 				opts.Logger.Warn("close-on-merge: could not read merged PR", "repo", claim.PRRepo, "pr", claim.PRNumber, "error", err)
-			}
-			// 404/403 will not heal on the next tick: remember it so the
-			// warning repeats at most once per recheck window.
-			if closeOnMergePRUnreadable(err) && ledger.MarkCloseOnMergeSettled(claim.Repo, claim.Issue, claim.PRNumber, now) {
-				sweep.Marked++
 			}
 			continue
 		}
@@ -421,6 +430,14 @@ func (c *Client) CloseOnMergeBackfill(ctx context.Context, opts CloseOnMergeOpti
 					}
 					pr, err := c.getPullRequestForCloseOnMerge(ctx, ref.Repo, prNum)
 					if err != nil {
+						if closeOnMergePRUnreadable(err) {
+							// Gone or not visible to this identity; retrying the
+							// same link every backfill cannot change the answer.
+							if opts.Logger != nil {
+								opts.Logger.Info("close-on-merge backfill: linked PR not readable; skipping", "repo", repo, "issue", issue.GetNumber(), "pr_repo", ref.Repo, "pr", prNum, "error", err)
+							}
+							continue
+						}
 						if opts.Logger != nil {
 							opts.Logger.Warn("close-on-merge backfill: reading linked PR failed", "repo", repo, "issue", issue.GetNumber(), "pr_repo", ref.Repo, "pr", prNum, "error", err)
 						}
