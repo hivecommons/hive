@@ -278,10 +278,82 @@ func TestTerminalFrameStaleGenerationDoesNotOverwriteProvenance(t *testing.T) {
 		}
 		if held == nil || held.TaskID != "t-stale-terminal" {
 			t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
+// A fix-pr task_failed settles in the fix queue, not the primary run
+// ledger: the recorded decision (hivecommons/hive#23828 criterion 4,
+// review 6327434021 on #23831) is that fix-pr settlements stay
+// activity-only, because one dispatch can cover several PRs and a
+// finished attempt proves neither CI nor merge. The terminal frame's
+// provenance must still be applied before that branch runs, so the
+// contributor's later activity lines name the upstream that actually
+// served the fix; a frame with no source (an older relay) keeps the
+// prior state. Neither case writes a TaskRunRecord for the fix task.
+func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
+	run := func(user string, frame WSMessage, wantResolved string) {
+		path := scratchRunLog(t)
+		s, ts := setupWSTest(t)
+		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		const fixTaskID = "t-fixpr-terminal-alias"
+		holder.mu.Lock()
+		if holder.fixTasks == nil {
+			holder.fixTasks = map[string]*WSTaskAssign{}
+		}
+		if holder.fixTasksAt == nil {
+			holder.fixTasksAt = map[string]time.Time{}
+		}
+		holder.fixTasks[fixTaskID] = &WSTaskAssign{
+			TaskID: fixTaskID, Kind: taskKindFixPR, Repo: "acme/widgets", Number: 7,
+			FixPRs: []WSFixPR{{Repo: "acme/widgets", Number: 7}},
+		}
+		holder.fixTasksAt[fixTaskID] = time.Now()
+		holder.mu.Unlock()
+
+		if err := conn.WriteJSON(frame); err != nil {
+			t.Fatalf("%s: send %s: %v", user, frame.Type, err)
+		}
+		waitFor(t, func() bool {
+			holder.mu.Lock()
+			defer holder.mu.Unlock()
+			_, held := holder.fixTasks[fixTaskID]
+			return !held && holder.modelSource == modelSourceRouterAlias && holder.resolvedModel == wantResolved
+		}, "fix-pr task settled with terminal provenance")
+
+		holder.mu.Lock()
+		profSrc, profRes := holder.profile.ModelSource, holder.profile.ResolvedModel
+		holder.mu.Unlock()
+		if profSrc != modelSourceRouterAlias || profRes != wantResolved {
+			t.Errorf("%s: profile provenance = %q/%q, want %q/%q", user, profSrc, profRes, modelSourceRouterAlias, wantResolved)
+		}
+
+		hasRun := func() bool {
+			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+			if err != nil {
+				return false
+			}
+			for i := range recs {
+				if recs[i].TaskID == fixTaskID {
+					return true
+				}
+			}
+			return false
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if hasRun() {
+				t.Fatalf("%s: fix-pr settlement wrote a TaskRunRecord for %s", user, fixTaskID)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		conn.Close()
 		ts.Close()
 	}
+	run("fixprterminalmodelsrc", WSMessage{
+		Type: "task_failed", TaskID: "t-fixpr-terminal-alias", Reason: "tests failed",
+		ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4",
+	}, "deepseek-v4")
+	run("fixprterminalkeepprior", WSMessage{
+		Type: "task_failed", TaskID: "t-fixpr-terminal-alias", Reason: "tests failed",
+	}, "gpt-6.1-terra")
 }
 
 // The fix-pr terminal path (#23828's live failure): a fix settlement writes
