@@ -169,8 +169,13 @@
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    /* The light/dark glyph and the menu chevron are two separately focusable
+       buttons that read as one segmented control: shared pill silhouette,
+       squared inner corners and a single divider between them. */
+    #oc-theme-menu-wrap { display: inline-flex; align-items: stretch; }
+    #oc-theme-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
+    #oc-theme-menu-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; }
     #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
-    .theme-menu-caret { margin-left: var(--sp-1); }
     /* Menu items reuse the chip icon glyph, but a menu row wants the emoji at
        its natural width with a gap before the label; the chip's fixed icon
        box lets a wide emoji ink over the text. */
@@ -217,6 +222,36 @@
       white-space: nowrap;
     }
     .avatar-menu-item:hover { background: var(--surface-2); }
+    /* Single light/dark switch in the theme menu (one row, not two). The
+       label names the current mode; the switch reads on for light mode. */
+    .avatar-menu-item.theme-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+    #oc-theme-mode-label { flex: 1 1 auto; }
+    .theme-mode-switch {
+      --theme-switch-w: 36px;
+      --theme-switch-h: 20px;
+      --theme-switch-pad: var(--sp-1);
+      display: inline-flex;
+      align-items: center;
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      width: var(--theme-switch-w);
+      height: var(--theme-switch-h);
+      padding: var(--theme-switch-pad);
+      border: var(--line-width) solid var(--line-strong);
+      border-radius: var(--r-pill);
+      background: var(--surface-2);
+      transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+    }
+    .theme-mode-switch__knob {
+      width: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      height: calc(var(--theme-switch-h) - 2 * (var(--theme-switch-pad) + var(--line-width)));
+      border-radius: var(--r-pill);
+      background: var(--muted);
+      transform: translateX(0);
+      transition: transform var(--duration-fast) ease, background var(--duration-fast) ease;
+    }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
+    #oc-theme-mode[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
     .avatar-menu-layout-status { padding: var(--sp-1) var(--sp-6) var(--sp-3); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .avatar-menu-layout-list { display: grid; gap: var(--sp-1); padding: var(--sp-1) var(--sp-6) var(--sp-3); }
     .avatar-menu-layout-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: var(--sp-1); align-items: center; color: var(--text); font-size: var(--fs-xs); }
