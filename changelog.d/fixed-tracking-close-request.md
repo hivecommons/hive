@@ -1,0 +1,1 @@
+- A close request for a tracking/archive issue is now quarantined on the first attempt instead of retrying for up to 24 hours and self-reporting as stuck ([#23675](https://github.com/hivecommons/hive/issues/23675)).
