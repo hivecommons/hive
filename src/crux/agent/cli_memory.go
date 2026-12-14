@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -237,7 +236,7 @@ func (m *Manager) removeAgentPath(path, userSpec string) error {
 	if err == nil || !errors.Is(err, fs.ErrPermission) || userSpec == "" {
 		return err
 	}
-	if out, rerr := exec.Command("su-exec", userSpec, "rm", "-rf", "--", path).CombinedOutput(); rerr != nil {
+	if out, rerr := agentUserCommand("su-exec", userSpec, "rm", "-rf", "--", path).CombinedOutput(); rerr != nil {
 		return outputErr("removing "+path+" as "+userSpec, rerr, out)
 	}
 	return nil

@@ -1751,7 +1751,7 @@ select.admin-act{min-width:0;max-width:100%%}
      regardless of the selected mode, so the constraint is visible before a
      contributor picks Local and hits the refusal. -->
 <div id="agy-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
-<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container (or on the host first &mdash; <code>just contribute-hive agy</code> stages a signed-in <code>~/.gemini</code> into the container, though whether a staged credential re-authenticates an unattended agy has not been confirmed end-to-end). <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
+<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container. The host&rsquo;s agy sign-in is never read or staged; a host login backed by the OS keyring (no credential file; agy logs &ldquo;authenticated via keyring&rdquo;) could not carry into the container anyway, and the host keyring is deliberately never mounted (#23921). Set <code>HIVE_AGY_PERSIST_AUTH=1</code> to save the in-container sign-in to a container-only store and reuse it across bounded runs; without it, an in-container sign-in lasts only for that container run. <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
 </div>
 <div id="omp-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
 <strong style="color:var(--text)">Oh My Pi (omp) has no verified local sandbox.</strong> <strong>Container</strong> mode (the default) is the supported boundary and runs the pinned <code>omp</code> binary from the contributor image. <strong>Host</strong> mode launches the CLI directly on your machine and refuses to run unless you intentionally opt out with <code>HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1</code>; use it only if you understand that trade-off.
@@ -1841,15 +1841,15 @@ var K8S_HEADLESS_BACKENDS={claude:1,litellm:1,copilot:1,codex:1,watsonx:1,goose:
 // agy USED TO be in this list too, on the claim that the contributor image
 // did not ship the binary and that its Google sign-in could not be inherited
 // by a container. #5048 found the first half simply wrong (the binary was
-// never added; src/Dockerfile.contributor now installs it) and the second
-// half an overclaim: agy does persist OAuth state under ~/.gemini, including
-// a refresh_token, and the earlier "verified on 1.1.13" conclusion was
-// observing an incomplete staging mount (see the Justfile's agy staging
-// case), not an absence of any inheritable credential. agy is therefore no
-// longer forced to Host — see #agy-confinement-note for the constraint that
-// actually still applies to it: agy has no OS sandbox of its own, so
-// Container is its only mode with any host boundary at all, a narrower and
-// more accurate statement than "must run on the host."
+// never added; src/Dockerfile.contributor now installs it). agy is therefore
+// no longer forced to Host. #23818 then settled the credential half: the
+// host's agy state is never staged into a container, and with
+// HIVE_AGY_PERSIST_AUTH=1 a sign-in minted inside the container is saved to a
+// container-only store and reused across bounded runs (see the Justfile's agy
+// staging case). See #agy-confinement-note for the constraint that actually
+// still applies to it: agy has no OS sandbox of its own, so Container is its
+// only mode with any host boundary at all, a narrower and more accurate
+// statement than "must run on the host."
 //
 // agy IS headless-capable on a host (agy -p, see HEADLESS_BACKENDS in
 // bin/contributor-relay.js); it stays out of K8S_HEADLESS_BACKENDS
@@ -4421,7 +4421,7 @@ function meCollaborators(p){
     var how=ME_COLLAB_HOW[c.how]||'worked together';
     var occ=(c.occasions>1)?(' · '+c.occasions+' occasions'):'';
     out+='<a class="dz-collab" href="/contribute/dossier/'+encodeURIComponent(c.username)+'">'
-      +'<img class="dz-collab__av" src="https://github.com/'+encodeURIComponent(c.username)+'.png" alt="" '
+      +'<img class="dz-collab__av" src="https://avatars.githubusercontent.com/'+encodeURIComponent(c.username)+'" alt="" '
         +'data-hide-on-error="1">'
       +'<span class="dz-collab__body"><span class="dz-collab__name">'+esc(c.username)+'</span>'
       +'<span class="dz-collab__how">'+esc(how)+esc(occ)+'</span></span></a>';
@@ -4575,7 +4575,7 @@ function meLoadFieldLog(username){
 
 function renderMeCard(mount,p){
   var tier=p.trust_tier||'newcomer';
-  var avatar=p.avatar_url||('https://github.com/'+encodeURIComponent(p.github_username)+'.png');
+  var avatar=p.avatar_url||('https://avatars.githubusercontent.com/'+encodeURIComponent(p.github_username));
   var themeID=meThemeID();
   var rankMeta=ME_RANK_META[tier]||ME_RANK_META.newcomer;
   var em=meEmblemProps(p.emblem_seed||p.github_username||'');
@@ -6112,7 +6112,7 @@ function renderClankers(list){
     // first because the pane block below reads it; a later var left it undefined
     // there, so an open pane closed on every 4-second poll.
     var key=(c.github_username||c.contributor_id||'').toLowerCase();
-    var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
+    var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
     // Trust tier is now surfaced as a compact medallion beside the identity (below),
     // so drop it from the middot sub-line to avoid duplicating the same string.
     // #21934: with prewalk, the running model (and its phase) and the whole

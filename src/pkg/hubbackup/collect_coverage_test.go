@@ -124,7 +124,7 @@ func TestCollectUnknownClusterIsRecordedNotDropped(t *testing.T) {
 func TestCollectRejectsSpokeMissingAuthoritativeConfig(t *testing.T) {
 	fakeKubectl(t, map[string]string{
 		"get pods": "pod-1",
-		"exec":     spokeStream(map[string]string{"hive.yaml": "stale: true"}),
+		"exec":     spokeStream(map[string]string{"hive-id": "alpha"}),
 	})
 	k := KubectlSpokeCollector{
 		Clusters: map[string]ClusterTarget{"c1": {ID: "c1", InCluster: true}},

@@ -612,6 +612,13 @@ func build(key []byte, collector SpokeCollector, secrets SecretCollector, captur
 				continue
 			}
 			for name, content := range sp.Files {
+				// Defence in depth for the parse-time check: spoke file names
+				// are spoke-controlled and are joined into the archive path,
+				// so nothing outside the expected set may reach the builder,
+				// whichever collector produced it.
+				if !validSpokeFileName(name) {
+					return nil, nil, fmt.Errorf("spoke %s offered file %q, which is outside the expected spoke files", sp.ID, name)
+				}
 				if err := b.addBytes(filepath.Join(spokesPrefix, sp.ID, name), 0o600, content); err != nil {
 					return nil, nil, fmt.Errorf("archive spoke %s/%s: %w", sp.ID, name, err)
 				}
@@ -705,6 +712,24 @@ func Verify(key, sealed []byte) (*Manifest, error) {
 		}
 		if got != f.SHA256 {
 			return nil, fmt.Errorf("checksum mismatch for %s", f.Path)
+		}
+	}
+	// Everything under secrets/ is applied by the disaster-recovery runbook
+	// with the hub operator's credentials, so secret_names is the complete
+	// set of what may live there. An archive whose secrets/ directory holds
+	// anything else — the digest check above passes for any self-consistent
+	// manifest — does not verify, and Extract (which runs Verify first)
+	// refuses to write it out.
+	named := make(map[string]bool, len(man.SecretNames))
+	for _, n := range man.SecretNames {
+		named[n] = true
+	}
+	for path := range digests {
+		if path != secretsPrefix && !strings.HasPrefix(path, secretsPrefix+"/") {
+			continue
+		}
+		if !named[strings.TrimSuffix(strings.TrimPrefix(path, secretsPrefix+"/"), ".json")] {
+			return nil, fmt.Errorf("archive contains %s, which the manifest's secret_names does not list", path)
 		}
 	}
 	return man, nil

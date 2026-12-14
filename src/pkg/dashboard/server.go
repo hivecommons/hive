@@ -304,6 +304,11 @@ type Server struct {
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger
 	clankerOnce sync.Once
+	// clankerModeState is the clanker-requested policy's mode-entry state
+	// (clanker_mode_entries.go, hivecommons/hive#23935); built lazily by
+	// ClankerModeEntries.
+	clankerModeState *clankerModeEntries
+	clankerModeOnce  sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex

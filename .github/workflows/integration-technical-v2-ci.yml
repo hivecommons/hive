@@ -501,6 +501,9 @@ jobs:
     - name: ttyd keeps --url-arg when credentialed (#4593)
       working-directory: .
       run: bash src/deploy/test_ttyd_url_arg.sh
+    - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+      working-directory: .
+      run: bash src/deploy/test_ttyd_attach_env_scrub.sh
     - name: ttyd finds the default tmux socket under an arbitrary container UID
       working-directory: .
       run: bash src/deploy/test_ttyd_default_socket_uid.sh

@@ -421,7 +421,10 @@ func hasFeatureSignal(title string, labels, signals []string) bool {
 
 // HumanMergePathMatches returns the changed filenames that match any of the
 // operator-configured human-merge patterns. It is tier-independent and
-// deliberately separate from Classify/EvaluateForAppSelfMerge.
+// deliberately separate from Classify/EvaluateForAppSelfMerge. A file the
+// files API reports as renamed is listed under its new path with the old one
+// in PreviousFilename, so both count: a protected file renamed away still
+// matches (GHSA-g7f3-mc7r-ffvm).
 func HumanMergePathMatches(files []ChangedFile, patterns []string) []string {
 	if len(patterns) == 0 {
 		return nil
@@ -430,6 +433,10 @@ func HumanMergePathMatches(files []ChangedFile, patterns []string) []string {
 	for _, f := range files {
 		if matchesAny(f.Filename, patterns) {
 			matched = append(matched, f.Filename)
+			continue
+		}
+		if prev := strings.TrimSpace(f.PreviousFilename); prev != "" && matchesAny(prev, patterns) {
+			matched = append(matched, prev)
 		}
 	}
 	return matched

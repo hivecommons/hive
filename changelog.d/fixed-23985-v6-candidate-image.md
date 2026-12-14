@@ -1,0 +1,1 @@
+- The v6 `just contribute-hive` launcher now defaults the contributor image to `ghcr.io/hivecommons/hive-contributor:candidate`, the channel v6 publishes, instead of `:edge`, which v7 owns and which lags v6 between syncs so v6 relay fixes never reached contributors; `HIVE_CONTRIBUTOR_IMAGE` still overrides it ([#23985](https://github.com/hivecommons/hive/issues/23985)).

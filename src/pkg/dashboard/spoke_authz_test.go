@@ -492,16 +492,24 @@ func TestHandleGHUserAuthStatus_HubProxiedReflectsHeaderUser(t *testing.T) {
 }
 
 func TestHandleAuthToken_HiddenOnDirectRoute(t *testing.T) {
-	// The shared token must never be exposed to a browser on a direct-route hive.
+	// The shared token must never be exposed to a browser on a direct-route
+	// hive. The endpoint still answers 200 configured:false (not 404): the
+	// SPA reads it on every load to decide whether to prompt for a token,
+	// and the expected-on-every-hosted-hive 404 was logged by the browser as
+	// a console error on each load. configured:false and the old 404 carry
+	// the same meaning ("no token needed").
 	s := newDirectRouteServer(t, "clubanderson")
 	req := httptest.NewRequest("GET", "/api/auth/token", nil)
 	w := httptest.NewRecorder()
 	s.handleAuthToken(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("auth token endpoint must 404 on direct-route spoke, got %d", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth token endpoint must answer 200 configured:false on direct-route spoke, got %d", w.Code)
 	}
 	if strings.Contains(w.Body.String(), s.authToken) {
 		t.Fatal("shared token must never be returned on a direct-route spoke")
+	}
+	if !strings.Contains(w.Body.String(), `"configured":"false"`) {
+		t.Fatalf("direct-route spoke must report configured:false, got %s", w.Body.String())
 	}
 }
 
@@ -510,6 +518,8 @@ func TestHandleAuthToken_HiddenOnHubProxied(t *testing.T) {
 	// shared token is server-to-server only. Reporting configured=true here
 	// made the SPA prompt hosted operators to paste a token they were never
 	// given (and a leaked value would let read-role users escalate to writes).
+	// Like the direct-route case it answers 200 configured:false rather than
+	// 404 so the browser console stays quiet on every load.
 	s := newFullServer(t)
 	s.authToken = "shared-secret-token"
 	s.deps.Config.Dashboard.HubProxied = true
@@ -517,11 +527,14 @@ func TestHandleAuthToken_HiddenOnHubProxied(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/auth/token", nil)
 	w := httptest.NewRecorder()
 	s.handleAuthToken(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("auth token endpoint must 404 on hub-proxied spoke, got %d", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth token endpoint must answer 200 configured:false on hub-proxied spoke, got %d", w.Code)
 	}
 	if strings.Contains(w.Body.String(), s.authToken) {
 		t.Fatal("shared token must never be returned on a hub-proxied spoke")
+	}
+	if !strings.Contains(w.Body.String(), `"configured":"false"`) {
+		t.Fatalf("hub-proxied spoke must report configured:false, got %s", w.Body.String())
 	}
 }
 

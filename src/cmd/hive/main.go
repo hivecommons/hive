@@ -1962,6 +1962,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
@@ -2801,6 +2806,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetRepos(b.cfg.Project.Repos)
 			b.observeWritebackRepos()
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
+			b.reconcileClankerModeEntries()
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -2862,6 +2868,11 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// The dashboard server now exists, so the clanker-requested policy's
+	// mode-entry state and safety-limit seed can be reconciled for a client
+	// configured earlier in boot (#23935).
+	b.reconcileClankerModeEntries()
+	b.seedClankerSafetyLimit(b.ghClient)
 	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
 	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
@@ -6824,6 +6835,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.metricsCollector.SetProjectScope(b.cfg.Project.Org, metricsPrimaryRepo(b.cfg.Project), b.cfg.Project.Repos, b.cfg.EffectiveAIAuthor())
 				}
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
+				b.reconcileClankerModeEntries()
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())

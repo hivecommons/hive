@@ -1203,6 +1203,9 @@ func listPRFilesWithPatch(ctx context.Context, client *gh.Client, owner, repo st
 				Additions: f.GetAdditions(),
 				Deletions: f.GetDeletions(),
 				Patch:     f.GetPatch(),
+				// The old path of a rename, so the path-keyed rules see a
+				// protected file renamed away (GHSA-g7f3-mc7r-ffvm).
+				PreviousPath: f.GetPreviousFilename(),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {

@@ -334,7 +334,12 @@
       const lbl = LAYOUT_LABELS[mode] || LAYOUT_LABELS.dark;
       const ttl = LAYOUT_TITLES[mode] || LAYOUT_TITLES.dark;
       document.querySelectorAll('.layout-toggle').forEach(btn => {
-        btn.textContent = lbl;
+        // The top-bar trigger splits its face into a glyph plus a menu caret;
+        // update only the glyph so the caret survives. Other toggles are
+        // text-only.
+        const glyph = btn.querySelector('.theme-menu-glyph');
+        if (glyph) glyph.textContent = lbl;
+        else btn.textContent = lbl;
         btn.title = ttl;
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
@@ -356,6 +361,103 @@
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
+    // The trigger keeps its one-click theme toggle; the caret inside it (or
+    // ArrowDown on the trigger) opens this menu. The menu holds explicit
+    // Light/Dark choices plus the View (experience), Coach and Skins entries
+    // that used to be standalone nav chips.
+    function hiveThemeMenuItems() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return [];
+      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+    }
+    function hiveSyncThemeMenuTrigger() {
+      const menu = document.getElementById('oc-theme-menu');
+      const btn = document.getElementById('oc-theme-btn');
+      if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    function openThemeMenu(focusWhich) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      hiveSyncThemeMenuTrigger();
+      const items = hiveThemeMenuItems();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+    }
+    function closeThemeMenu(returnFocus) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      hiveSyncThemeMenuTrigger();
+      if (returnFocus) {
+        const btn = document.getElementById('oc-theme-btn');
+        if (btn) btn.focus();
+      }
+    }
+    function toggleThemeMenu() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      if (menu.hidden) openThemeMenu(null); else closeThemeMenu(false);
+    }
+    // Explicit theme choice from the dropdown. Same persisted mode and side
+    // effects as the one-click toggle, so the two entry points cannot drift.
+    function hiveChooseLayout(mode) {
+      if (mode !== 'light' && mode !== 'dark') return;
+      setLayout(mode);
+      applyLayout(mode);
+      closeThemeMenu(false);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
+    }
+    (function installThemeMenu() {
+      // Capture phase so the caret can open the menu without also firing the
+      // trigger's delegated toggleLayout action on the same click.
+      document.addEventListener('click', function(e) {
+        const wrap = document.getElementById('oc-theme-menu-wrap');
+        const menu = document.getElementById('oc-theme-menu');
+        if (!wrap || !menu) return;
+        // The caret opens or closes the menu whether it is currently open or
+        // shut; it must never fall through to the trigger's theme toggle.
+        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleThemeMenu();
+          return;
+        }
+        if (menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // A click on the rest of the trigger toggles the theme; close the menu
+        // so its state does not outlive the action.
+        if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
+        // Choosing any menu item runs its action and closes the menu.
+        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+      }, true);
+      document.addEventListener('keydown', function(e) {
+        const menu = document.getElementById('oc-theme-menu');
+        const btn = document.getElementById('oc-theme-btn');
+        if (!menu || !btn) return;
+        if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeThemeMenu(true); return; }
+        if (e.key === 'Tab') { closeThemeMenu(false); return; }
+        const items = hiveThemeMenuItems();
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        let next = -1;
+        if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        items[next].focus();
+      });
+    })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A
     // single observer covers every overlay (config, acmm, welcome, gh-auth,

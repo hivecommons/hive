@@ -9107,6 +9107,7 @@ test('#5478 redactTokens matches the Go scrubber credential categories', () => {
     ['encrypted PEM key', '-----BEGIN ENCRYPTED PRIVATE KEY-----\nkey-data\n-----END ENCRYPTED PRIVATE KEY-----'],
     ['PGP key', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nkey-data\n-----END PGP PRIVATE KEY BLOCK-----'],
     ['Basic auth header', 'Authorization: Basic aGl2ZTpzM2NyM3QtdmFsdWU='],
+    ['task MCP launch token', `hive_mcp_v1.eyJ${'a'.repeat(30)}.${'b'.repeat(43)}`],
   ];
   try {
     for (const [name, secret] of cases) {
@@ -10789,6 +10790,64 @@ test('#6437 bob is told about its API key, not to type /login', () => {
       'attaching to the pane cannot fix a missing API key, so the banner must not send the operator there');
     assert.ok(!/Waiting for login to complete/.test(text),
       'no login is coming for bob; promising one misdescribes what the relay will do');
+  } finally { teardown(relay); }
+});
+
+// #23921: a host agy signed in via the OS keyring works standalone but has
+// no credential FILE to stage, so the container pane blocks on login while
+// the host looks healthy. The banner must say the keyring is deliberately
+// not mounted (not "your login is broken"), and the agy wait must expire
+// per cycle (the relay re-arms, so the banner must not claim a total bound).
+test('#23921 agy banner explains a keyring-backed host login does not transfer', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const text = relay.loginBannerLines('agy', 'podman exec -it c tmux attach -t contributor').join('\n');
+    assert.ok(/OS keyring/.test(text),
+      'agy banner must name the OS keyring as the reason a working host login is absent here');
+    assert.ok(/never mounted/.test(text),
+      'agy banner must say the host keyring is deliberately never mounted into the container');
+    assert.ok(/only for this container run/.test(text),
+      'agy banner must say the in-container sign-in lasts only for this run');
+    assert.ok(/sign in again/.test(text),
+      'agy banner must tell the operator re-authentication next run is expected');
+    assert.ok(/expires after/.test(text) && /relay waits again/.test(text),
+      'agy banner must say each wait expires and the relay waits again, not promise a total bound the re-arm contradicts');
+    assert.ok(!/waiting indefinitely/.test(text),
+      'agy banner must not claim the relay stops waiting indefinitely');
+  } finally { teardown(relay); }
+});
+
+test('#23921 agy needs-login timeout message names the keyring limitation and the remedy', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const minutes = Math.round(relay.CLI_READY_TIMEOUT_MS / 60000);
+    const msg = relay.needsLoginTimeoutMessage('agy');
+    assert.ok(msg.includes('Antigravity (agy) needs authentication'),
+      'the timeout rejection must name agy, not a generic CLI');
+    assert.ok(msg.includes(`${minutes} minutes`),
+      'the timeout rejection must state the bound that expired');
+    assert.ok(/OS keyring/.test(msg) && /never mounted/.test(msg),
+      'the timeout rejection must explain the host keyring is not available in the container');
+    assert.ok(/Sign in inside the container/.test(msg),
+      'the timeout rejection must name the supported remedy');
+    assert.ok(/re-authentication is expected/.test(msg),
+      'the timeout rejection must say the in-container sign-in does not survive the container');
+    // Every other backend keeps the pre-existing generic timeout wording:
+    // only agy has the keyring story, and 'starting' timeouts already use it.
+    assert.ok(/^CLI did not become ready within timeout/.test(relay.needsLoginTimeoutMessage('claude')),
+      'non-agy backends keep the generic readiness-timeout wording');
+  } finally { teardown(relay); }
+});
+
+test('#23921 needs-login timeout applies to agy only, not interactive-login backends', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.needsLoginTimeoutApplies('agy'), true,
+      'agy needs-login waits expire: a keyring-backed host login can never clear the pane');
+    for (const backend of ['claude', 'codex', 'copilot', 'omp', 'litellm']) {
+      assert.strictEqual(relay.needsLoginTimeoutApplies(backend), false,
+        `${backend} needs-login is an operator-interactive login and must not expire into an environment task failure`);
+    }
   } finally { teardown(relay); }
 });
 

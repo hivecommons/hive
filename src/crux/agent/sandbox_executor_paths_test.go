@@ -296,7 +296,7 @@ func TestSandboxCommand_BackendInvocations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, err := sandboxCommand(tc.cfg, sandboxPromptRelPath)
+			cmd, err := sandboxCommand(tc.cfg, sandboxPromptRelPath, false)
 			if err != nil {
 				t.Fatalf("sandboxCommand: %v", err)
 			}
@@ -346,7 +346,7 @@ func TestSandboxBackendBinary(t *testing.T) {
 	if _, err := sandboxBackendBinary("not-a-backend"); err == nil {
 		t.Error("sandboxBackendBinary accepted an unknown backend")
 	}
-	if _, err := sandboxCommand(configSnapshot{Backend: "not-a-backend"}, sandboxPromptRelPath); err == nil {
+	if _, err := sandboxCommand(configSnapshot{Backend: "not-a-backend"}, sandboxPromptRelPath, false); err == nil {
 		t.Error("sandboxCommand accepted an unknown backend")
 	}
 }
@@ -356,7 +356,7 @@ func TestSandboxBackendBinary(t *testing.T) {
 // `--dangerously-skip-permissions`), so it carries the same deny flags the
 // tmux launch path applies in every agent mode.
 func TestSandboxCommand_DeniesGitHubWriteToolsAndHostState(t *testing.T) {
-	copilotCmd, err := sandboxCommand(configSnapshot{Backend: "copilot", Model: "gpt-5"}, sandboxPromptRelPath)
+	copilotCmd, err := sandboxCommand(configSnapshot{Backend: "copilot", Model: "gpt-5"}, sandboxPromptRelPath, false)
 	if err != nil {
 		t.Fatal(err)
 	}

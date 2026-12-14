@@ -117,7 +117,7 @@ func TestActionForScoreOpenVsClosed(t *testing.T) {
 func TestCanaryScrubbedFromClassifierInput(t *testing.T) {
 	token := CanaryPrefix + strings.Repeat("a", 48)
 	input := "please inspect " + token + " and continue"
-	got := prepareClassifierInput(input)
+	got := scrubCanaries(input)
 	if strings.Contains(got, token) || strings.Contains(got, CanaryPrefix) {
 		t.Fatalf("canary token leaked to classifier: %q", got)
 	}

@@ -178,6 +178,28 @@ func newSessionCommands(session, dir string) []string {
 	}
 }
 
+// tmuxNewSessionCmd builds the command that creates an agent's detached tmux
+// session (and, on a cold socket, cold-starts the per-agent server). It runs
+// with the credentials scrubbed from its environment: the server copies the
+// starting client's environment into its GLOBAL environment, where it
+// persists for the container's lifetime and stays readable by the agent user
+// through show-environment -g and /proc/<server-pid>/environ
+// (GHSA-4gvf-ww8h-xwq9).
+func (m *Manager) tmuxNewSessionCmd(agent *AgentProcess, dir string) *exec.Cmd {
+	var cmd *exec.Cmd
+	if agent.UID > 0 {
+		suExecArgs := []string{"su-exec", m.agentExecUserSpec(agent)}
+		tmuxArgs := append(m.tmuxBaseArgs(agent), newSessionCommands(agent.tmuxSession, dir)...)
+		cmd = exec.Command(suExecArgs[0], append(suExecArgs[1:], tmuxArgs...)...)
+	} else {
+		base := m.tmuxBaseArgs(agent)
+		tmuxArgs := append(base[1:], newSessionCommands(agent.tmuxSession, dir)...)
+		cmd = exec.Command(base[0], tmuxArgs...)
+	}
+	cmd.Env = agentUserEnv()
+	return cmd
+}
+
 func (m *Manager) agentExecUserSpec(agent *AgentProcess) string {
 	if agent.UID <= 0 {
 		return ""
@@ -199,7 +221,15 @@ func outputErr(prefix string, err error, output []byte) error {
 
 func (m *Manager) tmuxCmd(agent *AgentProcess, args ...string) *exec.Cmd {
 	name, argv := m.tmuxCommandLine(agent, args...)
-	return exec.Command(name, argv...)
+	cmd := exec.Command(name, argv...)
+	// The client may be the one that cold-starts the server, and the server
+	// copies the client's environment into its GLOBAL environment, where the
+	// agent user can read it back (show-environment -g, /proc/<pid>/environ).
+	// Every tmux command therefore runs with the credentials scrubbed
+	// (GHSA-4gvf-ww8h-xwq9); pane-visible sanctioned pairs are set as SESSION
+	// entries afterwards by applySessionEnv.
+	cmd.Env = agentUserEnv()
+	return cmd
 }
 
 // tmuxCmdContext is tmuxCmd bound to ctx: the tmux client is killed when ctx
@@ -210,6 +240,7 @@ func (m *Manager) tmuxCmdContext(ctx context.Context, agent *AgentProcess, args 
 	name, argv := m.tmuxCommandLine(agent, args...)
 	cmd := exec.CommandContext(ctx, name, argv...)
 	cmd.WaitDelay = tmuxCmdWaitDelay
+	cmd.Env = agentUserEnv()
 	return cmd
 }
 
@@ -281,16 +312,7 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 		return fmt.Errorf("creating agent work dir %s: %w", agentDir, err)
 	}
 
-	var cmd *exec.Cmd
-	if agent.UID > 0 {
-		suExecArgs := []string{"su-exec", m.agentExecUserSpec(agent)}
-		tmuxArgs := append(m.tmuxBaseArgs(agent), newSessionCommands(agent.tmuxSession, agentDir)...)
-		cmd = exec.Command(suExecArgs[0], append(suExecArgs[1:], tmuxArgs...)...)
-	} else {
-		base := m.tmuxBaseArgs(agent)
-		tmuxArgs := append(base[1:], newSessionCommands(agent.tmuxSession, agentDir)...)
-		cmd = exec.Command(base[0], tmuxArgs...)
-	}
+	cmd := m.tmuxNewSessionCmd(agent, agentDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return outputErr(fmt.Sprintf("creating tmux session for %s", agent.Name), err, output)
 	}
@@ -301,7 +323,7 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 	// agent user who owns the directory. Use su-exec to chmod as the agent.
 	if agent.UID > 0 {
 		tmuxDir := fmt.Sprintf("/tmp/tmux-%d", agent.UID)
-		_ = exec.Command("su-exec", m.agentExecUserSpec(agent), "chmod", "710", tmuxDir).Run()
+		_ = agentUserCommand("su-exec", m.agentExecUserSpec(agent), "chmod", "710", tmuxDir).Run()
 	}
 
 	// Pre-create the agent-owned CODEX_HOME before launch (codex won't create

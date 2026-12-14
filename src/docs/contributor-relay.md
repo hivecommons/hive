@@ -876,7 +876,7 @@ The relay speaks to whatever backend you set up — pass it to `contribute-setup
 | `aider` | Aider |
 | `bob` | Bob shell (needs `BOBSHELL_API_KEY`) |
 | `litellm` | Claude Code pointed at **your own LiteLLM proxy**: `export HIVE_LITELLM_ENDPOINT=… HIVE_LITELLM_API_KEY=…` (exported locally, never sent to the hive) |
-| `agy` | Antigravity — no OS-level sandbox of its own, so container mode (default) is its only mode with any host boundary; local mode refuses without `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1`. Signs in through an interactive Google OAuth flow with no API-key mode: sign in once inside the container, or on the host first (`just contribute-hive agy` stages a signed-in `~/.gemini` into the container — unverified whether that alone re-authenticates an unattended run) |
+| `agy` | Antigravity — no OS-level sandbox of its own, so container mode (default) is its only mode with any host boundary; local mode refuses without `HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1`. Signs in through an interactive Google OAuth flow with no API-key mode: sign in inside the container when the relay banner appears. `just contribute-hive agy` never reads or stages the host agy home (#23818): a file-backed host credential is not reused, and a keyring-backed host login (no credential file; agy logs `authenticated via keyring` / `keyringAuth: loaded token`) could not transfer anyway because the host keyring/socket is never mounted (#23921). An in-container sign-in lives only in that run's disposable staged home unless `HIVE_AGY_PERSIST_AUTH=1`, which saves it to the container-only store at `${XDG_DATA_HOME:-~/.local/share}/hive/agy-auth` (or `.../instances/<name>/agy-auth` for a named instance) and reuses it across bounded container runs. Without the opt-in, re-authentication on the next run is expected. For `agy` each needs-authentication wait expires at the 10-minute readiness timeout (failing any assigned task) and the relay then waits again, so the relay itself keeps waiting across cycles and a sign-in completed later still brings it up; every other backend's needs-login wait keeps polling while the operator logs in, however long that takes |
 | `opencode` | Provider-agnostic (75+ providers); `opencode auth login` writes a credential to `~/.local/share/opencode/auth.json`. Headless-only: `opencode run "<prompt>"` is its one-shot entry point; there is no interactive-tmux launch path for it, so the relay, the container entrypoint and `just contribute-hive opencode local` all run it headless whatever `CONTRIBUTOR_MODE` says (local mode exports its `OPENCODE_PERMISSION` deny-list into the relay's environment for each `opencode run`) |
 | `kilo` | Headless-only: `kilo run "<prompt>" --auto`; set `KILO_AUTH_CONTENT` / `KILO_CONFIG_CONTENT` or `KILO_API_KEY` (optional `KILO_ORG_ID`). Hive forwards only those values and never mounts a Kilo home/config directory. `--auto` is approval, not a sandbox. |
 | `qwen` | Qwen Code (npm `@qwen-code/qwen-code`, host-installed). Headless-only: positional prompt is one-shot in 0.30.0, dispatched as `qwen --approval-mode yolo --model MODEL prompt`. Authenticate with `OPENAI_API_KEY`, `DASHSCOPE_API_KEY`, or `QWEN_API_KEY`, or `~/.qwen/settings.json`; an OpenAI-compatible gateway works via `--openai-base-url`/`--openai-api-key`. Approval is not a boundary and `--sandbox` is not claimed (an invalid value exits 0). Not in the contributor image: local mode only. |
@@ -1802,14 +1802,43 @@ project:
       clanker_requested: true                       # default: false
       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+      clanker_requested_action: park                # park (default) | close | report
+      clanker_requested_approved_tiers:             # default: [trusted, merger, advisor]
+        - trusted
+      clanker_requested_approved_users:             # optional; matched on account ID
+        - id: 1234567                               # survives a GitHub rename
+          login: someone
+      clanker_requested_close_message: ""           # optional; max 4000 bytes
+      clanker_requested_park_message: ""            # optional; max 4000 bytes
 ```
+
+A repository can override the hive-wide settings under `repo_policies`:
+
+```yaml
+project:
+  repo_policies:
+    - repo: owner/name
+      clanker_requested_action: close               # off | park | close | report
+      clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set
+      clanker_requested_approved_users:             # adds to the hive-wide list
+        - id: 7654321
+          login: maintainer
+      clanker_requested_close_message: ""           # optional per-repo override
+      clanker_requested_park_message: ""            # optional per-repo override
+```
+
+There is no hive-wide `off`: leave `clanker_requested` false instead. A per-repository `off` switches the policy off for that repository alone.
 
 While it is on:
 
 - **Issues.** The one-shot reporter-trust wait comment on an untrusted reporter's issue gains a paragraph that links [Basic setup](#basic-setup) and says the issue will be offered to their relay once connected.
-- **PRs.** An open PR from an untrusted author that did not come through the relay (no contributor claim for that author, and not App-authored) gets the configured label within one scanner tick. The PR then shows as held, and Hive posts a one-shot notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label. New parkings are capped per poll, so switching the policy on does not label a whole PR backlog at once.
-- **Human override.** Removing the label releases the PR permanently: once anyone other than the Hive App has removed it, Hive never re-applies it to that PR.
-- **Addendum.** `clanker_requested_addendum` is appended to both the issue comment and the PR notice.
+- **PRs.** An open PR from an author not approved for that repository, which did not come through the relay (no contributor claim for that author, and not App-authored), gets the configured label within one scanner tick. New parkings are capped per poll, so switching the policy on does not label a whole PR backlog at once.
+- **What `park` does.** The PR shows as held and Hive posts a one-shot notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label.
+- **What `close` does.** Hive posts one close notice, then closes the PR through the gated write-back path. A notice that fails to post rolls the close back, so nothing is closed without its notice. An automatic close is never repeated with a second notice, and closes are capped at 60 per repository per hour; beyond that a PR is parked instead. Only PRs opened after the repository entered `close` are closed. PRs already open at that moment are left alone, so enabling the mode does not sweep a backlog.
+- **What `report` does.** The policy changes nothing on GitHub; Hive records what `close` would have closed in its audit log, so an operator can preview the decision before turning `close` on.
+- **Approval.** An author is approved for a repository if any one source says so: GitHub's trusted-reporter association (unchanged), a verified contributor tier in `clanker_requested_approved_tiers`, or an account in `clanker_requested_approved_users`. A revoked contributor never approves, and a contributor profile that has not proven its login never approves. Relay PRs and bot accounts are never parked or closed.
+- **Human override.** Removing the label releases the PR permanently: once anyone other than the Hive App has removed it, Hive never re-applies it to that PR. A maintainer who reopens a PR the policy closed also releases it.
+- **Addendum.** `clanker_requested_addendum` is appended to both the issue comment and the PR notices. The close and park notices accept the `{linked_issues}` and `{relay_setup_url}` placeholders; the linked-issue line is dropped when the PR closes no issue.
 
 See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs) for how this relates to trust tiers.
 
@@ -1834,7 +1863,7 @@ HIVE_K8S_RUNTIME_CLASS=kata-qemu just contribute-k8s my-namespace relay.yaml
 
 The value becomes `runtimeClassName` on the pod; unset or empty emits no field. The cluster must already provide the RuntimeClass — `just contribute-k8s` does not create it, and a pod that names a missing class stays unschedulable. Use the class names your cluster installs: Kata Containers installs names such as `kata-qemu` and `kata-clh`, and gVisor's is typically `gvisor`. A value that is not a valid Kubernetes object name (a DNS-1123 subdomain: lowercase letters, digits, `-` and `.`, starting and ending alphanumeric, at most 253 characters), such as `Kata_QEMU`, is refused with a non-zero exit and no YAML on stdout.
 
-The generated pod sets `CONTRIBUTOR_MODE=headless` because Kubernetes pods have no TTY; interactive tmux mode would stall. Headless mode is currently verified for `claude`, `litellm`, `copilot`, `codex`, `goose`, and `agy` (`agy -p`, verified on 1.1.13) — but **`agy` stays out of `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist regardless**: it signs in through an interactive Google OAuth flow with no API-key mode, and a pod has no way to complete that sign-in even once (unlike the container path, where an operator can attach and run `agy` interactively, or the relay can stage an already-signed-in `~/.gemini`). Headless `agy` is verified only on a host that has already signed in. `opencode` has a verified one-shot invocation (`opencode run "<prompt>"`, [#4970](https://github.com/hivecommons/hive/issues/4970)) but is **not yet** in `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist: whether `opencode auth login`'s credential file supports non-interactive, unattended use in a fresh pod is unverified, so it currently runs headless on a host that has already signed in, the same posture as `agy`. The Deployment has one replica per registered contributor identity and uses readiness/liveness probes that read the relay's headless status file (`waiting`, `working`, `done` pass; missing/failed state fails).
+The generated pod sets `CONTRIBUTOR_MODE=headless` because Kubernetes pods have no TTY; interactive tmux mode would stall. Headless mode is currently verified for `claude`, `litellm`, `copilot`, `codex`, `goose`, and `agy` (`agy -p`, verified on 1.1.13) — but **`agy` stays out of `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist regardless**: it signs in through an interactive Google OAuth flow with no API-key mode, and a pod has no way to complete that sign-in even once (unlike the contributor container path, where an operator can attach and run `agy` interactively; with `HIVE_AGY_PERSIST_AUTH=1` that in-container sign-in is kept in a container-only store, while the host agy home is never staged). Headless `agy` is verified only on a host that has already signed in. `opencode` has a verified one-shot invocation (`opencode run "<prompt>"`, [#4970](https://github.com/hivecommons/hive/issues/4970)) but is **not yet** in `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist: whether `opencode auth login`'s credential file supports non-interactive, unattended use in a fresh pod is unverified, so it currently runs headless on a host that has already signed in, the same posture as `agy`. The Deployment has one replica per registered contributor identity and uses readiness/liveness probes that read the relay's headless status file (`waiting`, `working`, `done` pass; missing/failed state fails).
 
 **If you need `agy`, `opencode`, or `kilo` on the K8s path**, the allowlist is
 `HEADLESS_BACKENDS="claude litellm copilot codex goose"` (defined in the

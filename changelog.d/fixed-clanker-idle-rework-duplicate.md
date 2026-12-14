@@ -1,1 +1,0 @@
-- fix(dashboard): the contributor card no longer states "N PRs awaiting rework" twice — the idle line repeated the pending-rework line's count, so it is suppressed while rework is waiting.

@@ -133,7 +133,7 @@ func (s *Server) presenceRoster(viewer string) []presenceUser {
 			u.DisplayName = publicName
 		}
 		if isPlainGitHubUsername(user) {
-			u.AvatarURL = "https://github.com/" + user + ".png"
+			u.AvatarURL = githubAvatarURL(user)
 		}
 		users = append(users, u)
 	}
