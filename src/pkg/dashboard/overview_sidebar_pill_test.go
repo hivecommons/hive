@@ -8,8 +8,7 @@ import (
 
 // TestOverviewSidebarPillMirrorsTileTotals runs renderOverviewKPIs under node
 // and asserts the left-nav Overview "x/y" pill mirrors the open-item totals
-// on a complete snapshot, including the per-repo fallback and hidden KPI
-// strip. An incomplete snapshot withholds the pair even when rows are known.
+// including when the KPI strip is hidden or the counts are last-good.
 func TestOverviewSidebarPillMirrorsTileTotals(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -56,8 +55,7 @@ assert.ok(!('data-zero' in pillEl().attrs));
 assert.match(pillEl().title, /^Board pressure \(BP\): 31 open issues \/ 18 open PRs — the Hive activity monitor pill counts rows of this same set \(every issue, plus each PR not shown under a listed issue\), so it can read differently · 31 total open issues \+ 18 total open PRs = 3 actionable now \+ /, 'pill title opens with the term, names each half, says how the activity-monitor pill differs, then carries the tile equation');
 assert.doesNotMatch(pillEl().title, /stale/);
 
-// 2. Last-good data stays on the tiles, but the sidebar does not claim
-// a current pair when the latest scan is incomplete.
+// 2. A last-good snapshot keeps its pair and explains why it is stale.
 window._lastStatus.staleSince = '2026-10-21T15:04:05Z';
 window._lastStatus.overviewKPIIncomplete = true;
 out = renderOverviewKPIs(repos, issueSlices, prSlices, state);
@@ -65,8 +63,15 @@ kpi = tiles(out);
 assert.match(out, /overview-kpi-stale/);
 assert.equal(kpi['open-issues'], 31);
 assert.equal(kpi['open-prs'], 18);
+assert.equal(pillEl().textContent, 'BP = 31/18');
+assert.match(pillEl().title, /\(stale since .+ · serving last-good\)$/);
+
+// A stale timestamp alone cannot turn a partial list into a usable pair.
+repos[0].countsIncomplete = true;
+renderOverviewKPIs(repos, issueSlices, prSlices, state);
 assert.equal(pillEl().textContent, 'BP = —/—');
-assert.match(pillEl().title, /repository scan has not returned a complete, current list/);
+assert.match(pillEl().title, /repository scan has not returned a complete list/);
+delete repos[0].countsIncomplete;
 delete window._lastStatus.overviewKPIIncomplete;
 delete window._lastStatus.staleSince;
 

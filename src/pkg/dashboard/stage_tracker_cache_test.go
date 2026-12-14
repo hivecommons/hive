@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 )
 
 // TestStageTrackerListsSidelinedItems pins the completeness fix of
@@ -115,15 +117,18 @@ func TestStageTrackerMarksFailedEnumerationCountsStale(t *testing.T) {
 		t.Fatalf("initial good scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
 	}
 
-	// On a cold startup the failed enumeration has no items to fall back
-	// on. Status still records that neither configured repo was read.
-	failed := minimalPayload()
-	failed.OverviewKPIIncomplete = true
-	failed.Repos = []FrontendRepo{
-		{Name: "console", Full: "acme/console", CountsStale: true},
-		{Name: "hive", Full: "acme/hive", CountsStale: true},
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"console", "hive"}}}
+	gov := governor.New(cfg.Governor, cfg.Agents, nil)
+	empty := &github.ActionableResult{
+		TotalByRepo: map[string]github.RepoCounts{"console": {}, "hive": {}},
 	}
-	s.UpdateStatus(failed)
+	publish := func(result *github.ActionableResult) {
+		s.UpdateStatus(BuildFrontendStatus(gov.GetState(), result, nil, cfg, nil, gov, nil, nil, t.Context(), nil))
+	}
+
+	// When the first enumeration fails outright, there is no last-good
+	// result to pass to the status builder.
+	publish(nil)
 	_, _, reason, etag := get("")
 	if reason == "" {
 		t.Fatal("a failed scan must not present empty counts as complete")
@@ -134,12 +139,7 @@ func TestStageTrackerMarksFailedEnumerationCountsStale(t *testing.T) {
 
 	// A later successful scan may really be empty. It must clear the
 	// warning and invalidate the browser's cached response even at 0/0.
-	recovered := minimalPayload()
-	recovered.Repos = []FrontendRepo{
-		{Name: "console", Full: "acme/console"},
-		{Name: "hive", Full: "acme/hive"},
-	}
-	s.UpdateStatus(recovered)
+	publish(empty)
 	if issues, prs, reason, _ := get(etag); issues != 0 || prs != 0 || reason != "" {
 		t.Fatalf("recovered empty scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
 	}

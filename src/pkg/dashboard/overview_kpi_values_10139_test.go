@@ -201,10 +201,14 @@ const bp = document.getElementById('overview-sidebar-badge');
 assert.equal(bp.textContent, 'BP = —/—');
 assert.equal(bp.hidden, false);
 assert.equal(Object.hasOwn(bp.attrs, 'data-zero'), false);
-assert.match(bp.title, /repository scan has not returned a complete, current list/);
+assert.match(bp.title, /repository scan has not returned a complete list/);
 stored = JSON.parse(localStorage.getItem(overviewKPILocalKey()) || '[]');
 assert.equal(stored.length, 1);
 assert.equal(stored[0].overviewOpenIssues, 100);
+_overviewKPILocalScope = repos[0].name;
+renderOverviewKPIs(repos, issueSlices, prSlices, state);
+assert.equal(bp.textContent, 'BP = —/—', 'selecting an unread repository must not make its counts available');
+_overviewKPILocalScope = 'all';
 delete repos[0].countsIncomplete;
 
 window._lastStatus.overviewKPIIncomplete = true;

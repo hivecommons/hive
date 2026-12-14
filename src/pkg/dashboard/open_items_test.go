@@ -252,8 +252,8 @@ func TestSeedOpenItemsFromForge(t *testing.T) {
 	}
 }
 
-// An incomplete scan withholds the sidebar's BP pair. The Overview tiles
-// and the Activity Monitor still count the same listed rows.
+// The sidebar, tiles and Activity Monitor count the same last-good rows
+// and identify them as stale.
 func TestOpenItemsPillAndTrackerHeaderDerivation(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
@@ -288,7 +288,8 @@ const prSlices = ['waiting', 'eligible', 'blocked', 'in-review', 'open', 'draft'
 renderOverviewKPIs(status.repos, issueSlices, prSlices, { showKPIs: true });
 const pillEl = document.getElementById('overview-sidebar-badge');
 const tile = status.overviewTotals;
-assert.strictEqual(pillEl.textContent, 'BP = —/—', 'stale counts are not a current BP pair');
+assert.strictEqual(pillEl.textContent, 'BP = ' + tile.issues.forge + '/' + tile.prs.forge);
+assert.match(pillEl.title, /stale since .+ · serving last-good/);
 assert.strictEqual(pillEl.hidden, false);
 assert.ok(tracker.open_counts_stale_reason, 'tracker marks the same snapshot stale');
 assert.strictEqual(tile.issues.forge, status.openItems.issues);
