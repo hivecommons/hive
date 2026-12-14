@@ -346,6 +346,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // #12200: a run inside a krun contributor inherits the launcher's isolation
   // class; pin it empty so only a test's own `env` declares one.
   process.env.HIVE_ISOLATION_CLASS = '';
+  // #23795: the router request-log adapter is opt-in; only a test's own
+  // `env` turns it on.
+  for (const k of ['AGENT_ROUTER_USAGE_URL', 'AGENT_ROUTER_USAGE_KEY', 'AGENT_ROUTER_USAGE_KIND', 'AGENT_ROUTER_PROVIDER']) delete process.env[k];
   // #22390: the model/effort detectors read the CLI's real session dirs
   // under HOME. Pin them to an empty scratch so a developer running this
   // suite on a machine with real CLI sessions gets the same hermetic run CI
@@ -23265,6 +23268,216 @@ test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   try {
     assert.strictEqual(relay.reportedModelSource(), 'router_alias');
     assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #23795: opt-in router request-log adapter. With AGENT_ROUTER_USAGE_URL set,
+// the relay reads only model, timestamp and id from the local 9Router's
+// request log since the task started, and reports the most-used upstream as
+// resolved_model for a router_alias of that router. Off, or unreachable,
+// nothing changes.
+// ---------------------------------------------------------------------------
+
+const ROUTER_TASK_START = '2026-12-12T10:00:00.000Z';
+const routerLogEntry = (id, model, timestamp) => ({
+  id, model, timestamp, provider: 'gemini', connectionId: 'conn-secret',
+  request: { headers: { authorization: 'Bearer sk-secret' }, body: { messages: [{ role: 'user', content: 'PROMPT-SECRET' }] } },
+  response: { content: 'COMPLETION-SECRET' }, tokens: { input: 10, output: 20 },
+});
+
+// startRouterLog serves `details` at 9Router's request log and records each
+// request it saw (path, query, cookie).
+async function startRouterLog(details) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), cookie: req.headers.cookie || '' });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ details: Number(u.searchParams.get('page') || '1') === 1 ? details : [], pagination: { page: 1 } }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+function loadPiRouterRelay(env = {}, model = '9router/hive-free') {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-router-log-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: {
+      '9router': { baseUrl: 'http://127.0.0.1:20128/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+      other: { baseUrl: 'http://other.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+    },
+  }));
+  const relay = loadRelay({ backend: 'pi', model, env: { PI_CODING_AGENT_DIR: agentDir, ...env } });
+  return { relay, agentDir };
+}
+
+test('#23795 an enabled 9Router log reports the most-used upstream since the task started as resolved_model', async () => {
+  const log = await startRouterLog([
+    routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'),
+    routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r4', 'deepseek-v4', '2026-12-12T10:04:00.000Z'),
+    routerLogEntry('r5', 'hive-free', '2026-12-12T10:05:00.000Z'),
+    // Before this task: another task's requests never count.
+    routerLogEntry('r0a', 'deepseek-v4', '2026-12-12T09:59:00.000Z'),
+    routerLogEntry('r0b', 'deepseek-v4', '2026-12-12T09:58:00.000Z'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_KEY: 'dash-token' });
+  try {
+    assert.ok(!('resolved_model' in relay.modelSourceFields()), 'nothing before a task runs');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.ok(log.seen.length >= 1, 'the router log was read');
+    assert.strictEqual(log.seen[0].path, '/api/usage/request-details');
+    assert.strictEqual(log.seen[0].query.startDate, ROUTER_TASK_START);
+    assert.strictEqual(log.seen[0].cookie, 'auth_token=dash-token');
+    // gemini served r1 and r3 (r3 counted once); deepseek served r2 and r4.
+    // A tie goes to the most recent: deepseek-v4 at 10:04.
+    const fields = relay.modelSourceFields();
+    assert.deepStrictEqual(fields, { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+    const sent = JSON.stringify(relay.progressModelFields());
+    for (const secret of ['PROMPT-SECRET', 'COMPLETION-SECRET', 'sk-secret', 'conn-secret']) {
+      assert.ok(!sent.includes(secret), `${secret} must never be forwarded: ${sent}`);
+    }
+    // Another task never inherits the reading.
+    relay.setCurrentTaskStartedAt('2026-12-12T11:00:00.000Z');
+    assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the most-used upstream wins over a more recent one', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const at = (m) => Date.parse(`2026-12-12T10:0${m}:00.000Z`);
+    const entries = [
+      { model: 'gemini-3-flash', at: at(1), id: 'a' },
+      { model: 'gemini-3-flash', at: at(2), id: 'b' },
+      { model: 'deepseek-v4', at: at(3), id: 'c' },
+    ];
+    assert.strictEqual(relay.routerUsageServedModel(entries, Date.parse(ROUTER_TASK_START), '9router/hive-free'), 'gemini-3-flash');
+    assert.strictEqual(relay.routerUsageServedModel([{ model: 'hive-free', at: at(1), id: 'x' }], Date.parse(ROUTER_TASK_START), '9router/hive-free'), '',
+      'the alias itself is never an upstream');
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the headless terminal report waits for a fresh router read and carries resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  try {
+    const task = { task_id: 'router-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    relay.runHeadlessTask(task);
+    // The run ends at once; the report must wait for the (async) log read.
+    for (let i = 0; i < 100 && !relay.__sent.find(m => m.type === 'task_complete'); i++) await new Promise(r => setTimeout(r, 20));
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.ok(log.seen.length >= 1, 'the router log was read before the terminal report');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a read left over from the previous task does not block the next task\'s first read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-12T09:00:00.000Z');
+    const stale = relay.refreshRouterServedModel('9router/hive-free');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    await stale;
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 disabled, the router log is never read and nothing changes', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.progressModelFields();
+    assert.strictEqual(log.seen.length, 0, 'no request without AGENT_ROUTER_USAGE_URL');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 an unreachable router reports nothing, and another router\'s alias is never looked up', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const closed = await startRouterLog([]);
+  await closed.close();
+  const down = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: closed.url });
+  try {
+    down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await down.relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(down.relay);
+    fs.rmSync(down.agentDir, { recursive: true, force: true });
+  }
+  const other = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url }, 'other/hive-free');
+  try {
+    other.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
+    await other.relay.refreshRouterServedModel('other/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'an alias of another provider is not this router\'s');
+    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(other.relay);
+    await log.close();
+    fs.rmSync(other.agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the 9Router adapter reads no field of the log but model, timestamp and id', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const touched = new Set();
+    const spy = (obj, label) => new Proxy(obj, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') touched.add(`${label}.${prop}`);
+        return Reflect.get(target, prop, receiver);
+      },
+      has(target, prop) { touched.add(`${label} has ${String(prop)}`); return Reflect.has(target, prop); },
+      ownKeys(target) { touched.add(`${label} keys`); return Reflect.ownKeys(target); },
+    });
+    const doc = spy({
+      details: [
+        spy(routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'), 'entry'),
+        spy(routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), 'entry'),
+      ],
+      pagination: { page: 1 },
+    }, 'page');
+    const got = relay.routerUsageEntries(relay.ROUTER_USAGE_ADAPTERS['9router'], doc);
+    assert.deepStrictEqual(got.map(e => e.model), ['gemini-3-flash', 'deepseek-v4']);
+    assert.deepStrictEqual([...touched].sort(), ['entry.id', 'entry.model', 'entry.timestamp', 'page.details']);
   } finally {
     teardown(relay);
     fs.rmSync(agentDir, { recursive: true, force: true });
