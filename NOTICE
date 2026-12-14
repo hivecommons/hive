@@ -273,9 +273,9 @@ Source:   https://github.com/cel-expr/cel-spec/blob/v0.25.3/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/ai-openshell/sdk-go
-Version:  v0.1.10
+Version:  v0.1.12
 License:  Apache-2.0
-Source:   https://github.com/ai-openshell/sdk-go/blob/v0.1.10/LICENSE
+Source:   https://github.com/ai-openshell/sdk-go/blob/v0.1.12/LICENSE
 
 Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
@@ -4144,9 +4144,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.etcd.io/bbolt
-Version:  v1.5.0
+Version:  v1.5.1
 License:  MIT
-Source:   https://github.com/etcd-io/bbolt/blob/v1.5.0/LICENSE
+Source:   https://github.com/etcd-io/bbolt/blob/v1.5.1/LICENSE
 
 The MIT License (MIT)
 
@@ -7551,9 +7551,9 @@ Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/grpc
-Version:  v1.85.0
+Version:  v1.85.1
 License:  Apache-2.0
-Source:   https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE
+Source:   https://github.com/grpc/grpc-go/blob/v1.85.1/LICENSE
 
 
                                  Apache License
