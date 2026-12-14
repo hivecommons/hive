@@ -23309,6 +23309,20 @@ test('#23358 an omp alias whose response recorded the upstream model reports res
   }
 });
 
+test('#23358 an omp alias whose record carries upstreamModel reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ upstreamModel: 'meta/muse-ember-1.1:free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'meta/muse-ember-1.1:free' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'meta/muse-ember-1.1:free');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
   const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
   fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
