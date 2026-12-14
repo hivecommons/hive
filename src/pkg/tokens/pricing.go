@@ -41,7 +41,7 @@ import (
 //   - DeepSeek:            https://api-docs.deepseek.com/quick_start/pricing
 //   - Kimi:                https://platform.kimi.ai/docs/pricing/chat
 //   - Meta Llama / Gemini: representative OpenRouter/provider list prices
-const priceTableDate = "2026-12-07"
+const priceTableDate = "2026-12-14"
 
 // LiteLLMCatalogCommit is the full 40-char SHA of the BerriAI/litellm
 // model_prices_and_context_window.json catalog that the checked-in fixture
@@ -156,7 +156,7 @@ var modelPrices = map[string]ModelPrice{
 	"gpt-5-2": {InputPerMTok: 1.75, OutputPerMTok: 14.00, CacheReadPerMTok: 0.175, CacheWritePerMTok: 1.75},
 	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.025.
 	"gpt-5-4-mini": {InputPerMTok: 0.75, OutputPerMTok: 4.50, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
-	"gpt-5-mini":   {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
+	"gpt-5-mini":   {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.03, CacheWritePerMTok: 0.25},
 	// Codex variants inherit the flagship GPT-5.x rate.
 	"gpt-5-6-sol":         {InputPerMTok: 5.50, OutputPerMTok: 33.00, CacheReadPerMTok: 0.55, CacheWritePerMTok: 6.875},
 	"gpt-5-6-terra":       {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.50},
@@ -231,7 +231,7 @@ var modelPrices = map[string]ModelPrice{
 	// sibling tier so every offered dropdown value has a deterministic price
 	// entry instead of relying on the coarse fallback.
 	"grok-4-5": {InputPerMTok: 2.00, OutputPerMTok: 6.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 2.00},
-	"kimi-k3":  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
+	"kimi-k3":  {InputPerMTok: 1.50, OutputPerMTok: 7.50, CacheReadPerMTok: 0.15, CacheWritePerMTok: 1.50},
 	// Kimi K2.7 Code: platform.kimi.ai/docs/pricing/chat, checked 2026-11-30
 	// ($0.95 in / $4.00 out / $0.19 cached); OpenRouter quotes 0.60 / 3.00.
 	"kimi-k2-7-code":           {InputPerMTok: 0.95, OutputPerMTok: 4.00, CacheReadPerMTok: 0.19, CacheWritePerMTok: 0.95},

@@ -320,7 +320,7 @@
   "gpt-5-mini": {
     "InputPerMTok": 0.25,
     "OutputPerMTok": 2,
-    "CacheReadPerMTok": 0.025,
+    "CacheReadPerMTok": 0.03,
     "CacheWritePerMTok": 0.25
   },
   "gpt-6-astra": {
@@ -372,10 +372,10 @@
     "CacheWritePerMTok": 0.95
   },
   "kimi-k3": {
-    "InputPerMTok": 3,
-    "OutputPerMTok": 15,
-    "CacheReadPerMTok": 0.3,
-    "CacheWritePerMTok": 3
+    "InputPerMTok": 1.5,
+    "OutputPerMTok": 7.5,
+    "CacheReadPerMTok": 0.15,
+    "CacheWritePerMTok": 1.5
   },
   "llama-3-3-70b": {
     "InputPerMTok": 0.59,
