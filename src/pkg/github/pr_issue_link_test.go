@@ -550,6 +550,23 @@ func TestEnsureIssueStagePRLinkKeepsRefsToParentEpic(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#23769: a body whose only "closing keyword" match is the
+// prose noun phrase in "**Review fix — #7 stays open:** `Refs #7`, not
+// `Closes`" must not be treated as already-closing — GitHub closes nothing
+// for that form, so the stage lane must take the partial-reference path
+// (no body edit, no re-arming of auto-close).
+func TestEnsureIssueStagePRLink_StaysOpenProseMatchIsPartial(t *testing.T) {
+	f := &issueStagePRLinkFixture{body: "**Review fix — #7 stays open:** `Refs #7`, not `Closes`. The follow-up belongs on #7.", base: "v5", defaultBranch: "v5", author: "hive[bot]"}
+	c := newIssueStagePRLinkClient(t, f)
+	got, err := c.EnsureIssueStagePRLink(context.Background(), "hivecommons/hive", 7, &IssueClaimContext{PRNumber: 1, PRURL: "https://github.com/hivecommons/hive/pull/1"})
+	if err != nil {
+		t.Fatalf("EnsureIssueStagePRLink: %v", err)
+	}
+	if got.EditedBody || f.patches.Load() != 0 || got.Skipped != "partial-reference" {
+		t.Fatalf("result=%+v patches=%d, want partial-reference no-op", got, f.patches.Load())
+	}
+}
+
 func TestRefsLineSaysStaysOpen(t *testing.T) {
 	for _, tc := range []struct {
 		line  string
