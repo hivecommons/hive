@@ -215,6 +215,22 @@ installed to a home screen. On a TV (`?ff=tv`) the type scales up for a
 10-foot read, the viewport keeps an overscan-safe inset, arrow keys move
 focus spatially and a bottom ticker carries the live status readouts.
 
+The tablet class is touch-first even when a trackpad is attached. iPadOS
+reports a fine pointer, so the detector also checks `maxTouchPoints`; a
+hardware keyboard or trackpad does not bring hover behaviour back. Targets
+keep the 44px touch floor, hover previews are off, row and group actions
+stay visible instead of appearing on hover, and the sidebar drops its
+resize strip. In landscape the main dashboard lays its sections in two
+columns, with Overview and the Activity Monitor full width. A long press of
+about half a second on a row that carries row actions opens those same
+actions as a menu, which is how a touch user reaches them without hover;
+moving the finger, releasing early or pressing Escape closes it.
+`<html data-orient="portrait|landscape">` is set next to `data-ff`, and both
+are re-resolved on resize and rotation, so Split View and Slide Over need no
+separate layout: a Slide Over or a narrow Split View resolves to `phone`,
+while a wider split stays `tablet`, by the same width rules above. Keyboard
+shortcuts keep working with a hardware keyboard.
+
 ## Reorder sections
 
 The main dashboard layout is browser-local and display-only. Use the `⠿` grip in each top-level section header to drag a section, or focus the grip and press Space, Up/Down, then Space/Enter to drop; Escape cancels the keyboard move. The working order is auto-saved in `localStorage` as `hive.dashboard.layout`; ACMM-hidden sections keep their slots, feature-disabled sections are excluded, and the sidebar follows the saved order. Section collapse state, hidden sections, and repository card display tweaks are captured with saved layout presets; sidebar jumps temporarily peek collapsed sections open and restore them on the next different jump unless the operator manually keeps the section open. Open the GitHub avatar menu's **Layout** section to save the current working layout as a named preset (default **My layout**), apply/rename/delete up to five saved layouts, export/import a JSON layout, or **Reset layout to default**. Reset asks for confirmation, clears the working layout on this device, and offers a short undo toast. The avatar shows a small dot whenever the working layout differs from the last applied preset or default.

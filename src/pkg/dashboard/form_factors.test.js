@@ -87,6 +87,31 @@ test('detection table: the RFC §5 rows', () => {
   assert.equal(detect({ width: 1920, height: 1080, coarse: false, displayTV: true }), 'tv');
 });
 
+test('Split View and Slide Over widths resolve to phone or tablet by width', () => {
+  const ctx = loadFormFactors();
+  const detect = ctx.detect;
+  // Slide Over and a one-third Split View are phone-width in either
+  // orientation.
+  assert.equal(detect({ width: 320, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 320, height: 768, coarse: true }), 'phone');
+  // A one-half Split View on an 11-inch iPad (507 wide) is phone, whether
+  // the page is portrait or the split leaves a portrait-shaped window.
+  assert.equal(detect({ width: 507, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 507, height: 768, coarse: true }), 'phone');
+  // A two-thirds split in portrait (678 wide) stays phone, while the same
+  // window shape in landscape is a tablet and gets the two-column halves.
+  assert.equal(detect({ width: 678, height: 1024, coarse: true }), 'phone');
+  assert.equal(detect({ width: 981, height: 678, coarse: true }), 'tablet');
+  // A 12.9-inch two-thirds window (981 wide, portrait height) is a tablet.
+  assert.equal(detect({ width: 981, height: 1024, coarse: true }), 'tablet');
+  // Full-screen reference sizes stay tablet.
+  assert.equal(detect({ width: 1180, height: 820, coarse: true }), 'tablet');
+  // Stage Manager and Split View on iPadOS with a trackpad report a fine
+  // pointer, but maxTouchPoints > 1 keeps the touch rules on.
+  assert.equal(detect({ width: 678, height: 1024, coarse: false, maxTouchPoints: 5 }), 'phone');
+  assert.equal(detect({ width: 1180, height: 820, coarse: false, maxTouchPoints: 5 }), 'tablet');
+});
+
 test('resolve order: ?ff= override beats the pin and detection', () => {
   const ctx = loadFormFactors();
   assert.equal(ctx.resolve({ param: 'tv', stored: 'phone', detect: { width: 1440 } }), 'tv');
