@@ -69,9 +69,13 @@ func TestPausedReviewerHandoffDoesNotAskForAPRDecision(t *testing.T) {
 	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	rec, ok := store.Get(stageKey("acme", "widget", 9))
-	if !ok || rec.Stage != stagelabels.ReviewPending || !strings.Contains(rec.Reason, stagelabels.ReviewersPausedReason) {
-		t.Fatalf("paused reviewer handoff = %+v", rec)
+	if got := stageOf(t, store, 9); got != stagelabels.ReviewPending {
+		t.Fatalf("paused reviewer handoff stage = %s, want %s", got, stagelabels.ReviewPending)
+	}
+	obs := stageObservation{Lane: stageLaneContributor, Display: "acme/widget", Owner: "acme", Repo: "widget", Number: 9, HeadSHA: "sha", Reason: contributorLaneReasonClaimTier, LaneReason: contributorLaneReasonClaimTier}
+	ev := e.humanEvidence(context.Background(), e.stageTrackerOrShared(), stageKey("acme", "widget", 9), obs, stagelabels.CauseTrust, clock.now())
+	if route := stagelabels.RouteHuman(ev); route.Stage != stagelabels.ReviewPending || !slices.Contains(route.Reasons, stagelabels.ReviewersPausedReason) {
+		t.Fatalf("paused reviewer route = %+v", route)
 	}
 	for _, comment := range api.comments {
 		if strings.Contains(comment, "no reviewer agent is configured") || strings.HasPrefix(comment, stagelabels.DecisionCommentMarker) {
