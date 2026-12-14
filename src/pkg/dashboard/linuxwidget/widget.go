@@ -58,6 +58,9 @@ const SkinModeFollow = "follow"
 type Widget struct {
 	ID        string
 	RefreshMs int
+	// Opacity is the KDE card's default opacity in percent (#23879); 0 keeps
+	// it fully opaque. The core snaps it to a step and applies the floor.
+	Opacity int
 }
 
 // widgets is the closed widget list in the macOS order. RefreshMs copies each
@@ -203,6 +206,11 @@ func Render(cfg Config) (Package, error) {
 		refresh = cfg.RefreshMs
 	}
 
+	opacity := cfg.Opacity
+	if opacity <= 0 || opacity > 100 {
+		opacity = 100
+	}
+
 	files := map[string]string{}
 	for _, root := range []string{dir + "/common", dir + "/" + w.ID} {
 		err := fs.WalkDir(assetFS, root, func(p string, d fs.DirEntry, err error) error {
@@ -260,7 +268,8 @@ func Render(cfg Config) (Package, error) {
 		pkg.ID = m.KPlugin.ID
 		pkg.Name = "hive-" + w.ID
 		files["contents/code/hive-widget-core.js"] = ".pragma library\n" + string(core)
-		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", values)
+		kdeValues := append(append([]configValue{}, values...), configValue{"OPACITY", fmt.Sprintf("%d", opacity)})
+		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", kdeValues)
 	case TargetGNOME:
 		var m struct {
 			UUID string `json:"uuid"`
