@@ -916,7 +916,6 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 		if !found {
 			return false
 		}
-		ok = true
 		dispatchedAt = d.At
 		for _, it := range d.Items {
 			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
