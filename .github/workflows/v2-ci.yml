@@ -1208,6 +1208,18 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_default_socket_uid.sh
 
+      # The browser terminal's attach helper resolved a session by walking
+      # every tmux socket directory and trusting whichever socket carried the
+      # session name, so with per-agent UIDs one agent could plant a socket
+      # named for another agent and have the operator's terminal attach to a
+      # server it controls. The uid map now ties a socket's owner uid to one
+      # agent name and the helper refuses anything else (and fails closed
+      # when the map cannot be read). The cross-uid attach also runs with a
+      # scrubbed environment. Skips where tmux or python3 is absent.
+      - name: ttyd refuses a tmux socket another agent planted
+        working-directory: .
+        run: bash src/deploy/test_ttyd_socket_owner_trust.sh
+
       - name: ttyd refuses a user-session attach without its per-session token
         working-directory: .
         run: bash src/deploy/test_ttyd_session_attach_token.sh
