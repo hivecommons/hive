@@ -408,3 +408,44 @@ func TestInstallCommandRefusesAnUnsafeID(t *testing.T) {
 		t.Error("an id with shell metacharacters must be refused")
 	}
 }
+
+func TestInstallCommandKDEUsesStatusCheckNotStderrRedirect(t *testing.T) {
+	// The KDE install command must not use 2>/dev/null to suppress the
+	// upgrade attempt's "Error: Plugin ... is not installed" message that
+	// kpackagetool6 writes to stdout. Instead it must first check with -s
+	// whether the plasmoid is already installed, then choose -u or -i.
+	pkg := render(t, TargetKDE, "hive-status")
+	data, err := Archive(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := InstallCommand(pkg, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Must not contain the stderr redirect that hides stdout errors
+	if strings.Contains(cmd, "2>/dev/null") {
+		t.Errorf("KDE install command must not use 2>/dev/null to hide upgrade errors:\n%s", cmd)
+	}
+
+	// Must use -s status check on the package ID to decide between -u and -i
+	id := pkg.ID
+	wantCheck := "kpackagetool6 -t Plasma/Applet -s " + id
+	if !strings.Contains(cmd, wantCheck) {
+		t.Errorf("KDE install command must check installation status with %q:\n%s", wantCheck, cmd)
+	}
+
+	// Must contain both -u and -i branches (guarded by the status check)
+	if !strings.Contains(cmd, "kpackagetool6 -t Plasma/Applet -u ") {
+		t.Errorf("KDE install command must have upgrade branch:\n%s", cmd)
+	}
+	if !strings.Contains(cmd, "kpackagetool6 -t Plasma/Applet -i ") {
+		t.Errorf("KDE install command must have install branch:\n%s", cmd)
+	}
+
+	// The command must still be a single line
+	if strings.Count(cmd, "\n") != 0 {
+		t.Errorf("KDE install command must be one line:\n%s", cmd)
+	}
+}

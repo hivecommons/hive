@@ -361,7 +361,11 @@ func InstallCommand(pkg Package, archive []byte) (string, error) {
 	switch pkg.Target {
 	case TargetKDE:
 		return "t=$(mktemp --suffix=.plasmoid) && printf '%s' '" + b64 + "' | base64 -d > \"$t\" && " +
-			"(kpackagetool6 -t Plasma/Applet -u \"$t\" 2>/dev/null || kpackagetool6 -t Plasma/Applet -i \"$t\"); " +
+			"if kpackagetool6 -t Plasma/Applet -s " + pkg.ID + " >/dev/null 2>&1; then " +
+			"kpackagetool6 -t Plasma/Applet -u \"$t\"; " +
+			"else " +
+			"kpackagetool6 -t Plasma/Applet -i \"$t\"; " +
+			"fi; " +
 			"rm -f \"$t\"", nil
 	case TargetGNOME:
 		return "t=$(mktemp --suffix=.zip) && printf '%s' '" + b64 + "' | base64 -d > \"$t\" && " +
