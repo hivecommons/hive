@@ -887,7 +887,7 @@ func evidenceAuthor(repo string, number int, user *gh.User) evidence.Author {
 	login := strings.TrimSpace(user.GetLogin())
 	if m := auditAuthorMetaForPR(repo, number, reviewVerdictAuditPath, time.Now().UTC().Add(-reviewVerdictAuditLookback)); m.Agent != "" {
 		runtime, kind := EvidenceAgentContext(m.Agent)
-		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: m.Agent, Backend: m.Backend, Model: m.Model, Runtime: runtime, TaskKind: kind}
+		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: m.Agent, Backend: m.Backend, Model: m.Model, OrchestratorPlanner: m.OrchestratorPlannerModel, OrchestratorExecutor: m.OrchestratorExecutorModel, Runtime: runtime, TaskKind: kind}
 	}
 	switch {
 	case strings.EqualFold(user.GetType(), "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]"):
@@ -959,7 +959,11 @@ func stampEvidenceVerdictFamily(v evidence.Verdict, author evidence.Author) evid
 	if authorModel == "" {
 		authorModel = author.Model
 	}
-	if same, known := modelfamily.SameFamily(v.Model, authorModel); known {
+	// An agy Orchestrator author is compared by its recorded pair's
+	// families (hivecommons/hive#23577): a Claude planner or executor
+	// makes a Claude verdict same-family, a both-Gemini pair makes a
+	// Gemini verdict same-family, and an unknown pair stays unstamped.
+	if same, known := modelfamily.SameFamilyRun(authorModel, author.OrchestratorPlanner, author.OrchestratorExecutor, v.Model); known {
 		v.SameFamily = &same
 	}
 	return v

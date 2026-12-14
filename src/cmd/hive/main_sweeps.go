@@ -3253,6 +3253,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// exclusions compare against, and stamped into the verdict as
 			// author_model (hivecommons/hive#13243).
 			AuthorModel: pr.HiveModel,
+			// The agy Orchestrator pair behind that id, when the trailer
+			// recorded one (hivecommons/hive#23577): review_models family
+			// exclusions compare against the pair, not the gemini prefix.
+			AuthorOrchestratorPlanner:  pr.HiveOrchestratorPlanner,
+			AuthorOrchestratorExecutor: pr.HiveOrchestratorExecutor,
 			// Grounding anchor for the review prompt. Repo access is the
 			// measured active ingredient in review quality (17%→67% hit rate,
 			// 61% fewer false positives), so the reviewer is told which commit

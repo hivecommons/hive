@@ -236,3 +236,42 @@ func TestEffectivePerspectiveModelsAppliesFinalReviewPin(t *testing.T) {
 		t.Fatal("EffectivePerspectiveModels modified the configured map")
 	}
 }
+
+// TestSelectReviewModelForRunOrchestratorPair pins hivecommons/hive#23577
+// step 4 for pool selection: an Orchestrator author whose recorded pair
+// includes a Claude model excludes Claude candidates, a pair of two
+// Gemini models excludes only Gemini candidates, and an unknown pair
+// fails closed to the fallback.
+func TestSelectReviewModelForRunOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	pool := []ReviewModelPoolEntry{
+		{Backend: "copilot", Model: "claude-opus-5-5"},
+		{Backend: "agy", Model: "gemini-4-neon-high"},
+		{Backend: "copilot", Model: "gpt-6.1-sol"},
+	}
+	cfg := ReviewModelsConfig{Pool: pool, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
+
+	// Claude planner: the Claude candidate is same-family, Gemini is not.
+	got := SelectReviewModelForRun(cfg, orch, "claude-opus-5-5", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "gemini-4-neon-high" || got.Fallback {
+		t.Fatalf("mixed pair with Claude planner: selection = %+v, want the Gemini candidate", got)
+	}
+	// Both Gemini: only the Gemini candidate is excluded.
+	got = SelectReviewModelForRun(cfg, orch, "gemini-4-neon", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "claude-opus-5-5" || got.Fallback {
+		t.Fatalf("both-Gemini pair: selection = %+v, want the Claude candidate", got)
+	}
+	// Unknown pair (recorded unknown, and unrecorded alike): fail closed.
+	for _, pair := range [][2]string{{"unknown", "unknown"}, {"", ""}} {
+		got = SelectReviewModelForRun(cfg, orch, pair[0], pair[1], "agy", orch)
+		if !got.Fallback || !got.Skip || got.Model != "" {
+			t.Fatalf("unknown pair %v: selection = %+v, want skip fallback", pair, got)
+		}
+	}
+	// The plain SelectReviewModel entry point keeps the unknown-pair
+	// behaviour for an Orchestrator author.
+	got = SelectReviewModel(cfg, orch, "agy", orch)
+	if !got.Fallback || !got.Skip {
+		t.Fatalf("SelectReviewModel(orchestrator) = %+v, want skip fallback", got)
+	}
+}

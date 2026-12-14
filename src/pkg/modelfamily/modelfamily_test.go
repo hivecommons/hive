@@ -266,6 +266,82 @@ func TestFamilyOrchestratorIsUnknown(t *testing.T) {
 	}
 }
 
+func TestRunFamiliesOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	cases := []struct {
+		name     string
+		planner  string
+		executor string
+		want     []string
+	}{
+		{"both gemini", "gemini-4-neon-high", "gemini-4-hydrogen-low", []string{"gemini"}},
+		{"mixed claude planner", "claude-opus-5-5", "gemini-4-hydrogen", []string{"claude", "gemini"}},
+		{"both claude", "claude-opus-5-5-high", "claude-sonnet-5-5", []string{"claude"}},
+		{"unknown pair", "unknown", "unknown", nil},
+		{"half recorded", "gemini-4-neon", "", nil},
+		{"no pair recorded", "", "", nil},
+	}
+	for _, c := range cases {
+		if got := RunFamilies(orch, c.planner, c.executor); !slicesEqual(got, c.want) {
+			t.Errorf("%s: RunFamilies(orchestrator, %q, %q)=%v want %v", c.name, c.planner, c.executor, got, c.want)
+		}
+	}
+	// A plain model contributes only its own family; the pair is ignored.
+	if got := RunFamilies("claude-opus-5-5", "gemini-4-neon", "gemini-4-hydrogen"); !slicesEqual(got, []string{"claude"}) {
+		t.Errorf("RunFamilies(plain claude)=%v want [claude]", got)
+	}
+	if got := RunFamilies("unknown", "", ""); got != nil {
+		t.Errorf("RunFamilies(unknown)=%v want nil", got)
+	}
+	// RunFamily collapses only a sole family.
+	if got := RunFamily(orch, "gemini-4-neon", "gemini-4-hydrogen"); got != BucketGemini {
+		t.Errorf("RunFamily(both gemini)=%q want gemini", got)
+	}
+	if got := RunFamily(orch, "claude-opus-5-5", "gemini-4-hydrogen"); got != Unknown {
+		t.Errorf("RunFamily(mixed)=%q want unknown", got)
+	}
+}
+
+func TestSameFamilyRunOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	cases := []struct {
+		name              string
+		planner, executor string
+		other             string
+		same, known       bool
+	}{
+		{"claude reviewer, claude planner", "claude-opus-5-5", "gemini-4-hydrogen", "claude-sonnet-5-5", true, true},
+		{"claude reviewer, claude executor", "gemini-4-neon", "claude-sonnet-5-5", "claude-opus-5-5", true, true},
+		{"gemini reviewer, both gemini", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon-high", true, true},
+		{"gpt reviewer, mixed pair", "claude-opus-5-5", "gemini-4-hydrogen", "gpt-6.1-sol", false, true},
+		{"claude reviewer, unknown pair", "unknown", "unknown", "claude-sonnet-5-5", false, false},
+		{"gemini reviewer, unrecorded pair", "", "", "gemini-4-neon", false, false},
+		{"unknown reviewer, known pair", "gemini-4-neon", "gemini-4-hydrogen", "unknown", false, false},
+	}
+	for _, c := range cases {
+		same, known := SameFamilyRun(orch, c.planner, c.executor, c.other)
+		if same != c.same || known != c.known {
+			t.Errorf("%s: SameFamilyRun=%v,%v want %v,%v", c.name, same, known, c.same, c.known)
+		}
+	}
+	// Non-Orchestrator runs behave exactly like SameFamily.
+	if same, known := SameFamilyRun("claude-opus-5-5", "", "", "anthropic/claude-sonnet-5-5"); !same || !known {
+		t.Errorf("SameFamilyRun(plain claude, claude)=%v,%v want true,true", same, known)
+	}
+}
+
+func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestIsOrchestrator(t *testing.T) {
 	for _, in := range []string{"gemini-pro-orchestrator", "Gemini-Pro-Orchestrator-Neon", "google/gemini-pro-orchestrator-argon"} {
 		if !IsOrchestrator(in) {
