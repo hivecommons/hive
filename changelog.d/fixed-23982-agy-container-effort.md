@@ -1,0 +1,1 @@
+- **Container mode now launches agy with `--effort`.** `bin/contributor-agent.sh` takes its model and effort flags from `backend_selection_flags_shell`, like local mode, so `AGENT_REASONING_EFFORT` applies to agy (and muse) on the first launch instead of the CLI default. ([#23982](https://github.com/hivecommons/hive/issues/23982))
