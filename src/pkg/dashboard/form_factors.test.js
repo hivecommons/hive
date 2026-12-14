@@ -189,3 +189,68 @@ test('long-press row menu: tablet opens the row actions, click proxies the origi
   ctx.pin('desktop');
   assert.equal(ctx.window.hiveRowActionMenu(row, 1, 1), null);
 });
+
+test('long-press gestures: hold opens menu and swallows the release click; move/up cancel; contextmenu suppressed while pressing', () => {
+  const handlers = {};
+  const timers = [];
+  const body = { kids: [], appendChild(n) { n.parentNode = this; this.kids.push(n); }, removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; } };
+  const mkEl = () => ({
+    attrs: {}, kids: [], style: {}, listeners: {},
+    className: '',
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    appendChild(n) { n.parentNode = this; this.kids.push(n); this.firstChild = this.kids[0]; },
+    addEventListener(t, fn) { this.listeners[t] = fn; },
+    focus() {},
+  });
+  let clicked = 0;
+  const btn = { disabled: false, getAttribute: () => 'Delete', textContent: 'x', click() { clicked++; } };
+  const box = { querySelectorAll: () => [btn] };
+  const row = {
+    querySelector: () => box,
+    querySelectorAll: () => [box],
+    closest: () => null,
+    parentElement: null,
+  };
+  const target = { closest: () => null, querySelector: () => null, parentElement: row };
+  const ctx = loadFormFactors({
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: (id) => { timers[id - 1] = null; },
+    document: {
+      documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } },
+      body,
+      createElement: mkEl,
+      addEventListener: (t, fn) => { handlers[t] = fn; },
+    },
+  });
+  ctx.pin('tablet');
+
+  // Press and hold: firing the 500ms timer opens the menu.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  assert.equal(timers.length, 1);
+  assert.equal(body.kids.length, 0);
+  timers[0]();
+  assert.equal(body.kids.length, 1, 'hold should open the row menu');
+
+  // The click that follows the long-press is swallowed, not delivered.
+  let swallowed = false;
+  handlers.click({ target, preventDefault() { swallowed = true; }, stopPropagation() {} });
+  assert.equal(swallowed, true);
+  assert.equal(clicked, 0);
+
+  // Move tolerance: a press moved beyond tolerance is cancelled before opening.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  handlers.pointermove({ clientX: 100, clientY: 10 });
+  assert.equal(timers[timers.length - 1], null, 'move beyond tolerance should clear the timer');
+
+  // Release before the hold elapses cancels too.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  handlers.pointerup({});
+  assert.equal(timers[timers.length - 1], null, 'pointerup should clear the timer');
+
+  // contextmenu is suppressed while a press is active on a row.
+  handlers.pointerdown({ target, button: 0, clientX: 10, clientY: 10 });
+  let prevented = false;
+  handlers.contextmenu({ target, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+});
