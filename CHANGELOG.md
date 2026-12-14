@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.202.1)
+
+### Fixed
+
+- Active stacking now re-targets relay-built stack layers when the layer below closes unmerged, using the same relay ownership record that trusts a relay PR as a prerequisite ([#22911](https://github.com/hivecommons/hive/issues/22911), [#22847](https://github.com/hivecommons/hive/issues/22847)). A person's PR with no record and any fork layer are still left alone, and `mode: off` is unchanged.
+
 ## 2026-12-14 (v6.202.0)
 
 ### Added
