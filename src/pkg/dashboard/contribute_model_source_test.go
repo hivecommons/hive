@@ -325,24 +325,28 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 			t.Errorf("%s: profile provenance = %q/%q, want %q/%q", user, profSrc, profRes, modelSourceRouterAlias, wantResolved)
 		}
 
-		hasRun := func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		// No run record may exist once the frame is fully handled. Frames
+		// dispatch sequentially on the read loop, so round-tripping a
+		// ping past the task_failed proves its handler has returned
+		// (and with it any run-ledger write it would have made) — a
+		// deterministic barrier, not a fixed sleep.
+		if err := conn.WriteJSON(WSMessage{Type: "ping", Seq: 4242}); err != nil {
+			t.Fatalf("%s: send ping barrier: %v", user, err)
+		}
+		for i := 0; ; i++ {
+			if i > 100 {
+				t.Fatalf("%s: pong barrier never answered", user)
 			}
+			if got := readMsg(t, conn); got.Type == "pong" && got.Seq == 4242 {
+				break
+			}
+		}
+		if recs, err := readTaskRunsForUser(path, user, time.Hour, 10); err == nil {
 			for i := range recs {
 				if recs[i].TaskID == fixTaskID {
-					return true
+					t.Fatalf("%s: fix-pr settlement wrote a TaskRunRecord for %s", user, fixTaskID)
 				}
 			}
-			return false
-		}
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			if hasRun() {
-				t.Fatalf("%s: fix-pr settlement wrote a TaskRunRecord for %s", user, fixTaskID)
-			}
-			time.Sleep(10 * time.Millisecond)
 		}
 		conn.Close()
 		ts.Close()
