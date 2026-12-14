@@ -1,1 +1,0 @@
-- agy agents now get `--effort` only for an unsuffixed, adjustable model; Orchestrator ids and ids with an effort suffix get `--model` alone, so agy 1.5.30 no longer refuses the launch.
