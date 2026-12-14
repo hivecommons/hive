@@ -3,7 +3,9 @@ package knowledge
 import (
 	"context"
 	"log/slog"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -119,12 +121,18 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 	}
 	pinned := p.pinnedFacts(scope, kc, draftAuthors)
 
+	// Knowledge aging (#23961): entries a registry page retires never prime a
+	// kick, and entries older than the configured threshold are marked stale
+	// and ranked last rather than injected as plain fact.
+	gate := p.newAgingGate(time.Now())
+	pinned = gate.markStale(gate.withhold(pinned))
+
 	query := buildQuery(kc.Paths, keywords)
 	if query == "" {
 		if len(pinned) == 0 {
-			return &PrimedKnowledge{}
+			return &PrimedKnowledge{Stale: gate.stale, Retired: gate.retiredCount}
 		}
-		return &PrimedKnowledge{Facts: pinned, MaxBytes: p.config.MaxBytes}
+		return &PrimedKnowledge{Facts: pinned, MaxBytes: p.config.MaxBytes, Stale: gate.stale, Retired: gate.retiredCount}
 	}
 
 	// Query each HTTP wiki layer; collect results tagged with their layer.
@@ -164,7 +172,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 
 	// Filter after the precedence merge so a higher-precedence layer that
 	// deprecates a slug hides it rather than surfacing a lower layer's copy.
-	merged := FilterByLifecycleFor(p.mergeWithPrecedence(allFacts), p.config.IncludeStates, draftAuthors)
+	merged := FilterByLifecycleFor(p.mergeWithPrecedence(gate.withhold(allFacts)), p.config.IncludeStates, draftAuthors)
 	if scope != nil {
 		merged = scope.Filter(merged)
 	}
@@ -172,6 +180,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 	reranked := p.rerankFisherRao(query, merged)
 	prioritized := p.applyPriority(reranked)
 	prioritized, collapsed := p.collapseAndDiversify(prioritized)
+	prioritized = gate.demoteStale(prioritized)
 
 	if len(pinned) > 0 {
 		prioritized = withPinned(pinned, prioritized, p.config.MaxFacts)
@@ -180,12 +189,14 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		prioritized = prioritized[:p.config.MaxFacts]
 	}
 
-	prioritized = p.expandWithGraph(prioritized, scope, kc)
+	prioritized = p.expandWithGraph(prioritized, scope, kc, gate)
 
 	elapsed := time.Since(start).Milliseconds()
 	p.logger.Info("knowledge primed",
 		"facts", len(prioritized),
 		"scoped_out", scopedOut,
+		"stale", gate.stale,
+		"retired", gate.retiredCount,
 		"http_layers", len(p.layers),
 		"file_stores", len(p.fileStores),
 		"graph", p.graphStore != nil,
@@ -213,6 +224,8 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		MaxBytes:  p.config.MaxBytes,
 		ScopedOut: scopedOut,
 		Collapsed: collapsed,
+		Stale:     gate.stale,
+		Retired:   gate.retiredCount,
 	}
 }
 
@@ -302,7 +315,123 @@ const (
 	// same knowledge restated: the lower-ranked one folds into the
 	// higher-ranked representative before the budget is spent.
 	primerDuplicateSimilarity = 0.85
+	// DefaultPrimerMaxAgeDays is the knowledge-aging threshold (#23961): an
+	// approved entry whose provenance is older than this many days is no
+	// longer injected into a kick as plain fact. 180 matches the freshness
+	// bucket the confidence scoring already uses (<180d), so the primer ages
+	// on the same clock the search layer scores. Override with
+	// knowledge.primer.max_age_days or HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS.
+	DefaultPrimerMaxAgeDays = 180
+	// primerMaxAgeDaysEnv overrides the configured aging threshold.
+	primerMaxAgeDaysEnv = "HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS"
 )
+
+// EffectiveMaxAgeDays resolves the aging threshold: the
+// HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS environment variable wins, then the
+// configured value, then DefaultPrimerMaxAgeDays. A configured zero means
+// "use the default"; an unparsable or negative env value is ignored.
+func (c PrimerConfig) EffectiveMaxAgeDays() int {
+	fallback := DefaultPrimerMaxAgeDays
+	if c.MaxAgeDays > 0 {
+		fallback = c.MaxAgeDays
+	}
+	raw := strings.TrimSpace(os.Getenv(primerMaxAgeDaysEnv))
+	if raw == "" {
+		return fallback
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return n
+	}
+	return fallback
+}
+
+// agingGate carries one kick's knowledge-aging decisions (#23961): the
+// freshness cut-off and the retirement registry. It withholds entries a
+// registry page retires, marks entries older than the cut-off stale (they
+// stay in the kick, flagged with their date and ranked last), and counts
+// both so the render and the logs can say what happened.
+type agingGate struct {
+	cutoff       time.Time
+	retired      map[string]bool
+	stale        int
+	retiredCount int
+}
+
+// newAgingGate builds the gate for a kick primed at now. A nil-safe zero
+// gate (no registry, threshold from the primer config) never withholds on
+// freshness alone when no provenance is recorded.
+func (p *Primer) newAgingGate(now time.Time) *agingGate {
+	g := &agingGate{
+		cutoff:  now.AddDate(0, 0, -p.config.EffectiveMaxAgeDays()),
+		retired: make(map[string]bool),
+	}
+	for _, ls := range p.fileStores {
+		for id := range ls.store.RetiredSlugs() {
+			g.retired[id] = true
+		}
+	}
+	for _, ps := range p.pinned {
+		if store := ps.open(p); store != nil {
+			for id := range store.RetiredSlugs() {
+				g.retired[id] = true
+			}
+		}
+	}
+	return g
+}
+
+// withhold drops every fact whose slug a registry page retires. Retired
+// entries stay in their store and searchable; they just never prime a kick.
+func (g *agingGate) withhold(facts []Fact) []Fact {
+	if len(g.retired) == 0 || len(facts) == 0 {
+		return facts
+	}
+	out := facts[:0:0]
+	for _, f := range facts {
+		if g.retired[f.Slug] {
+			g.retiredCount++
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// markOne flags one fact older than the cut-off. A fact with no recorded
+// freshness is never aged: unknown provenance is not staleness.
+func (g *agingGate) markOne(f Fact) Fact {
+	if when := f.FreshnessTime(); !when.IsZero() && when.Before(g.cutoff) {
+		f.Stale = true
+		g.stale++
+	}
+	return f
+}
+
+// markStale flags facts older than the cut-off, in place.
+func (g *agingGate) markStale(facts []Fact) []Fact {
+	for i := range facts {
+		facts[i] = g.markOne(facts[i])
+	}
+	return facts
+}
+
+// demoteStale is markStale plus reordering: fresh facts keep the rank the
+// primer computed and stale ones move to the back, so the max_facts budget
+// is spent on fresh knowledge before stale knowledge, and a stale entry
+// only reaches the kick when fresh ones did not fill it.
+func (g *agingGate) demoteStale(facts []Fact) []Fact {
+	facts = g.markStale(facts)
+	fresh := make([]Fact, 0, len(facts))
+	var stale []Fact
+	for _, f := range facts {
+		if f.Stale {
+			stale = append(stale, f)
+		} else {
+			fresh = append(fresh, f)
+		}
+	}
+	return append(fresh, stale...)
+}
 
 // collapseAndDiversify folds near-duplicates into their highest-ranked
 // representative and then orders the survivors by maximal marginal relevance
@@ -412,8 +541,9 @@ const graphExpansionConfidenceDecay = 0.8
 // expandWithGraph performs one-hop traversal from each primed fact's slug,
 // pulling in related facts that aren't already in the result set. A non-nil
 // scope excludes related facts outside it, and a related fact's own `scope:`
-// must admit the kick context.
-func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext) []Fact {
+// must admit the kick context. The aging gate applies to related facts too:
+// a retired id is never pulled in, and a stale one is marked (#23961).
+func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext, gate *agingGate) []Fact {
 	if p.graphStore == nil || len(facts) == 0 {
 		return facts
 	}
@@ -432,7 +562,7 @@ func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext) 
 			if t.Object == f.Slug {
 				relSlug = t.Subject
 			}
-			if slugSet[relSlug] {
+			if slugSet[relSlug] || gate.retired[relSlug] {
 				continue
 			}
 			slugSet[relSlug] = true
@@ -453,7 +583,7 @@ func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext) 
 						break
 					}
 					relFact.Confidence *= graphExpansionConfidenceDecay
-					expanded = append(expanded, *relFact)
+					expanded = append(expanded, gate.markOne(*relFact))
 					break
 				}
 			}

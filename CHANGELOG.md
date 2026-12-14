@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.209.0)
+
+### Added
+
+- Hub MCP: a hive's owner can mint a read-only, single-hive token (`POST /api/hub/mcp/tokens`, 30-day default, 90-day max, hashed at rest, revocable with `DELETE /api/hub/mcp/tokens?id=`) so agents can read fleet data without a session cookie; mint, use and revoke are audited by token ID (#23448).
+- The contributor signature now carries the Copilot Fusion tier (`fusion_tier=high`) when a copilot relay declares it with `AGENT_COPILOT_FUSION_TIER`; unset leaves signatures unchanged (#23915)
+- Linux desktop widgets now show a hive label on every card: `HIVE_LABEL` is baked into each package's `config.js` (default the hive's name, overridable in the **⬇ Linux widgets** dialog or with `label=` on the export) and appears in the card header, the tooltip, the Plasma widget title and the GNOME indicator name (#23944).
+- dashboard: merge toast and merged counter in the activity-detail widget (#23959)
+
+### Changed
+
+- The activity-detail Übersicht widget draws one line per row (an inline `PR #N` chip when a row folds a PR), names each decision as a single letter (`a` approve, `l` let hive decide, `m` merge, `h` hold), and shows a filled `h` chip on rows already on hold.
+
+### Fixed
+
+- fix(hub): a contributor socket already closing (`websocket: close sent`) when the hub answers a `ready` with `task_unavailable` — or an eval/external assignment — is now logged at INFO instead of WARN, matching the existing `task_assign` handling (#16496), so a flapping relay's repeated answers no longer file a fleet-wide `unclassified_error_repeated` self-report (#23916).
+- The activity monitor's **Waiting on you** list no longer calls a returned PR `returned-to-contributor-offline` when its contributor is online ([#23945](https://github.com/hivecommons/hive/issues/23945)). A 071 / 072 row past the author's grace now gets `returned-to-contributor` (*contributor online, grace elapsed — adopt or wait*) while presence, adoption or takeover reports the author online, and keeps `returned-to-contributor-offline` only when the author is offline or unknown. In `stage_tracker_read` this changes `wait_kind` and `waiting_on_human.items[].kind` on those rows.
+- Transient GitHub failures fetching intent-verification PR evidence now log at INFO (retried on the next evaluation) instead of WARN, so a brief network blip no longer trips the `unclassified_error_repeated` self-report; permanent failures still warn and the verdict remains fail-closed (#23949).
+- The Übersicht widget self-updater no longer downgrades itself: `GET /api/widget/source/<name>` now returns the serving build's commit time in `X-Hive-Widget-Built-At` (stamped into the source's `WIDGET_BUILT_AT` line), and a widget replaces its file only when the served build is strictly newer than the one it records, so a hive running an older build cannot strip newer widget features.
+
+## 2026-12-14 (v6.208.1)
+
+### Changed
+
+- Pull requests whose diff touches only provably non-code paths (changelog fragments, `CHANGELOG.md`, root `docs/`, markdown outside `src/`, and the `src/deploy/ci-runners/lke/` runner-pool provisioning tree) no longer run the heavy CI lanes: the Go test shards, coverage, patch-coverage, `build-go`, the docker image matrix, `overlayfs-exec-guard` and the Go security scans all report success without running, the same "push and scheduled runs test it in full" trade the affected-package selection already makes. The classification is a narrow allowlist in `.github/scripts/non-code-diff.sh` that fails closed toward running — any Go file, Dockerfile, workflow, script or other `src/` path keeps the full matrix — so a docs-and-terraform PR like [#23896](https://github.com/hivecommons/hive/pull/23896) (91 check-runs, ~5 informative) stops paying for 30+ build-and-test jobs it cannot affect.
+
+### Fixed
+
+- dashboard: defer boot past top-level declarations (TDZ load error) (#23938)
+
 ## 2026-12-14 (v6.208.0)
 
 ### Added

@@ -15244,6 +15244,28 @@ test('#6938 a repo name that is not owner/name never becomes authorized scope', 
   } finally { console.error = orig; teardown(relay); }
 });
 
+// The review prompt tells the agent to run its gh command lines verbatim.
+// An env-var assignment prefix (`GH_TOKEN=$GH_TOKEN gh pr list ...`) adds
+// nothing — gh already reads GH_TOKEN from the environment — but at least one
+// backend renders env-prefixed commands as tool calls whose header prints the
+// EXPANDED value, so the prefix put the contributor's personal token on screen
+// (tmux scrollback, `just contribute-watch`, any screen share) in clear text.
+// No relay-built prompt may carry an env assignment.
+test('the review prompt never carries an env assignment prefix', () => {
+  const relay = loadRelay({});
+  try {
+    relay.clearAuthorizedRepos();
+    ['foo/bar', 'foo/baz'].forEach(relay.recordAuthorizedRepo);
+    const prompt = relay.buildReviewPrompt(['foo/bar'], relay.getAuthorizedRepos(), 'ct-bot');
+    assert.match(prompt, /gh pr list --repo foo\/bar --author ct-bot --state open/,
+      `the gh command itself must survive: ${prompt}`);
+    assert.ok(!prompt.includes('GH_TOKEN=$GH_TOKEN'),
+      `the token-echoing prefix is the bug: ${prompt}`);
+    assert.ok(!/\b[A-Z_]+=\$?[A-Za-z_][A-Za-z0-9_]*\s+gh\b/.test(prompt),
+      `no env assignment may prefix a gh command: ${prompt}`);
+  } finally { teardown(relay); }
+});
+
 test('#6938 buildReviewPrompt re-filters its inputs and the author login', () => {
   // Defense in depth: even if a malformed name reaches the function directly,
   // it must not surface in a command line — and a malformed login must fall
@@ -23303,6 +23325,20 @@ test('#23358 an omp alias whose response recorded the upstream model reports res
     assert.deepStrictEqual(authModelFields(relay),
       { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' });
     assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#23358 an omp alias whose record carries upstreamModel reports resolved_model', () => {
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ upstreamModel: 'meta/muse-ember-1.1:free' })] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+  const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(authModelFields(relay),
+      { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'meta/muse-ember-1.1:free' });
+    assert.strictEqual(relay.progressModelFields().resolved_model, 'meta/muse-ember-1.1:free');
   } finally {
     teardown(relay);
     fs.rmSync(fx.root, { recursive: true, force: true });

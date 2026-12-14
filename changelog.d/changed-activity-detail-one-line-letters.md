@@ -1,1 +1,0 @@
-- The activity-detail Übersicht widget draws one line per row (an inline `PR #N` chip when a row folds a PR), names each decision as a single letter (`a` approve, `l` let hive decide, `m` merge, `h` hold), and shows a filled `h` chip on rows already on hold.

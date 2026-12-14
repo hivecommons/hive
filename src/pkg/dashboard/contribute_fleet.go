@@ -303,6 +303,7 @@ type FleetSnapshot struct {
 // in-flight task is treated as no longer active (matching LiveStates()).
 func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	openPRs := h.openPRIndex()
+	h.warmReworkPRStates(openPRs)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	snap := FleetSnapshot{

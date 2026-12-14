@@ -11,5 +11,6 @@
     "50"
   ],
   "url": "https://github.com/hivecommons/hive",
+  "settings-schema": "org.gnome.shell.extensions.hive-activity",
   "version": 1
 }
