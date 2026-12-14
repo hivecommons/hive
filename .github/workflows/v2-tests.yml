@@ -1520,7 +1520,7 @@ jobs:
           PKGS="${PKGS#"${PKGS%%[![:space:]]*}"}"
           PKGS="${PKGS%"${PKGS##*[![:space:]]}"}"
           # When selection is partial and this bucket has no packages, the shard
-          # has nothing to do — report success without running tests. This is the
+          # has nothing to do; report success without running tests. This is the
           # "computed and empty" case: the dependency analysis ran and found no
           # affected packages in this bucket (e.g. a docs-only or workflow-only PR
           # whose changed files map to other lanes).
