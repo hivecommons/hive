@@ -71,6 +71,9 @@ const (
 	auditSessionRenamed = "session_renamed"
 	auditSessionInput   = "session_input"
 	auditSessionUpload  = "session_upload"
+	// auditSessionArchived records an archive or unarchive (detail
+	// archived=true|false), so a session hidden from the strip is traceable.
+	auditSessionArchived = "session_archived"
 
 	// sessionTmuxPrefix is the tmux session name prefix of a user session
 	// (crux/agent.UserSessionTmuxPrefix).
@@ -185,6 +188,10 @@ type sessionView struct {
 	Startup *sessionStartupView `json:"startup,omitempty"`
 	// DeleteError (additive) is why the last delete of the session failed.
 	DeleteError string `json:"delete_error"`
+	// ArchivedAt (additive) is when the session was archived ("" = not
+	// archived); the dashboard lists an archived session under Archived
+	// instead of in the strip.
+	ArchivedAt string `json:"archived_at"`
 }
 
 func (s *Server) registerSessionRoutes() {
@@ -318,6 +325,7 @@ func (st sessionRecord) view(p *crux.UserSessionProbe, rt SessionRuntime) sessio
 		WorkspaceRepo: st.WorkspaceRepo, Workspace: st.Workspace,
 		Output:  sessionOutput(st.Output),
 		Message: st.Message, Error: st.Error, DeleteError: st.DeleteError,
+		ArchivedAt: st.ArchivedAt,
 	}
 	if st.Status == sessionStatusRunning && p != nil {
 		v.Attached = p.Attached
@@ -906,6 +914,34 @@ func (s *Server) sessionForMutation(w http.ResponseWriter, r *http.Request, st *
 	return rec, actor, true
 }
 
+const sessionArchiveLiveMsg = "only an ended or failed session can be archived; close it first"
+
+// sessionFinished reports whether a session status is terminal (archivable).
+func sessionFinished(status string) bool {
+	return status == sessionStatusEnded || status == sessionStatusFailed
+}
+
+// resolveArchivedAt returns the archived_at a PATCH leaves on a record whose
+// current value is cur: unchanged when archived is nil, cleared for false, and
+// stamped now (kept if already set) for true.
+func resolveArchivedAt(archived *bool, cur string) string {
+	switch {
+	case archived == nil:
+		return cur
+	case !*archived:
+		return ""
+	case cur == "":
+		return time.Now().UTC().Format(time.RFC3339)
+	}
+	return cur
+}
+
+// archiveBlocked reports whether setting archivedAt on x would archive a live
+// session: only a finished session may newly become archived.
+func archiveBlocked(archivedAt string, x sessionRecord) bool {
+	return archivedAt != "" && x.ArchivedAt == "" && !sessionFinished(x.Status)
+}
+
 func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	rt, st, ok := s.sessionsGate(w)
 	if !ok {
@@ -919,12 +955,21 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 		Name   *string `json:"name"`
 		Group  *string `json:"group"`
 		Shared *bool   `json:"shared"`
+		// Archived sets (true) or clears (false) the record's archived_at.
+		Archived *bool `json:"archived"`
 	}
 	if !readSmallJSON(w, r, &body) {
 		return
 	}
-	if body.Name == nil && body.Group == nil && body.Shared == nil {
+	if body.Name == nil && body.Group == nil && body.Shared == nil && body.Archived == nil {
 		jsonError(w, "nothing to change", http.StatusBadRequest)
+		return
+	}
+	// Only a finished session is archived: a live one still holds a slot and
+	// people may be typing into it, so it is closed first.
+	archivedAt := resolveArchivedAt(body.Archived, rec.ArchivedAt)
+	if archiveBlocked(archivedAt, rec) {
+		jsonError(w, sessionArchiveLiveMsg, http.StatusConflict)
 		return
 	}
 	name, group := rec.Name, rec.Group
@@ -946,12 +991,30 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.Shared != nil {
 		shared = *body.Shared
 	}
-	updated, _, err := st.update(rec.ID, func(x *sessionRecord) { x.Name, x.Group, x.Shared = name, group, shared })
+	notFinished := false
+	updated, _, err := st.update(rec.ID, func(x *sessionRecord) {
+		// Re-check against the live record: a resume may have landed since rec
+		// was read, and a live session must never be left archived.
+		if archiveBlocked(archivedAt, *x) {
+			notFinished = true
+			return
+		}
+		x.Name, x.Group, x.Shared, x.ArchivedAt = name, group, shared, archivedAt
+	})
 	if err != nil {
 		jsonError(w, "could not save the session", http.StatusInternalServerError)
 		return
 	}
-	s.auditSession(actor.user, auditSessionRenamed, auditDetail("session", rec.ID))
+	if notFinished {
+		jsonError(w, sessionArchiveLiveMsg, http.StatusConflict)
+		return
+	}
+	if body.Name != nil || body.Group != nil || body.Shared != nil {
+		s.auditSession(actor.user, auditSessionRenamed, auditDetail("session", rec.ID))
+	}
+	if (archivedAt == "") != (rec.ArchivedAt == "") {
+		s.auditSession(actor.user, auditSessionArchived, auditDetail("session", rec.ID, "archived", strconv.FormatBool(archivedAt != "")))
+	}
 	p := rt.Probe(rec.ID)
 	jsonResponse(w, map[string]any{"ok": true, "session": updated.view(&p, rt)})
 }
@@ -1176,6 +1239,8 @@ func (s *Server) handleSessionResume(w http.ResponseWriter, r *http.Request) {
 	updated, found, err := st.updatePersisted(rec.ID, func(x *sessionRecord) {
 		x.Status, x.LastActivity, x.Message, x.Error = sessionStatusPreparing, now, message, ""
 		x.KeyboardHolder, x.KeyboardSince = actor.user, now
+		// A resumed session is live again, so it returns to its group.
+		x.ArchivedAt = ""
 		if x.WorkspaceRepo != "" {
 			x.Workspace = rt.SessionWorkspaceDir(x.ID, x.WorkspaceRepo)
 		}
