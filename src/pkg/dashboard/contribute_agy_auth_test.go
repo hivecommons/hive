@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -23,13 +24,15 @@ import (
 // references the host agy home and that the launcher stages and syncs through
 // the helper at the right points. The behavioural tests execute the helper
 // against dummy credentials and prove the sync-back allowlist, symlink
-// rejection, size bound, atomic 0600 install, strictly-newer rule and
+// rejection, size bound, atomic 0600 install, host-recorded install stamp and
 // secret-free output.
 
 const (
 	agyAuthRelPath   = "antigravity-cli/antigravity-oauth-token"
 	agyAuthCanary    = "ya29.DUMMY-AGY-TOKEN-DO-NOT-LOG-23818"
 	agyAuthCanaryTwo = "ya29.DUMMY-AGY-TOKEN-TWO-DO-NOT-LOG-23818"
+	// Mirrors AGY_AUTH_STAMP_FILE in bin/agy-backend.js.
+	agyAuthStampFile = ".agy-auth-installed.json"
 )
 
 // contributeHiveAgyStagingBlock returns the agy branch of contribute-hive's
@@ -118,7 +121,7 @@ func TestAgyStagingMountsOnlyTheEphemeralHome(t *testing.T) {
 }
 
 // TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore pins the opt-in, the
-// store location and the helper invocation.
+// store location, the helper invocation and the instance-name validation.
 func TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore(t *testing.T) {
 	block := contributeHiveAgyStagingBlock(t)
 
@@ -134,6 +137,14 @@ func TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore(t *testing.T) {
 	if !strings.Contains(block, `HIVE_CONTRIBUTOR_INSTANCE`) {
 		t.Error("each named contributor instance needs its own store, or concurrent instances race one refresh token")
 	}
+	// The instance name is interpolated into a path. Refuse a value that could
+	// carry "../" out of instances/, or the store location stops being ours.
+	if !strings.Contains(block, `"${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]+$`) {
+		t.Error("HIVE_CONTRIBUTOR_INSTANCE must be validated before it is used as a path component")
+	}
+	if !strings.Contains(block, `AGY_PERSIST=""`) {
+		t.Error("an invalid instance name must disable the whole run's persistence, not just staging")
+	}
 	// {{config_dir}} is bind-mounted read-write into the container, so a
 	// credential store there would be container-writable and the allowlisted
 	// sync-back would mean nothing.
@@ -142,6 +153,25 @@ func TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore(t *testing.T) {
 	}
 	if !strings.Contains(block, `node bin/agy-backend.js --stage "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini"`) {
 		t.Error("the agy case must stage the container-only store through bin/agy-backend.js --stage")
+	}
+}
+
+// TestAgyPersistenceNoOpWhenUnset is the default-behaviour guard: with the
+// opt-in unset, neither the stage nor the exit save may run.
+func TestAgyPersistenceNoOpWhenUnset(t *testing.T) {
+	block := contributeHiveAgyStagingBlock(t)
+	// Both the stage call and everything that leads to it are behind
+	// AGY_PERSIST, which defaults to the unset HIVE_AGY_PERSIST_AUTH.
+	if !strings.Contains(block, `AGY_PERSIST="${HIVE_AGY_PERSIST_AUTH:-}"`) {
+		t.Error("the agy case must default AGY_PERSIST to the unset opt-in")
+	}
+	if !strings.Contains(block, `if [[ "${AGY_PERSIST}" == "1" ]]; then`) {
+		t.Error("staging must be gated on AGY_PERSIST == 1, so an unset opt-in stages nothing")
+	}
+
+	cleanup := cleanupContainerBlock(t)
+	if !strings.Contains(cleanup, `[ "${AGY_PERSIST:-}" = "1" ]`) {
+		t.Error("the exit save must be gated on the same validated AGY_PERSIST, so an unset opt-in saves nothing")
 	}
 }
 
@@ -161,7 +191,8 @@ func cleanupContainerBlock(t *testing.T) string {
 }
 
 // TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy proves the exit sync
-// happens, and happens before the only copy of the credential is deleted.
+// happens only in cleanup, and before the only copy of the credential is
+// deleted.
 func TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy(t *testing.T) {
 	cleanup := cleanupContainerBlock(t)
 
@@ -169,11 +200,20 @@ func TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy(t *testing.T) {
 	if sync < 0 {
 		t.Fatal("cleanup_container does not save the container's agy sign-in (#23818)")
 	}
-	if !strings.Contains(cleanup, `[ "${BACKEND}" = "agy" ]`) || !strings.Contains(cleanup, `[ "${HIVE_AGY_PERSIST_AUTH:-}" = "1" ]`) {
+	if !strings.Contains(cleanup, `[ "${BACKEND}" = "agy" ]`) || !strings.Contains(cleanup, `[ "${AGY_PERSIST:-}" = "1" ]`) {
 		t.Error("the exit sync must run only for an opted-in agy run")
 	}
-	if !strings.Contains(cleanup, `if [ -n "${AGY_SYNC_PID}" ]`) {
-		t.Error("cleanup_container must stop the timer pass before the final sync")
+	if !strings.Contains(cleanup, `command -v node`) {
+		t.Error("the exit sync must skip cleanly when node is unavailable")
+	}
+	// Rootless Docker leaves the file owned by an unmapped sub-uid. The chown
+	// back to the host user must happen before the read.
+	chown := strings.Index(cleanup, `rootless_stage_owner 0:0 "${CLI_STAGE}/.gemini"`)
+	if chown < 0 {
+		t.Fatal("cleanup_container must hand the staged agy home back before reading it on rootless Docker")
+	}
+	if chown > sync {
+		t.Error("the rootless chown-back must run before the agy sync-back, or the host cannot read the credential")
 	}
 	remove := strings.Index(cleanup, `rm -rf "${CLI_STAGE}"`)
 	if remove < 0 {
@@ -184,36 +224,24 @@ func TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy(t *testing.T) {
 	}
 }
 
-// TestAgyWhileRunningSyncIsBoundedAndOptIn proves the timer exists, honours the
-// cadence variable, and stays off without the opt-in.
-func TestAgyWhileRunningSyncIsBoundedAndOptIn(t *testing.T) {
+// TestAgySyncBackIsExitOnly pins the task constraint: no live timer pass. The
+// container-writable staging directory should not be read repeatedly while a
+// compromised container can still rewrite it.
+func TestAgySyncBackIsExitOnly(t *testing.T) {
 	src := justfileSource(t)
-	start := strings.Index(src, "HIVE_AGY_CREDENTIAL_SYNC_SECONDS")
-	if start < 0 {
-		t.Fatal("contribute-hive has no HIVE_AGY_CREDENTIAL_SYNC_SECONDS timer for saving an agy credential while the container runs (#23818)")
+
+	if strings.Contains(src, "HIVE_AGY_CREDENTIAL_SYNC_SECONDS") {
+		t.Error("the agy sync-back must not have a live cadence variable; it runs once, at exit (#23818)")
 	}
-	// Look around the declaration for the surrounding guard and helper call.
-	lo := start - 1200
-	if lo < 0 {
-		lo = 0
+	if strings.Contains(src, "AGY_SYNC_PID") {
+		t.Error("the agy sync-back must not run in a background timer")
 	}
-	hi := start + 1200
-	if hi > len(src) {
-		hi = len(src)
+	if strings.Contains(src, "agy-backend.js --sync-back") && strings.Contains(src, "AGY_SYNC_SECONDS") {
+		t.Error("an agy sync-back timer would repeatedly read a container-writable directory")
 	}
-	window := src[lo:hi]
-	for _, want := range []string{
-		`"${BACKEND}" == "agy"`,
-		`"${HIVE_AGY_PERSIST_AUTH:-}" == "1"`,
-		`AGY_SYNC_SECONDS="${HIVE_AGY_CREDENTIAL_SYNC_SECONDS:-300}"`,
-		`node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini"`,
-	} {
-		if !strings.Contains(window, want) {
-			t.Errorf("the agy while-running sync block does not contain %q", want)
-		}
-	}
-	if !strings.Contains(src, "AGY_SYNC_PID=$!") {
-		t.Error("the agy sync timer's pid must be recorded so cleanup_container can stop it")
+	count := strings.Count(src, `node bin/agy-backend.js --sync-back`)
+	if count != 1 {
+		t.Errorf("agy-backend.js --sync-back should appear exactly once (in cleanup_container), found %d", count)
 	}
 }
 
@@ -355,6 +383,9 @@ func TestAgyAuthStoreRoundTrip(t *testing.T) {
 	if st.Mode().Perm() != 0o600 {
 		t.Errorf("stored credential mode = %o, want 600", st.Mode().Perm())
 	}
+	if _, err := os.Stat(filepath.Join(store, agyAuthStampFile)); err != nil {
+		t.Errorf("the store did not record a host install time: %v", err)
+	}
 	if matches, _ := filepath.Glob(filepath.Join(store, "*.tmp")); len(matches) != 0 {
 		t.Errorf("the atomic write left temporary files behind: %v", matches)
 	}
@@ -485,5 +516,141 @@ func TestAgyAuthStoreNeverReadsHostGemini(t *testing.T) {
 	}
 	if got := mustRead(t, hostToken); got != agyAuthCanary {
 		t.Errorf("the host agy credential was modified: %q", got)
+	}
+}
+
+// TestAgyAuthStoreRejectsNonAllowlistedFiles proves the store gets only the
+// allowlisted credential: settings, onboarding state, conversation history and
+// even credential-shaped files at other paths are all ignored.
+func TestAgyAuthStoreRejectsNonAllowlistedFiles(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	stage := filepath.Join(root, "stage", ".gemini")
+	mustMkdir(t, filepath.Dir(tokenPath(stage)), 0o700)
+	mustWrite(t, tokenPath(stage), agyAuthCanary, 0o600)
+
+	// Decoys the container also writes, plus the oauth_creds.json the original
+	// request named but agy 1.5.x does not use for this sign-in.
+	decoys := map[string]string{
+		filepath.Join(stage, "antigravity-cli", "settings.json"):            "SETTINGS-DECOY",
+		filepath.Join(stage, "antigravity-cli", "jetski_state.pbtxt"):       "STATE-DECOY",
+		filepath.Join(stage, "antigravity-cli", "cache", "onboarding.json"): "ONBOARDING-DECOY",
+		filepath.Join(stage, "antigravity-cli", "history.jsonl"):            "HISTORY-DECOY",
+		filepath.Join(stage, "oauth_creds.json"):                            "OAUTH-CREDS-DECOY",
+	}
+	for p, body := range decoys {
+		mustMkdir(t, filepath.Dir(p), 0o700)
+		mustWrite(t, p, body, 0o600)
+	}
+
+	out, code := runAgyBackend(t, "", "--sync-back", store, stage)
+	if code != 0 {
+		t.Fatalf("--sync-back exited %d:\n%s", code, out)
+	}
+	if got := mustRead(t, tokenPath(store)); got != agyAuthCanary {
+		t.Errorf("stored credential = %q, want the allowlisted one", got)
+	}
+	for p, body := range decoys {
+		if strings.Contains(out, body) {
+			t.Errorf("--sync-back printed decoy contents from %s", filepath.Base(p))
+		}
+		rel, err := filepath.Rel(stage, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(store, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("--sync-back copied a non-allowlisted file into the store: %s", rel)
+		}
+	}
+}
+
+// TestAgyAuthStoreRejectsSymlinkedParentDir proves a container cannot redirect
+// the host read by swapping the credential's parent directory for a symlink:
+// O_NOFOLLOW alone would not catch it.
+func TestAgyAuthStoreRejectsSymlinkedParentDir(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	stage := filepath.Join(root, "stage", ".gemini")
+	hostDir := filepath.Join(root, "host-dir")
+	mustMkdir(t, stage, 0o700)
+	mustMkdir(t, hostDir, 0o700)
+	hostSecret := "HOST-DIR-SECRET-NOT-FOR-CONTAINERS"
+	mustWrite(t, filepath.Join(hostDir, "antigravity-oauth-token"), hostSecret, 0o600)
+	if err := os.Symlink(hostDir, filepath.Join(stage, "antigravity-cli")); err != nil {
+		t.Fatal(err)
+	}
+
+	out, code := runAgyBackend(t, "", "--sync-back", store, stage)
+	if code == 0 {
+		t.Fatalf("--sync-back accepted a symlinked parent directory:\n%s", out)
+	}
+	if strings.Contains(out, hostSecret) {
+		t.Error("--sync-back printed the symlink target's contents")
+	}
+	if _, err := os.Stat(tokenPath(store)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a credential was stored through a symlinked parent (stat err = %v)", err)
+	}
+}
+
+// TestAgyAuthStoreUsesHostInstallStamp proves the rollback guard trusts the
+// host-recorded install time, not the stored file's mtime. A stage copy whose
+// container-set mtime is newer than the file but older than the host-recorded
+// install is refused.
+func TestAgyAuthStoreUsesHostInstallStamp(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	stage := filepath.Join(root, "stage", ".gemini")
+	mustMkdir(t, filepath.Dir(tokenPath(store)), 0o700)
+	mustMkdir(t, filepath.Dir(tokenPath(stage)), 0o700)
+	mustWrite(t, tokenPath(store), agyAuthCanaryTwo, 0o600)
+	mustWrite(t, tokenPath(stage), agyAuthCanary, 0o600)
+
+	// The store file looks old, but the host recorded a later install.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(tokenPath(store), old, old); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().Add(30 * time.Minute)
+	stampJSON, err := json.Marshal(map[string]int64{agyAuthRelPath: stamp.UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(store, agyAuthStampFile), string(stampJSON), 0o600)
+
+	// The stage copy is newer than the file mtime but older than the stamp.
+	between := time.Now().Add(10 * time.Minute)
+	if err := os.Chtimes(tokenPath(stage), between, between); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runAgyBackend(t, "", "--sync-back", store, stage)
+	if code != 0 {
+		t.Fatalf("--sync-back exited %d:\n%s", code, out)
+	}
+	if got := mustRead(t, tokenPath(store)); got != agyAuthCanaryTwo {
+		t.Errorf("a stage copy older than the host-recorded install replaced the store: %q", got)
+	}
+	if strings.Contains(out, "saved") {
+		t.Errorf("the output claims a save gated by the stamp:\n%s", out)
+	}
+
+	// A copy newer than the host-recorded install is accepted and re-stamps.
+	after := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(tokenPath(stage), after, after); err != nil {
+		t.Fatal(err)
+	}
+	out, code = runAgyBackend(t, "", "--sync-back", store, stage)
+	if code != 0 {
+		t.Fatalf("--sync-back (newer than stamp) exited %d:\n%s", code, out)
+	}
+	if got := mustRead(t, tokenPath(store)); got != agyAuthCanary {
+		t.Errorf("a copy newer than the host-recorded install was not saved: %q", got)
+	}
+	raw := mustRead(t, filepath.Join(store, agyAuthStampFile))
+	var stamps map[string]int64
+	if err := json.Unmarshal([]byte(raw), &stamps); err != nil {
+		t.Fatalf("install stamp is not valid JSON: %v", err)
+	}
+	if stamps[agyAuthRelPath] > stamp.UnixMilli() {
+		t.Errorf("the install stamp was not refreshed from the host clock: %d", stamps[agyAuthRelPath])
 	}
 }

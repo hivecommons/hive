@@ -2549,20 +2549,34 @@ contribute-hive backend="" mode="docker": check-version
           # cleanup_container-destroyed staging copy, and bin/agy-backend.js
           # syncs back exactly one allowlisted regular file, atomically at
           # 0600, into the host-owned store. The sync never follows a symlink,
-          # is size-bounded, and only replaces a strictly older credential.
+          # is size-bounded, and only replaces a credential the store did not
+          # install at least as recently (a host-recorded install time gates
+          # it). It runs once, at exit, not on a timer while the container is
+          # live.
           mkdir -p "${CLI_STAGE}/.gemini"
           chmod 700 "${CLI_STAGE}/.gemini"
           AGY_AUTH_STORE="${XDG_DATA_HOME:-${HOME}/.local/share}/hive"
+          # AGY_PERSIST is the validated decision that both this staging and
+          # cleanup_container read. Validating the instance name here means an
+          # invalid value disables persistence for the whole run instead of
+          # staging from one store and saving to another.
+          AGY_PERSIST="${HIVE_AGY_PERSIST_AUTH:-}"
           if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
-            AGY_AUTH_STORE="${AGY_AUTH_STORE}/instances/${HIVE_CONTRIBUTOR_INSTANCE}"
+            if [[ "${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              AGY_AUTH_STORE="${AGY_AUTH_STORE}/instances/${HIVE_CONTRIBUTOR_INSTANCE}"
+            else
+              echo "⚠  HIVE_CONTRIBUTOR_INSTANCE may contain only letters, digits, '.', '_' and '-'; not persisting the agy sign-in this run (#23818)." >&2
+              AGY_PERSIST=""
+            fi
           fi
           AGY_AUTH_STORE="${AGY_AUTH_STORE}/agy-auth"
-          if [[ "${HIVE_AGY_PERSIST_AUTH:-}" == "1" ]]; then
+          if [[ "${AGY_PERSIST}" == "1" ]]; then
             if command -v node >/dev/null 2>&1; then
               node bin/agy-backend.js --stage "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
                 || echo "⚠  could not stage the container-only agy credential store; agy starts signed out this run (#23818)." >&2
             else
               echo "⚠  HIVE_AGY_PERSIST_AUTH=1 needs node on the host to stage the container-only agy credential; agy starts signed out this run. Install node or unset HIVE_AGY_PERSIST_AUTH (#23818)." >&2
+              AGY_PERSIST=""
             fi
           fi
           CLI_MOUNTS="-v ${CLI_STAGE}/.gemini:/home/dev/.gemini${VOLSUF}"
@@ -2693,7 +2707,6 @@ contribute-hive backend="" mode="docker": check-version
       # in the cleanup trap below, after the logs have been read.
       OMP_SYNC_PID=""
       CLAUDE_RESTAGE_PID=""
-      AGY_SYNC_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
         # #22412: stop re-staging the Claude login before the staging dir goes.
@@ -2723,19 +2736,25 @@ contribute-hive backend="" mode="docker": check-version
         # #23818: agy's OAuth refresh token is single-use too. Save the
         # credential an interactive login minted in the container before the
         # throwaway copy is destroyed, so the next bounded run starts signed
-        # in. Narrow by construction: one allowlisted regular file, atomic
-        # 0600 install, no symlink following (see syncBackAgyAuth in
-        # bin/agy-backend.js). Stop the timer pass first so the two never
-        # write over the same file; a pass already mid-write is harmless
-        # because the install is a rename.
-        if [ -n "${AGY_SYNC_PID}" ]; then
-          kill "${AGY_SYNC_PID}" 2>/dev/null || true
-          wait "${AGY_SYNC_PID}" 2>/dev/null || true
-        fi
-        if [ "${BACKEND}" = "agy" ] && [ "${HIVE_AGY_PERSIST_AUTH:-}" = "1" ] \
+        # in. This is the only sync-back: it runs here, after the container has
+        # exited, never on a timer while the container is live. Narrow by
+        # construction: one allowlisted regular file, atomic 0600 install, no
+        # symlink following, and a host-recorded install time gates rollback
+        # (see syncBackAgyAuth in bin/agy-backend.js).
+        if [ "${BACKEND}" = "agy" ] && [ "${AGY_PERSIST:-}" = "1" ] \
            && [ -n "${AGY_AUTH_STORE:-}" ] && [ -d "${CLI_STAGE:-}/.gemini" ]; then
-          node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
-            || echo "⚠  could not save the container's agy sign-in to ${AGY_AUTH_STORE}; a later bounded run may need a new Google sign-in (#23818)." >&2
+          # Rootless Docker (below) leaves the container-written file owned by
+          # an unmapped sub-uid, which the host user cannot read. Hand the
+          # staged tree back to the host user before reading it; the later
+          # chown-back is then a no-op. Podman uses keep-id, so it is Docker
+          # only.
+          if [ -n "${DOCKER_ROOTLESS}" ]; then
+            rootless_stage_owner 0:0 "${CLI_STAGE}/.gemini" >/dev/null 2>&1 || true
+          fi
+          if command -v node >/dev/null 2>&1; then
+            node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" \
+              || echo "⚠  could not save the container's agy sign-in to ${AGY_AUTH_STORE}; a later bounded run may need a new Google sign-in (#23818)." >&2
+          fi
         fi
         # Remove the ephemeral CLI config staging dir (H6). Any config the
         # container wrote — including a malicious injection — dies with it and
@@ -2981,29 +3000,6 @@ contribute-hive backend="" mode="docker": check-version
             done
           ) &
           OMP_SYNC_PID=$!
-        fi
-      fi
-
-      # #23818: while the container runs, save an agy credential its login or
-      # refresh wrote, so a container killed before cleanup loses at most one
-      # interval of refresh, and a later bounded run does not need a new Google
-      # sign-in. This is the same --sync-back cleanup_container runs at exit,
-      # with the same narrowing (one allowlisted regular file, atomic 0600
-      # install, no symlink following, only a strictly newer credential). Its
-      # per-pass status line is dropped so it does not interleave with the
-      # relay logs; only a failure is reported. HIVE_AGY_CREDENTIAL_SYNC_SECONDS
-      # sets the cadence (default 300; 0 syncs only at exit). Persistence is
-      # opt-in, so nothing runs unless HIVE_AGY_PERSIST_AUTH=1.
-      if [[ "${BACKEND}" == "agy" && "${HIVE_AGY_PERSIST_AUTH:-}" == "1" && -n "${AGY_AUTH_STORE:-}" && -d "${CLI_STAGE}/.gemini" ]]; then
-        AGY_SYNC_SECONDS="${HIVE_AGY_CREDENTIAL_SYNC_SECONDS:-300}"
-        if [[ "${AGY_SYNC_SECONDS}" =~ ^[0-9]+$ && "${AGY_SYNC_SECONDS}" -gt 0 ]] && command -v node >/dev/null 2>&1; then
-          (
-            while sleep "${AGY_SYNC_SECONDS}"; do
-              node bin/agy-backend.js --sync-back "${AGY_AUTH_STORE}" "${CLI_STAGE}/.gemini" >/dev/null \
-                || echo "⚠  could not save the container's agy sign-in to ${AGY_AUTH_STORE}; a later bounded run may need a new Google sign-in (#23818)." >&2
-            done
-          ) &
-          AGY_SYNC_PID=$!
         fi
       fi
 

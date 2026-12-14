@@ -41,15 +41,27 @@
 //   - regular files only: every existing component of the allowlisted path
 //     must be a real directory, and the final file is opened with O_NOFOLLOW,
 //     so a symlink planted by a compromised agent is refused rather than
-//     followed to an arbitrary host file
+//     followed to an arbitrary host file. O_NOFOLLOW only covers the last
+//     component, so after opening we also confirm the realpath of the file is
+//     still under the real root: a container that swaps a parent directory for
+//     a symlink between the lstat walk and the open is refused too.
 //   - a size bound, so a huge file cannot fill the store or the disk
 //   - an atomic install: a 0600 temporary file in the host-owned store
 //     directory (never the container-writable staging directory), fsync,
 //     then rename over the target
-//   - only a credential strictly newer than the stored one is written, so a
-//     stale copy from a second concurrent run cannot roll the store back
+//   - the store records, on the host clock, when it installed the credential
+//     it holds (see AGY_AUTH_STAMP_FILE); a staged copy whose container-set
+//     mtime is not after that host-recorded time is treated as stale and not
+//     written, so a second concurrent run that staged the same token cannot
+//     roll the store back
 //   - no file contents in stdout, stderr, argv or environment; status lines
 //     name paths and outcomes only
+//
+// The launcher runs --sync-back once, after the container has exited, from
+// cleanup_container. It is not run on a timer while the container is live: a
+// live pass would repeatedly read a directory a compromised container can
+// rewrite between checks, and the exit pass already saves the credential
+// before the throwaway staging copy is deleted.
 //
 // Concurrent bounded runs that share one store still race each other's
 // refreshes, the same limitation omp documents for one host store. Run one
@@ -69,6 +81,14 @@ const AGY_AUTH_ALLOWLIST = Object.freeze(['antigravity-cli/antigravity-oauth-tok
 const AGY_AUTH_MAX_BYTES = 64 * 1024;
 const AGY_AUTH_DIR_MODE = 0o700;
 const AGY_AUTH_FILE_MODE = 0o600;
+
+// The store records, on the host clock, when it installed each allowlisted
+// credential. The file lives in the host-owned store root (never mounted into
+// the container), so it is the trustworthy side of a "is this newer?"
+// comparison: the staged file's mtime is set by the container and can be
+// forged, but the install time here cannot. JSON maps the relative path to
+// epoch milliseconds.
+const AGY_AUTH_STAMP_FILE = '.agy-auth-installed.json';
 
 // authPath returns the absolute path for an allowlisted relative path while
 // refusing traversal. Every call goes through here so no other code path can
@@ -165,9 +185,28 @@ function readPrivateFile(root, rel) {
   } catch (err) {
     if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
     if (err.code === 'ELOOP') throw new Error('refusing a symbolic link');
+    if (err.code === 'EACCES' || err.code === 'EPERM') {
+      throw new Error('permission denied reading the credential (rootless Docker remapping can leave the container-written file unreadable by the host)');
+    }
     throw new Error(err.code || err.message);
   }
   try {
+    // O_NOFOLLOW protects only the final component, and the lstat walk above
+    // is a separate step from this open. Re-resolve both ends now that the
+    // descriptor is held: a container that swapped a parent directory for a
+    // symlink between the two must not make this host read an arbitrary file.
+    let realAbs;
+    let realRoot;
+    try {
+      realAbs = fs.realpathSync(abs);
+      realRoot = fs.realpathSync(root);
+    } catch (err) {
+      throw new Error(`refusing a path that no longer resolves (${err.code || err.message})`);
+    }
+    const expected = path.join(realRoot, ...String(rel).split('/').filter(Boolean));
+    if (realAbs !== expected) {
+      throw new Error('refusing a path that resolves outside the root');
+    }
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw new Error('not a regular file');
     if (st.size > AGY_AUTH_MAX_BYTES) {
@@ -243,6 +282,56 @@ function writePrivateFileAtomic(root, rel, data) {
   }
 }
 
+// readInstallStamps returns the host-recorded install times from the store.
+// A missing or unreadable stamp file is not an error: it just means no
+// credential has been installed through this code path yet, so callers fall
+// back to the stored file's own (host-set) mtime.
+function readInstallStamps(root) {
+  try {
+    const raw = fs.readFileSync(path.join(root, AGY_AUTH_STAMP_FILE), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+// writeInstallStamp records the host-clock time the store installed a
+// credential. It is best effort: the credential itself is already installed,
+// and a missing stamp only weakens the rollback guard to the stored file's
+// mtime, so a failure here must not fail the save.
+function writeInstallStamp(root, rel, atMs) {
+  try {
+    ensureRootPrivate(root);
+    const stamps = readInstallStamps(root);
+    stamps[rel] = atMs;
+    const abs = path.join(root, AGY_AUTH_STAMP_FILE);
+    const tmp = path.join(root, `.agy-auth-stamp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
+    let fd;
+    try {
+      fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, AGY_AUTH_FILE_MODE);
+      fs.writeSync(fd, JSON.stringify(stamps));
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = undefined;
+      fs.chmodSync(tmp, AGY_AUTH_FILE_MODE);
+      fs.renameSync(tmp, abs);
+    } catch (err) {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch (_) {}
+      }
+      try {
+        fs.unlinkSync(tmp);
+      } catch (_) {}
+      throw err;
+    }
+  } catch (_) {
+    // Best effort; see the comment above.
+  }
+}
+
 // stageAgyAuth copies a stored container-only credential into a fresh staging
 // home before the container starts. It never opens the host's ~/.gemini: the
 // store path is the only source, and the caller passes it explicitly.
@@ -293,11 +382,15 @@ function stageAgyAuth(storeDir, stageDir) {
 }
 
 // syncBackAgyAuth copies a credential agy wrote in the container back into the
-// store. It writes only a strictly newer credential, so a second run that
-// staged the same token and never refreshed it cannot overwrite the newer one
-// the first run saved.
+// store. It writes only a credential newer than the one the store installed, so
+// a second run that staged the same token and never refreshed it cannot
+// overwrite the newer one the first run saved. "Newer" is judged against the
+// host-recorded install stamp when there is one; the staged file's own mtime is
+// container-controlled, so it is only used to decide staleness, never to
+// override a later host-recorded install.
 function syncBackAgyAuth(storeDir, stageDir) {
   const report = { storeDir, stageDir, synced: [], unchanged: [], rejected: [] };
+  const stamps = readInstallStamps(storeDir);
   for (const rel of AGY_AUTH_ALLOWLIST) {
     let src;
     try {
@@ -317,16 +410,24 @@ function syncBackAgyAuth(storeDir, stageDir) {
       report.rejected.push(`${rel}: ${err.message}`);
       continue;
     }
-    if (existing && existing.data.equals(src.data)) {
-      report.unchanged.push(`${rel}: the store already holds it`);
-      continue;
-    }
-    if (existing && src.mtimeMs <= existing.mtimeMs) {
-      report.unchanged.push(`${rel}: the store holds a credential at least as new`);
-      continue;
+    if (existing) {
+      if (existing.data.equals(src.data)) {
+        report.unchanged.push(`${rel}: the store already holds it`);
+        continue;
+      }
+      // Prefer the host-recorded install time. Fall back to the stored file's
+      // mtime, which writePrivateFileAtomic sets from the host clock.
+      const installedAt = typeof stamps[rel] === 'number' && stamps[rel] > 0 ? stamps[rel] : existing.mtimeMs;
+      if (src.mtimeMs <= installedAt) {
+        report.unchanged.push(`${rel}: the store holds a credential installed at least as recently`);
+        continue;
+      }
     }
     try {
       writePrivateFileAtomic(storeDir, rel, src.data);
+      // Record the host-clock install time so the next rollback check does not
+      // depend on the stored file's mtime, which a container may influence.
+      writeInstallStamp(storeDir, rel, Date.now());
       report.synced.push(rel);
     } catch (err) {
       report.rejected.push(`${rel}: ${err.message}`);
