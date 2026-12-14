@@ -124,6 +124,127 @@ func getContributorsDir() string {
 	return defaultContributorsDir
 }
 
+// ── Bot / app / test login exclusion ───────────────────────────────────────
+//
+// The contributor store is keyed by a SELF-ASSERTED GitHub login: the
+// registration endpoint is unauthenticated (ownership is proved later, via
+// /api/contribute/reissue-token, which sets GitHubVerifiedAt), so nothing
+// upstream stops a request from naming a GitHub App, a bot, or a synthetic
+// test/probe account. Those are never newcomers — a bot cannot earn trust or
+// complete a task as a person — and they inflate the contributors count and the
+// public Contributors widget. A live hive accumulated such a record
+// ("kubestellar-bot-zz1": self-registered 2026-12-11, zero tasks) because the
+// only username check was syntactic.
+//
+// isBotOrTestLogin is the single guard. It is applied two ways: registration
+// REJECTS a matching login, and boot QUARANTINES any profile that slipped in
+// before the guard existed.
+
+// loginSegmentSeparators split a login into the whole segments the bot/test
+// heuristic matches. Matching whole segments (not substrings) keeps a real
+// person such as "talbot" or "attested" out of the net.
+const loginSegmentSeparators = "-_."
+
+// botLoginSegment is a whole separator-delimited segment that marks a login as
+// a bot/app identity. GitHub appends "[bot]" to every App installation's login,
+// and a renamed/cloned bot (e.g. a test copy of a real bot such as
+// "kubestellar-bot-zz1", or "renovate-bot") carries the same "bot" segment.
+const botLoginSegment = "bot"
+
+// testLoginSegments are unambiguous synthetic-account tokens. Only whole
+// segments match, so a real login that merely contains them is unaffected.
+var testLoginSegments = map[string]bool{
+	"zzz": true, "probe": true, "seed": true, "dummy": true, "fake": true,
+}
+
+// contributorLoginAllowlistEnv lets an operator un-block a real login whose
+// name happens to trip the heuristic, without a code change. Comma-separated,
+// case-insensitive.
+const contributorLoginAllowlistEnv = "HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST"
+
+func contributorLoginAllowedByOverride(login string) bool {
+	raw := strings.TrimSpace(os.Getenv(contributorLoginAllowlistEnv))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.EqualFold(strings.TrimSpace(entry), login) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBotOrTestLogin reports whether login is a GitHub App/bot identity or an
+// obviously synthetic test/probe account — either of which must never become a
+// newcomer contributor record. An empty login is treated as excluded.
+func isBotOrTestLogin(login string) bool {
+	l := strings.ToLower(strings.TrimSpace(login))
+	if l == "" {
+		return true
+	}
+	if contributorLoginAllowedByOverride(l) {
+		return false
+	}
+	if strings.HasSuffix(l, "[bot]") {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(l, func(r rune) bool {
+		return strings.ContainsRune(loginSegmentSeparators, r)
+	}) {
+		if seg == botLoginSegment || testLoginSegments[seg] {
+			return true
+		}
+	}
+	return false
+}
+
+// contributorQuarantineDir is where bot/test profiles already on disk are
+// moved. It sits INSIDE the contributors dir but is a directory, and
+// listContributorProfiles reads only top-level *.json files, so a quarantined
+// profile is never listed again.
+const contributorQuarantineDir = "quarantine"
+
+// quarantineBotContributorProfiles moves every existing contributor profile
+// whose login is a bot/app/test identity out of the live store and into
+// <contributors>/quarantine/, preserving the original bytes for an operator to
+// inspect or reinstate. It RENAMES, never deletes, and is idempotent: a second
+// run finds nothing left to move. Returns the logins moved this run.
+func quarantineBotContributorProfiles() ([]string, error) {
+	dir := getContributorsDir()
+	ensureDir(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	var firstErr error
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		login := strings.TrimSuffix(e.Name(), ".json")
+		if !isBotOrTestLogin(login) {
+			continue
+		}
+		qdir := filepath.Join(dir, contributorQuarantineDir)
+		if err := os.MkdirAll(qdir, 0o700); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(qdir, e.Name())); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		moved = append(moved, login)
+	}
+	return moved, firstErr
+}
+
 type ContributorOperatorMessage struct {
 	ID             string `json:"id"`
 	Text           string `json:"text"`

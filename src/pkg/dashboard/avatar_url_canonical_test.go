@@ -22,7 +22,10 @@ import (
 func TestLeaderboardAvatarURLUsesAvatarCDN(t *testing.T) {
 	setupContributeEnv(t)
 	seedContributor(t, "alice", 10, 2)
-	seedContributor(t, "kubestellar-bot-zz1", 5, 0)
+	// A login with no GitHub account behind it (the avatar-fallback case).
+	// It must not carry a bot/test segment: the contribution guard quarantines
+	// those at route registration, so such a seed would never reach the board.
+	seedContributor(t, "phantom-contributor", 5, 0)
 
 	s := NewServer(0, slog.Default())
 	s.registerContributeRoutes()
