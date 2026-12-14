@@ -58,9 +58,6 @@ const SkinModeFollow = "follow"
 type Widget struct {
 	ID        string
 	RefreshMs int
-	// Opacity is the KDE card's default opacity in percent (#23879); 0 keeps
-	// it fully opaque. The core snaps it to a step and applies the floor.
-	Opacity int
 }
 
 // widgets is the closed widget list in the macOS order. RefreshMs copies each
@@ -149,6 +146,9 @@ type Config struct {
 	HiveLabel string
 	// RefreshMs overrides the widget's default refresh; 0 keeps the default.
 	RefreshMs int
+	// Opacity is the KDE card's default opacity in percent (#23879); 0 keeps
+	// it fully opaque. The core snaps it to a step and applies the floor.
+	Opacity int
 }
 
 // File is one file of a package, path relative to the package root.
