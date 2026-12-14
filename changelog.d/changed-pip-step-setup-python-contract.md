@@ -1,0 +1,1 @@
+- CI: a workflow contract test now fails any lane job that runs `python3 -m pip install` on a self-hosted runner without the pinned `actions/setup-python` step (or the get-pip bootstrap the integration workflows carry), so the pip-less runner image that stalled v7 sync from #23843 cannot silently break another lane ([#23907](https://github.com/hivecommons/hive/pull/23907)).
