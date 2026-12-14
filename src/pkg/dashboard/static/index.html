@@ -7722,26 +7722,55 @@
 
 
 body.onboarding-gate-open #oc-sidebar,
+body.onboarding-gate-open .oc-sidebar-resize,
+body.onboarding-gate-open #oc-bottom-bar,
 body.onboarding-gate-open .oc-nav-item,
 body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
   display: none !important;
 }
 
-body.onboarding-gate-open #acmm-badge,
 body.onboarding-gate-open #acmm-main-badge,
-body.onboarding-gate-open #oc-settings-btn,
+body.onboarding-gate-open #oc-drawer-toggle,
 body.onboarding-gate-open #oc-matrix-tab,
+body.onboarding-gate-open #oc-skin-btn,
 body.onboarding-gate-open [id="feedback-bug-btn"],
 body.onboarding-gate-open .layout-toggle,
 body.onboarding-gate-open #oc-xp-tier,
 body.onboarding-gate-open #skin-coach-btn,
+body.onboarding-gate-open #dashboard-custom-style-note,
+body.onboarding-gate-open #oc-navbar-upgrade,
 body.onboarding-gate-open #oc-providers,
 body.onboarding-gate-open #oc-health,
 body.onboarding-gate-open #oc-waiting-on-you,
 body.onboarding-gate-open #oc-meeting-indicator,
 body.onboarding-gate-open #oc-subscription-gauge,
 body.onboarding-gate-open #oc-gh-budget,
+body.onboarding-gate-open #oc-gh-login-btn,
 body.onboarding-gate-open .usage-mini {
+  display: none !important;
+}
+
+body.onboarding-gate-open {
+  --onboarding-gate-top: calc(var(--navbar-sticky-height) + var(--sp-3) + env(safe-area-inset-top, 0px));
+  --onboarding-gate-gutter: var(--sp-6);
+  padding: var(--onboarding-gate-top) var(--onboarding-gate-gutter) var(--onboarding-gate-gutter) var(--onboarding-gate-gutter);
+}
+
+html body.onboarding-gate-open #oc-topbar.oc-topbar {
+  left: var(--sp-0) !important;
+  right: var(--sp-0) !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  grid-template-columns: 1fr auto !important;
+}
+
+html body.onboarding-gate-open #oc-topbar.oc-topbar > .oc-topbar-center {
+  display: none !important;
+}
+
+body.onboarding-gate-open #dash-notices,
+body.onboarding-gate-open .hive-chat-fab,
+body.onboarding-gate-open .hive-chat-panel {
   display: none !important;
 }
 
@@ -7755,6 +7784,32 @@ body.onboarding-gate-open .usage-mini {
 
 .onboarding-gate[hidden] {
   display: none !important;
+}
+
+body.onboarding-gate-open .onboarding-gate {
+  margin: var(--sp-0) auto;
+  max-height: calc(100dvh - var(--onboarding-gate-top) - var(--onboarding-gate-gutter));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+body.onboarding-gate-open .onboarding-gate-card {
+  gap: var(--sp-6);
+  margin: var(--sp-0) auto;
+}
+
+body.onboarding-gate-open .onboarding-gate-steps {
+  gap: var(--sp-6);
+}
+
+body.onboarding-gate-open .onboarding-gate-step {
+  padding: var(--sp-6) var(--sp-7);
+}
+
+body.onboarding-gate-open .onboarding-gate-optional {
+  padding: var(--sp-5) var(--sp-6);
+  border-radius: var(--r-lg, var(--radius-lg));
 }
 
 .onboarding-gate-card {
