@@ -419,8 +419,10 @@ const sharedCLIHome = "/data/home"
 var sharedCLIHomePath = sharedCLIHome
 
 type claudeUsageResponse struct {
-	// Limits stay raw so one window with an unexpected field shape is skipped
-	// instead of failing the whole reading (claudeLimit).
+	// Limits stay raw so one window whose reset time or scope has an
+	// unexpected shape is skipped instead of failing the whole reading
+	// (claudeLimit). A window whose kind or percent is unreadable still makes
+	// the reading unknown: it may be the binding one.
 	Limits []json.RawMessage `json:"limits"`
 	// Spend and ExtraUsage stay raw here and are decoded on their own
 	// (claudeExtraUsage), so an unexpected shape there can never fail the
