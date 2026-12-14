@@ -1,0 +1,1 @@
+- The KDE Plasma desktop widget now shows its full card by default on the desktop instead of only the compact one-liner until resized; panels keep the compact view ([#23878](https://github.com/hivecommons/hive/issues/23878)).
