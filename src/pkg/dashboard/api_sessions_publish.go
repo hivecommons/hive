@@ -561,8 +561,10 @@ func normaliseSessionPublishPlan(rfcBody string, raw []crux.UserSessionPublishPl
 	if err != nil {
 		return nil, err
 	}
-	if len(rfcBody)+2+len(block) > sessionPublishMaxRFCWithPlanBytes {
-		return nil, fmt.Errorf("rfc.body plus plan is larger than %d bytes", sessionPublishMaxRFCWithPlanBytes)
+	if total := len(rfcBody) + 2 + len(block); total > sessionPublishMaxRFCWithPlanBytes {
+		kib := func(n int) float64 { return float64(n) / 1024 }
+		return nil, fmt.Errorf("rfc.body (%.1f KiB) plus plan (%.1f KiB) is %.1f KiB, over the %d KiB limit; shorten by %.1f KiB",
+			kib(len(rfcBody)), kib(len(block)+2), kib(total), sessionPublishMaxRFCWithPlanBytes>>10, kib(total-sessionPublishMaxRFCWithPlanBytes))
 	}
 	return plan, nil
 }

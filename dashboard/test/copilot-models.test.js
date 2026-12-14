@@ -383,3 +383,99 @@ test("#21106: non-protocol failures are reported, not papered over by the other 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Not authenticated/);
 });
+
+function runListDeadlineHelper(t, source) {
+  const { root, helper } = makeHelperRoot(t, { "@microsoft/copilot-sdk": source });
+  const preload = path.join(root, "list-deadline.cjs");
+  writeFileSync(preload, `
+    const original = global.setTimeout;
+    global.setTimeout = (fn, ms, ...args) =>
+      original(fn, ms === 5000 ? 50 : ms === 15000 ? 1500 : ms, ...args);
+  `);
+  return runHelper(t, helper, { NODE_OPTIONS: `--require=${preload}` });
+}
+
+test("#23914: retries a stalled model list on a fresh client after force-stopping the old one", (t) => {
+  const result = runListDeadlineHelper(t, `
+    let clients = 0;
+    let retired = false;
+    exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+    exports.CopilotClient = class {
+      constructor() { this.attempt = ++clients; }
+      async start() {
+        if (this.attempt > 1 && !retired) throw new Error("old connection not retired");
+      }
+      listModels() {
+        if (this.attempt === 1) return new Promise(() => {});
+        return Promise.resolve([{ id: "recovered", supportedReasoningEfforts: ["high"], defaultReasoningEffort: "high" }]);
+      }
+      async forceStop() { retired = true; }
+      stop() {
+        if (this.attempt === 1) return new Promise(() => {});
+        return Promise.resolve();
+      }
+    };
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), {
+    models: [{ id: "recovered", efforts: ["high"], defaultEffort: "high" }],
+  });
+});
+
+test("#23914: persistent model-list stalls stop after one retry and emit no partial catalog", (t) => {
+  const result = runListDeadlineHelper(t, `
+    let clients = 0;
+    exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+    exports.CopilotClient = class {
+      constructor() {
+        if (++clients > 2) throw new Error("too many attempts");
+      }
+      async start() {}
+      listModels() { return new Promise(() => {}); }
+      async forceStop() { process.stderr.write("retired\\n"); }
+      stop() { return new Promise(() => {}); }
+    };
+  `);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "retired\nretired\ncopilot-models: timed out after 5000ms while listing models\n");
+});
+
+test("#23914: failed force-stop prevents launching another CLI", (t) => {
+  const result = runListDeadlineHelper(t, `
+    let clients = 0;
+    exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+    exports.CopilotClient = class {
+      constructor() {
+        if (++clients > 1) throw new Error("unexpected retry");
+      }
+      async start() {}
+      listModels() { return new Promise(() => {}); }
+      async forceStop() { throw new Error("could not retire CLI"); }
+      async stop() {}
+    };
+  `);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "copilot-models: could not retire CLI\n");
+});
+
+test("#23914: a model-list entitlement rejection is not retried", (t) => {
+  const result = runListDeadlineHelper(t, `
+    let clients = 0;
+    exports.RuntimeConnection = { forSpawnedStdio: () => ({}) };
+    exports.CopilotClient = class {
+      constructor() {
+        if (++clients > 1) throw new Error("unexpected retry");
+      }
+      async start() {}
+      async listModels() { throw new Error("Not authenticated. Please authenticate first."); }
+      async stop() { process.stderr.write("stopped\\n"); }
+      async forceStop() { throw new Error("unexpected force stop"); }
+    };
+  `);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "stopped\ncopilot-models: Not authenticated. Please authenticate first.\n");
+});

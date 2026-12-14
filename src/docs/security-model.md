@@ -1090,7 +1090,8 @@ found in a session home was adopted into the shared login; session id,
 trigger, the preserved file's path and, for Codex and OpenCode, the vendor and
 file, never token material), `session_created`, `session_started` (the
 outcome of the background start), `session_autostart` (how the startup auto-answer ended and which
-screens it answered), `session_closed`, `session_renamed`, `session_input` and
+screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
+finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
 `session_publish` records the user, session id, repository, the branch and
 commit pushed, the issues filed and the outcome (or the refused repository).

@@ -99,6 +99,11 @@ type sessionRecord struct {
 	// and cleared by the next attempt.
 	DeleteFrom  string `json:"delete_from,omitempty"`
 	DeleteError string `json:"delete_error,omitempty"`
+	// ArchivedAt (RFC3339) is when the session was archived: its pill left
+	// the Inception strip and its group heading for the Archived list, and
+	// nothing of it was removed (hivecommons/hive#23858). Empty when it is
+	// not archived; Unarchive and Resume clear it.
+	ArchivedAt string `json:"archived_at,omitempty"`
 }
 
 type sessionStore struct {

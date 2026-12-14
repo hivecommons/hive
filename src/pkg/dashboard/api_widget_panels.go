@@ -44,6 +44,11 @@ const (
 	// widgetActivityDetailTitleMax caps a rendered title so one long title
 	// cannot dominate a row.
 	widgetActivityDetailTitleMax = 80
+	// widgetActivityDetailHoldLabel / ReleaseHoldLabel are the widget's short
+	// control labels. The full sentences live in the row's tooltip; the chip
+	// itself stays one or two words so it does not widen the row.
+	widgetActivityDetailHoldLabel    = "Hold"
+	widgetActivityDetailReleaseLabel = "Release hold"
 	// widgetUsageMaxProviders bounds the mini usage horseshoes the cost and
 	// governor panels carry so a hive with many providers keeps a compact row.
 	widgetUsageMaxProviders = 4
@@ -557,6 +562,27 @@ type widgetActivityDetailItem struct {
 	NeedsHuman       bool   `json:"needsHuman"`
 	OnHold           bool   `json:"onHold"`
 	NeedsHumanReason string `json:"needsHumanReason,omitempty"`
+	// Decisions are the row's human-decision verbs as the Activity Monitor
+	// offers them, in the server's order: the parked row's own options
+	// (Let hive decide, Approve, Accept triage) followed by the hold control
+	// (Hold, or Release hold on a held row). The widget token is read-only,
+	// so a decision renders as a labelled link that opens this exact item in
+	// the dashboard, where the action executes under the operator's session.
+	// Empty when the row offers none (a merged row, or a row nobody parked).
+	Decisions []widgetActivityDetailDecision `json:"decisions,omitempty"`
+}
+
+// widgetActivityDetailDecision is one decision affordance on a widget row. It
+// names the SPA action the dashboard would run and the operator-facing label
+// the dashboard uses, so the widget reuses the monitor's wording instead of
+// inventing its own. Enabled is the server's own answer (a held row's "Let
+// hive decide" is off, and Reason says why); the widget links only the
+// enabled ones.
+type widgetActivityDetailDecision struct {
+	Action  string `json:"action"`
+	Label   string `json:"label"`
+	Enabled bool   `json:"enabled"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // widgetActivityDetailResponse is the activity-detail panel: the hive's work
@@ -669,6 +695,50 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 	jsonResponse(w, resp)
 }
 
+// widgetActivityDetailDecisionActions is the closed set of parked-row verbs the
+// widget names on a row: the ones the monitor leads a decision target with
+// (Let hive decide, Approve / Approve and let hive merge / Merge now, Accept
+// triage). Every other menu verb (close, direction, reroute, adopt…) needs a
+// dialog or context the dashboard owns, so it stays in the dashboard's row
+// menu reached from the row link.
+var widgetActivityDetailDecisionActions = map[string]bool{
+	decisionActionDelegate:     true,
+	decisionActionApprove:      true,
+	decisionActionQueueMerge:   true,
+	decisionActionMergeNow:     true,
+	decisionActionAcceptTriage: true,
+}
+
+// widgetActivityDetailDecisions builds a row's decision affordances: the
+// parked row's allowlisted options in the server's order, then the hold
+// control. A merged row has no hold control (the monitor offers none); a held
+// row offers Release hold instead of Hold. The labels are the server's own, so
+// the widget speaks the dashboard's words.
+func widgetActivityDetailDecisions(onHold, merged bool, dec *StageTrackerDecision) []widgetActivityDetailDecision {
+	out := make([]widgetActivityDetailDecision, 0, 4)
+	if dec != nil {
+		for _, o := range dec.Options {
+			if !widgetActivityDetailDecisionActions[o.Action] {
+				continue
+			}
+			out = append(out, widgetActivityDetailDecision{
+				Action:  o.Action,
+				Label:   o.Label,
+				Enabled: o.Enabled,
+				Reason:  o.ReasonIfDisabled,
+			})
+		}
+	}
+	if !merged {
+		if onHold {
+			out = append(out, widgetActivityDetailDecision{Action: decisionActionRelease, Label: widgetActivityDetailReleaseLabel, Enabled: true})
+		} else {
+			out = append(out, widgetActivityDetailDecision{Action: decisionActionHold, Label: widgetActivityDetailHoldLabel, Enabled: true})
+		}
+	}
+	return out
+}
+
 // widgetActivityDetailRows projects the Activity Monitor's rows
 // (stageTrackerRowIndices), needs-human first then furthest along the
 // pipeline; the caller bounds the list to widgetActivityDetailMaxItems. A PR
@@ -722,6 +792,14 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 			}
 		}
 		column, laneIdx := laneOf(lead)
+		// The decision rides on the item or, when the issue row's field is
+		// absent, on the paired PR whose ask the row is showing. A merged row
+		// keeps no hold control, so pass that in rather than inventing one.
+		decision := it.DecisionNeeded
+		if decision == nil {
+			decision = lead.DecisionNeeded
+		}
+		merged := stageTrackerItemColumn(lead) == trackerColumnMerged
 		out := widgetActivityDetailItem{
 			Repo:       it.Repo,
 			Number:     it.Number,
@@ -732,6 +810,7 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 			LaneName:   widgetActivityDetailLaneName(column),
 			NeedsHuman: needsHuman,
 			OnHold:     it.OnHold,
+			Decisions:  widgetActivityDetailDecisions(it.OnHold, merged, decision),
 		}
 		if lead != it {
 			out.PR = lead.Number

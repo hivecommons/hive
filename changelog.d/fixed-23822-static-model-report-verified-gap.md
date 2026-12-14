@@ -1,0 +1,1 @@
+- The weekly static model freshness report now reports every release line and separates verified drift from OpenRouter-only hints, so a CLI-only or newer upstream id no longer keeps the tracking issue actionable every week ([#23822](https://github.com/hivecommons/hive/issues/23822)).
