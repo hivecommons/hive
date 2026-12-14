@@ -1,1 +1,0 @@
-- Hive refuses to automatically merge non-Hive PRs with missing or mismatched commit sign-offs, and PRs that reference or close an open, blocked or held issue in the same repository ([#23856](https://github.com/hivecommons/hive/issues/23856)).
