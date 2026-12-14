@@ -495,7 +495,7 @@ func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
 	now := time.Date(2026, 12, 14, 16, 45, 0, 0, time.UTC)
 	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-29*24*time.Hour)))
 	s.rerouteCandidates = func(string) []RerouteCandidate {
-		return []RerouteCandidate{{Login: "other-clanker", ContributorID: "c1", CLIBackend: "claude"}}
+		return []RerouteCandidate{{Login: "other-clanker", Capable: true}}
 	}
 	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-28*24*time.Hour))
 
