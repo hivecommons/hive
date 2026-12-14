@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -148,10 +149,18 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 		onboardingCfg = cfg.Dashboard.Onboarding
 		required = onboardingCfg.RequiredStepsOrDefault()
 	}
+	deadline := firstTimeReclaimDeadline(onboardingCfg, status)
+	// A hive still on its reclaim clock is a fresh, hub-provisioned
+	// placeholder: a method/model with no owner marker predates the owner
+	// vocabulary, so it can only have come from the provisioning pack. Treat
+	// it as un-chosen there — and only there — so an existing self-hosted hive
+	// that predates the marker is not retroactively locked out (documented
+	// back-compat rule, #22979 follow-up).
+	legacyUnowned := deadline != ""
 	steps := make([]OnboardingStep, 0, len(required))
 	done := true
 	for _, id := range required {
-		st := onboardingStepFor(status, id)
+		st := onboardingStepFor(status, id, legacyUnowned)
 		if !st.Done {
 			done = false
 		}
@@ -159,7 +168,7 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 	}
 	out.Steps = steps
 	out.Done = done
-	out.ReclaimDeadline = firstTimeReclaimDeadline(onboardingCfg, status)
+	out.ReclaimDeadline = deadline
 	level := 1
 	if status != nil {
 		level = status.ACMMLevel
@@ -209,14 +218,14 @@ func parseRFC3339(raw string) time.Time {
 // onboardingStepFor derives one step by id. Ids an operator may name in
 // dashboard.onboarding.required_steps but that have no automatic check are
 // reported not done, with a reason that says so, rather than silently passing.
-func onboardingStepFor(status *StatusPayload, id string) OnboardingStep {
+func onboardingStepFor(status *StatusPayload, id string, legacyUnowned bool) OnboardingStep {
 	switch id {
 	case OnboardingStepGitHubApp:
 		return onboardingGitHubAppStep(status)
 	case OnboardingStepMethods:
-		return onboardingMethodsStep(status)
+		return onboardingMethodsStep(status, legacyUnowned)
 	case "models":
-		return onboardingModelsStep(status)
+		return onboardingModelsStep(status, legacyUnowned)
 	case OnboardingStepLogins:
 		return onboardingLoginsStep(status)
 	default:
@@ -270,7 +279,7 @@ func ghAppStateOperatorSide(state string) bool {
 // onboardingMethodsStep: every available agent has a concrete method AND a
 // concrete model. This is the first-time skin's "pick methods and models for
 // the agents" condition, presented per the hive's ACMM level in its reason.
-func onboardingMethodsStep(status *StatusPayload) OnboardingStep {
+func onboardingMethodsStep(status *StatusPayload, legacyUnowned bool) OnboardingStep {
 	st := OnboardingStep{ID: OnboardingStepMethods}
 	if status == nil {
 		st.Reason = "The hive is still starting; agent methods are not known yet."
@@ -281,11 +290,19 @@ func onboardingMethodsStep(status *StatusPayload) OnboardingStep {
 		return st
 	}
 	for _, a := range status.Agents {
-		if !agentHasConcreteMethod(a) {
+		if !agentOwnerChosen(a.BackendOwner, legacyUnowned) {
+			st.Reason = "Agent " + agentLabel(a) + " still has the method the provisioning pack supplied; choose a method to finish this step."
+			return st
+		}
+		if !agentHasConcreteMethod(a, legacyUnowned) {
 			st.Reason = "Agent " + agentLabel(a) + " has no method chosen yet."
 			return st
 		}
-		if !agentHasConcreteModel(a) {
+		if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
+			st.Reason = "Agent " + agentLabel(a) + " still has the model the provisioning pack supplied; choose a model to finish this step."
+			return st
+		}
+		if !agentHasConcreteModel(a, legacyUnowned) {
 			st.Reason = "Agent " + agentLabel(a) + " has no model chosen yet."
 			return st
 		}
@@ -297,7 +314,7 @@ func onboardingMethodsStep(status *StatusPayload) OnboardingStep {
 
 // onboardingModelsStep is the standalone "models" variant an operator may name
 // instead of (or beside) "methods".
-func onboardingModelsStep(status *StatusPayload) OnboardingStep {
+func onboardingModelsStep(status *StatusPayload, legacyUnowned bool) OnboardingStep {
 	st := OnboardingStep{ID: "models"}
 	if status == nil {
 		st.Reason = "The hive is still starting; agent models are not known yet."
@@ -308,7 +325,11 @@ func onboardingModelsStep(status *StatusPayload) OnboardingStep {
 		return st
 	}
 	for _, a := range status.Agents {
-		if !agentHasConcreteModel(a) {
+		if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
+			st.Reason = "Agent " + agentLabel(a) + " still has the model the provisioning pack supplied; choose a model to finish this step."
+			return st
+		}
+		if !agentHasConcreteModel(a, legacyUnowned) {
 			st.Reason = "Agent " + agentLabel(a) + " has no model chosen yet."
 			return st
 		}
@@ -338,16 +359,39 @@ func agentBackend(a FrontendAgent) string {
 	return strings.TrimSpace(a.GovBackend)
 }
 
+// agentOwnerChosen reports whether a method/model value belongs to the owner
+// rather than to the provisioning pack. FieldOwnerPack never counts. An empty
+// owner (a config written before the owner marker existed) counts as chosen
+// for a hive that is no longer on its reclaim clock, so an existing
+// self-hosted hive keeps its gate clearable; on a fresh placeholder the
+// unmarked value can only be the pack's, so legacyUnowned makes it not count.
+func agentOwnerChosen(owner string, legacyUnowned bool) bool {
+	switch owner {
+	case config.FieldOwnerPack:
+		return false
+	case "":
+		return !legacyUnowned
+	default:
+		return true
+	}
+}
+
 // agentHasConcreteMethod reports whether the agent has a resolved method that
 // is not the empty/auto/default placeholder.
-func agentHasConcreteMethod(a FrontendAgent) bool {
+func agentHasConcreteMethod(a FrontendAgent, legacyUnowned bool) bool {
+	if !agentOwnerChosen(a.BackendOwner, legacyUnowned) {
+		return false
+	}
 	return configuredAgentValue(agentBackend(a))
 }
 
 // agentHasConcreteModel reports whether the agent has a concrete model, or
 // uses a backend that offers exactly one (bob), the same rule
 // _welcomeAgentHasConcreteModel applies.
-func agentHasConcreteModel(a FrontendAgent) bool {
+func agentHasConcreteModel(a FrontendAgent, legacyUnowned bool) bool {
+	if !agentOwnerChosen(a.ModelOwner, legacyUnowned) {
+		return false
+	}
 	backend := agentBackend(a)
 	// bob offers exactly one model ("auto"), so choosing anything there IS a
 	// concrete choice. Mirrors SINGLE_OPTION_BACKENDS in welcome.js.
@@ -380,10 +424,12 @@ func configuredAgentValue(v string) bool {
 	return true
 }
 
-// onboardingLoginsStep: at least one model provider is signed in, judged
-// from the per-agent auth probe already carried on the status payload
-// (authKnown / authAvailable), the agent's run state and the pane login
-// prompt (needsLogin).
+// onboardingLoginsStep: at least one model provider is signed in. An
+// owner-established credential wins outright. Otherwise the per-agent auth
+// probe (authKnown / authAvailable), the agent's run state and the pane login
+// prompt (needsLogin) decide — but a pack-provisioned agent is never by itself
+// proof the owner signed in, because the pack can stage a machine credential
+// and launch an agent on it.
 func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 	st := OnboardingStep{ID: OnboardingStepLogins}
 	switch {
@@ -394,8 +440,13 @@ func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 		st.Reason = "No agents are configured, so no model provider is signed in."
 		return st
 	}
+	if provider, ok := firstOwnerProviderLogin(status.OwnerProviderLogins); ok {
+		st.Done = true
+		st.Reason = "Signed in to " + provider + " (owner sign-in)."
+		return st
+	}
 	for _, a := range status.Agents {
-		if agentProviderSignedIn(a) {
+		if agentProviderSignedIn(a, status.OwnerProviderLogins) {
 			st.Done = true
 			provider := strings.TrimSpace(a.CLI)
 			if provider == "" {
@@ -409,20 +460,95 @@ func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 	return st
 }
 
+// firstOwnerProviderLogin returns the first named provider with an
+// owner-established credential.
+func firstOwnerProviderLogin(providers []string) (string, bool) {
+	for _, p := range providers {
+		if v := strings.TrimSpace(p); v != "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
 // agentProviderSignedIn reports whether the agent's backend has working
-// credentials. The pane login prompt (needsLogin) always means no. Otherwise
-// either the auth probe confirmed credentials, or the agent is running: the
-// probe deliberately reports "no opinion" (authKnown=false) for a running
+// credentials. The pane login prompt (needsLogin) always means no. An
+// owner-established credential for the agent's provider is positive evidence.
+// A pack-provisioned agent is NOT: the provisioning pack supplies both the
+// method/model and the machine credential it runs on, so a running placeholder
+// agent says nothing about whether the owner has signed in. For any other
+// agent, either the auth probe confirmed credentials, or the agent is running:
+// the probe deliberately reports "no opinion" (authKnown=false) for a running
 // interactive agent with no login prompt, because a running agent is itself
 // the positive evidence that it is signed in (crux AgentAuthState rule 2).
-func agentProviderSignedIn(a FrontendAgent) bool {
+func agentProviderSignedIn(a FrontendAgent, ownerLogins []string) bool {
 	if a.NeedsLogin {
+		return false
+	}
+	if agentProviderOwnerLoggedIn(a, ownerLogins) {
+		return true
+	}
+	if agentIsPackProvisioned(a) {
 		return false
 	}
 	if a.AuthKnown {
 		return a.AuthAvailable
 	}
 	return a.State == "running"
+}
+
+// agentProviderOwnerLoggedIn reports whether the agent's provider has a
+// credential the owner established.
+func agentProviderOwnerLoggedIn(a FrontendAgent, ownerLogins []string) bool {
+	backend := strings.TrimSpace(agentBackend(a))
+	if backend == "" {
+		return false
+	}
+	for _, p := range ownerLogins {
+		if strings.EqualFold(strings.TrimSpace(p), backend) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentIsPackProvisioned reports whether the provisioning pack supplied this
+// agent's method and/or model. Such an agent's runtime state and its staged
+// credential are the pack's, not the owner's.
+func agentIsPackProvisioned(a FrontendAgent) bool {
+	return a.BackendOwner == config.FieldOwnerPack || a.ModelOwner == config.FieldOwnerPack
+}
+
+// ownerProviderLogins names the AI providers whose credential the owner
+// established by their own action, as opposed to a credential provisioning
+// staged for the hive. It is the explicit provenance the getting-started gate
+// needs to tell "the owner signed in" from "the pack launched an agent on a
+// machine token":
+//
+//   - Copilot: the agent manager tracks where its held token came from.
+//     Env means a provisioned/machine token and does not count; a dashboard
+//     login, a persisted dashboard login, or an in-agent /login promoted from
+//     the shared CLI config are all owner actions.
+//   - Claude: /data/claude-user-token is written only by the dashboard OAuth
+//     exchange, so its presence is a dashboard sign-in. The operator's
+//     long-lived token (HIVE_CLAUDE_OAUTH_TOKEN) is provisioning/config and
+//     deliberately does NOT count.
+//
+// Returns nil when nothing was owner-established or the runtime is not wired.
+func (s *Server) ownerProviderLogins() []string {
+	var out []string
+	if s != nil && s.deps != nil && s.deps.AgentMgr != nil {
+		switch s.deps.AgentMgr.CopilotTokenSource() {
+		case crux.CopilotTokenSourceDashboardLogin,
+			crux.CopilotTokenSourceDurableFile,
+			crux.CopilotTokenSourceCLIConfig:
+			out = append(out, "copilot")
+		}
+	}
+	if data, err := os.ReadFile(claudeTokenFilePath); err == nil && strings.TrimSpace(string(data)) != "" {
+		out = append(out, "claude")
+	}
+	return out
 }
 
 // handleOnboardingStatus serves GET /api/onboarding/status: the required
