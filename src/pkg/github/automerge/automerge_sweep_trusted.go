@@ -302,10 +302,16 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	// Linked-issue gate: an issue this PR closes that is held or parked on
 	// a person holds the PR too. Read only for a head that would otherwise
 	// merge, and before the current-base gate so a held PR is not updated.
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
 	} else if linkedReason != "" {
 		return reject(linkedReason)
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 
 	// Current-base gate (hivecommons/hive#13634). Consulted only once the
@@ -920,8 +926,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil || linkedReason != "" {
 		return AutoMergeSweepEvent{}, linkedReason, err
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
+		return AutoMergeSweepEvent{}, reason, err
 	}
 	// Decision gate (auto_merge.decision_gate): a trusted author's role
 	// vouches for who they are, not for a credential change nobody read. A

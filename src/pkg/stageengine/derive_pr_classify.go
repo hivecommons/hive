@@ -403,6 +403,7 @@ func MergeQueueReason(reason string) bool {
 var stageFixingReasons = map[string]bool{
 	"changes-requested": true, autoMergeReasonHumanChangesRequested: true, StageReasonDecisionAnswered: true, contributorLaneReasonChangesRequested: true, "conflicting": true, "not-mergeable": true,
 	"label:needs-rebase": true, autoMergeReasonForkNotEditable: true,
+	prstage.ContributorLaneReasonNoDCO: true,
 }
 
 // FixingStage is the rework stage for the lane: a hive agent reworks its

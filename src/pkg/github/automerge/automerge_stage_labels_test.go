@@ -2447,6 +2447,31 @@ func TestApplyStageLabelsResolvedSelfAuthoredDecisionDropsNeedsDecision(t *testi
 	}
 }
 
+func TestApplyStageLabelsReturnsContributorOnMergeDCORefusal(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commits: map[int][]string{
+		41: {"fix: unsigned"},
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	clock := &contributorLaneClock{at: time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)}
+	e, _, store := newStageEngine(t, srv.URL, clock)
+	e.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true, ContributorNudge: true} }
+	pr := stagePR(41)
+	pr.User = &gh.User{Login: gh.Ptr("alice")}
+	pr.Body = gh.Ptr(clankerBody)
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "contributor-lane:no_dco", false, nil)
+	e.noteStageRole("acme", "widget", 41, stagelabels.RoleTrusted)
+
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.Get(stageKey("acme", "widget", 41))
+	if rec.Stage != stagelabels.ReturnedToContributor || len(api.comments) != 1 ||
+		!strings.Contains(api.comments[0], "git rebase --signoff HEAD~1 && git push --force-with-lease") {
+		t.Fatalf("expected a 072 sign-off request; record=%+v comments=%q", rec, api.comments)
+	}
+}
+
 // A repo without a DCO gate (no `dco`/`DCO` context required or reported)
 // still gets the `no-dco` label but keeps the lane's stage and is not asked
 // to rebase; `governor.labels.stage.dco.required` overrides detection both

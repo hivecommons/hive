@@ -1770,6 +1770,9 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return eval, reason, nil
 	}
 	c.clearUnauthorized(ctx, displayRepo, owner, repo, pr, number, unauthorizedStepApproveWorkflowRuns)
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
+		return eval, reason, err
+	}
 	if !verdict.Configured {
 		return eval, contributorLaneReasonNoReviewer, nil
 	}
@@ -1845,6 +1848,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
 	defer unlock()
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	eval, reason, err := c.evaluateContributorLanePR(ctx, displayRepo, owner, repo, number, policy, false)
 	if err != nil {
 		return AutoMergeSweepEvent{}, reason, err
