@@ -5951,18 +5951,23 @@ function ompSessionRecordModel(obj) {
 // beside the requested model. The field omp persists on the record is
 // `upstreamModel` (its Responses paths set it from the served item; older
 // builds and transcripts in the wild also carry `responseModel` /
-// `response_model`, kept readable here). When the omp version records
-// none of them this is '', and the opt-in router request-log adapter below
-// is the only other source. It is the endpoint's own answer, never derived
-// from the alias string, and '' for every other record (a model_change
-// names what was requested, not what answered).
+// `response_model`, kept readable here). The spellings are a candidate list,
+// not a precedence over presence: omp writes the `upstreamModel` key on
+// records whose served model it could not name (its completions paths), as
+// null or '', and a key that names nothing must not hide a later spelling the
+// same record does fill in. When none of them names a model this is '', and
+// the opt-in router request-log adapter below is the only other source. It is
+// the endpoint's own answer, never derived from the alias string, and '' for
+// every other record (a model_change names what was requested, not what
+// answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.upstreamModel !== undefined ? rec.upstreamModel
-    : (rec.responseModel !== undefined ? rec.responseModel : rec.response_model);
-  return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
+  for (const up of [rec.upstreamModel, rec.responseModel, rec.response_model]) {
+    if (looksLikeModelName(up) && !/\s/.test(up)) return up;
+  }
+  return '';
 }
 
 // lastOmpSessionRecord returns { model, upstream } from the newest

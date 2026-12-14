@@ -23404,6 +23404,29 @@ test('#23358 an omp alias whose record carries upstreamModel reports resolved_mo
   }
 });
 
+// #23899 follow-up: omp persists the `upstreamModel` key on records whose
+// served model it could not name (the completions paths the relay's docs call
+// out), as null or an empty string. A field present but unusable must not hide
+// the older `responseModel` spelling the same record still carries, or the
+// "falls back for older transcripts" promise is false for exactly those
+// transcripts.
+test('#23358 an unusable upstreamModel does not hide a usable responseModel', () => {
+  for (const extra of [{ upstreamModel: null }, { upstreamModel: '' }]) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ ...extra, responseModel: 'qwen3-coder-480b' })] });
+    fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      assert.deepStrictEqual(authModelFields(relay),
+        { model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'qwen3-coder-480b' },
+        `upstreamModel ${JSON.stringify(extra.upstreamModel)} must fall through to responseModel`);
+      assert.strictEqual(relay.progressModelFields().resolved_model, 'qwen3-coder-480b');
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('#23358 an upstream equal to the alias is not resolved_model, and the name alone never makes a router alias', () => {
   const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn({ responseModel: 'hive-free' })] });
   fs.writeFileSync(path.join(fx.agentDir, 'models.yml'), OMP_ROUTER_MODELS_YML);
