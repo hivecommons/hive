@@ -5948,15 +5948,20 @@ function ompSessionRecordModel(obj) {
 
 // ompSessionRecordUpstream returns the upstream model an omp assistant
 // record says served the turn (#23358): the response metadata omp stores
-// beside the requested model (`responseModel`, or `response_model`), when the
-// omp version records it. It is the endpoint's own answer, never derived from
-// the alias string, and '' for every other record (a model_change names what
-// was requested, not what answered).
+// beside the requested model. The field omp persists on the record is
+// `upstreamModel` (its Responses paths set it from the served item; older
+// builds and transcripts in the wild also carry `responseModel` /
+// `response_model`, kept readable here). When the omp version records
+// none of them this is '', and the opt-in router request-log adapter below
+// is the only other source. It is the endpoint's own answer, never derived
+// from the alias string, and '' for every other record (a model_change
+// names what was requested, not what answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
+  const up = rec.upstreamModel !== undefined ? rec.upstreamModel
+    : (rec.responseModel !== undefined ? rec.responseModel : rec.response_model);
   return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
 }
 
