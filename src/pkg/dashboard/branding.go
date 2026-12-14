@@ -184,17 +184,34 @@ func (s *Server) brandingCSSPath() string {
 	return filepath.Join(dir, "branding", "custom.css")
 }
 
+// brandingCSSLinkable reports whether the served index should link the
+// operator override.
+//
+// The link is emitted only when the file will actually be served. Linking it
+// unconditionally made every un-branded deployment fetch a path that 404s,
+// which the browser reports as a failed resource (and, the body being
+// text/plain, as a refused stylesheet) in the console on each load. The
+// decision is made once at startup with the same guards the handler uses,
+// so a file that would be refused is not linked either. The file's contents
+// are still read per request: editing an existing override takes effect on
+// reload without a restart, as before. Creating or deleting the file needs a
+// restart, exactly like branding.json.
+func (s *Server) brandingCSSLinkable() bool {
+	b, err := s.readBrandingFile(s.brandingCSSPath(), "branding custom.css")
+	return err == nil && b != nil
+}
+
 // handleBrandingCSS serves the operator's override stylesheet, or 404s when
-// there is none. The index document links to this path unconditionally, so a
-// missing file is the normal case and must be cheap and quiet.
+// there is none. The index document links to this path only when the override
+// existed and passed the guards at startup (brandingCSSLinkable), so a 404
+// here is unusual rather than the normal case.
 func (s *Server) handleBrandingCSS(w http.ResponseWriter, r *http.Request) {
 	path := s.brandingCSSPath()
 	b, err := s.readBrandingFile(path, "branding custom.css")
 	if err != nil || b == nil {
-		// A refused file 404s exactly like an absent one: the index links to
-		// this path unconditionally, and telling the browser *why* the override
-		// was rejected would only leak the deployment's file layout. The reason
-		// goes to the operator's log, where it is actionable.
+		// A refused file 404s exactly like an absent one: telling the browser
+		// *why* the override was rejected would only leak the deployment's file
+		// layout. The reason goes to the operator's log, where it is actionable.
 		http.NotFound(w, r)
 		return
 	}

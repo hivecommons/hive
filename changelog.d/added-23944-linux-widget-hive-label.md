@@ -1,1 +1,0 @@
-- Linux desktop widgets now show a hive label on every card: `HIVE_LABEL` is baked into each package's `config.js` (default the hive's name, overridable in the **⬇ Linux widgets** dialog or with `label=` on the export) and appears in the card header, the tooltip, the Plasma widget title and the GNOME indicator name (#23944).

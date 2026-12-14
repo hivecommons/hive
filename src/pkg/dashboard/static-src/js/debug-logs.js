@@ -230,7 +230,9 @@
       chip.hidden = m.hidden;
       if (m.hidden) return;
       if (chip.dataset.status !== m.status) chip.dataset.status = m.status;
-      const label = chip.querySelector('.nav-chip__label');
+      // The indicator lives in the account menu now and uses a menu-scoped
+      // label class; keep the nav-chip label fallback for older markup.
+      const label = chip.querySelector('.gh-budget-label') || chip.querySelector('.nav-chip__label');
       if (label && label.textContent !== m.label) label.textContent = m.label;
       if (chip.title !== m.title) chip.title = m.title;
       chip.setAttribute('aria-label', m.label + ' — open the GitHub API budget card');
