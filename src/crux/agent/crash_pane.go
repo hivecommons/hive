@@ -1,6 +1,10 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/crux/logscrub"
+)
 
 // crashPaneTailLines bounds the pane excerpt attached to a bare-shell crash
 // log line: enough for the CLI's exit message plus the shell prompt that
@@ -10,9 +14,12 @@ const crashPaneTailLines = 8
 // crashPaneTail is the last pane lines attached to a crash log line, with any
 // launch credential scrubbed. The pane holds the typed launch command, and
 // for Claude that command carries the task MCP launch token in its URL query
-// (taskmcp.TokenQueryParam); a log line must not republish it.
+// (taskmcp.TokenQueryParam); a log line must not republish it. The token is
+// masked over the WHOLE pane before the tail is cut: the pane wraps the long
+// launch line, and a tail that opens inside the token would otherwise carry
+// its rest, signature included, with nothing left to recognise it by.
 func crashPaneTail(pane string) string {
-	return redactTokenQueryValues(paneTail(pane, crashPaneTailLines))
+	return redactTokenQueryValues(paneTail(logscrub.RedactLeaseTokens(pane), crashPaneTailLines))
 }
 
 // crashExitCode reads the CLI's exit status back out of the pane: the value

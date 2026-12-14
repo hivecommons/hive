@@ -41,7 +41,7 @@ func TestDRRoundTripSealVerifyOpenExtract(t *testing.T) {
 	spokes := fixedSpokeCollector{spokes: []SpokeConfig{
 		{ID: "hosted-x", Cluster: "hive-oke", Files: map[string][]byte{
 			"hive.yaml.runtime": []byte("project:\n  org: acme\n"),
-			"agents.json":       []byte(`{"scanner":{"enabled":true}}`),
+			"gh-app-key-9.pem":  []byte("-----BEGIN PRIVATE KEY-----\n"),
 		}},
 	}}
 	secrets := fixedSecretCollector{items: []SecretItem{
