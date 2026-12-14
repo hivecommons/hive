@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -469,5 +471,41 @@ func TestKDEExportCarriesTheOpacityDefault(t *testing.T) {
 	gnome := render(t, TargetGNOME, "cost")
 	if g, _ := fileOf(gnome, "config.js"); strings.Contains(g, "OPACITY") {
 		t.Errorf("GNOME config.js must not carry the KDE opacity default")
+	}
+}
+
+// TestOpacityRulesMatchTheCoreAndDialog pins the opacity steps the export API
+// validates (Go), the widget core offers, and the export dialog sends.
+func TestOpacityRulesMatchTheCoreAndDialog(t *testing.T) {
+	var want []string
+	for n := OpacityMax; n >= OpacityMin; n -= OpacityStep {
+		want = append(want, fmt.Sprintf("%d", n))
+	}
+	list := strings.Join(want, ", ")
+
+	core, err := os.ReadFile("../../../../dashboard/linux/shared/hive-widget-core.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(core), "var OPACITY_STEPS = ["+list+"];") ||
+		!strings.Contains(string(core), fmt.Sprintf("var OPACITY_MIN = %d;", OpacityMin)) {
+		t.Errorf("hive-widget-core.js OPACITY_STEPS/OPACITY_MIN drifted from Go (want [%s], min %d)", list, OpacityMin)
+	}
+	dlg, err := os.ReadFile("../static-src/js/linux-widgets.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dlg), "LINUX_WIDGET_OPACITY_STEPS = ["+list+"];") {
+		t.Errorf("linux-widgets.js LINUX_WIDGET_OPACITY_STEPS drifted from Go (want [%s])", list)
+	}
+	for _, n := range []int{39, 45, 101, 0, -10} {
+		if ValidOpacity(n) {
+			t.Errorf("ValidOpacity(%d) = true", n)
+		}
+	}
+	for n := OpacityMin; n <= OpacityMax; n += OpacityStep {
+		if !ValidOpacity(n) {
+			t.Errorf("ValidOpacity(%d) = false", n)
+		}
 	}
 }

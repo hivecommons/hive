@@ -151,6 +151,33 @@ type Config struct {
 	Opacity int
 }
 
+// Card opacity rules (#23879). The widget core (hive-widget-core.js) owns the
+// steps a settings page offers; these mirror them for the export API, and
+// TestOpacityRulesMatchTheCoreAndDialog pins Go, the core and the export
+// dialog together.
+const (
+	// OpacityMin is the readability floor, in percent.
+	OpacityMin = 40
+	// OpacityMax is fully opaque, the default.
+	OpacityMax = 100
+	// OpacityStep is the gap between offered steps.
+	OpacityStep = 10
+)
+
+// ValidOpacity reports whether pct is one of the offered steps.
+func ValidOpacity(pct int) bool {
+	return pct >= OpacityMin && pct <= OpacityMax && pct%OpacityStep == 0
+}
+
+// OpacityHint is the sentence the export API returns for a refused value.
+func OpacityHint() string {
+	var steps []string
+	for n := OpacityMin; n <= OpacityMax; n += OpacityStep {
+		steps = append(steps, fmt.Sprintf("%d", n))
+	}
+	return "opacity must be one of " + strings.Join(steps, ", ")
+}
+
 // File is one file of a package, path relative to the package root.
 type File struct {
 	Name     string `json:"name"`
@@ -207,8 +234,8 @@ func Render(cfg Config) (Package, error) {
 	}
 
 	opacity := cfg.Opacity
-	if opacity <= 0 || opacity > 100 {
-		opacity = 100
+	if !ValidOpacity(opacity) {
+		opacity = OpacityMax
 	}
 
 	files := map[string]string{}
