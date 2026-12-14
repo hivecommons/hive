@@ -519,11 +519,21 @@
         const id = 'hive-prompt-' + Math.random().toString(36).slice(2);
         const errId = id + '-error';
         const selId = id + '-select';
+        // cfg.choices = [{ value, label }] replaces the free-text input with
+        // a read-only choice: one entry is shown as plain text (its value
+        // rides in a hidden input), several as a <select> (#23881).
+        const choices = Array.isArray(cfg.choices) ? cfg.choices.filter(c => c && typeof c.value === 'string') : [];
+        let choiceHtml = '';
+        if (choices.length === 1) {
+          choiceHtml = '<div class="hive-dialog-body">' + hiveDialogEscape(choices[0].label || choices[0].value) + '</div><input id="' + id + '" type="hidden" value="' + hiveDialogEscape(choices[0].value) + '">';
+        } else if (choices.length > 1) {
+          choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
+        }
         overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
-          <input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>
-          ${Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
+          ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
+          ${choiceHtml ? '' : Array.isArray(cfg.options) && cfg.options.length ? '<datalist id="' + id + '-list">' + cfg.options.map(o => '<option value="' + hiveDialogEscape(o.value) + '">' + hiveDialogEscape(o.label || '') + '</option>').join('') + '</datalist>' : ''}
           ${sel ? '<label for="' + selId + '" class="hive-dialog-label">' + hiveDialogEscape(sel.label || '') + '</label><select id="' + selId + '" class="hive-dialog-select campaigns-input">' + (Array.isArray(sel.options) ? sel.options : []).map(o => '<option value="' + hiveDialogEscape(o.value) + '"' + (o.value === sel.value ? ' selected' : '') + '>' + hiveDialogEscape(o.label || o.value) + '</option>').join('') + '</select>' : ''}
           <div id="${errId}" class="hive-dialog-error" role="alert"></div>
           ${check ? `<label class="hive-dialog-check"><input type="checkbox" class="hive-dialog-check-input"${check.checked ? ' checked' : ''}>${hiveDialogEscape(check.label || 'Don\'t ask again')}</label>` : ''}

@@ -110,7 +110,7 @@
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
@@ -1400,6 +1400,13 @@
       const requests = data && Array.isArray(data.requests) ? data.requests : [];
       return requests.map(function(x) { return String(x || '').trim(); }).filter(function(n) { return sessionsCheckPublishName(n) === true; });
     }
+    // The RFC title of each handed-over file, as the hive read it (#23881).
+    function sessionsPublishRequestTitles(data) {
+      const t = data && data.titles && typeof data.titles === 'object' ? data.titles : {};
+      const out = {};
+      Object.keys(t).forEach(function(k) { if (typeof t[k] === 'string' && t[k].trim()) out[k] = t[k].trim(); });
+      return out;
+    }
     // Dialog copy when no .hive/outbound/publish-<name>.json exists yet
     // (#23544): never points the person at creation-time guidance the session
     // may not have received, includes the exact schema and limits, and offers
@@ -1461,7 +1468,9 @@
         return;
       }
       const sessionKind = sessionsPublishKind(s.output);
-      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over: ' + requests.map(function(n) { return '.hive/outbound/publish-' + n + '.json'; }).join(', ') + '. The hive pushes ' + 'hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '.', confirmLabel: 'Publish', defaultValue: requests.length === 1 ? requests[0] : '', options: requests.map(function(n) { return { value: n, label: '' }; }), select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
+      const titles = sessionsPublishRequestTitles(listed);
+      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
