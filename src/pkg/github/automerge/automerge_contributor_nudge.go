@@ -613,6 +613,15 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 		}
 		ordinal = 0
 	}
+	// A PR that works on a parked issue is not sent back for fixes: the
+	// issue waits on a maintainer's decision, and a fix task would put an
+	// agent to work on it anyway (hivecommons/hive#23793). The author is
+	// told once, and nothing is queued.
+	if parked, err := c.nudgeParkedIssueReason(ctx, obs); err != nil {
+		c.warn("stage labels: reading the issues a PR works on failed, nudging anyway", "repo", obs.Display, "pr", obs.Number, "error", err)
+	} else if parked != "" {
+		return c.noteParkedIssue(ctx, store, key, rec, obs, parked, now)
+	}
 	// A runner-shutdown CI failure is answered with a failed-jobs re-run
 	// through the Actions API, not a fix task (#22622): the contributor
 	// cannot re-run anything (the relay's task token has no Actions write)
@@ -694,6 +703,67 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 		store.MarkNudgedCIFailure(key, checks, obs.HeadSHA, nonEmpty(out.Mode, "comment"), attempt, ordinal == 1, now)
 	}
 	c.info("stage labels: contributor nudged", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "nudge", ordinal, "posted", posted == 1, "withheld", bound && posted == 0, "mode", nonEmpty(out.Mode, "comment"), "online", out.Online, "queue_depth", out.QueueDepth, "relay_failed", out.RelayFailed, "reason", obs.Reason)
+	return posted, nil
+}
+
+// nudgeParkedIssueReason returns the linked-issue park reason
+// (`linked-issue:needs-decision:#N:<label>`) when the PR closes or refers to
+// an open issue in its own repository that is parked on a person, or "".
+func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservation) (string, error) {
+	if obs.Owner == "" || obs.Repo == "" || strings.TrimSpace(obs.Body) == "" {
+		return "", nil
+	}
+	fullRepo := obs.Owner + "/" + obs.Repo
+	issues := contributorLaneLinkedIssues(obs.Body, fullRepo)
+	issues = append(issues, referencedOnlyIssues(obs.Body, fullRepo, issues)...)
+	if len(issues) == 0 {
+		return "", nil
+	}
+	return c.parkedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA, issues)
+}
+
+// ParkedIssueNudgeComment renders the note a PR working on a parked issue
+// gets in place of the fix nudge: no checks or asks, and no fix task.
+func ParkedIssueNudgeComment(author, head, reason string) string {
+	_, n, label, _ := prstage.ParseLinkedIssueReason(reason)
+	var b strings.Builder
+	b.WriteString(contributorNudgeMarker(reason, head, 1, "comment", nil, 0))
+	b.WriteString("\n")
+	fmt.Fprintf(&b, "@%s this PR works on #%d, which is parked for a maintainer's decision (`%s`). ", author, n, label)
+	b.WriteString("The hive will not queue fixes for it or merge it until that is decided.\n\n")
+	fmt.Fprintf(&b, "Once a maintainer removes `%s` from #%d, or approves this PR's head, it returns to the normal path. Until then, please leave #%d to the maintainers rather than push more work on it.\n", label, n, n)
+	return b.String()
+}
+
+// noteParkedIssue posts (or rewrites into) the PR's one nudge comment the
+// parked-issue note, once per park, and dispatches nothing to the relay. It
+// returns the number of comments posted.
+func (c *Engine) noteParkedIssue(ctx context.Context, store *stagelabels.Store, key string, rec stagelabels.Record, obs stageObservation, reason string, now time.Time) (int, error) {
+	if rec.NudgeReason == stagelabels.NudgeReasonSlug(reason) {
+		return 0, nil
+	}
+	body := ParkedIssueNudgeComment(obs.Author, obs.HeadSHA, reason)
+	posted := 0
+	var err error
+	if existing := c.findOwnEntryComment(ctx, obs, ContributorNudgeMarkerPrefix); existing != nil {
+		if existing.GetBody() != body {
+			_, _, err = c.gh.Issues.EditComment(ctx, obs.Owner, obs.Repo, existing.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}) // writeback:gated
+		}
+	} else {
+		_, _, err = c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)})
+		if err == nil {
+			posted = 1
+		}
+	}
+	if err != nil {
+		if c.archivedWrite(obs.Display, err) {
+			return 0, nil
+		}
+		c.warn("stage labels: parked-issue note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+		return 0, err
+	}
+	store.MarkNudgedReason(key, reason, 1, now)
+	c.info("stage labels: contributor PR works on a parked issue, no fix task queued", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", reason, "posted", posted == 1)
 	return posted, nil
 }
 
