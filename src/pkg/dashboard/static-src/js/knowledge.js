@@ -230,11 +230,12 @@
 
     function setSidebarPairBadge(el, issues, prs, title, prefix) {
       if (!el) return;
+      const unknown = issues === null && prs === null;
       const i = Number(issues) || 0;
       const p = Number(prs) || 0;
       el.hidden = false;
-      el.textContent = sidebarPairBadgeText(i, p, prefix);
-      if (i === 0 && p === 0) el.setAttribute('data-zero', '');
+      el.textContent = unknown ? (prefix || '') + '—/—' : sidebarPairBadgeText(i, p, prefix);
+      if (!unknown && i === 0 && p === 0) el.setAttribute('data-zero', '');
       else el.removeAttribute('data-zero');
       if (title) el.title = title;
       else el.removeAttribute('title');

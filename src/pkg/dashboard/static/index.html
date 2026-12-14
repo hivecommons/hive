@@ -30609,12 +30609,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ageMs = Math.max(0, nowMs - at);
       const ttlMs = (Number(d.cache_ttl_s) || 0) * 1000;
       const failing = !!pollError;
-      const stale = failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
+      const countsStale = d.open_counts_stale_reason;
+      const stale = !!countsStale || failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
       const source = failing ? 'cache' : (d.source || 'cache');
       const src = source === 'fresh' ? 'built for this request' : 'from the server cache';
       const failTip = failing ? '. Polling is failing (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
       const failTag = failing ? ` · <span class="ham-poll-failing">poll failing (${esc(pollError)})</span>` : '';
-      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip)}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${esc(source)}${failTag}</span>`;
+      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${countsStale ? 'counts stale' : esc(source)}${failTag}</span>`;
     }
     // The ADR-0025 central stage engine's status strip: mode and admission
     // anomalies (governor.labels.stage.engine.mode). Hover text on the
@@ -30759,8 +30760,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // monitor header's own pill, the one chrome-less views can see.
       const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
       const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
-      setSectionSummary('activity-monitor-section', counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
-      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, counts.badgeTitle, !!data || countRefresh);
+      const countsStale = d.open_counts_stale_reason;
+      setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
+      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
       const attnLine = document.getElementById('activity-monitor-attn-line');
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
@@ -30777,7 +30779,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
         stageTrackerSelectionSync(el, []);
-        const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : 'Nothing open is being tracked right now.'}</div>`;
+        const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : esc(countsStale || 'Nothing open is being tracked right now.')}</div>`;
         // The counter goes back to its toolbar home before the header
         // (and its slot) leaves with the rows.
         if (el.querySelector('[data-ham-key]')) {
@@ -46077,11 +46079,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // not in the counts (the tile, pill and activity monitor count the
       // listed items — open_items.go); they are named beside them instead.
       const unlisted = overviewUnlistedCounts(repos);
-      // The sidebar Overview pill is the same two totals the tiles print,
-      // from the same snapshot, on every tile render — never a separately
-      // counted or separately cached number.
+      // The BP pill uses the same snapshot as the tiles, but withholds the
+      // pair when not all selected repos have current counts.
       if (window._lastStatus) {
-        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted);
+        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, snapshotComplete);
         setSidebarPairBadge(document.getElementById('overview-sidebar-badge'), pill.issues, pill.prs, pill.title, pill.prefix);
       }
       if (!state.showKPIs) return '';
@@ -46105,10 +46106,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }
 
-    /* Pure: the sidebar Overview pill mirrors the "Total open issues" /
-       "Total open PRs" tiles exactly; the title carries the tile equation
-       and the last-good "stale" note. overview_sidebar_pill_test.go runs
-       it under node. */
     // Pure: the sidebar Overview pill. The text is the open-item totals the
     // tiles print, named "board pressure" (BP) — the open issues and PRs
     // the configured repos put on this hive's board — so it reads
@@ -46117,11 +46114,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // issue plus each PR not drawn under a listed issue — so 33/13 beside
     // Overview and 37 beside the activity monitor are one population, not
     // two disagreeing counts (overviewSidebarPillLead).
-    function overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted) {
+    function overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, snapshotComplete) {
+      if (!snapshotComplete) return { issues: null, prs: null, title: 'Board pressure unavailable: the repository scan has not returned a complete, current list.', prefix: 'BP = ' };
       const issues = Number(openIssues) || 0;
       const prs = Number(openPRs) || 0;
       let title = overviewSidebarPillLead(issues, prs) + ' · ' + (equationLabel || `${issues} total open issues + ${prs} total open PRs`);
-      if (staleSince) title += ` (${overviewStaleBadgeText(staleSince, overviewRestartRefresh()).text})`;
       const syncing = overviewSyncingNote(unlisted);
       if (syncing) title += ` · ${syncing}`;
       const note = overviewUnlistedNote(unlisted);
@@ -56567,11 +56564,12 @@ function burnAreaChart() {
 
     function setSidebarPairBadge(el, issues, prs, title, prefix) {
       if (!el) return;
+      const unknown = issues === null && prs === null;
       const i = Number(issues) || 0;
       const p = Number(prs) || 0;
       el.hidden = false;
-      el.textContent = sidebarPairBadgeText(i, p, prefix);
-      if (i === 0 && p === 0) el.setAttribute('data-zero', '');
+      el.textContent = unknown ? (prefix || '') + '—/—' : sidebarPairBadgeText(i, p, prefix);
+      if (!unknown && i === 0 && p === 0) el.setAttribute('data-zero', '');
       else el.removeAttribute('data-zero');
       if (title) el.title = title;
       else el.removeAttribute('title');

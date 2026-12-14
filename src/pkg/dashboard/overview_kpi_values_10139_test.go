@@ -197,10 +197,25 @@ repos[0].countsIncomplete = true;
 repos[0].issues = 1;
 repos[0].prs = 1;
 renderOverviewKPIs(repos, issueSlices, prSlices, state);
+const bp = document.getElementById('overview-sidebar-badge');
+assert.equal(bp.textContent, 'BP = —/—');
+assert.equal(bp.hidden, false);
+assert.equal(Object.hasOwn(bp.attrs, 'data-zero'), false);
+assert.match(bp.title, /repository scan has not returned a complete, current list/);
 stored = JSON.parse(localStorage.getItem(overviewKPILocalKey()) || '[]');
 assert.equal(stored.length, 1);
 assert.equal(stored[0].overviewOpenIssues, 100);
 delete repos[0].countsIncomplete;
+
+window._lastStatus.overviewKPIIncomplete = true;
+repos[0].issues = 0;
+repos[0].prs = 0;
+renderOverviewKPIs(repos, [], [], { showKPIs: false });
+assert.equal(bp.textContent, 'BP = —/—');
+delete window._lastStatus.overviewKPIIncomplete;
+renderOverviewKPIs(repos, [], [], { showKPIs: false });
+assert.equal(bp.textContent, 'BP = 0/0');
+assert.equal(Object.hasOwn(bp.attrs, 'data-zero'), true);
 
 repos[0].issues = 123;
 repos[0].prs = 45;

@@ -41,6 +41,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if status == nil {
 		return resp
 	}
+	if !overviewKPISnapshotComplete(status) {
+		resp.OpenCountsStaleReason = "The repository scan has not returned a complete, current list."
+	}
 	resp.HiveID = status.HiveID
 	qualifyRepo := stageTrackerRepoQualifier(status)
 	superseded := map[string]github.ReviewQueueSuperseded{}

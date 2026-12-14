@@ -1870,11 +1870,10 @@
       // not in the counts (the tile, pill and activity monitor count the
       // listed items — open_items.go); they are named beside them instead.
       const unlisted = overviewUnlistedCounts(repos);
-      // The sidebar Overview pill is the same two totals the tiles print,
-      // from the same snapshot, on every tile render — never a separately
-      // counted or separately cached number.
+      // The BP pill uses the same snapshot as the tiles, but withholds the
+      // pair when not all selected repos have current counts.
       if (window._lastStatus) {
-        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted);
+        const pill = overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, snapshotComplete);
         setSidebarPairBadge(document.getElementById('overview-sidebar-badge'), pill.issues, pill.prs, pill.title, pill.prefix);
       }
       if (!state.showKPIs) return '';
@@ -1898,10 +1897,6 @@
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }
 
-    /* Pure: the sidebar Overview pill mirrors the "Total open issues" /
-       "Total open PRs" tiles exactly; the title carries the tile equation
-       and the last-good "stale" note. overview_sidebar_pill_test.go runs
-       it under node. */
     // Pure: the sidebar Overview pill. The text is the open-item totals the
     // tiles print, named "board pressure" (BP) — the open issues and PRs
     // the configured repos put on this hive's board — so it reads
@@ -1910,11 +1905,11 @@
     // issue plus each PR not drawn under a listed issue — so 33/13 beside
     // Overview and 37 beside the activity monitor are one population, not
     // two disagreeing counts (overviewSidebarPillLead).
-    function overviewSidebarPill(openIssues, openPRs, equationLabel, staleSince, unlisted) {
+    function overviewSidebarPill(openIssues, openPRs, equationLabel, unlisted, snapshotComplete) {
+      if (!snapshotComplete) return { issues: null, prs: null, title: 'Board pressure unavailable: the repository scan has not returned a complete, current list.', prefix: 'BP = ' };
       const issues = Number(openIssues) || 0;
       const prs = Number(openPRs) || 0;
       let title = overviewSidebarPillLead(issues, prs) + ' · ' + (equationLabel || `${issues} total open issues + ${prs} total open PRs`);
-      if (staleSince) title += ` (${overviewStaleBadgeText(staleSince, overviewRestartRefresh()).text})`;
       const syncing = overviewSyncingNote(unlisted);
       if (syncing) title += ` · ${syncing}`;
       const note = overviewUnlistedNote(unlisted);

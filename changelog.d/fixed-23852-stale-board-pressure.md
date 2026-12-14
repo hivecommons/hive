@@ -1,0 +1,1 @@
+- After an incomplete repository scan, Board Pressure shows an unknown count and the Activity Monitor marks its counts stale instead of reporting an empty board ([#23852](https://github.com/hivecommons/hive/issues/23852)).

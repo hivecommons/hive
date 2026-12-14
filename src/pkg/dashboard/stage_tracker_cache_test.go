@@ -89,6 +89,62 @@ func TestStageTrackerListsSidelinedItems(t *testing.T) {
 	}
 }
 
+func TestStageTrackerMarksFailedEnumerationCountsStale(t *testing.T) {
+	s, _ := stageTrackerFixture(t, time.Date(2026, 12, 14, 11, 24, 0, 0, time.UTC))
+	get := func(ifNoneMatch string) (issues, prs int, reason, etag string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/stage-tracker", nil)
+		req.Header.Set("If-None-Match", ifNoneMatch)
+		rr := httptest.NewRecorder()
+		s.handleStageTracker(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("stage tracker returned %d: %s", rr.Code, rr.Body.String())
+		}
+		var payload struct {
+			Issues int    `json:"open_issues"`
+			PRs    int    `json:"open_prs"`
+			Reason string `json:"open_counts_stale_reason"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload.Issues, payload.PRs, payload.Reason, rr.Header().Get("ETag")
+	}
+
+	if issues, prs, reason, _ := get(""); issues == 0 || prs == 0 || reason != "" {
+		t.Fatalf("initial good scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
+	}
+
+	// On a cold startup the failed enumeration has no items to fall back
+	// on. Status still records that neither configured repo was read.
+	failed := minimalPayload()
+	failed.OverviewKPIIncomplete = true
+	failed.Repos = []FrontendRepo{
+		{Name: "console", Full: "acme/console", CountsStale: true},
+		{Name: "hive", Full: "acme/hive", CountsStale: true},
+	}
+	s.UpdateStatus(failed)
+	_, _, reason, etag := get("")
+	if reason == "" {
+		t.Fatal("a failed scan must not present empty counts as complete")
+	}
+	if _, _, cachedReason, _ := get(""); cachedReason != reason {
+		t.Fatalf("cached response lost or changed the stale reason: %q", cachedReason)
+	}
+
+	// A later successful scan may really be empty. It must clear the
+	// warning and invalidate the browser's cached response even at 0/0.
+	recovered := minimalPayload()
+	recovered.Repos = []FrontendRepo{
+		{Name: "console", Full: "acme/console"},
+		{Name: "hive", Full: "acme/hive"},
+	}
+	s.UpdateStatus(recovered)
+	if issues, prs, reason, _ := get(etag); issues != 0 || prs != 0 || reason != "" {
+		t.Fatalf("recovered empty scan: issues=%d prs=%d stale reason=%q", issues, prs, reason)
+	}
+}
+
 // TestStageTrackerCacheServesWithoutGitHub proves the cache contract:
 // the first request builds (source=fresh), later requests inside the TTL
 // are byte-identical cache hits with the same ETag, If-None-Match answers
