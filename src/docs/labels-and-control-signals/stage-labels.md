@@ -592,11 +592,10 @@ re-engagement kick states it for any author. The rule is prompt-level for
 agents that push outside the sandbox push broker, which only sees sandboxed
 kicks.
 
-The labels are written on every managed repo; the **072 routing is per
-repo**. It applies only where the repo actually enforces DCO — detected when
-a `dco` / `DCO` context is in the branch's required checks or reported on
-the PR head (the DCO GitHub App, Prow's plugin) during the lane's CI walk,
-no extra API call — or where `governor.labels.stage.dco.required` says so:
+For the stage pass itself, early DCO routing is per repo. It applies when a
+`dco` / `DCO` context is in the branch's required checks or reported on the
+PR head (the DCO GitHub App, Prow's plugin), or when
+`governor.labels.stage.dco.required` says so:
 
 ```yaml
 governor:
@@ -608,20 +607,23 @@ governor:
           acme/playground: false
 ```
 
-On an ungated repo an unsigned head keeps the lane's stage, carries `no-dco`
-as information only, and the nudge does not ask for a rebase.
+The automatic merge lanes separately require sign-off on non-Hive PRs even
+on repos without a required DCO check. A `no-dco` label or a non-merge
+commit without a `Signed-off-by:` matching its own author refuses the PR
+with `contributor-lane:no_dco`. The author gets the corresponding 071 or 072
+stage; at 072 the nudge asks for sign-off. A `dco` label or approval does
+not override this guard.
 
-The same rule decides the hive's squash merges. A squash body is rebuilt from
-the branch commits so every branch `Signed-off-by` lands in the merged commit
-([#18203](https://github.com/hivecommons/hive/issues/18203)). When no branch
-commit carries a sign-off at all, the hive refuses the squash (skip reason
-`squash-unsigned`) only where the repo requires DCO: the `dco.required`
-override above, else a `dco` / `DCO` context required on the base branch or
-reported on the head, read at merge time. A head whose checks cannot be read
-keeps the refusal. On an ungated repo the unsigned squash merges with the
-message as built, so Renovate and Dependabot PRs and unsigned human commits
-are not held at `080` with nothing a person can do. The sweep lanes and the
-merge relay (`MergePR`) apply the same rule.
+A PR that references or closes an open, same-repo issue labeled `blocked`
+or held also stays out of automatic merge. The reason names the issue and
+label. A PR approval can release `needs-human` or a decision park on the
+issue, but does not lift a hold.
+
+Independently, Hive rebuilds squash bodies to preserve branch
+`Signed-off-by` trailers ([#18203](https://github.com/hivecommons/hive/issues/18203)).
+The squash writer refuses a squash with no sign-off (`squash-unsigned`) where
+the repo requires DCO or the head's checks cannot be read. This also applies
+to the merge relay (`MergePR`).
 
 Prow's `dco-signoff: yes` / `dco-signoff: no` (the Prow `dco` plugin's
 hard-coded names, also written by the repo's DCO workflow) are **foreign**:

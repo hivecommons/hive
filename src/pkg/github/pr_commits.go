@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -101,11 +102,39 @@ func (c *Client) listPRRepositoryCommits(ctx context.Context, owner, repoName st
 	return out, err
 }
 
+type prCommitListKey struct{}
+
+type prCommitList struct {
+	owner, repo string
+	number      int
+	once        sync.Once
+	commits     []*gh.RepositoryCommit
+	complete    bool
+	err         error
+}
+
+// WithPRCommitList shares one lazy commit read across the gates and commit
+// message builder of a single merge attempt. It is not a cache across sweeps.
+func WithPRCommitList(ctx context.Context, owner, repo string, number int) context.Context {
+	return context.WithValue(ctx, prCommitListKey{}, &prCommitList{owner: owner, repo: repo, number: number})
+}
+
 // ListPRRepositoryCommits lists a PR's raw commits, oldest first, nils
 // dropped, reading at most maxPRCommitPages pages of 100. complete is false
 // when GitHub still offered a further page at that cap, so a caller that must
 // see every commit can fail closed instead of judging a truncated list.
-func ListPRRepositoryCommits(ctx context.Context, client *gh.Client, owner, repoName string, number int) (commits []*gh.RepositoryCommit, complete bool, err error) {
+func ListPRRepositoryCommits(ctx context.Context, client *gh.Client, owner, repoName string, number int) ([]*gh.RepositoryCommit, bool, error) {
+	if list, ok := ctx.Value(prCommitListKey{}).(*prCommitList); ok && list.owner == owner && list.repo == repoName && list.number == number {
+		list.once.Do(func() {
+			list.commits, list.complete, list.err = listPRRepositoryCommits(ctx, client, owner, repoName, number)
+		})
+		return list.commits, list.complete, list.err
+	}
+	return listPRRepositoryCommits(ctx, client, owner, repoName, number)
+}
+
+func listPRRepositoryCommits(ctx context.Context, client *gh.Client, owner, repoName string, number int) ([]*gh.RepositoryCommit, bool, error) {
+	var commits []*gh.RepositoryCommit
 	opts := &gh.ListOptions{PerPage: 100}
 	for page := 0; page < maxPRCommitPages; page++ {
 		batch, resp, err := client.PullRequests.ListCommits(ctx, owner, repoName, number, opts)

@@ -75,6 +75,15 @@ type stageAPI struct {
 	commentEdits     []string
 }
 
+// signedOffCommitDetails seeds one non-merge commit at sha, authored and
+// signed off by the same identity, so the contributor DCO gate sees a head
+// that matches the PR and carries an author-matching sign-off.
+func signedOffCommitDetails(number int, sha, login, name, email string) map[int][]stageCommitFixture {
+	return map[int][]stageCommitFixture{
+		number: {{sha: sha, message: "change\n\nSigned-off-by: " + name + " <" + email + ">", authorLogin: login, authorName: name, authorEmail: email}},
+	}
+}
+
 type stageCommitFixture struct {
 	message     string
 	authorLogin string
@@ -2444,6 +2453,31 @@ func TestApplyStageLabelsResolvedSelfAuthoredDecisionDropsNeedsDecision(t *testi
 	}
 	if !reflect.DeepEqual(api.added, [][]string{{"stage/060-reviewed"}}) || !reflect.DeepEqual(api.removed, []string{"stage/085-needs-decision"}) || len(api.comments) != 0 {
 		t.Fatalf("resolved self-authored decision should leave 085: added=%v removed=%v comments=%v", api.added, api.removed, api.comments)
+	}
+}
+
+func TestApplyStageLabelsReturnsContributorOnMergeDCORefusal(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commits: map[int][]string{
+		41: {"fix: unsigned"},
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	clock := &contributorLaneClock{at: time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)}
+	e, _, store := newStageEngine(t, srv.URL, clock)
+	e.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true, ContributorNudge: true} }
+	pr := stagePR(41)
+	pr.User = &gh.User{Login: gh.Ptr("alice")}
+	pr.Body = gh.Ptr(clankerBody)
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "contributor-lane:no_dco", false, nil)
+	e.noteStageRole("acme", "widget", 41, stagelabels.RoleTrusted)
+
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.Get(stageKey("acme", "widget", 41))
+	if rec.Stage != stagelabels.ReturnedToContributor || len(api.comments) != 1 ||
+		!strings.Contains(api.comments[0], "git rebase --signoff HEAD~1 && git push --force-with-lease") {
+		t.Fatalf("expected a 072 sign-off request; record=%+v comments=%q", rec, api.comments)
 	}
 }
 
