@@ -29,8 +29,8 @@ import (
 //
 // Open-to-merge percentiles and CI runs per merged PR for the stacked
 // cohort are not built here; those read from GitHub in the ci-cost
-// report (pkg/dashboard/api_ci_cost.go), which already reports them
-// per repository without the stacking split.
+// report (pkg/dashboard/api_ci_cost.go), which reports them per
+// repository split by stacked cohort.
 
 type StackCounterSample struct {
 	Repo         string
