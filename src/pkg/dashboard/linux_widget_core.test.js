@@ -355,6 +355,33 @@ test('formatting helpers', () => {
   assert.equal(Core.fmt.usageArc({ pctLeft: -4 }).left, 0);
 });
 
+// GNOME card opacity (#23885): the CSS dialect St parses, one rgba() per step.
+test('GNOME card background is rgba() at every opacity step; text stays opaque', () => {
+  const spec = { skin: 's', dark: { background: '#0f0f19', text: '#e6edf3' }, light: { background: '#ffffff' } };
+  const want = {
+    100: '#0f0f19', 90: 'rgba(15, 15, 25, 0.9)', 80: 'rgba(15, 15, 25, 0.8)', 70: 'rgba(15, 15, 25, 0.7)',
+    60: 'rgba(15, 15, 25, 0.6)', 50: 'rgba(15, 15, 25, 0.5)', 40: 'rgba(15, 15, 25, 0.4)',
+  };
+  assert.deepEqual(Object.keys(want).map(Number).sort((a, b) => b - a), Core.OPACITY_STEPS);
+  for (const step of Core.OPACITY_STEPS) {
+    const pal = Core.palette(spec, true, 'css', step);
+    assert.equal(pal.background, want[step], `step ${step}`);
+    assert.match(pal.background, CSS_COLOR);
+    assert.equal(pal.text, '#e6edf3', `step ${step} text`);
+    assert.equal(pal.opacity, step);
+    assert.equal(pal.textShadow, step < 80, `step ${step} shadow`);
+  }
+  // The light block scales the same way.
+  assert.equal(Core.palette(spec, false, 'css', 50).background, 'rgba(255, 255, 255, 0.5)');
+  // The card the extension renders carries the scaled background and the flags.
+  const card = Core.card('governor', { [P.governor]: ok({}) }, spec, true, 'css', '', 60);
+  assert.equal(card.palette.background, 'rgba(15, 15, 25, 0.6)');
+  assert.equal(card.palette.textShadow, true);
+  // A GSettings value off the steps snaps to one; below the floor stops at it.
+  assert.equal(Core.palette(spec, true, 'css', 85).background, 'rgba(15, 15, 25, 0.9)');
+  assert.equal(Core.palette(spec, true, 'css', 10).background, 'rgba(15, 15, 25, 0.4)');
+});
+
 test('every built-in skin and every recorded panel response (Go-driven)', (t) => {
   const fixturePath = process.env.HIVE_LINUX_WIDGET_FIXTURES;
   if (!fixturePath) return t.skip('HIVE_LINUX_WIDGET_FIXTURES not set: the Go test drives this pass');

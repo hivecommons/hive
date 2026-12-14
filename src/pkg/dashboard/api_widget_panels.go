@@ -595,6 +595,17 @@ type widgetActivityDetailResponse struct {
 	Available bool                       `json:"available"`
 	Lanes     []widgetActivityDetailLane `json:"lanes"`
 	Backlog   int                        `json:"backlog"`
+	// Merged is the durable merge ledger's summary the Activity Monitor's
+	// "Merged" chip reads (merged_ledger.go): AllTime is the number on that
+	// chip, Today its count since midnight in TZ, and Recent the repo/number
+	// idents the monitor uses to settle a merge it just watched (the ledger's
+	// newest entries united with the stage tracker's recently_merged window).
+	// The block is a pointer so it is omitted when the stage-tracker payload
+	// carries no merged ledger (an older hive, or no tracker yet): the widget
+	// then hides its counter instead of drawing a fake zero. Reusing the
+	// tracker's own summary keeps the widget's number identical to the
+	// dashboard's by construction.
+	Merged *widgetActivityDetailMerged `json:"merged,omitempty"`
 	// BacklogIssues and BacklogPRs split the whole backlog by kind, computed
 	// from the full tracker item set before the Items truncation.
 	BacklogIssues int                        `json:"backlogIssues"`
@@ -605,6 +616,61 @@ type widgetActivityDetailResponse struct {
 	Total         int                        `json:"total"`
 	Truncated     bool                       `json:"truncated"`
 	Items         []widgetActivityDetailItem `json:"items"`
+}
+
+// widgetActivityDetailMerged is the widget's copy of the durable merge
+// ledger summary (StageTrackerMergedSummary), trimmed to what the card needs.
+// AllTime and Today carry the ledger's own numbers, never len(items). Recent
+// carries only the identities of the newest merges — repo and number, no
+// title, author or URL — because that is all the merge settlement the monitor
+// does with them, and it keeps the widget payload free of PR content. TZ
+// names the zone Today is computed in so the card's label can say which
+// midnight it means.
+type widgetActivityDetailMerged struct {
+	AllTime int                               `json:"allTime"`
+	Today   int                               `json:"today"`
+	TZ      string                            `json:"tz,omitempty"`
+	Recent  []widgetActivityDetailMergedEntry `json:"recent,omitempty"`
+}
+
+// widgetActivityDetailMergedEntry is one recent merge ident: the same
+// repo#number key the Activity Monitor settles a merge on.
+type widgetActivityDetailMergedEntry struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+}
+
+// widgetActivityDetailMergedFrom projects the tracker's merged summary and
+// recently-merged window into the widget's minimal block. The recent list is
+// the monitor's union (ledger newest first, then the tracker window), deduped
+// by repo#number and bounded to mergedLedgerRecentMax, so the widget settles
+// a merge against exactly the idents the dashboard does.
+func widgetActivityDetailMergedFrom(sum *StageTrackerMergedSummary, tr *StageTrackerResponse) *widgetActivityDetailMerged {
+	if sum == nil {
+		return nil
+	}
+	out := &widgetActivityDetailMerged{AllTime: sum.AllTime, Today: sum.Today, TZ: sum.TZ}
+	seen := make(map[string]bool)
+	add := func(repo string, number int) {
+		if repo == "" || number <= 0 || len(out.Recent) >= mergedLedgerRecentMax {
+			return
+		}
+		key := repo + "#" + strconv.Itoa(number)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out.Recent = append(out.Recent, widgetActivityDetailMergedEntry{Repo: repo, Number: number})
+	}
+	for i := range sum.Recent {
+		add(sum.Recent[i].Repo, sum.Recent[i].Number)
+	}
+	if tr != nil {
+		for i := range tr.RecentlyMerged {
+			add(tr.RecentlyMerged[i].Repo, tr.RecentlyMerged[i].Number)
+		}
+	}
+	return out
 }
 
 // widgetTrackerPayload unmarshals the memoised stage-tracker payload for the
@@ -666,6 +732,16 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 		if len(body) > 0 {
 			var tr StageTrackerResponse
 			if err := json.Unmarshal(body, &tr); err == nil {
+				// Probe for the presence of the `merged` block rather than
+				// trusting the value struct: an older hive's payload omits it,
+				// and a zero value there would read as a real "0 merged". A
+				// pointer field is nil when the key is absent.
+				var mergedProbe struct {
+					Merged *StageTrackerMergedSummary `json:"merged"`
+				}
+				if err := json.Unmarshal(body, &mergedProbe); err == nil && mergedProbe.Merged != nil {
+					resp.Merged = widgetActivityDetailMergedFrom(mergedProbe.Merged, &tr)
+				}
 				rows := widgetActivityDetailRows(&tr, now)
 				resp.Total = len(rows)
 				resp.Backlog = resp.Total

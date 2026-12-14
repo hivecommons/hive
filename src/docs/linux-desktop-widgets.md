@@ -106,6 +106,18 @@ command says so, **log out and back in**, then run the printed
 `gnome-extensions enable …` line (or enable it in the *Extensions* app). On
 X11 you can instead restart the Shell with Alt+F2, `r`, Enter.
 
+**Card opacity (GNOME).** Each GNOME widget has its own preferences page
+(*Extensions* app → the widget → *Settings*, or
+`gnome-extensions prefs hive-<widget>@hivecommons.org`) with a **Card
+opacity** choice from 100% (solid, the default) down to 40% in steps of 10,
+the same steps as the KDE card. Below 100% the card background becomes
+translucent and the widget's own dropdown drops the Shell's opaque menu
+background, border and padding, so the desktop shows through; no other Shell
+menu changes. 40% is the readability floor, and below 80% the card's text gets
+a soft shadow. The setting is stored per widget in GSettings
+(`org.gnome.shell.extensions.hive-<widget>`, key `card-opacity`) and applies
+at once, without exporting the widget again.
+
 To remove a GNOME widget:
 
 ```bash

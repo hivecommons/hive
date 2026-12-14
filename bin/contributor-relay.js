@@ -5948,15 +5948,20 @@ function ompSessionRecordModel(obj) {
 
 // ompSessionRecordUpstream returns the upstream model an omp assistant
 // record says served the turn (#23358): the response metadata omp stores
-// beside the requested model (`responseModel`, or `response_model`), when the
-// omp version records it. It is the endpoint's own answer, never derived from
-// the alias string, and '' for every other record (a model_change names what
-// was requested, not what answered).
+// beside the requested model. The field omp persists on the record is
+// `upstreamModel` (its Responses paths set it from the served item; older
+// builds and transcripts in the wild also carry `responseModel` /
+// `response_model`, kept readable here). When the omp version records
+// none of them this is '', and the opt-in router request-log adapter below
+// is the only other source. It is the endpoint's own answer, never derived
+// from the alias string, and '' for every other record (a model_change
+// names what was requested, not what answered).
 function ompSessionRecordUpstream(obj) {
   if (!obj || typeof obj !== 'object' || obj.type !== 'message') return '';
   const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
   if (rec.role !== 'assistant') return '';
-  const up = rec.responseModel !== undefined ? rec.responseModel : rec.response_model;
+  const up = rec.upstreamModel !== undefined ? rec.upstreamModel
+    : (rec.responseModel !== undefined ? rec.responseModel : rec.response_model);
   return looksLikeModelName(up) && !/\s/.test(up) ? up : '';
 }
 
@@ -12481,8 +12486,16 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
     author = '@me';
   }
 
+  // No env-assignment prefix. gh already reads GH_TOKEN from the environment,
+  // so `GH_TOKEN=$GH_TOKEN gh pr list ...` added nothing functionally — but
+  // the prompt tells the agent to run these lines verbatim, and at least one
+  // backend renders an env-prefixed command as a tool call whose header prints
+  // the EXPANDED value. The prefix therefore put the contributor's personal
+  // token on screen (tmux scrollback, `just contribute-watch`, any screen
+  // share) in clear text, once per authorized repository, while the
+  // unprefixed form authenticates identically and prints nothing.
   const commands = ordered
-    .map(repo => `GH_TOKEN=$GH_TOKEN gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
+    .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +

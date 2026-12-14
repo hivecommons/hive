@@ -1612,6 +1612,13 @@ type ContributeWSHub struct {
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)
+	// reworkPRCache caches bounded live PR open/closed checks when neither
+	// openPRIndex nor the forge cache knows whether a stage-072 PR is still
+	// open (hivecommons/hive#23893). Guarded by reworkPRCacheMu.
+	reworkPRCacheMu sync.Mutex
+	reworkPRCache   map[string]reworkPRCacheEntry
+	// prLookupFn overrides the live GitHub PR open-state lookup; a test hook.
+	prLookupFn func(ctx context.Context, repo string, number int) (open, known bool)
 	// fixFailedSig is closed (and replaced) whenever a relay reports a
 	// fix-pr task failed, waking a Nudge that is waiting to learn whether its
 	// dispatch was refused (hivecommons/hive#14668). fixAckGrace overrides
@@ -4747,7 +4754,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
 		s.contributor.mu.Unlock()
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send task_unavailable", "error", err)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496):
+			// the heartbeat loop closed this socket while selection ran, and
+			// a flapping relay's repeated ready answers then fail here.
+			// At Warn the slog feed filed each flap fleet-wide as
+			// unclassified_error_repeated (#23916: 30 in 10m on one hive).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send task_unavailable", "error", err)
 			return true
 		}
 		// hivecommons/hive#23616: name the filters that dropped listed
@@ -4763,12 +4779,22 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// holds no claim, lease or credential, so there is nothing to roll
 		// back if the send fails beyond the slot it took in the eval queue.
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
 			return true
 		}
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
-			h.logger.Warn("[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
+			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)
 			h.rollbackAssignment(s.contributor, task.TaskID)
 			return true
 		}
