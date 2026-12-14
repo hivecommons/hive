@@ -185,7 +185,7 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	// until the next task boundary: the relay reads idle with {2,3} waiting
 	// — exactly the "rework is not reaching the agent" tell.
 	taskID := (*got)[0].TaskID
-	if !hub.completeFixTask(c, taskID) {
+	if !hub.completeFixTask(c, taskID, "") {
 		t.Fatal("completeFixTask should settle the dispatched fix")
 	}
 	// The resumed primary then ends too; nothing re-dispatches before the
@@ -598,13 +598,13 @@ func TestFleetReworkCompleteFixOnReconnectedSocket(t *testing.T) {
 	delete(hub.connections, c.connID)
 	hub.mu.Unlock()
 	c2 := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now.Add(time.Second))
-	if !hub.completeFixTask(c2, (*got)[0].TaskID) {
+	if !hub.completeFixTask(c2, (*got)[0].TaskID, "") {
 		t.Fatal("completion on the new socket must settle the scheduler's dispatch")
 	}
 	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 || st.Queued != 0 {
 		t.Fatalf("dispatch should be settled: %+v", st)
 	}
-	if hub.completeFixTask(c2, "fix-alice-999") {
+	if hub.completeFixTask(c2, "fix-alice-999", "") {
 		t.Fatal("an unknown task id is not a fix task")
 	}
 }
