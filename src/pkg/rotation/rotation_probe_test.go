@@ -1067,6 +1067,10 @@ func TestClaudeHeadroomUnreadablePercentIsUnknown(t *testing.T) {
 	if h.ProbeErr == nil {
 		t.Fatalf("ProbeErr = nil, want unknown; got %+v", h)
 	}
+	// The error names the unreadable field so a report can be diagnosed.
+	if !strings.Contains(h.ProbeErr.Error(), "percent") {
+		t.Errorf("ProbeErr = %v, want it to name the percent field", h.ProbeErr)
+	}
 	// Fail-open (failOpen) keeps Available true with ProbeErr set: unknown to
 	// the guard, not a healthy reading. No window from the readable remainder
 	// may be reported as the binding one.

@@ -788,6 +788,22 @@ func mergeClaudeOAuth(raw []byte, fresh *claude.OAuthTokens) ([]byte, error) {
 	return json.MarshalIndent(top, "", "  ")
 }
 
+// claudeWindowDecor decodes the optional reset time and scope of a window. An
+// unexpected shape yields nil rather than an error: they only decorate a window.
+func claudeWindowDecor(l claudeLimit) (*time.Time, *claudeUsageScope) {
+	var resetsAt *time.Time
+	var t time.Time
+	if len(l.ResetsAt) > 0 && json.Unmarshal(l.ResetsAt, &t) == nil && !t.IsZero() {
+		resetsAt = &t
+	}
+	var scope *claudeUsageScope
+	var sc claudeUsageScope
+	if len(l.Scope) > 0 && json.Unmarshal(l.Scope, &sc) == nil {
+		scope = &sc
+	}
+	return resetsAt, scope
+}
+
 // claudeHeadroom builds a normalized reading from an `/api/oauth/usage` payload
 // (kubestellar/hive#6965).
 //
@@ -807,28 +823,21 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 	used := 0
 	var resetAt time.Time
 	limits := make([]LimitWindow, 0, len(parsed.Limits))
-	unreadable := 0
-	for _, rawLimit := range parsed.Limits {
+	var unreadable []string
+	for i, rawLimit := range parsed.Limits {
 		var l claudeLimit
 		if err := json.Unmarshal(rawLimit, &l); err != nil {
 			// A window whose kind or percent is not the expected type may be
 			// the binding one, so it cannot be silently dropped: the reading
 			// becomes unknown below rather than confidently healthy (#6833).
-			unreadable++
+			// The decode error names the offending field and the expected
+			// type (never the value), so a report can say which one moved.
+			unreadable = append(unreadable, fmt.Sprintf("window %d: %v", i, err))
 			continue
 		}
-		var resetsAt *time.Time
-		var t time.Time
-		if len(l.ResetsAt) > 0 && json.Unmarshal(l.ResetsAt, &t) == nil && !t.IsZero() {
-			resetsAt = &t
-		}
-		var scope *claudeUsageScope
-		var sc claudeUsageScope
-		if len(l.Scope) > 0 && json.Unmarshal(l.Scope, &sc) == nil {
-			scope = &sc
-		}
+		resetsAt, scope := claudeWindowDecor(l)
 		if l.Percent != nil && (math.IsNaN(*l.Percent) || math.IsInf(*l.Percent, 0)) {
-			unreadable++
+			unreadable = append(unreadable, fmt.Sprintf("window %q: percent is not a finite number", l.Kind))
 			continue
 		}
 		if l.Percent == nil {
@@ -867,8 +876,8 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 			}
 		}
 	}
-	if unreadable > 0 {
-		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d limit window(s) had an unreadable percent, so the binding limit is unknown", unreadable))
+	if len(unreadable) > 0 {
+		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d limit window(s) had an unreadable kind or percent, so the binding limit is unknown (%s)", len(unreadable), strings.Join(unreadable, "; ")))
 	}
 	if len(limits) == 0 {
 		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, errors.New("claude usage: no limit window carried a percent (unrecognized schema)"))
