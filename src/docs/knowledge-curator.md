@@ -587,7 +587,13 @@ knowledge:
     max_facts: 25
     max_bytes: 8192        # 0 = default; values under 512 are raised to 512
     mmr_lambda: 0.7        # 0 = default; lower favors diversity
+    max_age_days: 365      # 0 = default; negative turns aging off
 ```
+
+`knowledge.primer.max_age_days` stops priming an approved entry as fact once
+its provenance date is older than that many days; the kick lists it for
+re-verification instead (env `HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS`). See
+[Knowledge aging](knowledge-lifecycle.md#knowledge-aging).
 
 ### Context7 content cap
 

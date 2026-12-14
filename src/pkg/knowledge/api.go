@@ -307,6 +307,9 @@ func (k *KnowledgeAPI) Stats(ctx context.Context) map[string]interface{} {
 		layerStats = append(layerStats, ls)
 	}
 
+	// stale counts approved entries kicks no longer carry as fact: retired
+	// ids and entries past the primer's max age (#23961).
+	maxAge, now := k.config.Primer.MaxAge(), time.Now()
 	for _, v := range vaults {
 		vs := v.Stats()
 		layerStats = append(layerStats, map[string]interface{}{
@@ -314,6 +317,7 @@ func (k *KnowledgeAPI) Stats(ctx context.Context) map[string]interface{} {
 			"source_layer": vaultSourceLayer(v),
 			"healthy":      true,
 			"total_pages":  vs.TotalPages,
+			"stale":        v.StaleCount(maxAge, now),
 		})
 	}
 
@@ -328,6 +332,9 @@ func (k *KnowledgeAPI) Stats(ctx context.Context) map[string]interface{} {
 			"subpath":     info.Subpath,
 			"healthy":     info.Ready,
 			"total_pages": info.Pages,
+		}
+		if store := gs.Store(); info.Ready && store != nil {
+			ls["stale"] = store.StaleCount(maxAge, now)
 		}
 		if source := gitLayers[gs]; source != LayerType("git_source:"+info.Name) {
 			ls["source_layer"] = source
@@ -577,6 +584,9 @@ type EntryStateChange struct {
 	Channel  string
 	Previous LifecycleState
 	Fact     *Fact
+	// Retired is true when the change was recorded in the retirement store
+	// because the layer holding the entry cannot be rewritten (#23961).
+	Retired bool
 }
 
 // SetEntryState changes the lifecycle state of the entry id in whichever

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/knowledge"
 )
@@ -207,8 +208,12 @@ const maxKnowledgeStateReason = 500
 
 // handleKnowledgeEntryState serves PUT /api/knowledge/entry/{id}/state: an
 // owner-only lifecycle change (draft, approved, deprecated, superseded) of an
-// entry in a local channel. Every change is audited with the actor, the
-// previous and new state and the operator's reason (#11200).
+// entry in a local channel. An entry in a layer the API cannot rewrite (the
+// bead synthesizer's reserved vault, a git source, a remote wiki) is retired
+// (deprecated) or restored (approved) in the retirement store instead
+// (#23961); any other change to one answers 404 naming the layer that holds
+// it. Every change is audited with the actor, the previous and new state and
+// the operator's reason (#11200).
 func (s *Server) handleKnowledgeEntryState(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -250,10 +255,10 @@ func (s *Server) handleKnowledgeEntryState(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	change, err := s.deps.Knowledge.SetEntryStateInLayer(req.SourceLayer, id, state, supersededBy)
+	change, err := s.deps.Knowledge.ApplyEntryState(r.Context(), req.SourceLayer, id, state, supersededBy, reason, time.Now())
 	switch {
 	case errors.Is(err, knowledge.ErrEntryNotWritable):
-		jsonError(w, "knowledge entry not found in a writable channel", http.StatusNotFound)
+		jsonError(w, err.Error(), http.StatusNotFound)
 		return
 	case errors.Is(err, knowledge.ErrReplacementNotInChannel):
 		jsonError(w, "superseded_by entry not found in the same channel", http.StatusBadRequest)
@@ -264,9 +269,14 @@ func (s *Server) handleKnowledgeEntryState(w http.ResponseWriter, r *http.Reques
 	}
 
 	action, detail := "knowledge_set_state", []string{"id", id, "channel", change.Channel, "from", string(change.Previous), "to", string(state)}
-	if supersededBy != "" {
+	switch {
+	case supersededBy != "":
 		action = "knowledge_supersede"
 		detail = append(detail, "superseded_by", supersededBy)
+	case change.Retired && state == knowledge.StateDeprecated:
+		action = "knowledge_retire"
+	case change.Retired:
+		action = "knowledge_restore"
 	}
 	s.auditFromRequest(r, action, auditDetail(append(detail, "reason", reason)...), "")
 	jsonResponse(w, map[string]interface{}{
@@ -276,6 +286,7 @@ func (s *Server) handleKnowledgeEntryState(w http.ResponseWriter, r *http.Reques
 		"previous_state": change.Previous,
 		"state":          change.Fact.EffectiveState(),
 		"superseded_by":  change.Fact.SupersededBy,
+		"retired":        change.Retired,
 		"fact":           change.Fact,
 	})
 }

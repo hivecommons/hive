@@ -184,3 +184,9 @@ func (c knowledgePrimerControl) KnowledgePrimerStatus() dashboard.KnowledgePrime
 	}
 	return st
 }
+
+// knowledgePrimerAging carries knowledge.primer.max_age_days into the
+// knowledge API, whose stats count entries past it as stale (#23961).
+func (b *boot) knowledgePrimerAging() knowledge.PrimerConfig {
+	return knowledge.PrimerConfig{MaxAgeDays: b.cfg.Knowledge.Primer.EffectiveMaxAgeDays()}
+}

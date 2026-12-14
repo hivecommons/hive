@@ -22005,7 +22005,7 @@
           "Knowledge"
         ],
         "summary": "Change the lifecycle state of a knowledge entry",
-        "description": "Owner-only lifecycle change (draft, approved, deprecated, superseded) of an entry in a locally writable channel. `superseded` requires `superseded_by` naming another entry in the same channel; any other state rejects it. Every change is written to the audit log with the actor, previous and new state and the operator's reason (truncated to 500 characters).",
+        "description": "Owner-only lifecycle change (draft, approved, deprecated, superseded) of an entry in a locally writable channel. `superseded` requires `superseded_by` naming another entry in the same channel; any other state rejects it. Approving an entry in a writable channel stamps its `verified_at` frontmatter, restarting its age for knowledge aging. An entry held by a layer the API cannot rewrite (the bead synthesizer's reserved vault, a git source, a remote wiki layer) is retired (`deprecated`) or restored and re-verified (`approved`) in the retirement store instead, with `retired: true` in the response; any other change to it answers 404 naming the layer that holds it. Every change is written to the audit log (`knowledge_set_state`, `knowledge_supersede`, `knowledge_retire` or `knowledge_restore`) with the actor, previous and new state and the operator's reason (truncated to 500 characters).",
         "parameters": [
           {
             "name": "id",
@@ -22075,6 +22075,10 @@
                     "superseded_by": {
                       "type": "string"
                     },
+                    "retired": {
+                      "type": "boolean",
+                      "description": "True when the change was recorded in the retirement store because the layer holding the entry cannot be rewritten"
+                    },
                     "fact": {
                       "type": "object"
                     }
@@ -22090,7 +22094,7 @@
             "description": "Caller is not an owner"
           },
           "404": {
-            "description": "Entry not found in a writable channel"
+            "description": "No writable channel holds the entry and the change cannot be recorded as a retirement; the message names the layer that holds it, or says no layer does"
           },
           "500": {
             "description": "State change could not be written"

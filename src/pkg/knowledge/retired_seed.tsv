@@ -1,0 +1,99 @@
+# Documented-stale knowledge entries retired on rollout (#23961).
+#
+# Every id below was verified stale in hivecommons/hive#23349 and its
+# replacement is recorded in src/docs/knowledge-deprecations.md. The entries
+# live in layers the state API cannot rewrite (a synthesized vault), so the
+# owner-only state API could not deprecate them. The binary embeds this list
+# and treats each id as deprecated in every layer until an owner restores it
+# with `hivectl knowledge state <id> approved`.
+#
+# Format: one entry per line, <id><TAB><reason>. Lines starting with # and
+# blank lines are ignored.
+docs-directory-has-no-index-navigation-for-newcomers-is-impossible	hive has docs/README.md and src/docs/README.md; v2/ is gone; see src/docs/knowledge-deprecations.md
+no-docs-index-v2docs-has-12-files-with-no-navigation-guide-or-readme	v2/ returns 404 on v6; pages live under src/docs with index and documentation map
+hive-v5-srcdocsworkflow-appliermd-mirrored-to-docshivecommonsdev-from-v5-lacked-22453-validate-and-hand-off-section-and-22521-edit-after-approval-rule-both-merged-on-v6-only-ported-in-pr-22738-base-v5	#22738 merged 2026-12-09; later v5 drift tracked in #23348
+pluk-no-securitymd-reporting-path-undocumented	pluk root SECURITY.md lists private reporting channels
+agentsmd-wiki-uses-wrong-model-slug-format-dots-vs-hyphens	inverted: src/deploy/data/wiki/agents.md uses dots correctly for the copilot backend
+no-docs-index-two-docs-directories-with-no-navigation-map	v2/ is gone; docs/README.md plus src/docs/README.md and documentation-map.md are the navigation map
+kubernetes-deploy-manifests-missing-readme-references-files-that-dont-exist	root README links src/docs/kubernetes-deployment.md; manifests exist under src/deploy/k8s/
+pluk-publishyml-id-tokenwrite-granted-but-npm-publish-lacks-provenance-needs-human-workflows-perm	pluk publish.yml runs npm publish --access public --provenance under id-token: write
+no-pr-or-issue-templates-in-github	12 of 14 hivecommons repos have PR and issue templates; quorum and quorum-companion CONTRIBUTING.md states the requirements
+no-documentation-index-v2docs-has-10-files-with-no-table-of-contents-or-guide-map	v2/ is gone; pages are in src/docs and listed in src/docs/documentation-map.md
+environment-variables-used-by-hive-are-scattered-and-not-consolidated-in-a-single-reference	src/docs/env-vars.md is the consolidated environment variables reference
+environment-variables-not-consolidated-scattered-across-comments	src/docs/env-vars.md is the consolidated environment variables reference
+environment-variables-reference-missing-only-hive-github-token-documented-in-readme	src/docs/env-vars.md is the consolidated environment variables reference
+environment-variable-reference-missing-all-hive-vars-undocumented-in-one-place	src/docs/env-vars.md is the consolidated environment variables reference
+environment-variables-not-comprehensively-documented	src/docs/env-vars.md is the consolidated environment variables reference
+complete-environment-variables-reference-missing-envvars-scattered-across-readme-hiveyamlexample-and-code	src/docs/env-vars.md is the consolidated environment variables reference
+complete-environment-variable-reference-missing-from-docs	src/docs/env-vars.md is the consolidated environment variables reference
+hiveyaml-environment-variables-not-documented-only-hiveyamlexample-as-reference	src/docs/env-vars.md is the consolidated environment variables reference
+hiveyaml-environment-variable-interpolation-and-required-env-vars-not-documented	src/docs/env-vars.md is the consolidated environment variables reference
+hiveyaml-environment-variables-undocumented-no-list-of-all-supported-env-vars	src/docs/env-vars.md is the consolidated environment variables reference
+no-central-environment-variable-reference-all-supported-env-vars-are-scattered-across-docs	src/docs/env-vars.md is the consolidated environment variables reference
+no-central-environment-variable-reference-document	src/docs/env-vars.md is the consolidated environment variables reference
+no-centralized-environment-variables-reference	src/docs/env-vars.md is the consolidated environment variables reference
+no-centralised-environment-variable-reference	src/docs/env-vars.md is the consolidated environment variables reference
+no-consolidated-environment-variables-reference-env-vars-scattered-across-docs	src/docs/env-vars.md is the consolidated environment variables reference
+no-consolidated-environment-variables-reference	src/docs/env-vars.md is the consolidated environment variables reference
+no-environment-variables-reference-all-supported-env-vars-scattered-across-docs	src/docs/env-vars.md is the consolidated environment variables reference
+knowledgegit-sources-config-option-has-no-documentation-remote-git-repos-as-knowledge-sources	documented in src/docs/knowledge-curator.md, Remote git sources (knowledge.git_sources)
+copilot-device-code-auth-oauth-client-id-hub-proxied-false-undocumented-in-user-facing-setup-guides	documented in src/docs/manual-provisioning.md (direct-route table, standalone login, hub_proxied: false)
+v2docsmanual-provisioningmd-not-linked-from-any-readme-or-doc-index	page is src/docs/manual-provisioning.md, linked from src/README.md
+v2docsmanual-provisioningmd-40kb-not-linked-from-any-readme-critical-ops-doc-undiscoverable	page is src/docs/manual-provisioning.md, linked from src/README.md
+v2docsmanual-provisioningmd-not-linked-from-readme-self-hosted-setup-path-hidden	page is src/docs/manual-provisioning.md, linked from src/README.md
+operational-docs-cross-cluster-migration-manual-provisioning-not-linked-from-readmes	page is src/docs/manual-provisioning.md, linked from src/README.md
+docstroubleshootingmd-and-docsmacosmd-not-linked-from-any-readme-effectively-hidden	docs/README.md links both as retired v1 docs
+docsmacosmd-and-docstroubleshootingmd-not-linked-from-any-readme	docs/README.md links both as retired v1 docs
+docstroubleshootingmd-exists-but-is-not-linked-from-the-main-readme-or-v2readme	docs/README.md links both as retired v1 docs
+docsmacosmd-not-linked-from-any-readme	docs/README.md links both as retired v1 docs
+macos-native-deployment-docsmacosmd-not-linked-from-any-readme	docs/README.md links both as retired v1 docs
+docsmacosmd-is-unlinked-and-undiscoverable-from-any-readme	docs/README.md links both as retired v1 docs
+macos-specific-setup-guide-docsmacosmd-not-linked-from-main-readme-or-v2readmemd	docs/README.md links both as retired v1 docs
+macos-deployment-guide-docsmacosmd-not-linked-from-root-readme	docs/README.md links both as retired v1 docs
+root-readme-kubernetes-deploy-paths-wrong-manifests-live-under-v2deployk8s	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-paths-assume-v2-working-directory-without-saying-so	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-paths-omit-v2-subdirectory-context	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-paths-missing-v2-prefix-files-not-found-on-default-branch	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-deploy-commands-reference-wrong-file-paths	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-paths-wrong-deployk8s-should-be-v2deployk8s	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-deploy-paths-do-not-match-repo-layout-deployk8s-is-under-v2	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-deploy-commands-reference-wrong-paths-missing-v2-prefix	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+kubernetes-deployment-section-in-root-readme-assumes-v2-working-directory-without-stating-it	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-section-has-implicit-path-context-misleads-readers	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-section-references-deployk8s-without-scoping-to-v2-subdirectory	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-kubernetes-section-references-deployk8s-without-noting-v2-prefix	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+kubernetes-deployment-doc-references-deployk8s-manifests-that-may-not-exist	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-readme-quick-start-references-paths-that-only-exist-in-v2-subdirectory	root README links src/docs/kubernetes-deployment.md; manifests live under src/deploy/k8s/
+root-docsarchitecturemd-describes-deprecated-systemd-model-without-version-scope-label	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+dual-docs-directories-root-v1-vs-v2-with-no-navigation-guide-creates-contributor-confusion	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-level-docs-vs-v2docs-architecture-confusion-no-version-signposting	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+two-architecturemd-files-docs-vs-v2docs-with-no-disambiguation	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-level-v1-docs-docs-installsh-justfile-not-labelled-as-legacy-confuses-v2-users	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+v1-vs-v2-doc-split-is-ambiguous-root-docs-shadows-v2docs-with-no-versioning-notice	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-and-v2docs-coexist-with-no-guidance-on-which-is-current	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docsarchitecturemd-describes-old-systemdlaunchd-model-conflicts-with-v2-container-architecture	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-folder-contains-stale-v1-architecture-confuses-v2-contributors	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-contains-stale-v1-content-misleads-v2-users	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+two-conflicting-architecture-docs-with-no-indication-of-which-is-current	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+docsarchitecturemd-v1-systemd-and-v2docsarchitecturemd-coexist-with-no-version-labels	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-v1-architecture-and-v2docs-coexist-with-no-disambiguation-stale-v1-docs-mislead-newcomers	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-is-v1-era-v2docs-is-current-no-delineation-or-cross-reference	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-directory-is-v1legacy-no-banner-warning-users-about-staleness	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+v1-vs-v2-relationship-not-explained-root-level-docs-describe-obsolete-systemd-model	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+docs-directory-contains-stale-v1-architecture-docs-confusing-alongside-v2	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+v1-vs-v2-split-is-undocumented-root-level-docs-appear-to-describe-a-different-architecture-than-v2	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-readme-and-root-docs-create-v1v2-architecture-confusion	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+docs-vs-v2docs-no-version-context-confuses-contributors	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+stale-root-level-docs-directory-creates-confusion-alongside-active-v2docs	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+root-docs-vs-v2docs-ambiguity-no-version-labeling	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+docs-and-v2docs-overlap-without-labeling-architecture-docs-for-different-versions-indistinguishable	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+docs-at-root-and-v2docs-are-poorly-differentiated-navigation-is-confusing	docs/architecture.md redirects to src/docs; docs/LEGACY-v1-architecture.md and docs/macos.md carry legacy banners; v2/ is gone
+hive4918-default-agent-launch-is-unconfined-on-host-bypasspermissions-flags-configbackendsconf46-let-benign-task-reach-bootloader-fix-pr-4922-open	#4918 closed 2026-08-29; denials landed in #4938; documented in src/docs/sandbox-isolation.md
+rationguard-watcherts-0-coverage-on-rebuttal-auto-send-security-guards	rationguard#33 merged 2026-09-25; src/watcher.test.ts exists
+check-pricing-driftpy-fetches-attacker-controlled-url-from-repo-content-ssrf	fixed by benchmarks#76; fetch() refuses non-https URLs and hosts outside ALLOWED_FETCH_HOSTS
+no-documentation-index-docs-split-across-docs-v2docs-v2-with-no-navigation-map	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index
+no-documentation-index-docs-spread-across-docs-v2docs-examples-with-no-navigation	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index
+no-docs-or-v2docs-index-navigation-between-docs-is-undiscoverable	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index
+no-docs-index-scattered-doc-files-across-root-docs-v2-v2docs-with-no-navigation-entry-point	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index
+no-docs-index-v2docs-has-no-readme-or-table-of-contents	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index
+no-docs-index-docs-and-v2docs-directories-have-no-readme-or-navigation-page	v2/ is gone; docs/README.md and src/docs/README.md with documentation-map.md are the index

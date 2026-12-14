@@ -122,7 +122,9 @@ func assertReviewLessonVisible(t *testing.T, api *KnowledgeAPI, slug string, wan
 			t.Errorf("agent scope without draft visible = %v, want %v", got, want)
 		}
 	}
-	p := NewPrimer(nil, PrimerConfig{MaxFacts: 50}, discardLogger())
+	// The fixture lesson carries a fixed synthesized date; aging (#23961) is
+	// off so this helper checks lifecycle visibility only.
+	p := NewPrimer(nil, PrimerConfig{MaxFacts: 50, MaxAgeDays: -1}, discardLogger())
 	p.AddFileStore("vault", api.vaults[0], LayerProject)
 	if got := has(p.Prime(ctx, nil, []string{"validation"}).Facts); got != want {
 		t.Errorf("primer visible = %v, want %v", got, want)

@@ -25,6 +25,11 @@ const (
 
 	primerHeader      = "# Relevant Knowledge\n\n"
 	primerHintsHeader = "## Available Documentation\n\n"
+	// primerAgedHeader introduces the entries the primer did not give as fact
+	// because they are past knowledge.primer.max_age_days (#23961).
+	primerAgedHeader = "## Due for re-verification\n\n" +
+		"These entries matched but were last verified too long ago to be given as fact. " +
+		"Confirm one against the current code before relying on it:\n\n"
 )
 
 // PrimerTruncatedMarker prefixes the line that reports facts dropped by the
@@ -95,7 +100,7 @@ func primerMaxBytes(n int) int {
 func (pk *PrimedKnowledge) Render() (string, PrimerOmitted) {
 	omitted := PrimerOmitted{Collapsed: pk.Collapsed}
 	pk.rendered = nil
-	if len(pk.Facts) == 0 {
+	if len(pk.Facts) == 0 && len(pk.Aged) == 0 {
 		return "", omitted
 	}
 
@@ -137,6 +142,8 @@ func (pk *PrimedKnowledge) Render() (string, PrimerOmitted) {
 		}
 	}
 
+	remaining = renderAgedFacts(&b, pk.Aged, remaining)
+
 	if len(pk.Hints) > 0 {
 		headingWritten := false
 		for _, hint := range pk.Hints {
@@ -166,6 +173,38 @@ func (pk *PrimedKnowledge) Render() (string, PrimerOmitted) {
 		b.WriteString(primerTruncLine(omitted))
 	}
 	return b.String(), omitted
+}
+
+// renderAgedFacts lists aged facts by id, title and last-verified date under
+// primerAgedHeader. A line that does not fit the remaining budget is skipped;
+// the list is a pointer for re-verification, not knowledge, so it never
+// displays a fact's body. It returns the budget left.
+func renderAgedFacts(b *strings.Builder, aged []Fact, remaining int) int {
+	headingWritten := false
+	for _, f := range aged {
+		line := "- `" + f.Slug + "`: " + f.Title
+		if at := FreshAt(f); !at.IsZero() {
+			line += " (last verified " + at.UTC().Format("2006-01-02") + ")"
+		}
+		line += "\n"
+		need := len(line)
+		if !headingWritten {
+			need += len(primerAgedHeader) + 1
+		}
+		if need > remaining {
+			continue
+		}
+		if !headingWritten {
+			b.WriteString(primerAgedHeader)
+			headingWritten = true
+		}
+		b.WriteString(line)
+		remaining -= need
+	}
+	if headingWritten {
+		b.WriteString("\n")
+	}
+	return remaining
 }
 
 // renderPrimerFact renders one fact as a list entry: title, a "(draft)"

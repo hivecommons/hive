@@ -1,8 +1,10 @@
 # Deprecated knowledge entries
 
-These entries are retired in the knowledge store by an owner-run `hivectl knowledge state <id> deprecated --reason "..."` call, which is the only way to change their lifecycle state and is not available to agent sessions. This page records the ids and their replacement pages so the dereferenced entries and their replacements stay findable after the ids stop appearing in agent kicks.
+This page records the ids and their replacement pages so the dereferenced entries and their replacements stay findable after the ids stop appearing in agent kicks.
 
-The table is the consolidated owner list from [#23349](https://github.com/hivecommons/hive/issues/23349): the 16 entries in the 2026-12-12 paste-ready block (five known ids, eight title searches, three closed-PR searches) plus the four entries and one id confirmation added on 2026-12-13. Where the issue gives no id, the row says "title only": the owner's `hivectl knowledge search` step resolves that title at run time, and no id is invented here. The store state change remains the owner's step; this page does not perform it.
+The owner run of 2026-12-14 found that none of these entries is in a channel the state API can rewrite (search reports them with `source_layer: vault:sha256:...`, a synthesized vault rather than a user channel), so `hivectl knowledge state <id> deprecated` returned 404 for all 88 resolved ids. They are now retired by the hive itself: the 88 ids of the owner's resolved block in [#23349](https://github.com/hivecommons/hive/issues/23349#issuecomment-7712695844) ship as the retirement seed [`src/pkg/knowledge/retired_seed.tsv`](../pkg/knowledge/retired_seed.tsv), and a hive running a release that carries it treats each of them as `deprecated` from its first start ([#23961](https://github.com/hivecommons/hive/issues/23961)). The entries stay in the store and are readable with `include_states=deprecated`; an owner restores one with `hivectl knowledge state <id> approved`. See [Retiring entries in non-writable layers](knowledge-lifecycle.md#retiring-entries-in-non-writable-layers).
+
+The table is the consolidated owner list from [#23349](https://github.com/hivecommons/hive/issues/23349): the 16 entries in the 2026-12-12 paste-ready block (five known ids, eight title searches, three closed-PR searches) plus the four entries and one id confirmation added on 2026-12-13. Where the issue gives no id, the row says "title only"; the owner's 2026-12-14 search resolved each title to its stored ids (and near-duplicates), and all of them are in the retirement seed.
 
 | Entry id | Claim as stated | Why it is no longer true | Where the truth now lives |
 |---|---|---|---|
@@ -31,4 +33,4 @@ The table is the consolidated owner list from [#23349](https://github.com/hiveco
 
 None. Every replacement above was checked on 2026-12-14 against hive `v6` at `45eb92489` and against the named hivecommons repositories at their default branch (`main`).
 
-Entries whose ids were not given in the issue are marked "title only". Their replacements are verified; only the store id is unknown until the owner's search resolves it.
+Entries whose ids were not given in the issue are marked "title only". Their replacements are verified; their store ids, resolved by the owner's 2026-12-14 search, are in the retirement seed.

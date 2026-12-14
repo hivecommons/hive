@@ -121,7 +121,7 @@ candidate in rank order. This path is local primer only; the remote wiki
 
 | Block | Cap | Config |
 |---|---|---|
-| `# Relevant Knowledge` | 25 facts, 8192 bytes (floor 512) | `knowledge.primer.max_facts`, `knowledge.primer.max_bytes`, `knowledge.primer.mmr_lambda` (diversity weight, default 0.7) |
+| `# Relevant Knowledge` | 25 facts, 8192 bytes (floor 512); entries older than 365 days are listed under "Due for re-verification" (at most 5, no body) instead of as fact | `knowledge.primer.max_facts`, `knowledge.primer.max_bytes`, `knowledge.primer.mmr_lambda` (diversity weight, default 0.7), `knowledge.primer.max_age_days` / env `HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS` ([knowledge aging](knowledge-lifecycle.md#knowledge-aging)) |
 | Repo `AGENTS.md` | 32768 bytes (floor 2048, ceiling 262144), whole sections | `repos.<repo>.agents_md_max_bytes`, `project.agents_md_max_bytes`, env `HIVE_AGENTS_MD_MAX_BYTES` (`agentsmd.DefaultMaxInjectionBytes`) |
 | Declared skills | 8192 bytes, whole skills | `maxSkillsInjectionBytes` in `kick_priming.go` (fixed) |
 

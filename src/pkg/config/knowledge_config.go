@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -343,6 +345,25 @@ type KnowledgePrimer struct {
 	// favors a different source over a restatement. Zero takes the knowledge
 	// package default (0.7); otherwise it must lie in (0, 1].
 	MMRLambda float64 `yaml:"mmr_lambda"`
+	// MaxAgeDays is the provenance age past which an approved entry is no
+	// longer primed into kicks as fact but listed for re-verification
+	// (#23961). Zero takes the knowledge package default (365); a negative
+	// value turns aging off. HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS overrides it.
+	MaxAgeDays int `yaml:"max_age_days"`
+}
+
+// EnvKnowledgePrimerMaxAgeDays overrides knowledge.primer.max_age_days when it
+// holds an integer.
+const EnvKnowledgePrimerMaxAgeDays = "HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS"
+
+// EffectiveMaxAgeDays returns knowledge.primer.max_age_days, or the
+// HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS integer when set. A value that is not an
+// integer is ignored.
+func (p KnowledgePrimer) EffectiveMaxAgeDays() int {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(EnvKnowledgePrimerMaxAgeDays))); err == nil {
+		return v
+	}
+	return p.MaxAgeDays
 }
 
 // KnowledgeAgentScope is one `knowledge.agent_scopes` entry. Each field is an

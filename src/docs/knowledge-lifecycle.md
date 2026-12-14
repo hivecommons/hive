@@ -85,19 +85,83 @@ hivectl knowledge state old-deploy-flow deprecated --reason "deploy flow removed
   `superseded` requires `superseded_by`, and `superseded_by` is only accepted
   with `superseded`. The replacement must be in the same local channel as the
   entry. Invalid input returns 400.
-- The entry must be in a local channel (vault). Entries from remote wiki
-  layers, git sources and the reserved automation channel return 404. The one
-  exception is a drained CLI-memory entry (`source: cli-memory`) in the
-  `bead-synth-wiki` channel; see [Auto-memory drafts](#auto-memory-drafts).
+- An entry in a local channel (vault) has its frontmatter rewritten. The
+  reserved automation channel (`bead-synth-wiki`) is not rewritten, except for
+  a drained CLI-memory entry (`source: cli-memory`); see
+  [Auto-memory drafts](#auto-memory-drafts).
+- An entry held by a layer the API cannot rewrite (the bead synthesizer's
+  `bead-synth-wiki` channel, a git source, a remote wiki layer) can still be
+  retired: `deprecated` records the decision in the
+  [retirement store](#retiring-entries-in-non-writable-layers) and `approved`
+  restores it. Any other change to such an entry returns 404, and the message
+  names the layer that holds it and its `source_layer`, for example
+  `knowledge entry not found in a writable channel: "x" is held by the
+  reserved automation channel "bead-synth-wiki" (source_layer
+  vault:sha256:...)`. An id no layer holds returns 404 saying so.
+- Approving an entry in a local channel also writes `verified_at: <now>` to
+  its frontmatter: the owner's re-verification restarts its
+  [age](#knowledge-aging).
 - Every change writes an audit entry: `knowledge_set_state`, or
-  `knowledge_supersede` for supersession. The entry records the actor, the
-  entry id and channel, the previous and new state, `superseded_by`, and the
-  `reason` (whitespace collapsed, capped at 500 characters).
+  `knowledge_supersede` for supersession, or `knowledge_retire` /
+  `knowledge_restore` for the retirement store. The entry records the actor,
+  the entry id and channel, the previous and new state, `superseded_by`, and
+  the `reason` (whitespace collapsed, capped at 500 characters).
 - The response returns the `channel`, `previous_state`, the new `state`,
-  `superseded_by` and the updated `fact`.
+  `superseded_by`, `retired` (true when the retirement store recorded the
+  change) and the updated `fact`.
 
 Restoring a fact to `approved` clears its `superseded_by` link. It then
 reaches primers and the table of contents again.
+
+### Retiring entries in non-writable layers
+
+The retirement store keeps an owner's retire or restore decision by entry id,
+in `/data/knowledge/retired-entries.json`, without touching the layer that
+holds the entry ([#23961](https://github.com/hivecommons/hive/issues/23961)).
+A retired id is `deprecated` in every layer: it leaves kick primers, the table
+of contents, default search and the public MCP, and stays readable with
+`include_states=deprecated`. Nothing is deleted. Because the bead
+synthesizer's duplicate check still finds the entry, it does not synthesize
+the claim again.
+
+The hive ships the documented-stale entries of
+[#23349](https://github.com/hivecommons/hive/issues/23349) as a retirement
+seed (`src/pkg/knowledge/retired_seed.tsv`, listed with their replacements in
+[knowledge-deprecations.md](knowledge-deprecations.md)), so they are retired
+on the first start of a release that carries it, with no owner run. An owner
+restore overrides a seeded id:
+
+```bash
+hivectl knowledge state no-pr-or-issue-templates-in-github approved --reason "still true here"
+```
+
+Restoring (or approving an entry that is not retired) records the time as the
+entry's re-verification, which restarts its age.
+
+## Knowledge aging
+
+An approved entry is primed into kicks as fact only while it is younger than
+`knowledge.primer.max_age_days` (default **365**, the age past which the
+[confidence score](knowledge-confidence.md#formula) already lowers an entry;
+env `HIVE_KNOWLEDGE_PRIMER_MAX_AGE_DAYS`; a negative value turns aging off).
+The age is measured on the same clock as the confidence freshness bucket: the
+entry's `verified_at:` frontmatter date when present, else its
+`synthesized:` / `imported:` / `synced:` date, else the file (or git
+last-commit) time. An entry with unknown freshness never ages.
+
+An aged entry stays in the store and in search. The kick lists up to five of
+the most relevant aged entries by id, title and last-verified date under
+**Due for re-verification**, without their bodies, so the agent knows they
+exist but does not take them as fact. To put one back into kicks, confirm it
+and approve it again (`hivectl knowledge state <id> approved --reason ...`),
+which stamps `verified_at`; for an entry in a non-writable layer the time is
+kept in the retirement store. Pinned reviewer rules are not aged.
+
+The bead synthesizer writes `verified_at:` as the bead's last update, the time
+its claim was last observed true, so a fact synthesized today from an old bead
+is not primed as fresh. The dashboard's Knowledge view counts approved
+entries that no longer reach kicks as fact (aged or retired) in its **Stale**
+stat.
 
 ## Auto-memory drafts
 

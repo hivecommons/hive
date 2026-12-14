@@ -207,6 +207,10 @@ type PrimerConfig struct {
 	// the primed facts (#22340): 1 is pure relevance, 0 is pure diversity.
 	// Values outside (0, 1] fall back to DefaultPrimerMMRLambda.
 	MMRLambda float64 `yaml:"mmr_lambda" json:"mmr_lambda,omitempty"`
+	// MaxAgeDays is the provenance age past which an approved entry is no
+	// longer primed as fact but listed for re-verification (#23961). Zero
+	// means DefaultPrimerMaxAgeDays; a negative value turns aging off.
+	MaxAgeDays int `yaml:"max_age_days" json:"max_age_days,omitempty"`
 }
 
 // FactType categorizes knowledge entries.
@@ -305,6 +309,13 @@ type Fact struct {
 	Updated  time.Time `json:"-"`
 	BodySize int       `json:"-"`
 	Origin   string    `json:"-"`
+
+	// ProvenanceAt is the time the fact's freshness is measured from: its
+	// `verified_at:` / `synthesized:` / `imported:` / `synced:` frontmatter
+	// date, else the file (or git last-commit) time. Zero means unknown.
+	// File-backed stores populate it; the kick primer ages facts on it
+	// (#23961). Never serialized.
+	ProvenanceAt time.Time `json:"-"`
 }
 
 // Source tracks where a fact was extracted from.
@@ -336,6 +347,10 @@ type PrimedKnowledge struct {
 	// higher-ranked representative before spending the budget (#22340). Render
 	// reports it in the omission marker.
 	Collapsed int `json:"collapsed,omitempty"`
+	// Aged lists relevant approved facts past the primer's max age (#23961).
+	// They are not injected as fact; Render lists them by id and title under
+	// a re-verification heading so the agent knows they exist and are stale.
+	Aged []Fact `json:"aged,omitempty"`
 }
 
 // RenderedSlugs returns the slugs of the facts the last Render kept — the

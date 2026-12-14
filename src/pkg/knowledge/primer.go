@@ -169,6 +169,15 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		merged = scope.Filter(merged)
 	}
 	merged, scopedOut := FilterByKickContext(merged, kc)
+	// An approved fact past the max age is not primed as fact (#23961): it
+	// is listed for re-verification instead, most relevant first.
+	merged, aged := splitAged(merged, p.config.MaxAge(), time.Now())
+	if len(aged) > 0 {
+		aged = p.rerankFisherRao(query, aged)
+		if len(aged) > maxAgedSurfaced {
+			aged = aged[:maxAgedSurfaced]
+		}
+	}
 	reranked := p.rerankFisherRao(query, merged)
 	prioritized := p.applyPriority(reranked)
 	prioritized, collapsed := p.collapseAndDiversify(prioritized)
@@ -186,6 +195,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 	p.logger.Info("knowledge primed",
 		"facts", len(prioritized),
 		"scoped_out", scopedOut,
+		"aged", len(aged),
 		"http_layers", len(p.layers),
 		"file_stores", len(p.fileStores),
 		"graph", p.graphStore != nil,
@@ -213,6 +223,7 @@ func (p *Primer) PrimeForKick(ctx context.Context, scope *TOCScope, kc KickConte
 		MaxBytes:  p.config.MaxBytes,
 		ScopedOut: scopedOut,
 		Collapsed: collapsed,
+		Aged:      aged,
 	}
 }
 
@@ -450,6 +461,9 @@ func (p *Primer) expandWithGraph(facts []Fact, scope *TOCScope, kc KickContext) 
 						break
 					}
 					if !relFact.Scope.Admits(kc) {
+						break
+					}
+					if IsAged(*relFact, p.config.MaxAge(), time.Now()) {
 						break
 					}
 					relFact.Confidence *= graphExpansionConfidenceDecay

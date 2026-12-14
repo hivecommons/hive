@@ -1757,6 +1757,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.EffectiveMaxAgeDays(),
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1764,6 +1765,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age", primerCfg.MaxAge(),
 	)
 	return p
 }
@@ -3411,6 +3413,11 @@ func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps())
 // bootKnowledgeWith is bootKnowledge with its disk and goroutine effects
 // injected; see bootKnowledgeDeps.
 func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
+	if deps.loadRetirements != nil {
+		if err := deps.loadRetirements(); err != nil {
+			b.logger.Warn("knowledge retirements not loaded; only the shipped retirements apply", "error", err)
+		}
+	}
 	if b.cfg.Knowledge.Enabled {
 		layers := convertKnowledgeLayers(b.cfg.Knowledge.Layers)
 		// The curator block was previously dropped here, so NewPromoter always
@@ -3422,6 +3429,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 			Engine:   b.cfg.Knowledge.Engine,
 			Curator:  curatorConfigFromHive(b.cfg.Knowledge.Curator),
 			Context7: knowledgeContext7FromHive(b.cfg.Knowledge.Context7),
+			Primer:   b.knowledgePrimerAging(),
 		}, b.logger)
 	}
 
@@ -3474,6 +3482,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 			b.knowledgeAPI = knowledge.NewKnowledgeAPI(nil, knowledge.KnowledgeConfig{
 				Enabled: true,
 				Engine:  "file",
+				Primer:  b.knowledgePrimerAging(),
 			}, b.logger)
 			b.knowledgeAPIFallback = true
 			b.logger.Info("auto-enabled knowledge API for git sources")
@@ -3508,6 +3517,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 			b.knowledgeAPI = knowledge.NewKnowledgeAPI(nil, knowledge.KnowledgeConfig{
 				Enabled: true,
 				Engine:  "file",
+				Primer:  b.knowledgePrimerAging(),
 			}, b.logger)
 			b.knowledgeAPIFallback = true
 			b.logger.Info("auto-enabled knowledge API for document sources")
@@ -3549,6 +3559,7 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 		b.knowledgeAPI = knowledge.NewKnowledgeAPI(nil, knowledge.KnowledgeConfig{
 			Enabled: true,
 			Engine:  "file",
+			Primer:  b.knowledgePrimerAging(),
 		}, b.logger)
 		b.knowledgeAPIFallback = true
 		b.logger.Info("auto-enabled file-based knowledge API")

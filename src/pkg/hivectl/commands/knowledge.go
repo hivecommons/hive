@@ -243,6 +243,9 @@ func knowledgeStateCommand(env *commandEnv) *cobra.Command {
 		Short: "Change a knowledge entry's lifecycle state (owner only, audited)",
 		Long: "Sets an entry's lifecycle state to draft, approved, deprecated or superseded.\n" +
 			"Superseded requires --superseded-by naming the replacement entry in the same channel.\n" +
+			"Approved also records the entry as re-verified now, restarting its knowledge age.\n" +
+			"An entry held by a layer hive cannot rewrite (the bead synthesizer's vault, a git\n" +
+			"source, a remote wiki) can only be retired (deprecated) or restored (approved).\n" +
 			"The change and --reason are recorded in the audit log.",
 		Args: argsExact(2),
 		Example: "  hivectl knowledge state old-relay deprecated --reason \"relay removed\"\n" +

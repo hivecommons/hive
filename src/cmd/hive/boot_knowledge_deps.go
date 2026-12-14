@@ -60,6 +60,9 @@ type bootKnowledgeDeps struct {
 	// startPublishMirror runs the knowledge.publish mirror (#11076); nil
 	// leaves it built but not started.
 	startPublishMirror func(ctx context.Context, m *connector.Mirror)
+	// loadRetirements reads the owner's knowledge entry retirements from
+	// the data volume (#23961); nil leaves only the shipped seed in effect.
+	loadRetirements func() error
 }
 
 func defaultBootKnowledgeDeps() bootKnowledgeDeps {
@@ -86,6 +89,7 @@ func defaultBootKnowledgeDeps() bootKnowledgeDeps {
 		exportRetiredCampaigns: exportRetiredCampaigns,
 		startConnectorSyncer:   func(ctx context.Context, s *connector.Syncer) { go s.Run(ctx) },
 		startPublishMirror:     func(ctx context.Context, m *connector.Mirror) { go m.Start(ctx) },
+		loadRetirements:        knowledge.LoadRetirements,
 	}
 }
 

@@ -78,8 +78,12 @@ func resolveLifecycleState(state LifecycleState, status, supersededBy string) Li
 }
 
 // EffectiveState returns the fact's lifecycle state, defaulting legacy facts
-// (no state recorded) to approved.
+// (no state recorded) to approved. An id the retirement store retired is
+// deprecated whatever its layer says (#23961).
 func (f Fact) EffectiveState() LifecycleState {
+	if retirements.retired(f.Slug) {
+		return StateDeprecated
+	}
 	return resolveLifecycleState(f.State, f.Status, f.SupersededBy)
 }
 

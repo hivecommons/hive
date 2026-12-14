@@ -560,6 +560,12 @@ func (s *BeadSynthesizer) writeFactToVault(fact ExtractedFact) error {
 	}
 	fmt.Fprintf(&buf, "source: %s\n", sanitizeFrontmatterValue(fact.SourcePR))
 	fmt.Fprintf(&buf, "synthesized: %s\n", time.Now().UTC().Format(time.RFC3339))
+	// verified_at is when the claim was last observed true: the bead's last
+	// update, not the write time. Knowledge aging measures from it (#23961),
+	// so a fact synthesized today from an old bead is not primed as fresh.
+	if !fact.SourceDate.IsZero() {
+		fmt.Fprintf(&buf, "verified_at: %s\n", fact.SourceDate.UTC().Format(time.RFC3339))
+	}
 	buf.WriteString("---\n\n")
 	buf.WriteString(fact.Body)
 

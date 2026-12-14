@@ -611,6 +611,9 @@ type parsedObsidianFile struct {
 	source     string
 	sourceURL  string
 	sourceDate time.Time
+	// verifiedAt is the `verified_at:` frontmatter date. When present it is
+	// the source date, whatever synthesized/imported/synced say (#23961).
+	verifiedAt time.Time
 
 	state        LifecycleState
 	supersedes   string
@@ -712,6 +715,11 @@ func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsid
 						parsed.sourceDate = ts
 					}
 				}
+				if strings.HasPrefix(line, "verified_at:") {
+					if ts, ok := parseVerifiedAt(strings.TrimPrefix(line, "verified_at:")); ok {
+						parsed.verifiedAt = ts
+					}
+				}
 				if strings.HasPrefix(line, "confidence:") {
 					confStr := strings.TrimSpace(strings.TrimPrefix(line, "confidence:"))
 					if v, err := strconv.ParseFloat(confStr, 64); err == nil {
@@ -753,6 +761,9 @@ func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsid
 				}
 			}
 		}
+	}
+	if !parsed.verifiedAt.IsZero() {
+		parsed.sourceDate = parsed.verifiedAt
 	}
 
 	if strings.HasPrefix(parsed.body, "# ") {
@@ -799,7 +810,11 @@ func (p filePage) applyLifecycle(f *Fact) {
 	f.SupersededBy = p.SupersededBy
 	f.Author = p.Author
 	f.State = resolveLifecycleState(p.State, p.Status, p.SupersededBy)
+	if retirements.retired(p.Slug) {
+		f.State = StateDeprecated
+	}
 	f.Updated = p.ModTime
+	f.ProvenanceAt = p.freshAt()
 	f.BodySize = len(p.Body)
 	f.Origin = p.SourceURL
 	if f.Origin == "" {
