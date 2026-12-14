@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 const (
@@ -72,6 +74,15 @@ func newGiteaFamilyForge(kind Kind, token string, opts Options) (*giteaForge, er
 	if u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("%s: base URL %q must be absolute (scheme + host)", label, base)
 	}
+	// A token sent over plain http can be read on the wire. The git path
+	// refuses the same URL (pushbroker.NormalizeForgeBaseURL); this is the
+	// REST half, so a token never leaves for a non-loopback host over http
+	// (GHSA-h442-p836-5vh3). Loopback stays allowed for a local test instance,
+	// and https is never downgraded.
+	if token != "" && strings.EqualFold(u.Scheme, "http") && !config.IsLoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("%s refuses to send %s over plain http to %s; use https or a loopback host",
+			display, giteaFamilyTokenEnv(kind), u.Host)
+	}
 	return &giteaForge{
 		label:   label,
 		baseURL: base,
@@ -80,6 +91,16 @@ func newGiteaFamilyForge(kind Kind, token string, opts Options) (*giteaForge, er
 		login:   strings.TrimSpace(opts.Login),
 		http:    &http.Client{Timeout: giteaHTTPTimeout},
 	}, nil
+}
+
+// giteaFamilyTokenEnv names the block's access-token env var for error text.
+// The adapter only sees the resolved token, not its source, so it names the
+// block default the operator most likely set.
+func giteaFamilyTokenEnv(kind Kind) string {
+	if kind == KindForgejo {
+		return config.DefaultForgejoTokenEnv
+	}
+	return config.DefaultGiteaTokenEnv
 }
 
 func (f *giteaForge) Kind() Kind { return KindGitea }
