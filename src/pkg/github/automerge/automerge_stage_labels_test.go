@@ -75,6 +75,15 @@ type stageAPI struct {
 	commentEdits     []string
 }
 
+// signedOffCommitDetails seeds one non-merge commit at sha, authored and
+// signed off by the same identity, so the contributor DCO gate sees a head
+// that matches the PR and carries an author-matching sign-off.
+func signedOffCommitDetails(number int, sha, login, name, email string) map[int][]stageCommitFixture {
+	return map[int][]stageCommitFixture{
+		number: {{sha: sha, message: "change\n\nSigned-off-by: " + name + " <" + email + ">", authorLogin: login, authorName: name, authorEmail: email}},
+	}
+}
+
 type stageCommitFixture struct {
 	message     string
 	authorLogin string

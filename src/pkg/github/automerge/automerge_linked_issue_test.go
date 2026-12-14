@@ -548,6 +548,7 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
 				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
 				ContributorSoak:         soakedTracker(clock),
+				MergerAuthorizer:        func(login string) bool { return login == "bob" },
 			})
 			if tc.approved {
 				engine.humanChangeRequests = review.NewHumanChangeRequests("")

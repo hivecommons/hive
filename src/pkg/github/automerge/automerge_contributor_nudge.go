@@ -195,7 +195,7 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 	case r == autoMergeReasonForkNotEditable:
 		asks = append(asks, "the branch is behind the base and Hive cannot update it; enable \"allow edits by maintainers\" or rebase")
 	case r == prstage.ContributorLaneReasonNoDCO:
-		asks = append(asks, "every commit needs a `Signed-off-by` trailer matching its author (DCO) — run `"+dcoRebaseCommand(d.DCOTotal)+"`")
+		asks = append(asks, "every commit needs a `Signed-off-by` trailer matching its author (DCO) - run `"+dcoRebaseCommand(d.DCOTotal)+"`")
 	case r == stagelabels.LaneReasonDCOMissing:
 		asks = append(asks, dcoAsk(d))
 	case r == stagelabels.LaneReasonHiveSignoffAttribution:
