@@ -3,12 +3,9 @@
 # TODO #11854
 dashboard.onboarding.gate # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.onboarding.required_steps[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.allowed_sources[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.auto_update # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.channel # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.lock_layout # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.onboarding.reclaim_deadline # provisioner-stamped (HIVE_PROVISIONED_AT + 24h); shown as a countdown, not a setting
+dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.min_tier # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
@@ -307,6 +304,8 @@ forgejo.integration.require_contributor_identity # refuse a contributor with no 
 forgejo.integration.rest_audience # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19920)
 forgejo.login # hive's own Forgejo username for repo-limited tokens that cannot read GET /user; yaml-only for now, Settings control pending; see docs/integrations/forgejo.md (#19994)
 github.additional_bot_logins[] # TODO #11854
+github.allowed_installation_accounts[].id # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
+github.allowed_installation_accounts[].login # installation account allowlist; yaml-only, shown read-only under Settings → Forge App → GitHub webhooks (#22836)
 github.attention.admitter.<key> # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
 github.attention.digest_recipients[] # opt-in attention digest recipients; yaml-only, see docs/notifications.md (#16271)
 github.attention.flap_window # single-admitter ownership and flap window are YAML-only rollout controls; see src/docs/attention-episodes.md
@@ -417,7 +416,6 @@ governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
-governor.labels.stage.debounce # yaml-only (#22942)
 governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854
@@ -616,7 +614,6 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.checkouts_dir # TODO #11854
-project.filed_for_help_release_after # TODO #11854 (#23105 added the key; Settings control pending)
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
 project.issue_filter.agent_proposal.title_prefixes[] # agent proposal gate; yaml-only (#15329)
@@ -826,6 +823,8 @@ triggers[].agent # TODO #11854
 triggers[].expr # TODO #11854
 triggers[].name # TODO #11854
 triggers[].priority # TODO #11854
+upstream_watch.repos.<key>.branch # TODO #11854
+upstream_watch.repos.<key>.exclude_paths[] # TODO #11854
 upstream_watch.repos.<key>.label # TODO #11854
 upstream_watch.repos.<key>.max_issues_per_run # TODO #11854
 upstream_watch.repos.<key>.pr_labels[] # TODO #11854
@@ -960,6 +959,8 @@ runs.spektacular.interview # TODO #11854
 task_mcp.launch_token_ttl # TODO #11854
 task_mcp.lease_rate_limit_per_minute # TODO #11854
 upstream_watch.repos.<key>.start_from # TODO #11854
+upstream_watch.repos.<key>.candidates # TODO #11854 (edited in the Features tab Upstream Watch panel)
+upstream_watch.repos.<key>.candidates_since # TODO #11854 (edited in the Features tab Upstream Watch panel)
 governor.hotspot_enabled # merge-hotspot advisor; yaml-only
 governor.hotspot_window_days # merge-hotspot advisor; yaml-only
 governor.hotspot_min_prs # merge-hotspot advisor; yaml-only
@@ -1041,6 +1042,8 @@ evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
 agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.extra_key_files[] # Runtime lockfiles configured in hive.yaml (#23110)
+agents.<key>.sandbox.venv_cache.extra_key_files[] # Agent-specific runtime lockfiles configured in hive.yaml (#23110)
 agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
@@ -1051,7 +1054,3 @@ ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
-governor.producer_hold.engaged # runtime state of Drain mode (#22459), written by POST /api/producers/hold; not an operator setting
-governor.producer_hold.until # see governor.producer_hold.engaged
-governor.producer_hold.reason # see governor.producer_hold.engaged
-governor.producer_hold.saved.<key> # see governor.producer_hold.engaged

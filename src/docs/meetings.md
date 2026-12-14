@@ -624,6 +624,7 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.llm.rate_limit_cooldown_s` | `300` | Seconds the primary backend is passed over after a rate-limit failure that named no reset time (`HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S`). |
 | `meetings.llm.endpoint` | `governor.litellm` endpoint | OpenAI-compatible base URL for Spek's model. |
 | `meetings.llm.model` | `governor.litellm.default_model`; `claude-sonnet-5-5` on the `claude` backend | Model name. |
+| `meetings.llm.reasoning_effort` | empty (the model's own default) | Reasoning effort for the `agent-backend` and `claude-cli` modes; must be one the backend/model offers (`HIVE_MEETINGS_LLM_REASONING_EFFORT`). |
 | `meetings.llm.api_key_file` | `/data/secrets/meetings_llm_api_key` | Keystore-sealed key; falls back to the `governor.litellm` key. |
 | `meetings.llm.anthropic_key_file` | `/data/secrets/meetings_anthropic_api_key` | Keystore-sealed Anthropic key. |
 | `meetings.llm.anthropic_model` | Spektacular's default | Anthropic model. |
