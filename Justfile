@@ -2557,15 +2557,27 @@ contribute-hive backend="" mode="docker": check-version
           chmod 700 "${CLI_STAGE}/.gemini"
           AGY_AUTH_STORE="${XDG_DATA_HOME:-${HOME}/.local/share}/hive"
           # AGY_PERSIST is the validated decision that both this staging and
-          # cleanup_container read. Validating the instance name here means an
-          # invalid value disables persistence for the whole run instead of
-          # staging from one store and saving to another.
-          AGY_PERSIST="${HIVE_AGY_PERSIST_AUTH:-}"
-          if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
-            if [[ "${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          # cleanup_container read. The flag accepts the same spellings as the
+          # other hive on/off switches (1|true|yes|on), not only the literal 1.
+          # Validating the instance name here means an invalid value disables
+          # persistence for the whole run instead of staging from one store and
+          # saving to another.
+          AGY_PERSIST=""
+          case "$(printf '%s' "${HIVE_AGY_PERSIST_AUTH:-}" | LC_ALL=C tr 'A-Z' 'a-z')" in
+            1|true|yes|on) AGY_PERSIST=1 ;;
+          esac
+          if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" && "${AGY_PERSIST}" == "1" ]]; then
+            # The instance name becomes a path component. Match
+            # hive_instance_name (bin/contributor-local-relay.sh): at most 64
+            # characters, and "." and ".." refused, since a ".." would put the
+            # store back at the shared default and two containers would race
+            # one single-use refresh token.
+            if [[ "${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]{1,64}$ \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != "." \
+                  && "${HIVE_CONTRIBUTOR_INSTANCE}" != ".." ]]; then
               AGY_AUTH_STORE="${AGY_AUTH_STORE}/instances/${HIVE_CONTRIBUTOR_INSTANCE}"
             else
-              echo "⚠  HIVE_CONTRIBUTOR_INSTANCE may contain only letters, digits, '.', '_' and '-'; not persisting the agy sign-in this run (#23818)." >&2
+              echo "⚠  HIVE_CONTRIBUTOR_INSTANCE must be 1-64 characters of letters, digits, '.', '_' or '-', and not '.' or '..'; not persisting the agy sign-in this run (#23818)." >&2
               AGY_PERSIST=""
             fi
           fi
@@ -2733,6 +2745,14 @@ contribute-hive backend="" mode="docker": check-version
           node bin/omp-backend.js --sync-back "${HOME}/.omp" "${CLI_STAGE}/.omp" "${AGENT_MODEL:-}" \
             || echo "⚠  could not write the container's refreshed omp sign-in back to ${HOME}/.omp; if omp on the host now fails to refresh, run omp and /login again (#7922)." >&2
         fi
+        # A Ctrl-C in the launcher interrupts `logs -f`/`wait` before the
+        # recipe sets FINAL_EXIT, so the EXIT trap would otherwise find it
+        # unset and skip the agy save below. The INT/TERM handler stops the
+        # container first; read the container's own exit code here so a clean
+        # stop (entrypoint cleanup exits 0) still counts as a clean exit.
+        if [ -z "${FINAL_EXIT:-}" ] && [ -n "${CONTAINER_NAME:-}" ]; then
+          FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
+        fi
         # #23818: agy's OAuth refresh token is single-use too. Save the
         # credential an interactive login minted in the container before the
         # throwaway copy is destroyed, so the next bounded run starts signed
@@ -2784,6 +2804,18 @@ contribute-hive backend="" mode="docker": check-version
         done
         "$RUNTIME" run --rm --user 0:0 --entrypoint chown "${vols[@]}" {{hive_image}} -R "$owner" "${paths[@]}"
       }
+      # Ctrl-C in the launcher (or on the krun "Ctrl-C here stops" prompt)
+      # normally interrupts `logs -f`/`wait` before FINAL_EXIT is set, and the
+      # EXIT trap then sees an unset value and skips the agy save. Stop the
+      # container cleanly instead (its entrypoint cleanup exits 0); the EXIT
+      # trap's inspect then reads that 0 and the sign-in is still saved.
+      stop_container_on_signal() {
+        if [ -n "${CONTAINER_NAME:-}" ]; then
+          "$RUNTIME" stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        fi
+        exit 130
+      }
+      trap stop_container_on_signal INT TERM
       trap cleanup_container EXIT
       report_container_termination() {
         local exit_code="$1" oom_killed
@@ -2916,6 +2948,7 @@ contribute-hive backend="" mode="docker": check-version
           echo "docker failed with 'Permission denied' on the mounted config (UID mapping); retrying with podman."
           cleanup_container
           trap - EXIT
+          trap - INT TERM
           HIVE_CONTAINER_RUNTIME=podman HIVE_RUNTIME_FALLBACK=1 \
             exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
         fi
@@ -2975,6 +3008,7 @@ contribute-hive backend="" mode="docker": check-version
         } | _console_launcher
         if [[ "${HIVE_KEEP_CONTAINER:-}" == "true" ]]; then
           trap - EXIT
+          trap - INT TERM
           echo "Container kept: ${RUNTIME} logs ${CONTAINER_NAME}" | _console_launcher
         fi
         exit 1

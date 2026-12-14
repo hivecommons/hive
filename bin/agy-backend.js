@@ -11,8 +11,10 @@
 // OAuth login.
 //
 // This module carries a sign-in minted INSIDE a container across bounded runs
-// through an opt-in, container-only store (default ~/.local/share/hive/agy-auth,
-// outside the config directory that is mounted into the container):
+// through an opt-in, container-only store (default
+// ${XDG_DATA_HOME:-~/.local/share}/hive/agy-auth, or
+// .../hive/instances/<name>/agy-auth for a named instance, outside the config
+// directory that is mounted into the container):
 //
 //   --stage <store> <staged-.gemini>      copy the stored credential into a
 //                                        fresh staging home before launch
@@ -257,14 +259,21 @@ function writePrivateFileAtomic(root, rel, data) {
   let fd;
   try {
     fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, AGY_AUTH_FILE_MODE);
-    fs.writeSync(fd, data, 0, data.length);
+    const written = fs.writeSync(fd, data, 0, data.length);
+    // A short write would install a truncated credential; refuse it rather
+    // than fsync and rename a partial token over the store.
+    if (written !== data.length) {
+      throw new Error(`short write (${written} of ${data.length} bytes)`);
+    }
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = undefined;
     fs.chmodSync(tmp, AGY_AUTH_FILE_MODE);
     fs.renameSync(tmp, abs);
     try {
-      const dfd = fs.openSync(root, fs.constants.O_RDONLY);
+      // fsync the directory the rename landed in, not the store root: for an
+      // allowlisted path the target has a parent directory below root.
+      const dfd = fs.openSync(path.dirname(abs), fs.constants.O_RDONLY);
       fs.fsyncSync(dfd);
       fs.closeSync(dfd);
     } catch (_) {
@@ -358,7 +367,12 @@ function stageAgyAuth(storeDir, stageDir) {
       let fd;
       try {
         fd = fs.openSync(dst, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, AGY_AUTH_FILE_MODE);
-        fs.writeSync(fd, src.data, 0, src.data.length);
+        const written = fs.writeSync(fd, src.data, 0, src.data.length);
+        // A short write would stage a truncated token and the container would
+        // start signed out; fail loudly instead.
+        if (written !== src.data.length) {
+          throw new Error(`short write staging ${rel} (${written} of ${src.data.length} bytes)`);
+        }
         fs.fsyncSync(fd);
         fs.closeSync(fd);
         fd = undefined;
@@ -390,7 +404,7 @@ function stageAgyAuth(storeDir, stageDir) {
 // container-controlled, so it is only used to decide staleness, never to
 // override a later host-recorded install.
 function syncBackAgyAuth(storeDir, stageDir) {
-  const report = { storeDir, stageDir, synced: [], unchanged: [], rejected: [] };
+  const report = { storeDir, stageDir, synced: [], unchanged: [], rejected: [], invalidExisting: [] };
   const stamps = readInstallStamps(storeDir);
   for (const rel of AGY_AUTH_ALLOWLIST) {
     let src;
@@ -408,8 +422,19 @@ function syncBackAgyAuth(storeDir, stageDir) {
     try {
       existing = readPrivateFile(storeDir, rel);
     } catch (err) {
-      report.rejected.push(`${rel}: ${err.message}`);
-      continue;
+      // A boundary refusal (a symlink, a non-directory parent, a path that
+      // resolves outside the root, or a non-regular final file) stays a
+      // refusal: the store must never follow or replace it.
+      if (/^refusing|not a directory|not a regular file/.test(err.message)) {
+        report.rejected.push(`${rel}: ${err.message}`);
+        continue;
+      }
+      // Any other unreadable or invalid entry (empty, oversize, EACCES) is
+      // treated as absent and replaced by the atomic install. Treating it as
+      // fatal here would make every later run report "not saved" for a store
+      // one bad write poisoned.
+      report.invalidExisting.push(`${rel}: ${err.message}`);
+      existing = null;
     }
     if (existing) {
       if (existing.data.equals(src.data)) {
@@ -454,6 +479,9 @@ function syncBackLines(report) {
     lines.push(`agy sign-in saved to ${report.storeDir} for later bounded runs (${report.synced.join(', ')})`);
   } else if (report.rejected.length === 0) {
     lines.push(`agy sign-in: nothing newer in the container to save to ${report.storeDir}`);
+  }
+  for (const note of report.invalidExisting || []) {
+    lines.push(`agy sign-in: replacing an unreadable store entry - ${note}`);
   }
   for (const rejection of report.rejected) lines.push(`agy sign-in: not saved - ${rejection}`);
   return lines;

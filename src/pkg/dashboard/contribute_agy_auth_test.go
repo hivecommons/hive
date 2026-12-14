@@ -139,8 +139,17 @@ func TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore(t *testing.T) {
 	}
 	// The instance name is interpolated into a path. Refuse a value that could
 	// carry "../" out of instances/, or the store location stops being ours.
-	if !strings.Contains(block, `"${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]+$`) {
+	if !strings.Contains(block, `"${HIVE_CONTRIBUTOR_INSTANCE}" =~ ^[A-Za-z0-9._-]{1,64}$`) {
 		t.Error("HIVE_CONTRIBUTOR_INSTANCE must be validated before it is used as a path component")
+	}
+	// "." and ".." match the character class but are path specials: ".." would
+	// put the store back at the shared default and two containers would race
+	// one single-use refresh token.
+	if !strings.Contains(block, `"${HIVE_CONTRIBUTOR_INSTANCE}" != "."`) {
+		t.Error("HIVE_CONTRIBUTOR_INSTANCE must refuse '.', which matches the character class but is a path special")
+	}
+	if !strings.Contains(block, `"${HIVE_CONTRIBUTOR_INSTANCE}" != ".."`) {
+		t.Error("HIVE_CONTRIBUTOR_INSTANCE must refuse '..', or the store falls back to the shared default")
 	}
 	if !strings.Contains(block, `AGY_PERSIST=""`) {
 		t.Error("an invalid instance name must disable the whole run's persistence, not just staging")
@@ -161,9 +170,16 @@ func TestAgyPersistenceIsOptInAndUsesTheContainerOnlyStore(t *testing.T) {
 func TestAgyPersistenceNoOpWhenUnset(t *testing.T) {
 	block := contributeHiveAgyStagingBlock(t)
 	// Both the stage call and everything that leads to it are behind
-	// AGY_PERSIST, which defaults to the unset HIVE_AGY_PERSIST_AUTH.
-	if !strings.Contains(block, `AGY_PERSIST="${HIVE_AGY_PERSIST_AUTH:-}"`) {
-		t.Error("the agy case must default AGY_PERSIST to the unset opt-in")
+	// AGY_PERSIST, which is empty unless HIVE_AGY_PERSIST_AUTH is a truthy
+	// spelling (1|true|yes|on, matching the other hive on/off switches).
+	if !strings.Contains(block, `case "$(printf '%s' "${HIVE_AGY_PERSIST_AUTH:-}" | LC_ALL=C tr 'A-Z' 'a-z')" in`) {
+		t.Error("the agy case must read HIVE_AGY_PERSIST_AUTH as an opt-in flag")
+	}
+	if !strings.Contains(block, "1|true|yes|on) AGY_PERSIST=1 ;;") {
+		t.Error("HIVE_AGY_PERSIST_AUTH must accept 1|true|yes|on, not only the literal 1")
+	}
+	if !strings.Contains(block, `AGY_PERSIST=""`) {
+		t.Error("AGY_PERSIST must default to empty so an unset opt-in stages nothing")
 	}
 	if !strings.Contains(block, `if [[ "${AGY_PERSIST}" == "1" ]]; then`) {
 		t.Error("staging must be gated on AGY_PERSIST == 1, so an unset opt-in stages nothing")
@@ -224,6 +240,40 @@ func TestAgyCleanupSavesTheCredentialBeforeDiscardingTheCopy(t *testing.T) {
 	}
 	if sync > remove {
 		t.Error("the agy sync-back must run before the staging copy is deleted, or the credential is lost")
+	}
+}
+
+// TestAgyCleanupRecoversExitCodeAfterInterrupt proves a Ctrl-C still saves the
+// sign-in: the signal handler stops the container, and cleanup_container reads
+// the container's own exit code when the recipe never reached FINAL_EXIT.
+func TestAgyCleanupRecoversExitCodeAfterInterrupt(t *testing.T) {
+	src := justfileSource(t)
+	if !strings.Contains(src, "trap stop_container_on_signal INT TERM") {
+		t.Error("the launcher must trap INT/TERM, or Ctrl-C skips the agy save")
+	}
+	handler := strings.Index(src, "stop_container_on_signal() {")
+	if handler < 0 {
+		t.Fatal("stop_container_on_signal is not defined")
+	}
+	body := src[handler:]
+	if end := strings.Index(body, "\n      }"); end > 0 {
+		body = body[:end]
+	}
+	if !strings.Contains(body, `"$RUNTIME" stop "${CONTAINER_NAME}"`) {
+		t.Error("the signal handler must stop the container cleanly, so its entrypoint cleanup exits 0")
+	}
+	cleanup := cleanupContainerBlock(t)
+	recover := strings.Index(cleanup, `if [ -z "${FINAL_EXIT:-}" ] && [ -n "${CONTAINER_NAME:-}" ]; then`)
+	if recover < 0 {
+		t.Fatal("cleanup_container must read the container's ExitCode when FINAL_EXIT is unset")
+	}
+	read := strings.Index(cleanup, `.State.ExitCode`)
+	if read < recover {
+		t.Error("the recovered exit code must come from the container's State.ExitCode")
+	}
+	gate := strings.Index(cleanup, `[ "${FINAL_EXIT:-}" = "0" ]`)
+	if gate < recover {
+		t.Error("the exit-code recovery must run before the clean-exit gate")
 	}
 }
 
@@ -653,7 +703,65 @@ func TestAgyAuthStoreUsesHostInstallStamp(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &stamps); err != nil {
 		t.Fatalf("install stamp is not valid JSON: %v", err)
 	}
-	if stamps[agyAuthRelPath] > stamp.UnixMilli() {
-		t.Errorf("the install stamp was not refreshed from the host clock: %d", stamps[agyAuthRelPath])
+	// The seed is now+30m, so `> stamp` could never catch a missing re-stamp.
+	// Assert the value changed and sits close to the host clock instead.
+	forNow := time.Now().UnixMilli()
+	got := stamps[agyAuthRelPath]
+	if got == stamp.UnixMilli() {
+		t.Errorf("the install stamp was not refreshed: still the seeded %d", got)
+	}
+	const stampSlackMs = int64(time.Minute / time.Millisecond)
+	if got < forNow-stampSlackMs || got > forNow+stampSlackMs {
+		t.Errorf("the install stamp %d is not close to the host clock now (%d); it must be re-stamped from time.Now", got, forNow)
+	}
+}
+
+// TestAgyAuthStoreReplacesAnUnreadableEntry proves a store entry that cannot
+// be read no longer poisons every later run: an empty (or oversize, or
+// EACCES) entry is treated as absent and replaced, while symlinks and
+// non-regular shapes are still refused by the install path.
+func TestAgyAuthStoreReplacesAnUnreadableEntry(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	stage := filepath.Join(root, "stage", ".gemini")
+	mustMkdir(t, filepath.Dir(tokenPath(store)), 0o700)
+	mustMkdir(t, filepath.Dir(tokenPath(stage)), 0o700)
+	// An empty store file is not a credential: readPrivateFile rejects it.
+	mustWrite(t, tokenPath(store), "", 0o600)
+	mustWrite(t, tokenPath(stage), agyAuthCanary, 0o600)
+	newer := time.Now().Add(time.Minute)
+	if err := os.Chtimes(tokenPath(stage), newer, newer); err != nil {
+		t.Fatal(err)
+	}
+
+	out, code := runAgyBackend(t, "", "--sync-back", store, stage)
+	if code != 0 {
+		t.Fatalf("--sync-back over an unreadable entry exited %d:\n%s", code, out)
+	}
+	if got := mustRead(t, tokenPath(store)); got != agyAuthCanary {
+		t.Errorf("an unreadable store entry was not replaced: %q", got)
+	}
+	if !strings.Contains(out, "replacing an unreadable store entry") {
+		t.Errorf("the replacement of an unreadable entry must be reported, not silent:\n%s", out)
+	}
+
+	// A symlink at the target is still refused, not followed or replaced.
+	if err := os.Remove(tokenPath(store)); err != nil {
+		t.Fatal(err)
+	}
+	linkTarget := filepath.Join(root, "outside")
+	mustWrite(t, linkTarget, agyAuthCanaryTwo, 0o600)
+	if err := os.Symlink(linkTarget, tokenPath(store)); err != nil {
+		t.Fatal(err)
+	}
+	out, code = runAgyBackend(t, "", "--sync-back", store, stage)
+	if code == 0 {
+		t.Fatalf("--sync-back did not refuse a symlinked store entry:\n%s", out)
+	}
+	if !strings.Contains(out, "not saved") || !strings.Contains(out, "refusing") {
+		t.Errorf("a symlinked store entry must be reported as refused:\n%s", out)
+	}
+	if got := mustRead(t, linkTarget); got != agyAuthCanaryTwo {
+		t.Errorf("the symlink target was modified: %q", got)
 	}
 }
