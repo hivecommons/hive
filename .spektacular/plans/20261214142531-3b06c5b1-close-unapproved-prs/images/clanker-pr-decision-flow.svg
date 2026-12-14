@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 900" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect x="0" y="0" width="1100" height="900" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#222"/>
+    </marker>
+  </defs>
+  <g stroke="#222" stroke-width="1.6" fill="#ffffff">
+    <!-- entry -->
+    <rect x="360" y="20" width="380" height="54" rx="8"/>
+    <!-- d1 effective action -->
+    <polygon points="550,110 700,160 550,210 400,160"/>
+    <!-- off box -->
+    <rect x="800" y="133" width="260" height="54" rx="8"/>
+    <!-- d2 exempt -->
+    <polygon points="550,250 720,300 550,350 380,300"/>
+    <rect x="800" y="273" width="260" height="54" rx="8"/>
+    <!-- d3 released -->
+    <polygon points="550,390 700,440 550,490 400,440"/>
+    <rect x="800" y="413" width="260" height="54" rx="8"/>
+    <!-- d4 approved -->
+    <polygon points="550,530 720,580 550,630 380,580"/>
+    <rect x="800" y="553" width="260" height="54" rx="8"/>
+    <!-- d5 action -->
+    <polygon points="550,670 700,720 550,770 400,720"/>
+    <!-- outcomes -->
+    <rect x="20" y="800" width="240" height="80" rx="8"/>
+    <rect x="290" y="800" width="250" height="80" rx="8"/>
+    <rect x="570" y="800" width="250" height="80" rx="8"/>
+    <rect x="850" y="800" width="230" height="80" rx="8"/>
+    <!-- check error box -->
+    <rect x="20" y="413" width="300" height="54" rx="8"/>
+  </g>
+  <g fill="#111" text-anchor="middle">
+    <text x="550" y="44">PR opened / reopened (webhook)</text>
+    <text x="550" y="64">or seen by the backstop poll</text>
+    <text x="550" y="156">Effective action</text>
+    <text x="550" y="174">for the repo?</text>
+    <text x="930" y="166">off: do nothing</text>
+    <text x="550" y="296">Exempt? (App, bot, hive</text>
+    <text x="550" y="314">identity, relay PR)</text>
+    <text x="930" y="306">yes: do nothing</text>
+    <text x="550" y="436">Released by</text>
+    <text x="550" y="454">a person?</text>
+    <text x="930" y="446">yes: do nothing</text>
+    <text x="550" y="576">Approved? (association,</text>
+    <text x="550" y="594">verified tier, account)</text>
+    <text x="930" y="576">yes: no action; remove own</text>
+    <text x="930" y="594">label if it was reopened</text>
+    <text x="550" y="716">Which action, and</text>
+    <text x="550" y="734">opened after entry?</text>
+    <text x="140" y="830">park, or close-repo PR</text>
+    <text x="140" y="848">opened before entry, or</text>
+    <text x="140" y="866">lost approval: label + park notice</text>
+    <text x="415" y="830">close, opened after entry:</text>
+    <text x="415" y="848">label + close notice + close</text>
+    <text x="415" y="866">(over 60/hour: park instead)</text>
+    <text x="695" y="830">close, author's own reopen</text>
+    <text x="695" y="848">of a policy-closed PR:</text>
+    <text x="695" y="866">close again, no new notice</text>
+    <text x="965" y="830">report, opened after</text>
+    <text x="965" y="848">entry: audit "would close",</text>
+    <text x="965" y="866">no GitHub change</text>
+    <text x="170" y="436">Any check fails (API,</text>
+    <text x="170" y="454">registry): no action, retry</text>
+  </g>
+  <g stroke="#222" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <line x1="550" y1="74" x2="550" y2="108"/>
+    <line x1="700" y1="160" x2="798" y2="160"/>
+    <line x1="550" y1="210" x2="550" y2="248"/>
+    <line x1="720" y1="300" x2="798" y2="300"/>
+    <line x1="550" y1="350" x2="550" y2="388"/>
+    <line x1="700" y1="440" x2="798" y2="440"/>
+    <line x1="550" y1="490" x2="550" y2="528"/>
+    <line x1="720" y1="580" x2="798" y2="580"/>
+    <line x1="550" y1="630" x2="550" y2="668"/>
+    <line x1="420" y1="735" x2="160" y2="798"/>
+    <line x1="520" y1="765" x2="420" y2="798"/>
+    <line x1="580" y1="765" x2="680" y2="798"/>
+    <line x1="680" y1="735" x2="950" y2="798"/>
+    <line x1="400" y1="440" x2="322" y2="440"/>
+  </g>
+  <g fill="#333" font-size="12" text-anchor="middle">
+    <text x="745" y="150">off</text>
+    <text x="560" y="230">park / close / report</text>
+    <text x="755" y="290">yes</text>
+    <text x="565" y="370">no</text>
+    <text x="745" y="430">yes</text>
+    <text x="565" y="510">no</text>
+    <text x="755" y="570">yes</text>
+    <text x="565" y="650">no</text>
+    <text x="360" y="430">error</text>
+  </g>
+</svg>
