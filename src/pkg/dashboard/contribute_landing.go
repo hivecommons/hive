@@ -470,7 +470,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
-.clanker-idle-rework,.clanker-rework-pending{color:var(--status-error);font-weight:600}
+.clanker-rework-pending{color:var(--status-error);font-weight:600}
 .clanker-rework-pending .cc-issue-link{color:var(--status-error)}
 .clanker-rework-pending .clanker-rework-why{font-weight:400;color:var(--text-muted)}
 .clanker-rework-more{display:inline;font-weight:400}
@@ -6128,8 +6128,8 @@ function renderClankers(list){
     // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
     // contributor's returned PRs that have not been dispatched to them. The
     // in-flight list supersedes the single "on repo#N" line; the idle line
-    // reads "idle · N PRs awaiting rework" when rework is waiting, else
-    // "idle: <reason>" as before (#2546).
+    // is suppressed while rework is waiting (the pending-rework line right
+    // after it carries the count); otherwise it reads "idle: ..." as before.
     var task=clankerCapacityLine(c)+clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
     // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
     // exactly like cli_backend/model/role above. It is a self-report and is NEVER
@@ -6242,7 +6242,11 @@ function clankerInFlightLines(c){
 function clankerIdleLine(c){
   if(c.current_task||(c.in_flight&&c.in_flight.length))return '';
   var pend=c.pending_rework|0;
-  if(pend>0)return '<div class="clanker-sub clanker-idle-rework">idle &middot; '+pend+' PR'+(pend===1?'':'s')+' awaiting rework</div>';
+  // Rework waiting: clankerPendingReworkLine, rendered right after this
+  // line, carries the count, why it is held and the PR links. Repeating
+  // the count here put "N PRs awaiting rework" on the card twice; the
+  // status pill already reads "idle", so this line adds nothing.
+  if(pend>0)return '';
   return c.idle_reason?('<div class="clanker-sub">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
 // At most this many pending PRs are linked inline; the rest sit behind a
