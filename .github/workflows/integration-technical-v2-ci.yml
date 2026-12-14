@@ -586,6 +586,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_copilot_staging.sh
+    - name: Contributor containers stage env files, not the host's sourced config
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_config_staging.sh
     - name: A skip is fatal where the caller guarantees the precondition (#5388)
       working-directory: .
       run: bash src/deploy/test_skip_discipline.sh

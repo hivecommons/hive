@@ -2154,6 +2154,24 @@ contribute-hive backend="" mode="docker": check-version
       # trap alongside the container.
       CLI_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-cli-stage.XXXXXX")"
       chmod 700 "${CLI_STAGE}"
+      # SECURITY: contributor.env and gh-auth.env are the two config files
+      # this launcher later runs `source` on, on the HOST, at every launch —
+      # so they are the two files a container must never be able to write.
+      # The config dir mount below stays read-write on purpose (the relay's
+      # state files — relay-status.json, the PID record, relay-activity.jsonl,
+      # hubs-seen.json, relay-audit/ — are host-read data and must keep
+      # flowing), but the env files are replaced, inside the container, with
+      # staged copies: the real files then have no path and no inode in the
+      # container, and a write to the mounted paths (including one made
+      # through a hardlink, which a read-only bind mount would NOT stop) lands
+      # in this throwaway directory and dies with the cleanup trap. The next
+      # launch's `source` can therefore only ever run the bytes the
+      # contributor or contribute-setup wrote.
+      ENV_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hive-env-stage.XXXXXX")"
+      chmod 700 "${ENV_STAGE}"
+      cp -p "{{config_dir}}/contributor.env" "${ENV_STAGE}/contributor.env" 2>/dev/null || true
+      cp -p "{{config_dir}}/gh-auth.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
+      chmod 600 "${ENV_STAGE}/contributor.env" "${ENV_STAGE}/gh-auth.env" 2>/dev/null || true
       # stage_copy <host-src> <stage-subpath> : copy host config into staging
       # if it exists. Uses -a to preserve perms; failures are non-fatal so a
       # missing/unreadable source just yields an empty (fresh) config.
@@ -2788,6 +2806,7 @@ contribute-hive backend="" mode="docker": check-version
           rootless_stage_owner 0:0 "${ROOTLESS_STAGES[@]}" >/dev/null 2>&1 || true
         fi
         [ -n "${CLI_STAGE:-}" ] && rm -rf "${CLI_STAGE}" 2>/dev/null || true
+        [ -n "${ENV_STAGE:-}" ] && rm -rf "${ENV_STAGE}" 2>/dev/null || true
         [ -n "${CONFIG_STAGE:-}" ] && rm -rf "${CONFIG_STAGE}" 2>/dev/null || true
         [ -n "${GH_STAGE:-}" ] && rm -rf "${GH_STAGE}" 2>/dev/null || true
       }
@@ -2856,6 +2875,7 @@ contribute-hive backend="" mode="docker": check-version
           ROOTLESS_STAGES+=("${GH_STAGE}")
         fi
         ROOTLESS_STAGES+=("${CLI_STAGE}")
+        ROOTLESS_STAGES+=("${ENV_STAGE}")
         echo "Rootless Docker detected: staging config for the container user (modes unchanged)."
         if ! rootless_stage_owner 1000:1000 "${ROOTLESS_STAGES[@]}"; then
           echo "ERROR: could not prepare config for rootless Docker; use HIVE_CONTAINER_RUNTIME=podman." >&2
@@ -2868,6 +2888,8 @@ contribute-hive backend="" mode="docker": check-version
         "${RESOURCE_FLAGS[@]}" \
         ${NET_FLAGS} \
         -v "${CONFIG_MOUNT_SRC}:/home/dev/.config/hive${VOLSUF}" \
+        -v "${ENV_STAGE}/contributor.env:/home/dev/.config/hive/contributor.env${VOLSUF}" \
+        -v "${ENV_STAGE}/gh-auth.env:/home/dev/.config/hive/gh-auth.env${VOLSUF}" \
         ${CLI_MOUNTS} \
         "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
