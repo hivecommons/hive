@@ -401,6 +401,38 @@ func TestStackRetarget_RelayRecordNeverOverridesPersonForkOrModeOff(t *testing.T
 	}
 }
 
+// stackRetargetWritebackItem decides HiveAuthored for the OwnOnly
+// stack_retarget gate, and the restart-recovery chain reaches it
+// (finishRetargetReopen) without sweepStackRetargets' fork check. A fork
+// head must not be marked hive-authored there, relay record or App author
+// notwithstanding (#22911); a same-repo relay layer still is, or its
+// writes would be refused as foreign.
+func TestStackRetargetWritebackItem_ForkHeadNeverHiveAuthored(t *testing.T) {
+	cases := []struct {
+		name   string
+		pr     *gh.PullRequest
+		record bool
+		want   bool
+	}{
+		{"fork head with a relay record", forkNextLayer("alice"), true, false},
+		{"fork head, App author", forkNextLayer(retargetAppLogin), false, false},
+		{"same-repo head with a relay record", nextLayer("alice"), true, true},
+		{"same-repo head, App author", nextLayer(retargetAppLogin), false, true},
+		{"same-repo person's head, no record", nextLayer("alice"), false, false},
+	}
+	for _, tc := range cases {
+		f := &fakeRetargetGitHub{pulls: map[int]map[string]any{}}
+		c := newRetargetClient(t, f)
+		if tc.record {
+			c.SetRelayOpenedPRLookup(relayOpenedRecord(11))
+		}
+		item := c.stackRetargetWritebackItem("acme", "widget", tc.pr)
+		if item.HiveAuthored != tc.want {
+			t.Errorf("%s: HiveAuthored = %v, want %v", tc.name, item.HiveAuthored, tc.want)
+		}
+	}
+}
+
 // A labelled relay layer is released when CI is green at the new base, in
 // dependent mode and after mode is turned off; a labelled person's layer
 // with no record is never touched (hivecommons/hive#22911).

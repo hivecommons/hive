@@ -104,8 +104,28 @@ func (c *Client) isAppLogin(login string) bool {
 // stackPRHiveOwned reports whether repo#number, authored by login, counts
 // as the hive's own stack PR: the App author, or a PR the relay's ownership
 // record says the relay opened for a lane — the same proof that trusts it
-// as a prerequisite (#22914). Callers check the fork first: a fork head
-// never qualifies, record or not (#22911).
+// as a prerequisite (#22914).
+//
+// The helper knows nothing about forks — its inputs carry no head
+// repository — so the fork rule (a fork head never qualifies, record or
+// not, #22911) is applied per caller, not here:
+//   - sweepStackRetargets checks prHeadOrigin on the layer before calling;
+//   - retargetOrphanLayer's switch takes the prereqFork case before the
+//     stackPRHiveOwned case for the prerequisite;
+//   - stackRetargetWritebackItem checks prHeadOrigin itself before marking
+//     an item hive-authored (below), so no caller — including the
+//     restart-recovery chain reopenPendingLayers -> reopenLayer ->
+//     finishRetargetReopen, which reaches it with a fetched PR — can widen
+//     the OwnOnly stack_retarget gate to a fork head;
+//   - recoverPendingReopens cannot check: it iterates Issue objects from
+//     the closed-issue listing, which carry no head info. It is bounded by
+//     the re-target label, the recovery window, this ownership check, and
+//     findOwnMarkerComment — a hive-account `reopen=pending` note, which
+//     in the normal flow only retargetLayer posts, and only after
+//     sweepStackRetargets' fork check. It only queues the number; the
+//     fork rule is enforced downstream when the fetched PR's write-back
+//     item is built. The reopen edit itself stays ungated by design: it
+//     undoes a close the gate admitted.
 func (c *Client) stackPRHiveOwned(repo string, number int, login string) bool {
 	return c.isAppLogin(login) || c.RelayOpenedPR(repo, number)
 }
@@ -113,9 +133,16 @@ func (c *Client) stackPRHiveOwned(repo string, number int, login string) bool {
 // stackRetargetWritebackItem is sentinelWritebackItem with the relay record
 // honoured. stack_retarget is OwnOnly, so a relay layer — authored on the
 // contributor's credentials — would be refused as foreign unless the record
-// marks it hive-authored, as stackPRHiveOwned does.
+// marks it hive-authored, as stackPRHiveOwned does. A fork head is never
+// marked hive-authored here, record or App author notwithstanding
+// (#22911): this is the one place HiveAuthored is decided for the gate,
+// and not every caller chain passes sweepStackRetargets' fork check first.
 func (c *Client) stackRetargetWritebackItem(owner, name string, pr *gh.PullRequest) writeback.Item {
 	item := c.sentinelWritebackItem(pr)
+	if _, _, fork := prHeadOrigin(pr); fork {
+		item.HiveAuthored = false
+		return item
+	}
 	if c.stackPRHiveOwned(owner+"/"+name, pr.GetNumber(), safeGetLogin(pr.GetUser())) {
 		item.HiveAuthored = true
 	}
