@@ -15578,14 +15578,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       document.addEventListener('click', function(e) {
         const wrap = document.getElementById('oc-theme-menu-wrap');
         const menu = document.getElementById('oc-theme-menu');
-        if (!wrap || !menu || menu.hidden) return;
-        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        if (!wrap || !menu) return;
+        // The caret opens or closes the menu whether it is currently open or
+        // shut; it must never fall through to the trigger's theme toggle.
         if (e.target.closest && e.target.closest('.theme-menu-caret')) {
           e.preventDefault();
           e.stopPropagation();
           toggleThemeMenu();
           return;
         }
+        if (menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
         // A click on the rest of the trigger toggles the theme; close the menu
         // so its state does not outlive the action.
         if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
