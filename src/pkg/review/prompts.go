@@ -59,6 +59,14 @@ type PullRequest struct {
 	// author/reviewer model pair is recorded even on a hive with no pool.
 	// Empty when the PR carries no trailer (a person's PR).
 	AuthorModel string
+	// AuthorOrchestratorPlanner and AuthorOrchestratorExecutor are the
+	// trailer's orchestrator_* planner and executor models when
+	// AuthorModel is an agy Orchestrator id (hivecommons/hive#23577): the
+	// id alone names no family, so review_models exclusions compare
+	// candidates against the pair's families. "unknown" or empty means
+	// the pair could not be read and the run's family stays unknown.
+	AuthorOrchestratorPlanner  string
+	AuthorOrchestratorExecutor string
 	// MergeBase is the commit the reviewer should ground its reading in. When
 	// set, the prompt instructs the reviewer to read the repository at this
 	// commit rather than reasoning from the diff alone — see groundingSection

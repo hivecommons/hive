@@ -77,7 +77,7 @@ type ReviewModelChoice struct {
 // this perspective — against the PR's author model. It is the single place
 // the swarm decides a model, and it defers to config.ReviewModelsConfig.Select
 // so the cadence kick and the swarm cannot disagree.
-func chooseReviewModel(agent AgentCapability, perspective Perspective, authorModel string, overrides map[string]config.ReviewModelPoolEntry) ReviewModelChoice {
+func chooseReviewModel(agent AgentCapability, perspective Perspective, authorModel, authorPlanner, authorExecutor string, overrides map[string]config.ReviewModelPoolEntry) ReviewModelChoice {
 	cfg := agent.ReviewModels
 	configured := cfg.Configured()
 	if entry, ok := overrides[string(perspective)]; ok && strings.TrimSpace(entry.Model) != "" {
@@ -87,6 +87,6 @@ func chooseReviewModel(agent AgentCapability, perspective Perspective, authorMod
 	if !configured {
 		return ReviewModelChoice{}
 	}
-	sel := config.SelectReviewModel(cfg, authorModel, agent.Backend, agent.Model)
+	sel := config.SelectReviewModelForRun(cfg, authorModel, authorPlanner, authorExecutor, agent.Backend, agent.Model)
 	return ReviewModelChoice{Backend: sel.Backend, Model: sel.Model, Effort: sel.Effort, Fallback: sel.Fallback, Skip: sel.Skip, RequiresHuman: sel.RequiresHuman, Configured: true}
 }

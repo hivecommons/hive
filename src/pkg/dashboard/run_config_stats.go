@@ -119,6 +119,18 @@ func trailerRunConfig(pr ghpkg.PullRequest) RunConfig {
 		AdvisorModel:  strings.TrimSpace(pr.HiveAdvisor),
 		AdvisorEffort: strings.TrimSpace(pr.HiveAdvisorEffort),
 	})
+	// The agy Orchestrator pair (hivecommons/hive#23577): part of the
+	// grouping identity and label, so Neon+Hydrogen never merges with
+	// Opus+Sonnet in model stats. A recorded "unknown" stays told apart
+	// from a trailer that predates the keys (empty here).
+	rc.OrchestratorPlanner = strings.TrimSpace(pr.HiveOrchestratorPlanner)
+	rc.OrchestratorPlannerEffort = strings.TrimSpace(pr.HiveOrchestratorPlannerEffort)
+	rc.OrchestratorExecutor = strings.TrimSpace(pr.HiveOrchestratorExecutor)
+	rc.OrchestratorExecutorEffort = strings.TrimSpace(pr.HiveOrchestratorExecutorEffort)
+	if rc.OrchestratorPlanner != "" || rc.OrchestratorExecutor != "" ||
+		rc.OrchestratorPlannerEffort != "" || rc.OrchestratorExecutorEffort != "" {
+		rc.ID = runConfigID(rc)
+	}
 	if planner := strings.TrimSpace(pr.HivePrewalkPlanner); planner != "" {
 		rc.Prewalk = RunConfigRole{State: roleStateEnabled, Model: planner, Effort: strings.TrimSpace(pr.HivePrewalkPlannerEffort)}
 		if exec := strings.TrimSpace(pr.HivePrewalkExecutor); exec != "" {
@@ -198,6 +210,8 @@ func runConfigRuntime(rc RunConfig) string {
 		seen[rt] = true
 	}
 	add(rc.ExecutorModel)
+	add(rc.OrchestratorPlanner)
+	add(rc.OrchestratorExecutor)
 	if rc.Prewalk.State == roleStateEnabled {
 		add(rc.Prewalk.Model)
 	}
