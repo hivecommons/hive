@@ -1,0 +1,390 @@
+'use strict';
+
+// agy (Antigravity CLI) contributor auth adapter (hivecommons/hive#23818).
+//
+// Container mode gives agy an ephemeral state directory (the container's
+// .gemini): a per-run staging
+// copy that cleanup_container destroys on exit. The contributor's real
+// ~/.gemini is never read or written by this recipe. That keeps H6/CWE-668 (a
+// compromised agent cannot reach the host's Google sign-in or OS keyring), but
+// it also meant every bounded container run needed a fresh interactive Google
+// OAuth login.
+//
+// This module carries a sign-in minted INSIDE a container across bounded runs
+// through an opt-in, container-only store (default ~/.local/share/hive/agy-auth,
+// outside the config directory that is mounted into the container):
+//
+//   --stage <store> <staged-.gemini>      copy the stored credential into a
+//                                        fresh staging home before launch
+//   --sync-back <store> <staged-.gemini>  copy the credential agy wrote in
+//                                        the container back into the store
+//
+// Why the store is never seeded from the host: agy's OAuth refresh token is
+// single-use. Copying the host's token into the container would make the host
+// and the container two holders of one grant, so whichever refreshed first
+// would silently log the other out - the failure #7922 and #22403 closed for
+// omp and claude. The store therefore only ever holds a credential agy
+// created in a container, which is a separate grant, and the host's own
+// sign-in stays the host's alone.
+//
+// What is verified (the in-container experiment recorded on #23818): an
+// interactive agy 1.5.x login with no desktop keyring writes
+// .gemini/antigravity-cli/antigravity-oauth-token (0600, about 584 bytes);
+// staging only that file into a clean home skips the Google login and lets
+// `agy models` and `agy -p` run unattended. oauth_creds.json and
+// google_accounts.json were NOT written by agy 1.5.x, so they are not in the
+// allowlist.
+//
+// Security rules for the sync-back (the staged directory IS writable from
+// inside the container):
+//   - an exact allowlist of relative paths, nothing else
+//   - regular files only: every existing component of the allowlisted path
+//     must be a real directory, and the final file is opened with O_NOFOLLOW,
+//     so a symlink planted by a compromised agent is refused rather than
+//     followed to an arbitrary host file
+//   - a size bound, so a huge file cannot fill the store or the disk
+//   - an atomic install: a 0600 temporary file in the host-owned store
+//     directory (never the container-writable staging directory), fsync,
+//     then rename over the target
+//   - only a credential strictly newer than the stored one is written, so a
+//     stale copy from a second concurrent run cannot roll the store back
+//   - no file contents in stdout, stderr, argv or environment; status lines
+//     name paths and outcomes only
+//
+// Concurrent bounded runs that share one store still race each other's
+// refreshes, the same limitation omp documents for one host store. Run one
+// agy container at a time, or give each run its own store directory.
+
+const fs = require('fs');
+const path = require('path');
+
+// The one credential file an in-container agy login creates that is needed to
+// re-authenticate later (see the experiment cited above). Widening this list
+// is a security decision: each entry is a file a compromised container can
+// ask the host to store.
+const AGY_AUTH_ALLOWLIST = Object.freeze(['antigravity-cli/antigravity-oauth-token']);
+
+// The observed token is about 584 bytes. Stay generous but bounded, so a
+// container cannot turn the store into a large-file drop.
+const AGY_AUTH_MAX_BYTES = 64 * 1024;
+const AGY_AUTH_DIR_MODE = 0o700;
+const AGY_AUTH_FILE_MODE = 0o600;
+
+// authPath returns the absolute path for an allowlisted relative path while
+// refusing traversal. Every call goes through here so no other code path can
+// smuggle "../" into a store or staging path.
+function authPath(root, rel) {
+  const parts = String(rel).split('/').filter(Boolean);
+  if (!parts.length || parts.some((part) => part === '.' || part === '..')) {
+    throw new Error(`invalid allowlisted path ${JSON.stringify(rel)}`);
+  }
+  return path.join(root, ...parts);
+}
+
+function dirName(rel) {
+  return String(rel).split('/').slice(0, -1).join('/');
+}
+
+// assertNoSymlinkComponents refuses a symlink anywhere on the directory path
+// already present under root. A missing component is fine: the caller may be
+// reading a store that does not exist yet.
+function assertNoSymlinkComponents(root, relDir) {
+  const parts = String(relDir || '').split('/').filter(Boolean);
+  let cur = root;
+  const check = (p) => {
+    let st;
+    try {
+      st = fs.lstatSync(p);
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return false;
+      throw err;
+    }
+    if (st.isSymbolicLink()) throw new Error(`${p}: refusing a symbolic link`);
+    if (!st.isDirectory()) throw new Error(`${p}: not a directory`);
+    return true;
+  };
+  if (!check(cur)) return;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    if (!check(cur)) return;
+  }
+}
+
+// ensureRootPrivate creates root (and any missing host-side parent, such as
+// ~/.local/share/hive) with 0700 if it is missing, and refuses a symlink or
+// non-directory in its place. Missing parents are host-controlled, so the
+// recursive create is safe; the final component is re-checked with lstat, and
+// everything below it is walked one component at a time in ensurePrivateDir.
+function ensureRootPrivate(root) {
+  let st;
+  try {
+    st = fs.lstatSync(root);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    fs.mkdirSync(root, { recursive: true, mode: AGY_AUTH_DIR_MODE });
+    st = fs.lstatSync(root);
+  }
+  if (st.isSymbolicLink()) throw new Error(`${root}: refusing a symbolic link`);
+  if (!st.isDirectory()) throw new Error(`${root}: not a directory`);
+  fs.chmodSync(root, AGY_AUTH_DIR_MODE);
+}
+
+// ensurePrivateDir creates root/relDir with 0700, one component at a time, so
+// a symlinked component is refused instead of followed.
+function ensurePrivateDir(root, relDir) {
+  ensureRootPrivate(root);
+  const parts = String(relDir || '').split('/').filter(Boolean);
+  let cur = root;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      fs.mkdirSync(cur, { mode: AGY_AUTH_DIR_MODE });
+      st = fs.lstatSync(cur);
+    }
+    if (st.isSymbolicLink()) throw new Error(`${cur}: refusing a symbolic link`);
+    if (!st.isDirectory()) throw new Error(`${cur}: not a directory`);
+    fs.chmodSync(cur, AGY_AUTH_DIR_MODE);
+  }
+}
+
+// readPrivateFile reads one allowlisted regular file, or returns null when it
+// does not exist. O_NOFOLLOW closes the window between a lstat check and the
+// read, which matters for the container-writable staging directory: an agent
+// that replaces the file with a symlink after the check must not be able to
+// make this host process read the link's target.
+function readPrivateFile(root, rel) {
+  assertNoSymlinkComponents(root, dirName(rel));
+  const abs = authPath(root, rel);
+  let fd;
+  try {
+    fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+    if (err.code === 'ELOOP') throw new Error('refusing a symbolic link');
+    throw new Error(err.code || err.message);
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error('not a regular file');
+    if (st.size > AGY_AUTH_MAX_BYTES) {
+      throw new Error(`larger than ${AGY_AUTH_MAX_BYTES} bytes`);
+    }
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.alloc(8192);
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > AGY_AUTH_MAX_BYTES) {
+        throw new Error(`larger than ${AGY_AUTH_MAX_BYTES} bytes`);
+      }
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    if (total === 0) throw new Error('empty file');
+    return { data: Buffer.concat(chunks, total), mtimeMs: st.mtimeMs };
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch (_) {
+      // Best effort: the descriptor is gone with the process anyway.
+    }
+  }
+}
+
+// writePrivateFileAtomic installs an allowlisted credential in the store. The
+// temporary file lives in the host-owned store root, which is not mounted into
+// the container, so the container cannot swap it for a symlink between the
+// write and the rename. The rename is atomic, so a reader never sees a partial
+// credential.
+function writePrivateFileAtomic(root, rel, data) {
+  ensurePrivateDir(root, dirName(rel));
+  const abs = authPath(root, rel);
+  let st;
+  try {
+    st = fs.lstatSync(abs);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (st && (st.isSymbolicLink() || !st.isFile())) {
+    throw new Error(`${rel}: refusing to replace a non-regular file`);
+  }
+  const tmp = path.join(root, `.agy-auth.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
+  let fd;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, AGY_AUTH_FILE_MODE);
+    fs.writeSync(fd, data, 0, data.length);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.chmodSync(tmp, AGY_AUTH_FILE_MODE);
+    fs.renameSync(tmp, abs);
+    try {
+      const dfd = fs.openSync(root, fs.constants.O_RDONLY);
+      fs.fsyncSync(dfd);
+      fs.closeSync(dfd);
+    } catch (_) {
+      // A directory fsync is a durability nicety, not a correctness rule.
+    }
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (_) {}
+    }
+    try {
+      fs.unlinkSync(tmp);
+    } catch (_) {}
+    throw err;
+  }
+}
+
+// stageAgyAuth copies a stored container-only credential into a fresh staging
+// home before the container starts. It never opens the host's ~/.gemini: the
+// store path is the only source, and the caller passes it explicitly.
+function stageAgyAuth(storeDir, stageDir) {
+  const report = { storeDir, stageDir, staged: [], missing: [], rejected: [] };
+  for (const rel of AGY_AUTH_ALLOWLIST) {
+    let src;
+    try {
+      src = readPrivateFile(storeDir, rel);
+    } catch (err) {
+      report.rejected.push(`${rel}: ${err.message}`);
+      continue;
+    }
+    if (!src) {
+      report.missing.push(rel);
+      continue;
+    }
+    try {
+      ensurePrivateDir(stageDir, dirName(rel));
+      const dst = authPath(stageDir, rel);
+      // The staging home is fresh and not yet mounted, so O_EXCL also refuses
+      // anything already planted at the destination.
+      let fd;
+      try {
+        fd = fs.openSync(dst, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, AGY_AUTH_FILE_MODE);
+        fs.writeSync(fd, src.data, 0, src.data.length);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+      } catch (err) {
+        if (fd !== undefined) {
+          try {
+            fs.closeSync(fd);
+          } catch (_) {}
+        }
+        throw err;
+      }
+      fs.chmodSync(dst, AGY_AUTH_FILE_MODE);
+      // Preserve the store's mtime so --sync-back does not mistake an
+      // unrefreshed copy for a newer credential.
+      fs.utimesSync(dst, new Date(), new Date(src.mtimeMs));
+      report.staged.push(rel);
+    } catch (err) {
+      report.rejected.push(`${rel}: ${err.message}`);
+    }
+  }
+  return report;
+}
+
+// syncBackAgyAuth copies a credential agy wrote in the container back into the
+// store. It writes only a strictly newer credential, so a second run that
+// staged the same token and never refreshed it cannot overwrite the newer one
+// the first run saved.
+function syncBackAgyAuth(storeDir, stageDir) {
+  const report = { storeDir, stageDir, synced: [], unchanged: [], rejected: [] };
+  for (const rel of AGY_AUTH_ALLOWLIST) {
+    let src;
+    try {
+      src = readPrivateFile(stageDir, rel);
+    } catch (err) {
+      report.rejected.push(`${rel}: ${err.message}`);
+      continue;
+    }
+    if (!src) {
+      report.unchanged.push(`${rel}: the container wrote no credential`);
+      continue;
+    }
+    let existing = null;
+    try {
+      existing = readPrivateFile(storeDir, rel);
+    } catch (err) {
+      report.rejected.push(`${rel}: ${err.message}`);
+      continue;
+    }
+    if (existing && existing.data.equals(src.data)) {
+      report.unchanged.push(`${rel}: the store already holds it`);
+      continue;
+    }
+    if (existing && src.mtimeMs <= existing.mtimeMs) {
+      report.unchanged.push(`${rel}: the store holds a credential at least as new`);
+      continue;
+    }
+    try {
+      writePrivateFileAtomic(storeDir, rel, src.data);
+      report.synced.push(rel);
+    } catch (err) {
+      report.rejected.push(`${rel}: ${err.message}`);
+    }
+  }
+  return report;
+}
+
+function stageLines(report) {
+  const lines = [];
+  if (report.staged.length) {
+    lines.push(`agy sign-in: staged the container-only credential from ${report.storeDir} (${report.staged.join(', ')})`);
+  } else if (report.rejected.length === 0) {
+    lines.push(`agy sign-in: no container-only credential at ${report.storeDir} yet; sign in inside the container once and it is saved for later bounded runs (HIVE_AGY_PERSIST_AUTH=1)`);
+  }
+  for (const rejection of report.rejected) lines.push(`agy sign-in: not staged - ${rejection}`);
+  return lines;
+}
+
+function syncBackLines(report) {
+  const lines = [];
+  if (report.synced.length) {
+    lines.push(`agy sign-in saved to ${report.storeDir} for later bounded runs (${report.synced.join(', ')})`);
+  } else if (report.rejected.length === 0) {
+    lines.push(`agy sign-in: nothing newer in the container to save to ${report.storeDir}`);
+  }
+  for (const rejection of report.rejected) lines.push(`agy sign-in: not saved - ${rejection}`);
+  return lines;
+}
+
+module.exports = {
+  AGY_AUTH_ALLOWLIST,
+  AGY_AUTH_MAX_BYTES,
+  stageAgyAuth,
+  syncBackAgyAuth,
+  stageLines,
+  syncBackLines,
+};
+
+if (require.main === module) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command !== '--stage' && command !== '--sync-back') {
+    process.stderr.write('usage: agy-backend.js --stage|--sync-back <store-dir> <staged-gemini-dir>\n');
+    process.exit(2);
+  }
+  const [storeDir, stageDir] = rest;
+  if (!storeDir || !stageDir) {
+    process.stderr.write(`usage: agy-backend.js ${command} <store-dir> <staged-gemini-dir>\n`);
+    process.exit(2);
+  }
+  let report;
+  try {
+    report = command === '--stage' ? stageAgyAuth(storeDir, stageDir) : syncBackAgyAuth(storeDir, stageDir);
+  } catch (err) {
+    process.stderr.write(`ERROR: ${err.message}\n`);
+    process.exit(1);
+  }
+  const lines = command === '--stage' ? stageLines(report) : syncBackLines(report);
+  process.stdout.write(`${lines.join('\n')}\n`);
+  process.exit(report.rejected.length ? 1 : 0);
+}
