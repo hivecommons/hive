@@ -81,7 +81,7 @@ var lookupNoProxyHost = func(host string) ([]netip.Addr, error) {
 }
 
 func agentNoProxy(conns []config.ConnectionConfig) string {
-	entries := []string{"127.0.0.1", "localhost", "::1"}
+	entries := strings.Split(loopbackNoProxy, ",")
 	add := func(e string) {
 		if !slices.Contains(entries, e) {
 			entries = append(entries, e)
