@@ -148,6 +148,135 @@ const AGE_MIN_UNIT = 60;
 const AGE_HOUR_UNIT = 3600;
 const AGE_DAY_UNIT = 86400;
 
+// ── Merge animation ──
+// A row that moved into the final (Merged) lane between two polls plays one
+// short, bounded flourish, then never again: a warm ring on the row (the
+// Activity Monitor's .cue-merged / cue-cap-glow) plus a brief brightness lift,
+// and a small "✓ merged" that rises and fades (its cue-flight glyph,
+// cut down to one line so it never covers a row). State, not timers, decides
+// what is fresh: the last-seen lane per repo#number lives at module scope, so
+// an unchanged poll or a re-render animates nothing, and a row first seen
+// already merged is silent. Reduced motion skips the whole effect. No new
+// dependency: the effect uses the Web Animations API the browser already has.
+let mergePrev = null; // null until the first payload; key → last lane index
+
+// hive-widget-merge:start
+const MERGE_FLASH_MS = 900; // the row's amber ring/wash (monitor sweep is ~900 ms)
+const MERGE_FLOURISH_MS = 600; // the "✓ merged" rise-and-fade
+const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
+
+function hiveWidgetReducedMotion() {
+  try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+}
+
+// A row's stable identity between polls: the same repo#number the payload and
+// the monitor use. An item without both is not tracked (and never animated).
+function hiveWidgetMergeKey(it) {
+  const repo = String((it && it.repo) || "");
+  const number = Number(it && it.number) || 0;
+  return repo && number > 0 ? repo + "#" + number : "";
+}
+
+// True when the item sits in the final lane: the payload's last lane index, or
+// (older hive) a laneName of "Merged".
+function hiveWidgetInMergedLane(it, lanes) {
+  const list = Array.isArray(lanes) ? lanes : [];
+  const lane = Number(it && it.lane);
+  if (list.length > 0) return Number.isFinite(lane) && lane === list.length - 1;
+  return String((it && it.laneName) || "").trim().toLowerCase() === MERGE_LANE_NAME;
+}
+
+// Pure: what one poll changes. prev is the last-seen key → lane map (null on
+// the first paint); items/lanes are the payload's. Returns { next, fresh }:
+// next is the map to remember, fresh the rows to animate exactly once —
+// {key, vanished}. A first paint, an unchanged lane and a newly-seen row all
+// yield no animation; a lane change into merged does, and (on a payload that
+// drops merged rows instead of pinning them) a pre-merge row that vanished
+// does. A truncated payload hides rows for reasons other than a merge, so it
+// never reads a disappearance as one. Reduced motion returns fresh empty.
+function hiveWidgetMergePlan(prev, items, lanes, opts) {
+  const reduced = !!(opts && opts.reducedMotion);
+  const truncated = !!(opts && opts.truncated);
+  const list = Array.isArray(items) ? items : [];
+  const laneCount = Array.isArray(lanes) ? lanes.length : 0;
+  const next = {};
+  const fresh = [];
+  for (const it of list) {
+    const key = hiveWidgetMergeKey(it);
+    if (!key) continue;
+    const lane = Number(it.lane) || 0;
+    next[key] = lane;
+    if (!prev) continue; // first paint: remember, never animate
+    if (!(key in prev)) continue; // first seen already merged: nothing moved
+    if (prev[key] === lane) continue; // unchanged poll
+    if (hiveWidgetInMergedLane(it, lanes) && !reduced) fresh.push({ key, vanished: false });
+  }
+  if (prev && !truncated && laneCount > 0) {
+    for (const key of Object.keys(prev)) {
+      if (key in next) continue;
+      if (hiveWidgetInMergedLane({ lane: prev[key] }, lanes)) continue; // it was already merged
+      if (!reduced) fresh.push({ key, vanished: true });
+    }
+  }
+  return { next, fresh };
+}
+// hive-widget-merge:end
+
+// Play one merge's effect: a ring on the row (or, for a row the payload has
+// already dropped, the card header), then a small "✓ merged" that rises from
+// the row's right edge and fades. Reads the DOM once, writes only fixed-
+// position paint properties, and lets the browser own the animation clock —
+// there is no timer and nothing left behind (the Animation removes its node
+// on finish). Rows are found by identity, not index, so a reordered list
+// still animates the row that merged.
+function animateMergedRow(key, palette) {
+  if (hiveWidgetReducedMotion()) return; // the preference wins even if it flipped mid-poll
+  let el = null;
+  const rows = document.querySelectorAll("[data-hive-merge-key]");
+  for (const row of rows) {
+    if (row.getAttribute("data-hive-merge-key") === key) { el = row; break; }
+  }
+  if (!el) el = document.querySelector("[data-hive-merge-header]");
+  if (!el) return;
+  let rect;
+  try { rect = el.getBoundingClientRect(); } catch (e) { return; }
+  if (typeof el.animate === "function") {
+    el.animate([
+      { boxShadow: `0 0 0 0 ${palette.warn}`, filter: "brightness(1)" },
+      { boxShadow: `0 0 0 2px ${palette.warn}`, filter: "brightness(1.35)", offset: 0.35 },
+      { boxShadow: "0 0 0 0 transparent", filter: "brightness(1)" },
+    ], { duration: MERGE_FLASH_MS, easing: "ease-out" });
+  }
+  const badge = document.createElement("span");
+  badge.textContent = "✓ merged";
+  badge.setAttribute("aria-hidden", "true");
+  badge.style.position = "fixed";
+  badge.style.left = Math.round(rect.right - 58) + "px";
+  badge.style.top = Math.round(rect.top) + "px";
+  badge.style.zIndex = "10000";
+  badge.style.pointerEvents = "none";
+  badge.style.color = palette.warn;
+  badge.style.font = "700 9px " + palette.font;
+  badge.style.opacity = "0";
+  document.body.appendChild(badge);
+  if (typeof badge.animate !== "function") { badge.remove(); return; }
+  const anim = badge.animate([
+    { opacity: 0, transform: "translateY(2px) scale(0.9)" },
+    { opacity: 1, transform: "translateY(-4px) scale(1.06)", offset: 0.3 },
+    { opacity: 0, transform: "translateY(-14px) scale(1)" },
+  ], { duration: MERGE_FLOURISH_MS, easing: "ease-out" });
+  anim.onfinish = () => { badge.remove(); };
+}
+
+// One frame after the render commits, play the fresh merges. requestAnimation-
+// Frame is a single deferred callback, not a timer that outlives the effect;
+// the fallback setTimeout(0) is the same one-shot.
+function scheduleMergeFlourish(fresh, palette) {
+  const run = () => { for (const f of fresh) animateMergedRow(f.key, palette); };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
+
 export const refreshFrequency = REFRESH_MS;
 
 const skinFetch = WIDGET_TOKEN
@@ -306,6 +435,18 @@ export const render = ({ output }) => {
   const hidden = Math.max(0, ((d && d.total) || 0) - items.length);
   // BP split is new; older hives report only the single backlog number.
   const haveSplit = d && typeof d.backlogIssues === "number" && typeof d.backlogPRs === "number";
+  // Compare this poll's lanes with the last one seen and animate each newly
+  // merged row once. mergePrev is module scope because render() runs fresh on
+  // every poll; a failed/offline poll (items empty) must not erase it, so only
+  // a real payload updates it.
+  if (fetchOk && online) {
+    const mergePlan = hiveWidgetMergePlan(mergePrev, items, lanes, {
+      reducedMotion: hiveWidgetReducedMotion(),
+      truncated: hidden > 0,
+    });
+    mergePrev = mergePlan.next;
+    if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
+  }
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: widgetWidth,
@@ -370,7 +511,7 @@ export const render = ({ output }) => {
 
   return (
     <div style={container} data-hive-widget>
-      <div style={header}>
+      <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
         {nh > 0 && (
@@ -422,7 +563,7 @@ export const render = ({ output }) => {
                 ? monitorHref(it)
                 : (it.repo && it.number ? `https://github.com/${it.repo}/issues/${it.number}` : null);
               return (
-                <div key={i} style={rowWrap}>
+                <div key={i} style={rowWrap} data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}>
                   <a
                     href={href || undefined}
                     target="_blank"

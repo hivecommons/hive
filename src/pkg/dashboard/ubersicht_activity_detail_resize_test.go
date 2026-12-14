@@ -232,4 +232,21 @@ func TestActivityDetailWidgetRendersHoldAndDecisions(t *testing.T) {
 	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
 		t.Error("activity-detail widget must not cap items client-side")
 	}
+
+	// The merge animation (#23905) survives the row restructure: its pure
+	// planner markers stay, the header keeps its vanish anchor, and the row
+	// wrapper carries the identity the animation looks up. Reduced motion is
+	// still honoured by the planner block itself.
+	for _, want := range []string{
+		"// hive-widget-merge:start",
+		"// hive-widget-merge:end",
+		"data-hive-merge-header",
+		"data-hive-merge-key={hiveWidgetMergeKey(it) || undefined}",
+		`querySelectorAll("[data-hive-merge-key]")`,
+		"prefers-reduced-motion: reduce",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget lost a merge-animation invariant %q", want)
+		}
+	}
 }
