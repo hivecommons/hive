@@ -1132,7 +1132,7 @@ func decisionCause(reason string) string {
 			if kind == prstage.LinkedIssueReasonHoldPrefix {
 				return "issue " + ref + ", which this PR closes, is on hold (`" + label + "`); remove `" + label + "` from " + ref + " to release this PR"
 			}
-			return "issue " + ref + ", which this PR closes, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
+			return "issue " + ref + ", which this PR works on, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
 		}
 	case reason == "":
 		return ""

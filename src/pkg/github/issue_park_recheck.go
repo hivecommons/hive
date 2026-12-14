@@ -525,6 +525,18 @@ const parkRelationMaxRefs = 10
 // another repository naming its own #N never reads as this issue.
 func parkRefersTo(body, prRepo, issueRepo string, number int) bool {
 	want := parkRefKey(issueRepo, number)
+	for _, key := range parkRelationRefs(body, prRepo) {
+		if key == want {
+			return true
+		}
+	}
+	return false
+}
+
+// parkRelationRefs returns the reference keys a PR body names after a
+// relation word, each clause read as parkRefersTo describes.
+func parkRelationRefs(body, prRepo string) []string {
+	var out []string
 	for _, line := range strings.Split(body, "\n") {
 		for _, loc := range parkRelationWordRE.FindAllStringIndex(line, -1) {
 			clause := line[loc[1]:]
@@ -535,14 +547,30 @@ func parkRefersTo(body, prRepo, issueRepo string, number int) bool {
 			if len(refs) > parkRelationMaxRefs {
 				continue
 			}
-			for _, key := range refs {
-				if key == want {
-					return true
-				}
-			}
+			out = append(out, refs...)
 		}
 	}
-	return false
+	return out
+}
+
+// RelatedIssueNumbers returns the issues in prRepo that a PR body names after
+// a relation word ("Implements the client side of #605", "Refs #12", "part
+// of #9", or a closing keyword), ascending and de-duplicated. A PR that only
+// refers to an issue still works on it, so a park on that issue applies to
+// the PR as well (hivecommons/hive#23793).
+func RelatedIssueNumbers(body, prRepo string) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, key := range parkRelationRefs(body, prRepo) {
+		repo, n, ok := splitParkRefKey(key)
+		if !ok || seen[n] || !strings.EqualFold(repo, strings.TrimSpace(prRepo)) {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // parkChanges lists what moved after start, oldest first: named items that

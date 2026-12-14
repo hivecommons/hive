@@ -1,0 +1,1 @@
+- A PR that refers to a parked issue without closing it ("Implements #605") is no longer merged by the hive or sent fix tasks; the author is told the issue is parked for a maintainer's decision ([#23793](https://github.com/hivecommons/hive/issues/23793)).
