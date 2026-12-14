@@ -61,6 +61,26 @@ type ReporterTrustConfig struct {
 	// ClankerRequestedAddendum is optional free text appended to the policy's
 	// explanation.
 	ClankerRequestedAddendum string `yaml:"clanker_requested_addendum,omitempty" json:"clanker_requested_addendum,omitempty"`
+	// ClankerRequestedAction is what the policy does with an unapproved
+	// author's PR: park (the default, today's behaviour), close or report.
+	// Read only while ClankerRequested is on. nil means park.
+	ClankerRequestedAction *string `yaml:"clanker_requested_action,omitempty" json:"clanker_requested_action,omitempty"`
+	// ClankerRequestedApprovedTiers is the contributor trust tier set that
+	// counts as approved (a tier approves only a contributor who has proven
+	// they own the GitHub login). nil means DefaultClankerApprovedTiers.
+	// A per-repository set replaces this one.
+	ClankerRequestedApprovedTiers *[]string `yaml:"clanker_requested_approved_tiers,omitempty" json:"clanker_requested_approved_tiers,omitempty"`
+	// ClankerRequestedApprovedUsers lists GitHub accounts approved regardless
+	// of association and tier, matched on ID so a rename keeps them approved.
+	// A repository's own entries add to this list.
+	ClankerRequestedApprovedUsers []ClankerApprovedUser `yaml:"clanker_requested_approved_users,omitempty" json:"clanker_requested_approved_users,omitempty"`
+	// ClankerRequestedCloseMessage overrides the built-in close notice.
+	// Empty means the built-in wording. Capped at
+	// MaxClankerRequestedMessageLen bytes.
+	ClankerRequestedCloseMessage string `yaml:"clanker_requested_close_message,omitempty" json:"clanker_requested_close_message,omitempty"`
+	// ClankerRequestedParkMessage overrides the built-in park notice the same
+	// way.
+	ClankerRequestedParkMessage string `yaml:"clanker_requested_park_message,omitempty" json:"clanker_requested_park_message,omitempty"`
 }
 
 // DefaultClankerRequestedLabel is the label for the clanker-requested policy
@@ -213,14 +233,21 @@ func (r ReporterTrustConfig) Equal(o ReporterTrustConfig) bool {
 		boolPtrEqual(r.Comment, o.Comment) &&
 		boolPtrEqual(r.ClankerRequested, o.ClankerRequested) &&
 		stringPtrEqual(r.ClankerRequestedLabel, o.ClankerRequestedLabel) &&
-		r.ClankerRequestedAddendum == o.ClankerRequestedAddendum
+		r.ClankerRequestedAddendum == o.ClankerRequestedAddendum &&
+		stringPtrEqual(r.ClankerRequestedAction, o.ClankerRequestedAction) &&
+		stringSlicePtrEqual(r.ClankerRequestedApprovedTiers, o.ClankerRequestedApprovedTiers) &&
+		equalClankerApprovedUsers(r.ClankerRequestedApprovedUsers, o.ClankerRequestedApprovedUsers) &&
+		r.ClankerRequestedCloseMessage == o.ClankerRequestedCloseMessage &&
+		r.ClankerRequestedParkMessage == o.ClankerRequestedParkMessage
 }
 
 // IsZero reports whether the block is entirely absent.
 func (r ReporterTrustConfig) IsZero() bool {
 	return r.Enabled == nil && len(r.TrustedAssociations) == 0 && len(r.TrustedLogins) == 0 && len(r.UntrustedRequireLabels) == 0 &&
 		r.AwaitingLabel == nil && r.Comment == nil &&
-		r.ClankerRequested == nil && r.ClankerRequestedLabel == nil && r.ClankerRequestedAddendum == ""
+		r.ClankerRequested == nil && r.ClankerRequestedLabel == nil && r.ClankerRequestedAddendum == "" &&
+		r.ClankerRequestedAction == nil && r.ClankerRequestedApprovedTiers == nil && len(r.ClankerRequestedApprovedUsers) == 0 &&
+		r.ClankerRequestedCloseMessage == "" && r.ClankerRequestedParkMessage == ""
 }
 
 // ValidateReporterTrust rejects association names GitHub never reports, so a
@@ -251,7 +278,72 @@ func ValidateReporterTrust(r ReporterTrustConfig) error {
 		return fmt.Errorf("reporter_trust.clanker_requested_addendum: %d bytes exceeds the %d-byte limit",
 			len(r.ClankerRequestedAddendum), MaxClankerRequestedAddendumLen)
 	}
+	if r.ClankerRequestedAction != nil {
+		if !knownClankerAction(*r.ClankerRequestedAction, KnownHiveClankerActions) {
+			return fmt.Errorf("reporter_trust.clanker_requested_action: %q is not one of %s (there is no hive-wide off; leave clanker_requested unset)",
+				*r.ClankerRequestedAction, joinClankerActions(KnownHiveClankerActions))
+		}
+	}
+	if r.ClankerRequestedApprovedTiers != nil && !clankerTierSetValid(*r.ClankerRequestedApprovedTiers) {
+		return fmt.Errorf("reporter_trust.clanker_requested_approved_tiers: unknown tier (one of %s; revoked never approves)",
+			strings.Join(KnownContributorTiers, ", "))
+	}
+	if err := clankerUsersValid(r.ClankerRequestedApprovedUsers); err != nil {
+		return fmt.Errorf("reporter_trust.%s", err)
+	}
+	for name, msg := range map[string]string{
+		"clanker_requested_close_message": r.ClankerRequestedCloseMessage,
+		"clanker_requested_park_message":  r.ClankerRequestedParkMessage,
+	} {
+		if len(msg) > MaxClankerRequestedMessageLen {
+			return fmt.Errorf("reporter_trust.%s: %d bytes exceeds the %d-byte limit",
+				name, len(msg), MaxClankerRequestedMessageLen)
+		}
+	}
 	return nil
+}
+
+func knownClankerAction(v string, set []ClankerAction) bool {
+	a := ClankerAction(strings.TrimSpace(v))
+	for _, k := range set {
+		if a == k {
+			return true
+		}
+	}
+	return false
+}
+
+func joinClankerActions(set []ClankerAction) string {
+	parts := make([]string, 0, len(set))
+	for _, a := range set {
+		parts = append(parts, string(a))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// stringSlicePtrEqual compares two optional slices: both unset, or both set
+// and identical. It is the pointer-to-slice counterpart of stringPtrEqual,
+// where nil (inherit) must differ from an explicitly empty slice.
+func stringSlicePtrEqual(a, b *[]string) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	return equalStringSlices(*a, *b)
+}
+
+func equalClankerApprovedUsers(a, b []ClankerApprovedUser) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func stringPtrEqual(a, b *string) bool {
