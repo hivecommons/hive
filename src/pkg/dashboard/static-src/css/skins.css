@@ -181,6 +181,18 @@
   font-size: var(--fs-xs);
 }
 
+/* An expired session (or a catalogue that could not be read) replaces the
+   misleading "no skins" row; the button is the recovery, not a dead end. */
+.skin-menu-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
 .skin-menu-footer {
   display: flex;
   gap: var(--sp-3);
