@@ -1230,6 +1230,13 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 		}
 
 		agentCfg := proc.Config
+		// Provenance for the getting-started gate: prefer the live effective
+		// config so an owner's pick is visible before the agent restarts, and
+		// fall back to the launch-time snapshot the process carries.
+		modelOwner, backendOwner := agentCfg.ModelOwner, agentCfg.BackendOwner
+		if current, ok := cfg.Agents[name]; ok {
+			modelOwner, backendOwner = current.ModelOwner, current.BackendOwner
+		}
 		var sandboxRun *FrontendSandboxRun
 		if agentCfg.SandboxEnabled(cfg.AgentSandbox) {
 			sr := sandboxRunHealth(proc, cadenceValue, agentCfg.OnDemand || onDemandSet[name], time.Now())
@@ -1282,6 +1289,8 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			NoCadence:       noCadence,
 			CLI:             cli,
 			Model:           model,
+			ModelOwner:      modelOwner,
+			BackendOwner:    backendOwner,
 			ReasoningEffort: agentCfg.ReasoningEffort,
 			Cadence:         cadence,
 			PinnedCli:       pinnedCli,
@@ -1596,6 +1605,8 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 		NoCadence:       noCadence,
 		CLI:             cli,
 		Model:           model,
+		ModelOwner:      agentCfg.ModelOwner,
+		BackendOwner:    agentCfg.BackendOwner,
 		ReasoningEffort: agentCfg.ReasoningEffort,
 		Cadence:         cadenceDisplay(cadenceValue),
 		Continuous:      agentCfg.ContinuousInMode(currentMode, cadenceValue),
