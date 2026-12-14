@@ -316,6 +316,12 @@ var claudeStaticModels = []string{
 // docs) and neither @github/copilot 1.0.121 nor the pinned 1.0.88 lists them.
 // gemini-3.8-flash, the latest Gemini Flash both versions list, replaces
 // gemini-2.5-pro; the GPT Luna ids above already cover o4-mini.
+// Refreshed 2026-12-14 (#23822): o3 was dropped because GitHub deprecated
+// GPT o3 in Copilot on 2025-10-23 (same retirement batch as o4-mini above;
+// GitHub Changelog 2025-10-23). @github/copilot 1.0.125's `help config` no
+// longer enumerates ids, so the changelog is the evidence. o3 stays in
+// copilotPinnedCLIModels, which bounds this list as a superset (as o4-mini
+// already does).
 // Every id here must also be in copilotPinnedCLIModels, which bounds it.
 var copilotStaticModels = []string{
 	"gpt-6.2-sol",
@@ -347,7 +353,6 @@ var copilotStaticModels = []string{
 	"claude-sonnet-4.5",
 	"claude-haiku-4.5",
 	"gemini-3.8-flash",
-	"o3",
 }
 
 // copilotPinnedCLIModels bounds the Copilot fallback and live lists (copilot
@@ -465,10 +470,13 @@ var bobStaticModels = []string{bobAutoModel}
 // models — Claude ids are rejected with a ChatGPT account ("model is not
 // supported when using Codex with a ChatGPT account"), so codex must never
 // fall through to the copilot list. The catalog is baked into the CLI binary
-// (per-CLI-version, not per-account); this snapshot matches codex 0.170.0
-// (captured 2026-11-18 from a live `codex app-server` model/list exchange with
-// no login; the 0.159.0 capture was #9804): visible ids in
-// picker order (GPT-6.2 Sol is the default; GPT-6.2 Astra arrived after
+// (per-CLI-version, not per-account); this snapshot matches codex 0.177.4
+// (captured 2026-12-14 via `codex debug models`, bundled catalog (#23822);
+// the 0.170.0 capture was 2026-11-18 from a live `codex app-server`
+// model/list exchange with no login; the 0.159.0 capture was #9804):
+// visible ids in
+// picker order (GPT-6.3 Astra is priority 1 in 0.177.4; GPT-6.2 Sol was the
+// default in 0.170.0; GPT-6.2 Astra arrived after
 // 0.167.0; GPT-6.1 Terra arrived in 0.165.0; GPT-6 Sol and Luna arrived in
 // 0.156.1, #8417), then the hidden ids — hidden entries are still valid
 // --model values (see orderCodexServedModels). gpt-5.2 and gpt-5.4-mini were
@@ -476,6 +484,7 @@ var bobStaticModels = []string{bobAutoModel}
 // and 0.159.0.
 // Keep in sync with CODEX_CLI_MODELS in static/index.html.
 var codexStaticModels = []string{
+	"gpt-6.3-astra",
 	"gpt-6.2-sol",
 	"gpt-6.2-astra",
 	"gpt-6.1-terra",
@@ -487,7 +496,7 @@ var codexStaticModels = []string{
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
 	"gpt-5.5",
-	// Hidden in the 0.170.0 picker but still valid --model values.
+	// Hidden in the 0.177.4 picker but still valid --model values.
 	"gpt-daybreak-blue-latest",
 	"gpt-daybreak-red-latest",
 	"codex-auto-review",
