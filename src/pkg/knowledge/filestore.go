@@ -637,6 +637,9 @@ func parseObsidianFile(content string, fallbackTitle string) (title string, body
 }
 
 func parseObsidianFileDetailed(content string, fallbackTitle string) parsedObsidianFile {
+	// A file saved with CRLF line endings or a byte order mark parses exactly
+	// like its LF twin, body included.
+	content = normalizeFactText(content)
 	parsed := parsedObsidianFile{title: fallbackTitle, body: content, factType: FactPattern, layer: LayerPersonal}
 	const noConfidenceSentinel = -1.0
 	parsed.confidence = noConfidenceSentinel

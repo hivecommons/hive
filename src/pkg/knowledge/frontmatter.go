@@ -20,6 +20,20 @@ func sanitizeFrontmatterValue(s string) string {
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
 
+// normalizeFactText returns a fact file's text as the frontmatter reader and
+// writer expect it: without a leading UTF-8 byte order mark and with CRLF line
+// endings turned into LF. Windows editors save both forms, and either one
+// hides the opening "---\n" from the parser. The frontmatter then goes unread:
+// the fact loads with the default type and state (an approved pattern, which
+// the public knowledge endpoint serves) and with the frontmatter text in its
+// body. Both parseObsidianFileDetailed and upsertFrontmatter start from this
+// text, so a file's line endings never decide whether its frontmatter is
+// found, and a lifecycle write updates the file's own block instead of adding
+// a second one above it.
+func normalizeFactText(content string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(content, "\uFEFF"), "\r\n", "\n")
+}
+
 // sanitizeFrontmatterList sanitizes each entry and joins them for embedding
 // inside a "[a, b, c]" inline frontmatter list. Commas inside an entry are
 // replaced so one entry cannot smuggle additional list items.
