@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -18,6 +19,10 @@ import (
 // PR's facts lazily, runs the pure decision (clanker_decision.go) and
 // carries the outcome out on GitHub. Every failure leaves the PR as it was:
 // an action the hive cannot explain is worse than one a later poll applies.
+
+// errClankerNoticeMarker is the sentinel for a rendered notice that lacks
+// its hive marker, which must never be posted.
+var errClankerNoticeMarker = errors.New("clanker-requested notice missing its hive marker")
 
 // ClankerModeEntries is the policy's per-repository state: when each
 // repository last entered close or report (the "already open" boundary),
@@ -404,6 +409,12 @@ func (c *Client) parkClankerPR(ctx context.Context, repo string, pr *gh.PullRequ
 		return labels
 	}
 	notice := clankerParkNotice(p, c.clankerLinkedIssues(pr, repo))
+	// The marker is the one-notice-per-PR guard: a notice without it would
+	// be posted again on every later evaluation.
+	if !strings.Contains(notice, ClankerRequestedNoticeMarker) {
+		c.warnClankerRequested("park notice missing marker", repo, number, errClankerNoticeMarker)
+		return labels
+	}
 	if err := c.EnsureIssueLabel(ctx, repo, p.Label, "ededed", "Parked until resubmitted through the ClankeR contributor relay"); err != nil {
 		c.warnClankerRequested("label ensure failed", repo, number, err)
 		return labels
@@ -458,6 +469,12 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 				return labels
 			}
 			notice := clankerCloseNotice(p, c.clankerLinkedIssues(pr, repo))
+			// Same guard as the park notice: the close marker is what keeps
+			// the re-close path silent.
+			if !strings.Contains(notice, ClankerRequestedCloseNoticeMarker) {
+				c.warnClankerRequested("close notice missing marker", repo, number, errClankerNoticeMarker)
+				return labels
+			}
 			if err := c.CreateIssueComment(ctx, repo, number, notice); err != nil {
 				c.warnClankerRequested("comment post failed", repo, number, err)
 				if added || facts.Labelled {
