@@ -543,8 +543,14 @@ type widgetActivityDetailItem struct {
 	Stage  int    `json:"stage"`
 	// PR is, on an issue row, the furthest-along PR drawn on that row (the
 	// one the monitor's stageTrackerSortKey anchors the row on); Stage, Lane
-	// and the age are then that PR's. 0 when the row's own item leads.
-	PR               int    `json:"pr,omitempty"`
+	// and the age are then that PR's. 0 when the row's own item leads, so a
+	// single item (an issue with no PR yet, or a PR with no nested issue)
+	// stays one entry.
+	PR int `json:"pr,omitempty"`
+	// PRTitle is the paired PR's title when PR is set — the second line the
+	// widget renders under the issue's own kind/number and title. Empty for
+	// an unpaired row. It is trimmed the same way as Title.
+	PRTitle          string `json:"prTitle,omitempty"`
 	Lane             int    `json:"lane"`
 	LaneName         string `json:"laneName"`
 	AgeSeconds       int64  `json:"ageSeconds"`
@@ -669,7 +675,10 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 // drawn on its issue's row is not a line of its own: the issue's line takes
 // the lane and age of its furthest such PR (as the monitor's
 // stageTrackerSortKey anchors it) and its needs-human flag, so folding the PR
-// never hides its ask. A truncating poll must never hide the asks either, so
+// never hides its ask. The paired PR's number and title ride along on the row
+// (PR / PRTitle) so the widget can draw both identities; a PR with no nested
+// issue stays a single row and never invents an issue pair. A truncating poll
+// must never hide the asks either, so
 // needs-human ordering comes before lane order.
 func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetActivityDetailItem {
 	rowIdx := stageTrackerRowIndices(tr.Items)
@@ -726,6 +735,7 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		}
 		if lead != it {
 			out.PR = lead.Number
+			out.PRTitle = widgetActivityDetailTitle(lead.Title)
 		}
 		since := lead.StageSince
 		if since == nil {
