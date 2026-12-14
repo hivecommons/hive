@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.205.0)
+
+### Added
+
+- The widget export now takes `widget=<name>` on every supported desktop: `GET /api/widget/export?widget=activity-detail` returns just that Übersicht widget's file, and `?target=kde|gnome&widget=cost` returns just that Linux widget's key, package and install command (add `format=zip` for the installable archive). Names resolve against the shipped `ubersichtwidget` and `linuxwidget` allowlists; an unknown name is a 400 that lists the shipped widgets, and the selection is validated before the token or key is minted, so a rejected request never rotates an existing widget token or creates a key. Omitting `widget` keeps the previous combined and per-panel exports, and the Linux `widgets=a,b|all` multi-widget form is unchanged.
+
+### Fixed
+
+- fix(hub): don't mark unassigned vllm-d slots red for the placeholder-org seed (#23868)
+- A kick is no longer withheld when a ref's pre-kick freshness check could not complete ([#23871](https://github.com/hivecommons/hive/issues/23871)). The confirming read is retried once, and a ref that still errors is kept with its freshness recorded as unknown (`kick ref unreadable: freshness unknown, kick allowed`) instead of being dropped, so one read error can no longer make the kick look like every ref failed the freshness check and file a `kick_freshness_withheld` self-report. Refs that genuinely resolved stale, closed or deferred are still dropped as before.
+
 ## 2026-12-14 (v6.204.0)
 
 ### Added

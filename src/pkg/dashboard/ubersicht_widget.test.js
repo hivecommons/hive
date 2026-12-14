@@ -81,3 +81,97 @@ test('every built-in skin resolves a complete palette', (t) => {
     }
   }
 });
+
+// ── activity-detail merge animation ──
+// The widget has no test harness of its own, so the same pattern the palette
+// test uses applies here: lift the pure merge planner out of the canonical
+// source by its markers and execute it. The planner is what decides whether a
+// poll animates, so these are the behaviours that matter: only a lane change
+// into the final merged lane is fresh; the first paint and an unchanged poll
+// are not; reduced motion is silent; and the duration is a named constant.
+const detailSource = fs.readFileSync(path.join(__dirname, 'ubersichtwidget', 'activity-detail.widget.jsx'), 'utf8');
+const MERGE_START = '// hive-widget-merge:start';
+const MERGE_END = '// hive-widget-merge:end';
+const mergeStartIdx = detailSource.indexOf(MERGE_START);
+const mergeEndIdx = detailSource.indexOf(MERGE_END);
+assert.ok(mergeStartIdx >= 0, 'activity-detail source carries the merge start marker');
+assert.ok(mergeEndIdx > mergeStartIdx, 'activity-detail source carries the merge end marker');
+const mergeBody = detailSource.slice(mergeStartIdx + MERGE_START.length, mergeEndIdx);
+assert.ok(mergeBody.indexOf('function hiveWidgetMergePlan') >= 0, 'the marked block defines hiveWidgetMergePlan');
+
+const mergeCtx = vm.createContext({ window: { matchMedia: () => ({ matches: false }) } });
+vm.runInContext(mergeBody + `
+this.hiveWidgetMergePlan = hiveWidgetMergePlan;
+this.hiveWidgetReducedMotion = hiveWidgetReducedMotion;
+this.MERGE_FLASH_MS = MERGE_FLASH_MS;
+this.MERGE_FLOURISH_MS = MERGE_FLOURISH_MS;
+`, mergeCtx);
+const mergePlan = mergeCtx.hiveWidgetMergePlan;
+
+const LANES = [0, 10, 20, 30, 50, 80, 100];
+const MERGED_LANE = LANES.length - 1;
+const item = (number, lane, extra) => Object.assign({ repo: 'hivecommons/hive', number, lane }, extra || {});
+const plan = (prev, items, opts) => mergePlan(prev, items, LANES, opts || {});
+
+// The planner runs in its own realm, so its arrays/objects do not share this
+// realm's prototypes; assert on values, not cross-realm deep equality.
+const freshKeys = (res) => res.fresh.map((f) => f.key);
+const freshVanished = (res) => res.fresh.map((f) => f.vanished);
+
+test('merge animation: first paint records lanes and animates nothing', () => {
+  const started = plan(null, [item(1, 3), item(2, MERGED_LANE)]);
+  assert.equal(started.fresh.length, 0, 'no animation on initial mount, even for a row already merged');
+  assert.equal(started.next['hivecommons/hive#1'], 3);
+  assert.equal(started.next['hivecommons/hive#2'], MERGED_LANE);
+});
+
+test('merge animation: an unchanged poll animates nothing', () => {
+  const first = plan(null, [item(1, 3), item(2, MERGED_LANE)]);
+  const again = plan(first.next, [item(1, 3), item(2, MERGED_LANE)]);
+  assert.equal(again.fresh.length, 0);
+});
+
+test('merge animation: a lane change into merged animates exactly once', () => {
+  const first = plan(null, [item(7, 5)]);
+  const moved = plan(first.next, [item(7, MERGED_LANE)]);
+  assert.equal(moved.fresh.length, 1);
+  assert.equal(moved.fresh[0].key, 'hivecommons/hive#7');
+  assert.equal(moved.fresh[0].vanished, false);
+  const after = plan(moved.next, [item(7, MERGED_LANE)]);
+  assert.equal(after.fresh.length, 0, 'the same merge never animates again');
+});
+
+test('merge animation: a change between pre-merge lanes does not animate', () => {
+  const first = plan(null, [item(8, 4)]);
+  const moved = plan(first.next, [item(8, 5)]);
+  assert.equal(moved.fresh.length, 0);
+});
+
+test('merge animation: a row first seen already merged does not animate', () => {
+  const first = plan(null, [item(9, 3)]);
+  const seenMerged = plan(first.next, [item(9, 3), item(10, MERGED_LANE)]);
+  assert.equal(seenMerged.fresh.length, 0);
+});
+
+test('merge animation: a pre-merge row that vanished counts once, unless truncated', () => {
+  const first = plan(null, [item(11, 4)]);
+  const gone = plan(first.next, [], { truncated: false });
+  assert.equal(freshKeys(gone).join(','), 'hivecommons/hive#11');
+  assert.equal(freshVanished(gone).join(','), 'true');
+  assert.equal(plan(first.next, [], { truncated: true }).fresh.length, 0, 'a truncated payload never reads as a merge');
+});
+
+test('merge animation: reduced motion skips every effect', () => {
+  const first = plan(null, [item(12, 5)]);
+  const moved = plan(first.next, [item(12, MERGED_LANE)], { reducedMotion: true });
+  assert.equal(moved.fresh.length, 0);
+  const gone = plan(first.next, [], { reducedMotion: true });
+  assert.equal(gone.fresh.length, 0);
+});
+
+test('merge animation: durations are named numeric constants', () => {
+  assert.ok(Number.isFinite(mergeCtx.MERGE_FLASH_MS) && mergeCtx.MERGE_FLASH_MS > 0, 'MERGE_FLASH_MS is a positive number');
+  assert.ok(Number.isFinite(mergeCtx.MERGE_FLOURISH_MS) && mergeCtx.MERGE_FLOURISH_MS > 0, 'MERGE_FLOURISH_MS is a positive number');
+  assert.match(detailSource, /const MERGE_FLASH_MS = \d+;/, 'the flash duration is declared as a named constant');
+  assert.match(detailSource, /const MERGE_FLOURISH_MS = \d+;/, 'the flourish duration is declared as a named constant');
+});
