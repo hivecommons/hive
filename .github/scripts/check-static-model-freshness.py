@@ -15,12 +15,14 @@ after a release-line cutover (#23822).
 Sources (all public, no auth):
   * OpenRouter GET https://openrouter.ai/api/v1/models. Used for:
       - the curated OpenRouter suggestions (crux/openrouter SuggestedModels and
-        DefaultModel), which ARE OpenRouter ids: a missing id is drift;
+        DefaultModel), which ARE OpenRouter ids: a missing id is VERIFIED drift
+        and keeps the tracking issue actionable;
       - the Claude, Gemini and OpenAI/Codex/Copilot static fallbacks, mapped
         onto their OpenRouter equivalents (anthropic/, google/, openai/). These
-        are NOT the CLIs' own catalogs, so a miss is a hint to look, and a
-        newer model in the same family that the static list lacks is reported
-        as "newer upstream".
+        are NOT the CLIs' own catalogs, so a miss or a newer same-family id is
+        a HINT: it needs the CLI's own catalog (which needs auth), so the
+        report lists it under "Needs a human check (not actionable)" and it
+        does not count as drift or keep the issue actionable (#23822).
   * npm registry (registry.npmjs.org/<pkg>/latest) for the CLIs that ship as
     npm packages: the latest published version, as context for whether a
     CLI release may have changed its model list since the snapshot.
@@ -449,7 +451,11 @@ def parse_args(argv):
 REPORT_INTRO = ("Weekly comparison of hive's static model lists against public sources. "
                 "Static lists are fallbacks: Claude, Copilot, Codex, Gemini, goose, agy and omp are probed live at runtime, "
                 "and agents on a gateway inherit the gateway's live `/v1/models` list.")
-REPORT_CLEAN = "No drift found against OpenRouter this week."
+REPORT_CLEAN = "No verified drift found against OpenRouter this week."
+REPORT_HINTS_HEADING = "Needs a human check (not actionable)"
+REPORT_HINTS = ("The OpenRouter comparison below is not the CLIs' own catalog: OpenRouter availability does not prove "
+                "CLI support, and a missing OpenRouter id may be a CLI-only alias. Check the CLI's own catalog before "
+                "changing a list. These hints do not count as drift and do not keep the tracking issue actionable.")
 REPORT_NOT_CHECKED = ("Needs auth or has no machine-readable list: the Claude CLI's `/v1/models` (OAuth), the Copilot SDK catalog, "
                       "the Codex app-server catalog, Kiro (pi), agy, omp, goose providers, bob. The Go unit test `TestStaticModelListsShape` still checks every list is "
                       "non-empty, duplicate-free and matches `static/index.html`.")
@@ -494,11 +500,17 @@ def npm_releases():
 
 
 def report_for_root(root, catalog, level="###"):
-    """(drift, sections) for one checkout, empty sections when it is clean.
+    """(verified_drift, sections) for one checkout, empty sections when clean.
+
+    `verified_drift` is True only for a gap the report can confirm from a
+    public, keyless source (currently OpenRouter's own catalog) or for a
+    checker failure. The CLI fallbacks are compared with OpenRouter as a hint
+    only: confirming those needs the CLI's own catalog, which needs auth, so
+    they go in a non-actionable section and do not set drift (#23822).
 
     `level` is the heading depth so a multi-line report can nest one branch's
-    drift sections under that branch's heading. The OpenRouter source is
-    optional: a line that retired `src/crux` still gets its CLI-list check.
+    sections under that branch's heading. The OpenRouter source is optional: a
+    line that retired `src/crux` still gets its CLI-list check.
     """
     def path(rel):
         # Keep the bare relative path for the working tree so callers that
@@ -507,7 +519,7 @@ def report_for_root(root, catalog, level="###"):
 
     cli_path = path(CLI_MODELS_GO)
     if not os.path.exists(cli_path):
-        return False, [f"{level} `{CLI_MODELS_GO}` not found\n\nThe checker could not read this checkout's static lists."]
+        return True, [f"{level} `{CLI_MODELS_GO}` not found\n\nThe checker could not read this checkout's static lists; the report did not run."]
     with open(cli_path, encoding="utf-8") as f:
         cli_src = f.read()
     or_path = path(OPENROUTER_GO)
@@ -517,6 +529,7 @@ def report_for_root(root, catalog, level="###"):
             or_src = f.read()
 
     sections = []
+    hints = []
     drift = False
     live_ids = {m.get("id", "") for m in catalog if m.get("id")}
     by_vendor = index_catalog(catalog)
@@ -533,20 +546,22 @@ def report_for_root(root, catalog, level="###"):
         for name, prefix in GO_LISTS.items():
             ids = [i for i in go_string_list(cli_src, name) if i not in ALIASES]
             if not ids:
+                drift = True
                 sections.append(f"{level} `{name}` could not be parsed\n\nThe checker found no ids; update the parser or the list.")
                 continue
             not_found, newer_keys = compare_list(ids, prefix, by_vendor)
             newer = {f"{vendor}/{key}" for vendor, key in newer_keys}
-            lines = []
+            list_hints = []
             if newer:
-                lines.append("Newer models of the same family on OpenRouter that the list lacks "
-                             "(check the CLI's own catalog before adding; OpenRouter availability does not imply CLI support):\n\n"
-                             + "\n".join(f"- `{n}`" for n in sorted(newer)))
+                list_hints.append("newer in the same family on OpenRouter: "
+                                  + ", ".join(f"`{n}`" for n in sorted(newer)))
             if not_found:
-                lines.append("Ids with no OpenRouter counterpart (may be CLI-only aliases; check the CLI's own catalog):\n\n" + "\n".join(f"- `{n}`" for n in sorted(not_found)))
-            if lines:
-                drift = True
-                sections.append(f"{level} `{name}` ({CLI_MODELS_GO})\n\n" + "\n\n".join(lines))
+                list_hints.append("no OpenRouter counterpart: "
+                                  + ", ".join(f"`{n}`" for n in sorted(not_found)))
+            if list_hints:
+                hints.append(f"- `{name}` ({CLI_MODELS_GO}): " + "; ".join(list_hints))
+    if hints:
+        sections.append(f"{level} {REPORT_HINTS_HEADING}\n\n{REPORT_HINTS}\n\n" + "\n".join(hints))
     return drift, sections
 
 
@@ -559,7 +574,11 @@ def render_report(roots, catalog, unavailable, versions):
     for label, root in roots:
         root_drift, sections = report_for_root(root, catalog, level)
         drift = drift or root_drift
-        text = "\n\n".join(sections) if sections else REPORT_CLEAN
+        if sections and not root_drift:
+            # Hints alone: say the verified check is clean, then show them.
+            text = "\n\n".join([REPORT_CLEAN] + sections)
+        else:
+            text = "\n\n".join(sections) if sections else REPORT_CLEAN
         body.append(f"### {label or root}\n\n{text}" if multi else text)
     if not body:
         body.append(REPORT_CLEAN)

@@ -56,9 +56,21 @@ var geminiStaticModels = []string{
 }
 """
 
-# A driftier line: o3 has no OpenRouter entry, and the catalog carries a newer
-# Astra than the Codex list does.
-DRIFT_GO = CLEAN_GO.replace('\t"gpt-5.4",', '\t"gpt-5.4",\n\t"o3",')
+# Hints only: o3 has no OpenRouter entry, and the catalog carries a newer
+# Astra than the Codex list does. Neither can be confirmed without the CLI's
+# own catalog, so neither counts as drift (#23822).
+HINT_GO = CLEAN_GO.replace('\t"gpt-5.4",', '\t"gpt-5.4",\n\t"o3",')
+
+# A verified gap: the curated OpenRouter suggestion is missing from the
+# catalog hive fetched, which is the source of truth for an OpenRouter id.
+MISSING_SUGGESTION_OR_GO = """package openrouter
+
+const DefaultModel = "deepseek/deepseek-v4.1-flash"
+
+var SuggestedModels = []SuggestedModel{
+\t{ID: "deepseek/deepseek-v5-retired", Label: "Retired"},
+}
+"""
 
 NEWER_CATALOG = CATALOG + [{"id": "openai/gpt-6.3-astra"}]
 OPENROUTER_GO = """package openrouter
@@ -135,18 +147,34 @@ class ReportForRoot(Base):
         self.assertFalse(drift)
         self.assertEqual(sections, [])
 
-    def test_drift_reports_missing_and_newer_ids_and_skips_aliases(self):
-        root = self.tree("drift", DRIFT_GO)
+    def test_unverified_hints_are_reported_but_do_not_set_drift(self):
+        root = self.tree("hints", HINT_GO)
         drift, sections = freshness.report_for_root(root, NEWER_CATALOG)
         text = "\n".join(sections)
-        self.assertTrue(drift)
+        self.assertFalse(drift, "an OpenRouter hint is not verified CLI support")
+        self.assertIn(freshness.REPORT_HINTS_HEADING, text)
         self.assertIn("copilotStaticModels", text)
-        self.assertIn("- `o3`", text)
+        self.assertIn("`o3`", text)
         self.assertIn("codexStaticModels", text)
-        self.assertIn("openai/gpt-6-3-astra", text)
+        self.assertIn("`openai/gpt-6-3-astra`", text)
         # Bare CLI aliases are the CLI's own, never compared.
         for alias in ("`auto`", "`pro`"):
             self.assertNotIn(alias, text)
+
+    def test_missing_curated_openrouter_suggestion_is_verified_drift(self):
+        root = self.tree("verified", CLEAN_GO, or_go=MISSING_SUGGESTION_OR_GO)
+        drift, sections = freshness.report_for_root(root, CATALOG)
+        text = "\n".join(sections)
+        self.assertTrue(drift, "an OpenRouter id missing from OpenRouter is verified drift")
+        self.assertIn("OpenRouter suggestions no longer in the catalog", text)
+        self.assertIn("deepseek/deepseek-v5-retired", text)
+        self.assertNotIn(freshness.REPORT_HINTS_HEADING, text)
+
+    def test_unparseable_list_is_verified_drift(self):
+        root = self.tree("empty-list", CLEAN_GO.replace("\t\"gpt-5.4\",\n", ""))
+        drift, sections = freshness.report_for_root(root, CATALOG)
+        self.assertTrue(drift)
+        self.assertIn("could not be parsed", "\n".join(sections))
 
     def test_missing_openrouter_source_skips_suggestions_without_failing(self):
         root = self.tree("no-crux", CLEAN_GO, or_go=None)
@@ -154,11 +182,11 @@ class ReportForRoot(Base):
         self.assertFalse(drift)
         self.assertNotIn("OpenRouter suggestions", "\n".join(sections))
 
-    def test_missing_cli_models_is_reported(self):
+    def test_missing_cli_models_is_reported_as_drift(self):
         root = os.path.join(self.tmp.name, "empty")
         os.makedirs(root)
         drift, sections = freshness.report_for_root(root, CATALOG)
-        self.assertFalse(drift)
+        self.assertTrue(drift, "a checker that cannot read the list did not run")
         self.assertIn(freshness.CLI_MODELS_GO, sections[0])
 
 
@@ -174,13 +202,22 @@ class RenderReport(Base):
 
     def test_each_release_line_gets_its_own_section(self):
         clean = self.tree("v6", CLEAN_GO)
-        drift = self.tree("v5", DRIFT_GO)
+        drift = self.tree("v5", CLEAN_GO, or_go=MISSING_SUGGESTION_OR_GO)
         got_drift, text = freshness.render_report(
             [("v5", drift), ("v6", clean)], CATALOG, "", ["- claude: `x` latest `1`"])
         self.assertTrue(got_drift)
         self.assertIn("## Static model list freshness (v5, v6)", text)
-        self.assertIn("### v5\n\n#### `copilotStaticModels`", text)
+        self.assertIn("### v5\n\n#### OpenRouter suggestions no longer in the catalog", text)
         self.assertIn("### v6\n\n" + freshness.REPORT_CLEAN, text)
+
+    def test_hints_only_is_not_drift_and_is_labelled_non_actionable(self):
+        hints = self.tree("hints", HINT_GO)
+        clean = self.tree("clean", CLEAN_GO)
+        got_drift, text = freshness.render_report(
+            [("v5", hints), ("v6", clean)], NEWER_CATALOG, "", [])
+        self.assertFalse(got_drift)
+        self.assertIn("### v5\n\n" + freshness.REPORT_CLEAN, text)
+        self.assertIn(freshness.REPORT_HINTS_HEADING, text)
 
     def test_all_clean_is_no_drift(self):
         one = self.tree("a", CLEAN_GO)
