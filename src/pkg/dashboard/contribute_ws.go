@@ -110,6 +110,10 @@ type ContributorConnection struct {
 	session         string
 	model           string
 	reasoningEffort string
+	// fusionTier is the Copilot Fusion tier the relay reported (#23915),
+	// sanitized at auth and refreshed on task_progress. It signs the
+	// attribution trailer; empty when unreported. Display metadata only.
+	fusionTier string
 	// reasoningEffortSource is the provenance of reasoningEffort (#22390,
 	// #22397): explicit_override, observed, inferred_default or unknown,
 	// sanitized at auth and refreshed on task_progress so a mid-session
@@ -711,6 +715,11 @@ type WSMessage struct {
 	// exactly the previous single-session behavior. Sanitized/bounded before use.
 	Session         string `json:"session,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// FusionTier is the effective Copilot Fusion tier (high, max, ...) a
+	// relay running model=auto reports (#23915). Optional and additive on
+	// auth_response and task_progress; an older relay omits it and an older
+	// hub ignores it. Never a reasoning effort.
+	FusionTier string `json:"fusion_tier,omitempty"`
 	// ReasoningEffortSource is the PROVENANCE of ReasoningEffort
 	// (hivecommons/hive#22390, hub child #22397): explicit_override,
 	// observed, inferred_default, or unknown. Optional and additive on
@@ -2552,6 +2561,7 @@ func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *Cont
 		Backend:       contributor.cliBackend,
 		Model:         ghpkg.RequestedModel(contributor.cliBackend, contributor.model),
 		Effort:        contributor.reasoningEffort,
+		FusionTier:    contributor.fusionTier,
 		AdvisorModel:  contributor.advisorModel,
 		AdvisorEffort: contributor.advisorEffort,
 	}
@@ -3966,6 +3976,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		session:               sanitizeSessionLabel(msg.Session),
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
+		fusionTier:            sanitizeCapabilityField(sanitizeString(msg.FusionTier)),
 		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
 		modelSource:           profile.ModelSource,
 		resolvedModel:         profile.ResolvedModel,
@@ -5461,6 +5472,9 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// it, so the live record and profile never hold an effort whose
 		// source is a stale earlier report. Absent or unrecognized is
 		// unknown, the same rule as auth.
+		if tier := sanitizeCapabilityField(sanitizeString(msg.FusionTier)); tier != "" {
+			s.contributor.fusionTier = tier
+		}
 		reportedEffortSource := sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
 		s.contributor.reasoningEffortSource = reportedEffortSource
 		if s.contributor.profile != nil {
