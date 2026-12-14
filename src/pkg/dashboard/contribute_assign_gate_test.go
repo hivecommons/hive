@@ -243,6 +243,41 @@ func TestAssignGate_NoGitHubClientReportsAppNotInstalled(t *testing.T) {
 	}
 }
 
+// The same no-client pass must not end the round: a Forgejo candidate
+// later in the same pass is still assigned. The GitHub candidate is the
+// contributor's own work so the own-first ordering reads it first; its
+// read fails wholesale with ErrNoGitHubClient, and selection continues
+// to the Forgejo candidate instead of answering app_not_installed.
+func TestAssignGate_NoGitHubClientForgejoCandidateStillAssigned(t *testing.T) {
+	hub, s := covK2Hub(t)
+	forgejoSelectionConfig(t, s)
+	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: gateRepo, Forge: config.ForgeGitHub},
+		{Repo: "myorg/review", Forge: config.ForgeForgejo},
+	}
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{
+		{Name: "repo1", Full: gateRepo, ActionableIssues: []any{intgIssue(gateHeldIssue, "work", "mixedworker", nil)}},
+		{Name: "review", Full: "myorg/review", ActionableIssues: []any{intgIssue(638, "forgejo work", "someone", nil)}},
+	}}
+	s.statusMu.Unlock()
+
+	fake := &fakeAssignGate{errs: map[int]error{gateHeldIssue: fmt.Errorf("GitHub live issue gate unavailable for %s: %w", gateRepo, ghpkg.ErrNoGitHubClient)}}
+	hub.assignGate = fake.read
+
+	conn := lockScopeConn(hub, "mixedworker", "c-mixed")
+	conn.capabilities = &ContributorCapabilities{RelayCapabilities: []string{"forgejo_contributor_v1"}}
+	ackScope(conn, 1, repoScopeModeSelected, "github/github.com/"+gateRepo, "forgejo/code.example.com/myorg/review")
+
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_assign" || msg.Repo != "myorg/review" || msg.Number != 638 || msg.Forge != config.ForgeForgejo {
+		t.Fatalf("selectTask = %+v, want the Forgejo candidate assigned in the same pass", msg)
+	}
+	if fake.readCount(gateHeldIssue) != 1 {
+		t.Fatalf("GitHub candidate read %d times, want 1 (read first, then refused wholesale)", fake.readCount(gateHeldIssue))
+	}
+}
+
 // A skip label added since the snapshot (live labels) refuses as well.
 func TestAssignGate_LiveSkipLabelRefuses(t *testing.T) {
 	hub, s := covK2Hub(t)

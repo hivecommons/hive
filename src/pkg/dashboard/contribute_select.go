@@ -1819,7 +1819,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"repo", cand.repoFull, "number", cand.number, "reason", reason)
 	}
 	if chosenIdx < 0 {
-		if chosenIdx == -1 && noGitHubClient {
+		if noGitHubClient {
 			org, installURL := h.appOrgAndInstallURL()
 			msg := h.taskUnavailable(taskUnavailableAppNotInstalled)
 			msg.Message = appNotInstalledMessage(org, installURL)
