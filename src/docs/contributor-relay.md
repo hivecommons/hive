@@ -1802,14 +1802,43 @@ project:
       clanker_requested: true                       # default: false
       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+      clanker_requested_action: park                # park (default) | close | report
+      clanker_requested_approved_tiers:             # default: [trusted, merger, advisor]
+        - trusted
+      clanker_requested_approved_users:             # optional; matched on account ID
+        - id: 1234567                               # survives a GitHub rename
+          login: someone
+      clanker_requested_close_message: ""           # optional; max 4000 bytes
+      clanker_requested_park_message: ""            # optional; max 4000 bytes
 ```
+
+A repository can override the hive-wide settings under `repo_policies`:
+
+```yaml
+project:
+  repo_policies:
+    - repo: owner/name
+      clanker_requested_action: close               # off | park | close | report
+      clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set
+      clanker_requested_approved_users:             # adds to the hive-wide list
+        - id: 7654321
+          login: maintainer
+      clanker_requested_close_message: ""           # optional per-repo override
+      clanker_requested_park_message: ""            # optional per-repo override
+```
+
+There is no hive-wide `off`: leave `clanker_requested` false instead. A per-repository `off` switches the policy off for that repository alone.
 
 While it is on:
 
 - **Issues.** The one-shot reporter-trust wait comment on an untrusted reporter's issue gains a paragraph that links [Basic setup](#basic-setup) and says the issue will be offered to their relay once connected.
-- **PRs.** An open PR from an untrusted author that did not come through the relay (no contributor claim for that author, and not App-authored) gets the configured label within one scanner tick. The PR then shows as held, and Hive posts a one-shot notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label. New parkings are capped per poll, so switching the policy on does not label a whole PR backlog at once.
-- **Human override.** Removing the label releases the PR permanently: once anyone other than the Hive App has removed it, Hive never re-applies it to that PR.
-- **Addendum.** `clanker_requested_addendum` is appended to both the issue comment and the PR notice.
+- **PRs.** An open PR from an author not approved for that repository, which did not come through the relay (no contributor claim for that author, and not App-authored), gets the configured label within one scanner tick. New parkings are capped per poll, so switching the policy on does not label a whole PR backlog at once.
+- **What `park` does.** The PR shows as held and Hive posts a one-shot notice saying it is parked until it is resubmitted through the relay or a maintainer removes the label.
+- **What `close` does.** Hive posts one close notice, then closes the PR through the gated write-back path. A notice that fails to post rolls the close back, so nothing is closed without its notice. An automatic close is never repeated with a second notice, and closes are capped at 60 per repository per hour; beyond that a PR is parked instead. Only PRs opened after the repository entered `close` are closed. PRs already open at that moment are left alone, so enabling the mode does not sweep a backlog.
+- **What `report` does.** The policy changes nothing on GitHub; Hive records what `close` would have closed in its audit log, so an operator can preview the decision before turning `close` on.
+- **Approval.** An author is approved for a repository if any one source says so: GitHub's trusted-reporter association (unchanged), a verified contributor tier in `clanker_requested_approved_tiers`, or an account in `clanker_requested_approved_users`. A revoked contributor never approves, and a contributor profile that has not proven its login never approves. Relay PRs and bot accounts are never parked or closed.
+- **Human override.** Removing the label releases the PR permanently: once anyone other than the Hive App has removed it, Hive never re-applies it to that PR. A maintainer who reopens a PR the policy closed also releases it.
+- **Addendum.** `clanker_requested_addendum` is appended to both the issue comment and the PR notices. The close and park notices accept the `{linked_issues}` and `{relay_setup_url}` placeholders; the linked-issue line is dropped when the PR closes no issue.
 
 See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs) for how this relates to trust tiers.
 
