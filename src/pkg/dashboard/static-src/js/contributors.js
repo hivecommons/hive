@@ -348,6 +348,16 @@
       }).join('');
     }
 
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
+    }
+
     // The holds that keep this contributor from being offered any task right
     // now because their provider account is out of quota (quota_holds on
     // GET /api/contributors), one row per relay session; the reported reason
@@ -446,6 +456,7 @@
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">

@@ -391,6 +391,12 @@ type ContributorCapabilities struct {
 	// credential and backend fields it is DISPLAY-ONLY: task selection and
 	// admission never read it (ContributorCanRunTask ignores it).
 	IsolationClass string `json:"isolation_class,omitempty"`
+	// CanUpdateWorkflows reports whether the relay's GitHub token carries the
+	// workflow scope, which pushing a branch that touches .github/workflows/
+	// (or syncing a fork that is behind on such a file) needs (#23930). Nil
+	// means the relay cannot tell, e.g. a fine-grained token. Display-only:
+	// routing never reads it.
+	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 	// Pi readiness is a four-stage, machine-readable declaration (#5039). Auth
 	// deliberately distinguishes configured_unverified from verified: a key or
 	// auth-file entry is configuration, not proof that a provider accepted it.
@@ -434,7 +440,7 @@ func (c ContributorCapabilities) IsZero() bool {
 		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.CredentialType == "" &&
 		c.IsolationClass == "" && len(c.RelayCapabilities) == 0 && c.MaxParallelFixes == 0 &&
 		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == "" &&
-		c.Eval == nil
+		c.Eval == nil && c.CanUpdateWorkflows == nil
 }
 
 // capabilityFieldMaxLen bounds each declared capability field the hub is willing
@@ -484,7 +490,16 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		PiInvocation:         sanitizeCapabilityField(c.PiInvocation),
 		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
 		Eval:                 sanitizedEvalDeclaration(c.Eval),
+		CanUpdateWorkflows:   copyBoolPtr(c.CanUpdateWorkflows),
 	}
+}
+
+func copyBoolPtr(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
 
 // maxParallelFixesCeiling bounds the relay-declared fix-session count before
@@ -747,10 +762,11 @@ func ContributorCanRunTask(caps *ContributorCapabilities, cliBackend string, req
 	if req.IsZero() || caps == nil {
 		return true
 	}
-	// The isolation class is display-only (#12200): a declaration that carries
+	// The isolation class (#12200) and the workflow scope (#23930) are display-only: a declaration that carries
 	// only it is still "declared nothing" for the fit decision.
 	fit := *caps
 	fit.IsolationClass = ""
+	fit.CanUpdateWorkflows = nil
 	if fit.IsZero() {
 		return true
 	}

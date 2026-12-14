@@ -613,9 +613,18 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -892,9 +901,18 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     if gh auth status &>/dev/null; then
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Already authenticated as: ${GH_USER}"
+      # hivecommons/hive#23930: without the workflow scope GitHub refuses to
+      # push a branch, or sync a fork, that carries upstream workflow changes.
+      GH_SCOPES=$(gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes: *//p')
+      if [[ -n "$GH_SCOPES" && ",${GH_SCOPES// /}," != *",workflow,"* ]]; then
+        echo "WARNING: your GitHub token has no 'workflow' scope. When upstream changes a"
+        echo "         file in .github/workflows/, GitHub refuses to sync your fork or push"
+        echo "         your branch, and those tasks fail. Add it with:"
+        echo "           gh auth refresh -h github.com -s workflow"
+      fi
     else
       echo "Logging into GitHub..."
-      gh auth login --web --scopes "repo,read:org"
+      gh auth login --web --scopes "repo,read:org,workflow"
       GH_USER=$(gh api user --jq '.login' 2>/dev/null || echo "")
       echo "Authenticated as: ${GH_USER}"
     fi
@@ -909,7 +927,7 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
     GH_TOKEN=$(gh auth token 2>/dev/null || echo "")
     if [[ -z "$GH_USER" || -z "$GH_TOKEN" ]]; then
       echo "ERROR: could not read your GitHub identity or token from gh."
-      echo "  Try: gh auth login --web --scopes 'repo,read:org'"
+      echo "  Try: gh auth login --web --scopes 'repo,read:org,workflow'"
       exit 1
     fi
     # gh-auth.env is the second file contribute-hive hard-requires, and nothing
