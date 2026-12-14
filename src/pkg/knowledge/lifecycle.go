@@ -235,7 +235,11 @@ func (s *FileStore) rewriteFrontmatter(slug string, kv map[string]string) error 
 
 // upsertFrontmatter sets (or, for empty values, removes) top-level keys in a
 // markdown file's YAML frontmatter, creating the block when absent. Keys are
-// written in sorted order when appended so output is deterministic.
+// written in sorted order when appended so output is deterministic. The text
+// goes through normalizeFactText first, as it does when a fact is parsed, so
+// a file saved with CRLF line endings or a byte order mark has its own block
+// updated rather than gaining a second block above it; the result has LF line
+// endings and no byte order mark.
 func upsertFrontmatter(content string, kv map[string]string) string {
 	keys := make([]string, 0, len(kv))
 	for k := range kv {
@@ -243,6 +247,7 @@ func upsertFrontmatter(content string, kv map[string]string) string {
 	}
 	sort.Strings(keys)
 
+	content = normalizeFactText(content)
 	var lines []string
 	body := content
 	if strings.HasPrefix(content, "---\n") {
