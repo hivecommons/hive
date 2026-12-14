@@ -964,9 +964,9 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		if kind, issue, label, ok := prstage.ParseLinkedIssueReason(reason); ok {
 			ref := "#" + strconv.Itoa(issue)
 			if kind == linkedIssueReasonHoldPrefix {
-				return "issue " + ref + ", which this PR closes, is on hold (`" + label + "`); remove `" + label + "` from " + ref + " to release this PR"
+				return "issue " + ref + " is on hold (`" + label + "`); remove `" + label + "` from " + ref + " to release this PR"
 			}
-			return "issue " + ref + ", which this PR closes, is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
+			return "issue " + ref + " is parked for a decision (`" + label + "`); once it is decided, remove `" + label + "` from " + ref + " to release this PR"
 		}
 	case reason == autoMergeReasonMergeRefusedReview:
 		return "GitHub refused the merge: branch protection requires an approving review from someone with write access, and the Hive App cannot give it. A GitHub **Approve** review on this head (or an App bypass in the branch rules) lets the hive merge it; the hive retries once GitHub reports the PR unblocked, or within 30 minutes"

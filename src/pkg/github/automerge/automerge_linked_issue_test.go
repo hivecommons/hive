@@ -459,6 +459,183 @@ func TestLinkedIssueDecisionCauseNamesIssueAndLabel(t *testing.T) {
 	}
 }
 
+// A PR that references (not closes) a parked issue must not be treated as
+// ordinary work (hivecommons/hive#23793): the body says "Implements #42", so
+// GitHub's closingIssuesReferences is empty and the park on #42 was never
+// read. The contributor lane, admitting the author from the registry exactly
+// as the reported PR was admitted, must refuse with the same linked-issue
+// reason a closing PR gets, and the stage derivation must park the PR at
+// 085 — never return it to the contributor at 072, which is where the fix
+// queue is fed.
+func TestContributorLaneReferencedParkedIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		issue      linkedIssue
+		wantReason string
+		wantMerges int
+	}{
+		{name: "implements parked stage/045", body: "Implements the widget side of #42\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
+		{name: "refs parked needs-human", body: "Refs #42\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"Needs-Human"}}, wantReason: "linked-issue:needs-decision:#42:Needs-Human"},
+		{name: "implements held issue", body: "Implements #42\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"hold"}}, wantReason: "linked-issue:hold:#42:hold"},
+		{name: "closes parked issue keeps existing behaviour", body: "Fixes #42\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
+		{name: "implements unparked issue merges", body: "Implements #42\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"bug"}}, wantMerges: 1},
+		{name: "topical mention of parked issue merges", body: "Unlike #42, this stays small.\n\nSome change.", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantMerges: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			front, srv := newLinkedIssueFrontFor(t, api.URL, tc.issue)
+			defer srv.Close()
+			front.setBody(tc.body)
+
+			policy := defaultContributorLanePolicy()
+			policy.RegistryTiersSufficient = true
+			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
+				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
+				ContributorSoak:         soakedTracker(clock),
+			})
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			if fx.merges != tc.wantMerges {
+				t.Fatalf("merges = %d, want %d", fx.merges, tc.wantMerges)
+			}
+			if tc.wantReason == "" {
+				return
+			}
+			// Parked: the stage is the maintainer's 085, never the
+			// contributor's 072, so no nudge comment and no fix-queue
+			// task is ever dispatched for this head.
+			obs := stageObservation{Lane: stageLaneContributor, Reason: reason, HeadSHA: "sha7"}
+			verdict := classifyStage(obs)
+			if verdict.Stage != stagelabels.NeedsDecision {
+				t.Fatalf("stage = %v, want %v (needs-decision, not returned-to-contributor)", verdict.Stage, stagelabels.NeedsDecision)
+			}
+			route, _ := engine.routeHuman(context.Background(), NewStageTracker(), "acme/widget#7", obs, verdict.Stage, time.Now())
+			text := strings.Join(route.Reasons, " ")
+			if !strings.Contains(text, "#42") || (!strings.Contains(text, "parked for a decision") && !strings.Contains(text, "on hold")) {
+				t.Fatalf("route reasons = %q, want one naming #42 held or parked", text)
+			}
+		})
+	}
+}
+
+// The referenced-issue park also stops the other merge lanes at merge time,
+// and a held issue in another repository named the same way is never read.
+func TestReferencedParkedIssueBlocksMergeLanes(t *testing.T) {
+	const body = "Implements #42\nImplements acme/other#9\n\nSome change."
+	const wantReason = "linked-issue:needs-decision:#42:stage/045-needs-decision"
+	parked := linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}
+
+	check := func(t *testing.T, front *linkedIssueFront, reason string, err error, merges int) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if reason != wantReason {
+			t.Fatalf("reason = %q, want %q", reason, wantReason)
+		}
+		if merges != 0 {
+			t.Fatalf("merges = %d, want 0", merges)
+		}
+		if got := front.readsOf("acme/widget#42"); got != 1 {
+			t.Fatalf("referenced issue reads = %d, want 1", got)
+		}
+		if got := front.readsOf("acme/other#9"); got != 0 {
+			t.Fatalf("cross-repo issue reads = %d, want 0", got)
+		}
+	}
+
+	t.Run("self-authored", func(t *testing.T) {
+		merges := 0
+		api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+		defer api.Close()
+		front, srv := newLinkedIssueFrontFor(t, api.URL, parked)
+		defer srv.Close()
+		front.setBody(body)
+		c := newAutoMergeSweepClient(srv.URL)
+		_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+		check(t, front, reason, err, merges)
+	})
+
+	t.Run("trusted-author", func(t *testing.T) {
+		fx := trustedSweepFixture{}
+		api := newTrustedSweepAPI(t, &fx)
+		defer api.Close()
+		front, srv := newLinkedIssueFrontFor(t, api.URL, parked)
+		defer srv.Close()
+		front.setBody(body)
+		policy := TrustedAuthorPolicy{Enabled: true, RequireRole: "merger"}
+		engine := newTrustedSweepEngine(srv.URL, policy, Options{})
+		_, reason, err := engine.trySweepTrustedAuthorPR(context.Background(), "widget", "acme", "widget", 7, policy)
+		check(t, front, reason, err, fx.merges)
+	})
+
+	t.Run("queued", func(t *testing.T) {
+		var merged []int
+		api := newAutoMergeSweepAPI(t, hgithub.AutoMergeQueuedLabel, []sweepPR{{
+			number:          7,
+			author:          "alice",
+			queuedBy:        "bob",
+			label:           true,
+			mergeableState:  "clean",
+			statusState:     "success",
+			checkStatus:     "completed",
+			checkConclusion: "success",
+		}}, &merged)
+		defer api.Close()
+		front, srv := newLinkedIssueFrontFor(t, api.URL, parked)
+		defer srv.Close()
+		front.setBody(body)
+		c := newAutoMergeSweepClient(srv.URL)
+		_, reason, err := c.trySweepQueuedPR(context.Background(), "widget", "acme", "widget", 7, hgithub.AutoMergeQueuedLabel)
+		check(t, front, reason, err, len(merged))
+	})
+}
+
+// referencedParkIssues reads the reference idioms a body uses to say it
+// works on an issue without closing it, and leaves closing references and
+// topical mentions alone.
+func TestReferencedParkIssues(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want []int
+	}{
+		{body: "Implements the widget side of #605", want: []int{605}},
+		{body: "Implements #42", want: []int{42}},
+		{body: "Implements #42, #43 and #44", want: []int{42, 43, 44}},
+		{body: "Refs #42", want: []int{42}},
+		{body: "Part of #42", want: []int{42}},
+		{body: "Addresses the widget in #42", want: []int{42}},
+		{body: "Implements acme/widget#42", want: []int{42}},
+		{body: "Implements acme/other#9"},
+		{body: "Fixes #42"},
+		{body: "Fixes #42. Refs #43", want: []int{43}},
+		{body: "see #42 for background"},
+		{body: "Unlike #42, this stays small."},
+		{body: "Implements #42. Implements #42 again.", want: []int{42}},
+		{body: "Refs &#8203;42"},
+		{body: ""},
+	} {
+		got := referencedParkIssues(tc.body, "acme/widget")
+		if len(got) != len(tc.want) {
+			t.Fatalf("referencedParkIssues(%q) = %v, want %v", tc.body, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("referencedParkIssues(%q) = %v, want %v", tc.body, got, tc.want)
+			}
+		}
+	}
+}
+
 // A person who answers the park on the closing PR, rather than on the issue,
 // releases the linked-issue park for that PR's head (hivecommons/hive#22569):
 // a recorded `/hive decision approve` on the current head lets the PR merge,

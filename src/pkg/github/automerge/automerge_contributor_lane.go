@@ -1634,6 +1634,15 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	if claim.admittedByAutoPromotion() {
 		c.info("contributor-lane admitted", "repo", displayRepo, "pr", number, "author", author, "reason", "contributor-lane:auto-promoted", "merged_prs", claim.AutoPromoted, "scope", contributorAutoPromotionScopeName(claim.AutoPromotedHiveWide), "repos", claim.AutoPromotedRepos)
 	}
+	// An issue this PR references without closing that is held or parked
+	// stops the lane here, before the verdict and CI handling below would
+	// route the PR to stage 072 and queue a fix task for work a maintainer
+	// parked (hivecommons/hive#23793). The merge-time gate in
+	// linkedIssueGate reads the same references for every lane; this early
+	// read is what keeps the 072 nudge from firing first.
+	if parkReason, err := c.referencedParkGate(ctx, owner, repo, pr); err != nil || parkReason != "" {
+		return eval, parkReason, err
+	}
 	// Looked up only for admitted authors: a refused PR would never use the release (#13089).
 	approver, humanApproved := c.trustedHumanApprovalForRequiresHuman(ctx, owner, repo, number, headSHA, verdict)
 	if !humanApproved {
