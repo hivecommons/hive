@@ -79,7 +79,7 @@ summary and the `health_deep_read` diagnostic tool.
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
 | `GET` | `/api/style` | Public | Sanitized custom dashboard CSS | `pkg/dashboard/api.go:58` |
-| `GET` | `/branding/custom.css` | Dashboard auth/session | Operator branding stylesheet override, read per request (see [branding](branding.md)) | `pkg/dashboard/server.go:2275` |
+| `GET` | `/branding/custom.css` | Public | Operator branding stylesheet override, read per request, linked only when present at startup (see [branding](branding.md)) | `pkg/dashboard/server.go:2275` |
 | `GET` | `/api/snapshot/frame-ancestors` | Public | Snapshot framing allowlist | `pkg/dashboard/api.go:118` |
 | `GET` | `/api/snapshot` | Public | Snapshot data | `pkg/dashboard/api.go:119` |
 | `GET` | `/snapshot` | Public | Public read-only snapshot page | `pkg/dashboard/api.go:120` |

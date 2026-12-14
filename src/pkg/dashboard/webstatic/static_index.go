@@ -44,17 +44,21 @@ type IndexDocument struct {
 // BrandingLinkTag is injected into the served index document so an operator
 // can restyle the dashboard without forking the embedded SPA.
 //
-// It is injected UNCONDITIONALLY, not "only when the file exists": the index
-// document is built once with a strong ETag and immutable gzip cache, so making
-// its content depend on a file that can appear later would mean either
-// rebuilding it per request or serving a stale page forever. An absent override
-// simply 404s, and a 404'd stylesheet is inert.
+// The SERVER decides whether to inject it (see brandingCSSLinkable): only
+// when the override file exists at startup and passes the same guards the
+// handler enforces. An unconditional link made every un-branded hive fetch
+// /branding/custom.css and 404 it in the console on each load. The document
+// is built once with a strong ETag and immutable gzip cache, so the link
+// cannot track a file that appears later — creating or deleting the override
+// needs a restart, like branding.json.
 const BrandingLinkTag = `<link rel="stylesheet" href="/branding/custom.css">`
 
 // InjectBranding places the override link immediately before </head> so it
 // wins the cascade against everything the embedded document defines. Falls
 // back to returning the document untouched if there is no </head> to anchor
-// to, rather than corrupting the markup.
+// to, rather than corrupting the markup. Whether to call it at all is the
+// caller's decision (brandingCSSLinkable); the function itself is unconditional
+// so tests can exercise the injection in isolation.
 func InjectBranding(raw []byte) []byte {
 	marker := []byte("</head>")
 	i := bytes.Index(raw, marker)
