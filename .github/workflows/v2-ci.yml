@@ -1393,6 +1393,11 @@ jobs:
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_copilot_staging.sh
+      - name: Contributor containers stage env files, not the host's sourced config
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_config_staging.sh
 
       # #5388 item 3: the guard on the skip discipline itself.
       #
