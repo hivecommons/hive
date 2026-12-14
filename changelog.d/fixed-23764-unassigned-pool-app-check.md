@@ -1,1 +1,0 @@
-- Unassigned, repo-less pool placeholders (`status == "available"`) no longer fail the GitHub App health check or render red in the Hives table while preserving forge-unreachable nudges; once assigned and carrying repositories, the App check applies at full severity ([#23764](https://github.com/hivecommons/hive/issues/23764)).
