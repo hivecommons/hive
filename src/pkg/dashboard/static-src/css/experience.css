@@ -61,7 +61,7 @@ body.onboarding-gate-open {
    !important. Adding the gate class to the body matches its id and beats it on
    classes, so the bar spans the full width; the center track is dropped below,
    leaving left and right. */
-html body.onboarding-gate-open #oc-topbar.oc-topbar {
+html body.onboarding-gate-open #oc-topbar[id] {
   left: var(--sp-0) !important;
   right: var(--sp-0) !important;
   width: 100% !important;
@@ -71,7 +71,7 @@ html body.onboarding-gate-open #oc-topbar.oc-topbar {
 
 /* The top-bar center track holds the fleet breaker and the supervisor /
    reviewer / scanner agent chips. The gate is the only first screen. */
-html body.onboarding-gate-open #oc-topbar.oc-topbar > .oc-topbar-center {
+html body.onboarding-gate-open #oc-topbar[id] > .oc-topbar-center {
   display: none !important;
 }
 

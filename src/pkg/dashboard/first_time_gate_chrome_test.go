@@ -19,9 +19,9 @@ func TestFirstTimeGateChromeIsScoped(t *testing.T) {
 		// layout guard (which pins the bar to --sidebar-w with !important).
 		"body.onboarding-gate-open {\n  --onboarding-gate-top:",
 		"--onboarding-gate-gutter: var(--sp-6);",
-		"html body.onboarding-gate-open #oc-topbar.oc-topbar {\n  left: var(--sp-0) !important;\n  right: var(--sp-0) !important;\n  width: 100% !important;\n  max-width: 100% !important;",
+		"html body.onboarding-gate-open #oc-topbar[id] {\n  left: var(--sp-0) !important;\n  right: var(--sp-0) !important;\n  width: 100% !important;\n  max-width: 100% !important;",
 		// Agent status chips (fleet breaker + supervisor/reviewer/scanner).
-		"html body.onboarding-gate-open #oc-topbar.oc-topbar > .oc-topbar-center {\n  display: none !important;\n}",
+		"html body.onboarding-gate-open #oc-topbar[id] > .oc-topbar-center {\n  display: none !important;\n}",
 		// Warning/error banners and the channel/"Last upgrade" strip.
 		"body.onboarding-gate-open #dash-notices,",
 		// Chat launcher.
