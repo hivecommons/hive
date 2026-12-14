@@ -418,7 +418,7 @@ test('opacity below 80 asks for a text shadow and never drops under the floor', 
   assert.equal(Core.palette(null, true, 'qml', 80).textShadow, false);
   assert.equal(Core.palette(null, true, 'qml', 70).textShadow, true);
   assert.equal(Core.palette(null, true, 'qml', 5).opacity, 40);
-  const card = Core.card('cost', {}, null, true, 'qml', 60);
+  const card = Core.card('cost', {}, null, true, 'qml', '', 60);
   assert.equal(card.palette.opacity, 60);
   assert.equal(card.palette.textShadow, true);
 });
