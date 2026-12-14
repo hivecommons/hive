@@ -1,1 +1,0 @@
-- Retry a stalled Copilot model-catalog request once on a fresh SDK connection, force-stopping the timed-out CLI while keeping the existing overall discovery deadline.
