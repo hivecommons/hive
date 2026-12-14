@@ -185,14 +185,19 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			// The author-replied park waits on a person: no automatic
 			// adoption is coming, so no countdown and no elapsed grace;
 			// Adopt now stays on offer.
+			head := it.Head
+			if head == "" {
+				head = rec.NudgeHead
+			}
+			adoptionBlocked := rec.AdoptionBlocked(head) != ""
 			v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)
-			if v.Running && !forkRefused {
-				// No countdown on a declined fork head: the clock firing
-				// adopts nothing there.
+			if v.Running && !forkRefused && !adoptionBlocked {
+				// No countdown on a declined fork head or blocked adoption:
+				// the clock firing adopts nothing there.
 				at := v.At
 				out.AutoAdoptAt = &at
 			}
-			out.GraceElapsed = rec.AdoptionBlocked(it.Head) != "" || (it.Adoption != nil && it.Adoption.Due) || v.Due
+			out.GraceElapsed = adoptionBlocked || (it.Adoption != nil && it.Adoption.Due) || v.Due
 		}
 	}
 	return out

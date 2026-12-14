@@ -1,0 +1,1 @@
+- Fix the Rework queue reporting "Hive takes over on its next pass" when adoption is blocked (such as `author-is-person`): clear automatic takeover timing, show why the hive will not take over and the operator's `decision_needed` options instead, and file the row under Waiting on operator rather than Waiting on author.

@@ -103,3 +103,33 @@ test('hive rows and due take-overs read in plain words', () => {
   assert.equal(context.ccReworkWhen(iso(3 * 24 * 60), now), 'in 3d');
   assert.equal(context.ccReworkWhen('', now), '');
 });
+
+test('adoption-blocked rows never render Hive takes over and show why and what to decide', () => {
+  assert.match(source, /\['operator','Waiting on operator'\]/);
+  const blocked = {
+    repo: 'projectbluefin/fsdk-containers', number: 553, title: 'feat(printing): add countme reporting',
+    author: 'castrojo', group: 'operator',
+    owed_by: { kind: 'clanker', login: 'castrojo' }, why: 'needs_rebase', why_text: 'Needs rebase',
+    since: iso(-29 * 24 * 60), nudges: 17, presence: 'unknown', rework_state: 'acknowledged', adopt_now: true,
+    adoption_blocked: 'author-is-person',
+    adoption_blocked_text: 'author is a person',
+    decision_question: '@castrojo has been offline for 29d and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker?',
+    decision_options: ['Adopt now', 'Reroute', 'Hold'],
+  };
+  const html = context.ccReworkRowHTML(blocked, now);
+  assert.doesNotMatch(html, /Hive takes over/);
+  assert.match(html, /class="cc-rw-blocked"/);
+  assert.match(html, /Hive won&#39;t take over: author is a person, so decide: Adopt now \/ Reroute \/ Hold/);
+  assert.match(html, /title="@castrojo has been offline for 29d and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker\?"/);
+
+  const noOptions = context.ccReworkRowHTML({
+    ...blocked,
+    adoption_blocked: 'author-is-maintainer',
+    adoption_blocked_text: 'author maintains this repository (maintainer_policy=never)',
+    decision_question: '',
+    decision_options: [],
+  }, now);
+  assert.doesNotMatch(noOptions, /Hive takes over/);
+  assert.match(noOptions, /Hive won&#39;t take over: author maintains this repository \(maintainer_policy=never\)/);
+  assert.doesNotMatch(noOptions, /so decide:/);
+});

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Rework queue card on /contribute Operations (hivecommons/hive#23601).
@@ -26,6 +27,10 @@ import (
 
 // Rework queue groups, in render order.
 const (
+	// reworkGroupOperator: 071 / 072 waiting on an operator decision (adoption
+	// is blocked so the hive will not take over on its own), with nobody
+	// running a fix yet.
+	reworkGroupOperator = "operator"
 	// reworkGroupWaiting: 071 / 072 and nobody has a new commit up or a fix
 	// session running.
 	reworkGroupWaiting = "waiting"
@@ -36,9 +41,10 @@ const (
 	reworkGroupHive = "hive"
 )
 
-var reworkGroupOrder = []string{reworkGroupWaiting, reworkGroupReworking, reworkGroupHive}
+var reworkGroupOrder = []string{reworkGroupOperator, reworkGroupWaiting, reworkGroupReworking, reworkGroupHive}
 
 var reworkGroupLabel = map[string]string{ // #nosec G101 -- display labels for the card's groups ("Waiting on author"), not credentials
+	reworkGroupOperator:  "Waiting on operator",
 	reworkGroupWaiting:   "Waiting on author",
 	reworkGroupReworking: "Reworking",
 	reworkGroupHive:      "Hive fixing",
@@ -127,6 +133,14 @@ type ContributeReworkRow struct {
 	// is true once that time has come (the next sweep adopts).
 	TakeoverAt  *time.Time `json:"takeover_at,omitempty"`
 	TakeoverDue bool       `json:"takeover_due,omitempty"`
+	// AdoptionBlocked is the tracker's adoption.blocked_by reason when the
+	// hive will not take the PR over on its own; AdoptionBlockedText is its
+	// plain-words reason, DecisionQuestion and DecisionOptions come from the
+	// tracker's decision_needed.
+	AdoptionBlocked     string   `json:"adoption_blocked,omitempty"`
+	AdoptionBlockedText string   `json:"adoption_blocked_text,omitempty"`
+	DecisionQuestion    string   `json:"decision_question,omitempty"`
+	DecisionOptions     []string `json:"decision_options,omitempty"`
 	// Presence is the author's presence: online, offline or unknown.
 	Presence string `json:"presence,omitempty"`
 	// ReworkState is the tracker's rework pickup state (requested,
@@ -266,12 +280,23 @@ func reworkRowFor(it StageTrackerItem, fleet FleetSnapshot, workers map[string]s
 	row.OwedBy = reworkAuthorParty(it)
 	row.Presence = reworkPresence(it)
 	row.TakeoverAt, row.TakeoverDue = reworkTakeover(it)
+	if it.Adoption != nil && it.Adoption.BlockedBy != "" {
+		row.AdoptionBlocked = it.Adoption.BlockedBy
+		row.AdoptionBlockedText = reworkAdoptionBlockedText(it.Adoption)
+		if it.DecisionNeeded != nil {
+			row.DecisionQuestion = strings.TrimSpace(it.DecisionNeeded.Question)
+			row.DecisionOptions = reworkDecisionOptions(it.DecisionNeeded)
+		}
+	}
 	if it.Takeover != nil {
 		row.AdoptNow = it.Takeover.AdoptNow
 	}
 	row.Group = reworkGroupWaiting
-	if row.Reworker != nil || row.ReworkState == reworkStateInProgress || row.ReworkState == reworkStatePushed {
+	switch {
+	case row.Reworker != nil || row.ReworkState == reworkStateInProgress || row.ReworkState == reworkStatePushed:
 		row.Group = reworkGroupReworking
+	case row.AdoptionBlocked != "" || (it.WaitingOnYou && it.WaitKind != waitKindReturnedOffline):
+		row.Group = reworkGroupOperator
 	}
 	return row
 }
@@ -311,8 +336,13 @@ func reworkPresence(it StageTrackerItem) string {
 
 // reworkTakeover is when the hive takes the PR over on its own: the adoption
 // engine's clock for a clanker's PR, the person takeover for a person's PR in
-// a repository opted into it.
+// a repository opted into it. When adoption is blocked on the current head,
+// the hive will not take the PR over automatically even when
+// Takeover.GraceElapsed is true for decision/wait tracking.
 func reworkTakeover(it StageTrackerItem) (*time.Time, bool) {
+	if it.Adoption != nil && it.Adoption.BlockedBy != "" {
+		return nil, false
+	}
 	due := (it.Adoption != nil && it.Adoption.AutoDue) || (it.Takeover != nil && it.Takeover.GraceElapsed)
 	switch {
 	case it.Adoption != nil && it.Adoption.AutoAdoptAt != nil:
@@ -325,6 +355,76 @@ func reworkTakeover(it StageTrackerItem) (*time.Time, bool) {
 		return it.PersonTakeover.At, due
 	}
 	return nil, due
+}
+
+// reworkAdoptionBlockedText returns the plain-words reason the hive will not
+// take the PR over on its own when Adoption.BlockedBy is set.
+func reworkAdoptionBlockedText(a *StageTrackerAdoption) string {
+	if a == nil || a.BlockedBy == "" {
+		return ""
+	}
+	switch a.BlockedBy {
+	case stagelabels.AdoptBlockedAuthorPerson:
+		return "author is a person"
+	case stagelabels.AdoptBlockedAuthorMaintainer:
+		if a.Policy == config.AdoptionMaintainerPolicyNever {
+			return "author maintains this repository (maintainer_policy=never)"
+		}
+		return "author maintains this repository"
+	case stagelabels.AdoptBlockedForkRehomeRefused:
+		return "hive cannot push to this fork's branch"
+	case stagelabels.AdoptBlockedHumanClaim:
+		return "an owner or maintainer claimed the issue"
+	case stagelabels.AdoptBlockedOperatorAdmission:
+		return "operator approval recorded for this head"
+	case stagelabels.AdoptBlockedCoveredByOpenPR:
+		return "another open PR covers the issue"
+	case stagelabels.AdoptBlockedSelfAuthored:
+		return "PR is self-authored"
+	case stagelabels.AdoptBlockedSupersedeConflict:
+		return "supersede conflicts with base"
+	default:
+		return strings.ReplaceAll(a.BlockedBy, "-", " ")
+	}
+}
+
+// reworkDecisionOptions extracts the short labels of enabled options from the
+// tracker's decision_needed so the Rework queue row tells the operator what to
+// decide instead of waiting for an automatic takeover.
+func reworkDecisionOptions(d *StageTrackerDecision) []string {
+	if d == nil || len(d.Options) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, opt := range d.Options {
+		if !opt.Enabled {
+			continue
+		}
+		label := reworkDecisionOptionLabel(opt)
+		if label == "" || seen[label] {
+			continue
+		}
+		seen[label] = true
+		out = append(out, label)
+	}
+	return out
+}
+
+func reworkDecisionOptionLabel(opt StageTrackerDecisionOption) string {
+	switch opt.Action {
+	case decisionActionAdopt:
+		return "Adopt"
+	case decisionActionAdoptNow:
+		return "Adopt now"
+	case decisionActionReroute:
+		return "Reroute"
+	case decisionActionHold:
+		return "Hold"
+	case decisionActionRelease:
+		return "Release hold"
+	}
+	return strings.TrimSpace(opt.Label)
 }
 
 // reworkAgentOn names who is running a fix on the PR now: a contributor

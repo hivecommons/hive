@@ -326,8 +326,8 @@ func (s *Server) registerContributeRoutes() {
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
 	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
-	// rework stage (070 / 071 / 072 / 074), grouped Waiting on author /
-	// Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on operator / Waiting
+	// on author / Reworking / Hive fixing, projected from the memoised stage tracker plus
 	// the fleet snapshot. Public like /triage, but a caller without a
 	// dashboard role sees only the hive's public repositories.
 	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)

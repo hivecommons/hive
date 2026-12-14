@@ -1648,16 +1648,17 @@ Each Held back row carries a short tag saying why. Hover the tag for the full se
 
 A skip-label row names the label: Needs triage, Marked already done (this hive's `contribute_already_done_label`), Needs a decision, Blocked, Epic or tracker, Discussion and Question for the default skip labels, and `Label: <name>` for any other. The Needs triage hover adds that the label holds back only issues from outside authors, because an issue a trusted author filed is offered even with `needs-triage` on it. A dependency refusal's `withheld_reason` is the convergence code the Withheld list shows (`WaitingForDependency`, `DependencyUnknown` or `ObserverUnavailable`), never `dependency_blocked` or `dependency_unknown`. A Withheld row with an empty reason code reads Reason not recorded, with no `withheld_reason` or `withheld_detail`. `operator_hold` is an operator's own decision, never a withheld reason, and its hover carries the operator's note. `unrecorded` means the withheld list had already stopped at the queue's 150-row limit.
 
-`GET /api/contribute/triage` returns the column under its unchanged level key `triaging`, with the label `Held back`. Each Held back row adds `withheld_reason`, `withheld_tag` and `withheld_detail`. The Rework column has the level key `rework`; each of its rows adds `rework_group`, the Rework queue group its pull request sits in (`waiting`, `reworking` or `hive`), shown as the row's tag. Rows in the other columns are unchanged.
+`GET /api/contribute/triage` returns the column under its unchanged level key `triaging`, with the label `Held back`. Each Held back row adds `withheld_reason`, `withheld_tag` and `withheld_detail`. The Rework column has the level key `rework`; each of its rows adds `rework_group`, the Rework queue group its pull request sits in (`operator`, `waiting`, `reworking` or `hive`), shown as the row's tag. Rows in the other columns are unchanged.
 
 ### Rework queue
 
 The **Rework queue** card on the Operations tab, below the Ready-work queue, lists every open pull request at a rework stage: `stage/070-fixing`, `stage/071-needs-author`, `stage/072-returned-to-contributor` and `stage/074-adopted-by-hive`. A PR returned to its author is listed as soon as it is returned, whether or not anyone is working on it yet. Fleet work's **Reworking PRs** filter, by contrast, shows only the repairs an agent is running right now.
 
-The PRs are grouped three ways:
+The PRs are grouped four ways:
 
 | Group | What is in it |
 | --- | --- |
+| **Waiting on operator** | 071 and 072 PRs where automatic adoption is blocked (so the hive will not take over on its own) and nobody is running a fix yet |
 | **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
@@ -1669,12 +1670,12 @@ Each row shows:
 - who is reworking it now, which can be someone else: the session listed under Fleet work (contributor login, hive, backend and model, with a **Fleet work** button that opens that row), a relay that took the fix task, or one of the hive's own agents. A PR nobody is working on reads **nobody yet**;
 - why it came back: CI failed (with the failing checks), merge conflicts, needs rebase, changes requested, commit sign-off missing, or the lane's own reason;
 - how long it has waited and how many nudges went out;
-- when the hive takes it over, and whether the author is online or offline;
+- when the hive takes it over, or why the hive won't take over and what the operator can decide instead (`Adopt now / Reroute / Hold`), and whether the author is online or offline;
 - the rework state the Activity monitor tracks (`requested`, `acknowledged`, `in_progress` or `pushed`).
 
 The card's **All contributors** / **Mine** chips are the same scope as Fleet work's, so choosing one sets both cards. Mine lists only the pull requests you authored. Owners and read-write operators get **Adopt now** on the rows where the Activity monitor offers it. It sends the same decision the monitor's row menu sends.
 
-`GET /api/contribute/rework` serves the card. It is read-only and is built from the stage tracker's cached payload, the fleet snapshot and the busy agents in the status payload, so it makes no GitHub call. The response has `available` (false until the hive has published its stage tracker), `total`, and `groups`. Each group has `group`, `label`, `count` and `rows`, and lists at most 60 rows. A row carries `repo`, `number`, `title`, `url`, `author`, `issues`, `stage`, `group`, `owed_by`, `reworker` (absent when nobody is reworking), `why`, `why_text`, `checks_failing`, `since`, `nudges`, `takeover_at`, `takeover_due`, `presence`, `rework_state` and `adopt_now`. Like the other `/api/contribute` reads it is public, but a caller without a dashboard role sees only the hive's public repositories.
+`GET /api/contribute/rework` serves the card. It is read-only and is built from the stage tracker's cached payload, the fleet snapshot and the busy agents in the status payload, so it makes no GitHub call. The response has `available` (false until the hive has published its stage tracker), `total`, and `groups`. Each group has `group`, `label`, `count` and `rows`, and lists at most 60 rows. A row carries `repo`, `number`, `title`, `url`, `author`, `issues`, `stage`, `group`, `owed_by`, `reworker` (absent when nobody is reworking), `why`, `why_text`, `checks_failing`, `since`, `nudges`, `takeover_at`, `takeover_due`, `adoption_blocked`, `adoption_blocked_text`, `decision_question`, `decision_options`, `presence`, `rework_state` and `adopt_now`. Like the other `/api/contribute` reads it is public, but a caller without a dashboard role sees only the hive's public repositories.
 
 ### Explicit acceptance
 

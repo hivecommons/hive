@@ -1449,6 +1449,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-tg.lv-closed .cc-tg-dot{background:var(--cc-green)}
 /* Rework queue (#23601): same group/row shapes as the lifecycle card; a facts
    line under the title, and the same reason pill on the right. */
+.cc-tg.lv-rw-operator .cc-tg-dot{background:var(--cc-red)}
 .cc-tg.lv-rw-waiting .cc-tg-dot{background:var(--cc-amber)}
 .cc-tg.lv-rw-reworking .cc-tg-dot{background:var(--cc-accent-fg)}
 .cc-tg.lv-rw-hive .cc-tg-dot{background:var(--cc-accent)}
@@ -1456,6 +1457,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-rw-meta b{color:var(--text);font-weight:600}
 .cc-rw-none{color:var(--text-faint);font-style:italic}
 .cc-rw-due{color:var(--cc-red);font-weight:600}
+.cc-rw-blocked{color:var(--cc-amber);font-weight:600}
 .cc-rw-act{align-self:center;flex-shrink:0}
 .cc-tg-count{margin-left:auto;color:var(--text-faint);font-weight:600;font-variant-numeric:tabular-nums}
 .cc-tg-item{display:flex;align-items:flex-start;gap:10px;padding:10px 20px;border-top:1px solid var(--line-subtle)}
@@ -2623,10 +2625,10 @@ It clears automatically when the period elapses. An operator can shorten or disa
 </div>
 <!-- Rework queue (#23601): every open PR sent back for a fix (stage 071
      needs-author / 072 returned-to-contributor) or being fixed by the hive
-     (070 fixing / 074 adopted-by-hive), grouped Waiting on author / Reworking /
-     Hive fixing, with who owes the fix, who is running it now, why it came
-     back, the wait, nudges and the hive's take-over time. Fed by
-     /api/contribute/rework, a projection of the stage tracker plus the fleet
+     (070 fixing / 074 adopted-by-hive), grouped Waiting on operator / Waiting on
+     author / Reworking / Hive fixing, with who owes the fix, who is running it
+     now, why it came back, the wait, nudges and the hive's take-over time. Fed
+     by /api/contribute/rework, a projection of the stage tracker plus the fleet
      snapshot. Its All/Mine chips are the same scope as Fleet work's: the
      .ops-scope handler keeps every chip set on the chosen scope. Read-only
      except the owner/read-write Adopt now the tracker already offers. -->
@@ -2637,7 +2639,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
 <button class="ops-scope" data-scope="mine" title="Only your own PRs that need fixing">Mine</button>
 </div>
 <div class="cc-triage-groups" id="cc-rework-groups"><div class="ops-empty">Loading rework queue&hellip;</div></div>
-<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
+<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on operator lists PRs where automatic adoption is blocked and an operator decision is needed; Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
 </div>
 <!-- Opportunistic Work (#2592): a small, CALM discovery panel of admissible
      issues NOT already at the top of the queue, ranked by a light recency heat
@@ -7418,7 +7420,7 @@ function ccRenderTriage(snap){
 // tracker projected server-side, plus who is running a fix from the fleet). The
 // groups and their order mirror reworkGroupOrder/reworkGroupLabel on the server.
 // Scope is Fleet work's currentScope: Mine keeps the viewer's own PRs only.
-var CC_REWORK_GROUPS=[['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
+var CC_REWORK_GROUPS=[['operator','Waiting on operator'],['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
 var CC_REWORK_POLL_MS=30000;
 var ccReworkSnap=null;
 var ccReworkTimer=null;
@@ -7485,8 +7487,14 @@ function ccReworkRowHTML(row,now){
   var since=ccReworkWhen(row.since,now);
   if(since)facts.push('Waiting '+esc(since.replace(/ ago$/,''))+(row.nudges?(' &middot; '+row.nudges+(row.nudges===1?' nudge':' nudges')):''));
   else if(row.nudges)facts.push(row.nudges+(row.nudges===1?' nudge':' nudges'));
-  if(row.takeover_at||row.takeover_due){
-    var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  if(row.adoption_blocked){
+    var whyBlocked=row.adoption_blocked_text||String(row.adoption_blocked).replace(/-/g,' ');
+    var opts=(row.decision_options||[]).filter(Boolean);
+    var msg="Hive won't take over: "+whyBlocked+(opts.length?', so decide: '+opts.join(' / '):'');
+    var tip=row.decision_question?' title="'+esc(row.decision_question)+'"':'';
+    facts.push('<span class="cc-rw-blocked"'+tip+'>'+esc(msg)+'</span>'+presence);
+  }else if(row.takeover_at||row.takeover_due){
     facts.push(row.takeover_due?'<span class="cc-rw-due">Hive takes over on its next pass</span>'+presence
       :'Hive takes over '+esc(ccReworkWhen(row.takeover_at,now))+presence);
   }else if(row.presence&&row.presence!=='unknown'){

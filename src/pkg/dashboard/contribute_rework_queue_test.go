@@ -108,8 +108,11 @@ func TestContributeReworkQueueGroupsEveryReworkStage(t *testing.T) {
 			members[g.Group] = append(members[g.Group], row.Number)
 		}
 	}
-	if !slices.Equal(order, []string{reworkGroupWaiting, reworkGroupReworking, reworkGroupHive}) {
+	if !slices.Equal(order, []string{reworkGroupOperator, reworkGroupWaiting, reworkGroupReworking, reworkGroupHive}) {
 		t.Fatalf("group order = %v", order)
+	}
+	if len(members[reworkGroupOperator]) != 0 {
+		t.Errorf("waiting on operator = %v, want empty in base fixture", members[reworkGroupOperator])
 	}
 	// Longest wait first: #23573 entered 60m ago, #23570's request went out 45m ago.
 	if want := []int{23573, 23570}; !slices.Equal(members[reworkGroupWaiting], want) {
@@ -266,8 +269,8 @@ func TestContributeReworkEndpointLimitsAnonymousViewersToPublicRepos(t *testing.
 	s.authToken = "configured"
 
 	anon := serveRework(t, s, "")
-	if anon.Total != 1 || anon.Groups[0].Count != 1 || anon.Groups[0].Rows[0].Repo != "acme/public" {
-		t.Fatalf("anonymous snapshot = %+v, want only the public repository's PR", anon)
+	if anon.Total != 1 || anon.Groups[1].Group != reworkGroupWaiting || anon.Groups[1].Count != 1 || anon.Groups[1].Rows[0].Repo != "acme/public" {
+		t.Fatalf("anonymous snapshot = %+v, want only the public repository's PR in waiting", anon)
 	}
 	reader := serveRework(t, s, config.RoleRead)
 	if reader.Total != 2 {
@@ -364,10 +367,156 @@ func TestContributeReworkCardRenders(t *testing.T) {
 		`function ccReworkPoll(`,
 		`function ccRenderRework(`,
 		`try{ccReworkPoll();}catch(e){console.error('ccReworkPoll failed',e);}`,
+		`['operator','Waiting on operator']`,
 		`['rework','Rework']`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered page missing rework marker %q", want)
 		}
+	}
+}
+
+// TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator guards
+// hivecommons/hive#23897: when adoption is blocked (such as author-is-person),
+// Takeover.GraceElapsed is true so the tracker builds DecisionNeeded and
+// WaitKind=returned-to-contributor-offline, but the rework queue must not
+// report takeover_due or promise "Hive takes over"; instead it surfaces why
+// adoption is blocked, the decision options from decision_needed, and files
+// the row under Waiting on operator.
+func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T) {
+	items := []StageTrackerItem{
+		{
+			Repo: "projectbluefin/fsdk-containers", Number: 553, Kind: "pr", Title: "feat(printing): add countme reporting",
+			Author: "castrojo", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-29 * 24 * 60), Reason: "label:needs-rebase", NudgeCount: 17,
+			WaitingOnYou: true, WaitKind: waitKindReturnedOffline,
+			Adoption: &StageTrackerAdoption{
+				Author: "castrojo", Policy: "adopt", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson,
+				Text: "author-owned — @castrojo remains the owner; human availability is unknown",
+			},
+			Takeover: &StageTrackerTakeover{
+				Author: "castrojo", GraceElapsed: true, AdoptNow: true, Reroute: true, AutoAdoptAt: reworkAt(-29 * 24 * 60),
+			},
+			DecisionNeeded: &StageTrackerDecision{
+				Question: "@castrojo has been offline for 29d and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker?",
+				Options: []StageTrackerDecisionOption{
+					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: true},
+					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
+					{Action: decisionActionHold, Label: "Hold", Enabled: true},
+				},
+			},
+		},
+		{
+			Repo: "acme/fork", Number: 741, Kind: "pr", Title: "fork rework",
+			Author: "castrojo", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-120), Reason: "conflicting",
+			WaitingOnYou: true, WaitKind: waitKindReturnedOffline,
+			Adoption: &StageTrackerAdoption{
+				Author: "castrojo", Due: true, BlockedBy: stagelabels.AdoptBlockedForkRehomeRefused,
+			},
+			Takeover: &StageTrackerTakeover{
+				Author: "castrojo", GraceElapsed: true, AdoptNow: false, Reroute: true,
+			},
+			DecisionNeeded: &StageTrackerDecision{
+				Question: "The hive cannot push to this fork's branch, so it will not adopt the PR; reroute or leave it?",
+				Options: []StageTrackerDecisionOption{
+					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: false, ReasonIfDisabled: takeoverAdoptNowDisabledFork},
+					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
+					{Action: decisionActionHold, Label: "Hold", Enabled: true},
+				},
+			},
+		},
+		{
+			Repo: "acme/never", Number: 742, Kind: "pr", Title: "maintainer never",
+			Author: "hanthor", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-90), Reason: "ci-red",
+			WaitingOnYou: true, WaitKind: waitKindReturnedOffline,
+			Adoption: &StageTrackerAdoption{
+				Author: "hanthor", Policy: config.AdoptionMaintainerPolicyNever, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorMaintainer,
+			},
+			Takeover: &StageTrackerTakeover{Author: "hanthor", GraceElapsed: true, AdoptNow: true},
+		},
+		{
+			Repo: "acme/rerouted", Number: 743, Kind: "pr", Title: "rerouted blocked",
+			Author: "castrojo", AuthorKind: authorKindClanker,
+			Stage: trackerNumberReturned, StageSince: reworkAt(-90), Reason: "ci-red",
+			Rework:   &StageTrackerRework{State: reworkStateInProgress, Actor: "dave", Since: reworkAt(-5)},
+			Adoption: &StageTrackerAdoption{Author: "castrojo", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson},
+			Takeover: &StageTrackerTakeover{Author: "castrojo", GraceElapsed: true, AdoptNow: true},
+		},
+	}
+
+	snap := buildContributeReworkQueue(contributeReworkRows(items, FleetSnapshot{}, nil, nil))
+
+	r553 := reworkRowByNumber(t, snap, 553)
+	if r553.TakeoverDue || r553.TakeoverAt != nil {
+		t.Fatalf("#553 takeover_due=%v takeover_at=%v, want false/nil when adoption is blocked", r553.TakeoverDue, r553.TakeoverAt)
+	}
+	if r553.Group != reworkGroupOperator {
+		t.Errorf("#553 group = %q, want %q", r553.Group, reworkGroupOperator)
+	}
+	if r553.AdoptionBlocked != stagelabels.AdoptBlockedAuthorPerson || r553.AdoptionBlockedText != "author is a person" {
+		t.Errorf("#553 adoption_blocked = %q (%q)", r553.AdoptionBlocked, r553.AdoptionBlockedText)
+	}
+	if want := []string{"Adopt now", "Reroute", "Hold"}; !slices.Equal(r553.DecisionOptions, want) {
+		t.Errorf("#553 decision_options = %v, want %v", r553.DecisionOptions, want)
+	}
+	if !strings.Contains(r553.DecisionQuestion, "not adopting on its own") {
+		t.Errorf("#553 decision_question = %q", r553.DecisionQuestion)
+	}
+
+	r741 := reworkRowByNumber(t, snap, 741)
+	if r741.TakeoverDue || r741.Group != reworkGroupOperator {
+		t.Fatalf("#741 takeover_due=%v group=%q, want false / operator", r741.TakeoverDue, r741.Group)
+	}
+	if want := []string{"Reroute", "Hold"}; !slices.Equal(r741.DecisionOptions, want) {
+		t.Errorf("#741 decision_options = %v, want only enabled options %v", r741.DecisionOptions, want)
+	}
+
+	r742 := reworkRowByNumber(t, snap, 742)
+	if r742.TakeoverDue || r742.Group != reworkGroupOperator {
+		t.Fatalf("#742 takeover_due=%v group=%q, want false / operator", r742.TakeoverDue, r742.Group)
+	}
+	if !strings.Contains(r742.AdoptionBlockedText, "maintainer_policy=never") || len(r742.DecisionOptions) != 0 {
+		t.Errorf("#742 blocked_text=%q options=%v", r742.AdoptionBlockedText, r742.DecisionOptions)
+	}
+
+	r743 := reworkRowByNumber(t, snap, 743)
+	if r743.TakeoverDue || r743.Group != reworkGroupReworking {
+		t.Fatalf("#743 takeover_due=%v group=%q, want false / reworking while a fix runs", r743.TakeoverDue, r743.Group)
+	}
+}
+
+// TestContributeReworkTrackerBlockedAdoptionEndToEnd verifies the full tracker
+// pipeline: a returned-to-contributor-offline row with adoption.blocked_by set
+// clears Takeover.AutoAdoptAt in the tracker and maps to Waiting on operator
+// with takeover_due=false in the rework queue.
+func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
+	now := time.Date(2026, 12, 14, 16, 45, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-29*24*time.Hour)))
+	s.rerouteCandidates = func(string) []RerouteCandidate {
+		return []RerouteCandidate{{Login: "other-clanker", ContributorID: "c1", CLIBackend: "claude"}}
+	}
+	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-28*24*time.Hour))
+
+	tr := s.buildStageTracker(status, store, now)
+	it := trackerItem(t, tr, "pr", 14524)
+	if it.WaitKind != waitKindReturnedOffline || !it.WaitingOnYou {
+		t.Fatalf("wait = %v / %q, want returned-to-contributor-offline", it.WaitingOnYou, it.WaitKind)
+	}
+	if it.Takeover == nil || !it.Takeover.GraceElapsed || it.Takeover.AutoAdoptAt != nil {
+		t.Fatalf("takeover = %+v, want grace_elapsed=true and auto_adopt_at=nil when adoption is blocked", it.Takeover)
+	}
+
+	snap := buildContributeReworkQueue(contributeReworkRows(tr.Items, FleetSnapshot{}, nil, nil))
+	row := reworkRowByNumber(t, snap, 14524)
+	if row.TakeoverDue || row.TakeoverAt != nil {
+		t.Fatalf("row takeover_due=%v takeover_at=%v, want false/nil", row.TakeoverDue, row.TakeoverAt)
+	}
+	if row.Group != reworkGroupOperator {
+		t.Errorf("row group = %q, want %q", row.Group, reworkGroupOperator)
+	}
+	if want := []string{"Adopt now", "Reroute", "Hold"}; !slices.Equal(row.DecisionOptions, want) {
+		t.Errorf("row decision_options = %v, want %v", row.DecisionOptions, want)
 	}
 }
