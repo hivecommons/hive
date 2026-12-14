@@ -197,3 +197,86 @@ func TestHeartbeatHealthyClearsPullOnlyIncident(t *testing.T) {
 		t.Fatalf("incident not cleared: %v", got)
 	}
 }
+
+// The vllm-d cluster is configured pull_only: the hub cannot run kubectl
+// against its API server, but the hives are reachable over HTTPS and
+// heartbeat every minute. The pod probe must fall back to that heartbeat and
+// must never manufacture a red incident from "kubectl unreachable".
+func TestHostedPodUnreachableClusterButHeartbeatServingNotRed(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+
+	now := time.Now()
+	const id = "hosted-available-vllmd-16"
+
+	s := newHubServerForTest(t)
+	s.clusters = map[string]ClusterConfig{"vllm-d": {ID: "vllm-d", PullOnly: true}}
+	s.mu.Lock()
+	s.registry.Hives = []RegistryEntry{{
+		ID: id, ClusterID: "vllm-d", Online: true,
+		LastHeartbeat: now.Add(-time.Minute).Format(time.RFC3339),
+	}}
+	s.mu.Unlock()
+
+	if err := saveSaaSHive(&SaaSHive{ID: id, ClusterID: "vllm-d", Status: statusAvailable}); err != nil {
+		t.Fatalf("save hive: %v", err)
+	}
+
+	tracker := newHostedPodHealthTracker(time.Minute)
+	if got := tracker.poll(s, now); len(got) != 0 {
+		t.Fatalf("pull-only cluster with a fresh heartbeat raised incidents: %+v", got)
+	}
+	// A second poll past the no-ready threshold must still be clean: the
+	// heartbeat is the liveness evidence, not a probe we cannot run.
+	if got := tracker.poll(s, now.Add(2*time.Minute)); len(got) != 0 {
+		t.Fatalf("incident appeared after threshold despite a serving hive: %+v", got)
+	}
+}
+
+// "Unreachable and no evidence" is UNKNOWN, never red: an absent observation
+// is not proof of a dead pod, so the tracker records nothing and the hive's
+// verdict resolves to unknown (grey/amber) rather than green or red.
+func TestHostedPodUnreachableNoEvidenceIsUnknownNotRed(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tracker := newHostedPodHealthTracker(time.Minute)
+	present := map[string]bool{"hosted-available-vllmd-17": true}
+
+	if got := tracker.update(now, present, nil); len(got) != 0 {
+		t.Fatalf("missing observation raised an incident: %+v", got)
+	}
+	if got := tracker.update(now.Add(time.Hour), present, nil); len(got) != 0 {
+		t.Fatalf("missing observation fabricated a red incident after the threshold: %+v", got)
+	}
+	if len(tracker.states) != 0 {
+		t.Fatalf("missing observation recorded state %+v — unknown must stay unknown", tracker.states)
+	}
+
+	// The registry-side verdict for the same no-evidence case is unknown.
+	v := hiveHealthFor(RegistryEntry{ID: "hosted-available-vllmd-17", Online: false}, agentFleetRollup{}, GitHubAppHealth{}, 0, now)
+	if v.State != HealthStateUnknown {
+		t.Fatalf("no-evidence hive verdict = %q, want %q", v.State, HealthStateUnknown)
+	}
+}
+
+// A genuinely failed pod (crash-looping, not ready) is still RED after the
+// threshold — the fix must not blanket-green real problems.
+func TestHostedPodGenuinelyFailedIsRed(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const id = "hosted-available-vllmd-18"
+	tracker := newHostedPodHealthTracker(time.Minute)
+	present := map[string]bool{id: true}
+	broken := hostedPodObservation{cluster: "vllm-d", namespace: "ns", reason: "CrashLoopBackOff"}
+
+	if got := tracker.update(now, present, map[string]hostedPodObservation{id: broken}); len(got) != 0 {
+		t.Fatalf("incident raised before threshold: %+v", got)
+	}
+	got := tracker.update(now.Add(2*time.Minute), present, nil)
+	incident, ok := got[id]
+	if !ok {
+		t.Fatalf("genuinely failed pod produced no incident: %+v", got)
+	}
+	v := hostedPodVerdict(incident, true, 0, 2)
+	if v.State != HealthStateRed {
+		t.Fatalf("failed pod verdict = %q, want %q", v.State, HealthStateRed)
+	}
+}
