@@ -200,10 +200,14 @@ const AGE_DAY_UNIT = 86400;
 // already merged is silent. Reduced motion skips the whole effect. No new
 // dependency: the effect uses the Web Animations API the browser already has.
 let mergePrev = null; // null until the first payload; key → last lane index
+let mergeCounter = null; // null until a merged block arrives; {shown, server}
 
 // hive-widget-merge:start
 const MERGE_FLASH_MS = 900; // the row's amber ring/wash (monitor sweep is ~900 ms)
 const MERGE_FLOURISH_MS = 600; // the "✓ merged" rise-and-fade
+const MERGE_TOAST_MS = 4000; // the card's "✓ merged · repo#n" toast lifetime
+const MERGE_TOAST_MAX = 3; // toasts drawn for one poll; the rest only bump the count
+const MERGE_COUNTER_ROLL_MS = 420; // the header counter's roll when a merge lands
 const MERGE_LANE_NAME = "merged"; // fallback heading for a pre-laneName payload
 
 function hiveWidgetReducedMotion() {
@@ -228,13 +232,15 @@ function hiveWidgetInMergedLane(it, lanes) {
 }
 
 // Pure: what one poll changes. prev is the last-seen key → lane map (null on
-// the first paint); items/lanes are the payload's. Returns { next, fresh }:
-// next is the map to remember, fresh the rows to animate exactly once —
-// {key, vanished}. A first paint, an unchanged lane and a newly-seen row all
-// yield no animation; a lane change into merged does, and (on a payload that
+// the first paint); items/lanes are the payload's. Returns { next, fresh,
+// merges }: next is the map to remember, merges every merge this poll
+// detected ({key, vanished}, regardless of motion), fresh the subset to
+// animate exactly once. A first paint, an unchanged lane and a newly-seen row
+// all yield no merge; a lane change into merged does, and (on a payload that
 // drops merged rows instead of pinning them) a pre-merge row that vanished
 // does. A truncated payload hides rows for reasons other than a merge, so it
-// never reads a disappearance as one. Reduced motion returns fresh empty.
+// never reads a disappearance as one. Reduced motion empties fresh but keeps
+// merges, so the counter still rises while no effect plays.
 function hiveWidgetMergePlan(prev, items, lanes, opts) {
   const reduced = !!(opts && opts.reducedMotion);
   const truncated = !!(opts && opts.truncated);
@@ -242,6 +248,7 @@ function hiveWidgetMergePlan(prev, items, lanes, opts) {
   const laneCount = Array.isArray(lanes) ? lanes.length : 0;
   const next = {};
   const fresh = [];
+  const merges = [];
   for (const it of list) {
     const key = hiveWidgetMergeKey(it);
     if (!key) continue;
@@ -250,16 +257,75 @@ function hiveWidgetMergePlan(prev, items, lanes, opts) {
     if (!prev) continue; // first paint: remember, never animate
     if (!(key in prev)) continue; // first seen already merged: nothing moved
     if (prev[key] === lane) continue; // unchanged poll
-    if (hiveWidgetInMergedLane(it, lanes) && !reduced) fresh.push({ key, vanished: false });
+    if (hiveWidgetInMergedLane(it, lanes)) {
+      merges.push({ key, vanished: false });
+      if (!reduced) fresh.push({ key, vanished: false });
+    }
   }
   if (prev && !truncated && laneCount > 0) {
     for (const key of Object.keys(prev)) {
       if (key in next) continue;
       if (hiveWidgetInMergedLane({ lane: prev[key] }, lanes)) continue; // it was already merged
+      merges.push({ key, vanished: true });
       if (!reduced) fresh.push({ key, vanished: true });
     }
   }
-  return { next, fresh };
+  return { next, fresh, merges };
+}
+
+// Pure: the payload's durable merge-ledger block, or null when the hive's
+// payload carries none (an older hive) or it has no numeric all-time count.
+// Absence is distinct from a legitimate zero: a fresh ledger reports
+// allTime 0 and the counter shows 0.
+function hiveWidgetMergedSummary(d) {
+  const m = d && d.merged;
+  if (!m || typeof m !== "object" || !Number.isFinite(Number(m.allTime))) return null;
+  return m;
+}
+
+// One recent merge's ident, the same repo#number key the row and the monitor
+// use; "" for an entry missing either half.
+function hiveWidgetMergedIdent(e) {
+  const repo = String((e && e.repo) || "");
+  const number = Number(e && e.number) || 0;
+  return repo && number > 0 ? repo + "#" + number : "";
+}
+
+// Pure: the header counter's next state, {shown, server}, or null when the
+// payload has no merged block. prev is the state the last poll rendered (null
+// on the first paint). The shown number is the server's all-time ledger count,
+// plus the merges this card watched that the server has not recorded yet —
+// the same "settle against the recent list" rule the monitor uses — and never
+// below what this card already showed, so it does not flicker down. A first
+// paint shows the server number and never counts a merge; reduced motion is
+// not consulted here, because the number must still rise.
+function hiveWidgetMergedNext(prev, merged, merges) {
+  if (!merged) return null;
+  const allTime = Math.max(0, Math.floor(Number(merged.allTime) || 0));
+  if (!prev) return { shown: allTime, server: allTime };
+  const recent = new Set((Array.isArray(merged.recent) ? merged.recent : []).map(hiveWidgetMergedIdent));
+  const pending = (Array.isArray(merges) ? merges : []).filter((m) => m && m.key && !recent.has(m.key)).length;
+  const serverBefore = Math.max(0, Number(prev.server) || 0);
+  const growth = Math.max(0, allTime - serverBefore);
+  const shown = Math.max(Number(prev.shown) || 0, allTime, (Number(prev.shown) || 0) + Math.max(0, pending - growth));
+  return { shown, server: allTime };
+}
+
+// Pure: whether the counter should roll between two values. Motion is skipped
+// under reduced motion, on the first paint, and on a fall or an unchanged
+// value; the number itself has already been updated by hiveWidgetMergedNext.
+function hiveWidgetMergedRoll(reduced, prevShown, nextShown) {
+  const from = Number(prevShown);
+  const to = Number(nextShown);
+  const hadPrev = prevShown !== null && prevShown !== undefined;
+  const animate = !reduced && hadPrev && Number.isFinite(from) && Number.isFinite(to) && to > from;
+  return { animate, from, to };
+}
+
+// Pure: the toast's one line. The row flash already names the row's title;
+// the toast is the at-a-glance "what just merged".
+function hiveWidgetMergeToastText(key) {
+  return key ? "✓ merged · " + key : "";
 }
 // hive-widget-merge:end
 
@@ -309,11 +375,77 @@ function animateMergedRow(key, palette) {
   anim.onfinish = () => { badge.remove(); };
 }
 
-// One frame after the render commits, play the fresh merges. requestAnimation-
-// Frame is a single deferred callback, not a timer that outlives the effect;
-// the fallback setTimeout(0) is the same one-shot.
+// Draw one merge's transient toast in the card's top-right corner. It is a
+// transient, absolutely-positioned overlay (no layout shift), and the Web
+// Animations API owns its lifetime: the fade keyframes run for MERGE_TOAST_MS
+// and onfinish removes the node. There is no timer, and a node never outlives
+// its animation. Reduced motion never reaches here (fresh is empty); when the
+// browser lacks animate() the node is removed at once rather than left up.
+function showMergeToast(key, palette, index) {
+  if (!key) return;
+  const card = document.querySelector("[data-hive-widget]");
+  if (!card) return;
+  const toast = document.createElement("div");
+  toast.setAttribute("data-hive-merge-toast", "");
+  toast.setAttribute("role", "status");
+  toast.setAttribute("aria-live", "polite");
+  toast.textContent = hiveWidgetMergeToastText(key);
+  toast.style.position = "absolute";
+  toast.style.right = "8px";
+  toast.style.top = (24 + Math.max(0, index) * 16) + "px";
+  toast.style.zIndex = "10001";
+  toast.style.pointerEvents = "none";
+  toast.style.padding = "2px 6px";
+  toast.style.borderRadius = "6px";
+  toast.style.background = palette.background;
+  toast.style.border = "1px solid " + palette.ok;
+  toast.style.color = palette.ok;
+  toast.style.font = "700 9px " + palette.font;
+  toast.style.whiteSpace = "nowrap";
+  toast.style.maxWidth = "70%";
+  toast.style.overflow = "hidden";
+  toast.style.textOverflow = "ellipsis";
+  card.appendChild(toast);
+  if (typeof toast.animate !== "function") { toast.remove(); return; }
+  const anim = toast.animate([
+    { opacity: 0, transform: "translateY(-3px)" },
+    { opacity: 1, transform: "translateY(0)", offset: 0.1 },
+    { opacity: 1, transform: "translateY(0)", offset: 0.86 },
+    { opacity: 0, transform: "translateY(-2px)" },
+  ], { duration: MERGE_TOAST_MS, easing: "ease-out" });
+  anim.onfinish = () => { toast.remove(); };
+}
+
+// Roll the header counter from the previous value to the new one. The value
+// is already rendered (hiveWidgetMergedNext updated it); this only slides the
+// new glyph up into place, and only when hiveWidgetMergedRoll says so. One
+// rAF after commit, no timer.
+function scheduleMergedCounterRoll(reduced, prevShown, nextShown) {
+  const plan = hiveWidgetMergedRoll(reduced, prevShown, nextShown);
+  if (!plan.animate) return;
+  const run = () => {
+    const el = document.querySelector("[data-hive-merged-count]");
+    if (!el || typeof el.animate !== "function") return;
+    el.animate([
+      { transform: "translateY(0.6em)", opacity: 0 },
+      { transform: "translateY(0)", opacity: 1 },
+    ], { duration: MERGE_COUNTER_ROLL_MS, easing: "ease-out" });
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
+
+// One frame after the render commits, play the fresh merges: the row flash,
+// the counter's fade and the card's toast. requestAnimationFrame is a single
+// deferred callback, not a timer that outlives the effect; the fallback
+// setTimeout(0) is the same one-shot.
 function scheduleMergeFlourish(fresh, palette) {
-  const run = () => { for (const f of fresh) animateMergedRow(f.key, palette); };
+  const run = () => {
+    for (let i = 0; i < fresh.length; i++) {
+      animateMergedRow(fresh[i].key, palette);
+      if (i < MERGE_TOAST_MAX) showMergeToast(fresh[i].key, palette, i);
+    }
+  };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
   else setTimeout(run, 0);
 }
@@ -536,13 +668,29 @@ export const render = ({ output }) => {
   // merged row once. mergePrev is module scope because render() runs fresh on
   // every poll; a failed/offline poll (items empty) must not erase it, so only
   // a real payload updates it.
+  let mergedShown = null; // the counter's number; null = the hive sent no ledger
   if (fetchOk && online) {
+    const reduced = hiveWidgetReducedMotion();
     const mergePlan = hiveWidgetMergePlan(mergePrev, items, lanes, {
-      reducedMotion: hiveWidgetReducedMotion(),
+      reducedMotion: reduced,
       truncated: hidden > 0,
     });
     mergePrev = mergePlan.next;
     if (mergePlan.fresh.length) scheduleMergeFlourish(mergePlan.fresh, C);
+    // The counter uses merges, not fresh: reduced motion empties fresh (no
+    // row flash, no toast) but a merge still has to raise the number.
+    const merged = hiveWidgetMergedSummary(d);
+    const nextCounter = hiveWidgetMergedNext(mergeCounter, merged, mergePlan.merges);
+    if (nextCounter) {
+      const prevShown = mergeCounter ? mergeCounter.shown : null;
+      mergeCounter = nextCounter;
+      mergedShown = nextCounter.shown;
+      scheduleMergedCounterRoll(reduced, prevShown, nextCounter.shown);
+    } else {
+      // No merged ledger in the payload (an older hive): show no counter at
+      // all rather than a fake zero, and forget any stale state.
+      mergeCounter = null;
+    }
   }
 
   const container = {
@@ -637,6 +785,21 @@ export const render = ({ output }) => {
       <div style={header} data-hive-merge-header>
         <span onMouseDown={onDragStart} style={{ cursor: "grab", color: C.muted, userSelect: "none" }}>⋮⋮</span>
         <span>ACTIVITY DETAIL</span>
+        {mergedShown != null && (
+          <span
+            data-hive-merged-count
+            title={
+              "Merged all time: " + mergedShown.toLocaleString() +
+              (d && d.merged && Number.isFinite(Number(d.merged.today))
+                ? " · " + Number(d.merged.today).toLocaleString() + " today" + (d.merged.tz ? " (" + d.merged.tz + ")" : "")
+                : "") +
+              " · the durable ledger count the dashboard's Merged chip shows"
+            }
+            style={{ fontSize: 9, fontWeight: 700, color: C.ok, whiteSpace: "nowrap" }}
+          >
+            M {mergedShown.toLocaleString()}
+          </span>
+        )}
         {nh > 0 && (
           <span style={{ fontSize: 9, fontWeight: 700, color: C.background, background: C.warn, borderRadius: 8, padding: "1px 6px" }}>
             {nh} need you
