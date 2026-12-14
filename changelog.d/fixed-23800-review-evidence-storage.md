@@ -1,1 +1,0 @@
-- Hive keeps recording and finding review evidence when an existing repository directory blocks writes, provided its owner directory is writable ([#23800](https://github.com/hivecommons/hive/issues/23800)).
