@@ -17,12 +17,21 @@ jobs:
     timeout-minutes: 10
     outputs:
       run-go-security: ${{ steps.scope.outputs.run-go-security }}
+      non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
     steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: github.event_name == 'pull_request'
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          .github/scripts/non-code-diff.sh
+        fetch-depth: 1
     - name: Decide whether Go security checks need real scans
       id: scope
       env:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        SELECTION_SWITCH: ${{ 'false' }}
       run: |
         set -euo pipefail
         if [ "${{ true }}" = true ] &&
@@ -32,6 +41,7 @@ jobs:
         fi
         if [ "${{ github.event_name }}" != "pull_request" ]; then
           echo "run-go-security=true" >> "$GITHUB_OUTPUT"
+          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
           exit 0
         fi
         : > changed-files.txt
@@ -64,14 +74,25 @@ jobs:
           esac
         done < changed-files.txt
         echo "run-go-security=${run}" >> "$GITHUB_OUTPUT"
-        if [ "$run" = true ]; then
+        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
+        # the same kill switch the affected-package selection honors: it
+        # forces the full suite, so it also disables this narrowing.
+        non_code=false
+        if [ "${SELECTION_SWITCH:-}" != off ] &&
+           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
+          non_code=true
+        fi
+        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
+        if [ "$non_code" = true ]; then
+          echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
+        elif [ "$run" = true ]; then
           echo "Go security checks will run real scans."
         else
           echo "No Go security paths changed; required scan contexts will be skipped/success."
         fi
   govulncheck:
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: govulncheck (known vulnerabilities)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -96,7 +117,7 @@ jobs:
       run: govulncheck ./...
   gosec:
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: gosec (insecure patterns)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -134,7 +155,7 @@ jobs:
       run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
   golangci-lint:
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: golangci-lint
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -161,7 +182,7 @@ jobs:
   action-pins:
     name: action pins resolve
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -177,7 +198,7 @@ jobs:
   notice-drift:
     name: NOTICE matches the module graph
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

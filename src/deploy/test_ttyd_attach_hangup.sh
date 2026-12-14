@@ -98,6 +98,9 @@ if ! tmux -S "$SOCKET" new-session -d -s "$SESSION" -x 120 -y 30 'sleep 600' 2>/
   fail "start a tmux server at $SOCKET" "tmux refused to start a server in the scratch dir"
   finish; exit $?
 fi
+# Pin the pre-attach mouse state: tmux's default for it differs across
+# versions, and the restore check below needs a value the attach changes.
+tmux -S "$SOCKET" set-option -g mouse off
 
 # run_on_pty MODE PIDFILE RCFILE: runs the helper on a fresh pty as its own
 # session leader (what ttyd does), records the helper's pid, drains the pty
@@ -183,10 +186,10 @@ else
     kill -KILL "$HELPER_PID" 2>/dev/null
   fi
   # The attach-time mouse setting is restored, which only the clean path does.
-  if [ "$(tmux -S "$SOCKET" show-option -t "$SESSION" -v mouse 2>/dev/null)" != "on" ]; then
+  if [ "$(tmux -S "$SOCKET" display-message -p -t "$SESSION" '#{mouse}' 2>/dev/null)" = "0" ]; then
     pass "the helper restores the session options on its way out"
   else
-    fail "the helper restores the session options on its way out" "mouse is still 'on' after detach"
+    fail "the helper restores the session options on its way out" "mouse is still on after detach"
   fi
 fi
 

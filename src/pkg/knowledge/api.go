@@ -314,6 +314,10 @@ func (k *KnowledgeAPI) Stats(ctx context.Context) map[string]interface{} {
 			"source_layer": vaultSourceLayer(v),
 			"healthy":      true,
 			"total_pages":  vs.TotalPages,
+			// Aged counts entries older than the primer's aging threshold
+			// by their provenance date (#23961): the re-verification
+			// backlog the dashboard's Knowledge view surfaces.
+			"aged": v.AgedCount(time.Now().AddDate(0, 0, -k.config.Primer.EffectiveMaxAgeDays())),
 		})
 	}
 
@@ -591,7 +595,7 @@ func (k *KnowledgeAPI) SetEntryState(id string, state LifecycleState, superseded
 func (k *KnowledgeAPI) SetEntryStateInLayer(source LayerType, id string, state LifecycleState, supersededBy string) (EntryStateChange, error) {
 	v, before := k.writableVaultHolding(source, id)
 	if v == nil {
-		return EntryStateChange{}, ErrEntryNotWritable
+		return EntryStateChange{}, k.notWritableError(id)
 	}
 	if supersededBy != "" {
 		if _, err := v.ReadPage(supersededBy); err != nil {
@@ -635,6 +639,44 @@ func (k *KnowledgeAPI) writableVaultHolding(source LayerType, id string) (*FileS
 		return v, f
 	}
 	return nil, nil
+}
+
+// notWritableError is what SetEntryStateInLayer returns when no writable
+// local channel holds id (#23961). The live #23349 run showed the bare
+// sentinel left the operator with nowhere to go: every stale entry lived in
+// a synthesized or git-source layer the state API cannot rewrite. When the
+// entry can be located in a readable source, the error names that layer and
+// the retirement path that does work for non-writable layers, so the next
+// owner run is actionable instead of a dead end.
+func (k *KnowledgeAPI) notWritableError(id string) error {
+	if src := k.locateEntrySource(id); src != "" {
+		return fmt.Errorf("%w: %q is held by the read-only source layer %q; the state API rewrites local writable channels only. Retire it with a retires: registry page in a repository knowledge folder (src/docs/knowledge-lifecycle.md), or re-verify the entry where it is synthesized", ErrEntryNotWritable, id, src)
+	}
+	return ErrEntryNotWritable
+}
+
+// locateEntrySource finds which readable source holds id: any connected
+// vault (including the reserved automation channel), then git sources, then
+// remote wiki layers. It returns the source layer exactly as search results
+// report it, or "" when no source has the entry.
+func (k *KnowledgeAPI) locateEntrySource(id string) LayerType {
+	if id == "" {
+		return ""
+	}
+	for _, v := range k.FileStores() {
+		if _, err := v.ReadPage(id); err == nil {
+			return vaultSourceLayer(v)
+		}
+	}
+	for _, gs := range k.gitSourceSnapshot() {
+		if f, err := k.readGitSourceFact(gs.Config().Name, id); err == nil && f != nil {
+			return f.SourceLayer
+		}
+	}
+	if f := k.readWikiFact(context.Background(), "", id); f != nil {
+		return f.SourceLayer
+	}
+	return ""
 }
 
 // AutoMemoryVault returns the connected bead-synth vault that CLI-memory

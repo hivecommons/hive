@@ -302,6 +302,92 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
+      qwen)
+        if command -v qwen &>/dev/null; then
+          echo "Qwen Code CLI detected ($(qwen --version 2>&1 | head -1))"
+          echo "  Headless only: qwen --approval-mode yolo --model MODEL prompt (positional prompt is one-shot)."
+          echo "  Auth: set OPENAI_API_KEY, DASHSCOPE_API_KEY or QWEN_API_KEY, or configure ~/.qwen/settings.json;"
+          echo "  an OpenAI-compatible gateway works via --openai-base-url/--openai-api-key."
+          echo "  qwen has no sandbox hive can claim: an invalid --sandbox value still exits 0 in 0.30.0, so"
+          echo "  local mode refuses to launch without HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: qwen CLI not found. Install: npm install -g @qwen-code/qwen-code"
+          exit 1
+        fi
+        ;;
+      crush)
+        if command -v crush &>/dev/null; then
+          echo "Crush CLI detected ($(crush --version 2>&1 | head -1))"
+          echo "  Headless only: crush run -y --model provider/model prompt"
+          echo "  Auth: configure a provider once interactively (config at ~/.config/crush/crush.json,"
+          echo "  see 'crush dirs') or set a provider key such as ANTHROPIC_API_KEY or OPENAI_API_KEY."
+          echo "  crush -y blocks dangerous commands by vendor patterns hive cannot verify, so local"
+          echo "  mode refuses to launch without HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: crush CLI not found. Install: https://github.com/charmbracelet/crush/releases"
+          exit 1
+        fi
+        ;;
+      droid)
+        if command -v droid &>/dev/null; then
+          echo "Factory Droid CLI detected ($(droid --version 2>&1 | head -1))"
+          echo "  Headless only: droid exec --auto high --model MODEL prompt (exec is its non-interactive mode)."
+          echo "  Auth: export FACTORY_API_KEY=... (a browser /login on the host is the other path)."
+          echo "  droid --auto is an autonomy level, not a sandbox, and --skip-permissions-unsafe is never wired;"
+          echo "  local mode refuses to launch without HIVE_DROID_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: droid CLI not found. Install: npm install -g @factory/cli"
+          exit 1
+        fi
+        ;;
+      codewhale)
+        if command -v codewhale &>/dev/null; then
+          echo "CodeWhale CLI detected ($(codewhale --version 2>&1 | head -1))"
+          echo "  Headless only: codewhale exec --auto --model provider/model prompt"
+          echo "  Auth: set the provider key (default provider deepseek: DEEPSEEK_API_KEY) or run 'codewhale auth set'."
+          echo "  exec --auto grants Full Access with no shell sandbox, so local mode refuses without"
+          echo "  HIVE_CODEWHALE_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: codewhale CLI not found. Install: npm install -g codewhale"
+          exit 1
+        fi
+        ;;
+      kiro)
+        if command -v kiro-cli &>/dev/null; then
+          echo "Kiro CLI detected ($(kiro-cli --version 2>&1 | head -1))"
+          echo "  Headless only: kiro-cli chat --no-interactive --agent-engine v3 --trust-all-tools --model MODEL prompt"
+          echo "  Auth: export KIRO_API_KEY=... or sign in with 'kiro-cli login' (browser OAuth or device flow)."
+          echo "  --trust-all-tools lets the model run any tool without confirmation and is not a boundary;"
+          echo "  local mode refuses to launch without HIVE_KIRO_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: kiro-cli CLI not found. Install: https://kiro.dev/docs/cli/"
+          exit 1
+        fi
+        ;;
+      grok)
+        if command -v grok &>/dev/null; then
+          echo "Grok Build CLI detected ($(grok --version 2>&1 | head -1))"
+          echo "  Headless only: grok --permission-mode bypassPermissions --model MODEL -p prompt"
+          echo "  Auth: export XAI_API_KEY=... or run 'grok login' (device-code flow works headless)."
+          echo "  Note: an org policy can refuse headless or always-approve runs regardless of local flags."
+          echo "  Local mode refuses to launch without HIVE_GROK_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: grok CLI not found. Install: https://x.ai/cli/install.sh"
+          exit 1
+        fi
+        ;;
+      hermes)
+        if command -v hermes &>/dev/null; then
+          echo "Hermes Agent CLI detected ($(hermes --version 2>&1 | head -1))"
+          echo "  Headless only: hermes --yolo --model MODEL -z prompt (one-shot mode; approvals auto-bypassed in -z)."
+          echo "  Auth: set a provider key (OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) or configure ~/.hermes."
+          echo "  There is no confined one-shot posture to wire, so local mode refuses without"
+          echo "  HIVE_HERMES_DANGEROUSLY_RUN_UNCONFINED=1."
+        else
+          echo "ERROR: hermes CLI not found. Install: pip install hermes-agent"
+          exit 1
+        fi
+        ;;
       kilo)
         if command -v kilo &>/dev/null; then
           echo "Kilo CLI detected ($(kilo --version 2>&1 | head -1))"
@@ -1078,13 +1164,23 @@ contribute-hive backend="" mode="docker": check-version
     else
       BACKEND="${AGENT_BACKEND:-claude}"
     fi
+    # qwen and crush are host-installed headless-only backends: the
+    # contributor image does not install them, so a container launch would
+    # only fail later with "CLI not found". Say so now.
+    if [[ "$BACKEND" == "qwen" || "$BACKEND" == "crush" || "$BACKEND" == "droid" || "$BACKEND" == "codewhale" || "$BACKEND" == "kiro" || "$BACKEND" == "grok" || "$BACKEND" == "hermes" ]]; then
+      if [[ "$_MODE" != "local" ]]; then
+        echo "ERROR: ${BACKEND} runs only in local mode (it is not in the contributor image)."
+        echo "  just contribute-hive ${BACKEND} local"
+        exit 1
+      fi
+    fi
     # Refuse an unknown backend before the image pull (#13249): the container
     # would otherwise start and only then report "<backend> CLI not found".
     # Same list contribute-check-backend accepts.
     case "$BACKEND" in
-      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp) ;;
+      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|qwen|crush|droid|codewhale|kiro|grok|hermes) ;;
       *)
-        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands"
+        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, qwen, crush, droid, codewhale, kiro, grok, hermes"
         echo "  Usage: just contribute-hive [backend] [docker|local|krun]"
         exit 1
         ;;
@@ -1480,9 +1576,18 @@ contribute-hive backend="" mode="docker": check-version
         codex)
           PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
           ;;
+        qwen|crush|droid|codewhale|kiro|grok|hermes)
+          # Headless-only and unconfined (see the unconfined block in
+          # config/backends.conf): refuse local launch without the
+          # per-backend opt-in, then run headless on the host binary.
+          if ! PERM_FLAG=$(unconfined_local_perm_flag_shell "$BACKEND"); then
+            exit 1
+          fi
+          export CONTRIBUTOR_MODE=headless
+          ;;
         goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline)
           # No sandbox, filesystem allowlist, or command deny-list exists for
-          # any of these nine (see the "no confinement mechanism at all"
+          # any of these (see the "no confinement mechanism at all"
           # block in backends.conf) — refuse to launch unconfined by
           # default rather than silently grant full host access (#4918).
           if ! PERM_FLAG=$(unconfined_local_perm_flag_shell "$BACKEND"); then

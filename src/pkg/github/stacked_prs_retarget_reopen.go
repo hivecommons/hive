@@ -101,7 +101,7 @@ func (c *Client) kickRetargetedLayerCI(ctx context.Context, owner, name string, 
 		c.finishRetargetReopen(ctx, owner, name, pr, comment, false)
 		return
 	}
-	item := c.sentinelWritebackItem(pr)
+	item := c.stackRetargetWritebackItem(owner, name, pr)
 	if d := c.WritebackAllowed(repo, item, writeback.KindStackRetarget, fmt.Sprintf("close and reopen #%d to start CI at its new base", number)); !d.Allowed {
 		return
 	}
@@ -189,7 +189,8 @@ func (c *Client) reopenLayer(ctx context.Context, owner, name string, pr *gh.Pul
 // it closed and reopened the PR, says so. A pending mark on a PR found open
 // without that knowledge (the close may have failed) only becomes done. The
 // write-back item is built from the fetched pr, so HiveAuthored is derived
-// from its real author instead of assumed.
+// from its real author (or the relay ownership record, #22911) instead of
+// assumed.
 func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, pr *gh.PullRequest, comment *gh.IssueComment, reopened bool) {
 	body, ok := withRetargetReopenState(comment.GetBody(), "done")
 	if !ok {
@@ -201,7 +202,7 @@ func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, p
 	}
 	repo := owner + "/" + name
 	number := pr.GetNumber()
-	item := c.sentinelWritebackItem(pr)
+	item := c.stackRetargetWritebackItem(owner, name, pr)
 	if d := c.WritebackAllowed(repo, item, writeback.KindStackRetarget, "note the CI re-trigger"); !d.Allowed {
 		return
 	}
@@ -277,7 +278,7 @@ func (c *Client) recoverPendingReopens(ctx context.Context, owner, name, repoKey
 		return
 	}
 	for _, is := range issues {
-		if !is.IsPullRequest() || !c.isAppLogin(safeGetLogin(is.GetUser())) {
+		if !is.IsPullRequest() || !c.stackPRHiveOwned(owner+"/"+name, is.GetNumber(), safeGetLogin(is.GetUser())) {
 			continue
 		}
 		comment, found, err := c.findOwnMarkerComment(ctx, owner, name, is.GetNumber(), stackRetargetMarkerPrefix)

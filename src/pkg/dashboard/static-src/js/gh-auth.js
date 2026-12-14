@@ -281,7 +281,7 @@
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ Widget
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
        row fetches a ready widget file with this hive's origin, a freshly
        minted read-only widget token and the skin choice baked in, and shows
        it in the in-app export viewer (copy-based, like every other export —
@@ -319,7 +319,7 @@
         title: 'Übersicht widget',
         filename: file.name,
         text: file.contents,
-        note: 'Copy this into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+        note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
       });
     }
     window.openWidgetExport = openWidgetExport;

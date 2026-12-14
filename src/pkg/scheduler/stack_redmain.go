@@ -120,6 +120,7 @@ func (s *Scheduler) planRedMainStacks(ready []github.Issue, plans map[string]sta
 			plans = map[string]stackLayerPlan{}
 		}
 		plans[key] = plan
+		github.RecordStackDispatch(issue.Repo)
 		if s.logger != nil {
 			s.logger.Info("active stacking: new work stacked on the fix-main PR",
 				"issue", issueDisplayRef(issue), "fix", plan.Prereq, "base", plan.BaseRef, "layer", plan.Layer)

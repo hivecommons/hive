@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/crux"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 func TestReconcileClaudeLoginRevokedAlertRaisesAndClears(t *testing.T) {
@@ -55,5 +56,37 @@ func TestClaudeLoginRevokedAlertMessageSingular(t *testing.T) {
 	msg := ClaudeLoginRevokedAlertMessage([]string{"scanner"})
 	if !strings.Contains(msg, "1 agent is waiting") || !strings.Contains(msg, ": scanner.") {
 		t.Fatalf("msg = %q", msg)
+	}
+}
+
+func TestReconcileClaudeLoginDetectorPauseAlert(t *testing.T) {
+	s := &Server{}
+	statuses := map[string]*crux.Process{
+		"reviewer": {Config: config.AgentConfig{Backend: "claude"}, Paused: true, PausedTrigger: loginDetectorPauseTrigger, PausedReason: "login required detected"},
+		"quality":  {Config: config.AgentConfig{Backend: "claude"}, Paused: true, PausedTrigger: loginDetectorPauseTrigger},
+		"manual":   {Config: config.AgentConfig{Backend: "claude"}, Paused: true, PausedTrigger: "dashboard-api"},
+		"copilot":  {Config: config.AgentConfig{Backend: "copilot"}, Paused: true, PausedTrigger: loginDetectorPauseTrigger},
+		"rotated":  {Config: config.AgentConfig{Backend: "claude"}, BackendOverride: "copilot", Paused: true, PausedTrigger: loginDetectorPauseTrigger},
+	}
+	for range 2 {
+		s.ReconcileClaudeLoginRevokedAlert(statuses)
+	}
+	if len(s.systemAlerts) != 1 || s.systemAlerts[0].ID != ClaudeLoginRevokedAlertID {
+		t.Fatalf("want one hive-level alert: %+v", s.systemAlerts)
+	}
+	msg := s.systemAlerts[0].Message
+	if !strings.Contains(msg, "Claude sign-in expired") || !strings.Contains(msg, "quality, reviewer") || !strings.Contains(msg, "signs the hive back in") {
+		t.Fatalf("missing actionable login pause explanation: %s", msg)
+	}
+	for _, excluded := range []string{"manual", "copilot", "rotated", "HTTP 401"} {
+		if strings.Contains(msg, excluded) {
+			t.Fatalf("banner falsely names %q: %s", excluded, msg)
+		}
+	}
+	statuses["reviewer"].Paused = false
+	statuses["quality"].Paused = false
+	s.ReconcileClaudeLoginRevokedAlert(statuses)
+	if len(s.systemAlerts) != 0 {
+		t.Fatalf("alert must clear after the login pauses clear: %+v", s.systemAlerts)
 	}
 }

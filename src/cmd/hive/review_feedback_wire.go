@@ -415,6 +415,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 		n = len(keys)
 	}
 	res.NextCursor = (start + n) % len(keys)
+	busyAgents := map[string]error{}
 	for i := 0; i < n; i++ {
 		key := keys[(start+i)%len(keys)]
 		repo, number, ok := parse(key)
@@ -490,14 +491,17 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 				}
 				continue
 			}
+			if busyErr, busy := busyAgents[route.Agent]; busy {
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, busyErr)
+				continue
+			}
 			prov := reviewfeedback.Authorship(route.Agent, fb.AuthorLogin, fb.Body)
 			brief := reviewfeedback.BuildBriefWithRules(repo, number, fb.HeadRef, s.WritingGuide, prov, d.Items, recorded, s.Rules != nil)
 			if err := s.Kicker.Kick(route.Agent, brief); err != nil {
-				level := slog.LevelWarn
-				if isSharedPoolBusyErr(err) {
-					level = slog.LevelInfo
+				if isKickBackpressureErr(err) {
+					busyAgents[route.Agent] = err
 				}
-				s.Logger.Log(ctx, level, "review feedback: kick undeliverable, retrying next pass", "repo", repo, "pr", number, "agent", route.Agent, "error", err)
+				logSweepKickUndeliverable(ctx, s.Logger, "review feedback: kick undeliverable, retrying next pass", repo, number, route.Agent, err)
 				continue
 			}
 			if err := s.Store.RecordKickRouted(key, d.Items, fb.HeadSHA, route.Agent, s.Now); err != nil {

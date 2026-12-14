@@ -974,6 +974,7 @@
       const stageDwell = (_configState.dirty.labels && _configState.dirty.labels.stage_dwell !== undefined)
         ? _configState.dirty.labels.stage_dwell
         : (_configState.data.stageLabelsDwell || '');
+      const stageLabelsDebounce = _configState.dirty.labels?.stage_labels_debounce ?? _configState.data.stageLabelsDebounce ?? '';
       const stageNudgeOn = (_configState.dirty.labels && _configState.dirty.labels.stage_nudge_enabled !== undefined)
         ? _configState.dirty.labels.stage_nudge_enabled
         : (_configState.data.stageNudgeEnabled !== false);
@@ -1094,6 +1095,11 @@
           <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (Activity tracker strip, /api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
           <select id="cfg-stage-engine-mode" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_engine_mode" data-arg-types="s,s,v">${stageEngineModeOptions}</select>
           <div class="config-help"><code>enforce</code> is the default. <code>shadow</code> pauses every stage write (dry run). No restart needed.</div>
+        </div>
+        <div class="config-field">
+          <label for="cfg-stage-labels-debounce">Stage label debounce ${yamlHint('governor.labels.stage.debounce')}</label>
+          <input type="text" id="cfg-stage-labels-debounce" value="${esc(stageLabelsDebounce)}" placeholder="Off" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_labels_debounce" data-arg-types="s,s,w">
+          <div class="config-help">Wait for a PR's next stage to stay stable before changing its GitHub stage label, so brief flips don't repeatedly trigger label-based workflows. The stage itself still changes immediately. Enter a Go duration such as <code>15m</code> (maximum <code>1h</code>); blank or <code>0</code> turns the delay off.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-dwell">Dwell overrides ${yamlHint('governor.labels.stage.dwell.<key>')}</label>

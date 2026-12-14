@@ -26,9 +26,14 @@ const (
 	waitKindNeedsDecision = "needs-decision"
 	// waitKindReadyForHumanMerge: 090, a trusted human must press merge.
 	waitKindReadyForHumanMerge = "ready-for-human-merge"
-	// waitKindReturnedOffline: 071 / 072 with the contributor offline past
-	// the grace, so the operator is the fallback (adopt / reroute).
+	// waitKindReturnedOffline: 071 / 072 with the contributor offline (or
+	// their presence unknown) past the grace, so the operator is the
+	// fallback (adopt / reroute).
 	waitKindReturnedOffline = "returned-to-contributor-offline"
+	// waitKindReturned: 071 / 072 past the grace while the contributor is
+	// online: the operator may adopt or reroute, but the contributor's
+	// relay is up (hivecommons/hive#23945).
+	waitKindReturned = "returned-to-contributor"
 	// waitKindApproveNeeded: needs-human or unauthorized — the hive's App
 	// lacks the permission or a lane rule wants a human approval.
 	waitKindApproveNeeded = "approve-needed"
@@ -112,6 +117,9 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 		if who == "" {
 			who = waitWhoOperator
 		}
+		if stageTrackerAuthorOnline(it) {
+			return waitKindReturned, who
+		}
 		return waitKindReturnedOffline, who
 	case it.Stage == stagelabels.TriageNeeded.Number():
 		return waitKindOther, waitWhoOperator
@@ -158,6 +166,17 @@ func stageTrackerContributorGraceElapsed(it StageTrackerItem) bool {
 	return it.Presence != nil && it.Presence.Next == presenceNextAdopt
 }
 
+// stageTrackerAuthorOnline reports whether the row's author is online by
+// any of the live presence readouts the row carries (presence, adoption,
+// takeover), so the wait kind never says offline beside an "online"
+// caption (hivecommons/hive#23940 read returned-to-contributor-offline
+// while presence.state was online).
+func stageTrackerAuthorOnline(it StageTrackerItem) bool {
+	return (it.Presence != nil && it.Presence.State == presenceStateOnline) ||
+		(it.Adoption != nil && it.Adoption.AuthorOnline) ||
+		(it.Takeover != nil && it.Takeover.AuthorOnline)
+}
+
 // stageTrackerWaitsOnAuthorOnly reports a row whose Needs human state is
 // its author's (a 071 / 072 PR inside the author's grace, which
 // stageTrackerWaitKind leaves off the operator) and that the your-turn
@@ -174,10 +193,16 @@ func stageTrackerWaitsOnAuthorOnly(it StageTrackerItem) bool {
 // hive-hold waits, where a person owes the next move though no stage names
 // it. A standing meta issue never waits on anyone
 // (stageTrackerWaitStandingMeta), nor does a wait that is only the
-// author's (stageTrackerWaitsOnAuthorOnly).
+// author's (stageTrackerWaitsOnAuthorOnly). A row the your-turn inbox
+// counts (Finisher person, from the same ownership decision) always waits
+// on the operator here too, so the two views cannot disagree: a bot PR
+// returned for changes at 050 has no needs-human flag yet is the inbox's
+// (hivecommons/hive#23669).
 func stageTrackerFallbackWait(it StageTrackerItem) bool {
-	return it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it) &&
-		it.Advisory == nil && it.Decided == nil && !stageTrackerWaitStandingMeta(it)
+	if it.Advisory != nil || it.Decided != nil || stageTrackerWaitStandingMeta(it) {
+		return false
+	}
+	return it.Finisher == finisherPerson || (it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it))
 }
 
 // stageTrackerWaitSince is when the wait on it began.

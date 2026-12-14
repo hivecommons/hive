@@ -48,8 +48,20 @@ func assertKick(t *testing.T, out string, want []string, notWant []string) {
 	}
 }
 
+// stackDispatchCount reads the process-wide stacked-dispatch counter for
+// repo (#22849: family/red-main promotions are counted, not only dependent).
+func stackDispatchCount(repo string) int {
+	for _, sample := range github.DefaultStackCounters().Snapshot() {
+		if sample.Repo == repo {
+			return sample.Dispatches
+		}
+	}
+	return 0
+}
+
 func TestStackFamily_ThreeSiblingsBecomeOneStackInOrder(t *testing.T) {
 	s := newStackingScheduler(config.StackModeFamily, 0, true)
+	dispatchesBefore := stackDispatchCount("test-org/console")
 
 	// Kick 1: no layer yet. The first sibling opens the bottom; the others
 	// wait instead of racing it on the default branch.
@@ -67,6 +79,10 @@ func TestStackFamily_ThreeSiblingsBecomeOneStackInOrder(t *testing.T) {
 		[]string{"top open layer is PR #500", "base `hive/fix-101`", "layer 2 of #500", "Stacked on #500",
 			"test-org/console#103 waits for the PR of test-org/console#102"},
 		[]string{"bottom layer"})
+
+	if after := stackDispatchCount("test-org/console"); after <= dispatchesBefore {
+		t.Errorf("family promotions not counted: dispatches %d -> %d", dispatchesBefore, after)
+	}
 
 	// Kick 3: #102's PR #501 is open on #500's head. #103 is layer 3 on
 	// #501, found by the base chain without GitHub's stack entry.

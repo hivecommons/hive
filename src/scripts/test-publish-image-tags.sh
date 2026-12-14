@@ -153,7 +153,8 @@ workflow="$script_dir/../../.github/workflows/docker.yml"
 [[ $(grep -c 'src/scripts/publish-image-tags.sh' "$workflow") -eq 5 ]]
 # #7721 Phase 2: channel ownership is branch-parameterized in the gate step
 # (v7 -> edge, v6 -> candidate) and every image row publishes through
-# needs.gate.outputs.{release_branch,channels}.
+# needs.gate.outputs.{release_branch,channels}, so no line hardcodes another
+# line's moving channel.
 [[ $(grep -c 'false "${{ needs.gate.outputs.channels }}"' "$workflow") -eq 5 ]]
 [[ $(grep -c 'v7) CHANNELS=edge' "$workflow") -eq 1 ]]
 [[ $(grep -c 'v6) CHANNELS=candidate' "$workflow") -eq 1 ]]

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -104,7 +105,7 @@ func writeIntentVerdicts(
 			record.Verdict = verdict
 			record.FetchError = err.Error()
 			records = append(records, record)
-			logger.Warn("intent verification evidence fetch failed", "repo", fullRepo, "number", pr.Number, "error", err)
+			logIntentPREvidenceFetchFailure(logger, fullRepo, pr.Number, err)
 			continue
 		}
 		class := intent.Classify(intent.PR{
@@ -211,6 +212,22 @@ func alignmentReviewerFor(cfg *config.Config, logger *slog.Logger) *intent.Align
 	}
 	st.endpoint, st.apiKey, st.model, st.reviewer = endpoint, apiKey, model, reviewer
 	return reviewer
+}
+
+// logIntentPREvidenceFetchFailure logs an evidence-read failure. A transient
+// GitHub failure (a dropped connection, timeout, rate limit or 5xx) is retried
+// on the next intent evaluation, so it logs at INFO: a WARN per PR per tick
+// turns one brief GitHub blip into an unclassified_error_repeated self-report
+// (hivecommons/hive#23949). The verdict still fails closed. Any other failure
+// says something about the repository or the App and stays a WARN.
+func logIntentPREvidenceFetchFailure(logger *slog.Logger, repo string, number int, err error) {
+	const msg = "intent verification evidence fetch failed"
+	args := []any{"repo", repo, "number", number, "error", err}
+	if github.IsRetryableError(err) || errors.Is(err, context.Canceled) {
+		logger.Info(msg+"; retrying on next evaluation", args...)
+		return
+	}
+	logger.Warn(msg, args...)
 }
 
 func fetchIntentPREvidence(ctx context.Context, ghClient *github.Client, repo string, number int) (string, []intent.ChangedFile, bool, error) {

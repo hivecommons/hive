@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hivecommons/hive/internal/testutil"
 )
@@ -187,7 +188,7 @@ func TestTokenAccessAudit_IngestRejectsMalformedAndOversized(t *testing.T) {
 	}
 	dropTokenAccessEvent(t, spool, "1-notjson.json", "not json at all\n")
 	dropTokenAccessEvent(t, spool, "2-array.json", `[1,2,3]`)
-	dropTokenAccessEvent(t, spool, "3-huge.json", `{"cmd":"`+strings.Repeat("x", tokenAccessMaxEventBytes)+`"}`)
+	dropTokenAccessEvent(t, spool, "3-huge.json", `{"cmd":"`+strings.Repeat("x", tokenAccessMaxSpoolFileBytes)+`"}`)
 	dropTokenAccessEvent(t, spool, "4-empty.json", "")
 	dropTokenAccessEvent(t, spool, "5-good.json", `{"op":"git-credential","host":"github.com"}`)
 	dropTokenAccessEvent(t, spool, "6-inflight.json"+tokenAccessSpoolTmpSuffix, `{"op":"gh"}`)
@@ -215,6 +216,56 @@ func TestTokenAccessAudit_IngestRejectsMalformedAndOversized(t *testing.T) {
 		t.Fatalf("stale .tmp not swept: %v", entries)
 	}
 	assertLogNotAgentWritable(t, logPath)
+}
+
+// #23387: a gh event whose "cmd" carries a long --body is legitimate and was
+// dropped whole because the file exceeded tokenAccessMaxEventBytes, losing
+// the audit record. It must be recorded with "cmd" cut to fit the line cap.
+func TestTokenAccessAudit_IngestTruncatesLongCmdInsteadOfDropping(t *testing.T) {
+	spool, logPath := testTokenAccessPaths(t)
+	if !PrepareTokenAccessAudit(quietLogger()) {
+		t.Fatal("PrepareTokenAccessAudit returned false")
+	}
+	// Quotes, newlines and multi-byte runes all expand or must not be split.
+	body := strings.Repeat("line with \"quotes\" and <tags> é\n", 300)
+	cmd := "gh pr create --repo o/r --title t --body " + body
+	ev, err := json.Marshal(map[string]any{"ts": "2026-12-12T16:44:36Z", "agent": "scanner", "op": "gh", "cmd": cmd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ev) <= tokenAccessMaxEventBytes || len(ev) > tokenAccessMaxSpoolFileBytes {
+		t.Fatalf("fixture is %d bytes, want between the line cap and the file cap", len(ev))
+	}
+	dropTokenAccessEvent(t, spool, "1-long.json", string(ev))
+
+	if n := IngestTokenAccessEventsOnce(quietLogger(), spool, logPath, time.Now()); n != 1 {
+		t.Fatalf("ingested %d events, want the long event recorded", n)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := strings.TrimSpace(string(data)); len(line) > tokenAccessMaxEventBytes+512 {
+		// The hash-chain fields add a bounded amount on top of the event.
+		t.Fatalf("logged line is %d bytes, want the event bounded near %d", len(line), tokenAccessMaxEventBytes)
+	}
+	lines := readLogLines(t, logPath)
+	if len(lines) != 1 {
+		t.Fatalf("log = %v, want one line", lines)
+	}
+	got, _ := lines[0]["cmd"].(string)
+	if !strings.HasPrefix(got, "gh pr create --repo o/r --title t --body ") || !strings.HasSuffix(got, tokenAccessCmdTruncatedMarker) {
+		t.Fatalf("cmd = %q, want the command prefix ending in the truncation marker", got)
+	}
+	if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+		t.Fatalf("truncated cmd split a UTF-8 sequence: %q", got)
+	}
+	if n, _ := lines[0]["cmd_bytes"].(float64); int(n) != len(cmd) {
+		t.Fatalf("cmd_bytes = %v, want %d", lines[0]["cmd_bytes"], len(cmd))
+	}
+	if entries, _ := os.ReadDir(spool); len(entries) != 0 {
+		t.Fatalf("spool not drained: %v", entries)
+	}
 }
 
 func TestTokenAccessAudit_IngestRejectsDuplicateKeys(t *testing.T) {

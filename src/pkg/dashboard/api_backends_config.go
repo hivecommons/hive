@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -25,8 +26,13 @@ func (s *Server) handleBackendsPolicyPut(w http.ResponseWriter, r *http.Request)
 	if !requireOwnerRole(w, r) {
 		return
 	}
+	// Held through the save so a chat proposal Apply (#23516) is bound to
+	// the policy it was made against and cannot interleave with a save.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	var raw json.RawMessage
 	var body backendsPolicyPayload
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBody(r, &raw); err != nil || json.Unmarshal(raw, &body) != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
 	}
@@ -34,6 +40,18 @@ func (s *Server) handleBackendsPolicyPut(w http.ResponseWriter, r *http.Request)
 	if cfg == nil {
 		jsonError(w, "config unavailable", http.StatusInternalServerError)
 		return
+	}
+	// A chat card Apply carries X-Hive-Chat-Proposal and is checked against
+	// its stored proposal here; without the header this is a normal save.
+	apply, applyOK := s.chatConfigHiveApplyBegin(w, r, "backends", raw)
+	if !applyOK {
+		return
+	}
+	var viaProposal *chatConfigProposal
+	if apply != nil {
+		w = apply.w
+		defer apply.finish()
+		viaProposal = &apply.p
 	}
 	next := config.BackendsConfig{
 		Allow: trimNonEmpty(body.Allow),
@@ -51,6 +69,6 @@ func (s *Server) handleBackendsPolicyPut(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
-	s.auditFromRequest(r, "config_backends_policy", auditDetail("section", "backends"), "")
+	s.auditFromRequest(r, "config_backends_policy", chatConfigViaDetail(auditDetail("section", "backends"), viaProposal, viaProposal != nil, "", ""), "")
 	jsonResponse(w, backendsPolicyResponse(cfg))
 }

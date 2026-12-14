@@ -3,7 +3,8 @@
 `src/pkg/dashboard/static/index.html` — the single document the spoke
 dashboard serves — is a **generated artifact**. Its sources live in
 `src/pkg/dashboard/static-src/`, one file per dashboard area, and a tiny
-generator concatenates them, byte for byte, into the committed `index.html`.
+generator concatenates them, byte for byte (except that `/* ... */` comments
+are dropped from `.css` parts), into the committed `index.html`.
 
 The rule, in one line:
 
@@ -17,12 +18,14 @@ source edit without regeneration — is caught in CI, not in a review.
 ## Why a generated artifact and not a build step
 
 `index.html` is embedded with `//go:embed static` (`server.go`), gzipped once
-at startup, and its inline style sheet is hashed into the `Content-Security-Policy`
-header. Dozens of tests read `../static/index.html` and assert on literal
+at startup, and its inline scripts are hashed into the `Content-Security-Policy`
+header (inline `<style>` is allowed by `style-src-elem 'unsafe-inline'`, not
+hashed). Dozens of tests read `../static/index.html` and assert on literal
 ids, classes and markup; the node harnesses under `webstatic/testdata/` load JS
 functions straight out of it. Keeping the artifact committed means none of that
-changes: the served bytes are identical, CSP hashes are identical, and the
-embed, the lint workflow and every existing test are untouched. What changes
+changes: the embed, the lint workflow and the tests that read the artifact
+are untouched, and only CSS authoring comments are dropped from the served
+bytes (#23619). What changes
 is *where edits land* — a toast fix touches `css/alerts-toasts.css`, a tracker
 fix touches `js/tracker-row.js`, and two such PRs no longer conflict on one
 60 000-line file.
@@ -185,12 +188,17 @@ src/pkg/dashboard/
     └── gen/concat.go       ← `go run ./gen -src ../static-src -out ../static/index.html [-check]`
 ```
 
-The generator is a pure concatenation: no separators, no rewriting, no
-reformatting. The `glue/` files hold the `</style>`, `<body>`, `<script>` and
+The generator is a concatenation: no separators and no reformatting. Its one
+rewrite is stripping authoring comments from `.css` parts. These are notes
+for the sources, and shipping them cost about 130 KB of the served shell, which
+`TestDashboardScriptRealIndexShellBudget` caps at 1 MiB (#23619). Comment markers
+inside strings and `url(...)` are left alone, and an empty `/**/` is kept
+where removing a comment could join tokens. `.js` and `.html` parts are
+copied byte for byte. The `glue/` files hold the `</style>`, `<body>`, `<script>` and
 `</script>` tags, so every `.css` and `.js` part is pure CSS or JS that an
 editor can lint on its own. Each part ends exactly where the next begins — at a
-blank line or a section comment — so the document reads the same as before the
-split.
+blank line or a section comment — so apart from the stripped CSS comments the
+document reads the same as before the split.
 
 ### Areas
 

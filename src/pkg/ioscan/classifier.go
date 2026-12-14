@@ -500,6 +500,15 @@ func NewCachedClassifier(next Classifier, maxEntries int) *CachedClassifier {
 	return &CachedClassifier{next: next, max: maxEntries, ll: list.New(), data: make(map[string]*list.Element)}
 }
 
+// Cached reports whether Score would answer text from the cache without a
+// model call. It does not move the entry in the LRU order.
+func (c *CachedClassifier) Cached(text string) bool {
+	key := classifierCacheKey(text)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.data[key] != nil
+}
+
 func (c *CachedClassifier) Score(ctx context.Context, text string) (InjectionScore, error) {
 	key := classifierCacheKey(text)
 	c.mu.Lock()

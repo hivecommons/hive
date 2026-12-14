@@ -17,9 +17,12 @@ import (
 // (a) the relay's parallel capacity, (b) every work item in flight when that
 // capacity is above 1, and (c) whether each item is NEW work or REWORK of one
 // of the contributor's own red PRs — "so I can see whether the clankers are
-// getting the rework our labels claim they should get". Everything here is
-// derived from state the hub already holds (connection tasks, the fix
-// scheduler behind stage 072, the stage-label store); nothing calls GitHub.
+// getting the rework our labels claim they should get". Most state comes from
+// what the hub already holds (connection tasks, the fix scheduler behind stage
+// 072, the stage-label store, the open-PR index and forge cache); when neither
+// the open-PR index nor the forge cache knows whether a candidate is still
+// open, a bounded, cached GitHub check resolves it, and PRs whose state
+// remains unknown are omitted rather than shown as awaiting rework (#23893).
 
 const (
 	// FleetWorkKindNew marks an in-flight item that is a fresh issue claim or
@@ -127,43 +130,6 @@ type FleetRework struct {
 	PendingReworkBlocked string `json:"pending_rework_blocked,omitempty"`
 }
 
-// stageStoreOrShared returns the injected stage store or the process-wide one.
-func (h *ContributeWSHub) stageStoreOrShared() *stagelabels.Store {
-	if h != nil && h.stageStore != nil {
-		return h.stageStore
-	}
-	return stagelabels.Shared()
-}
-
-// prOpenState answers whether repo#number is still open from the forge
-// cache the hive already holds (never a GitHub call): known=false when the
-// cache has no entry. prOpenFn is the test seam.
-func (h *ContributeWSHub) prOpenState(repo string, number int) (open, known bool) {
-	if h.prOpenFn != nil {
-		return h.prOpenFn(repo, number)
-	}
-	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
-		return false, false
-	}
-	fs := h.server.deps.GHClient.ForgeState()
-	if fs == nil {
-		return false, false
-	}
-	item, ok := fs.PR(repo, number)
-	if !ok {
-		return false, false
-	}
-	return item.Open(), true
-}
-
-// reworkCandidateOpen reports whether a rework candidate is still an open
-// PR of the contributor's (reworkCandidateGone says which check decided
-// otherwise). enqueuedAt is when a queued fix entered the fix queue; zero
-// for a stage-store candidate.
-func (h *ContributeWSHub) reworkCandidateOpen(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) bool {
-	return h.reworkCandidateGone(open, repo, number, rec, hasRec, enqueuedAt, now) == ""
-}
-
 // reworkCandidateGone returns "" while a rework candidate is still an open
 // PR of the contributor's, else the check that says it is not
 // (fleetReworkGone*). A record stage 074 took over is the hive's now, not
@@ -171,10 +137,16 @@ func (h *ContributeWSHub) reworkCandidateOpen(open openPRIndex, repo string, num
 // decides, unless the listing predates the evidence that the PR is open (a
 // 071/072 record observed, or the fix enqueued, after the listing ran):
 // then the index steps aside. Otherwise the forge cache decides when it
-// knows the PR; otherwise owedRework's unseen bound on the stage record.
+// knows the PR, then the bounded GitHub lookup cache; when live lookup is
+// configured and open/closed remains unknown, it is omitted rather than
+// shown as awaiting rework. When no GitHub lookup is configured, owedRework's
+// unseen bound decides.
 func (h *ContributeWSHub) reworkCandidateGone(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) string {
 	if hasRec && rec.Stage == stagelabels.AdoptedByHive {
 		return fleetReworkGoneAdopted
+	}
+	if hasRec && rec.Superseded() {
+		return fleetReworkGoneSuperseded
 	}
 	if open.vouches(repo) {
 		if !open.closed(repo, number) {
@@ -185,17 +157,23 @@ func (h *ContributeWSHub) reworkCandidateGone(open openPRIndex, repo string, num
 		}
 		open = openPRIndex{}
 	}
-	if isOpen, known := h.prOpenState(repo, number); known {
+	if isOpen, known := h.prOpenStateFor(repo, number, rec, hasRec, enqueuedAt); known {
 		if isOpen {
 			return ""
 		}
 		return fleetReworkGoneForgeClosed
 	}
+	if isOpen, known, cached := h.cachedPROpenState(repo, number, now); cached && known {
+		if isOpen {
+			return ""
+		}
+		return fleetReworkGoneLookupClosed
+	}
+	if h.canLookupPROpenState() {
+		return fleetReworkGoneStateUnknown
+	}
 	if !hasRec {
 		return ""
-	}
-	if rec.Superseded() {
-		return fleetReworkGoneSuperseded
 	}
 	if !owedRework(open, repo, number, rec, now) {
 		return fleetReworkGoneUnseen
@@ -407,10 +385,18 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 	for _, it := range sched.Queued(user) {
 		rec, hasRec := store.Get(stagelabels.Key(it.Repo, it.Number))
 		if gone := h.reworkCandidateGone(open, it.Repo, it.Number, rec, hasRec, it.EnqueuedAt, now); gone != "" {
+			if gone == fleetReworkGoneStateUnknown {
+				// Open/closed state could not be verified: keep the fix
+				// queued for dispatch-time check, but do not show on card.
+				continue
+			}
 			// Merged, closed or adopted while queued: nothing left for the
 			// relay to fix, and handing it out would waste the agent's turn.
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveFleetCardPrefix+gone)
 			h.forgetFixOwner(user, it.Key())
+			if gone == fleetReworkGoneForgeClosed || gone == fleetReworkGoneLookupClosed {
+				h.forgetClosedStageRecord(it.Repo, it.Number)
+			}
 			continue
 		}
 		out.FixQueueDepth++
@@ -435,7 +421,13 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 			continue
 		}
 		repo, number := splitStageKey(ai.Key)
-		if repo == "" || number == 0 || !h.reworkCandidateOpen(open, repo, number, ai.Record, true, time.Time{}, now) {
+		if repo == "" || number == 0 {
+			continue
+		}
+		if gone := h.reworkCandidateGone(open, repo, number, ai.Record, true, time.Time{}, now); gone != "" {
+			if gone == fleetReworkGoneForgeClosed || gone == fleetReworkGoneLookupClosed {
+				h.forgetClosedStageRecord(repo, number)
+			}
 			continue
 		}
 		pr := FleetReworkPR{Repo: repo, Number: number, Stage: ai.Record.Stage.Label()}

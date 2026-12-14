@@ -124,6 +124,12 @@ type TaskRunRecord struct {
 	// treat that (and any unrecognized value) as unknown, and a "default"
 	// effort with no source as legacy - never an observed value (#22398).
 	EffortSource string `json:"effort_source,omitempty"`
+	// ModelSource / ResolvedModel are the provenance of Model and, for a
+	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
+	// Empty on records written before the fields existed; resolved_model is
+	// kept only for router_alias.
+	ModelSource   string `json:"model_source,omitempty"`
+	ResolvedModel string `json:"resolved_model,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`

@@ -3,6 +3,7 @@ package review
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/escalation"
 )
@@ -22,6 +23,39 @@ type FixDispatchStatus struct {
 	Reason string
 	// Attempts is the highest attempt number recorded for the PR.
 	Attempts int
+	// LastDispatched is when the newest fix recorded for the PR (any head)
+	// was kicked; zero when none is.
+	LastDispatched time.Time
+}
+
+// DirectionGrantOpen reports whether req, the person's answer standing on
+// head, earns that head one fix attempt past the re-engagement cap
+// (hivecommons/hive#23538): a direction recorded after the newest fix
+// kicked for the PR, lastDispatched. The dashboard's "Give direction"
+// promises a fix starting from the person's words; without the grant the
+// dispatcher refused it as fix-attempts-exhausted and the PR re-parked at
+// 085. The grant is spent by the kick it allows: that fix is dispatched
+// after the direction, so the head reads exhausted again once it is done
+// with no new head.
+func DirectionGrantOpen(req HumanChangeRequest, head string, lastDispatched time.Time) bool {
+	if req.IsApproval() || strings.TrimSpace(req.Body) == "" || !SameHeadSHA(req.HeadSHA, head) || req.RecordedAt.IsZero() {
+		return false
+	}
+	return req.RecordedAt.After(lastDispatched)
+}
+
+// WithDirectionGrant clears an exhausted status's reason while a person's
+// direction standing on head holds the grant DirectionGrantOpen describes,
+// so the stage engine, the tracker and the overview cards all read the head
+// as fixable until the granted fix is kicked (hivecommons/hive#23538).
+func (s FixDispatchStatus) WithDirectionGrant(store HumanChangeRequestStore, repo string, number int, head string) FixDispatchStatus {
+	if !s.Exhausted() {
+		return s
+	}
+	if req, ok := DecisionAnswerFor(store, repo, number, head); ok && DirectionGrantOpen(req, head, s.LastDispatched) {
+		s.Reason = ""
+	}
+	return s
 }
 
 // Exhausted reports whether the fixer has hit the re-engagement cap.
@@ -60,13 +94,22 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 		if f.Attempts > out.Attempts {
 			out.Attempts = f.Attempts
 		}
+		if f.Dispatched.After(out.LastDispatched) {
+			out.LastDispatched = f.Dispatched
+		}
 		if headMatches(f.HeadSHA) {
 			out.Active, out.Agent = true, f.Agent
 		}
 	}
 	for _, f := range state.FixAttempts {
-		if f.Number == number && sameRepoLoose(f.Repo, repo) && f.Attempts > out.Attempts {
+		if f.Number != number || !sameRepoLoose(f.Repo, repo) {
+			continue
+		}
+		if f.Attempts > out.Attempts {
 			out.Attempts = f.Attempts
+		}
+		if f.Dispatched.After(out.LastDispatched) {
+			out.LastDispatched = f.Dispatched
 		}
 	}
 	if out.Active {

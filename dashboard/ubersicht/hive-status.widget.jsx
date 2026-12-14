@@ -1,4 +1,12 @@
 // Hive Status — Übersicht Widget
+// hive-widget-name: hive-status
+// hive-widget-file: hive-status.widget.jsx
+// hive-widget-version: sha256:unknown
+//
+// This file updates itself (see Auto-update below): on start and at most once
+// a day it fetches its latest source from the hive and replaces itself,
+// keeping the configuration block. Files without the hive-widget-name marker
+// (or the original shipped header) are never touched.
 // Install: copy hive-status.widget/ to ~/Library/Application Support/Übersicht/widgets/
 // Requires: hive dashboard running at HIVE_URL below
 // Drag the ⋮⋮ handle to reposition. Drag edges/corner to resize. Both persist automatically.
@@ -10,8 +18,9 @@
 // unauthenticated, the widget keeps the plain palette below. macOS light
 // appearance picks the skin's light palette, dark the dark one.
 
-// ── Configuration — the dashboard's Export → ⬇ Widget fills these in ──
+// ── Configuration — the dashboard's Export → ⬇ macOS widgets fills these in ──
 // HIVE_URL: the hive origin the widget polls.
+// hive-widget-config:start
 const HIVE_URL = "";
 // WIDGET_TOKEN: the hive's read-only widget token (Settings → iPhone widget
 // mints one); it authenticates exactly the widget's read-only endpoints.
@@ -22,10 +31,136 @@ const SKIN_MODE = "follow";
 // PANELS: which panels to render, in order — "governor", "agents", "repos".
 // A per-panel export sets a single entry so each panel is its own widget.
 const PANELS = ["governor", "agents", "repos"];
+// hive-widget-config:end
+
+// ── Auto-update ──
+// Keeps this widget on the version the hive ships, with no re-download. On
+// start and at most once per UPDATE_INTERVAL_S it fetches its own latest
+// source from GET /api/widget/source/<name> with the read-only widget token,
+// carries the configuration block above into the new source, writes a .bak
+// beside this file and atomically replaces the file. Ubersicht watches the
+// widget directory and reloads a changed widget automatically.
+//
+// It only ever rewrites a file that carries this widget's hive-widget-name
+// marker, or, for a pre-updater install, the exact legacy header line below
+// (that install migrates once and then carries the marker). A file with
+// neither is someone else's widget and is never touched. Updates are
+// monotonic: the hive sends its build time in X-Hive-Widget-Built-At and this
+// file records the time it was installed in WIDGET_BUILT_AT; only a strictly
+// newer build replaces it, so a hive running an older build can never
+// downgrade a newer install. A hive too old to send that header may still
+// upgrade a file that has not recorded a built-at yet. Set AUTOUPDATE = false
+// to opt out. Fail-safe: any fetch, parse or write error leaves this file
+// exactly as it is and the widget keeps rendering.
+const AUTOUPDATE = true;
+const UPDATE_INTERVAL_S = 86400; // at most once a day
+const UPDATE_MAX_BYTES = 262144; // the source is ~20-30 KB; cap untrusted input
+const UPDATE_BACKUP_SUFFIX = ".bak";
+const UPDATE_TIMEOUT_S = 20; // one bounded fetch attempt per run
+const UPDATE_MARKER = "// hive-widget-version:";
+const WIDGET_NAME = "hive-status";
+const WIDGET_FILE = "hive-status.widget.jsx";
+const UPDATE_STAMP = "/tmp/hive-widget-update-hive-status.stamp";
+const LEGACY_HEADER = "// Hive Status — Übersicht Widget";
+
+// WIDGET_BUILT_AT: the build time (unix seconds) of the hive that wrote this
+// file, stamped by the export and by every self-update. The updater only
+// accepts a source whose hive is strictly newer, so an older hive cannot
+// downgrade this file. 0 means "not recorded" (an authoring copy).
+const WIDGET_BUILT_AT = 0;
+
+// The updater is plain POSIX shell run by Ubersicht's bash-backed command
+// runner (the command runs with the widgets root as its working directory).
+// It never executes what it fetches: the payload is only read, merged and
+// renamed into place. Placeholders are filled from the constants above, so
+// the script text itself carries no configuration.
+const AUTOUPDATE_SCRIPT = `
+NOW=$(date +%s)
+STAMP="__UPDATE_STAMP__"
+if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0) )) -ge __UPDATE_INTERVAL_S__ ]; then
+  SELF=""
+  while IFS= read -r -d "" F; do
+    if grep -qF "__LEGACY_HEADER__" "$F" || grep -qF "hive-widget-name: __WIDGET_NAME__" "$F"; then SELF="$F"; break; fi
+  done < <(find "$PWD" -maxdepth 4 -name "__WIDGET_FILE__" -type f -print0 2>/dev/null)
+  if [ -n "$SELF" ]; then
+    DIR=$(dirname "$SELF")
+    HDR=$(mktemp "$DIR/.hive-update-hdr.XXXXXX" 2>/dev/null)
+    BODY=$(mktemp "$DIR/.hive-update-body.XXXXXX" 2>/dev/null)
+    if [ -n "$HDR" ] && [ -n "$BODY" ]; then
+      curl -sf --max-time __UPDATE_TIMEOUT_S__ -D "$HDR" -o "$BODY" -H "X-Hive-Widget-Token: __WIDGET_TOKEN__" "__HIVE_URL__/api/widget/source/__WIDGET_NAME__" 2>/dev/null
+      RC=$?
+      SIZE=$(wc -c < "$BODY" 2>/dev/null | tr -d " ")
+      if [ "$RC" = "0" ] && [ -n "$SIZE" ] && [ "$SIZE" -le __UPDATE_MAX_BYTES__ ]; then
+        NEW=$(grep -i "^X-Hive-Widget-Version:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        OLD=$(grep -m1 "^__UPDATE_MARKER__" "$SELF" | awk "{print \\$3}")
+        # Monotonic update guard: X-Hive-Widget-Built-At is the hive binary's
+        # build time (unix seconds). A source may replace this file only when
+        # its build is strictly newer than the WIDGET_BUILT_AT this file
+        # records, so a hive running an older build can never downgrade a
+        # newer install. A file with no WIDGET_BUILT_AT line migrates once. A
+        # missing or malformed header is treated as unknown: it can still
+        # perform that one-time migration, but never a downgrade. Any
+        # fetch/parse/compare error leaves the file untouched.
+        NEW_BUILT=$(grep -i "^X-Hive-Widget-Built-At:" "$HDR" | head -n 1 | tr -d "\\015" | awk "{print \\$2}")
+        case "$NEW_BUILT" in ""|*[!0-9]*) NEW_BUILT="" ;; esac
+        OLD_BUILT_LINE=$(grep -m1 "^const WIDGET_BUILT_AT = " "$SELF")
+        OLD_BUILT=$(printf "%s" "$OLD_BUILT_LINE" | tr -cd "0-9")
+        REPLACE=0
+        if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ]; then
+          if [ -n "$NEW_BUILT" ] && [ -n "$OLD_BUILT" ]; then
+            if [ "$NEW_BUILT" -gt "$OLD_BUILT" ]; then REPLACE=1; fi
+          elif [ -z "$OLD_BUILT_LINE" ]; then
+            REPLACE=1
+          fi
+        fi
+        if [ "$REPLACE" = "1" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$BODY" ); then
+          CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
+          if [ -n "$CFG" ]; then
+            awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
+            if [ ! -s "$CFG" ]; then grep -E "^const (HIVE_URL|WIDGET_TOKEN|SKIN_MODE|POSITION|PANELS|STORAGE_KEY) =" "$SELF" > "$CFG" 2>/dev/null; fi
+            if [ -s "$CFG" ]; then
+              MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
+              if [ -n "$MERGED" ]; then
+                awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
+                if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED" && ( [ -z "$NEW_BUILT" ] || grep -qF "const WIDGET_BUILT_AT = $NEW_BUILT;" "$MERGED" ); then
+                  SUFFIX="__UPDATE_BACKUP_SUFFIX__"
+                  cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null
+                  mv -f "$MERGED" "$SELF" 2>/dev/null
+                fi
+                rm -f "$MERGED"
+              fi
+            fi
+            rm -f "$CFG"
+          fi
+        fi
+      fi
+      rm -f "$HDR" "$BODY"
+    fi
+    touch "$STAMP" 2>/dev/null
+  fi
+fi
+`;
+
+const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
+  ? AUTOUPDATE_SCRIPT
+      .split("__HIVE_URL__").join(HIVE_URL)
+      .split("__WIDGET_TOKEN__").join(WIDGET_TOKEN)
+      .split("__WIDGET_NAME__").join(WIDGET_NAME)
+      .split("__WIDGET_FILE__").join(WIDGET_FILE)
+      .split("__UPDATE_STAMP__").join(UPDATE_STAMP)
+      .split("__UPDATE_INTERVAL_S__").join(String(UPDATE_INTERVAL_S))
+      .split("__UPDATE_MAX_BYTES__").join(String(UPDATE_MAX_BYTES))
+      .split("__UPDATE_TIMEOUT_S__").join(String(UPDATE_TIMEOUT_S))
+      .split("__UPDATE_MARKER__").join(UPDATE_MARKER)
+      .split("__UPDATE_BACKUP_SUFFIX__").join(UPDATE_BACKUP_SUFFIX)
+      .split("__LEGACY_HEADER__").join(LEGACY_HEADER)
+  : "";
+
 
 const REFRESH_MS = 5000;
 const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin.json";
+const DATA_CACHE = "/tmp/hive-widget-data-status.json";
 const RESTART_WARN_THRESHOLD = 5;
 const RESTART_HIGH_THRESHOLD = 20;
 const COVERAGE_TARGET = 91;
@@ -54,7 +189,9 @@ const skinFetch = WIDGET_TOKEN
   ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
-export const command = `${skinFetch}echo '{"status":'$(curl -sf ${HIVE_URL}/api/status 2>/dev/null || echo 'null')',"skin":'$(cat "${SKIN_CACHE}" 2>/dev/null || echo '{}')'}'`;
+// The poll captures the HTTP status alongside the body so an expired token or
+// offline hive can be told apart from a healthy empty response.
+export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' "${HIVE_URL}/api/status" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"status":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 // Pure palette resolution, kept free of JSX so the node test
@@ -112,6 +249,36 @@ function hiveWidgetPalette(spec, fallback) {
   };
 }
 // hive-widget-palette:end
+
+// ── Connect / error hint (pasted into every widget: Übersicht widgets cannot
+//    import each other) ──
+// An unconfigured widget teaches the owner how to connect it; a configured one
+// whose poll fails (expired token, offline) says how to re-export the token.
+const WIDGET_SETUP_STEPS = [
+  "Set HIVE_URL at the top of this file to your hive's dashboard URL.",
+  "In your hive dashboard open Settings → Widgets → Export token and copy it.",
+  "Paste it into WIDGET_TOKEN at the top of this file.",
+  "Save; Übersicht reloads automatically.",
+];
+const widgetConfigured = () => !!(HIVE_URL && WIDGET_TOKEN);
+function widgetSetupCard(C) {
+  return (
+    <div style={{ fontSize: 10 }}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Connect this widget</div>
+      {WIDGET_SETUP_STEPS.map((step, i) => (
+        <div key={i} style={{ fontSize: 9, color: C.muted, marginTop: 2, fontFamily: C.font }}>{i + 1}) {step}</div>
+      ))}
+    </div>
+  );
+}
+function widgetErrorCard(C, code) {
+  const status = code && code !== "200" ? ` (HTTP ${code})` : "";
+  return (
+    <div style={{ fontSize: 9, color: C.muted, fontFamily: C.font }}>
+      No data — the widget token may be expired. Re-export it: Settings → Widgets → Export token, then update WIDGET_TOKEN in this file.{status}
+    </div>
+  );
+}
 
 // --- Draggable position persistence ---
 let isDragging = false;
@@ -420,14 +587,16 @@ export const render = ({ output }) => {
   }
   const S = _styles;
 
-  if (!data || data.status === null || data.status === undefined || (data.status && data.status.error)) {
+  const configured = widgetConfigured();
+  const code = data && data.code;
+  if (!configured || !data || data.status === null || data.status === undefined || (data.status && data.status.error)) {
     return (
       <div style={S.container} data-hive-container>
         <div style={S.header}>
           <span onMouseDown={handleDragStart} style={S.dragHandle}>⋮⋮</span>
           🐝 HIVE
         </div>
-        <span style={S.err}>dashboard offline</span>
+        {!configured ? widgetSetupCard(C) : widgetErrorCard(C, code)}
       </div>
     );
   }

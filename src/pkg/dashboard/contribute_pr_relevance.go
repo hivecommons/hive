@@ -98,7 +98,14 @@ func (h *ContributeWSHub) dropUnrelatedReportedPR(task *WSTaskAssign, pr ghpkg.P
 		return pr
 	}
 	if h != nil && h.logger != nil {
-		h.logger.Warn("[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not reference the issue",
+		// Info, not Warn (#23597): dropping a pane-scraped PR that predates
+		// the assignment is the #19985 relevance guard working as designed
+		// (e.g. a no_work_needed completion citing a merged PR the agent
+		// researched), not a hub fault, and the downgrade is already recorded
+		// on the task-run log, timeline and completion summary. At Warn, five
+		// such completions in 10m tripped slogfeed's unclassified_error_repeated
+		// self-report.
+		h.logger.Info("[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not reference the issue",
 			"repo", task.Repo, "issue", task.Number, "pr_url", prURL, "username", username,
 			"pr_created_at", pr.CreatedAt, "assigned_at", assignedAt)
 	}

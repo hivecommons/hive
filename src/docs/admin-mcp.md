@@ -8,6 +8,9 @@ write takes a two-step confirmation.
 
 It is available on the `v6` line only.
 
+To list hives across a hub, or to make a small set of writes on a hosted hive
+from one hub session, use the [Hub MCP](hub-mcp.md).
+
 **On this page:** [Quick start](#quick-start) ·
 [Authentication](#authentication) · [Connect your client](#connect-your-client) ·
 [HTTP endpoint](#http-endpoint) · [Stdio binary](#stdio-binary) ·
@@ -946,6 +949,31 @@ shell for.
 | `health_deep_read`      | `GET /api/health/deep`                               | None (public)                                       | The deep health check, whole                                                                                                           |
 | `prompt_history_read`   | `GET /api/prompt-history`                            | Read-write                                          | Delivered prompts, newest first; each prompt cut at 8 KiB (`cut`, `full_bytes`); optional `agent`, `window_hours`                      |
 | `config_effective_read` | `GET /api/diag/config` (as `/api/config/provenance`) | Owner, verified by the hive                         | Every configuration key and environment name, with the layer that set it; optional `offset`                                            |
+| `sessions_list`         | `GET /api/sessions`                                  | Any authenticated role (private: owner or creator)  | The Inception (spek) sessions the caller may see: status, startup state, error, viewers; oldest dropped first                          |
+| `session_log_read`      | `GET /api/sessions/{id}/log`                         | Any authenticated role (private: owner or creator)  | A session's terminal text (scrollback plus screen), same bounds; needs `session`, optional `lines`, `max_bytes`                        |
+
+### Inception (spek) sessions
+
+`sessions_list` and `session_log_read` (#23425) show what an Inception session
+shows on the dashboard, so a stuck, failed or waiting session can be diagnosed
+without opening the card.
+
+- `sessions_list` wraps `GET /api/sessions` as the caller. Under `response.sessions`
+  each session has its `id`, `name`, `vendor`, `creator`, `status` (`preparing`,
+  `running`, `ended`, `failed`, `deleting`), `message`, `error`, `startup` (the
+  screen a running session is stopped at, for example a login prompt), attached
+  viewers, keyboard holder, workspace and input queue. The list is oldest first;
+  when it passes the cap the oldest sessions are dropped and listed in `trimmed`.
+- `session_log_read` takes a `session` id from that list and wraps
+  `GET /api/sessions/{id}/log`: the tmux scrollback plus the visible screen, as
+  text. `lines` sets how much scrollback is captured (default 1000, at most
+  5000); `max_bytes` bounds the returned text like `agent_log_read`. The result
+  also carries `session` and `session_status`.
+- Visibility is the dashboard's: a private session is listed and readable only
+  for its creator and owners, and an unknown or hidden id answers not found.
+- Read-only. The tools never type into a session, change its keyboard holder or
+  resume it. The text is untrusted terminal output, scrubbed of credentials,
+  and the result carries `untrusted_content`.
 
 ### Kick outcomes
 
@@ -1216,13 +1244,14 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`, `project.filed_for_help_release`                                                                                                                                                                                                                 |
+| Stage-label debounce and PR timers | `governor.stage_labels`, `project.filed_for_help_release` |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
+| Session publishing           | `sessions.publish` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Activity monitor row actions | see below                                                                                                                                                                                                                               |
@@ -1492,10 +1521,12 @@ workflows started by untrusted events. The supersede-park actors list
 (`project.label_driven_supersede_park_actors`) is not offered: it has no
 Settings control either. These keys are not hub-managed.
 
-`governor.stage_labels` changes the stale contributor PR settings on
-Settings → Labels, through `PUT /api/config/governor/labels` (owner only).
-It is the first operation for any `governor.labels.stage.*` key:
+`governor.stage_labels` changes stage-label debounce and PR timers on
+Settings → Labels, through `PUT /api/config/governor/labels` (owner only):
 
+- `debounce` (`governor.labels.stage.debounce`), a Go duration such as
+  `5m`, at most `1h`. A proposed stage must hold for this long before the
+  hive moves an existing PR stage label. `"0"` or `""` turns debounce off.
 - `abandon_after` (`governor.labels.stage.abandon_after`), a Go duration
   such as `168h`; `"0"` or `""` turns the idle clock off.
 - `abandon_after_trusted` (`governor.labels.stage.abandon_after_trusted`), a
@@ -1856,6 +1887,28 @@ dashboard's Review Gate controls. It is owner only.
   cooldown or both lanes scaling one agent, come back unchanged.
 - The endpoint records a `config_scanner` audit entry naming you.
   This operation merges, approves and closes nothing itself.
+
+`sessions.publish` turns `dashboard.sessions.publish` on or off through the
+same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
+Publish specs from sessions.
+
+- Pass `{"enabled": true}` or `{"enabled": false}`. Only
+  `{"sessions":{"publish":...}}` is sent; every other dashboard setting keeps
+  its value. A request that matches the saved value is refused as no change.
+- The preview reads `settings_read` section `dashboard` and shows the saved
+  value before and after, the effective value after the write and its source
+  (`sessions.publish_effective`, `sessions.publish_source`). When
+  `HIVE_SESSIONS_PUBLISH` is set it decides: the preview says the saved change
+  does not take effect until the variable is unset.
+- Turning it on is disclosed as widening (the hive files issues and pushes the
+  session's own branch with its own GitHub credential); with the variable
+  deciding, as deferred widening. Publish authorization is unchanged and the
+  session never receives a credential.
+- `write_confirm` refuses if the saved value, effective value or source
+  changed after the preview, then reads back all three.
+- The endpoint records a `config_dashboard_settings` audit entry naming you
+  and `sessions.publish`. This operation publishes, merges, approves and
+  closes nothing itself.
 
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that

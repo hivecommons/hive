@@ -48,6 +48,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,10 +109,18 @@ var tooSmallText = fmt.Sprintf("terminal too small (need %dx%d; comfortable %dx%
 // The colors come from theme (T25) rather than being written here: a literal
 // at the call site is a value chosen against ONE background, and the focus
 // border in particular was invisible on a light terminal. See theme.go.
+//
+// The unfocused rule pads one blank column on each side (#23393). Without it
+// an unfocused pane's content ran edge to edge, so two unfocused neighbours
+// touched: the Tokens COST column read straight into the Events timestamp
+// ("$8.1009:21:00"). The padding mirrors the focused border's side columns,
+// so a pane's content width is the same focused or not and changing focus
+// never reflows it.
 var (
 	unfocusedRule = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), true, false, false, false).
-			BorderForeground(theme.Border)
+			BorderForeground(theme.Border).
+			Padding(0, 1)
 	focusedBorder = lipgloss.NewStyle().
 			Border(lipgloss.ThickBorder()).
 			BorderForeground(theme.BorderFocus)
@@ -181,7 +190,34 @@ const (
 // binding that falls off the right edge is simply invisible. The footer is
 // terse by design (`tab focus` already stands for tab and shift+tab); the help
 // overlay is where a binding is spelled out in full.
-const footerText = "tab focus z zoom enter zoom r runs p pause m model K kick a act x reject A acmm H hives ? help q quit"
+//
+// `S sessions` sits AFTER `q quit` rather than with the other overlays: at
+// the 100-column frame the strip is clipped right after `? help q quit`, and
+// moving it past the clip would hide how to get help and how to leave, the two
+// bindings the strip exists to make discoverable. The help overlay lists `S`
+// with the rest.
+//
+// `enter zoom` was dropped when `F fleet` was added (#23374): it duplicated
+// `z zoom`, and keeping it pushed `? help` past the 100-column clip. The help
+// overlay still lists `z / enter`.
+//
+// `D inbox` (#23378, the approvals inbox) joins `S sessions` after `q quit` for
+// the same reason: the strip is already clipped there at 100 columns. It is the
+// terse spelling because the whole strip must stay within comfortableWidth
+// (TestViewFillsTerminalExactly); `D approvals` would make it 121 columns.
+//
+// `C` (#23382, the Contributors roster) is not in the strip: with `D inbox`
+// the strip is 117 columns, and even ` C x` would push it past comfortableWidth.
+// The help overlay lists `C`.
+//
+// `Q` (#23377, the review queue) is left out for the same reason: ` Q queue`
+// would make the strip 125 columns, past comfortableWidth, and would push
+// `q quit` past the 100-column clip. The help overlay lists `Q`.
+//
+// `i` (#23376, the agent detail view) and `c` (#23375, the agent controls) are
+// left out for the same reason; the help overlay lists both as Agents pane
+// bindings.
+const footerText = "tab focus z zoom r runs p pause m model K kick a act x reject A acmm H hives F fleet ? help q quit S sessions D inbox"
 
 const hivesOnlyClosedText = "Hives overlay closed — Shift+H reopens, esc/q quit"
 
@@ -320,6 +356,10 @@ type model struct {
 	// owns every key while visible; unlike help, only y, n and esc act on it.
 	confirm *confirmState
 
+	// gateConfirm is non-nil while a plan gate approval dialog is open. It is
+	// modal in the same way confirm is.
+	gateConfirm *gateConfirmState
+
 	// picker is non-nil while the model picker overlay is open. Like confirm
 	// it owns every key while visible, so no key an operator presses inside it
 	// can reach quit, focus, pause, kick, attach or the ACMM binding.
@@ -345,6 +385,21 @@ type model struct {
 	acmmSeq uint64
 	acmmID  uint64
 
+	// fleet is non-nil while the fleet controls overlay is open (#23374). It
+	// owns every key while visible, like the other overlays. fleetSeq and
+	// fleetID retire reads and writes belonging to a closed or reopened one.
+	fleet    *panes.FleetOverlay
+	fleetSeq uint64
+	fleetID  uint64
+
+	// approvals is non-nil while the approvals desk is open (#23378). It owns
+	// every key while visible, like the other overlays. approvalsSeq and
+	// approvalsID retire reads and resolutions belonging to a closed or
+	// reopened one.
+	approvals    *panes.ApprovalsOverlay
+	approvalsSeq uint64
+	approvalsID  uint64
+
 	// hives is non-nil while the Hives overlay is open (#8128). It owns every
 	// key while visible, and owns them harder than the others: two of its
 	// screens are text fields, so a key that leaked out would both fail to type
@@ -356,6 +411,39 @@ type model struct {
 	// closed and reopened. Same pattern as acmmSeq/acmmID.
 	hivesSeq uint64
 	hivesID  uint64
+
+	// sessions is non-nil while the Inception sessions overlay is open
+	// (#23380). It owns every key while visible, like the other overlays.
+	sessions *panes.SessionsOverlay
+
+	// sessionsSeq and sessionsID retire superseded sessions overlays, so a
+	// list or attach result for one the operator closed and reopened is
+	// dropped. Same pattern as acmmSeq/acmmID.
+	sessionsSeq uint64
+	sessionsID  uint64
+
+	// reviewQueue is non-nil while the read-only review queue overlay is open
+	// (#23377). It owns every key while visible. reviewQueueSeq and
+	// reviewQueueID retire a read for an overlay the operator closed.
+	reviewQueue    *panes.ReviewQueueOverlay
+	reviewQueueSeq uint64
+	reviewQueueID  uint64
+
+	// agentDetail is non-nil while the read-only agent detail view is open
+	// (#23376). It owns every key while visible, like the other overlays.
+	// agentDetailSeq and agentDetailID retire reads belonging to a closed or
+	// reopened view; see agent_detail.go.
+	agentDetail    *panes.AgentDetailOverlay
+	agentDetailSeq uint64
+	agentDetailID  uint64
+
+	// agentControls is non-nil while the agent controls overlay is open
+	// (#23375). It owns every key while visible, like the other overlays.
+	// agentControlsSeq and agentControlsID retire reads and writes belonging
+	// to a closed or reopened one; see agent_controls.go.
+	agentControls    *panes.AgentControlsOverlay
+	agentControlsSeq uint64
+	agentControlsID  uint64
 
 	// hivesEnv is where the contributor's hive profiles live and how a new one
 	// is registered. It is the TUI's one non-dashboard data source; see
@@ -508,6 +596,24 @@ type model struct {
 	tokensLoaded bool
 	costSummary  client.CostSummary
 	costLoaded   bool
+
+	// systemAlerts and version are the header's health fields
+	// (hivecommons/hive#23381). Unlike hive identity and governor mode they
+	// are NOT held through a failed read: alertsLoaded and versionLoaded are
+	// cleared by the failure, so the header says "unknown" instead of
+	// continuing to show a list that may no longer be true. A stale
+	// "alerts: none" during an outage would be exactly the false all-clear
+	// the header must never draw.
+	systemAlerts  []client.SystemAlert
+	alertsLoaded  bool
+	version       client.VersionStatus
+	versionLoaded bool
+
+	// contributors is the read-only roster overlay (hivecommons/hive#23382).
+	// It keeps its last read while closed so reopening shows the previous
+	// roster immediately while the refresh it triggers is in flight.
+	contributors        panes.Contributors
+	contributorsVisible bool
 }
 
 type streamHookEvent int
@@ -541,6 +647,7 @@ func newModel() model {
 			panes.NewEvents(),
 			panes.NewRuns(),
 		},
+		contributors:      panes.NewContributors(),
 		api:               client.New(),
 		reconcileInterval: pollInterval,
 		activityInterval:  pollInterval,
@@ -630,14 +737,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// only source the Tokens and Events panes have, so a /api/audit read
 		// that hangs until its 5s client timeout must not also be the thing
 		// deciding when the next one is attempted.
-		return m, tea.Batch(m.scheduleActivityTick(), m.pollActivity())
+		cmds := []tea.Cmd{m.scheduleActivityTick(), m.pollActivity()}
+		// The cached governor frame is re-delivered, with no fetch, so the
+		// pane's next-eval countdown keeps moving: a healthy stream only
+		// reconciles every sseReconcileInterval. Before the first status read
+		// there is no frame to re-deliver (see governorIntervalMsg).
+		if m.governorLoaded {
+			var cmd tea.Cmd
+			m, cmd = m.broadcast(m.governorMsg())
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
 	case fetchErrMsg:
-		// Swallowed on purpose — see fetchErrMsg's doc comment. Returning here
-		// rather than falling through to the broadcast below is the mechanism:
-		// the panes never see the error, so they never have to decide whether
-		// to clear their data, and the previous frame simply persists.
+		// The runs read is surfaced: the Runs pane shows a credential-free
+		// status line (HTTP status or "dashboard unreachable") instead of
+		// "waiting for data", keeps any rows it already has marked stale, and
+		// clears the line on its next successful read.
+		if msg.source == "runs" {
+			return m.broadcast(panes.RunsErrMsg{Reason: fetchErrReason(msg.err)})
+		}
+		// Every other read is swallowed on purpose — see fetchErrMsg's doc
+		// comment. Returning here rather than falling through to the broadcast
+		// below is the mechanism: the panes never see the error, so they never
+		// have to decide whether to clear their data, and the previous frame
+		// simply persists.
 		//
-		// The one exception is the cost read, and it is an exception in the
+		// Among the swallowed reads, the one exception is the cost read, and it is an exception in the
 		// same direction: a failed cost read INVALIDATES the estimate rather
 		// than preserving it, because the counts it was priced against are
 		// about to be replaced by this same poll's token read, and a dollar
@@ -648,6 +773,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the pane would show a stale estimate until the next tick. Rebuilding
 		// here clears it in the same frame instead. It is skipped before the
 		// first successful token read, when there is no frame to rebuild.
+		//
+		// The header's health fields are the other exception: an unavailable
+		// read makes them unknown rather than leaving the last answer up.
+		switch msg.source {
+		case governorFetchSource:
+			m.alertsLoaded = false
+		case versionFetchSource:
+			m.versionLoaded = false
+		}
 		if msg.source == costFetchSource {
 			hadCost := m.costLoaded
 			m.costLoaded = false
@@ -681,6 +815,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// so it always carries the interval, never just what this fetch knew.
 		m.governorStatus = msg.status
 		m.governorLoaded = true
+		if msg.alerts != nil {
+			m.systemAlerts = msg.alerts
+			m.alertsLoaded = true
+		}
 		return m.broadcastGovernor()
 	case governorIntervalMsg:
 		m.governorInterval = msg.interval
@@ -714,6 +852,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.broadcastTokens()
+	case versionMsg:
+		m.version = msg.version
+		m.versionLoaded = true
+		return m, nil
+	case panes.ContributorsMsg:
+		// Overlay-only, so no grid delivery. Failures arrive here too rather
+		// than as fetchErrMsg: the overlay has to say a read failed, or an
+		// outage would look like an empty roster.
+		m.contributors = m.contributors.Apply(msg)
+		return m, nil
 	case hiveIDMsg:
 		// Header-only, so no pane delivery. An empty id is stored as-is: the
 		// hive genuinely has no configured identity and the header says so.
@@ -725,6 +873,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKickResult(msg)
 	case runActionMsg:
 		return m.handleRunAction(msg)
+	case planGateActionMsg:
+		return m.handlePlanGateAction(msg)
 	case modelListMsg:
 		return m.handleModelList(msg)
 	case modelSetMsg:
@@ -733,6 +883,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleACMMPacks(msg)
 	case acmmApplyMsg:
 		return m.handleACMMApply(msg)
+	case fleetSnapshotMsg:
+		return m.handleFleetSnapshot(msg)
+	case fleetActionMsg:
+		return m.handleFleetAction(msg)
+	case approvalsLoadedMsg:
+		return m.handleApprovalsLoaded(msg)
+	case approvalsActionMsg:
+		return m.handleApprovalsAction(msg)
 	case hivesLoadedMsg:
 		return m.handleHivesLoaded(msg)
 	case hivesProbeMsg:
@@ -743,6 +901,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleHivesTreeLoaded(msg)
 	case hivesTreeAppliedMsg:
 		return m.handleHivesTreeApplied(msg)
+	case reviewQueueMsg:
+		return m.handleReviewQueue(msg)
+	case sessionsListMsg:
+		return m.handleSessionsList(msg)
+	case agentDetailOutputMsg:
+		return m.handleAgentDetailOutput(msg)
+	case agentDetailHistoryMsg:
+		return m.handleAgentDetailHistory(msg)
+	case agentControlsSnapshotMsg:
+		return m.handleAgentControlsSnapshot(msg)
+	case agentControlsActionMsg:
+		return m.handleAgentControlsAction(msg)
+	case sessionAttachReadyMsg:
+		return m.handleSessionAttachReady(msg)
+	case sessionAttachDoneMsg:
+		return m.handleSessionAttachDone(msg)
 	case attachReadyMsg:
 		if msg.err != nil {
 			m.attachPending = false
@@ -773,6 +947,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirm != nil {
 			return m.updateConfirm(msg)
 		}
+		if m.gateConfirm != nil {
+			return m.updateGateConfirm(msg)
+		}
 		// The model picker is modal for the same reason and is checked in the
 		// same place: every key it does not act on is SWALLOWED, so no key
 		// pressed while choosing a model can reach quit, focus, pause, kick,
@@ -787,12 +964,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.acmm != nil {
 			return m.updateACMM(msg)
 		}
+		if m.fleet != nil {
+			return m.updateFleet(msg)
+		}
+		if m.approvals != nil {
+			return m.updateApprovals(msg)
+		}
 		// The Hives overlay is modal for the same reason again. Two of its
 		// screens are TEXT FIELDS, so while one is composing, ordinary letters
 		// — including `a`, `d`, `p` and `q`, all of which occur in hub URLs and
 		// hive names — are characters being typed, not bindings.
 		if m.hives != nil {
 			return m.updateHives(msg)
+		}
+		// The Contributors overlay is modal too: j/k move its own cursor and
+		// `r` refreshes it, so neither may reach the grid underneath.
+		if m.contributorsVisible {
+			return m.updateContributors(msg)
+		}
+		if m.sessions != nil {
+			return m.updateSessions(msg)
+		}
+		if m.reviewQueue != nil {
+			return m.updateReviewQueue(msg)
+		}
+		if m.agentDetail != nil {
+			return m.updateAgentDetail(msg)
+		}
+		if m.agentControls != nil {
+			return m.updateAgentControls(msg)
 		}
 		// The help overlay is modal and dismisses on ANY key, so it is handled
 		// before the global bindings rather than as one of them. Order is the
@@ -885,6 +1085,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.acmm = &overlay
 			m.footerStatus = ""
 			return m, m.fetchACMM(m.acmmID)
+		case "C":
+			// GLOBAL and shifted, like A and H: the roster belongs to the
+			// hive, not to a focused pane or row.
+			m.contributorsVisible = true
+			m.contributors = m.contributors.Refreshing()
+			return m, m.fetchContributors()
+		case "F":
+			// GLOBAL, like A: the breaker, Drain mode and the boost act on the
+			// whole fleet, not on a selected agent. Shifted because each of them
+			// pauses, resumes or speeds up many agents at once.
+			return m.openFleet()
+		case "D":
+			// GLOBAL and shifted, like F: the approval inbox is the hive's, not
+			// a row of any pane, and a resolution can release or deny many
+			// requests at once. `d` stays free.
+			return m.openApprovals()
 		case "H":
 			// GLOBAL, like A and for a stronger reason: the hives list is not a
 			// property of THIS hive at all — it is the set of hives this machine
@@ -893,6 +1109,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// its lowercase twin would be one missed shift away from a list
 			// whose keys include a removal.
 			return m.openHives()
+		case "Q":
+			// GLOBAL and shifted, like S and D: the review queue is the hive's,
+			// not a row of any pane. Read-only (#23377).
+			return m.openReviewQueue()
+		case "S":
+			// GLOBAL and shifted, like A and H: Inception sessions are the
+			// hive's, not a row of any pane, and `s` stays free.
+			return m.openSessions()
+		case "i":
+			// Read-only, but addressed at the selected row like p/m/K, so it
+			// needs the Agents pane focused.
+			if m.focus != paneAgentsIndex {
+				return m, nil
+			}
+			return m.openAgentDetail()
+		case "c":
+			// Addressed at the selected row like p/m/K, so it needs the
+			// Agents pane focused. Every write behind it is confirmed first.
+			if m.focus != paneAgentsIndex {
+				return m, nil
+			}
+			return m.openAgentControls()
 		case "K":
 			if m.focus != paneAgentsIndex || m.kickPending != "" {
 				return m, nil
@@ -910,6 +1148,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.kickAgent(name)
 		case "a":
 			if m.focus == paneRunsIndex {
+				if gate, ok := m.selectedPlanGate(); ok {
+					return m.openPlanGateConfirm(gate)
+				}
 				return m.approveSelectedRun()
 			}
 			if m.focus != paneAgentsIndex || m.attachPending {
@@ -928,6 +1169,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, prepareAttach(name, m.api)
 		case "x":
 			if m.focus != paneRunsIndex {
+				return m, nil
+			}
+			if gate, ok := m.selectedPlanGate(); ok {
+				m.footerStatus = fmt.Sprintf("No reject for a plan %s gate; a approves it", planGateLabel(gate.Kind))
 				return m, nil
 			}
 			return m.rejectSelectedRun()
@@ -1104,16 +1349,14 @@ func (m model) View() string {
 
 	cell := func(i, outerW, outerH int) string {
 		style := unfocusedRule
-		innerW := outerW
-		innerH := max(0, outerH-1)
 		if i == m.focus {
 			style = focusedBorder
-			innerW = max(0, outerW-2)
-			innerH = max(0, outerH-2)
 		}
-		// Chrome consumes whatever the selected style draws; the pane renders
-		// only the remaining interior. The clamp stays as a defence against
-		// later layout changes reserving more chrome.
+		// Chrome consumes whatever the selected style draws — border and
+		// padding alike — and the pane renders only the remaining interior.
+		// The clamp keeps a cell narrower than its chrome from going negative.
+		innerW := max(0, outerW-style.GetHorizontalFrameSize())
+		innerH := max(0, outerH-style.GetVerticalFrameSize())
 		return style.Render(m.panes[i].View(innerW, innerH))
 	}
 
@@ -1152,7 +1395,7 @@ func (m model) View() string {
 	// by the time it clips. Inline(true) collapses the text to one line first,
 	// so MaxWidth truncates instead.
 	header := headerStyle.Width(m.width).Render(
-		lipgloss.NewStyle().Inline(true).MaxWidth(m.width).Render(m.headerText()))
+		lipgloss.NewStyle().Inline(true).MaxWidth(m.width).Render(m.headerLine(m.width)))
 	footerTextForFrame := footerText
 	if m.footerStatus != "" {
 		footerTextForFrame = m.footerStatus
@@ -1170,14 +1413,38 @@ func (m model) View() string {
 	if m.confirm != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.confirmView())
 	}
+	if m.gateConfirm != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.gateConfirmView())
+	}
 	if m.picker != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.picker.View(m.width))
 	}
 	if m.acmm != nil {
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.View(m.width))
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.acmm.ViewSized(m.width, m.height))
+	}
+	if m.fleet != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.fleet.View(m.width))
+	}
+	if m.approvals != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.approvals.View(m.width, m.height))
 	}
 	if m.hives != nil {
 		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.hives.View(m.width, m.height))
+	}
+	if m.contributorsVisible {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.contributors.View(m.width, m.height))
+	}
+	if m.reviewQueue != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.reviewQueue.View(m.width))
+	}
+	if m.sessions != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.sessions.View(m.width))
+	}
+	if m.agentDetail != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.agentDetailView())
+	}
+	if m.agentControls != nil {
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, m.agentControls.View(m.width, m.height))
 	}
 	if m.helpVisible {
 		// Place, not Join: the overlay sits ON the frame rather than taking
@@ -1186,7 +1453,7 @@ func (m model) View() string {
 		// panes.Help() sizes itself to its content; centring it is this
 		// layer's job, the same split pane.go draws between content and the
 		// chrome around it.
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.Help())
+		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, panes.HelpSized(m.width, m.height))
 	}
 	return frame
 }
@@ -1764,6 +2031,131 @@ func (m model) headerText() string {
 	return fmt.Sprintf(headerFormat, hive, governor, ws)
 }
 
+// headerSeparator joins header fields; the same three spaces headerFormat uses.
+const headerSeparator = "   "
+
+// headerHealthUnknown is what a health field says when no current reading
+// exists. It is a word rather than the dash the identity fields use, because
+// an empty-looking alert field is too easy to read as "nothing wrong".
+const headerHealthUnknown = "unknown"
+
+// headerLine is the header bar for a frame width: headerText's three fields,
+// then the health fields from hivecommons/hive#23381 (system alerts, then the
+// running version) as far as they fit.
+//
+// THE ORIGINAL FIELDS COME FIRST AND ARE NEVER DISPLACED. Each health field is
+// appended whole, in its full form when that fits and its compact form when
+// only that does; a field that does not fit at all is dropped together with
+// everything after it, so a lower-priority field can never take the place of
+// a higher one. The first alert's message goes last, because it is the only
+// part whose truncation by View's clip loses nothing that matters.
+func (m model) headerLine(width int) string {
+	line := m.headerText()
+	for _, field := range [][2]string{m.alertsHeaderField(), m.versionHeaderField()} {
+		fitted := false
+		for _, form := range field {
+			if candidate := line + headerSeparator + form; lipgloss.Width(candidate) <= width {
+				line = candidate
+				fitted = true
+				break
+			}
+		}
+		if !fitted {
+			return line
+		}
+	}
+	if msg := m.worstAlertMessage(); msg != "" {
+		line += headerSeparator + "! " + msg
+	}
+	return line
+}
+
+// alertsHeaderField returns the alerts field in its full and compact forms.
+func (m model) alertsHeaderField() [2]string {
+	if !m.alertsLoaded {
+		return [2]string{"alerts: " + headerHealthUnknown, "alerts: ?"}
+	}
+	if len(m.systemAlerts) == 0 {
+		return [2]string{"alerts: none", "alerts: 0"}
+	}
+	n := strconv.Itoa(len(m.systemAlerts))
+	if sev := m.worstAlert().Severity; sev != "" {
+		return [2]string{"alerts: " + n + " (" + sev + ")", "alerts: " + n}
+	}
+	return [2]string{"alerts: " + n, "alerts: " + n}
+}
+
+// versionHeaderField returns the version field in its full and compact forms.
+// "upgrade available" appears only when the server said so.
+func (m model) versionHeaderField() [2]string {
+	if !m.versionLoaded {
+		return [2]string{"version: " + headerHealthUnknown, "ver: ?"}
+	}
+	running := m.version.Running
+	if running == "" {
+		running = headerHealthUnknown
+	}
+	if !m.version.UpgradeAvailable {
+		return [2]string{"version: " + running, "ver: " + running}
+	}
+	full := "version: " + running + " (upgrade available"
+	if m.version.UpgradeTarget != "" {
+		full += ": " + m.version.UpgradeTarget
+	}
+	full += ")"
+	return [2]string{full, "ver: " + running + " (upgrade)"}
+}
+
+// worstAlert is the most severe current alert, the first of equals winning so
+// the header follows the server's order.
+func (m model) worstAlert() client.SystemAlert {
+	var worst client.SystemAlert
+	rank := -1
+	for _, alert := range m.systemAlerts {
+		if r := alertSeverityRank(alert.Severity); r > rank {
+			worst, rank = alert, r
+		}
+	}
+	return worst
+}
+
+func (m model) worstAlertMessage() string {
+	if !m.alertsLoaded || len(m.systemAlerts) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(m.worstAlert().Message)
+}
+
+func alertSeverityRank(severity string) int {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "critical", "error", "danger":
+		return 3
+	case "warning", "warn":
+		return 2
+	case "info", "notice":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// updateContributors handles keys while the Contributors overlay is open.
+// Everything it does not act on is swallowed, like the other overlays.
+func (m model) updateContributors(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "C":
+		m.contributorsVisible = false
+		return m, nil
+	case "ctrl+c":
+		return m.stopSSE(), tea.Quit
+	case "r":
+		m.contributors = m.contributors.Refreshing()
+		return m, m.fetchContributors()
+	}
+	m.contributors = m.contributors.Navigate(msg)
+	return m, nil
+}
+
 // tooSmallView renders the below-minimum frame: the message alone, centred in
 // the terminal, and nothing else.
 //
@@ -2069,33 +2461,32 @@ func (m model) handleSSEDropped(msg sseDroppedMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// sseStatusAgent is the subset of the dashboard's status agent entry that this
-// frame renders. Fields are transcribed from dashboard.FrontendAgent
-// (src/pkg/dashboard/server.go), which is what both the full status payload
-// and the lighter `agent-status` payload carry under `agents`.
-//
-// It is deliberately narrow. The wire object has some sixty fields; decoding
-// the four that decide a status glyph keeps this file from becoming a second,
-// drifting copy of the dashboard's model — the same reason client.Agent
-// documents itself as exactly the /api/agents contract and nothing more.
-type sseStatusAgent struct {
-	Name      string `json:"name"`
-	Enabled   bool   `json:"enabled"`
-	Paused    bool   `json:"paused"`
-	State     string `json:"state"`
-	LastError string `json:"lastError,omitempty"`
-}
-
-// sseAgentStateRunning is the one agent.ProcessState value that means the
-// process is up ("running"; the only other is "stopped").
-const sseAgentStateRunning = "running"
+// sseStatusAgent is the dashboard's status agent entry, which both the full
+// status payload and the lighter `agent-status` payload carry under `agents`.
+type sseStatusAgent = client.AgentLive
 
 // sseStatusPayload is the envelope both stream event types share. The full
 // status payload has a great deal more in it, and the JSON decoder discards
 // every key not named here without retaining it.
+//
+// The governor's mode arrives in a different place on each event type: the
+// full snapshot nests it under `governor`, the agent-only push sends it as
+// `govMode`. Either names the mode a "no cadence" agent is held in.
 type sseStatusPayload struct {
 	Timestamp string           `json:"timestamp"`
 	Agents    []sseStatusAgent `json:"agents"`
+	GovMode   string           `json:"govMode"`
+	Governor  struct {
+		Mode string `json:"mode"`
+	} `json:"governor"`
+}
+
+// mode is the governor mode either event type carried.
+func (p sseStatusPayload) mode() string {
+	if p.Governor.Mode != "" {
+		return p.Governor.Mode
+	}
+	return p.GovMode
 }
 
 // paneMsgs translates one stream event into the pane messages it supports.
@@ -2117,11 +2508,9 @@ type sseStatusPayload struct {
 // GovernorMsg.EvalInterval is filled from the model's cache (T29). It is
 // configuration from /api/config/governor and is absent from this payload, so
 // before T29 it was sent as zero — which meant the first stream event silently
-// blanked an interval the poll had already fetched. AgentState.LastActivity is
-// still left zero, for a reason no cache can fix: the payload's per-agent
-// timestamp (`lastKick`) is a pre-formatted server-local display string, so a
-// real instant cannot be recovered from it, and panes.Agents renders zero as
-// "—".
+// blanked an interval the poll had already fetched. Per-agent kick times come
+// from the payload's RFC 3339 `lastKickAt` / `nextKickAt`, not the display
+// string `lastKick`.
 func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	var payload sseStatusPayload
 	if err := event.Decode(&payload); err != nil {
@@ -2132,16 +2521,8 @@ func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	}
 
 	var msgs []tea.Msg
-	// The roster comes from the poll, the states from the stream. Before the
-	// first poll returns there is no roster to join onto, and sending the
-	// states alone would blank the pane — so this waits, which costs at most
-	// the one in-flight fetch Init issued.
-	if states := sseAgentStates(payload.Agents); states != nil && len(m.agents) > 0 {
-		msgs = append(msgs, panes.AgentsMsg{
-			Agents:     m.agents,
-			States:     states,
-			ObservedAt: sseObservedAt(payload.Timestamp),
-		})
+	if msg, ok := m.agentStatesMsg(payload.Agents, payload.mode(), payload.Timestamp); ok {
+		msgs = append(msgs, msg)
 	}
 
 	// The interval comes from the model's cache, NOT from this payload, which
@@ -2158,10 +2539,33 @@ func (m model) paneMsgs(event client.SSEEvent) []tea.Msg {
 	return msgs
 }
 
+// agentStatesMsg joins a stream event's live agent states onto the polled
+// roster.
+//
+// The roster comes from /api/agents, the states from the stream. Before the
+// first roster read returns there is nothing to join onto, and sending the
+// states alone would blank the pane — so this waits, which costs at most the
+// one in-flight fetch Init issued.
+//
+// The reconcile poll deliberately does not deliver states: a refresh issued
+// right after a pause or resume must not overwrite the write's authoritative
+// result with a snapshot that may predate it (see panes.AgentsMsg).
+func (m model) agentStatesMsg(agents []sseStatusAgent, mode, timestamp string) (panes.AgentsMsg, bool) {
+	states := sseAgentStates(agents, mode)
+	if states == nil || len(m.agents) == 0 {
+		return panes.AgentsMsg{}, false
+	}
+	return panes.AgentsMsg{
+		Agents:     m.agents,
+		States:     states,
+		ObservedAt: sseObservedAt(timestamp),
+	}, true
+}
+
 // sseAgentStates keys the live states by agent name, the key panes.AgentsMsg
 // joins on. It returns nil for a payload with nothing usable, which is the
 // signal to leave the pane's existing states alone rather than clear them.
-func sseAgentStates(agents []sseStatusAgent) map[string]panes.AgentState {
+func sseAgentStates(agents []sseStatusAgent, mode string) map[string]panes.AgentState {
 	if len(agents) == 0 {
 		return nil
 	}
@@ -2170,33 +2574,12 @@ func sseAgentStates(agents []sseStatusAgent) map[string]panes.AgentState {
 		if agent.Name == "" {
 			continue
 		}
-		states[agent.Name] = panes.AgentState{Status: agent.status()}
+		states[agent.Name] = liveAgentState(agent, mode)
 	}
 	if len(states) == 0 {
 		return nil
 	}
 	return states
-}
-
-// status maps the wire's several state fields onto the pane's three.
-//
-// The order is the priority order an operator reads them in: a recorded error
-// is the thing to say about an agent even while it is nominally running, and a
-// paused agent is paused whatever its process is doing. A stopped-but-not
-// -errored agent lands on paused, which is also what the poll-only path shows
-// for a disabled one (panes.Agents.agentLine) — the pane has no fourth status
-// and adding one is a pane change, which this task does not make.
-func (a sseStatusAgent) status() panes.AgentStatus {
-	switch {
-	case a.LastError != "":
-		return panes.AgentStatusError
-	case a.Paused || !a.Enabled:
-		return panes.AgentStatusPaused
-	case a.State == sseAgentStateRunning:
-		return panes.AgentStatusRunning
-	default:
-		return panes.AgentStatusPaused
-	}
 }
 
 // sseObservedAt reads the payload's own publish time, which is RFC 3339 (

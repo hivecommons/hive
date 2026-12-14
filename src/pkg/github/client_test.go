@@ -19,9 +19,11 @@ import (
 )
 
 // newTestClient creates a Client whose internal go-github client points at the
-// provided httptest server instead of api.github.com.
+// provided httptest server instead of api.github.com. Like NewClientForTest it
+// forgets 404s earlier tests cached against a server that held this port.
 func newTestClient(t *testing.T, server *httptest.Server, org string, repos []string) *Client {
 	t.Helper()
+	ResetREST404NegativeCacheForTest()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	c := NewClient("fake-token", org, repos, logger, "")
 	base, err := url.Parse(server.URL + "/")

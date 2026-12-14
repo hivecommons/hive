@@ -38,8 +38,8 @@ import (
 // StageTrackerResponse is the GET /api/stage-tracker payload.
 type StageTrackerResponse struct {
 	GeneratedAt time.Time `json:"generated_at"`
-	// Source is "fresh" on the request that built the payload and "cache"
-	// on every request served from memory until the TTL lapses.
+	// Source describes how the payload was served, not whether the
+	// underlying repository scan was complete.
 	Source string `json:"source"`
 	// CacheTTLSeconds is the effective dashboard.stage_tracker.cache_ttl_s.
 	CacheTTLSeconds      int64                          `json:"cache_ttl_s"`
@@ -55,6 +55,17 @@ type StageTrackerResponse struct {
 	// and the node-driven tests pin the equality.
 	OpenIssues int `json:"open_issues"`
 	OpenPRs    int `json:"open_prs"`
+	// OpenCountsStaleReason is set when the repository snapshot is stale
+	// or incomplete. Counts then describe only the rows this payload has.
+	OpenCountsStaleReason string `json:"open_counts_stale_reason,omitempty"`
+	// Rows is the Activity Monitor's count pill: the rows its default view
+	// draws (stageTrackerRowIndices). It sits below open_issues + open_prs
+	// by the PRs drawn on a listed issue's row, the review notes folded
+	// under their PR and the standing meta issues the monitor never lists,
+	// so a reader that shows "items in the activity monitor" (the
+	// activity-detail widget) prints the monitor's number rather than
+	// len(items) (hivecommons/hive#23622).
+	Rows int `json:"rows"`
 	// AuthorKindLabels is true when at least one item carried an explicit
 	// author/<kind> label, so the UI can say whether kinds are labelled or
 	// inferred from the PR's hive markers.
@@ -418,6 +429,12 @@ type StageTrackerItem struct {
 	// Origin is the origin/<source> provenance label without its prefix:
 	// which hive component created the item ("" = none, e.g. human-filed).
 	Origin string `json:"origin,omitempty"`
+	// Credits are the issue or PR body's role credit entries in the order
+	// the roles worked it (`spektacular`, `decomposer:scanner`,
+	// `consolidator:bundle`; github.ParseCreditMarker), drawn as one badge
+	// each (hivecommons/hive#23629, PR rows hivecommons/hive#23707). Empty
+	// when the body carries none.
+	Credits []string `json:"credits,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
@@ -484,20 +501,23 @@ type StageTrackerItem struct {
 	// separate from an actor/claimant icon or optional delegation action.
 	HumanAttention *StageTrackerHumanAttention `json:"human_attention,omitempty"`
 	// NeedsHumanWhy names the kind of wait and its one-line reason on every
-	// row a person must move (blocked-on-owner, decision-pending, level-gate,
-	// hive-hold, needs-approval, triage, author, needs-human); NeedsHuman is
-	// true whenever it is set. FiledForHelp is the agent named by the
-	// issue body's filed-for-help marker: that agent is never handed the
-	// issue back, but it is not by itself a wait on a person.
-	NeedsHumanWhy *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
-	FiledForHelp  string                     `json:"filed_for_help,omitempty"`
+	// row a person must move (filed-for-help when no other claimer exists,
+	// blocked-on-owner, decision-pending, level-gate, hive-hold,
+	// needs-approval, triage, author, needs-human); NeedsHuman is true whenever
+	// it is set. FiledForHelp is the agent named by the issue body's
+	// filed-for-help marker: that agent is never handed the issue back unless
+	// project.filed_for_help_release_after releases it.
+	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
+	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
+	filedForHelpStuckReason string
 	// OnHold is true when the item wears a hold pill: paused on purpose,
 	// waiting on nobody.
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
 	// why (needs-decision, ready-for-human-merge, approve-needed,
-	// returned-to-contributor-offline, other-human-wait).
+	// returned-to-contributor, returned-to-contributor-offline,
+	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`
 	WaitKind     string `json:"wait_kind,omitempty"`
 	// Hold says who set the `hold` label and why, when the stage-label

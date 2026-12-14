@@ -664,10 +664,10 @@ func deliverReEngagement(
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
 			level := slog.LevelWarn
-			// Pool contention is expected backpressure: retry on a later sweep.
-			// Keep it below WARN so slogfeed does not file a runtime defect
-			// for a healthy shared pool refusing another session (#15350).
-			if isSharedPoolBusyErr(err) {
+			// Active-turn and pool contention are expected backpressure: retry on
+			// a later sweep. Keep below WARN so slogfeed does not file a runtime
+			// defect for a busy agent or healthy shared pool (#15350, #23575).
+			if isKickBackpressureErr(err) {
 				level = slog.LevelInfo
 			}
 			logger.Log(context.Background(), level, "re-engagement kick undeliverable; budget not charged",
@@ -681,6 +681,80 @@ func deliverReEngagement(
 	}
 	store.RecordReEngagement(o.Repo, o.Number)
 	return true
+}
+
+// deliverDiagnosedFix sends the one extra fix dispatch a PR the hive
+// escalated at the fix-loop cap earns once a hive agent's triage names the
+// fix (escalation.NoteNamesFix), carrying that diagnosis in the kick. The
+// grant is spent only when the kick is delivered, and never again for the
+// same escalation: the PR keeps needs-human, a green head lifts it through
+// the ordinary un-park, and a still red head stays with the person
+// (hivecommons/hive#23854). A diagnosis written against an older head is not
+// delivered: its line numbers may be stale after a push.
+func deliverDiagnosedFix(
+	cfg *config.Config,
+	store *escalation.Store,
+	o escalation.Observation,
+	kicker fixKicker,
+	available func(string) bool,
+	logger *slog.Logger,
+) {
+	note, ok := store.DiagnosedFixDue(o.Repo, o.Number)
+	if !ok || kicker == nil {
+		return
+	}
+	if note.SHA != "" && o.HeadSHA != "" && note.SHA != o.HeadSHA {
+		if logger != nil {
+			logger.Info("diagnosed fix skipped: head moved since the diagnosis",
+				"repo", o.Repo, "pr", o.Number, "diagnosed_sha", note.SHA, "head_sha", o.HeadSHA)
+		}
+		return
+	}
+	fixer := resolveRedPRFixer(cfg, o.Agent, available)
+	if fixer == "" {
+		return
+	}
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
+		diagnosedFixKickSection(note)
+	if err := kicker.Kick(fixer, kick); err != nil {
+		if logger != nil {
+			// Same level policy as deliverReEngagement: backpressure stays at
+			// INFO so slogfeed does not file a defect for a busy agent.
+			level := slog.LevelWarn
+			if isKickBackpressureErr(err) {
+				level = slog.LevelInfo
+			}
+			logger.Log(context.Background(), level, "diagnosed fix kick undeliverable; grant not spent",
+				"repo", o.Repo, "pr", o.Number, "agent", fixer, "error", err)
+		}
+		return
+	}
+	store.RecordDiagnosedFixSent(o.Repo, o.Number)
+	if logger != nil {
+		logger.Info("escalated PR: one diagnosed fix dispatched",
+			"repo", o.Repo, "pr", o.Number, "agent", fixer, "diagnosed_by", note.Agent)
+	}
+}
+
+// diagnosedFixKickSection tells the fixer why an escalated PR is being
+// dispatched and quotes the diagnosis it must apply.
+func diagnosedFixKickSection(n escalation.AgentNote) string {
+	var b strings.Builder
+	who := "a hive agent"
+	if n.Agent != "" {
+		who = "`" + n.Agent + "`"
+	}
+	fmt.Fprintf(&b, "\nThis PR carries `%s`: the fix loop escalated it at its cap. After the escalation %s posted a FIX_DIFF diagnosis naming the fix, so the hive grants this ONE more fix pass. Apply the diagnosis below, push to the same branch, and leave the `%s` label in place: it comes off by itself once CI is green on the head. If the diagnosis does not hold, comment on the PR saying why and push nothing more; no further automated pass follows.\n\n", escalation.NeedsHumanLabel, who, escalation.NeedsHumanLabel)
+	b.WriteString("Diagnosis:\n\n")
+	for _, line := range strings.Split(n.Text, "\n") {
+		if line == "" {
+			b.WriteString(">\n")
+			continue
+		}
+		b.WriteString("> " + line + "\n")
+	}
+	return b.String()
 }
 
 // reapStuckRedPRs is Fix #4: the governor's backstop sweep. For each
@@ -716,7 +790,9 @@ func reapStuckRedPRs(
 		key := escalation.Key(o.Repo, o.Number)
 		if escalatedPRs[key] {
 			// Already handed to a human (needs-human label); kick builders skip
-			// it and we must not re-dispatch automated fixes.
+			// it and we must not re-dispatch automated fixes, except the one
+			// dispatch a fix-naming diagnosis earns (hivecommons/hive#23854).
+			deliverDiagnosedFix(cfg, store, o, kicker, available, logger)
 			continue
 		}
 		if !store.StaleRed(o.Repo, o.Number, o.HeadSHA) {
@@ -2305,6 +2381,14 @@ func applyDuplicatePRGuard(
 		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()
+	// hivecommons/hive#23568: a released Spek RFC (approved-direction on a
+	// hive-filed RFC carrying a plan) gets its planned children filed in
+	// dependency order, each with its sub-issue and blocked-by links.
+	releaseCtx, releaseCancel := context.WithTimeout(ctx, issueStageSyncTimeout)
+	if sr := github.ReleaseSpekRFCs(releaseCtx, ghClient, ghSweepView, logger); sr.Filed+sr.Edited+sr.Errors > 0 {
+		logger.Info("spek RFCs released", "checked", sr.Checked, "filed", sr.Filed, "edited", sr.Edited, "errors", sr.Errors)
+	}
+	releaseCancel()
 	// Closing an issue is irreversible: refuse while the snapshot is stale and
 	// re-read an item whose copy is older than DecisionFreshnessBound.
 	runCloseOnMergeSweep(github.WithIrreversibleGuard(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now)), cfg, ghClient, ledger, logger)
@@ -3245,6 +3329,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// exclusions compare against, and stamped into the verdict as
 			// author_model (hivecommons/hive#13243).
 			AuthorModel: pr.HiveModel,
+			// The agy Orchestrator pair behind that id, when the trailer
+			// recorded one (hivecommons/hive#23577): review_models family
+			// exclusions compare against the pair, not the gemini prefix.
+			AuthorOrchestratorPlanner:  pr.HiveOrchestratorPlanner,
+			AuthorOrchestratorExecutor: pr.HiveOrchestratorExecutor,
 			// Grounding anchor for the review prompt. Repo access is the
 			// measured active ingredient in review quality (17%→67% hit rate,
 			// 61% fewer false positives), so the reviewer is told which commit
@@ -3390,6 +3479,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		Agents:                agents,
 		ReviewBotLogins:       reviewBotLogins,
 		ReviewBotMinPriority:  reviewBots.MinPriority,
+		BlockAt:               cfg.Review.Severity.BlockAt,
 		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
 		BotAuthorRoute:        botRoute,
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
@@ -3588,6 +3678,9 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		// place, so the fix cycle cap hands such a PR to a person once the
 		// dispatcher stops fixing it.
 		FixAttemptsFor: reviewFixAttemptsFor(cfg, state, prs),
+		// Under block_at P3 a low or info finding blocks, so a change
+		// request made only of them is not downgraded to approve.
+		BlockAt: cfg.Review.Severity.BlockAt,
 	}
 	var artifact review.Artifact
 	var err error
@@ -3877,21 +3970,33 @@ func reviewFixExcludedWarnKey(x review.FixDispatchExclusion) string {
 // fixDispatchStatusReader is the automerge engine's view of the review
 // fixer's standing on a PR head (hivecommons/hive#15744): the persisted
 // dispatch state, re-read per call so a stage pass sees the fixer's latest
-// verdict. No state (fresh hive, unreadable file) reads as unknown.
+// verdict. No state (fresh hive, unreadable file) reads as unknown. An
+// exhausted head that holds the regression grant (review.RegressionGrantFor,
+// hivecommons/hive#23643) reads as fixable, judged against the verdict
+// artifact, so the PR is not parked or re-authored before the dispatcher
+// kicks the granted fix; an unreadable artifact grants nothing.
 func fixDispatchStatusReader() func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 	var (
-		mu      sync.Mutex
-		state   review.DispatchState
-		modTime time.Time
-		size    int64
-		loaded  bool
+		mu       sync.Mutex
+		state    review.DispatchState
+		modTime  time.Time
+		size     int64
+		loaded   bool
+		artifact cachedVerdictArtifact
 	)
+	status := func(repo string, number int, head string) review.FixDispatchStatus {
+		s := review.FixDispatchStatusFor(state, repo, number, head)
+		if s.Exhausted() {
+			s = s.WithRegressionGrant(state, artifact.load(), repo, number, head)
+		}
+		return s
+	}
 	return func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		// A stage pass asks once per PR; re-parse only when the file moved.
 		if fi, err := os.Stat(review.ReviewDispatchStatePath); err == nil && loaded && fi.ModTime().Equal(modTime) && fi.Size() == size {
-			return review.FixDispatchStatusFor(state, repo, number, head), true
+			return status(repo, number, head), true
 		} else if err == nil {
 			modTime, size = fi.ModTime(), fi.Size()
 		}
@@ -3901,8 +4006,33 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 			return review.FixDispatchStatus{}, false
 		}
 		state, loaded = st, true
-		return review.FixDispatchStatusFor(state, repo, number, head), true
+		return status(repo, number, head), true
 	}
+}
+
+// cachedVerdictArtifact is the review verdict artifact re-parsed only when
+// its file moved. Not safe for concurrent use: its owner serializes calls.
+type cachedVerdictArtifact struct {
+	artifact review.Artifact
+	modTime  time.Time
+	size     int64
+	loaded   bool
+}
+
+// load returns the artifact at review.ReviewVerdictsPath; an unreadable one
+// is empty.
+func (c *cachedVerdictArtifact) load() review.Artifact {
+	fi, err := os.Stat(review.ReviewVerdictsPath)
+	if err == nil && c.loaded && fi.ModTime().Equal(c.modTime) && fi.Size() == c.size {
+		return c.artifact
+	}
+	art, lerr := review.LoadArtifact("")
+	if err != nil || lerr != nil {
+		c.artifact, c.loaded = review.Artifact{}, false
+		return c.artifact
+	}
+	c.artifact, c.modTime, c.size, c.loaded = art, fi.ModTime(), fi.Size(), true
+	return c.artifact
 }
 
 // reviewCommentPoster is the GitHub write postReviewAcknowledgements needs.

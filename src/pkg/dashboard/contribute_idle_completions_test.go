@@ -295,8 +295,8 @@ func TestIdleCompletionOlderRelayBookedIdleWithNoReasonGiven(t *testing.T) {
 	if rec := idleRecord(t, hub, key); rec.Reason != idleCompletionNotGiven || rec.Signal != completionSignalUnknown || rec.Reporter != "alice" {
 		t.Fatalf("an older relay's idle booked %+v, want %q with an unknown signal by alice", rec, idleCompletionNotGiven)
 	}
-	if got, want := recordedCooldown(t, hub, key), completedNoPRCooldownHours*time.Hour; got != want {
-		t.Fatalf("an older relay's first idle booked %v, want the ordinary no-PR cooldown %v", got, want)
+	if got, want := recordedCooldown(t, hub, key), failedTaskCooldownMinutes*time.Minute; got != want {
+		t.Fatalf("an older relay's first idle booked %v, want the short idle cooldown %v", got, want)
 	}
 	runs, err := readTaskRunsForUser(hub.taskRunLogPath(), "alice", time.Hour, 10)
 	if err != nil || len(runs) != 1 {

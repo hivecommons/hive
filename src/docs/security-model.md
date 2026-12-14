@@ -1043,7 +1043,8 @@ importance:
   `HIVE_SESSIONS_AUTOSTART=false` turns it off. See
   [Startup auto-answer](api-reference/sessions.md#startup-auto-answer).
 - **Publishing stays hive-side.** With `dashboard.sessions.publish: true`
-  (off by default; `HIVE_SESSIONS_PUBLISH` overrides the file), the session's creator can ask
+  (off by default; an owner sets it in Settings → Dashboard or with the
+  admin MCP `sessions.publish`; `HIVE_SESSIONS_PUBLISH` overrides it), the session's creator can ask
   the hive to file the session's RFC issue and child issues
   (`POST /api/sessions/{id}/publish`). The hive writes them with its own
   GitHub credential in the dashboard process; no credential is ever placed
@@ -1089,7 +1090,8 @@ found in a session home was adopted into the shared login; session id,
 trigger, the preserved file's path and, for Codex and OpenCode, the vendor and
 file, never token material), `session_created`, `session_started` (the
 outcome of the background start), `session_autostart` (how the startup auto-answer ended and which
-screens it answered), `session_closed`, `session_renamed`, `session_input` and
+screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
+finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
 `session_publish` records the user, session id, repository, the branch and
 commit pushed, the issues filed and the outcome (or the refused repository).

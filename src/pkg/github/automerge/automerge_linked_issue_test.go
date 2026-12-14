@@ -130,7 +130,11 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 			if messages != nil {
 				out := make([]map[string]any, 0, len(messages))
 				for i, m := range messages {
-					out = append(out, map[string]any{"sha": "c" + strconv.Itoa(i), "commit": map[string]any{"message": m}})
+					sha := "c" + strconv.Itoa(i)
+					if i == len(messages)-1 {
+						sha = "sha7"
+					}
+					out = append(out, map[string]any{"sha": sha, "commit": map[string]any{"message": m}})
 				}
 				json.NewEncoder(w).Encode(out)
 				return
@@ -227,6 +231,7 @@ type linkedIssueCase struct {
 
 var linkedIssueCases = []linkedIssueCase{
 	{name: "hold", issue: linkedIssue{state: "open", labels: []string{"bug", "hold"}}, wantReason: "linked-issue:hold:#42:hold"},
+	{name: "blocked", issue: linkedIssue{state: "open", labels: []string{"blocked"}}, wantReason: "linked-issue:hold:#42:blocked"},
 	{name: "on-hold", issue: linkedIssue{state: "open", labels: []string{"on-hold"}}, wantReason: "linked-issue:hold:#42:on-hold"},
 	{name: "do-not-merge", issue: linkedIssue{state: "open", labels: []string{"do-not-merge/hold"}}, wantReason: "linked-issue:hold:#42:do-not-merge/hold"},
 	{name: "stage/045", issue: linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
@@ -502,5 +507,83 @@ func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
 				t.Fatalf("merges = %d, want %d", merges, wantMerges)
 			}
 		})
+	}
+}
+
+// A registry-trusted author's PR that refers to a parked issue without
+// closing it ("Implements #605") is not merged by the contributor lane
+// (hivecommons/hive#23793): the park on the issue it works on applies.
+func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		labels     []string
+		second     []string
+		approved   bool
+		wantReason string
+	}{
+		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
+		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
+		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}, wantReason: "linked-issue:hold:#605:hold"},
+		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}, wantReason: "linked-issue:hold:#605:Blocked"},
+		{name: "approved park does not skip later blocked issue", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true, wantReason: "linked-issue:hold:#606:blocked"},
+		{name: "approved park still releases", body: "Refs #605", labels: []string{"needs-human"}, approved: true},
+		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.issueComments = nil
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			front := &linkedIssueFront{body: tc.body, issues: map[string]linkedIssue{
+				"acme/widget#605": {state: "open", labels: tc.labels},
+				"acme/widget#606": {state: "open", labels: tc.second},
+			}}
+			srv := newLinkedIssueFront(t, api.URL, front)
+			defer srv.Close()
+
+			policy := defaultContributorLanePolicy()
+			policy.RegistryTiersSufficient = true
+			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
+				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
+				ContributorSoak:         soakedTracker(clock),
+				MergerAuthorizer:        func(login string) bool { return login == "bob" },
+			})
+			if tc.approved {
+				engine.humanChangeRequests = review.NewHumanChangeRequests("")
+				if err := engine.humanChangeRequests.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: "sha7", Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if fx.merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", fx.merges, wantMerges)
+			}
+		})
+	}
+}
+
+// The nudge note for a PR working on a parked issue names the issue and the
+// label, and offers no fix task.
+func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
+	got := ParkedIssueNudgeComment("repires", "sha7", prstage.LinkedIssueReason(linkedIssueReasonNeedsDecisionPrefix, 605, "stage/045-needs-decision"))
+	for _, want := range []string{ContributorNudgeMarkerPrefix, "@repires this PR works on #605, which is parked for a maintainer's decision", "`stage/045-needs-decision`"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("comment = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "fix-pr") {
+		t.Fatalf("comment = %q, want no fix task", got)
 	}
 }

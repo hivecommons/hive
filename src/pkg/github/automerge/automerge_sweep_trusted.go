@@ -302,10 +302,16 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	// Linked-issue gate: an issue this PR closes that is held or parked on
 	// a person holds the PR too. Read only for a head that would otherwise
 	// merge, and before the current-base gate so a held PR is not updated.
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
 	} else if linkedReason != "" {
 		return reject(linkedReason)
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
 	}
 
 	// Current-base gate (hivecommons/hive#13634). Consulted only once the
@@ -920,8 +926,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	if humanReason, err := c.humanMergePathGate(ctx, displayRepo, owner, repo, pr); err != nil || humanReason != "" {
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
 	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil || linkedReason != "" {
 		return AutoMergeSweepEvent{}, linkedReason, err
+	}
+	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
+		return AutoMergeSweepEvent{}, reason, err
 	}
 	// Decision gate (auto_merge.decision_gate): a trusted author's role
 	// vouches for who they are, not for a credential change nobody read. A
@@ -1118,6 +1128,13 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 	if c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch") {
 		return AutoMergeSweepEvent{}, "behind", nil
 	}
+	// An open hive adoption copy carries this PR's work: a base merge on the
+	// original only makes its head contain the copy's again
+	// (hivecommons/hive#23328). It holds as behind.
+	if copyPR := c.stageStoreOrShared().BaseSyncSupersededBy(owner+"/"+repo, number); copyPR > 0 {
+		c.debug("automerge update-branch skipped: an open hive adoption copy supersedes this PR", "repo", displayRepo, "pr", number, "copy", copyPR, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
 	// Queue-aware base sync (#22646): on a queue-gated base the merge queue
 	// re-tests on the current base, so the update would only restart the
 	// PR's CI. The PR holds as behind, exactly as a dependency bot's does.
@@ -1239,6 +1256,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// The next head is the hive's merge of the base, not a clanker
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
+		hgithub.RecordStackRefreshHead(owner + "/" + repo)
 	}
 	return err
 }

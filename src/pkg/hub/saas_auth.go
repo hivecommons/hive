@@ -246,6 +246,10 @@ func (s *HubServer) verifySpokeUpgradeProof(hiveID, proof string) spokeProofVerd
 // Callers must have authenticated the beat's per-hive bearer first. An empty
 // or malformed value changes nothing: old spokes and token-less spokes report
 // nothing, and the hub must keep whatever record it already has.
+//
+// The hive-secrets Secret outranks the report whenever the hub can read it
+// (see detectDashboardTokenDrift): the record is the hub's cached copy of the
+// Secret, not of the spoke's config, so a stuck spoke cannot drag it stale.
 func (s *HubServer) adoptSpokeDashboardTokenHash(payload *HeartbeatPayload) {
 	reported := payload.DashboardTokenHash
 	if reported == "" || !isHexSHA256(reported) {
@@ -255,13 +259,83 @@ func (s *HubServer) adoptSpokeDashboardTokenHash(payload *HeartbeatPayload) {
 		return
 	}
 	h := loadSaaSHive(payload.HiveID)
-	if h == nil || h.DashboardTokenHash == reported {
+	if h == nil {
 		return
 	}
-	h.DashboardTokenHash = reported
+	// The hive-secrets Secret is the SINGLE SOURCE OF TRUTH. When the hub can
+	// read it, record ITS hash — never the beat's report alone — so a spoke
+	// still running a stale config token cannot overwrite a correct record
+	// with a stale one. That overwrite is exactly the second half of the
+	// "invalid proxy proof header" drift: a rotated Secret updates the record
+	// via the live read, then the next beat (whose hash comes from the stale
+	// hive.yaml token) put the old hash back. On a push-reported cluster the
+	// Secret is unreadable; there the authenticated beat remains the only
+	// source, as before.
+	drift := s.detectDashboardTokenDrift(payload.HiveID, reported)
+	if drift.Drifted() {
+		s.logger.Warn("dashboard token drift: spoke's reported token does not match its hive-secrets Secret — the spoke is running a stale config token; reload or upgrade it to converge",
+			"hive_id", payload.HiveID)
+	}
+	target := reported
+	if drift.SecretReadable {
+		target = drift.SecretHash
+	}
+	if h.DashboardTokenHash == target {
+		return
+	}
+	h.DashboardTokenHash = target
 	if err := saveSaaSHive(h); err != nil {
 		s.logger.Warn("failed to store heartbeat-reported dashboard token hash", "hive_id", payload.HiveID, "error", err)
 	}
+}
+
+// dashboardTokenDrift is the detection half of the dashboard-token reconcile:
+// it compares a spoke's heartbeat-reported hash (its EFFECTIVE config token)
+// against the hive-secrets Secret the hub reads. A hosted spoke resolves its
+// token from that Secret (src/pkg/config applyBootstrapEnv), so on a reachable
+// cluster a disagreement means the spoke is still running a stale static
+// dashboard.auth_token — the value that makes it reject the hub's proxy proof.
+// SecretReadable false (push-reported/unreachable cluster) means there is no
+// reference to compare against and the report is accepted as-is.
+type dashboardTokenDrift struct {
+	SecretReadable bool
+	SecretHash     string
+	ReportedHash   string
+}
+
+// Drifted reports whether a readable Secret and a reported hash disagree.
+// An empty ReportedHash is "spoke too old to report", never drift.
+func (d dashboardTokenDrift) Drifted() bool {
+	return d.SecretReadable && d.ReportedHash != "" && d.ReportedHash != d.SecretHash
+}
+
+// detectDashboardTokenDrift resolves the hive's live dashboard token and
+// compares it with the reported hash. The live read goes through
+// spokeProxyAuthToken (memoized, bounded), and only when the hive's cluster is
+// kubectl-reachable: a push-reported cluster has no readable Secret, and
+// attempting a kubectl there would burn a timeout per interval for nothing.
+func (s *HubServer) detectDashboardTokenDrift(hiveID, reported string) dashboardTokenDrift {
+	d := dashboardTokenDrift{ReportedHash: strings.ToLower(strings.TrimSpace(reported))}
+	clusterID := ""
+	s.mu.RLock()
+	for i := range s.registry.Hives {
+		if s.registry.Hives[i].ID == hiveID {
+			clusterID = s.registry.Hives[i].ClusterID
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if clusterID == "" {
+		return d
+	}
+	if c, ok := s.clusters[clusterID]; !ok || !c.KubectlReachable() {
+		return d
+	}
+	if secret := s.spokeProxyAuthToken(hiveID); secret != "" {
+		d.SecretReadable = true
+		d.SecretHash = HashDashboardToken(secret)
+	}
+	return d
 }
 
 // isHexSHA256 reports whether s is a well-formed lowercase-or-uppercase hex
@@ -968,17 +1042,21 @@ var publicExactPaths = map[string]struct{}{
 	// fetches both with no credential and follows no redirect. The spoke
 	// answers 404 unless forgejo.integration.serve_key_list is on, and then
 	// serves public keys only.
-	forgejoDiscoveryPath:         {},
-	forgejoKeyListPath:           {},
-	ssoHandoffPath:               {},
-	"/tokens.css":                {},
-	spokeWidgetSummaryPath:       {},
-	spokeWidgetSkinPath:          {},
-	spokeWidgetPanelActivity:     {},
-	spokeWidgetPanelCost:         {},
-	spokeWidgetPanelGovernor:     {},
-	spokeWidgetPanelContributors: {},
-	spokeWidgetPanelCustomers:    {},
+	forgejoDiscoveryPath:           {},
+	forgejoKeyListPath:             {},
+	ssoHandoffPath:                 {},
+	"/tokens.css":                  {},
+	spokeWidgetSummaryPath:         {},
+	spokeWidgetSkinPath:            {},
+	spokeWidgetPanelActivity:       {},
+	spokeWidgetPanelCost:           {},
+	spokeWidgetPanelGovernor:       {},
+	spokeWidgetPanelContributors:   {},
+	spokeWidgetPanelCustomers:      {},
+	spokeWidgetPanelActivityDetail: {},
+	// The per-widget source endpoint an installed Übersicht widget polls to
+	// update itself. It is a prefix (/api/widget/source/<name>), so it lives
+	// in publicTreePaths below rather than this exact-path set.
 	// The desktop companion's settings route (#18596); see
 	// spokeCompanionMeetingsPath.
 	spokeCompanionInfoPath: {},
@@ -1018,7 +1096,7 @@ const taskWorkflowHooksPath = "/api/task-workflows/hooks"
 // no other route can be reached without a hub session through it.
 var taskWorkflowHookPathRe = regexp.MustCompile("^" + regexp.QuoteMeta(taskWorkflowHooksPath) + `/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64})?$`)
 
-var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath}
+var publicTreePaths = []string{"/api/contribute", "/api/leaderboard", "/contribute", "/leaderboard", "/snapshot", spokeCompanionMeetingsPath, spokeWidgetSourcePath}
 
 var publicStaticAssetPrefixes = []string{"/static/infra/", "/static/integrations/"}
 
@@ -1102,12 +1180,21 @@ const spokeWidgetSummaryPath = "/api/widget/summary"
 // hosted hive's widget got the same auth-signin 302 as the webhook relay
 // before #13231: the token never reached the spoke.
 const (
-	spokeWidgetSkinPath          = "/api/widget/skin"
-	spokeWidgetPanelActivity     = "/api/widget/activity"
-	spokeWidgetPanelCost         = "/api/widget/cost"
-	spokeWidgetPanelGovernor     = "/api/widget/governor"
-	spokeWidgetPanelContributors = "/api/widget/contributors"
-	spokeWidgetPanelCustomers    = "/api/widget/customers"
+	spokeWidgetSkinPath            = "/api/widget/skin"
+	spokeWidgetPanelActivity       = "/api/widget/activity"
+	spokeWidgetPanelCost           = "/api/widget/cost"
+	spokeWidgetPanelGovernor       = "/api/widget/governor"
+	spokeWidgetPanelContributors   = "/api/widget/contributors"
+	spokeWidgetPanelCustomers      = "/api/widget/customers"
+	spokeWidgetPanelActivityDetail = "/api/widget/activity-detail"
+	// spokeWidgetSourcePath is the per-widget source tree an installed
+	// Übersicht widget fetches its own latest file from (GET
+	// /api/widget/source/<name>). It is the one widget read surface with a
+	// path segment, so it is matched as a tree. The spoke admits it only with
+	// the owner-minted widget token and only for a name in the shipped
+	// allowlist (dashboard widgetReadPathAllowed), so the hub's wave-through
+	// does not open any other path or name.
+	spokeWidgetSourcePath = "/api/widget/source"
 )
 
 // spokeCompanionInfoPath and spokeCompanionMeetingsPath are the spoke's
@@ -1456,7 +1543,14 @@ func (s *HubServer) logSpokeProxyAuthUnresolved(hiveID, username string) {
 // gets no identity headers and no proof, so the spoke treats the request as
 // anonymous, exactly as before.
 func (s *HubServer) setPublicPathIdentity(w http.ResponseWriter, r *http.Request, hiveID string) {
-	username := s.getAuthUser(r)
+	// Identity comes from the hub session cookie only. nginx forwards the
+	// Authorization header of every auth_request subrequest, and a spoke's
+	// contributor registration token (sent as a Bearer on knowledgeExportPath)
+	// is not a GitHub token: validating it would send it to api.github.com/user
+	// and make every knowledge refresh a live GitHub round-trip (#23647).
+	probe := r.Clone(r.Context())
+	probe.Header.Del("Authorization")
+	username := s.getAuthUser(probe)
 	if username == "" {
 		return
 	}
@@ -1473,5 +1567,12 @@ func (s *HubServer) setPublicPathIdentity(w http.ResponseWriter, r *http.Request
 	w.Header().Set("X-Hive-Role", role)
 	if proxyAuth := s.spokeProxyAuthToken(hiveID); proxyAuth != "" {
 		w.Header().Set(proxyAuthHeader, proxyAuth)
+	} else {
+		// Same warning as the gated path (logSpokeProxyAuthUnresolved): a strict
+		// spoke strips identity that arrives without proof, so an unresolved
+		// token here sends the caller through as identity-without-proof and the
+		// visitor's sign-in silently does not stick (on /auth/return it used to
+		// loop hub<->spoke). Name the hive in the log so the operator can act.
+		s.logSpokeProxyAuthUnresolved(hiveID, username)
 	}
 }

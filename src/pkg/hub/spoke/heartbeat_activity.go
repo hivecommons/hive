@@ -60,6 +60,16 @@ func AgentActivityFor(mgr crux.ActivityObserver, cfg *config.Config, govState go
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
 	}
+	// Model is the agent's effective model, with the precedence the launch
+	// path's status count uses: a runtime override wins, then a pinned
+	// model, then the configured model.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
+	}
 	ApplyBackendAuth(&act, mgr, name, proc)
 	if total, last24h, lastRestartAt, lastReason, ok := mgr.RestartTelemetry(name); ok {
 		act.Restarts = AgentRestartTelemetry{

@@ -236,6 +236,13 @@ type Entry struct {
 	// red head was CurRedSHA, quoted in the escalation comment so the person
 	// sees what the fixer said, not only the check annotations.
 	AgentNote *AgentNote `json:"agent_note,omitempty"`
+	// DiagnosedFix is a hive agent's FIX_DIFF diagnosis naming concrete
+	// line-level fixes, posted after the hive escalated this PR at the fix
+	// loop cap. DiagnosedFixSent records that the one extra fix dispatch it
+	// earns was delivered, so a later diagnosis earns nothing more until
+	// the PR leaves this escalation (hivecommons/hive#23854).
+	DiagnosedFix     *AgentNote `json:"diagnosed_fix,omitempty"`
+	DiagnosedFixSent bool       `json:"diagnosed_fix_sent,omitempty"`
 }
 
 // Store is the on-PVC attempt ledger. All methods are safe for concurrent use.
@@ -716,6 +723,7 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 			// A person returned the PR to the lane: a fresh transient
 			// triage on the same head earns one more re-run.
 			e.TransientRerunSHA = ""
+			clearDiagnosedFix(e)
 			e.UpdatedAt = s.now()
 		}
 
@@ -1019,6 +1027,7 @@ func (s *Store) unparkLocked(e *Entry) {
 	e.CurRedSHA = ""
 	e.FirstRedAt = time.Time{}
 	e.AutoUnparked = true
+	clearDiagnosedFix(e)
 	e.UpdatedAt = s.now()
 }
 
@@ -1052,6 +1061,7 @@ func (s *Store) MarkEscalated(repo string, number int) {
 	if e := s.entries[Key(repo, number)]; e != nil {
 		e.Escalated = true
 		e.RaisedHere = true
+		clearDiagnosedFix(e)
 		e.UpdatedAt = s.now()
 	}
 	s.saveLocked()

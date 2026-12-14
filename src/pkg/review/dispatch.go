@@ -236,6 +236,9 @@ type DispatchOptions struct {
 	// threads (hivecommons/hive#9360).
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// BlockAt carries review.severity.block_at into the prompt builder
+	// (PromptOptions.BlockAt).
+	BlockAt string
 	// VerifyOwnBlockingNotes carries review.own_threads.resolve_fixed_blocking
 	// into the prompt builder (PromptOptions.VerifyOwnBlockingNotes), so every
 	// review asked for while it is on re-checks the hive's open blocking
@@ -1048,7 +1051,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					switch agg.Verdict {
 					case VerdictChangesRequested:
 						if fixPushAllowed(pr, opts) {
-							plan.dispatchFix(pr, agg, opts, now)
+							plan.dispatchFix(pr, agg, artifact, opts, now)
 						} else {
 							plan.withholdFix(pr, agg, opts, now)
 						}
@@ -1204,7 +1207,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			if len(missing) == 1 {
 				overridePerspective = missing[0]
 			}
-			choice := chooseReviewModel(reviewer, overridePerspective, pr.AuthorModel, opts.PerspectiveModels)
+			choice := chooseReviewModel(reviewer, overridePerspective, pr.AuthorModel, pr.AuthorOrchestratorPlanner, pr.AuthorOrchestratorExecutor, opts.PerspectiveModels)
 			choice, botRouted := applyBotAuthorRoute(choice, pr, opts)
 			if choice.Skip {
 				for _, p := range missing {
@@ -1229,6 +1232,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,
@@ -1296,7 +1300,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			}
 			agent := reviewer.Name
 			perspective := missing[i]
-			choice := chooseReviewModel(reviewer, perspective, pr.AuthorModel, opts.PerspectiveModels)
+			choice := chooseReviewModel(reviewer, perspective, pr.AuthorModel, pr.AuthorOrchestratorPlanner, pr.AuthorOrchestratorExecutor, opts.PerspectiveModels)
 			choice, botRouted := applyBotAuthorRoute(choice, pr, opts)
 			if choice.Skip {
 				plan.SkippedReviewModels = append(plan.SkippedReviewModels, SkippedReviewModel{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Perspective: perspective, Agent: agent, AuthorModel: pr.AuthorModel})
@@ -1319,6 +1323,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				WritingGuideSection:    opts.WritingGuideSection,
 				ReviewBotLogins:        opts.ReviewBotLogins,
 				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				BlockAt:                opts.BlockAt,
 				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
 				ReviewBackend:          choice.Backend,
 				ReviewModel:            choice.Model,
@@ -1996,7 +2001,7 @@ func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts Dispat
 	}
 	agg, _ := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest)
 	if fixPushAllowed(pr, opts) {
-		p.dispatchFix(pr, agg, opts, now)
+		p.dispatchFix(pr, agg, artifact, opts, now)
 	} else {
 		p.withholdFix(pr, agg, opts, now)
 	}
@@ -2096,7 +2101,10 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 	p.recordFixExclusion(pr, excluded, 0)
 }
 
-func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchOptions, now time.Time) {
+func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artifact, opts DispatchOptions, now time.Time) {
+	// Read before an expired pending fix comes off the books below: a fix
+	// kicked for a direction spends that direction's grant.
+	lastDispatched := FixDispatchStatusFor(p.State, pr.Repo, pr.Number, pr.HeadSHA).LastDispatched
 	idx := fixIndex(p.State.Fixes, pr.Repo, pr.Number, pr.HeadSHA)
 	pendingAttempts := 0
 	if idx >= 0 {
@@ -2124,10 +2132,21 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 	if historical := maxHistoricalFixAttemptsForPR(p.State.FixAttempts, pr.Repo, pr.Number); historical > attempts {
 		attempts = historical
 	}
-	if attempts >= escalation.MaxReEngagements {
-		p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
-		p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
-		return
+	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
+	maxAttempts := escalation.MaxReEngagements
+	if attempts >= escalation.MaxReEngagements && !granted {
+		// The attempt that spent the cap introduced what the review of its
+		// head now blocks on: one more attempt, limited to those findings
+		// (hivecommons/hive#23643). A fix already kicked on this head had
+		// its chance at it.
+		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
+		if pendingAttempts > 0 || !regressionGrant {
+			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
+			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
+			return
+		}
+		agg = regressionFixAggregate(agg, regressions)
+		maxAttempts += RegressionGrantAttempts
 	}
 	// One read of the PR's files at most, shared by both selections below.
 	touchesWorkflows := workflowFilesCheck(pr, opts)
@@ -2161,7 +2180,7 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, opts DispatchO
 		return
 	}
 	attempts++
-	msg := BuildFixPrompt(pr, agg, attempts, escalation.MaxReEngagements)
+	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
 	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {

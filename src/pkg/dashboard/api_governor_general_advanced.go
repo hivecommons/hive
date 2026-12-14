@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,10 +47,28 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	// Held through the save so a chat proposal Apply (#23516) is bound to
+	// the value it was made against and cannot interleave with a save.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	var raw json.RawMessage
 	var body generalAdvancedBody
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBody(r, &raw); err != nil || json.Unmarshal(raw, &body) != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
+	}
+	// A chat card Apply carries X-Hive-Chat-Proposal and is checked against
+	// its stored proposal (governor.explain_mode only); without the header
+	// this is a normal save.
+	apply, applyOK := s.chatConfigHiveApplyBegin(w, r, "governor", raw)
+	if !applyOK {
+		return
+	}
+	var viaProposal *chatConfigProposal
+	if apply != nil {
+		w = apply.w
+		defer apply.finish()
+		viaProposal = &apply.p
 	}
 
 	// --- validate before mutating anything ---
@@ -106,7 +125,7 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after general-advanced update", "error", err)
 	}
-	s.auditFromRequest(r, "config_governor_general_advanced", auditDetail("section", "general_advanced"), "")
+	s.auditFromRequest(r, "config_governor_general_advanced", chatConfigViaDetail(auditDetail("section", "general_advanced"), viaProposal, viaProposal != nil, "", ""), "")
 	s.refreshAndPersist()
 	jsonResponse(w, s.generalAdvancedSectionResponse(cfg))
 }

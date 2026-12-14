@@ -87,8 +87,7 @@ func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error)
 // configured with (boot.githubHoldLabels): the hive's own pause label, the
 // sentinel alert label and the reporter-trust parking labels.
 func holdLabelsForConfig(cfg *config.Config) []string {
-	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
-	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return append([]string{github.CanonicalHiveHoldLabel(cfg.HiveID)}, cfg.ConfiguredHoldLabels()...)
 }
 
 // forgeEnumerationRepos is the configured repos the forge enumeration walks: a
@@ -338,7 +337,7 @@ func forgeStatusFailed(state string) bool {
 }
 
 // enumerateForgeActionable is EnumerateActionable for a forge-only hive. A
-// repo whose listing fails is reported with a zero count and marked stale; if
+// repo whose listing fails is marked stale without reporting a count; if
 // every repo fails the pass returns an error so the cycle keeps its prior
 // state instead of reporting an empty queue, the same rule the GitHub path
 // follows.
@@ -352,7 +351,7 @@ func enumerateForgeActionable(ctx context.Context, cfg *config.Config, logger *s
 }
 
 // enumerateForgeRepos lists repos through their forge adapters. A repo whose
-// listing fails gets a zero count and is marked stale; the caller decides
+// listing fails has no counts and is marked stale; the caller decides
 // what a pass in which every repo failed means. It returns the number of
 // failed repos and the last failure.
 func enumerateForgeRepos(ctx context.Context, cfg *config.Config, repos []string, logger *slog.Logger) (*github.ActionableResult, int, error) {
@@ -387,7 +386,6 @@ func enumerateForgeRepos(ctx context.Context, cfg *config.Config, repos []string
 		}
 		failed++
 		lastErr = err
-		result.TotalByRepo[repo] = github.RepoCounts{}
 		result.StaleRepos = append(result.StaleRepos, repo)
 		logger.Warn("forge enumeration failed for repo; skipping it this pass (marked stale)",
 			"repo", repo, "forge", cfg.ForgeKindForRepo(repo), "error", err)
@@ -444,9 +442,8 @@ func hiveMixesForges(cfg *config.Config) bool {
 // mixed hive's GitHub enumeration with the share its own forge reports. The
 // GitHub client lists every configured repo, so a Forgejo, Gitea or GitLab
 // repo comes back empty, failed or, worse, as a same-named GitHub repo; that
-// share is dropped first. A forge repo whose listing fails is reported with a
-// zero count and marked stale, as on a forge-only hive; the GitHub share of
-// the pass is kept either way.
+// share is dropped first. A forge repo whose listing fails is marked stale
+// without publishing a count; the GitHub share is kept either way.
 func mergeForgeIntoGitHubResult(ctx context.Context, cfg *config.Config, result *github.ActionableResult, logger *slog.Logger) *github.ActionableResult {
 	if result == nil {
 		return nil

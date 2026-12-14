@@ -403,6 +403,7 @@ func MergeQueueReason(reason string) bool {
 var stageFixingReasons = map[string]bool{
 	"changes-requested": true, autoMergeReasonHumanChangesRequested: true, StageReasonDecisionAnswered: true, contributorLaneReasonChangesRequested: true, "conflicting": true, "not-mergeable": true,
 	"label:needs-rebase": true, autoMergeReasonForkNotEditable: true,
+	prstage.ContributorLaneReasonNoDCO: true,
 }
 
 // FixingStage is the rework stage for the lane: a hive agent reworks its
@@ -853,7 +854,11 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
 	if reason == contributorLaneReasonNoVerdict {
-		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+		if o.Detail.VerdictKnown && o.Detail.Verdict.ReviewPaused {
+			v.Reason = stagelabels.ReviewersPausedReason
+		}
+		return v
 	}
 	if v, ok := ReviewGateStage(reason, fixing); ok {
 		return v

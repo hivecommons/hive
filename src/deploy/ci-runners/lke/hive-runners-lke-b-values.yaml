@@ -1,0 +1,223 @@
+# hivecommons/hive: second gha-runner-scale-set values file for the same
+# Linode (LKE) CI cluster `hive-ci`. Installs beside hive-runners-lke-values.yaml,
+# one scale set per node pool (see README, "Two pools").
+#
+# Everything below is deliberately identical to hive-runners-lke-values.yaml:
+# the same runner and dind images, the same resource requests and limits, the
+# same ephemeral-storage request == limit, the same toolchain image and
+# warm-toolcache init container, and the same githubConfigUrl. Only the values
+# the split needs differ:
+#
+#   * runnerScaleSetName `hive-runners-lke-b`, also the runner label jobs
+#     target with `runs-on: hive-runners-lke-b`. It gets its own repository
+#     variable, `HIVE_HEAVY_RUNNER_LABELS`, and is never combined with
+#     `HIVE_RUNNER_LABELS` in one array: a `runs-on` array is an AND, so a job
+#     listing both scale-set names matches no runner;
+#   * nodeSelector `hive-ci-runner-b: "true"`, the second node pool, so one
+#     pool's bad node or exhausted disk cannot take both scale sets down;
+#   * minRunners 2 / maxRunners 60.
+#
+# Why 2/60 and not a copy of the first pool's 4/140: the first pool keeps the
+# warm floor and the default lane, and this pool only carries the heavyweight
+# lanes (docker image builds, integration suites, -race shards). Two warm
+# runners are enough to pick up a heavy job without waiting on scale-up, and 60
+# is ~43% of the first pool's ceiling: enough to lift total concurrency past
+# the first pool's density ceiling, and small enough to fit in ~4
+# g8-dedicated-64-32 nodes at the documented ~16 runners per node, leaving the
+# pool autoscaler's default ceiling free for later growth.
+#
+# Install (only after the second node pool exists and carries the
+# `hive-ci-runner-b=true` label):
+#   helm --kube-context hive-ci upgrade --install hive-runners-lke-b -n arc-hive \
+#     oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version 0.14.2 \
+#     -f src/deploy/ci-runners/lke/hive-runners-lke-b-values.yaml
+githubConfigUrl: https://github.com/hivecommons/hive
+githubConfigSecret: hive-github-token
+
+runnerScaleSetName: hive-runners-lke-b
+minRunners: 2
+# Each runner requests 1.75 CPU and 3.5 GiB across runner and DinD containers,
+# the same as the first pool; 60 runners fit in ~4 runner nodes.
+maxRunners: 60
+
+controllerServiceAccount:
+  namespace: arc-systems
+  name: arc-gha-rs-controller
+
+template:
+  metadata:
+    labels:
+      owner: hive
+      team: hive
+  spec:
+    serviceAccountName: hive-runner
+    restartPolicy: Never
+    nodeSelector:
+      hive-ci-runner-b: "true"
+    topologySpreadConstraints:
+      - labelSelector:
+          matchLabels:
+            team: hive
+        maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+    initContainers:
+      - name: stage-runner
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        command:
+          - bash
+          - -c
+          - >-
+            cp -r /runnertmp/. /home/runner/ &&
+            mv /home/runner/externalstmp /home/runner/externals &&
+            mkdir -p /home/runner/_work
+        volumeMounts:
+          - mountPath: /home/runner
+            name: runner-home
+      - name: gomod-local-perms
+        image: busybox:1.36
+        command: ["sh", "-c", "chown 1001:1001 /mnt/gomod-local /mnt/toolcache && chmod 0775 /mnt/gomod-local /mnt/toolcache"]
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+        resources:
+          requests: { cpu: 10m, memory: 16Mi }
+          limits: { cpu: 100m, memory: 64Mi }
+        volumeMounts:
+          - mountPath: /mnt/gomod-local
+            name: gomod-local
+          - mountPath: /mnt/toolcache
+            name: toolcache
+      # Same cold-cache guard as the first pool (hivecommons/hive#10234): each
+      # fresh node populates the node-local tool cache once under a node-wide
+      # flock before any job starts.
+      - name: warm-toolcache
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        command:
+          - bash
+          - -ec
+          - |
+            tc=/mnt/toolcache/hostedtoolcache
+            warm() { # tool version url
+              dest="$tc/$1/$2/x64"
+              case "$1" in node) bins="node npm npx" ;; go) bins="go gofmt" ;; *) bins="$1" ;; esac
+              ok=1
+              for b in $bins; do [ -x "$dest/bin/$b" ] || ok=0; done
+              [ -f "$dest.complete" ] && [ "$ok" = 1 ] && return 0
+              rm -f "$dest.complete"
+              echo "warm-toolcache: $1 $2"
+              tmp=$(mktemp -d "$tc/.warm-$1-XXXXXX")
+              curl -fsSL --retry 3 "$3" | tar -xz -C "$tmp" --strip-components=1
+              rm -rf "$dest" && mkdir -p "$(dirname "$dest")" && mv "$tmp" "$dest"
+              touch "$dest.complete"
+            }
+            mkdir -p "$tc"
+            exec 9>"$tc/.warm.lock"
+            flock -w 600 9 || { echo "warm-toolcache: lock timeout, continuing" >&2; exit 0; }
+            live=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/hivecommons/hive/v5/src/go.mod" 2>/dev/null | sed -n 's/^go \([0-9][0-9.]*\)$/\1/p' | head -n1 || true)
+            for v in $GO_VERSION $live; do
+              warm go "$v" "https://go.dev/dl/go${v}.linux-amd64.tar.gz" || echo "warm-toolcache: go $v failed (non-fatal)" >&2
+            done
+            warm node "$NODE_VERSION" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" || echo "warm-toolcache: node failed (non-fatal)" >&2
+        env:
+          - name: GO_VERSION
+            value: "1.26.12"
+          - name: NODE_VERSION
+            value: "22.23.3"
+        securityContext:
+          runAsUser: 1001
+          runAsGroup: 1001
+        resources:
+          requests: { cpu: 50m, memory: 64Mi }
+          limits: { cpu: "1", memory: 512Mi }
+        volumeMounts:
+          - mountPath: /mnt/toolcache
+            name: toolcache
+    containers:
+      - name: runner
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        command: ["/home/runner/run.sh"]
+        workingDir: /home/runner
+        env:
+          - name: DOCKER_HOST
+            value: unix:///var/run/docker.sock
+          - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+            value: "120"
+          # Per-job build cache; go-cache-guard.sh relocates GOCACHE under
+          # $RUNNER_TEMP when HIVE_GO_BUILD_CACHE=job (the default).
+          - name: GOCACHE
+            value: /home/runner/_work/_temp/gocache
+          - name: GOMODCACHE
+            value: /mnt/gomod-local
+          - name: GOFLAGS
+            value: -modcacherw
+          - name: GOMAXPROCS
+            value: "6"
+          - name: RUNNER_TOOL_CACHE
+            value: /mnt/toolcache/hostedtoolcache
+          - name: ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE
+            value: /mnt/toolcache/actions-archive
+        resources:
+          # Identical to the first pool: requests size the bin-packing, limits
+          # cap the burst, overcommit is intentional for bursty CI.
+          requests:
+            cpu: "1500m"
+            memory: 3Gi
+            ephemeral-storage: 15Gi
+          limits:
+            cpu: "6"
+            memory: 16Gi
+            ephemeral-storage: 25Gi
+        volumeMounts:
+          - mountPath: /home/runner
+            name: runner-home
+          - mountPath: /var/run
+            name: dind-sock
+          - mountPath: /mnt/gomod-local
+            name: gomod-local
+          - mountPath: /mnt/toolcache
+            name: toolcache
+      - name: dind
+        image: docker:29.8.1-dind@sha256:3f3c01aaaebf7cce837356b688b7c059a4749f10bd7660dec7c58fc454a283f0
+        command: ["sh", "-c"]
+        args:
+          - >-
+            for i in 1 2 3 4 5; do
+              dockerd --host=unix:///var/run/docker.sock --group=$(DOCKER_GROUP_GID)
+                --registry-mirror=http://registry-cache.arc-systems.svc.cluster.local:5000 && exit 0;
+              echo "dockerd exited, retry $i" >&2; sleep 5;
+            done; exit 1
+        env:
+          - name: DOCKER_GROUP_GID
+            value: "121"
+        securityContext:
+          privileged: true
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+            ephemeral-storage: 10Gi
+          limits:
+            cpu: "4"
+            memory: 8Gi
+            ephemeral-storage: 20Gi
+        volumeMounts:
+          - mountPath: /home/runner
+            name: runner-home
+          - mountPath: /var/run
+            name: dind-sock
+    volumes:
+      - name: runner-home
+        emptyDir: {}
+      - name: dind-sock
+        emptyDir: {}
+      # Node-local caches; same paths and mount layout as the first pool, but
+      # on the second node pool's nodes (per-node, not shared).
+      - name: gomod-local
+        hostPath:
+          path: /var/lib/hive-ci/gomod
+          type: DirectoryOrCreate
+      - name: toolcache
+        hostPath:
+          path: /var/lib/hive-ci/toolcache
+          type: DirectoryOrCreate

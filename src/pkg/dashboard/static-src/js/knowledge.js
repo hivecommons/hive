@@ -230,11 +230,12 @@
 
     function setSidebarPairBadge(el, issues, prs, title, prefix) {
       if (!el) return;
+      const unknown = issues === null && prs === null;
       const i = Number(issues) || 0;
       const p = Number(prs) || 0;
       el.hidden = false;
-      el.textContent = sidebarPairBadgeText(i, p, prefix);
-      if (i === 0 && p === 0) el.setAttribute('data-zero', '');
+      el.textContent = unknown ? (prefix || '') + '—/—' : sidebarPairBadgeText(i, p, prefix);
+      if (!unknown && i === 0 && p === 0) el.setAttribute('data-zero', '');
       else el.removeAttribute('data-zero');
       if (title) el.title = title;
       else el.removeAttribute('title');
@@ -1116,10 +1117,12 @@
       // Stats row
       const staleTotal = layers.reduce((sum, l) => sum + (l.stale || 0), 0);
       const orphanedTotal = layers.reduce((sum, l) => sum + (l.orphaned || 0), 0);
+      const agedTotal = layers.reduce((sum, l) => sum + (l.aged || 0), 0);
       html += '<div class="kb-stat-grid kb-summary-stats">';
       html += `<div class="kb-stat"><div class="val">${totalPages}</div><div class="lbl">Total Facts</div>${factSparkSvg()}</div>`;
       html += `<div class="kb-stat" title="Layers are knowledge sources (personal, project, org, community, vaults, or imported docs) that scope where facts come from and where new facts are written."><div class="val">${healthyCount}/${layers.length}</div><div class="lbl">Layers Online</div></div>`;
       html += `<div class="kb-stat"><div class="val">${escapeHtml(_kbCache.engine || 'n/a')}</div><div class="lbl">Engine</div></div>`;
+      if (agedTotal > 0) html += `<div class="kb-stat" title="Entries whose provenance date is older than knowledge.primer.max_age_days (default 180 days). They stay in the store and searchable; kicks carry them marked stale with their date, ranked after fresh entries. This is the re-verification backlog."><div class="val text-warn">${agedTotal}</div><div class="lbl">Aged</div></div>`;
       if (staleTotal > 0) html += `<div class="kb-stat"><div class="val text-warn">${staleTotal}</div><div class="lbl">Stale</div></div>`;
       if (orphanedTotal > 0) html += `<div class="kb-stat"><div class="val text-danger">${orphanedTotal}</div><div class="lbl">Orphaned</div></div>`;
       html += '</div>';

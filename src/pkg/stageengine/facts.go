@@ -198,6 +198,12 @@ type IssueFacts struct {
 	// claim or covering PR stages it as on any issue
 	// (hivecommons/hive#17150, hivecommons/hive#18141).
 	DiscussionLabel string
+	// OperationalAlert is set when the issue is an infrastructure alert the
+	// operations-family lanes file ("Workflow failure: …", "Startup Failure
+	// Patrol"). Such an alert is operational work, not a question for a
+	// person: it derives 010-actionable and a `needs-human` /
+	// `needs-decision` label added later never parks it at 045.
+	OperationalAlert bool
 	// TriageAwaiting is why an actionable issue is still untriaged (015):
 	// the reporter-trust awaiting label an untrusted author's issue carries
 	// or the gate's reporter_triage bucket.
@@ -470,6 +476,7 @@ type PriorStage struct {
 
 // ReviewFacts is THE "what counts as reviewed" fact (ADR-0025 Decision §6).
 type ReviewFacts struct {
+	ReviewPaused  bool
 	State         stagelabels.VerdictState // folded for HeadSHA
 	Verdict       string                   // raw swarm verdict, "" when none
 	VerdictKnown  bool

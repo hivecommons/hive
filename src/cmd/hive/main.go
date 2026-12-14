@@ -264,6 +264,15 @@ func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.St
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
 	}
+	// Effective model: runtime override, then pinned model, then config —
+	// the precedence AgentActivityFor uses on the spoke heartbeat path.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
+	}
 	if sf, ok := mgr.StartFailureState(name); ok && strings.TrimSpace(sf.Reason) != "" && sf.Count > 0 {
 		act.StartFailureReason = sf.Reason
 		act.StartFailureCount = sf.Count
@@ -1057,6 +1066,15 @@ func (b *boot) wireBootClosures() {
 			if proc.BackendOverride != "" {
 				act.Backend = proc.BackendOverride
 			}
+			// Effective model, as in AgentActivityFor: runtime override,
+			// then pinned model, then config.
+			act.Model = proc.Config.Model
+			if proc.PinnedModel != "" {
+				act.Model = proc.PinnedModel
+			}
+			if proc.ModelOverride != "" {
+				act.Model = proc.ModelOverride
+			}
 			spoke.ApplyBackendAuth(&act, b.agentMgr, name, proc)
 			if proc.StartedAt != nil {
 				act.StartedAt = *proc.StartedAt
@@ -1739,6 +1757,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
 		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
+		MaxAgeDays:    b.cfg.Knowledge.Primer.MaxAgeDays,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
@@ -1746,6 +1765,7 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
 		"mmr_lambda", primerCfg.MMRLambda,
+		"max_age_days", primerCfg.EffectiveMaxAgeDays(),
 	)
 	return p
 }
@@ -3356,6 +3376,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 			b.dashSrv.SupersessionStatusOption(),
 			dashboard.WithMergeVerdicts(mergeVerdicts),
 			dashboard.WithMergeLaneTakesAuthor(mergeLaneTakesAuthorFunc(b.cfg, b.ghClient)),
+			dashboard.WithTrustedBotReviewAdvisory(trustedBotReviewAdvisoryFunc(b.cfg, b.ghClient)),
 		)
 		if d := b.dashSrv.GetAdvisoryDigest(); d != nil {
 			payload.AdvisoryDigest = d
@@ -7451,7 +7472,9 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			}
 			b.logger.Info("continuous re-kick wake: running an early eval cycle",
 				"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "idle_for", idleFor.String(),
+				"due_for", now.Sub(next).Round(time.Second).String(),
 				"was_armed_for", wakeArmedFor.UTC().Format(time.RFC3339))
+			wakeEvalStarted := wakeNow()
 			lastWake = now
 			if reconcileOverdue(now) {
 				// The reconcile pass is owed; run the full tick instead of
@@ -7465,10 +7488,13 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 				b.persistCycleLocked(deps.persist)
 				b.unlockCfg()
 			}
+			b.logger.Info("continuous re-kick wake: eval cycle complete",
+				"agent", who, "eval_s", wakeNow().Sub(wakeEvalStarted).Round(time.Second).String(),
+				"due_for", now.Sub(next).Round(time.Second).String())
 			after, afterWho := b.gov.NextContinuousKickAt()
 			if backoff, stalled := wakeHold.observe(next, after, who, afterWho, wakeNow()); stalled {
-				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor); backing off",
-					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String())
+				b.logger.Info("continuous re-kick wake: eval cycle left the due re-kick unchanged (agent gated outside the governor; the specific gate — pause, first-scan, provider budget/backoff, upgrade drain, freshness — is logged by that gate this cycle); backing off",
+					"agent", who, "next_kick", next.UTC().Format(time.RFC3339), "backoff", backoff.String(), "due_for", now.Sub(next).Round(time.Second).String())
 			}
 		}
 	}

@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,8 +100,13 @@ func TestAssignGate_HeldIssueNeverAssignedFromStaleCache(t *testing.T) {
 	hub.rollbackAssignment(c, msg.TaskID)
 	other := gateConn(hub, "other")
 	setStatusIssues(s, intgIssue(gateHeldIssue, "held seconds ago", "someone", nil))
-	if msg := hub.selectTask(other); msg == nil || msg.Type != "task_unavailable" {
-		t.Fatalf("selectTask = %+v, want task_unavailable while the only issue is held", msg)
+	second := hub.selectTask(other)
+	if second == nil || second.Type != "task_unavailable" {
+		t.Fatalf("selectTask = %+v, want task_unavailable while the only issue is held", second)
+	}
+	// #23488: the remembered-refusal path names the gate's reason too.
+	if !strings.Contains(second.Message, "Live check refused") {
+		t.Fatalf("second message = %q, want it to name the remembered live-gate refusal", second.Message)
 	}
 	if fake.readCount(gateHeldIssue) != 1 {
 		t.Fatalf("held issue re-read %d times inside the refusal TTL", fake.readCount(gateHeldIssue))
@@ -120,6 +127,11 @@ func TestAssignGate_OnlyHeldIssueYieldsNoMatchingWork(t *testing.T) {
 	}
 	if msg.Filtered[filterLiveGate] != 1 {
 		t.Fatalf("filtered = %v, want %s=1", msg.Filtered, filterLiveGate)
+	}
+	// #23488: the answer names the gate's refusal, so a relay log line can
+	// tell a hold from a failed read without hub-log access.
+	if !strings.Contains(msg.Message, "Live check refused 1 candidate(s)") || !strings.Contains(msg.Message, "first refusal: "+ghpkg.ClaimBlockReasonHold) {
+		t.Fatalf("message = %q, want it to name the live-gate refusal", msg.Message)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -205,6 +217,64 @@ func TestAssignGate_APIErrorFailsClosed(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.currentTask != nil {
 		t.Fatalf("assigned %+v on an unknown verdict", c.currentTask)
+	}
+}
+
+// A hub with no GitHub client (GitHub App not installed or not yet delivered
+// to a spoke) fails every live read. That is a hub configuration state, not
+// per-issue work matching: the contributor is answered app_not_installed so
+// the fleet surface names the operator action instead of no_matching_work.
+func TestAssignGate_NoGitHubClientReportsAppNotInstalled(t *testing.T) {
+	hub, s := covK2Hub(t)
+	setStatusIssues(s, intgIssue(gateHeldIssue, "work", "someone", nil))
+	hub.assignGate = (&fakeAssignGate{errs: map[int]error{gateHeldIssue: fmt.Errorf("GitHub live issue gate unavailable for %s: %w", gateRepo, ghpkg.ErrNoGitHubClient)}}).read
+	c := gateConn(hub, "worker")
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableAppNotInstalled {
+		t.Fatalf("selectTask = %+v, want app_not_installed", msg)
+	}
+	if !strings.Contains(msg.Message, "GitHub App is not installed") {
+		t.Fatalf("message = %q, want install guidance", msg.Message)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.currentTask != nil {
+		t.Fatalf("assigned %+v with no GitHub client", c.currentTask)
+	}
+}
+
+// The same no-client pass must not end the round: a Forgejo candidate
+// later in the same pass is still assigned. The GitHub candidate is the
+// contributor's own work so the own-first ordering reads it first; its
+// read fails wholesale with ErrNoGitHubClient, and selection continues
+// to the Forgejo candidate instead of answering app_not_installed.
+func TestAssignGate_NoGitHubClientForgejoCandidateStillAssigned(t *testing.T) {
+	hub, s := covK2Hub(t)
+	forgejoSelectionConfig(t, s)
+	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: gateRepo, Forge: config.ForgeGitHub},
+		{Repo: "myorg/review", Forge: config.ForgeForgejo},
+	}
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{
+		{Name: "repo1", Full: gateRepo, ActionableIssues: []any{intgIssue(gateHeldIssue, "work", "mixedworker", nil)}},
+		{Name: "review", Full: "myorg/review", ActionableIssues: []any{intgIssue(638, "forgejo work", "someone", nil)}},
+	}}
+	s.statusMu.Unlock()
+
+	fake := &fakeAssignGate{errs: map[int]error{gateHeldIssue: fmt.Errorf("GitHub live issue gate unavailable for %s: %w", gateRepo, ghpkg.ErrNoGitHubClient)}}
+	hub.assignGate = fake.read
+
+	conn := lockScopeConn(hub, "mixedworker", "c-mixed")
+	conn.capabilities = &ContributorCapabilities{RelayCapabilities: []string{"forgejo_contributor_v1"}}
+	ackScope(conn, 1, repoScopeModeSelected, "github/github.com/"+gateRepo, "forgejo/code.example.com/myorg/review")
+
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_assign" || msg.Repo != "myorg/review" || msg.Number != 638 || msg.Forge != config.ForgeForgejo {
+		t.Fatalf("selectTask = %+v, want the Forgejo candidate assigned in the same pass", msg)
+	}
+	if fake.readCount(gateHeldIssue) != 1 {
+		t.Fatalf("GitHub candidate read %d times, want 1 (read first, then refused wholesale)", fake.readCount(gateHeldIssue))
 	}
 }
 

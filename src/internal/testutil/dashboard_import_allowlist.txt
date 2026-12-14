@@ -146,6 +146,11 @@ github.com/hivecommons/hive/pkg/search
 # and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
 # document package and pkg/spoke, wired through Dependencies.SkinLibrary.
 github.com/hivecommons/hive/pkg/skinlib
+# spekmarker: Publish spec keeps the first well-formed spek:publish marker by
+# re-rendering it with the same Parse/Format the claim and stage paths read, so
+# the published RFC stays recognisable as spek output; a leaf with no hive
+# imports (hivecommons/hive#23558).
+github.com/hivecommons/hive/pkg/spekmarker
 # spoke: the skin-signature contract (pkg/spoke) verified-install checks
 # bundle signatures against, shared with the hub so both sides cannot drift
 # (RFC #22969 S-33).
