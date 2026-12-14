@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -238,7 +239,7 @@ func (c *Client) fingerprintOpenPRs(ctx context.Context, repo string, maxPRs int
 				Files:        fp.files,
 				DiffHash:     fp.diffHash,
 				FindingKey:   findingKeyFromText(pr.GetBody()),
-				UpstreamRefs: upstreamRefsFromText(pr.GetBody()),
+				UpstreamRefs: upstreamRefsFromText(pr.GetBody(), repo, pr.GetNumber()),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {
@@ -285,13 +286,21 @@ var (
 
 // upstreamRefsFromText extracts the canonical upstream references a PR body
 // cites: GHSA advisory ids, full commit SHAs, and upstream PRs written as
-// owner/repo#N or as a github.com/.../pull/N URL. Extraction is mechanical —
+// owner/repo#N or as a github.com/.../pull/N URL. Extraction is mechanical:
 // regexes over the body, with fenced code skipped so a quoted example SHA
-// cannot manufacture a duplicate — and never interprets prose semantically.
+// cannot manufacture a duplicate, and never interprets prose semantically.
 // Output is de-duplicated and sorted so a body's wording order cannot change
 // which buckets the PR joins.
-func upstreamRefsFromText(text string) []string {
+//
+// ownRepo/ownNumber identify the PR being scanned. A PR reference to that
+// same repo is not an upstream port: "Stacked on own/repo#1234" or
+// "Refs own/repo#900" (including a self-reference to ownNumber) links sibling
+// work, not a shared upstream source, and must not cluster. Dropping same-repo
+// refs also keeps this pass off the same-issue resolver's turf. An external
+// repo's PR is kept even when its number happens to equal ownNumber.
+func upstreamRefsFromText(text, ownRepo string, ownNumber int) []string {
 	body := withoutFencedCode(text)
+	ownRepo = strings.ToLower(strings.TrimSpace(ownRepo))
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(ref string) {
@@ -304,6 +313,24 @@ func upstreamRefsFromText(text string) []string {
 		seen[ref] = struct{}{}
 		out = append(out, ref)
 	}
+	addPRRef := func(owner, name, numStr string) {
+		refRepo := strings.ToLower(owner + "/" + name)
+		num, err := strconv.Atoi(numStr)
+		if err != nil {
+			return
+		}
+		if ownRepo != "" {
+			if refRepo == ownRepo {
+				return
+			}
+		} else if ownNumber > 0 && num == ownNumber {
+			// No repo to compare against: conservatively drop a bare
+			// self-number match rather than guess it is external. The
+			// production caller always passes its repo.
+			return
+		}
+		add(refRepo + "#" + strconv.Itoa(num))
+	}
 	for _, m := range upstreamGHSARe.FindAllString(body, -1) {
 		add(strings.ToUpper(m))
 	}
@@ -311,10 +338,10 @@ func upstreamRefsFromText(text string) []string {
 		add(strings.ToLower(m))
 	}
 	for _, m := range upstreamPRURLRe.FindAllStringSubmatch(body, -1) {
-		add(strings.ToLower(m[1] + "/" + m[2] + "#" + m[3]))
+		addPRRef(m[1], m[2], m[3])
 	}
 	for _, m := range upstreamPRRefRe.FindAllStringSubmatch(body, -1) {
-		add(strings.ToLower(m[1] + "/" + m[2] + "#" + m[3]))
+		addPRRef(m[1], m[2], m[3])
 	}
 	sort.Strings(out)
 	return out

@@ -511,3 +511,33 @@ func TestSweepDuplicatePRs_SharedUpstreamRefPostsOnBothPRs(t *testing.T) {
 		}
 	}
 }
+
+// Negative control for hivecommons/hive#23767 review: two PRs in the swept
+// repo that both cite a prior PR in that same repo (stacked work / sibling
+// fixes under one ref) are not ports of a shared upstream change. Disjoint
+// files isolate the upstream-ref pass, so only same-repo extraction could
+// cluster them. Expect no cluster and no comment.
+func TestSweepDuplicatePRs_SameRepoRefDoesNotCluster(t *testing.T) {
+	resetDupCache()
+	a := dupPR(11, "alice", "stacked fix part one", "sha11", "2026-12-13T08:46:00Z",
+		dupWireFile{Filename: "src/one.rs", Patch: "@@ one @@"})
+	a.Body = "Stacked on projectbluefin/media-writer#100. Refs projectbluefin/media-writer#900."
+	b := dupPR(12, "bob", "stacked fix part two", "sha12", "2026-12-13T08:58:00Z",
+		dupWireFile{Filename: "src/two.rs", Patch: "@@ two @@"})
+	b.Body = "Also stacked on https://github.com/projectbluefin/media-writer/pull/100. Refs projectbluefin/media-writer#900."
+
+	srv, rec := newDupSweepServer(t, "projectbluefin", "media-writer", []dupWirePR{a, b})
+	c := newTestClient(t, srv, "projectbluefin", []string{"projectbluefin/media-writer"})
+	result, err := c.SweepDuplicatePRs(context.Background(), DuplicateSweepOptions{PostComments: true})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Clusters) != 0 || result.Commented != 0 {
+		t.Fatalf("same-repo refs must not cluster: clusters %+v, commented %d", result.Clusters, result.Commented)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.writes) != 0 {
+		t.Errorf("sweep wrote to GitHub for same-repo refs: %v", rec.writes)
+	}
+}

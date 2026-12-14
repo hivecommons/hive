@@ -116,16 +116,16 @@ func renderOrdinary(b *strings.Builder, c Cluster, target PR) {
 // #23767 explicitly leaves the choice of which to keep to a maintainer rather
 // than encoding a preference (earliest, or already-approved) in code.
 func renderUpstreamRef(b *strings.Builder, c Cluster) {
-	b.WriteString("### 🐝 Possible duplicate — shared upstream reference\n\n")
+	b.WriteString("### 🐝 Possible duplicate - shared upstream reference\n\n")
 	fmt.Fprintf(b, "These open PRs both cite `%s` and may port the same change:\n\n", c.UpstreamRef)
 	members := append([]PR(nil), c.Members()...)
 	sort.Slice(members, func(i, j int) bool { return members[i].Number < members[j].Number })
 	for _, m := range members {
-		fmt.Fprintf(b, "- #%d — %s\n", m.Number, cleanTitle(m.Title))
+		fmt.Fprintf(b, "- #%d - %s\n", m.Number, cleanTitle(m.Title))
 	}
 	b.WriteString("\nA maintainer should pick one before both get full review. ")
 	b.WriteString("Which one wins is the maintainer's call; this note makes no preference.\n")
-	fmt.Fprintf(b, "\n**Evidence — shared upstream reference `%s`**\n", c.UpstreamRef)
+	fmt.Fprintf(b, "\n**Evidence - shared upstream reference `%s`**\n", c.UpstreamRef)
 }
 
 func renderBotSeries(b *strings.Builder, c Cluster) {
@@ -155,7 +155,7 @@ func disclaimer(c Cluster) string {
 	}
 	switch c.Confidence {
 	case ConfidenceSharedUpstreamRef:
-		b.WriteString("In this case both PR bodies cite the same upstream reference — a commit SHA, upstream PR, or advisory id — which is an explicit claim about what they port, not a file-set coincidence. Two PRs can still cite one advisory to fix different parts of it, so confirm before closing anything.\n")
+		b.WriteString("In this case both PR bodies cite the same upstream reference, a commit SHA, upstream PR, or advisory id, which is an explicit claim about what they port, not a file-set coincidence. Two PRs can still cite one advisory to fix different parts of it, so confirm before closing anything.\n")
 	case ConfidenceFindingIdentity:
 		b.WriteString("In this case the PRs carry the same deterministic finding identity (subject digest, predicate, normalized location), so line-number or wording drift did not split the finding. Confirm before closing anything.\n")
 	case ConfidenceIdenticalDiff:

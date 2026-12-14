@@ -16,7 +16,7 @@ Fixes #532.`
 		"tuna-os/escape-hatch#206",
 		"tuna-os/escape-hatch#207",
 	}
-	if got := upstreamRefsFromText(body); !reflect.DeepEqual(got, want) {
+	if got := upstreamRefsFromText(body, "hivecommons/hive", 9999); !reflect.DeepEqual(got, want) {
 		t.Fatalf("upstreamRefsFromText() = %q, want %q", got, want)
 	}
 }
@@ -24,14 +24,14 @@ Fixes #532.`
 func TestUpstreamRefsFromTextSkipsFencedExamples(t *testing.T) {
 	body := "Ports GHSA-aaaa-bbbb-cccc.\n\n```text\nExample: GHSA-dddd-eeee-ffff\nCommit 1111111111111111111111111111111111111111\n```\n"
 	want := []string{"GHSA-AAAA-BBBB-CCCC"}
-	if got := upstreamRefsFromText(body); !reflect.DeepEqual(got, want) {
+	if got := upstreamRefsFromText(body, "hivecommons/hive", 9999); !reflect.DeepEqual(got, want) {
 		t.Fatalf("fenced examples must not count as upstream refs: got %q, want %q", got, want)
 	}
 }
 
 func TestUpstreamRefsFromTextIgnoresShortHexAndBareIssueRefs(t *testing.T) {
 	body := "backport of deadbeef and abc1234, closes #42 and Fixes #99"
-	if got := upstreamRefsFromText(body); len(got) != 0 {
+	if got := upstreamRefsFromText(body, "hivecommons/hive", 9999); len(got) != 0 {
 		t.Fatalf("short hex and bare issue refs must not cluster as upstream refs, got %q", got)
 	}
 }
@@ -39,7 +39,20 @@ func TestUpstreamRefsFromTextIgnoresShortHexAndBareIssueRefs(t *testing.T) {
 func TestUpstreamRefsFromTextDedupesCaseAndRepeats(t *testing.T) {
 	body := "GHSA-mc24-57rv-x778 and GHSA-MC24-57RV-X778, see tuna-os/escape-hatch#206 and Tuna-OS/Escape-Hatch#206"
 	want := []string{"GHSA-MC24-57RV-X778", "tuna-os/escape-hatch#206"}
-	if got := upstreamRefsFromText(body); !reflect.DeepEqual(got, want) {
+	if got := upstreamRefsFromText(body, "hivecommons/hive", 9999); !reflect.DeepEqual(got, want) {
 		t.Fatalf("case/repeat dedupe = %q, want %q", got, want)
+	}
+}
+
+// Same-repo refs are sibling/stacked links, not upstream ports: two PRs that
+// both cite a prior PR in the swept repo must not cluster on it. This covers
+// the owner/repo#N form, the /pull/N URL form, case folding, and a
+// self-reference to the PR's own number (own repo is hivecommons/hive#1234).
+// An external repo reference is kept even when its number matches ownNumber.
+func TestUpstreamRefsFromTextDropsSameRepoRefs(t *testing.T) {
+	body := "Stacked on hivecommons/hive#1234, Refs HiveCommons/Hive#900, see https://github.com/hivecommons/hive/pull/1234 and https://github.com/HiveCommons/Hive/pull/900. Ports tuna-os/escape-hatch#206 and tuna-os/escape-hatch#1234."
+	want := []string{"tuna-os/escape-hatch#1234", "tuna-os/escape-hatch#206"}
+	if got := upstreamRefsFromText(body, "hivecommons/hive", 1234); !reflect.DeepEqual(got, want) {
+		t.Fatalf("same-repo refs must be dropped, external refs kept: got %q, want %q", got, want)
 	}
 }
