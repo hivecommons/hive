@@ -697,12 +697,15 @@ func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Reque
 
 // widgetActivityDetailDecisionActions is the closed set of parked-row verbs the
 // widget names on a row: the ones the monitor leads a decision target with
-// (Let hive decide, Approve, Accept triage). Every other menu verb (close,
-// direction, reroute, adopt…) needs a dialog or context the dashboard owns, so
-// it stays in the dashboard's row menu reached from the row link.
+// (Let hive decide, Approve / Approve and let hive merge / Merge now, Accept
+// triage). Every other menu verb (close, direction, reroute, adopt…) needs a
+// dialog or context the dashboard owns, so it stays in the dashboard's row
+// menu reached from the row link.
 var widgetActivityDetailDecisionActions = map[string]bool{
 	decisionActionDelegate:     true,
 	decisionActionApprove:      true,
+	decisionActionQueueMerge:   true,
+	decisionActionMergeNow:     true,
 	decisionActionAcceptTriage: true,
 }
 

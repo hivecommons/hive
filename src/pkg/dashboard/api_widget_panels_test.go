@@ -738,6 +738,7 @@ func TestWidgetActivityDetailHoldAndDecisions(t *testing.T) {
 	parked := &StageTrackerDecision{Options: []StageTrackerDecisionOption{
 		{Action: decisionActionDelegate, Label: "Let hive decide", Enabled: false, ReasonIfDisabled: "On hold — release the hold first"},
 		{Action: decisionActionApprove, Label: "Approve", Enabled: true},
+		{Action: decisionActionQueueMerge, Label: "Approve and let hive merge", Enabled: true},
 		{Action: decisionActionDirection, Label: "Give direction", Enabled: true},
 	}}
 	seedWidgetTrackerCache(t, s, StageTrackerResponse{
@@ -786,8 +787,8 @@ func TestWidgetActivityDetailHoldAndDecisions(t *testing.T) {
 	}
 
 	heldDecisions := decode(held)
-	if len(heldDecisions) != 3 {
-		t.Fatalf("held row decisions = %v, want delegate, approve, release", heldDecisions)
+	if len(heldDecisions) != 4 {
+		t.Fatalf("held row decisions = %v, want delegate, approve, queue-merge, release", heldDecisions)
 	}
 	if heldDecisions[0].action != decisionActionDelegate || heldDecisions[0].label != "Let hive decide" {
 		t.Errorf("held row first decision = %+v, want Let hive decide", heldDecisions[0])
@@ -798,8 +799,11 @@ func TestWidgetActivityDetailHoldAndDecisions(t *testing.T) {
 	if heldDecisions[1].action != decisionActionApprove || heldDecisions[1].label != "Approve" || !heldDecisions[1].enabled {
 		t.Errorf("held row approve = %+v, want enabled Approve", heldDecisions[1])
 	}
-	if heldDecisions[2].action != decisionActionRelease || heldDecisions[2].label != widgetActivityDetailReleaseLabel {
-		t.Errorf("held row hold control = %+v, want Release hold", heldDecisions[2])
+	if heldDecisions[2].action != decisionActionQueueMerge || heldDecisions[2].label != "Approve and let hive merge" {
+		t.Errorf("held row queue-merge = %+v, want the monitor's Approve and let hive merge", heldDecisions[2])
+	}
+	if heldDecisions[3].action != decisionActionRelease || heldDecisions[3].label != widgetActivityDetailReleaseLabel {
+		t.Errorf("held row hold control = %+v, want Release hold", heldDecisions[3])
 	}
 	for _, d := range heldDecisions {
 		if d.action == decisionActionDirection {
