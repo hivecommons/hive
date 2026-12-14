@@ -6705,47 +6705,178 @@ function readProviderConfig(file) {
   } catch (_) { return null; }
 }
 
-// ompRoutedProviders returns the lowercased ids of the providers omp's
-// models.yml (else models.yaml) defines with their own non-empty `baseUrl`:
-// user-defined endpoints, so a model served through one is a router alias.
-// Same deliberately small block-style YAML subset as omp-backend.js: a
-// top-level `providers:` mapping, each provider a key at one indent, its
-// fields at the first deeper indent. Only the `baseUrl` key is looked at.
-function ompRoutedProviders() {
-  const out = new Set();
-  let text = null;
-  for (const name of ['models.yml', 'models.yaml']) {
-    text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
-    if (text !== null) break;
+// The provider config files omp may hold user-defined providers in (#23794):
+// models.yml and models.yaml (omp's own), and models.json (the pi layout omp
+// grew out of, which some setups still carry). All are read and merged: a
+// provider defined in any of them is user-defined.
+const OMP_PROVIDER_CONFIG_FILES = Object.freeze(['models.yml', 'models.yaml', 'models.json']);
+
+// A provider field whose key names an endpoint (baseUrl, baseURL, base_url,
+// url, endpoint, host, ...). The same test omp-backend.js's providerBlockUrls
+// applies, so every spelling of a user-defined endpoint counts.
+const OMP_PROVIDER_ENDPOINT_KEY = /url|endpoint|host/i;
+
+function unquoteProviderScalar(v) {
+  const s = String(v).trim();
+  const m = /^(["'])(.*)\1$/.exec(s);
+  return m ? m[2] : s;
+}
+
+// parseFlowValue reads one YAML flow value (`{...}`, `[...]` or a scalar)
+// from `s` at `i` and returns [value, nextIndex]. Small on purpose: enough
+// for an inline provider mapping such as `9router: { baseUrl: http://x }`.
+function parseFlowValue(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '{' || s[i] === '[') {
+    const isMap = s[i] === '{';
+    const close = isMap ? '}' : ']';
+    const out = isMap ? {} : [];
+    i++;
+    for (;;) {
+      while (i < s.length && /[\s,]/.test(s[i])) i++;
+      if (i >= s.length) return [out, i];
+      if (s[i] === close) return [out, i + 1];
+      // A closer that does not match this container (`]` inside `{...}`, `}`
+      // inside `[...]`) is malformed; skip it so the loop always advances.
+      if (s[i] === '}' || s[i] === ']') { i++; continue; }
+      const before = i;
+      if (isMap) {
+        let key;
+        [key, i] = parseFlowScalar(s, i, ':');
+        if (s[i] === ':') i++;
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out[unquoteProviderScalar(key)] = value;
+      } else {
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out.push(value);
+      }
+      if (i <= before) i = before + 1; // belt and braces: never stall
+    }
   }
-  if (text === null) return out;
+  const [scalar, next] = parseFlowScalar(s, i, '');
+  return [unquoteProviderScalar(scalar), next];
+}
+
+// parseFlowScalar reads a quoted or plain flow scalar. A plain one ends at
+// `,`, `}` or `]`, and at `stop` followed by whitespace (a mapping key's `:`,
+// which leaves `http://` inside a value intact).
+function parseFlowScalar(s, i, stop) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '"' || s[i] === "'") {
+    const q = s[i];
+    const end = s.indexOf(q, i + 1);
+    if (end < 0) return [s.slice(i), s.length];
+    return [s.slice(i, end + 1), end + 1];
+  }
+  let j = i;
+  while (j < s.length && !',}]'.includes(s[j]) &&
+    !(stop && s[j] === stop && (j + 1 >= s.length || /[\s,}\]]/.test(s[j + 1])))) j++;
+  return [s.slice(i, j).trim(), j];
+}
+
+function parseFlowMapping(text) {
+  try {
+    const [value] = parseFlowValue(text.replace(/\s+#[^\n]*/g, ''), 0);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (_) { return null; }
+}
+
+// ompProviderDefsFromYaml returns { providerId: { field: value } } from omp's
+// models.yml: a top-level `providers:` mapping (key quoted or not), each
+// provider a key at one indent whose fields sit at the first deeper indent,
+// or an inline flow mapping on the provider line, or the whole `providers:`
+// value written as one flow mapping. Only the provider's own top-level fields
+// are kept; nested lists (models:) are not walked.
+function ompProviderDefsFromYaml(text) {
+  const defs = {};
+  const lines = text.split('\n').map(l => l.replace(/\r$/, ''));
   let inProviders = false;
   let childIndent = -1;
   let fieldIndent = -1;
   let current = '';
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\r$/, '');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('#')) continue;
     const indent = line.length - line.trimStart().length;
     if (indent === 0) {
-      inProviders = /^providers:\s*(#.*)?$/.test(line);
+      const top = /^["']?providers["']?\s*:\s*(.*)$/.exec(line);
+      inProviders = !!top;
       current = '';
+      childIndent = -1;
+      if (top && top[1].trim().startsWith('{')) {
+        // `providers: { ... }`, possibly spanning the following indented lines.
+        let flow = top[1];
+        while (n + 1 < lines.length && /^\s/.test(lines[n + 1])) flow += '\n' + lines[++n];
+        const parsed = parseFlowMapping(flow);
+        if (parsed) Object.assign(defs, parsed);
+        inProviders = false;
+      }
       continue;
     }
     if (!inProviders) continue;
     if (childIndent < 0) childIndent = indent;
     if (indent === childIndent) {
-      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(\s|$)/.exec(trimmed);
-      current = m ? m[1].replace(/^(["'])(.*)\1$/, '$2').toLowerCase() : '';
+      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(?:\s+(.*))?$/.exec(trimmed);
+      current = m ? unquoteProviderScalar(m[1]) : '';
       fieldIndent = -1;
+      if (!current) continue;
+      const rest = m[2] ? m[2].trim() : '';
+      if (rest.startsWith('{')) {
+        let flow = rest;
+        while (n + 1 < lines.length && (lines[n + 1].length - lines[n + 1].trimStart().length) > childIndent) flow += '\n' + lines[++n];
+        defs[current] = parseFlowMapping(flow) || {};
+        current = '';
+      } else {
+        defs[current] = defs[current] || {};
+      }
       continue;
     }
     if (!current || indent < childIndent) continue;
     if (fieldIndent < 0) fieldIndent = indent;
     if (indent !== fieldIndent) continue;
-    const f = /^["']?baseUrl["']?\s*:\s*(.*?)\s*$/.exec(trimmed);
-    if (f && f[1].replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim()) out.add(current);
+    const f = /^("[^"]*"|'[^']*'|[^\s:#][^:#]*?)\s*:(?:\s+(.*?))?\s*$/.exec(trimmed);
+    if (!f) continue;
+    defs[current][unquoteProviderScalar(f[1])] = unquoteProviderScalar((f[2] || '').replace(/(^|\s+)#.*$/, ''));
+  }
+  return defs;
+}
+
+// ompProviderDefs parses one provider config file's text: JSON first (a
+// models.json, or a models.yml written as JSON, which YAML accepts), else
+// the YAML subset above. {} when nothing parses.
+function ompProviderDefs(text) {
+  try {
+    const parsed = JSON.parse(text);
+    const providers = parsed && typeof parsed === 'object' ? parsed.providers : null;
+    return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {};
+  } catch (_) {}
+  try { return ompProviderDefsFromYaml(text); } catch (_) { return {}; }
+}
+
+function providerDefHasEndpoint(def) {
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return false;
+  return Object.keys(def).some(k => OMP_PROVIDER_ENDPOINT_KEY.test(k) &&
+    typeof def[k] === 'string' && unquoteProviderScalar(def[k]) !== '');
+}
+
+// ompRoutedProviders returns the lowercased ids of the providers omp's
+// provider config (models.yml, models.yaml and models.json under
+// OMP_AGENT_DIR, #23794) defines with their own non-empty endpoint, however
+// that endpoint key is spelled: user-defined endpoints, so a model served
+// through one is a router alias. Only the provider ids and their endpoint
+// fields are looked at; apiKey and headers are never used.
+function ompRoutedProviders() {
+  const out = new Set();
+  for (const name of OMP_PROVIDER_CONFIG_FILES) {
+    const text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
+    if (text === null) continue;
+    const defs = ompProviderDefs(text);
+    for (const id of Object.keys(defs)) {
+      if (providerDefHasEndpoint(defs[id])) out.add(String(id).trim().toLowerCase());
+    }
   }
   return out;
 }
@@ -6766,8 +6897,9 @@ function piRoutedProvider(provider) {
 
 // modelIsRouterAlias says whether `model` resolves through a user-defined
 // provider or endpoint (#23358): every litellm selection (an inference route
-// by definition), an omp selection whose provider models.yml defines with a
-// baseUrl, or a pi selection whose provider models.json defines with one.
+// by definition), an omp selection whose provider omp's provider config
+// (models.yml, models.yaml or models.json, #23794) defines with its own
+// endpoint, or a pi selection whose provider models.json defines with one.
 // Decided from the provider definition, never from the model's name.
 function modelIsRouterAlias(model) {
   if (BACKEND === 'litellm') return true;
@@ -15047,6 +15179,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getOmpDefaultFallback: () => ompDefaultFallback,
     // #7922: the omp credential-store gate behind getCLIState().
     ompProviderCredentialState,
+    ompProviderDefsFromYaml,
     ompConfiguredProviderBlocked,
     advisorFields,
     // omp prewalk planner + executor (hivecommons/hive#21253).
