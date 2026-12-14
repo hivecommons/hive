@@ -6736,6 +6736,10 @@ function parseFlowValue(s, i) {
       while (i < s.length && /[\s,]/.test(s[i])) i++;
       if (i >= s.length) return [out, i];
       if (s[i] === close) return [out, i + 1];
+      // A closer that does not match this container (`]` inside `{...}`, `}`
+      // inside `[...]`) is malformed; skip it so the loop always advances.
+      if (s[i] === '}' || s[i] === ']') { i++; continue; }
+      const before = i;
       if (isMap) {
         let key;
         [key, i] = parseFlowScalar(s, i, ':');
@@ -6748,6 +6752,7 @@ function parseFlowValue(s, i) {
         [value, i] = parseFlowValue(s, i);
         out.push(value);
       }
+      if (i <= before) i = before + 1; // belt and braces: never stall
     }
   }
   const [scalar, next] = parseFlowScalar(s, i, '');
@@ -15174,6 +15179,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getOmpDefaultFallback: () => ompDefaultFallback,
     // #7922: the omp credential-store gate behind getCLIState().
     ompProviderCredentialState,
+    ompProviderDefsFromYaml,
     ompConfiguredProviderBlocked,
     advisorFields,
     // omp prewalk planner + executor (hivecommons/hive#21253).
