@@ -8083,13 +8083,18 @@ function ccEffortWithSource(o){
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
 // router_alias with no resolved_model reads "alias &middot; router alias
 // (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
-// and observed / configured / unknown / absent render the model unchanged.
-// Kept apart from the effort suffix, which is never merged with this marker.
-// Accepts the fleet, activity and runs records alike. Already escaped.
+// a source the hub stored as unknown (the relay sent none it recognized,
+// #23794) reads "model &middot; model source unknown" so it is never shown as
+// a concrete model, and observed / configured / absent render the model
+// unchanged. Kept apart from the effort suffix, which is never merged with
+// this marker. Accepts the fleet, activity and runs records alike. Already
+// escaped.
 function ccModelWithSource(o,model){
   var m=String(model!==undefined?model:(o&&o.model)||'').trim();
   if(!m)return '';
-  if(!o||String(o.model_source||'').trim().toLowerCase()!=='router_alias')return esc(m);
+  var src=o?String(o.model_source||'').trim().toLowerCase():'';
+  if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
+  if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';

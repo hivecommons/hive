@@ -8424,6 +8424,22 @@ const OMP_READY_PANE = fs.readFileSync(path.join(__dirname, 'testdata', 'pane-fi
 const OMP_SONNET_CONFIG = 'modelRoles:\n  default: anthropic/claude-sonnet-5:high\n';
 const OMP_REVOKED = 'oauth refresh failed: OAuthError: anthropic token refresh failed: 400 {"error": "invalid_grant", "error_description": "Refresh token not found or invalid"}';
 
+test('omp models.yml flow parser terminates on a mismatched closer (#23799)', () => {
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: OMP_READY_PANE });
+  try {
+    for (const bad of [
+      'providers: {a: {baseUrl: http://x}]}\n',
+      'providers: {a: [1, 2}, b: {baseUrl: http://y}}\n',
+      'providers: {a: ]]]}\n',
+      'providers: {a: [}}}}\n',
+    ]) {
+      // Must return (not hang); the result content is best-effort.
+      assert.strictEqual(typeof relay.ompProviderDefsFromYaml(bad), 'object');
+    }
+    assert.strictEqual(relay.ompProviderDefsFromYaml('providers: {a: {baseUrl: http://x}}\n').a.baseUrl, 'http://x');
+  } finally { relay.cleanup && relay.cleanup(); }
+});
+
 test('#7922: a ready-looking omp whose configured provider credential is disabled is not ready, and no model is reported for it', () => {
   let sqliteOk = true;
   try { require('node:sqlite'); } catch (_) { sqliteOk = false; }
@@ -23165,6 +23181,44 @@ test('#23358 an upstream equal to the alias is not resolved_model, and the name 
   const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
     assert.deepStrictEqual(authModelFields(direct), { model: '9router/hive-free', model_source: 'observed', resolved_model: undefined });
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+// #23794: an omp user-defined provider is a router alias however omp's
+// provider config is written: models.json as well as models.yml/models.yaml,
+// an inline flow mapping, a quoted or differently cased provider id, and any
+// spelling of the endpoint key (baseUrl, baseURL, base_url).
+test('#23794 an omp user-defined provider is router_alias whichever way its config is written', () => {
+  const shapes = {
+    'models.json': JSON.stringify({ providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } } }),
+    'models.yml#flow': 'providers:\n  9router: { baseURL: "http://localhost:20128/v1", api: openai-completions, models: [{ id: hive-free }] }\n',
+    'models.yaml#quoted': '"providers":\n  "9Router":\n    "base_url": "http://router.example.test/v1" # 9Router combo\n    models:\n      - id: hive-free\n',
+    'models.yml#flow-top': 'providers: { 9router: { baseUrl: http://router.example.test/v1 } }\n',
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+    fs.writeFileSync(path.join(fx.agentDir, shape.split('#')[0]), text);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      // authModelFields first: it runs model detection, which
+      // reportedModelSource() reads.
+      assert.strictEqual(authModelFields(relay).model_source, 'router_alias', `${shape}: auth_response carries router_alias`);
+      assert.strictEqual(relay.reportedModelSource(), 'router_alias', `${shape} should make 9router a router alias`);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+  // A provider entry with no endpoint of its own (an override of a provider
+  // omp ships with) is still not a router alias.
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.json'), JSON.stringify({ providers: { '9router': { apiKey: 'x' } } }));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(authModelFields(direct).model_source, 'observed');
   } finally {
     teardown(direct);
     fs.rmSync(fx.root, { recursive: true, force: true });

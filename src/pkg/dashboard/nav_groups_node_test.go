@@ -8,7 +8,9 @@ import (
 
 // TestNavGroupsBrowserBehavior runs the nav_groups.test.js suite under node,
 // exercising order normalization, hidden-group skipping, heading move controls,
-// layout lock and display-mode non-persistence (#23547).
+// layout lock and display-mode non-persistence (#23547), plus pointer and
+// keyboard group moves, collapse with active and waiting markers, and the
+// arrangement's round trip through the layout snapshot (#23545).
 func TestNavGroupsBrowserBehavior(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -32,6 +34,20 @@ func TestNavGroupsStaticWiring(t *testing.T) {
 		`.oc-nav-group-drag-handle`,
 		`.oc-nav-group-move-btn`,
 		`body.dashboard-layout-locked .oc-nav-group-drag-handle`,
+		`var NAV_GROUPS_COLLAPSED_KEY = 'hive.dashboard.navGroupsCollapsed';`,
+		`function navGroupsDropInOrder(`,
+		`function navGroupsHandleGripKey(`,
+		`function navGroupsSetCollapsed(`,
+		`function navGroupsApplySnapshot(`,
+		`.oc-nav-group-toggle`,
+		`.oc-nav-group.oc-nav-group-collapsed > :not(.oc-nav-label)`,
+		`.oc-nav-group-drop-indicator`,
+		// The layout snapshot carries the arrangement (presets, export/import,
+		// reset with undo, reset to skin, modified indicator).
+		`navGroupOrder:(typeof navGroupsSnapshotOrder==='function'?navGroupsSnapshotOrder():[])`,
+		`if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(state.navGroupOrder,state.navGroupCollapsed);`,
+		`if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(null,{});`,
+		`JSON.stringify(a.navGroupOrder)!==JSON.stringify(b.navGroupOrder)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("generated index.html missing nav-groups wiring %q", want)
