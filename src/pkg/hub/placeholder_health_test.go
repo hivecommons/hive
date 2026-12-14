@@ -820,8 +820,17 @@ func TestPlaceholderProjectOrgExemptOnlyWhenAvailable(t *testing.T) {
 // alongside it still owns the row colour.
 func TestPlaceholderProjectOrgDoesNotMaskGenuineFailure(t *testing.T) {
 	health := vllmdSlotHealth()
-	checks := health["checks"].([]any)
-	health["checks"] = append(checks, map[string]any{"name": "ready", "status": "fail", "detail": "not ready"})
+	// Flip the fixture's existing ready check rather than appending a second
+	// one: the sanitizer counts duplicate names as separate checks, and
+	// checkStatusByName reads the first match, so an appended pair would show
+	// the fixture's "pass" (this test read "pass", want fail).
+	for _, v := range health["checks"].([]any) {
+		ck, ok := v.(map[string]any)
+		if ok && ck["name"] == "ready" {
+			ck["status"] = "fail"
+			ck["detail"] = "not ready"
+		}
+	}
 
 	e := placeholderEntryWithHealth(health)
 	e.ProvStatus = statusAvailable
