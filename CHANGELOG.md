@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.200.1)
+
+### Fixed
+
+- **An omp selection through a user-defined provider such as 9Router is reported as a router alias, and a model with no known source is no longer shown as a concrete model** (#23794). The relay now reads omp's provider definitions from `models.json` as well as `models.yml` / `models.yaml` under the omp agent dir, accepts inline flow mappings, quoted or differently cased provider ids and any spelling of the endpoint key (`baseUrl`, `baseURL`, `base_url`), so `9router/hive-free` reports `model_source: router_alias` instead of `unknown`. On the hub, a model whose relay sent no recognized `model_source` is marked "model source unknown" in the fleet, run history and activity feed (including the release, lease-expiry and promotion lines, which now carry the provenance), and its runs count in a separate unattributed bucket in the model rankings. Runs recorded before the hub stored provenance keep their model.
+
 ## 2026-12-14 (v6.200.0)
 
 ### Added
