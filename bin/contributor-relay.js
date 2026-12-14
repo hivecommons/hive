@@ -6898,8 +6898,12 @@ const ROUTER_USAGE_MIN_INTERVAL_MS = 15000;
 // The last reading, scoped to the task and alias it was read for, so it is
 // never reported for another task or after a model switch.
 let routerServed = { taskStartedAt: '', forModel: '', model: '' };
-let routerUsageInFlight = false;
+// The in-flight read and the throttle are keyed on the task they belong to,
+// so a read left over from the previous task never blocks the next task's
+// first read.
+let routerUsageInFlight = null; // { taskStartedAt, promise }
 let routerUsageLastAt = 0;
+let routerUsageLastTask = '';
 const warnedRouterUsage = new Set();
 
 function routerUsageEnabled() {
@@ -7008,20 +7012,27 @@ function routerUsageUrl(adapter, sinceIso, page) {
 // caller never waits, a failure keeps no new reading, and at most one read
 // runs at a time, ROUTER_USAGE_MIN_INTERVAL_MS apart. Returns the promise so
 // tests can await it.
-function refreshRouterServedModel(model) {
-  if (!routerUsageEnabled() || routerUsageInFlight || !currentTaskStartedAt) return Promise.resolve();
+// `force` (the terminal report) bypasses the throttle and waits out a read
+// already running for this task, so the read it starts is a fresh one.
+function refreshRouterServedModel(model, { force = false } = {}) {
+  if (!routerUsageEnabled() || !currentTaskStartedAt) return Promise.resolve();
   if (!routerAliasBelongsToRouter(model)) return Promise.resolve();
   const sinceIso = currentTaskStartedAt;
   const sinceMs = Date.parse(sinceIso);
-  if (!Number.isFinite(sinceMs) || Date.now() - routerUsageLastAt < ROUTER_USAGE_MIN_INTERVAL_MS) return Promise.resolve();
+  if (!Number.isFinite(sinceMs)) return Promise.resolve();
+  if (routerUsageInFlight && routerUsageInFlight.taskStartedAt === sinceIso) {
+    if (!force) return Promise.resolve();
+    return routerUsageInFlight.promise.then(() => refreshRouterServedModel(model, { force }));
+  }
+  if (!force && routerUsageLastTask === sinceIso && Date.now() - routerUsageLastAt < ROUTER_USAGE_MIN_INTERVAL_MS) return Promise.resolve();
   let source = '';
   try { source = reportedModelSource(); } catch (_) {}
   if (source !== MODEL_SOURCE_ROUTER_ALIAS) return Promise.resolve();
-  routerUsageInFlight = true;
   routerUsageLastAt = Date.now();
+  routerUsageLastTask = sinceIso;
   const adapter = ROUTER_USAGE_ADAPTER;
   const headers = ROUTER_USAGE_KEY ? adapter.authHeaders(ROUTER_USAGE_KEY) : {};
-  return (async () => {
+  const run = (async () => {
     const entries = [];
     for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
       let url;
@@ -7050,7 +7061,9 @@ function refreshRouterServedModel(model) {
       }
       routerServed = { taskStartedAt: sinceIso, forModel: model, model: served };
     }
-  }).catch(() => {}).finally(() => { routerUsageInFlight = false; });
+  }).catch(() => {}).finally(() => { if (routerUsageInFlight && routerUsageInFlight.promise === run) routerUsageInFlight = null; });
+  routerUsageInFlight = { taskStartedAt: sinceIso, promise: run };
+  return run;
 }
 
 // routerUsageResolvedFields returns { resolved_model } from the router log
@@ -8442,7 +8455,8 @@ function runHeadlessTask(task) {
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
-  headlessChild.on('close', (code, signal) => {
+  let routerFinalDone = false;
+  const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
@@ -8466,6 +8480,15 @@ function runHeadlessTask(task) {
       return;
     }
     refreshDetectedModel();
+    // #23795: the terminal report is the one run history keeps, so wait for a
+    // fresh router read (bounded: 3s x 5 pages) before building it. Settled
+    // once, and the task is re-checked after the wait: a revoke may land in it.
+    if (!routerFinalDone && routerUsageEnabled()) {
+      routerFinalDone = true;
+      refreshRouterServedModel(effectiveModel(), { force: true }).then(
+        () => onHeadlessClose(code, signal), () => onHeadlessClose(code, signal));
+      return;
+    }
     const wasTimedOut = timedOut || signal === 'SIGKILL';
     const failed = spawnError || wasTimedOut || code !== 0 || signal;
     if (failed) {
@@ -8548,7 +8571,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -8563,7 +8586,8 @@ function runHeadlessTask(task) {
         requestWork(hubs[activeHubIndex], 'headless_task_complete');
       }
     });
-  });
+  };
+  headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
 }
 
 // A tmux pane can be left in bash's PS2 continuation state ("> ") when task
@@ -12289,6 +12313,8 @@ function failCurrentTask(reason, opts) {
     failure_reason: failureReason,
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
+    // #23795: the router's resolved_model rides the terminal report too.
+    ...modelSourceFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -15338,7 +15364,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     routerUsageEntries,
     routerUsageServedModel,
     refreshRouterServedModel,
-    __resetRouterUsage: () => { routerUsageLastAt = 0; routerUsageInFlight = false; },
+    __resetRouterUsage: () => { routerUsageLastAt = 0; routerUsageLastTask = ''; routerUsageInFlight = null; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
     FIX_PR_KIND,
     FIX_PR_DONE_MARKER,
