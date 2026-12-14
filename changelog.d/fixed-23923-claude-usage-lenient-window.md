@@ -1,0 +1,1 @@
+- Knuckle Overview now shows Claude subscription usage when one usage window has an unexpected field shape, instead of reporting no reading.

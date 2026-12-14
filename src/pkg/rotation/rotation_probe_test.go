@@ -1032,6 +1032,29 @@ func TestClaudeHeadroomRejectsUnrecognizedSchema(t *testing.T) {
 	}
 }
 
+// TestClaudeHeadroomSkipsWindowWithUnexpectedFieldShape pins that a window
+// whose reset time or scope has a shape this code does not know, or whose
+// percent is not a number, never discards the readable windows beside it
+// (hivecommons/hive#23923).
+func TestClaudeHeadroomSkipsWindowWithUnexpectedFieldShape(t *testing.T) {
+	body := `{"limits":[
+		{"kind":"session","percent":40,"resets_at":1789000000,"scope":"all"},
+		{"kind":"weekly_all","percent":"n/a"},
+		{"kind":"weekly_scoped","percent":10,"resets_at":"2026-09-20T00:00:00Z"}
+	]}`
+	srv := claudeUsageServer(t, http.StatusOK, body)
+	h := ClaudeProber{ThresholdPct: 80, BaseURL: srv.URL, CredentialsPath: claudeCredsFile(t, "test-token")}.Probe(context.Background())
+	if h.ProbeErr != nil {
+		t.Fatalf("ProbeErr = %v, want a reading from the readable windows", h.ProbeErr)
+	}
+	if len(h.Limits) != 2 {
+		t.Fatalf("len(Limits) = %d, want 2; Limits=%+v", len(h.Limits), h.Limits)
+	}
+	if h.PctRemaining != 60 {
+		t.Errorf("PctRemaining = %d, want 60", h.PctRemaining)
+	}
+}
+
 // ── kubestellar/hive#6966 ───────────────────────────────────────────────────
 
 // TestAgyHeadroomFromFixture drives AgyProber through the real parse path with

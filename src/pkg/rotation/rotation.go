@@ -419,17 +419,24 @@ const sharedCLIHome = "/data/home"
 var sharedCLIHomePath = sharedCLIHome
 
 type claudeUsageResponse struct {
-	Limits []struct {
-		Kind     string            `json:"kind"`
-		Percent  *float64          `json:"percent"`
-		ResetsAt *time.Time        `json:"resets_at"`
-		Scope    *claudeUsageScope `json:"scope"`
-	} `json:"limits"`
+	// Limits stay raw so one window with an unexpected field shape is skipped
+	// instead of failing the whole reading (claudeLimit).
+	Limits []json.RawMessage `json:"limits"`
 	// Spend and ExtraUsage stay raw here and are decoded on their own
 	// (claudeExtraUsage), so an unexpected shape there can never fail the
 	// limits reading.
 	Spend      json.RawMessage `json:"spend"`
 	ExtraUsage json.RawMessage `json:"extra_usage"`
+}
+
+// claudeLimit is one entry of the response's `limits` array. ResetsAt and
+// Scope are decoded on their own (see claudeHeadroom): they only decorate a
+// window, so a shape this code does not know must not discard its percent.
+type claudeLimit struct {
+	Kind     string          `json:"kind"`
+	Percent  *float64        `json:"percent"`
+	ResetsAt json.RawMessage `json:"resets_at"`
+	Scope    json.RawMessage `json:"scope"`
 }
 
 // ExtraUsage is what /api/oauth/usage says about Claude's extra usage: whether
@@ -800,8 +807,24 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 	used := 0
 	var resetAt time.Time
 	limits := make([]LimitWindow, 0, len(parsed.Limits))
-	for _, l := range parsed.Limits {
-		if l.Percent == nil {
+	for _, rawLimit := range parsed.Limits {
+		var l claudeLimit
+		if err := json.Unmarshal(rawLimit, &l); err != nil {
+			// A window whose kind or percent is not the expected type carries
+			// no usable reading; the other windows still count.
+			continue
+		}
+		var resetsAt *time.Time
+		var t time.Time
+		if len(l.ResetsAt) > 0 && json.Unmarshal(l.ResetsAt, &t) == nil && !t.IsZero() {
+			resetsAt = &t
+		}
+		var scope *claudeUsageScope
+		var sc claudeUsageScope
+		if len(l.Scope) > 0 && json.Unmarshal(l.Scope, &sc) == nil {
+			scope = &sc
+		}
+		if l.Percent == nil || math.IsNaN(*l.Percent) || math.IsInf(*l.Percent, 0) {
 			// Some kinds omit percent; they carry no usable reading and must
 			// not be counted as 0% used (the binding limit is the max percent
 			// among those that have one).
@@ -819,10 +842,10 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 			DurationMins: claudeWindowDurationMins(l.Kind),
 			PctRemaining: fullPct - pct,
 		}
-		if l.ResetsAt != nil {
-			lw.ResetAt = *l.ResetsAt
+		if resetsAt != nil {
+			lw.ResetAt = *resetsAt
 		}
-		if model := l.Scope.modelName(); model != "" {
+		if model := scope.modelName(); model != "" {
 			// The usage gauge labels this window with the model Claude Code's
 			// /usage names ("Current week (Fable)").
 			lw.Scope = map[string]string{"model": model}
@@ -832,8 +855,8 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 		// would let an exhausted one pass unnoticed.
 		if pct > used {
 			used = pct
-			if l.ResetsAt != nil {
-				resetAt = *l.ResetsAt
+			if resetsAt != nil {
+				resetAt = *resetsAt
 			}
 		}
 	}
