@@ -182,7 +182,13 @@ unknown widget name is a 404. The same endpoint
 (`GET /api/widget/export`) produces one widget per panel
 (`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
 (`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
-look).
+look). Pass `?widget=<name>` to export exactly one shipped widget —
+`hive-status`, `activity`, `activity-detail`, `contributors`, `cost`,
+`customers` or `governor` — as `<name>.widget/<name>.widget.jsx`; an unknown
+name is a 400. The same `widget=<name>` selector works for the KDE and GNOME
+exports (`?target=kde&widget=cost`), so one query names one widget on every
+supported host. Without `widget`, the combined or per-panel export above is
+unchanged.
 
 The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
 the widget token in the `X-Hive-Widget-Token` header, like the iPhone

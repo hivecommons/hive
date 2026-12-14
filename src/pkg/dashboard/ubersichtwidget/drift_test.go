@@ -225,3 +225,53 @@ func TestRenderRefusesMissingConfigurationLine(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderNamedBakesConfigurationForEveryShippedWidget covers the
+// per-widget export path: each allowlisted name renders its own source with
+// the origin, token, skin mode and that widget's release digest, and none
+// ships the authoring version placeholder.
+func TestRenderNamedBakesConfigurationForEveryShippedWidget(t *testing.T) {
+	cfg := Config{HiveURL: "https://hive.example.com", WidgetToken: "hwt_named"}
+	for _, name := range Names() {
+		out, err := RenderNamed(name, cfg)
+		if err != nil {
+			t.Fatalf("%s: RenderNamed: %v", name, err)
+		}
+		for _, want := range []string{
+			`const HIVE_URL = "https://hive.example.com";`,
+			`const WIDGET_TOKEN = "hwt_named";`,
+			`const SKIN_MODE = "follow";`,
+			DigestLine(name),
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: rendered widget missing %q", name, want)
+			}
+		}
+		if strings.Contains(out, "sha256:unknown") {
+			t.Errorf("%s: rendered widget still carries the authoring version placeholder", name)
+		}
+		// The focused widgets have no PANELS line; RenderNamed must leave
+		// whichever panel setting the source carries alone.
+		if name != "hive-status" && strings.Contains(out, "const PANELS = ") {
+			t.Errorf("%s: RenderNamed must not inject a PANELS line", name)
+		}
+	}
+}
+
+// TestRenderNamedUnknown: a name outside the allowlist is an error, never a
+// best-effort render of another widget.
+func TestRenderNamedUnknown(t *testing.T) {
+	for _, name := range []string{"", "nope", "../etc/passwd", "hive-status/../activity"} {
+		if _, err := RenderNamed(name, Config{HiveURL: "https://hive.example.com", WidgetToken: "hwt_x"}); err == nil {
+			t.Errorf("RenderNamed(%q) must refuse an unknown widget", name)
+		}
+	}
+}
+
+// TestRenderNamedRequiresHiveURL keeps an unconfigured per-widget export from
+// producing a widget that polls a relative URL.
+func TestRenderNamedRequiresHiveURL(t *testing.T) {
+	if _, err := RenderNamed("activity", Config{}); err == nil {
+		t.Error("RenderNamed must refuse an empty HiveURL")
+	}
+}

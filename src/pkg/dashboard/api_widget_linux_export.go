@@ -20,10 +20,16 @@ import (
 // Query:
 //
 //	target=kde|gnome   the desktop (KDE Plasma 6 or GNOME Shell 45+)
+//	widget=<name>      exactly one widget by name (linuxwidget.WidgetIDs())
 //	widgets=a,b|all    which of the seven widgets (default all)
 //	skin=<ref>|follow  pin one skin (default follow the hive's current look)
 //	name=<label>       key name prefix (default the desktop's name)
 //	format=zip         one widget only: the installable archive itself
+//
+// widget=<name> is the same spelling the macOS export accepts, so one query
+// names one widget on every host; it is mutually exclusive with widgets=.
+// Either form returns exactly the selected widgets' packages and install
+// commands.
 //
 // Unlike the macOS export, it validates the whole request before creating
 // anything, then creates one named Linux key per widget, so each installed
@@ -86,6 +92,30 @@ func linuxExportWidgets(raw string) ([]string, error) {
 	return out, nil
 }
 
+// linuxExportSelection resolves the two selector spellings: widget=<name>
+// names exactly one shipped widget (the cross-host spelling), widgets=a,b|all
+// keeps the multi-widget form. Both parse through linuxExportWidgets, so the
+// linuxwidget name set is the one allowlist. Giving both is ambiguous and
+// refused rather than silently preferring one.
+func linuxExportSelection(widget, widgets string) ([]string, error) {
+	widget = strings.TrimSpace(widget)
+	widgets = strings.TrimSpace(widgets)
+	if widget != "" && widgets != "" {
+		return nil, fmt.Errorf("widget and widgets are mutually exclusive; use widget=<name> for one or widgets=<a,b|all> for several")
+	}
+	if widget == "" {
+		return linuxExportWidgets(widgets)
+	}
+	out, err := linuxExportWidgets(widget)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != 1 {
+		return nil, fmt.Errorf("widget selects exactly one widget; use widgets=%s to export every widget", widget)
+	}
+	return out, nil
+}
+
 // handleLinuxWidgetExport is handleWidgetExport for target=kde|gnome. The
 // caller has already checked the owner role.
 func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request, target string) {
@@ -95,7 +125,7 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 		jsonError(w, linuxTargetLabel(target)+" widgets are not available yet", http.StatusBadRequest)
 		return
 	}
-	selected, err := linuxExportWidgets(q.Get("widgets"))
+	selected, err := linuxExportSelection(q.Get("widget"), q.Get("widgets"))
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -120,7 +150,7 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	case "", "json":
 	case "zip":
 		if len(selected) != 1 {
-			jsonError(w, "format=zip exports exactly one widget; name it in widgets=", http.StatusBadRequest)
+			jsonError(w, "format=zip exports exactly one widget; name it in widget=", http.StatusBadRequest)
 			return
 		}
 	default:
