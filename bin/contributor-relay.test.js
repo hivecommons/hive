@@ -23952,3 +23952,18 @@ test('#23658 sustained full memory pressure on an unchanged pane is reported bef
     fs.rmSync(cg.dir, { recursive: true, force: true });
   }
 });
+
+test('fusionTierFields reports the declared Copilot Fusion tier only for copilot (#23915)', () => {
+  let relay = loadRelay({ backend: 'copilot', env: { AGENT_COPILOT_FUSION_TIER: ' High ' } });
+  try {
+    assert.deepStrictEqual(relay.fusionTierFields(), { fusion_tier: 'high' });
+  } finally { teardown(relay); }
+  relay = loadRelay({ backend: 'claude', env: { AGENT_COPILOT_FUSION_TIER: 'high' } });
+  try {
+    assert.deepStrictEqual(relay.fusionTierFields(), {});
+  } finally { teardown(relay); delete process.env.AGENT_COPILOT_FUSION_TIER; }
+  relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.deepStrictEqual(relay.fusionTierFields(), {});
+  } finally { teardown(relay); }
+});
