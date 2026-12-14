@@ -251,10 +251,11 @@ func TestSelectReviewModelForRunOrchestratorPair(t *testing.T) {
 	}
 	cfg := ReviewModelsConfig{Pool: pool, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
 
-	// Claude planner: the Claude candidate is same-family, Gemini is not.
+	// Mixed Claude+Gemini pair: both the Claude and the Gemini
+	// candidates are same-family, so only the GPT candidate is eligible.
 	got := SelectReviewModelForRun(cfg, orch, "claude-opus-5-5", "gemini-4-hydrogen", "agy", orch)
-	if got.Model != "gemini-4-neon-high" || got.Fallback {
-		t.Fatalf("mixed pair with Claude planner: selection = %+v, want the Gemini candidate", got)
+	if got.Model != "gpt-6.1-sol" || got.Fallback {
+		t.Fatalf("mixed pair: selection = %+v, want the GPT candidate", got)
 	}
 	// Both Gemini: only the Gemini candidate is excluded.
 	got = SelectReviewModelForRun(cfg, orch, "gemini-4-neon", "gemini-4-hydrogen", "agy", orch)
