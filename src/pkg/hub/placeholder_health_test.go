@@ -616,3 +616,134 @@ func TestDashboardPlaceholderRowsRenderGreen(t *testing.T) {
 		t.Errorf("healthBadge no longer short-circuits the GitHub-App degraded rules for placeholders")
 	}
 }
+
+func TestMyHivesAvailablePlaceholderSuppressesGHEAppCheck(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+
+	const owner = "vllmd-test-owner"
+	const token = "ghp_vllmd_test_token"
+	authCleanup := helperSetupAuthUser(t, token, owner)
+	defer authCleanup()
+
+	if err := saveSaaSHive(&SaaSHive{
+		ID:          "hosted-available-vllmd-260806-6vax",
+		Owner:       owner,
+		ProjectName: "Available slot (private) 260806-6vax",
+		Org:         placeholderOrgPrefix + "vllmd-260806-6vax",
+		ClusterID:   "vllm-d",
+		GitHubHost:  "github.ibm.com",
+		ACMMLevel:   2,
+		Status:      statusAvailable,
+	}); err != nil {
+		t.Fatalf("save available placeholder: %v", err)
+	}
+	if err := saveSaaSHive(&SaaSHive{
+		ID:          "hosted-available-vllmd-assigned",
+		Owner:       owner,
+		ProjectName: "ibm-org/model-svc",
+		Org:         "ibm-org",
+		Repos:       []string{"model-svc"},
+		PrimaryRepo: "model-svc",
+		ClusterID:   "vllm-d",
+		GitHubHost:  "github.ibm.com",
+		ACMMLevel:   2,
+		Status:      statusAssigned,
+	}); err != nil {
+		t.Fatalf("save assigned hive: %v", err)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	s := newHubServerForTest(t)
+	s.mu.Lock()
+	s.registry.Hives = []RegistryEntry{
+		{
+			ID:                   "hosted-available-vllmd-260806-6vax",
+			Org:                  placeholderOrgPrefix + "vllmd-260806-6vax",
+			Owner:                owner,
+			ClusterID:            "vllm-d",
+			GitHubHost:           "github.ibm.com",
+			Online:               true,
+			LastHeartbeat:        now,
+			RegisteredAt:         time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			ACMMLevel:            2,
+			ForgeUnreachable:     true,
+			GitHubAppRequired:    true,
+			GitHubAppState:       "not-installed",
+			GitHubAppPermIssue:   "GitHub App not installed — no installation for this org",
+			GitHubAppTokenStatus: GitHubAppTokenStatusError,
+			Agents: []AgentSummary{{
+				Name: "advisor", State: agentStateRunning, Enabled: true, ExpectedActive: true, CanOpenIssue: true,
+			}},
+			Health: authFailingHealth(),
+		},
+		{
+			ID:                   "hosted-available-vllmd-assigned",
+			Name:                 "ibm-org/model-svc",
+			Org:                  "ibm-org",
+			Repos:                []string{"model-svc"},
+			PrimaryRepo:          "model-svc",
+			Owner:                owner,
+			ClusterID:            "vllm-d",
+			GitHubHost:           "github.ibm.com",
+			Online:               true,
+			LastHeartbeat:        now,
+			RegisteredAt:         time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339),
+			ACMMLevel:            2,
+			GitHubAppRequired:    true,
+			GitHubAppState:       "not-installed",
+			GitHubAppPermIssue:   "GitHub App not installed — no installation for this org",
+			GitHubAppTokenStatus: GitHubAppTokenStatusError,
+			Agents: []AgentSummary{{
+				Name: "advisor", State: agentStateRunning, Enabled: true, ExpectedActive: true, CanOpenIssue: true,
+			}},
+			Health: authFailingHealth(),
+		},
+	}
+	s.mu.Unlock()
+
+	req := httptest.NewRequest("GET", "/api/saas/my-hives", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	s.handleMyHives(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("handleMyHives = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Hives   []MyHiveEntry  `json:"hives"`
+		Summary map[string]int `json:"hives_summary"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byID := map[string]MyHiveEntry{}
+	for _, h := range resp.Hives {
+		byID[h.ID] = h
+	}
+
+	avail := byID["hosted-available-vllmd-260806-6vax"]
+	if avail.GitHubAppHealth.Bucket != ghAppBucketUnknown {
+		t.Errorf("available placeholder githubAppHealth.bucket = %q, want %q", avail.GitHubAppHealth.Bucket, ghAppBucketUnknown)
+	}
+	if avail.ForgeUnreachableLabel != "forge unreachable (github.ibm.com)" {
+		t.Errorf("available placeholder forgeUnreachableLabel = %q, want %q", avail.ForgeUnreachableLabel, "forge unreachable (github.ibm.com)")
+	}
+	if avail.Journey == nil || avail.Journey.Stage != StageNone.String() {
+		t.Errorf("available placeholder journey = %+v, want stage %q", avail.Journey, StageNone.String())
+	}
+	if st := healthStatusOf(avail.Health); st != healthStatusOK {
+		t.Errorf("available placeholder health.status = %q, want %q", st, healthStatusOK)
+	}
+
+	assigned := byID["hosted-available-vllmd-assigned"]
+	if assigned.GitHubAppHealth.Bucket != ghAppBucketBroken {
+		t.Errorf("assigned hive githubAppHealth.bucket = %q, want %q", assigned.GitHubAppHealth.Bucket, ghAppBucketBroken)
+	}
+	if assigned.HealthVerdict == nil || assigned.HealthVerdict.State != HealthStateRed {
+		t.Errorf("assigned hive healthVerdict = %+v, want red", assigned.HealthVerdict)
+	}
+	if resp.Summary["github_app_broken"] != 1 || resp.Summary["github_app_unknown"] != 1 {
+		t.Errorf("summary = %#v, want github_app_broken=1 and github_app_unknown=1", resp.Summary)
+	}
+}
