@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.199.0)
+
+### Added
+
+- widgets: show issue/PR pairs in activity detail (#23766)
+
 ## 2026-12-14 (v6.198.0)
 
 ### Added
