@@ -156,14 +156,6 @@ func (h *ContributeWSHub) prOpenState(repo string, number int) (open, known bool
 	return item.Open(), true
 }
 
-// reworkCandidateOpen reports whether a rework candidate is still an open
-// PR of the contributor's (reworkCandidateGone says which check decided
-// otherwise). enqueuedAt is when a queued fix entered the fix queue; zero
-// for a stage-store candidate.
-func (h *ContributeWSHub) reworkCandidateOpen(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) bool {
-	return h.reworkCandidateGone(open, repo, number, rec, hasRec, enqueuedAt, now) == ""
-}
-
 // reworkCandidateGone returns "" while a rework candidate is still an open
 // PR of the contributor's, else the check that says it is not
 // (fleetReworkGone*). A record stage 074 took over is the hive's now, not
@@ -173,34 +165,44 @@ func (h *ContributeWSHub) reworkCandidateOpen(open openPRIndex, repo string, num
 // then the index steps aside. Otherwise the forge cache decides when it
 // knows the PR; otherwise owedRework's unseen bound on the stage record.
 func (h *ContributeWSHub) reworkCandidateGone(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) string {
+	gone, _ := h.reworkCandidateDecide(open, repo, number, rec, hasRec, enqueuedAt, now)
+	return gone
+}
+
+// reworkCandidateDecide is reworkCandidateGone plus whether neither the
+// open-PR index nor the forge cache could say if the PR is open
+// (unknown). A stage-store candidate in that state is not shown as
+// awaiting rework: its record outlives a PR closed or merged without the
+// stage pass noticing (hivecommons/hive#23893).
+func (h *ContributeWSHub) reworkCandidateDecide(open openPRIndex, repo string, number int, rec stagelabels.Record, hasRec bool, enqueuedAt, now time.Time) (gone string, unknown bool) {
 	if hasRec && rec.Stage == stagelabels.AdoptedByHive {
-		return fleetReworkGoneAdopted
+		return fleetReworkGoneAdopted, false
 	}
 	if open.vouches(repo) {
 		if !open.closed(repo, number) {
-			return ""
+			return "", false
 		}
 		if !open.predates(rec, hasRec, enqueuedAt) {
-			return fleetReworkGoneNotListed
+			return fleetReworkGoneNotListed, false
 		}
 		open = openPRIndex{}
 	}
 	if isOpen, known := h.prOpenState(repo, number); known {
 		if isOpen {
-			return ""
+			return "", false
 		}
-		return fleetReworkGoneForgeClosed
+		return fleetReworkGoneForgeClosed, false
 	}
 	if !hasRec {
-		return ""
+		return "", true
 	}
 	if rec.Superseded() {
-		return fleetReworkGoneSuperseded
+		return fleetReworkGoneSuperseded, false
 	}
 	if !owedRework(open, repo, number, rec, now) {
-		return fleetReworkGoneUnseen
+		return fleetReworkGoneUnseen, false
 	}
-	return ""
+	return "", true
 }
 
 // isReworkStage reports whether a stage means "this PR is being repaired".
@@ -435,7 +437,13 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 			continue
 		}
 		repo, number := splitStageKey(ai.Key)
-		if repo == "" || number == 0 || !h.reworkCandidateOpen(open, repo, number, ai.Record, true, time.Time{}, now) {
+		if repo == "" || number == 0 {
+			continue
+		}
+		// Open/closed unknown (index does not vouch, no forge-cache entry):
+		// the record may belong to a PR that closed or merged, so it is not
+		// shown as awaiting rework (hivecommons/hive#23893).
+		if gone, unknown := h.reworkCandidateDecide(open, repo, number, ai.Record, true, time.Time{}, now); gone != "" || unknown {
 			continue
 		}
 		pr := FleetReworkPR{Repo: repo, Number: number, Stage: ai.Record.Stage.Label()}

@@ -82,6 +82,9 @@ func TestFleetReworkIncompleteListingKeepsRecords(t *testing.T) {
 	for name, repo := range cases {
 		t.Run(name, func(t *testing.T) {
 			hub, srv, store := reworkHub(t)
+			// The forge cache vouches that the PR is open; without it the
+			// state is unknown and the card leaves the PR off (#23893).
+			hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 			fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 			noteRework(store, "org/r", 1, stagelabels.ReturnedToContributor, "alice")
 			setReworkStatus(srv, repo)
@@ -96,6 +99,7 @@ func TestFleetReworkIncompleteListingKeepsRecords(t *testing.T) {
 
 func TestFleetReworkNoStatusKeepsRecords(t *testing.T) {
 	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 	noteRework(store, "org/r", 1, stagelabels.ReturnedToContributor, "alice")
 
@@ -115,5 +119,46 @@ func TestOpenPRIndexClosedIsCaseInsensitive(t *testing.T) {
 	}
 	if (openPRIndex{}).closed("org/r", 2) {
 		t.Fatal("an empty index knows nothing")
+	}
+}
+
+// hivecommons/hive#23893: a card listed seven PRs as awaiting rework that
+// had been closed or merged hours earlier. Their stage records never left
+// 072, the open-PR index could not vouch for the repo and the forge cache
+// had no entry, so nothing said they were closed. Unknown is not owed.
+func TestFleetReworkDropsStageRecordsWhoseStateIsUnknown(t *testing.T) {
+	cases := map[string]*FrontendRepo{
+		"no status yet":      nil,
+		"listing incomplete": {Name: "r", Full: "org/r", CountsIncomplete: true},
+		"other repo":         {Name: "q", Full: "org/q"},
+	}
+	for name, repo := range cases {
+		t.Run(name, func(t *testing.T) {
+			hub, srv, store := reworkHub(t)
+			fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+			noteRework(store, "org/r", 23809, stagelabels.ReturnedToContributor, "alice") // closed, not merged
+			noteRework(store, "org/r", 23826, stagelabels.ReturnedToContributor, "alice") // merged
+			if repo != nil {
+				setReworkStatus(srv, *repo)
+			}
+
+			fc := snapshotFor(t, hub, "alice")
+			if got := pendingNumbers(fc); fc.PendingRework != 0 || len(got) != 0 {
+				t.Fatalf("pending_rework=%d prs=%v, want none: a closed or merged PR must not read as awaiting rework", fc.PendingRework, got)
+			}
+		})
+	}
+}
+
+func TestFleetReworkKeepsStageRecordTheForgeCacheSaysIsOpen(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(_ string, n int) (bool, bool) { return n == 1, true }
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	noteRework(store, "org/r", 1, stagelabels.ReturnedToContributor, "alice")
+	noteRework(store, "org/r", 2, stagelabels.ReturnedToContributor, "alice")
+
+	fc := snapshotFor(t, hub, "alice")
+	if got := pendingNumbers(fc); fc.PendingRework != 1 || len(got) != 1 || got[0] != 1 {
+		t.Fatalf("pending_rework=%d prs=%v, want only the open #1", fc.PendingRework, got)
 	}
 }

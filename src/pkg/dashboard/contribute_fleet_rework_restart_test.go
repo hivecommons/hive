@@ -60,8 +60,10 @@ func TestFleetReworkAfterRestartDropsLongUnseenRecords(t *testing.T) {
 			}
 
 			fc := snapshotFor(t, hub, "alice")
-			if got := pendingNumbers(fc); fc.PendingRework != 1 || len(got) != 1 || got[0] != 972 {
-				t.Fatalf("pending_rework=%d prs=%v, want only #972 (seen by the last pass); #702/#769/#801 have not been listed for days", fc.PendingRework, got)
+			// With the listing unable to vouch and no forge-cache entry, no
+			// record's state is known: none is shown (hivecommons/hive#23893).
+			if got := pendingNumbers(fc); fc.PendingRework != 0 || len(got) != 0 {
+				t.Fatalf("pending_rework=%d prs=%v, want none: open/closed is unknown for every record", fc.PendingRework, got)
 			}
 		})
 	}
@@ -80,6 +82,7 @@ func TestFleetReworkAfterRestartKeepsFreshlyReturnedPR(t *testing.T) {
 	})
 	hub, srv, _ := reworkHub(t)
 	hub.stageStore = store
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 	setReworkStatus(srv, FrontendRepo{Name: "r", Full: "org/r", CountsStale: true})
 
@@ -118,6 +121,7 @@ func TestFleetReworkVouchedListingDecidesOverRecordAge(t *testing.T) {
 
 func TestFleetReworkSkipsRecordsTheStoreMarksFinished(t *testing.T) {
 	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 	now := time.Now()
 

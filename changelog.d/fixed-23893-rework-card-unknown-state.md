@@ -1,0 +1,1 @@
+- The contributor card no longer lists closed or merged PRs as awaiting rework when the hive cannot tell whether a stage-072 PR is still open ([#23893](https://github.com/hivecommons/hive/issues/23893)).

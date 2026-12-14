@@ -134,6 +134,7 @@ func TestFleetReworkInFlightMixedNewAndRework(t *testing.T) {
 
 func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 	got := captureFixDispatch(hub)
 	now := time.Now()
 	// Relay understands fix-pr, single session: capacity 1 / preempt. It is
@@ -384,6 +385,7 @@ assert.match(fleet.html, /class="clanker-sub">on org\/r#5</, 'legacy current_tas
 // it is listed as "adopted by hive". A live relay shows no state.
 func TestFleetReworkAdoptionState(t *testing.T) {
 	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
 	now := time.Now()
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
 	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "check-failing:build")
@@ -510,6 +512,8 @@ func TestFleetReworkDropsMergedClosedAndUnobserved(t *testing.T) {
 // pendingReworkUnseenBound describes a PR that left the open listing.
 func TestFleetReworkDropsRecordTheLaneStoppedObserving(t *testing.T) {
 	hub, _, _ := reworkHub(t)
+	// The forge cache knows only #2 as open; #1 is unknown-or-closed.
+	hub.prOpenFn = func(_ string, n int) (bool, bool) { return n == 2, true }
 	now := time.Now()
 	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
 	clock := now.Add(-2 * pendingReworkUnseenBound)
