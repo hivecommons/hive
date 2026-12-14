@@ -239,7 +239,7 @@ func (c *Client) fingerprintOpenPRs(ctx context.Context, repo string, maxPRs int
 				Files:        fp.files,
 				DiffHash:     fp.diffHash,
 				FindingKey:   findingKeyFromText(pr.GetBody()),
-				UpstreamRefs: upstreamRefsFromText(pr.GetBody(), repo, pr.GetNumber()),
+				UpstreamRefs: upstreamRefsFromText(pr.GetBody(), owner+"/"+repoName),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {
@@ -292,13 +292,15 @@ var (
 // Output is de-duplicated and sorted so a body's wording order cannot change
 // which buckets the PR joins.
 //
-// ownRepo/ownNumber identify the PR being scanned. A PR reference to that
-// same repo is not an upstream port: "Stacked on own/repo#1234" or
-// "Refs own/repo#900" (including a self-reference to ownNumber) links sibling
-// work, not a shared upstream source, and must not cluster. Dropping same-repo
-// refs also keeps this pass off the same-issue resolver's turf. An external
-// repo's PR is kept even when its number happens to equal ownNumber.
-func upstreamRefsFromText(text, ownRepo string, ownNumber int) []string {
+// ownRepo identifies the repo being scanned. A PR reference to that same
+// repo is not an upstream port: "Stacked on own/repo#1234" or
+// "Refs own/repo#900" links sibling work, not a shared upstream source, and
+// must not cluster. Dropping same-repo refs also keeps this pass off the
+// same-issue resolver's turf. The production caller passes the canonical
+// owner/repo form; a bare repo name (no owner) still matches refs to that
+// repo name. With no ownRepo to compare against, every ref is kept: a PR
+// number alone never identifies a same-repo reference.
+func upstreamRefsFromText(text, ownRepo string) []string {
 	body := withoutFencedCode(text)
 	ownRepo = strings.ToLower(strings.TrimSpace(ownRepo))
 	seen := map[string]struct{}{}
@@ -323,11 +325,12 @@ func upstreamRefsFromText(text, ownRepo string, ownNumber int) []string {
 			if refRepo == ownRepo {
 				return
 			}
-		} else if ownNumber > 0 && num == ownNumber {
-			// No repo to compare against: conservatively drop a bare
-			// self-number match rather than guess it is external. The
-			// production caller always passes its repo.
-			return
+			// Bare repo name (no owner): match on the repo-name part.
+			if !strings.Contains(ownRepo, "/") {
+				if _, refName, ok := strings.Cut(refRepo, "/"); ok && refName == ownRepo {
+					return
+				}
+			}
 		}
 		add(refRepo + "#" + strconv.Itoa(num))
 	}
