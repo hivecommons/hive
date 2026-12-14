@@ -884,6 +884,10 @@ var benignSubstrings = []string{
 	// an operator configuration condition, not an upstream inference defect
 	// (hivecommons/hive#16170).
 	"inference model not configured; request refused",
+	// The caveman hook repair (src/crux/agent/caveman_hook_repair.go) warns once
+	// per missing hook path on every launch and already records the condition
+	// as ClassCavemanPluginMissing, so the raw line is not a second defect.
+	"caveman hook missing; disabling plugin for this launch",
 	// The inference proxy (src/crux/proxy/github_proxy_inference_response.go)
 	// warns when a load balancer, WAF or ingress in front of the configured
 	// gateway answers 403 with its own non-JSON page: the request never

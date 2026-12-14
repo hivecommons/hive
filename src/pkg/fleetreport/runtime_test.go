@@ -1381,6 +1381,15 @@ func TestIsBenignMessageInferenceModelNotConfigured(t *testing.T) {
 	}
 }
 
+// A missing caveman hook is already tracked as caveman_plugin_missing; its raw
+// launch warning must not also surface as unclassified_error_repeated.
+func TestIsBenignMessageCavemanHookMissing(t *testing.T) {
+	const msg = "caveman hook missing; disabling plugin for this launch"
+	if !IsBenignMessage(msg) || LogFedClass(msg) != "" {
+		t.Errorf("caveman hook warning %q reportable", msg)
+	}
+}
+
 // hivecommons/hive#21139: a 403 page from a load balancer in front of the
 // inference gateway is an operator access-policy condition.
 func TestIsBenignMessageInferenceRefusedBeforeGateway(t *testing.T) {

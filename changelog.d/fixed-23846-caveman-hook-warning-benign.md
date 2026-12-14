@@ -1,0 +1,1 @@
+- Stop reporting the caveman missing-hook launch warning as an unclassified repeated error; it is already tracked as `caveman_plugin_missing`.
