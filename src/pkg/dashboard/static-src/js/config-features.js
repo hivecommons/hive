@@ -224,7 +224,7 @@
       const backend = f.spektacularHubExecutorBackend || 'copilot';
       const opts = spekEffortOptionsHtml(backend, f.spektacularHubExecutorModel || '', f.spektacularHubExecutorReasoningEffort || '');
       if (!opts) return '';
-      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
+      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-ux-tier="beginner" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
     }
     function spekHubInput(key, value) {
       const fields = { backend: 'spektacularHubExecutorBackend', model: 'spektacularHubExecutorModel', reasoning_effort: 'spektacularHubExecutorReasoningEffort' };

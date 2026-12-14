@@ -121,7 +121,7 @@
       const model = f.model || (((_maModel.data.default_models) || {})[backend] || _maModel.data.default_model || '');
       const opts = spekEffortOptionsHtml(backend, model, f.reasoning_effort || '');
       if (!opts) return '';
-      return '<label>Reasoning effort' + yamlHint('meetings.llm.reasoning_effort') + '<select class="kb-search-box mt-2" data-ma-model="reasoning_effort" data-change-action="maModelInput" data-arg0="reasoning_effort" data-arg-types="s,v">' + opts + '</select></label>';
+      return '<label>Reasoning effort' + yamlHint('meetings.llm.reasoning_effort') + '<select class="kb-search-box mt-2" data-ux-tier="beginner" data-ma-model="reasoning_effort" data-change-action="maModelInput" data-arg0="reasoning_effort" data-arg-types="s,v">' + opts + '</select></label>';
     }
 
     async function maLoadModel() {
