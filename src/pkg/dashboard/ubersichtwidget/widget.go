@@ -167,16 +167,41 @@ func jsArrayLiteral(values []string) string {
 	return string(out)
 }
 
-// Render returns the widget source with the export's configuration baked
-// in: the hive origin, the widget token, the skin mode (follow or pinned)
-// and the panel list. The substitution rewrites only the four configuration
-// lines at the top of the file and refuses (error) when any of them (or the
-// version marker line the updater compares) is missing, so a refactor of the
-// widget header cannot silently ship a misconfigured export. The version
-// marker is stamped with this build's release digest, the same value the
-// source endpoint returns, so an installed widget does not rewrite itself
-// immediately after export.
+// Render returns the combined hive-status widget source with the export's
+// configuration baked in: the hive origin, the widget token, the skin mode
+// (follow or pinned) and the panel list. The substitution rewrites only the
+// four configuration lines at the top of the file and refuses (error) when
+// any of them (or the version marker line the updater compares) is missing,
+// so a refactor of the widget header cannot silently ship a misconfigured
+// export. The version marker is stamped with this build's release digest, the
+// same value the source endpoint returns, so an installed widget does not
+// rewrite itself immediately after export.
 func Render(cfg Config) (string, error) {
+	panels := cfg.Panels
+	if len(panels) == 0 {
+		panels = DefaultPanels
+	}
+	return bake(cfg, source, "hive-status", &panels)
+}
+
+// RenderNamed returns ONE shipped widget's source with the export's
+// configuration baked in: the hive origin, the widget token and the skin mode.
+// The focused widgets carry those three settings but no panel list (each
+// renders its own panel), so unlike Render it never touches PANELS. An empty
+// or unknown name is an error; callers that answer HTTP use Known first so a
+// bad name becomes a 400 rather than a server error.
+func RenderNamed(name string, cfg Config) (string, error) {
+	raw, ok := widgetSources[name]
+	if !ok {
+		return "", fmt.Errorf("ubersichtwidget: unknown widget %q", name)
+	}
+	return bake(cfg, raw, name, nil)
+}
+
+// bake substitutes the export configuration into one widget source. A nil
+// panels means the source has no PANELS line (the focused widgets); a non-nil
+// slice requires and rewrites it (the combined hive-status widget).
+func bake(cfg Config, raw, digestName string, panels *[]string) (string, error) {
 	if cfg.HiveURL == "" {
 		return "", fmt.Errorf("ubersichtwidget: HiveURL is required")
 	}
@@ -184,19 +209,18 @@ func Render(cfg Config) (string, error) {
 	if skinMode == "" {
 		skinMode = SkinModeFollow
 	}
-	panels := cfg.Panels
-	if len(panels) == 0 {
-		panels = DefaultPanels
-	}
-	out := source
-	replacements := []struct {
+	type configLine struct {
 		re   *regexp.Regexp
 		line string
-	}{
+	}
+	out := raw
+	replacements := []configLine{
 		{hiveURLRE, "const HIVE_URL = " + jsStringLiteral(cfg.HiveURL) + ";"},
 		{widgetTokenRE, "const WIDGET_TOKEN = " + jsStringLiteral(cfg.WidgetToken) + ";"},
 		{skinModeRE, "const SKIN_MODE = " + jsStringLiteral(skinMode) + ";"},
-		{panelsRE, "const PANELS = " + jsArrayLiteral(panels) + ";"},
+	}
+	if panels != nil {
+		replacements = append(replacements, configLine{panelsRE, "const PANELS = " + jsArrayLiteral(*panels) + ";"})
 	}
 	for _, r := range replacements {
 		if !r.re.MatchString(out) {
@@ -210,6 +234,6 @@ func Render(cfg Config) (string, error) {
 	if !versionMarkerRE.MatchString(out) {
 		return "", fmt.Errorf("ubersichtwidget: version marker line not found in the widget source")
 	}
-	out = versionMarkerRE.ReplaceAllString(out, DigestLine("hive-status"))
+	out = versionMarkerRE.ReplaceAllString(out, DigestLine(digestName))
 	return out, nil
 }

@@ -113,13 +113,19 @@ curl -H "Authorization: Bearer $HIVE_TOKEN" \
 
 # One widget as the installable archive (.plasmoid for KDE, .zip for GNOME)
 curl -H "Authorization: Bearer $HIVE_TOKEN" -o hive-cost.plasmoid \
-  "$HIVE/api/widget/export?target=kde&widgets=cost&format=zip"
+  "$HIVE/api/widget/export?target=kde&widget=cost&format=zip"
 kpackagetool6 -t Plasma/Applet -i hive-cost.plasmoid
 
 curl -H "Authorization: Bearer $HIVE_TOKEN" -o hive-cost.zip \
-  "$HIVE/api/widget/export?target=gnome&widgets=cost&format=zip"
+  "$HIVE/api/widget/export?target=gnome&widget=cost&format=zip"
 gnome-extensions install --force hive-cost.zip
 ```
+
+`widget=<name>` names exactly one of the seven widgets — the same spelling the
+macOS export uses — and returns only that widget's package and install
+command. `widgets=a,b|all` still exports several at once; the two selectors
+are mutually exclusive. An unknown name is a 400 that lists the shipped names,
+and a rejected request creates no key.
 
 Each export call creates new keys; the archive and the copy-text view carry
 the same files.
