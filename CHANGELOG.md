@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.202.0)
+
+### Added
+
+- **Active stacking is measured per repository on `/metrics`.** `hive_stacked_dispatch_total` counts dependent issues promoted from held to offered as the next native-stack layer, and `hive_stack_refresh_heads_total` counts successful hive-initiated "Merge main" refreshes; both carry the repository and its configured `governor.stacked_prs.mode` (`off`, `dependent` or `family`) as labels, so a repo running stacking can be compared with one that does not ([#22849](https://github.com/hivecommons/hive/issues/22849), part of [#22840](https://github.com/hivecommons/hive/issues/22840)).
+- The Hub MCP `fleet_health` tool now reports each agent's effective model next to its backend, completing the backend/model-ladder part of that tool's scope ([#23448](https://github.com/hivecommons/hive/issues/23448)). Spokes report the model (runtime override, then pinned model, then configured model) on their heartbeat like they already report the backend; older spokes omit it and the field is simply absent. Owner-only boundary, audit and no-secrets rules are unchanged.
+- **agy Orchestrator runs now show their planner/executor pair in model stats and use it for review independence.** The pair was already recorded on the attribution trailer, but PR/contributor model stats grouped every Orchestrator run under its id alone and review-independence treated the run as family-unknown even when both models were recorded. Stats now split runs by the recorded pair (labelled `Orchestrator (<planner> planner, <executor> executor)`, `unknown` when unreadable), and family checks compare against the pair's families: a Claude planner or executor counts as same-family with a Claude reviewer, and a run is Gemini only when both pair models are Gemini ([#23577](https://github.com/hivecommons/hive/issues/23577)).
+
+### Fixed
+
+- A PR that refers to a parked issue without closing it ("Implements #605") is no longer merged by the hive or sent fix tasks; the author is told the issue is parked for a maintainer's decision ([#23793](https://github.com/hivecommons/hive/issues/23793)).
+- **Relay 9Router model reporting (#23798) now requires ownership of the router log and a complete read.** Setting `AGENT_ROUTER_USAGE_URL` alone no longer reports a `resolved_model`: the relay also needs `AGENT_ROUTER_USAGE_EXCLUSIVE=1` (the router serves only this relay) or `AGENT_ROUTER_USAGE_CALLER=name` (only that caller's successful requests count), a failed or overflowing log page reports nothing instead of ranking partial data, and interactive completions now carry `model_source` and `resolved_model` like headless ones. ([#23814](https://github.com/hivecommons/hive/issues/23814))
+
 ## 2026-12-14 (v6.201.2)
 
 ### Fixed
