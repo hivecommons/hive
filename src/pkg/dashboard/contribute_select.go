@@ -1773,6 +1773,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	gateCtx, gateCancel := context.WithTimeout(context.Background(), assignGatePassBudget)
 	defer gateCancel()
 	chosenIdx := -1
+	noGitHubClient := false
 	for i, cand := range ownFirst {
 		if i >= maxAssignGateCandidates {
 			break
@@ -1781,6 +1782,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		if err == nil && reason == "" {
 			chosenIdx = i
 			break
+		}
+		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
+			noGitHubClient = true
+			h.logger.Warn("[contribute-ws] skip: live issue check unavailable because this hive has no GitHub client; not assigning on an unknown verdict",
+				"repo", cand.repoFull, "number", cand.number, "error", err)
+			continue
 		}
 		filtered[filterLiveGate]++
 		if err != nil {
@@ -1801,6 +1808,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"repo", cand.repoFull, "number", cand.number, "reason", reason)
 	}
 	if chosenIdx < 0 {
+		if chosenIdx == -1 && noGitHubClient {
+			org, installURL := h.appOrgAndInstallURL()
+			msg := h.taskUnavailable(taskUnavailableAppNotInstalled)
+			msg.Message = appNotInstalledMessage(org, installURL)
+			return msg
+		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Filtered = filtered
 		msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])

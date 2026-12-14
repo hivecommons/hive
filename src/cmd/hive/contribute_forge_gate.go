@@ -23,7 +23,7 @@ func contributeIssueGate(cfg *config.Config, client func() *github.Client) func(
 				gh = client()
 			}
 			if gh == nil {
-				return github.IssueAssignGate{}, fmt.Errorf("GitHub live issue gate unavailable for %s", repo)
+				return github.IssueAssignGate{}, fmt.Errorf("GitHub live issue gate unavailable for %s: %w", repo, github.ErrNoGitHubClient)
 			}
 			return gh.IssueAssignBlockReason(ctx, repo, number)
 		}

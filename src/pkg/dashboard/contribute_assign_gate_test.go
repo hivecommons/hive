@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -216,6 +217,29 @@ func TestAssignGate_APIErrorFailsClosed(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.currentTask != nil {
 		t.Fatalf("assigned %+v on an unknown verdict", c.currentTask)
+	}
+}
+
+// A hub with no GitHub client (GitHub App not installed or not yet delivered
+// to a spoke) fails every live read. That is a hub configuration state, not
+// per-issue work matching: the contributor is answered app_not_installed so
+// the fleet surface names the operator action instead of no_matching_work.
+func TestAssignGate_NoGitHubClientReportsAppNotInstalled(t *testing.T) {
+	hub, s := covK2Hub(t)
+	setStatusIssues(s, intgIssue(gateHeldIssue, "work", "someone", nil))
+	hub.assignGate = (&fakeAssignGate{errs: map[int]error{gateHeldIssue: fmt.Errorf("GitHub live issue gate unavailable for %s: %w", gateRepo, ghpkg.ErrNoGitHubClient)}}).read
+	c := gateConn(hub, "worker")
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableAppNotInstalled {
+		t.Fatalf("selectTask = %+v, want app_not_installed", msg)
+	}
+	if !strings.Contains(msg.Message, "GitHub App is not installed") {
+		t.Fatalf("message = %q, want install guidance", msg.Message)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.currentTask != nil {
+		t.Fatalf("assigned %+v with no GitHub client", c.currentTask)
 	}
 }
 
