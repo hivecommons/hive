@@ -64,15 +64,35 @@ type ReviewModelSelection struct {
 // defined in the stdlib-only pkg/crux/config leaf and the model-family
 // normalizer lives on the Hive side (hivecommons/hive#13536).
 func SelectReviewModel(r ReviewModelsConfig, authorModel, pinnedBackend, pinnedModel string) ReviewModelSelection {
+	return SelectReviewModelForRun(r, authorModel, "", "", pinnedBackend, pinnedModel)
+}
+
+// SelectReviewModelForRun is SelectReviewModel with the author run's
+// recorded agy Orchestrator pair (hivecommons/hive#23577): authorPlanner
+// and authorExecutor are the trailer's orchestrator_* models, empty or
+// "unknown" when the run recorded none. Family exclusion then compares
+// the candidate against the run's family set (modelfamily.RunFamilies):
+// a Claude candidate is excluded when either member of the pair is
+// Claude, a Gemini candidate only when both members are Gemini, and an
+// unknown pair fails closed exactly like an unknown author family.
+func SelectReviewModelForRun(r ReviewModelsConfig, authorModel, authorPlanner, authorExecutor, pinnedBackend, pinnedModel string) ReviewModelSelection {
 	author := modelfamily.Normalize(authorModel)
+	authorFamilies := modelfamily.RunFamilies(authorModel, authorPlanner, authorExecutor)
 	for _, entry := range r.Pool {
 		candidate := modelfamily.Normalize(entry.Model)
 		if r.ExcludeAuthorModelEnabled() && candidate == author {
 			continue
 		}
 		if r.ExcludeAuthorFamily {
-			same, known := modelfamily.SameFamily(candidate, author)
-			if !known || same {
+			candidateFamily := modelfamily.Family(candidate)
+			same := false
+			for _, f := range authorFamilies {
+				if f == candidateFamily {
+					same = true
+					break
+				}
+			}
+			if candidateFamily == modelfamily.Unknown || len(authorFamilies) == 0 || same {
 				continue
 			}
 		}

@@ -26,6 +26,28 @@
 //                           then launches and reports the concrete model that
 //                           ran instead of a static router alias (#23356).
 //                           Ignored when AGENT_MODEL is set.
+//   AGENT_ROUTER_USAGE_URL — opt-in (#23795): the local router's dashboard
+//                           (for 9Router, http://127.0.0.1:20128). Reporting
+//                           also needs ownership of the log: either
+//                           AGENT_ROUTER_USAGE_EXCLUSIVE=1 (this router
+//                           serves only this relay) or
+//                           AGENT_ROUTER_USAGE_CALLER=name (log records
+//                           carry a caller name; only that caller's
+//                           requests count). Without
+//                           ownership the log is never read: on a shared
+//                           router the busiest model is usually another
+//                           relay's. With ownership, each fetched page is
+//                           downloaded whole and only model, timestamp,
+//                           id, status and caller are extracted from it.
+//                           The most used successful upstream is then
+//                           reported as resolved_model for a router alias
+//                           of that router, only when the bounded read
+//                           covered the whole window. Unset or unowned:
+//                           no reads.
+//                           AGENT_ROUTER_USAGE_KEY (dashboard token, optional),
+//                           AGENT_ROUTER_USAGE_KIND (adapter, default 9router)
+//                           and AGENT_ROUTER_PROVIDER (the alias's provider id,
+//                           default the adapter's name) refine it.
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse
@@ -807,6 +829,60 @@ function describeHubCounts(hub, now = Date.now()) {
   const target = hiveShortName(hub);
   if (items === 0) return `${target} reports 0 actionable items, so nothing is queued there right now.`;
   return `${target} has ${items} actionable item${items === 1 ? '' : 's'}, but none was assigned to you: they may be claimed by a PR, cooling down, or not match your CLI, trust tier, repo or quota. If this lasts, ask the hive owner.`;
+}
+
+// What each filter the hive names in task_unavailable.filtered means, in plain
+// words (hivecommons/hive#23616; the names are the hub's filter* constants,
+// #19052). A filter this table does not know is printed by its name.
+const FILTERED_WORDS = {
+  in_flight: 'claimed by another worker',
+  claimed_by_pr: 'claimed by an open PR or another holder',
+  cooldown: 'cooling down after recent work',
+  failure_cooldown: 'cooling down after a failed attempt',
+  reclaim_cooldown: 'in your reclaim cooldown',
+  no_work_verdict: 'recently judged to need no work',
+  operator_hold: 'held by the hive owner',
+  live_gate: 'refused by the live assignment check',
+  stack_hold: 'waiting for a related PR to merge',
+  ci_pressure: 'paused while CI is busy',
+  disabled_repo: 'in a repository switched off on this hive',
+  excluded: 'trackers or owner-only issues',
+  role_mismatch: 'meant for a different role',
+  denied_by_filter: 'refused by the hive\'s contribute filters',
+  assigned_to_others: 'assigned to someone else',
+  unsupported_forge: 'on a forge this relay does not support',
+  missing_forgejo_credential: 'on Forgejo, with no Forgejo credential for you',
+  forgejo_capability_required: 'on Forgejo, which this relay does not declare',
+  forgejo_tier_ineligible: 'on Forgejo, closed to your trust tier',
+  forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
+};
+const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
+const FILTERED_MAX_KEYS = 32;
+
+// normalizeFilteredCounts keeps the well-formed entries of the hub's filtered
+// map (a name and a positive count), or returns null when none is left.
+function normalizeFilteredCounts(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let kept = 0;
+  for (const [key, count] of Object.entries(raw)) {
+    if (kept >= FILTERED_MAX_KEYS) break;
+    if (!FILTERED_KEY_RE.test(key) || !Number.isSafeInteger(count) || count <= 0) continue;
+    out[key] = count;
+    kept++;
+  }
+  return kept ? out : null;
+}
+
+// describeFilteredCounts says how many listed items the hive did not offer and
+// why, largest count first, or null when the hive named no filter.
+function describeFilteredCounts(raw) {
+  const filtered = normalizeFilteredCounts(raw);
+  if (!filtered) return null;
+  const entries = Object.entries(filtered).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  const parts = entries.map(([key, count]) => `${count} ${FILTERED_WORDS[key] || key}`);
+  return `${total} listed item${total === 1 ? ' was' : 's were'} not offered to you: ${parts.join(', ')}.`;
 }
 
 // announceHubCounts prints the count line once per no-match episode, when the
@@ -2354,6 +2430,7 @@ function writeRelayStatus() {
           acknowledged_scope_version: hub.scopeAckVersion,
           observed_at: hub.statusObservedAt,
           queue_state: hubQueueState(hub),
+          filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
         };
       }),
@@ -6514,6 +6591,8 @@ function refreshDetectedModel() {
     ? { forModel: m, model: sel.upstreamModel }
     : (BACKEND === 'litellm' ? litellmRecordedUpstream() : { forModel: '', model: '' });
   detectedRoleStates = ompRoleStates();
+  // #23795: opt-in router request log; a no-op unless enabled, never awaited.
+  refreshRouterServedModel(effectiveModel());
   return effectiveModel();
 }
 
@@ -6650,47 +6729,178 @@ function readProviderConfig(file) {
   } catch (_) { return null; }
 }
 
-// ompRoutedProviders returns the lowercased ids of the providers omp's
-// models.yml (else models.yaml) defines with their own non-empty `baseUrl`:
-// user-defined endpoints, so a model served through one is a router alias.
-// Same deliberately small block-style YAML subset as omp-backend.js: a
-// top-level `providers:` mapping, each provider a key at one indent, its
-// fields at the first deeper indent. Only the `baseUrl` key is looked at.
-function ompRoutedProviders() {
-  const out = new Set();
-  let text = null;
-  for (const name of ['models.yml', 'models.yaml']) {
-    text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
-    if (text !== null) break;
+// The provider config files omp may hold user-defined providers in (#23794):
+// models.yml and models.yaml (omp's own), and models.json (the pi layout omp
+// grew out of, which some setups still carry). All are read and merged: a
+// provider defined in any of them is user-defined.
+const OMP_PROVIDER_CONFIG_FILES = Object.freeze(['models.yml', 'models.yaml', 'models.json']);
+
+// A provider field whose key names an endpoint (baseUrl, baseURL, base_url,
+// url, endpoint, host, ...). The same test omp-backend.js's providerBlockUrls
+// applies, so every spelling of a user-defined endpoint counts.
+const OMP_PROVIDER_ENDPOINT_KEY = /url|endpoint|host/i;
+
+function unquoteProviderScalar(v) {
+  const s = String(v).trim();
+  const m = /^(["'])(.*)\1$/.exec(s);
+  return m ? m[2] : s;
+}
+
+// parseFlowValue reads one YAML flow value (`{...}`, `[...]` or a scalar)
+// from `s` at `i` and returns [value, nextIndex]. Small on purpose: enough
+// for an inline provider mapping such as `9router: { baseUrl: http://x }`.
+function parseFlowValue(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '{' || s[i] === '[') {
+    const isMap = s[i] === '{';
+    const close = isMap ? '}' : ']';
+    const out = isMap ? {} : [];
+    i++;
+    for (;;) {
+      while (i < s.length && /[\s,]/.test(s[i])) i++;
+      if (i >= s.length) return [out, i];
+      if (s[i] === close) return [out, i + 1];
+      // A closer that does not match this container (`]` inside `{...}`, `}`
+      // inside `[...]`) is malformed; skip it so the loop always advances.
+      if (s[i] === '}' || s[i] === ']') { i++; continue; }
+      const before = i;
+      if (isMap) {
+        let key;
+        [key, i] = parseFlowScalar(s, i, ':');
+        if (s[i] === ':') i++;
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out[unquoteProviderScalar(key)] = value;
+      } else {
+        let value;
+        [value, i] = parseFlowValue(s, i);
+        out.push(value);
+      }
+      if (i <= before) i = before + 1; // belt and braces: never stall
+    }
   }
-  if (text === null) return out;
+  const [scalar, next] = parseFlowScalar(s, i, '');
+  return [unquoteProviderScalar(scalar), next];
+}
+
+// parseFlowScalar reads a quoted or plain flow scalar. A plain one ends at
+// `,`, `}` or `]`, and at `stop` followed by whitespace (a mapping key's `:`,
+// which leaves `http://` inside a value intact).
+function parseFlowScalar(s, i, stop) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  if (s[i] === '"' || s[i] === "'") {
+    const q = s[i];
+    const end = s.indexOf(q, i + 1);
+    if (end < 0) return [s.slice(i), s.length];
+    return [s.slice(i, end + 1), end + 1];
+  }
+  let j = i;
+  while (j < s.length && !',}]'.includes(s[j]) &&
+    !(stop && s[j] === stop && (j + 1 >= s.length || /[\s,}\]]/.test(s[j + 1])))) j++;
+  return [s.slice(i, j).trim(), j];
+}
+
+function parseFlowMapping(text) {
+  try {
+    const [value] = parseFlowValue(text.replace(/\s+#[^\n]*/g, ''), 0);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch (_) { return null; }
+}
+
+// ompProviderDefsFromYaml returns { providerId: { field: value } } from omp's
+// models.yml: a top-level `providers:` mapping (key quoted or not), each
+// provider a key at one indent whose fields sit at the first deeper indent,
+// or an inline flow mapping on the provider line, or the whole `providers:`
+// value written as one flow mapping. Only the provider's own top-level fields
+// are kept; nested lists (models:) are not walked.
+function ompProviderDefsFromYaml(text) {
+  const defs = {};
+  const lines = text.split('\n').map(l => l.replace(/\r$/, ''));
   let inProviders = false;
   let childIndent = -1;
   let fieldIndent = -1;
   let current = '';
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/\r$/, '');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('#')) continue;
     const indent = line.length - line.trimStart().length;
     if (indent === 0) {
-      inProviders = /^providers:\s*(#.*)?$/.test(line);
+      const top = /^["']?providers["']?\s*:\s*(.*)$/.exec(line);
+      inProviders = !!top;
       current = '';
+      childIndent = -1;
+      if (top && top[1].trim().startsWith('{')) {
+        // `providers: { ... }`, possibly spanning the following indented lines.
+        let flow = top[1];
+        while (n + 1 < lines.length && /^\s/.test(lines[n + 1])) flow += '\n' + lines[++n];
+        const parsed = parseFlowMapping(flow);
+        if (parsed) Object.assign(defs, parsed);
+        inProviders = false;
+      }
       continue;
     }
     if (!inProviders) continue;
     if (childIndent < 0) childIndent = indent;
     if (indent === childIndent) {
-      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(\s|$)/.exec(trimmed);
-      current = m ? m[1].replace(/^(["'])(.*)\1$/, '$2').toLowerCase() : '';
+      const m = /^("[^"]+"|'[^']+'|[^\s:#][^:#]*?)\s*:(?:\s+(.*))?$/.exec(trimmed);
+      current = m ? unquoteProviderScalar(m[1]) : '';
       fieldIndent = -1;
+      if (!current) continue;
+      const rest = m[2] ? m[2].trim() : '';
+      if (rest.startsWith('{')) {
+        let flow = rest;
+        while (n + 1 < lines.length && (lines[n + 1].length - lines[n + 1].trimStart().length) > childIndent) flow += '\n' + lines[++n];
+        defs[current] = parseFlowMapping(flow) || {};
+        current = '';
+      } else {
+        defs[current] = defs[current] || {};
+      }
       continue;
     }
     if (!current || indent < childIndent) continue;
     if (fieldIndent < 0) fieldIndent = indent;
     if (indent !== fieldIndent) continue;
-    const f = /^["']?baseUrl["']?\s*:\s*(.*?)\s*$/.exec(trimmed);
-    if (f && f[1].replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim()) out.add(current);
+    const f = /^("[^"]*"|'[^']*'|[^\s:#][^:#]*?)\s*:(?:\s+(.*?))?\s*$/.exec(trimmed);
+    if (!f) continue;
+    defs[current][unquoteProviderScalar(f[1])] = unquoteProviderScalar((f[2] || '').replace(/(^|\s+)#.*$/, ''));
+  }
+  return defs;
+}
+
+// ompProviderDefs parses one provider config file's text: JSON first (a
+// models.json, or a models.yml written as JSON, which YAML accepts), else
+// the YAML subset above. {} when nothing parses.
+function ompProviderDefs(text) {
+  try {
+    const parsed = JSON.parse(text);
+    const providers = parsed && typeof parsed === 'object' ? parsed.providers : null;
+    return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {};
+  } catch (_) {}
+  try { return ompProviderDefsFromYaml(text); } catch (_) { return {}; }
+}
+
+function providerDefHasEndpoint(def) {
+  if (!def || typeof def !== 'object' || Array.isArray(def)) return false;
+  return Object.keys(def).some(k => OMP_PROVIDER_ENDPOINT_KEY.test(k) &&
+    typeof def[k] === 'string' && unquoteProviderScalar(def[k]) !== '');
+}
+
+// ompRoutedProviders returns the lowercased ids of the providers omp's
+// provider config (models.yml, models.yaml and models.json under
+// OMP_AGENT_DIR, #23794) defines with their own non-empty endpoint, however
+// that endpoint key is spelled: user-defined endpoints, so a model served
+// through one is a router alias. Only the provider ids and their endpoint
+// fields are looked at; apiKey and headers are never used.
+function ompRoutedProviders() {
+  const out = new Set();
+  for (const name of OMP_PROVIDER_CONFIG_FILES) {
+    const text = readProviderConfig(path.join(OMP_AGENT_DIR, name));
+    if (text === null) continue;
+    const defs = ompProviderDefs(text);
+    for (const id of Object.keys(defs)) {
+      if (providerDefHasEndpoint(defs[id])) out.add(String(id).trim().toLowerCase());
+    }
   }
   return out;
 }
@@ -6711,8 +6921,9 @@ function piRoutedProvider(provider) {
 
 // modelIsRouterAlias says whether `model` resolves through a user-defined
 // provider or endpoint (#23358): every litellm selection (an inference route
-// by definition), an omp selection whose provider models.yml defines with a
-// baseUrl, or a pi selection whose provider models.json defines with one.
+// by definition), an omp selection whose provider omp's provider config
+// (models.yml, models.yaml or models.json, #23794) defines with its own
+// endpoint, or a pi selection whose provider models.json defines with one.
 // Decided from the provider definition, never from the model's name.
 function modelIsRouterAlias(model) {
   if (BACKEND === 'litellm') return true;
@@ -6776,11 +6987,291 @@ function modelSourceFields() {
   if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
   const model = effectiveModel();
   const up = detectedUpstream.model;
-  if (!up || detectedUpstream.forModel !== model) return out;
+  // #23795: with no recorded upstream, the opt-in router request log may
+  // name it; routerUsageResolvedFields is {} when that adapter is off.
+  if (!up || detectedUpstream.forModel !== model) return Object.assign(out, routerUsageResolvedFields(model));
   const slash = model.indexOf('/');
   const bare = slash > 0 ? model.slice(slash + 1) : model;
   if (up !== model && up !== bare) out.resolved_model = up;
   return out;
+}
+
+// --- Router request-log adapters (#23795) -----------------------------------
+//
+// A router combo (9router/hive-free) often answers with the alias in the
+// response's own `model` field, so the CLI's records cannot say which upstream
+// served it. The router's own request log can. This is opt-in: nothing is read
+// unless AGENT_ROUTER_USAGE_URL names the contributor's local router AND the
+// relay owns the log: AGENT_ROUTER_USAGE_EXCLUSIVE=1 declares the router
+// serves only this relay; AGENT_ROUTER_USAGE_CALLER=name instead counts
+// only records naming that caller. Without ownership a shared router's
+// busiest model is usually another client's, so nothing is fetched at all.
+//
+// Each fetched page is downloaded whole (9Router redacts request/response
+// payloads server-side; the rest of each record still arrives), then only
+// five fields per request are extracted: the served `model`, `timestamp`,
+// `id` (to count each request once across pages), `status` and `caller`.
+// Nothing else is stored, logged or forwarded, and the page is dropped as
+// soon as those fields are taken from it. Extraction after download is not
+// privacy at the source: a metadata-only router endpoint would be, and the
+// caller filter above is shaped to use one when a router offers it.
+//
+// One adapter per router. Each says how to build a request for the log since
+// a time, which header carries the optional key, how to find the entry list in
+// a page, and how to take the three fields from one entry. OmniRouter or
+// LiteLLM (/spend/logs) can be added here the same way.
+const ROUTER_USAGE_ADAPTERS = {
+  '9router': {
+    // 9Router's dashboard request log; /api/usage is open on a local router
+    // unless its dashboard login is required, when the key is the auth_token.
+    path: '/api/usage/request-details',
+    pageSize: 100,
+    query: (sinceIso, page) => ({ startDate: sinceIso, page: String(page), pageSize: '100' }),
+    authHeaders: (key) => ({ Cookie: `auth_token=${key}` }),
+    entries: (doc) => (doc && Array.isArray(doc.details) ? doc.details : null),
+    entryFields: (e) => (e && typeof e === 'object' ? { model: e.model, timestamp: e.timestamp, id: e.id, status: e.status, caller: e.caller } : null),
+    pagination: (doc) => (doc && doc.pagination && typeof doc.pagination === 'object' ? doc.pagination : null),
+  },
+};
+const ROUTER_USAGE_KIND = (process.env.AGENT_ROUTER_USAGE_KIND || '9router').trim().toLowerCase();
+const ROUTER_USAGE_ADAPTER = Object.prototype.hasOwnProperty.call(ROUTER_USAGE_ADAPTERS, ROUTER_USAGE_KIND)
+  ? ROUTER_USAGE_ADAPTERS[ROUTER_USAGE_KIND] : null;
+const ROUTER_USAGE_URL = (process.env.AGENT_ROUTER_USAGE_URL || '').trim();
+const ROUTER_USAGE_KEY = (process.env.AGENT_ROUTER_USAGE_KEY || '').trim();
+// The provider id a model alias must carry (`<provider>/<alias>`) to belong
+// to this router: the adapter's own name unless the contributor named the
+// provider differently in the CLI's config.
+const ROUTER_USAGE_PROVIDER = ((process.env.AGENT_ROUTER_PROVIDER || '').trim() || ROUTER_USAGE_KIND).toLowerCase();
+// Ownership of the router log: EXCLUSIVE declares this router serves only
+// this relay; CALLER names this relay in records that carry a caller.
+// Neither set: the log is shared or unidentifiable, its busiest model is
+// likely another client's, and nothing is read.
+const ROUTER_USAGE_EXCLUSIVE = process.env.AGENT_ROUTER_USAGE_EXCLUSIVE === '1';
+const ROUTER_USAGE_CALLER = (process.env.AGENT_ROUTER_USAGE_CALLER || '').trim();
+const ROUTER_USAGE_SUCCESS_STATUSES = new Set(['success', 'ok', 'completed', 'succeeded', 'done']);
+const ROUTER_USAGE_TIMEOUT_MS = 3000;
+const ROUTER_USAGE_MAX_BYTES = 4 * 1024 * 1024;
+const ROUTER_USAGE_MAX_PAGES = 5;
+const ROUTER_USAGE_MIN_INTERVAL_MS = 15000;
+
+// The last reading, scoped to the task and alias it was read for, so it is
+// never reported for another task or after a model switch.
+let routerServed = { taskStartedAt: '', forModel: '', model: '' };
+// The in-flight read and the throttle are keyed on the task they belong to,
+// so a read left over from the previous task never blocks the next task's
+// first read.
+let routerUsageInFlight = null; // { taskStartedAt, promise }
+let routerUsageLastAt = 0;
+let routerUsageLastTask = '';
+const warnedRouterUsage = new Set();
+
+function routerUsageOwned() {
+  return ROUTER_USAGE_EXCLUSIVE || !!ROUTER_USAGE_CALLER;
+}
+
+function routerUsageEnabled() {
+  return !!(ROUTER_USAGE_URL && ROUTER_USAGE_ADAPTER && routerUsageOwned());
+}
+
+// routerAliasBelongsToRouter says whether `model` is `<provider>/<alias>`
+// with the provider this router is configured as.
+function routerAliasBelongsToRouter(model) {
+  const slash = typeof model === 'string' ? model.indexOf('/') : -1;
+  return slash > 0 && model.slice(0, slash).toLowerCase() === ROUTER_USAGE_PROVIDER;
+}
+
+// routerUsageEntries takes { model, at, id, status, caller } of each request
+// in one parsed log page through the adapter, reading nothing else, and
+// drops entries with no usable model or timestamp.
+function routerUsageEntries(adapter, doc) {
+  const list = adapter.entries(doc);
+  if (!list) return null;
+  const out = [];
+  for (const raw of list) {
+    const f = adapter.entryFields(raw);
+    if (!f) continue;
+    const model = sanitizeDeclaredValue(typeof f.model === 'string' ? f.model : '');
+    const at = typeof f.timestamp === 'string' || typeof f.timestamp === 'number' ? new Date(f.timestamp).getTime() : NaN;
+    if (!looksLikeModelName(model) || !Number.isFinite(at)) continue;
+    const status = typeof f.status === 'string' ? f.status.trim().toLowerCase() : '';
+    const caller = sanitizeDeclaredValue(typeof f.caller === 'string' ? f.caller : '');
+    out.push({ model, at, id: typeof f.id === 'string' || typeof f.id === 'number' ? String(f.id) : '', status, caller });
+  }
+  return out;
+}
+
+// routerUsageServedModel picks the upstream that served the most successful
+// requests of `alias` since `sinceMs`, counting each request id once and
+// only this relay's own requests when `caller` is given. A tie goes to the
+// one that served most recently. The alias itself (with or without its
+// provider) is never an upstream. '' when nothing qualifies. The served
+// model is reported exactly as recorded: 9Router model ids already carry
+// any upstream namespace, so prefixing the routing provider would
+// double-prefix them and split fleet stats against the transcript path.
+function routerUsageServedModel(entries, sinceMs, alias, caller) {
+  const wantCaller = typeof caller === 'string' ? caller : '';
+  const usable = entries.filter((e) => {
+    if (wantCaller && e.caller !== wantCaller) return false;
+    const st = typeof e.status === 'string' ? e.status.trim().toLowerCase() : '';
+    return !st || ROUTER_USAGE_SUCCESS_STATUSES.has(st);
+  });
+  const slash = alias.indexOf('/');
+  const bare = slash > 0 ? alias.slice(slash + 1) : alias;
+  const seen = new Set();
+  const counts = new Map();
+  for (const e of usable) {
+    if (e.at < sinceMs || e.model === alias || e.model === bare) continue;
+    if (e.id) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+    }
+    const c = counts.get(e.model) || { n: 0, last: 0 };
+    c.n++;
+    if (e.at > c.last) c.last = e.at;
+    counts.set(e.model, c);
+  }
+  let best = '';
+  let bestC = null;
+  for (const [model, c] of counts) {
+    if (!bestC || c.n > bestC.n || (c.n === bestC.n && c.last > bestC.last)) { best = model; bestC = c; }
+  }
+  return best;
+}
+
+// routerUsagePagination returns the adapter's page-continuation info for
+// one parsed log page, or null when the adapter does not expose it (the
+// caller then falls back to the raw page length).
+function routerUsagePagination(adapter, doc) {
+  if (!adapter || typeof adapter.pagination !== 'function') return null;
+  try {
+    const pg = adapter.pagination(doc);
+    return pg && typeof pg === 'object' ? pg : null;
+  } catch (_) { return null; }
+}
+
+// routerUsageGet fetches one log page as parsed JSON, or null on any failure:
+// a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
+// or one that does not parse. The body is never logged.
+function routerUsageGet(url, headers) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    let req;
+    try {
+      const mod = url.protocol === 'https:' ? https : http;
+      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, timeout: ROUTER_USAGE_TIMEOUT_MS }, (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          finish(null);
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish(null); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
+        });
+        res.on('error', () => finish(null));
+      });
+    } catch (_) { finish(null); return; }
+    req.on('timeout', () => { req.destroy(); finish(null); });
+    req.on('error', () => finish(null));
+  });
+}
+
+// routerUsageUrl builds the adapter's log URL for one page: the adapter's own
+// path when AGENT_ROUTER_USAGE_URL names only the router, else that path as is.
+function routerUsageUrl(adapter, sinceIso, page) {
+  const url = new URL(ROUTER_USAGE_URL);
+  if (url.pathname === '' || url.pathname === '/') url.pathname = adapter.path;
+  for (const [k, v] of Object.entries(adapter.query(sinceIso, page))) url.searchParams.set(k, v);
+  return url;
+}
+
+// refreshRouterServedModel reads the router's log for the current task and
+// keeps the most-used upstream for `model`. Off unless enabled, and only for
+// a router_alias of this router while a task runs. Fire-and-forget: the
+// caller never waits, a failure keeps no new reading, and at most one read
+// runs at a time, ROUTER_USAGE_MIN_INTERVAL_MS apart. Returns the promise so
+// tests can await it.
+// `force` (the terminal report) bypasses the throttle and waits out a read
+// already running for this task, so the read it starts is a fresh one.
+function refreshRouterServedModel(model, { force = false } = {}) {
+  if (!routerUsageEnabled() || !currentTaskStartedAt) return Promise.resolve();
+  if (!routerAliasBelongsToRouter(model)) return Promise.resolve();
+  const sinceIso = currentTaskStartedAt;
+  const sinceMs = Date.parse(sinceIso);
+  if (!Number.isFinite(sinceMs)) return Promise.resolve();
+  if (routerUsageInFlight && routerUsageInFlight.taskStartedAt === sinceIso) {
+    if (!force) return Promise.resolve();
+    return routerUsageInFlight.promise.then(() => refreshRouterServedModel(model, { force }));
+  }
+  if (!force && routerUsageLastTask === sinceIso && Date.now() - routerUsageLastAt < ROUTER_USAGE_MIN_INTERVAL_MS) return Promise.resolve();
+  let source = '';
+  try { source = reportedModelSource(); } catch (_) {}
+  if (source !== MODEL_SOURCE_ROUTER_ALIAS) return Promise.resolve();
+  routerUsageLastAt = Date.now();
+  routerUsageLastTask = sinceIso;
+  const adapter = ROUTER_USAGE_ADAPTER;
+  const headers = ROUTER_USAGE_KEY ? adapter.authHeaders(ROUTER_USAGE_KEY) : {};
+  const run = (async () => {
+    const entries = [];
+    for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
+      let url;
+      try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
+      const doc = await routerUsageGet(url, headers);
+      const got = routerUsageEntries(adapter, doc);
+      if (!got) return null;
+      entries.push(...got);
+      const pg = routerUsagePagination(adapter, doc);
+      if (pg && (typeof pg.hasNext === 'boolean' || typeof pg.totalPages === 'number')) {
+        const totalPages = typeof pg.totalPages === 'number' ? pg.totalPages : null;
+        if (totalPages !== null && totalPages > ROUTER_USAGE_MAX_PAGES) return null;
+        const hasNext = typeof pg.hasNext === 'boolean' ? pg.hasNext : totalPages > page;
+        if (!hasNext) return entries;
+        continue;
+      }
+      const rawList = adapter.entries(doc);
+      if (adapter.pageSize > (Array.isArray(rawList) ? rawList.length : got.length)) return entries;
+      continue;
+    }
+    return null;
+  })().then((entries) => {
+    if (!entries) {
+      const key = `${ROUTER_USAGE_KIND} unreachable`;
+      if (!warnedRouterUsage.has(key)) {
+        warnedRouterUsage.add(key);
+        console.error(`Router request log (${ROUTER_USAGE_KIND}) could not be read; reporting no resolved_model from it (#23795)`);
+      }
+      return;
+    }
+    // A task switch or a model change while the read ran makes it stale.
+    if (currentTaskStartedAt !== sinceIso) return;
+    const served = routerUsageServedModel(entries, sinceMs, model, ROUTER_USAGE_CALLER);
+    if (served) {
+      if (served !== routerServed.model || routerServed.taskStartedAt !== sinceIso) {
+        console.log(`Router request log (${ROUTER_USAGE_KIND}): ${model} served by ${served}`);
+      }
+      routerServed = { taskStartedAt: sinceIso, forModel: model, model: served };
+    }
+  }).catch(() => {}).finally(() => { if (routerUsageInFlight && routerUsageInFlight.promise === run) routerUsageInFlight = null; });
+  routerUsageInFlight = { taskStartedAt: sinceIso, promise: run };
+  return run;
+}
+
+// routerUsageResolvedFields returns { resolved_model } from the router log
+// reading for `model` in the current task, else {} (disabled, unreachable,
+// another task, another alias, or an alias of another router).
+function routerUsageResolvedFields(model) {
+  if (!routerUsageEnabled() || !currentTaskStartedAt) return {};
+  if (!routerAliasBelongsToRouter(model)) return {};
+  const r = routerServed;
+  if (!r.model || r.taskStartedAt !== currentTaskStartedAt || r.forModel !== model) return {};
+  return { resolved_model: r.model };
 }
 
 // progressModelFields returns the optional model/effort fields piggybacked on
@@ -6801,6 +7292,8 @@ function progressModelFields() {
   // to when its responses recorded one. Additive; an older hub ignores them.
   Object.assign(out, modelSourceFields());
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
+  // #23658: OOM kills and memory stalls seen during this task.
+  Object.assign(out, containerMemoryFields());
   return out;
 }
 
@@ -7161,6 +7654,67 @@ function activeFixWorkerFor(msg) {
   return null;
 }
 
+const RED_CHECK_STATE = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE|STALE)$/;
+
+function queuedFixSkipReason(pr, readPR) {
+  const ciOnly = !pr.review_asks?.length && (pr.failing_checks?.length ||
+    /^(?:(?:optional-|required-)?check-failing(?::|$)|(?:check|status)-(?:failure|error|timed_out|cancelled|action_required|startup_failure|stale)$)/.test(pr.reason || ''));
+  if (!pr.head_sha && !ciOnly) return '';
+  const meta = readPR('view', ciOnly ? 'state,headRefOid,statusCheckRollup' : 'state,headRefOid');
+  if (meta.state === 'MERGED' || meta.state === 'CLOSED') return 'fix_pr_closed';
+  if (!meta.headRefOid || meta.state !== 'OPEN') return 'fix_pr_state_unverified';
+  if (pr.head_sha && meta.headRefOid.toLowerCase() !== pr.head_sha.toLowerCase()) return 'fix_pr_head_moved';
+  if (!ciOnly) return '';
+
+  const checks = meta.statusCheckRollup;
+  if (!Array.isArray(checks)) return 'fix_pr_state_unverified';
+  if (checks.some(c => RED_CHECK_STATE.test(c.conclusion || c.state))) return '';
+  if (checks.length < 100) return 'fix_pr_no_failing_checks';
+
+  // `pr view` only requests 100 contexts; `pr checks` paginates. Its result
+  // is a separate read, so confirm a red result still belongs to this head.
+  const all = readPR('checks', 'bucket');
+  if (!all.some(c => c.bucket === 'fail' || c.bucket === 'cancel')) return 'fix_pr_no_failing_checks';
+  return readPR('view', 'headRefOid').headRefOid === meta.headRefOid ? '' : 'fix_pr_head_moved';
+}
+
+// A queued assignment (including its prompt) is one unit. Return it to its
+// issuing hub rather than run any of its PRs on obsolete instructions.
+function declineObsoleteFix(task, hub) {
+  if (refuseOutOfScopeAssignment(hub, task)) return true;
+  if (task.forge && task.forge !== 'github') return false;
+  const targets = Array.isArray(task.fix_prs) && task.fix_prs.length ? task.fix_prs : [task];
+  const deadline = Date.now() + 5000; // Bound the whole batch, not each gh call.
+  for (const pr of targets) {
+    const host = process.env.GH_HOST || 'github.com';
+    const repoID = canonicalRepositoryID(`github/${task.host || host}/${pr.repo}`);
+    if (hub.repoScope != null && !hub.repoScope.includes(repoID)) {
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'out_of_contributor_scope' });
+      return true;
+    }
+    let reason;
+    try {
+      if (!repoID || (task.host && task.host !== host) || !/^[1-9]\d*$/.test(String(pr.number))) throw new Error();
+      reason = queuedFixSkipReason(pr, (cmd, fields) => {
+        const timeout = deadline - Date.now();
+        if (timeout <= 0) throw new Error();
+        return JSON.parse(execFileSync('gh', ['pr', cmd, String(pr.number), '--repo', pr.repo, '--json', fields], {
+          encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'],
+          env: task.github_token ? { ...process.env, GH_TOKEN: task.github_token } : process.env,
+        }));
+      });
+    } catch (_) {
+      reason = 'fix_pr_state_unverified';
+    }
+    if (reason) {
+      console.log(`Skipping queued fix-pr ${sanitizeHubText(pr.repo)}#${pr.number}: ${reason}`);
+      sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, repo: pr.repo, number: pr.number, reason });
+      return true;
+    }
+  }
+  return false;
+}
+
 // releaseHeldFixes dispatches held fixes whose PR no longer has an active
 // worker. With a primary running each goes through the interrupt path again;
 // otherwise it is deferred so it runs before the next `ready`.
@@ -7172,6 +7726,7 @@ function releaseHeldFixes(hub) {
     if (preemptingFix && fixPRsOverlap(preemptingFix, held.task)) continue;
     heldFixes.splice(heldFixes.indexOf(held), 1);
     if (currentTask) {
+      if (declineObsoleteFix(held.task, held.hub)) continue;
       handleFixPRInterrupt(held.task, held.hub);
     } else {
       deferredFixes.push(held);
@@ -7459,7 +8014,7 @@ function settlePreemptingFix(ok, reason) {
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
-      if (refuseOutOfScopeAssignment(next.hub, next.task)) continue;
+      if (declineObsoleteFix(next.task, next.hub)) continue;
       preemptInteractiveSession(next.task, next.hub);
       break;
     }
@@ -7485,14 +8040,16 @@ function settlePreemptingFix(ok, reason) {
 // of sending `ready`. Returns true when it took the slot.
 function startDeferredFix(hub, trigger) {
   if (currentTask) return false;
-  releaseHeldFixes(hub);
-  if (!deferredFixes.length) return false;
-  const next = deferredFixes.shift();
-  const target = next.hub || hub;
-  console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
-  // Re-enter the ordinary assignment path: the hub still owns the task.
-  handleMessage(JSON.stringify(next.task), target);
-  return true;
+  for (;;) {
+    releaseHeldFixes(hub);
+    const next = deferredFixes.shift();
+    if (!next) return false;
+    const target = next.hub || hub;
+    if (declineObsoleteFix(next.task, target)) continue;
+    console.log(`Running deferred fix-pr ${fixPRLabel(next.task)} before asking for new work (trigger=${trigger})`);
+    handleMessage(JSON.stringify(next.task), target);
+    return true;
+  }
 }
 
 // ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
@@ -8095,7 +8652,8 @@ function runHeadlessTask(task) {
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
-  headlessChild.on('close', (code, signal) => {
+  let routerFinalDone = false;
+  const onHeadlessClose = (code, signal) => {
     clearTimeout(timeout);
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
@@ -8119,6 +8677,15 @@ function runHeadlessTask(task) {
       return;
     }
     refreshDetectedModel();
+    // #23795: the terminal report is the one run history keeps, so wait for a
+    // fresh router read (bounded: 3s x 5 pages) before building it. Settled
+    // once, and the task is re-checked after the wait: a revoke may land in it.
+    if (!routerFinalDone && routerUsageEnabled()) {
+      routerFinalDone = true;
+      refreshRouterServedModel(effectiveModel(), { force: true }).then(
+        () => onHeadlessClose(code, signal), () => onHeadlessClose(code, signal));
+      return;
+    }
     const wasTimedOut = timedOut || signal === 'SIGKILL';
     const failed = spawnError || wasTimedOut || code !== 0 || signal;
     if (failed) {
@@ -8201,7 +8768,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -8216,7 +8783,8 @@ function runHeadlessTask(task) {
         requestWork(hubs[activeHubIndex], 'headless_task_complete');
       }
     });
-  });
+  };
+  headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
 }
 
 // A tmux pane can be left in bash's PS2 continuation state ("> ") when task
@@ -8870,6 +9438,11 @@ let taskPromptDelivered = false;
 // the verdict per-task: a verdict byte-identical to the one present at delivery
 // time is, by construction, not this task's statement.
 let deliveredVerdictBaseline = null;
+// The full wrapped block of that verdict (first line plus its terminal-wrapped
+// continuation lines). Two different verdicts can share an identical first
+// wrapped line, so the line alone cannot say whose verdict it is. null means
+// no block is known and the line alone decides, as before.
+let deliveredVerdictBaselineBlock = null;
 
 if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
   // Headless mode has no tmux pane to scrape for readiness. Each task spawns
@@ -9302,6 +9875,7 @@ function tmuxSendKeys(text) {
     // above the baseline and complete the next task on its first tick.
     const priorVerdict = detectHiveVerdict(deliveryBaselineLines, HIVE_VERDICT_TOKENS);
     deliveredVerdictBaseline = priorVerdict ? priorVerdict.line : null;
+    deliveredVerdictBaselineBlock = priorVerdict ? verdictBlockKey(deliveryBaselineLines, priorVerdict.line) : null;
     const MAX_SEND_RETRIES = 3;
     const RETRY_DELAY_MS = 10000;
     const beforeDeliveryFingerprint = paneFingerprint(capturePaneText());
@@ -10357,6 +10931,35 @@ function detectNoWorkVerdict(lines) {
   return verdict ? withoutPaneIndex(verdict) : null;
 }
 
+// verdictBlockKey joins the newest occurrence of a verdict line with the
+// terminal-wrapped lines under it, stopping at a blank line, a new bullet or
+// prompt glyph, an input-box border (agy's ──── divider, Claude's ╭─/│ box:
+// any box-drawing glyph), another verdict, or a small cap. The input box is
+// chrome that moves once the prompt is typed, so it must never join the key.
+// A verdict whose first wrapped line matches the previous task's still differs
+// here once it wraps onward.
+function verdictBlockKey(lines, line) {
+  if (!Array.isArray(lines) || typeof line !== 'string') return null;
+  const at = lines.lastIndexOf(line);
+  if (at < 0) return null;
+  const block = [line.trim()];
+  for (let i = at + 1; i < lines.length && block.length < 8; i++) {
+    const t = typeof lines[i] === 'string' ? lines[i].trim() : '';
+    if (!t || /^[•●>❯›$\u2500-\u257F]/.test(t) || isHiveVerdictLine(lines[i])) break;
+    block.push(t);
+  }
+  return block.join('\n');
+}
+
+// isStaleVerdict says whether `verdict` is the one already on the pane when the
+// current task's prompt was delivered (#5650): same first line AND, when the
+// baseline block is known, the same wrapped block (#23646).
+function isStaleVerdict(verdict, lines) {
+  if (!verdict || verdict.line !== deliveredVerdictBaseline) return false;
+  if (typeof deliveredVerdictBaselineBlock !== 'string') return true;
+  return verdictBlockKey(lines, verdict.line) === deliveredVerdictBaselineBlock;
+}
+
 // detectCompletionVerdict reports whether the agent SAID it finished (#5376).
 //
 // Every accepted verdict counts as "the agent declared this task over":
@@ -11234,6 +11837,159 @@ function resetAutonomyNudgeState() {
   autonomyNudgeSent = false;
 }
 
+// Container memory state (hivecommons/hive#23658), scoped to the CURRENT task.
+// The relay shares a cgroup with the agent CLI and everything it runs, and a
+// contributor container's memory.max is deliberately small with no swap
+// (Justfile contributor_memory_limit_gib, #22206). A command that does not fit
+// thrashes at the limit until the kernel OOM-kills it, which ends each freeze
+// in minutes, long before PANE_STALL_TIMEOUT_MS. Without this the relay saw
+// none of it: nothing in its log, nothing at the hub, and an agent that only
+// saw a failed command and ran it again. Each progress tick now reads the
+// cgroup's memory.events oom_kill counter and memory.pressure `full` line.
+const CGROUP_DIR = process.env.HIVE_CGROUP_DIR || '/sys/fs/cgroup';
+// memory.pressure `full avg60` (percent of wall time every task was stalled on
+// memory) at or above which a tick counts toward a sustained stall, and how
+// many consecutive such ticks make it sustained.
+const MEMORY_PRESSURE_FULL_PCT = Number(process.env.HIVE_MEMORY_PRESSURE_FULL_PCT) || 40;
+const MEMORY_PRESSURE_CONFIRM_TICKS = 2;
+// OOM kills within one task at which the task is ended as an environment
+// failure with failure_reason 'memory_limit' rather than left to thrash.
+const OOM_KILL_FAIL_THRESHOLD = Number(process.env.HIVE_OOM_KILL_FAIL_THRESHOLD) || 3;
+
+// readCgroupKeyedValue reads one `key value` line from a cgroup v2 flat-keyed
+// file such as memory.events. null when the file or the key is missing (cgroup
+// v1, no cgroup namespace, or a kernel without the counter).
+function readCgroupKeyedValue(file, key) {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, file), 'utf8'); } catch (_) { return null; }
+  for (const line of text.split('\n')) {
+    const [k, v] = line.trim().split(/\s+/);
+    if (k === key && /^\d+$/.test(v || '')) return Number(v);
+  }
+  return null;
+}
+
+function readCgroupOomKillCount() {
+  return readCgroupKeyedValue('memory.events', 'oom_kill');
+}
+
+// readCgroupMemoryFullAvg60 returns the `full avg60=` share from
+// memory.pressure, or null when PSI is unavailable.
+function readCgroupMemoryFullAvg60() {
+  let text;
+  try { text = fs.readFileSync(path.join(CGROUP_DIR, 'memory.pressure'), 'utf8'); } catch (_) { return null; }
+  const m = /^full\b.*\bavg60=([\d.]+)/m.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+// cgroupMemoryLimitText describes memory.max for a human, e.g. "4 GiB".
+function cgroupMemoryLimitText() {
+  let raw;
+  try { raw = fs.readFileSync(path.join(CGROUP_DIR, 'memory.max'), 'utf8').trim(); } catch (_) { raw = ''; }
+  if (!/^\d+$/.test(raw)) return 'container';
+  const gib = Number(raw) / (1024 * 1024 * 1024);
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`;
+}
+
+function oomKillNudgeMessage() {
+  return `hive relay: the kernel OOM-killed a process in this container because it ` +
+    `exceeded the ${cgroupMemoryLimitText()} memory limit; the command did not fail on its own. ` +
+    `Do not rerun that command (or a larger one) locally: push your change and let CI run ` +
+    `the build and tests.`;
+}
+
+let oomKillBaseline = null;
+let taskOomKills = 0;
+let oomKillNudgeSent = false;
+let memoryPressureTicks = 0;
+let memoryPressureReported = false;
+
+function resetContainerMemoryState() {
+  oomKillBaseline = readCgroupOomKillCount();
+  taskOomKills = 0;
+  oomKillNudgeSent = false;
+  memoryPressureTicks = 0;
+  memoryPressureReported = false;
+}
+
+// containerMemoryFields rides on every task_progress report (via
+// progressModelFields) once this task has seen an OOM kill or a sustained
+// memory stall, so the hub can show the contributor as memory-bound. Omitted
+// otherwise; an older hub ignores the fields.
+function containerMemoryFields() {
+  const out = {};
+  if (taskOomKills > 0) out.oom_kills = taskOomKills;
+  if (taskOomKills > 0 || memoryPressureReported) out.memory_bound = true;
+  return out;
+}
+
+// checkContainerMemory is called once per progress tick for the current task.
+// A rise in oom_kill is logged, reported to the hub, and (once per task) told
+// to the agent in the pane; a sustained `full` pressure stall is logged and
+// reported once per episode.
+function checkContainerMemory() {
+  if (!currentTask) return;
+  const count = readCgroupOomKillCount();
+  if (count !== null) {
+    if (oomKillBaseline === null || count < oomKillBaseline) oomKillBaseline = count;
+    const delta = count - oomKillBaseline - taskOomKills;
+    if (delta > 0) {
+      taskOomKills += delta;
+      const limit = cgroupMemoryLimitText();
+      console.warn(`Task ${currentTask.task_id}: the kernel OOM-killed ${delta} process(es) ` +
+        `in this container at the ${limit} memory limit (${taskOomKills} this task, ` +
+        `memory.events oom_kill=${count})`);
+      if (!oomKillNudgeSent && CONTRIBUTOR_MODE !== MODE_HEADLESS && !tmuxSessionHasAttachedClient()) {
+        oomKillNudgeSent = true;
+        try {
+          tmuxSendNudge(oomKillNudgeMessage());
+        } catch (e) {
+          console.error('Failed to tell the agent about the OOM kill:', e.message);
+        }
+      }
+      send({
+        type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+        status: 'working',
+        summary: `Container memory limit (${limit}) OOM-killed the agent's command ` +
+          `(${taskOomKills} this task)`,
+        ...progressModelFields(),
+      });
+      if (taskOomKills >= OOM_KILL_FAIL_THRESHOLD) {
+        // An agent that has already finished (fresh verdict, possibly still in
+        // the #7759 post-verdict review, or a CONFIRMED PR) is not failed for
+        // kills that land after the work is done: the tick's completion path
+        // ends it, exactly as the lease-expiry guard (#7662) does.
+        const { completionVerdict, prConfirmed } = paneTaskFinishedEvidence(captureTmuxLines(PR_SCAN_LINES));
+        if (completionVerdict || prConfirmed) {
+          console.warn(`Task ${currentTask.task_id}: ${taskOomKills} OOM kills reached the ` +
+            `${OOM_KILL_FAIL_THRESHOLD}-kill limit, but the agent has already finished ` +
+            `(${completionVerdict ? 'HIVE_VERDICT on the pane' : 'its PR is confirmed'}) — leaving it to complete`);
+        } else {
+          failCurrentTask(`the container's ${limit} memory limit OOM-killed the agent's commands ` +
+            `${taskOomKills} times in this task`, { kind: 'environment', failureReason: 'memory_limit' });
+          return;
+        }
+      }
+    }
+  }
+  const fullAvg60 = readCgroupMemoryFullAvg60();
+  if (fullAvg60 === null || fullAvg60 < MEMORY_PRESSURE_FULL_PCT) {
+    memoryPressureTicks = 0;
+    return;
+  }
+  memoryPressureTicks++;
+  if (memoryPressureTicks < MEMORY_PRESSURE_CONFIRM_TICKS || memoryPressureReported) return;
+  memoryPressureReported = true;
+  console.warn(`Task ${currentTask.task_id}: container is stalled on memory ` +
+    `(memory.pressure full avg60=${fullAvg60}%) at the ${cgroupMemoryLimitText()} limit`);
+  send({
+    type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+    status: 'working',
+    summary: `Container is stalled at its memory limit (memory.pressure full avg60=${fullAvg60}%)`,
+    ...progressModelFields(),
+  });
+}
+
 // Post-verdict review state (hivecommons/hive#7759), scoped to the CURRENT
 // task. Budget of exactly one: an advisor that reviews every turn will always
 // have something new to say, so the second HIVE_VERDICT is final no matter
@@ -11754,6 +12510,8 @@ function failCurrentTask(reason, opts) {
     failure_reason: failureReason,
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
+    // #23795: the router's resolved_model rides the terminal report too.
+    ...modelSourceFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -12156,7 +12914,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...usageFields() });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.
@@ -12259,6 +13017,9 @@ function startProgressReporting() {
   // task's spent budget, and the notes that were on its pane, say nothing
   // about this one.
   resetPostVerdictReviewState();
+  // And the container memory baseline (#23658): only OOM kills after this
+  // point belong to this task.
+  resetContainerMemoryState();
 
   armTaskProgressLease();
 
@@ -12300,8 +13061,9 @@ function verdictWatchTick() {
   // would only spend this verdict's one fast-path run on a no-op. Leave the
   // line unconsumed and glance again once the grace period is over.
   if (Date.now() - taskAssignedAt < TASK_GRACE_PERIOD_MS) return;
-  const paneVerdict = detectCompletionVerdict(captureTmuxLines(PR_SCAN_LINES));
-  if (!paneVerdict || paneVerdict.line === deliveredVerdictBaseline) return;
+  const watchLines = captureTmuxLines(PR_SCAN_LINES);
+  const paneVerdict = detectCompletionVerdict(watchLines);
+  if (!paneVerdict || isStaleVerdict(paneVerdict, watchLines)) return;
   if (paneVerdict.line === verdictFastPathLine) return;
   // #7907: a line the tick has seen but refused to judge yet (its settle has
   // not elapsed) is glanced at again next interval, not now. The line is
@@ -12339,6 +13101,35 @@ function armTaskProgressLease() {
   // outlives the task it bounds. Changing process-exit semantics is not part of
   // this fix.
   taskTimeoutHandle = setTimeout(onTaskProgressLeaseExpired, MAX_TASK_DURATION_MS);
+}
+
+// paneTaskFinishedEvidence reads, from one deep capture, the two findings that
+// say the current task is finished even though no completion has been sent
+// yet: a fresh HIVE_VERDICT attributed to THIS task (#5650 baseline; not on a
+// pane parked on an API error), and a PR resolveTaskPR() CONFIRMED as this
+// task's own. Shared by the paths that would otherwise fail the task as an
+// environment failure — progress-lease expiry (#7662) and repeated OOM kills
+// (#23658) — so neither hands a finished task back.
+function paneTaskFinishedEvidence(paneScanLines) {
+  // Same exclusion the tick loop applies: a pane parked on an API error has
+  // not completed, whatever verdict line sits above the error. classifyTmuxPane
+  // is the pure classifier; checkTmuxPaneState() is not used here because it
+  // re-captures the pane and can type into it (the goose retry).
+  const paneState = classifyTmuxPane(paneScanLines.join('\n'));
+  const apiErrorState = paneState === PANE_STATE_TRANSIENT_API_ERROR ||
+    paneState === PANE_STATE_UNKNOWN_API_ERROR ||
+    paneState === PANE_STATE_FATAL_API_ERROR;
+  const paneVerdict = apiErrorState ? null : detectCompletionVerdict(paneScanLines);
+  const completionVerdict = paneVerdict && !isStaleVerdict(paneVerdict, paneScanLines) ? paneVerdict : null;
+  const prFinding = resolveTaskPR(paneScanLines, {
+    task: currentTask,
+    repo: currentTask.repo,
+    taskId: currentTask.task_id,
+    taskStartedAt: taskAssignedAt,
+    contributorLogin: CONTRIBUTOR_LOGIN,
+  });
+  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  return { completionVerdict, prFinding, prConfirmed };
 }
 
 // onTaskProgressLeaseExpired runs when MAX_TASK_DURATION_MS elapsed with no
@@ -12408,24 +13199,7 @@ function onTaskProgressLeaseExpired() {
   // link, completion_signal so the run log records that no verdict ended it.
   const paneScanLines = captureTmuxLines(PR_SCAN_LINES);
   const tmuxLines = paneScanLines.slice(-TMUX_TAIL_LINES);
-  // Same exclusion the tick loop applies: a pane parked on an API error has
-  // not completed, whatever verdict line sits above the error. classifyTmuxPane
-  // is the pure classifier; checkTmuxPaneState() is not used here because it
-  // re-captures the pane and can type into it (the goose retry).
-  const leasePaneState = classifyTmuxPane(paneScanLines.join('\n'));
-  const leaseApiErrorState = leasePaneState === PANE_STATE_TRANSIENT_API_ERROR ||
-    leasePaneState === PANE_STATE_UNKNOWN_API_ERROR ||
-    leasePaneState === PANE_STATE_FATAL_API_ERROR;
-  const paneVerdict = leaseApiErrorState ? null : detectCompletionVerdict(paneScanLines);
-  const completionVerdict = paneVerdict && paneVerdict.line !== deliveredVerdictBaseline ? paneVerdict : null;
-  const prFinding = resolveTaskPR(paneScanLines, {
-    task: currentTask,
-    repo: currentTask.repo,
-    taskId: currentTask.task_id,
-    taskStartedAt: taskAssignedAt,
-    contributorLogin: CONTRIBUTOR_LOGIN,
-  });
-  const prConfirmed = !!(prFinding.url && prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_CONFIRMED);
+  const { completionVerdict, prFinding, prConfirmed } = paneTaskFinishedEvidence(paneScanLines);
   if (completionVerdict || prConfirmed) {
     const evidence = completionVerdict
       ? `HIVE_VERDICT: ${completionVerdict.verdict} is on the pane`
@@ -12831,6 +13605,12 @@ function progressTick() {
   // on the task_progress reports below.
   refreshDetectedModel();
 
+  // #23658: read the container's memory state before anything below can
+  // return, so an OOM kill is reported on whatever tick sees it. Repeated
+  // OOM kills end the task there, so stop this tick if it did.
+  checkContainerMemory();
+  if (!currentTask) return;
+
   try {
     // See probeCLIPresence(): this asks the PANE what it is running, rather than
     // grepping the whole process table for the backend's name — a scan the
@@ -12974,7 +13754,7 @@ function progressTick() {
   // Suppressing it does not strand the task: with no verdict the chrome-idle
   // grace below becomes the signal, precisely as it is for an agent that never
   // prints the sentinel at all.
-  const staleVerdict = !!paneVerdict && paneVerdict.line === deliveredVerdictBaseline;
+  const staleVerdict = !!paneVerdict && isStaleVerdict(paneVerdict, paneScanLines);
   if (staleVerdict) {
     console.warn(`Ignoring the HIVE_VERDICT line already on the pane when ${currentTask.task_id} was dispatched — it is the previous task's verdict, not this one's`);
   }
@@ -14082,8 +14862,13 @@ function handleMessage(data, hub) {
         const delayMs = backoff ? noWorkRetryDelayMs(hub.noWorkStreak) : TASK_UNAVAILABLE_RETRY_MS;
         const said = noWorkLogLine(hub, msg.reason, delayMs);
         if (said) {
+          // hivecommons/hive#23616: the hive counts the listed items each
+          // filter dropped; say so instead of only guessing at the causes.
+          hub.noWorkFiltered = normalizeFilteredCounts(msg.filtered);
           if (said.line) {
             console.log(said.line);
+            const why = describeFilteredCounts(hub.noWorkFiltered);
+            if (why) console.log(why);
             if (msg.message) console.log(sanitizeHubText(msg.message));
           }
           setQueueState(said.state);
@@ -14436,6 +15221,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     queueStatusRow,
     maybeAnnounceAllEmpty,
     describeHubCounts,
+    describeFilteredCounts,
     announceHubCounts,
     noWorkLogLine,
     relayQueueState,
@@ -14574,6 +15360,11 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     TASK_WORKSPACE_DIR,
     paneStalled,
     paneStallConfirmed,
+    readCgroupOomKillCount,
+    readCgroupMemoryFullAvg60,
+    containerMemoryFields,
+    OOM_KILL_FAIL_THRESHOLD,
+    MEMORY_PRESSURE_CONFIRM_TICKS,
     paneChangedSince,
     resetPaneStallClock,
     PANE_STALL_CONFIRM_TICKS,
@@ -14705,6 +15496,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getOmpDefaultFallback: () => ompDefaultFallback,
     // #7922: the omp credential-store gate behind getCLIState().
     ompProviderCredentialState,
+    ompProviderDefsFromYaml,
     ompConfiguredProviderBlocked,
     advisorFields,
     // omp prewalk planner + executor (hivecommons/hive#21253).
@@ -14751,7 +15543,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getPromptDeliveryFingerprint: () => promptDeliveryFingerprint,
     setPromptDeliveryFingerprint: (v) => { promptDeliveryFingerprint = v; },
     getDeliveredVerdictBaseline: () => deliveredVerdictBaseline,
-    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; },
+    setDeliveredVerdictBaseline: (v) => { deliveredVerdictBaseline = v; deliveredVerdictBaselineBlock = null; },
+    setDeliveredVerdictBaselineBlock: (v) => { deliveredVerdictBaselineBlock = v; },
     setTasksCompletedCount: (v) => { tasksCompletedCount = v; },
     getTasksCompletedCount: () => tasksCompletedCount,
     setLastResetAtCount: (v) => { lastResetAtCount = v; },
@@ -14764,6 +15557,12 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     __setConsoleStartupPhase: (v) => { consoleStartupPhase = !!v; },
     // Task-start stamp the usage sum scopes its transcript reads to (#22331).
     setCurrentTaskStartedAt: (v) => { currentTaskStartedAt = v; },
+    // #23795: the opt-in router request-log adapter.
+    ROUTER_USAGE_ADAPTERS,
+    routerUsageEntries,
+    routerUsageServedModel,
+    refreshRouterServedModel,
+    __resetRouterUsage: () => { routerUsageLastAt = 0; routerUsageLastTask = ''; routerUsageInFlight = null; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
     FIX_PR_KIND,
     FIX_PR_DONE_MARKER,
@@ -14866,6 +15665,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // Every PR URL on the pane, ranked for verification (hivecommons/hive#7789).
     detectPRURLs,
     isHiveVerdictLine,
+    verdictBlockKey,
     // PR attribution (kubestellar/hive#6662). prAttributionEvidence is the pure
     // rule set and is where the interesting cases live; resolveTaskPR is the
     // wiring, exercised through a stubbed gh.

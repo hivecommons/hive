@@ -130,6 +130,16 @@ type ReadyQueueItem struct {
 	// Empty when the operator held with no note, so the badge falls back to its
 	// generic text. omitempty so a hold without a reason is byte-for-byte unchanged.
 	HeldReason string `json:"held_reason,omitempty"`
+	// NotOfferedReason, NotOfferedDetail and NotOfferedUntil are set per
+	// VIEWER (hivecommons/hive#23728) on a row the assigner would refuse the
+	// signed-in contributor for a hold of their own: a failure streak, a
+	// fork-push hold, a reclaim cooldown, a contributor cool-off or a yank
+	// self-exclusion. Reason is the code, Detail the plain words, Until the
+	// RFC 3339 end of the hold when known. Such rows sort behind the rows the
+	// viewer can be given. Never set on the shared/anonymous snapshot.
+	NotOfferedReason string `json:"not_offered_reason,omitempty"`
+	NotOfferedDetail string `json:"not_offered_detail,omitempty"`
+	NotOfferedUntil  string `json:"not_offered_until,omitempty"`
 }
 
 // identityKey returns the canonical identity this row is matched by. It prefers
@@ -744,6 +754,8 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 	// the hello frame's queue and withheld collections come from the same sweep.
 	scope := s.convergenceWithheldScope()
 	snap := s.contributeHub.admissionQueueSnapshot(readyQueueDefaultLimit, scope)
+	// #23728: a signed-in contributor's hello marks the rows not offered to them.
+	snap.queue = s.markQueueForViewer(r, snap.queue)
 	hello := sseEvent{
 		Type:   "hello",
 		Replay: replay,

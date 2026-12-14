@@ -114,7 +114,10 @@ func TestResolveReasoningEffort(t *testing.T) {
 		{"agy", "gemini-pro", "", AgyDefaultEffort},
 		{"agy", "gemini-pro-high", "", "high"},
 		{"agy", "gemini-pro", "medium", "medium"},
-		{"agy", "gemini-pro", "xhigh", AgyDefaultEffort},
+		{"agy", "gemini-pro", "xhigh", "xhigh"},
+		{"agy", "gemini-pro-high", "xhigh", "high"},
+		{"agy", "gemini-pro-orchestrator-neon", "high", ""},
+		{"agy", "gemini-pro-orchestrator", "", ""},
 		{"agy", "", "high", ""},
 		{"codex", "o3", "xhigh", "xhigh"},
 		{"codex", "o3", "", ""},
@@ -128,7 +131,12 @@ func TestResolveReasoningEffort(t *testing.T) {
 			t.Errorf("ResolveReasoningEffort(%q, %q, %q) = %q, want %q", tc.backend, tc.model, tc.configured, got, tc.want)
 		}
 	}
-	if AgyLaunchEffort("x", "low") != "low" || AgyLaunchEffort("x-medium", "") != "medium" {
-		t.Fatal("AgyLaunchEffort: configured effort must win, then the model suffix")
+	// Suffixed and Orchestrator ids get no --effort at all; the configured
+	// effort only applies to an unsuffixed id.
+	if AgyLaunchEffort("x", "low") != "low" || AgyLaunchEffort("x", "") != AgyDefaultEffort {
+		t.Fatal("AgyLaunchEffort: an unsuffixed id takes the configured effort, else the default")
+	}
+	if AgyLaunchEffort("x-medium", "low") != "" || AgyLaunchEffort("gemini-pro-orchestrator", "high") != "" {
+		t.Fatal("AgyLaunchEffort: a suffixed or Orchestrator id must send no --effort")
 	}
 }

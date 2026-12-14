@@ -171,6 +171,24 @@ func (u *urlHealthState) criticalEvaluation(hiveID string, active bool) int {
 	return u.criticalEvaluations[hiveID]
 }
 
+// publicReachability returns, for every hive the hub has probed, whether its
+// public URL currently counts as reachable from the hub. A hive is unreachable
+// once it has failed urlUnreachableMinFailures consecutive probes, the same
+// threshold the unreachable alert uses, so a single blip never hides a hive.
+// Hives with no probe result are absent: unknown is never read as unreachable.
+// Nil-safe; takes only the leaf lock, so call it before acquiring s.mu.
+func (u *urlHealthState) publicReachability() map[string]bool {
+	if u == nil {
+		return nil
+	}
+	failures, statuses := u.snapshot()
+	out := make(map[string]bool, len(statuses))
+	for id := range statuses {
+		out[id] = failures[id] < urlUnreachableMinFailures
+	}
+	return out
+}
+
 // clusterOutage reports whether a cluster's failures should be rolled up into
 // a single outage rather than alerted per hive. Requires both a minimum
 // cluster size and a majority of its probed hives failing.

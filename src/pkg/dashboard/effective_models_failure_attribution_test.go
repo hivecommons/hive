@@ -29,6 +29,7 @@ func TestNormalizeTaskFailureReason(t *testing.T) {
 		"provider_5xx":               TaskFailureReasonProvider5xx,
 		"idle_timeout":               TaskFailureReasonIdleTimeout,
 		"container_or_toolchain":     TaskFailureReasonContainerOrToolchain,
+		"memory_limit":               TaskFailureReasonMemoryLimit,
 		// Case and surrounding space must not demote a real code over a
 		// cosmetic difference, mirroring NormalizeTaskFailureKind.
 		"  Auth_Required  ": TaskFailureReasonAuthRequired,

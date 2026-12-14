@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/spekmarker"
 )
 
@@ -60,7 +61,9 @@ func (s *Server) linkSessionBlockedBy(ctx context.Context, gh sessionPublishClie
 // carry: kind/feature, the admission label that sends trusted operator work
 // straight to stage/010-actionable, and the configured labels the repository
 // has. A feature publish never puts proposal, kind/design, hold or an epic
-// label on the work (hivecommons/hive#23578).
+// label on the work (hivecommons/hive#23578); the only hold it adds is the
+// one a dependent child wears until its blocked-by links exist
+// (linkSessionChildBlockers, hivecommons/hive#23694).
 func featurePublishLabels(configured []string) []string {
 	labels := []string{"kind/feature", "triage/accepted"}
 	seen := map[string]bool{"kind/feature": true, "triage/accepted": true}
@@ -88,14 +91,14 @@ func featurePublishLabels(configured []string) []string {
 func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishClient, repo string, res sessionPublishResult, plan sessionPublishPlan, configured []string, entry, note string) (sessionPublishResult, error) {
 	res.Kind = plan.Kind
 	labels := featurePublishLabels(configured)
-	title := featureIssueTitle(plan.RFC.Title)
+	title := spekFeatureIssueTitle(plan.RFC.Title)
 
 	if len(plan.Tasks) <= 1 {
 		body, err := featureSingleIssueBody(plan.RFC.Body, plan.Tasks)
 		if err != nil {
 			return res, err
 		}
-		parent, err := s.publishSessionIssue(ctx, gh, repo, title, body+"\n\n---\n"+note, entry, labels, true)
+		parent, err := s.publishSessionIssue(ctx, gh, repo, title, featureCredited(body+"\n\n---\n"+note), entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing the feature issue: %w", err)
 		}
@@ -107,37 +110,196 @@ func (s *Server) publishSessionFeature(ctx context.Context, gh sessionPublishCli
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, title, plan.RFC.Body+"\n\n"+planBlock+"\n\n---\n"+note, entry, labels, true)
+	// The separate directive goes on the root: the scheduler reads a family's
+	// grouping from the root body (scheduler/workbundle.go), so every task
+	// gets its own PR (hivecommons/hive#23697).
+	parentBody := featureCredited(plan.RFC.Body + "\n\n" + planBlock + "\n\n" + github.BundleDirectiveMarker(github.BundleDirectiveSeparate) + "\n\n---\n" + note)
+	parent, found, err := s.reuseSessionFeatureParent(ctx, gh, repo, title, plan, parentBody, entry)
 	if err != nil {
-		return res, fmt.Errorf("filing the feature issue: %w", err)
+		return res, err
+	}
+	if !found {
+		if parent, err = s.publishSessionIssue(ctx, gh, repo, title, parentBody, entry, labels); err != nil {
+			return res, fmt.Errorf("filing the feature issue: %w", err)
+		}
 	}
 	res.RFC = &parent
 
 	ordered := spekmarker.OrderPlanTasks(plan.Tasks)
+	// Whatever was filed, even when a later child fails, is listed on the
+	// parent so the checklist ticker can tick it (hivecommons/hive#23696).
+	defer func() { s.listSessionFeatureChildren(ctx, gh, repo, title, parent, plan.Tasks, ordered, res.Children) }()
 	byID := make(map[string]int, len(ordered))
 	for i, task := range ordered {
 		byID[task.ID] = i
 	}
 	blob := featureChildMarker(plan.RFC.Body)
-	children := make([]sessionPublishIssue, 0, len(ordered))
 	for i, task := range ordered {
+		// ordered puts every task after the tasks it depends on, so its
+		// blockers are already filed.
+		var blockers []int
+		for _, dep := range task.DependsOn {
+			if idx, ok := byID[dep]; ok && idx < i {
+				blockers = append(blockers, idx)
+			}
+		}
+		childLabels := labels
+		if len(blockers) > 0 {
+			// A dependent task is filed held, so it is never offered in the
+			// window before its blocked-by links exist (hivecommons/hive#23694).
+			childLabels = append(append([]string(nil), labels...), sessionPublishHoldLabel)
+		}
 		body := featureChildBody(task, parent.Number, blob, note)
-		child, err := s.publishSessionIssue(ctx, gh, repo, task.Title, body, entry, labels, true)
+		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(task.Title, task.ID), body, entry, childLabels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(ordered), err)
 		}
 		child = s.linkSessionChild(ctx, gh, repo, parent.Number, child)
+		child = s.linkSessionChildBlockers(ctx, gh, repo, child, blockers, res.Children)
 		res.Children = append(res.Children, child)
-		var blockedBy []int
-		for _, dep := range task.DependsOn {
-			if idx, ok := byID[dep]; ok && idx != i {
-				blockedBy = append(blockedBy, idx)
-			}
-		}
-		children = append(children, sessionPublishIssue{Title: task.Title, BlockedBy: blockedBy})
 	}
-	s.linkSessionBlockedBy(ctx, gh, repo, children, res.Children)
 	return res, nil
+}
+
+// sessionPublishHoldLabel is the label a dependent feature child is filed
+// with until its blocked-by links exist; github.HasHoldLabel honours it.
+const sessionPublishHoldLabel = "hold"
+
+// linkSessionChildBlockers links child as blocked by each already filed
+// child at blockers (indexes into filed) as soon as child exists, before the
+// next child is filed (hivecommons/hive#23694). A new child was filed with
+// `hold`; it comes off only once every edge exists, so a dependent task is
+// never offered before its blockers, and a failed edge leaves it held
+// (Held) and reports the failure. Publishing again reuses the same issue
+// and links only the edges it is still missing; a reused issue's labels are
+// never changed, because its hold cannot be told from one a person added.
+func (s *Server) linkSessionChildBlockers(ctx context.Context, gh sessionPublishClient, repo string, child sessionPublishedIssue, blockers []int, filed []sessionPublishedIssue) sessionPublishedIssue {
+	if len(blockers) == 0 {
+		return child
+	}
+	have := map[int]bool{}
+	complete := true
+	if child.Existed {
+		numbers, err := gh.IssueBlockedByNumbers(ctx, repo, child.Number)
+		if err != nil {
+			child.BlockedByErrors = append(child.BlockedByErrors, "reading its blocked-by links: "+redactTokens(err.Error()))
+			child.Held = github.HasHoldLabel(child.labels)
+			return child
+		}
+		for _, n := range numbers {
+			have[n] = true
+		}
+	}
+	for _, b := range blockers {
+		if b < 0 || b >= len(filed) {
+			complete = false
+			continue
+		}
+		blocker := filed[b]
+		if have[blocker.Number] {
+			child.BlockedByLinked = append(child.BlockedByLinked, blocker.Number)
+			continue
+		}
+		if blocker.id <= 0 {
+			child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("#%d: GitHub returned no issue id to link", blocker.Number))
+			complete = false
+			continue
+		}
+		if err := gh.AddBlockedBy(ctx, repo, child.Number, blocker.id); err != nil {
+			child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("#%d: %s", blocker.Number, redactTokens(err.Error())))
+			complete = false
+			continue
+		}
+		child.BlockedByLinked = append(child.BlockedByLinked, blocker.Number)
+	}
+	if child.Existed {
+		child.Held = github.HasHoldLabel(child.labels)
+		return child
+	}
+	if !complete {
+		child.Held = true
+		return child
+	}
+	if err := gh.RemoveLabel(ctx, repo, child.Number, sessionPublishHoldLabel); err != nil { // writeback:solicited the session creator published this feature from the dashboard; release its hold once every blocked-by link exists
+		child.BlockedByErrors = append(child.BlockedByErrors, fmt.Sprintf("taking off %s: %s", sessionPublishHoldLabel, redactTokens(err.Error())))
+		child.Held = true
+	}
+	return child
+}
+
+// reuseSessionFeatureParent finds the open feature issue an earlier publish
+// filed for the plan's artifact, whatever its title is now, before anything
+// is filed (hivecommons/hive#23703). An unchanged plan reuses it, so a retry
+// completes the same family. A changed plan rewrites it in place while
+// nothing is filed beneath it, and is refused (409) once children exist: the
+// old tasks are never silently mixed with the new ones. An open RFC for the
+// same spec is not turned into a feature issue. found is false when there
+// is no such issue.
+func (s *Server) reuseSessionFeatureParent(ctx context.Context, gh sessionPublishClient, repo, title string, plan sessionPublishPlan, body, entry string) (sessionPublishedIssue, bool, error) {
+	m, ok := spekmarker.Parse(plan.RFC.Body)
+	if !ok || !m.IsUmbrella() {
+		return sessionPublishedIssue{}, false, nil
+	}
+	existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
+	if err != nil {
+		return sessionPublishedIssue{}, false, fmt.Errorf("checking for an existing feature issue for artifact %s: %w", m.ArtifactID, err)
+	}
+	if !found {
+		return sessionPublishedIssue{}, false, nil
+	}
+	if spekHasRFCPrefix(spekUntaggedTitle(existing.Title)) {
+		return sessionPublishedIssue{}, false, fmt.Errorf("%w: RFC #%d for this spec is still open; approve or close it before publishing the spec as a feature", errSessionPublishIdentityConflict, existing.Number)
+	}
+	existingPlan, hasPlan, parseErr := spekmarker.ParsePlan(existing.Body)
+	if parseErr != nil || !hasPlan || !spekmarker.PlansEqual(existingPlan, plan.Tasks) {
+		if existing.HasFiledChildren {
+			return sessionPublishedIssue{}, false, fmt.Errorf("%w: feature issue #%d already has filed children and the plan has changed; change the plan on #%d or publish the revision as a new spec", errSessionPublishPlanLocked, existing.Number, existing.Number)
+		}
+		if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, title, body); err != nil {
+			return sessionPublishedIssue{}, false, fmt.Errorf("updating feature issue #%d: %w", existing.Number, err)
+		}
+	}
+	s.postSessionPublishNote(ctx, gh, repo, existing.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
+	return sessionPublishedIssue{Number: existing.Number, URL: existing.URL, Existed: true, id: existing.ID}, true, nil
+}
+
+// listSessionFeatureChildren writes the children a feature publish filed into
+// the new parent's Children checklist as `- [ ] #N — Title`, against the
+// parent body as GitHub stored it (hivecommons/hive#23696). children are the
+// filed results in the order of ordered. A reused parent is always this
+// spec's own (checkSessionPublishReuse, reuseSessionFeatureParent), so a
+// retry lists the children it filed too. A failure is logged without failing
+// the publish: every child is already filed and linked.
+func (s *Server) listSessionFeatureChildren(ctx context.Context, gh sessionPublishClient, repo, title string, parent sessionPublishedIssue, tasks, ordered []spekmarker.PlanTask, children []sessionPublishedIssue) {
+	if parent.Number <= 0 {
+		return
+	}
+	filed := map[string]int{}
+	for i, child := range children {
+		if i < len(ordered) && child.Number > 0 && (!child.Existed || child.Linked) {
+			filed[ordered[i].ID] = child.Number
+		}
+	}
+	if len(filed) == 0 {
+		return
+	}
+	warn := func(msg string, err error) {
+		if s.logger != nil {
+			s.logger.Warn(msg, "repo", repo, "issue", parent.Number, "error", err)
+		}
+	}
+	current, err := gh.ReadIssueSnapshot(ctx, repo, parent.Number)
+	if err != nil {
+		warn("sessions: publish could not read the feature issue to list its children", err)
+		return
+	}
+	body := github.SpekChildrenChecklist(current.Body, tasks, filed)
+	if body == current.Body {
+		return
+	}
+	if err := gh.EditSessionPublishRFC(ctx, repo, parent.Number, title, body); err != nil {
+		warn("sessions: publish could not list the children on the feature issue", err)
+	}
 }
 
 // featureIssueTitle drops an RFC title prefix so a feature issue reads as
@@ -161,6 +323,41 @@ func featureIssueTitle(title string) string {
 			return t
 		}
 	}
+}
+
+// spekUntaggedTitle is title without the leading `[spektacular]` and task-id
+// tags spekmarker.IssueTitle drops, so an already tagged title can be given
+// the prefix its kind needs before it is tagged again.
+func spekUntaggedTitle(title string) string {
+	return strings.TrimSpace(strings.TrimPrefix(spekmarker.IssueTitle(title), "["+spekmarker.TitleTag+"]"))
+}
+
+// spekHasRFCPrefix reports whether title (untagged) opens with `RFC:` or
+// `[RFC]`, optionally after a 📝, the prefixes the stage engine reads as an
+// RFC (github.isRFCTitle).
+func spekHasRFCPrefix(title string) bool {
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(title), "📝")))
+	return strings.HasPrefix(lower, "rfc:") || strings.HasPrefix(lower, "[rfc]")
+}
+
+// spekFeatureIssueTitle is the title a feature publish files: the work title
+// with any RFC prefix dropped, even behind an existing `[spektacular]` tag,
+// then tagged once (hivecommons/hive#23706).
+func spekFeatureIssueTitle(title string) string {
+	return spekmarker.IssueTitle(featureIssueTitle(spekUntaggedTitle(title)))
+}
+
+// spekRFCIssueTitle is the title an RFC publish files: tagged once, with an
+// `RFC: ` prefix added when the title has none, so an RFC published from a
+// session whose hand-over was written as a feature still reads as an RFC
+// and is staged for discussion (hivecommons/hive#23706). A title that already
+// opens with an RFC prefix is kept as written.
+func spekRFCIssueTitle(title string) string {
+	rest := spekUntaggedTitle(title)
+	if rest == "" || spekHasRFCPrefix(rest) {
+		return spekmarker.IssueTitle(title)
+	}
+	return spekmarker.IssueTitle("RFC: " + rest)
 }
 
 // featureSingleIssueBody renders a one-task (or plan-less) feature issue: the
@@ -230,16 +427,29 @@ func featureChildBody(task spekmarker.PlanTask, parentNumber int, blob, note str
 	b.WriteString("\n\nPart of #")
 	b.WriteString(strconv.Itoa(parentNumber))
 	b.WriteString(".\n\n<!-- hive:bundle separate -->")
-	if blob != "" {
+	if marker := featureTaskMarker(blob, task.ID); marker != "" {
 		b.WriteString("\n\n")
-		b.WriteString(featureTaskMarker(blob, task.ID))
+		b.WriteString(marker)
 	}
 	b.WriteString("\n\n---\n")
 	b.WriteString(note)
-	return b.String()
+	return featureCredited(b.String())
 }
 
-// featureTaskMarker rewrites a child marker's task= to id.
+// featureCredited credits Spektacular on a feature issue the hive generated
+// from a published spec, the same producer credit an approved RFC's
+// children carry (spekRFCChildBody, hivecommons/hive#23629, #23705). The
+// session's own text cannot carry a credit marker: every comment opener in
+// it was escaped before this point.
+func featureCredited(body string) string {
+	return github.WithCredit(body, github.CreditSpektacular)
+}
+
+// featureTaskMarker rewrites a child marker's task= to id. It returns ""
+// when the marker cannot carry id, never the placeholder task=spec: a child
+// must not claim another task's identity (hivecommons/hive#23701).
+// crux.ValidateUserSessionPublishPlan refuses such ids before anything is
+// filed, so "" only guards against a caller that skipped validation.
 func featureTaskMarker(childMarker, id string) string {
 	if m, ok := spekmarker.Parse(childMarker); ok {
 		m.Task = id
@@ -247,5 +457,5 @@ func featureTaskMarker(childMarker, id string) string {
 			return out
 		}
 	}
-	return childMarker
+	return ""
 }

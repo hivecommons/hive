@@ -1267,6 +1267,15 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// adopted in place without syncing the base (hivecommons/hive#22751).
 		headEditsWorkflows := err != nil || fence == contributorLaneReasonWorkflowPath
 		canPushInPlace = c.canAdoptInPlace(ctx, obs, headEditsWorkflows)
+		if canPushInPlace && adoptionFromFork(obs) && personPRGuardRefusesInPlace(obs, policy, appLogin) {
+			// maintainer_can_modify lets the App push, but the person's-PR
+			// guard refuses every hive lane push to this branch, so the
+			// fixer could never land the fix it would be routed
+			// (hivecommons/hive#23636). Not adopted in place: the fork
+			// path below leaves it with its author and the maintainer ask.
+			c.info("stage labels: fork PR is a person's PR without merge-method/merge; the person's-PR guard would refuse the fixer, not adopting in place", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head_repo", obs.HeadRepo, "head", obs.HeadSHA)
+			canPushInPlace = false
+		}
 	}
 	dcoRehome := adoptionNeedsDCORehome(obs, canPushInPlace, hiveAuthoredPR(obs, policy, appLogin))
 	if !requested && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
@@ -2409,6 +2418,19 @@ const adoptStallForkRehomeRefused = stagelabels.AdoptBlockedForkRehomeRefused
 // an in-place adoption on the fork's own branch stays a fork run.
 func adoptionFromFork(obs stageObservation) bool {
 	return !strings.EqualFold(strings.TrimSpace(obs.HeadRepo), obs.Owner+"/"+obs.Repo)
+}
+
+// personPRGuardRefusesInPlace reports whether the person's-PR push guard
+// (src/crux/proxy/push_person_pr.go and pkg/github person_pr_head.go,
+// hivecommons/hive#19545) would refuse a hive lane's push to the PR's head
+// branch: the PR was opened by an account that is not one of the hive's
+// own and does not carry merge-method/merge. An in-place adoption is not
+// an exemption, so such a PR adopted in place could never take the
+// fixer's push (hivecommons/hive#23636). It is a variable only so this
+// package's older in-place adoption tests, whose fixtures predate the
+// rule, can run without it; the rule's own tests restore it.
+var personPRGuardRefusesInPlace = func(obs stageObservation, policy StageLabelPolicy, appLogin string) bool {
+	return !hiveAuthoredPR(obs, policy, appLogin) && !stagelabels.HasMergeCommitLabel(obs.Labels)
 }
 
 // canPushToPRBranch reports whether the App can push to the PR's head: a

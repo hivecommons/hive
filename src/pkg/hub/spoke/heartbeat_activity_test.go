@@ -67,6 +67,34 @@ func TestAgentActivityForRidesPauseProvenance(t *testing.T) {
 	}
 }
 
+// The hub MCP fleet_health model field (#23448): the spoke reports each
+// agent's effective model on the heartbeat, with the same precedence the
+// launch path uses — a runtime override wins, then a pinned model, then
+// the configured model — and NewAgentSummary carries it onto the wire.
+func TestAgentActivityForCarriesEffectiveModel(t *testing.T) {
+	cfg := activityTestConfig()
+	mgr := cruxtest.NewRuntime(cfg.Agents, activityTestLogger(), crux.ProjectContext{})
+	cases := []struct {
+		name string
+		proc *crux.Process
+		want string
+	}{
+		{"config", &crux.Process{Config: config.AgentConfig{Model: "claude-config-model"}}, "claude-config-model"},
+		{"pinned", &crux.Process{Config: config.AgentConfig{Model: "claude-config-model"}, PinnedModel: "claude-pinned-model"}, "claude-pinned-model"},
+		{"override wins", &crux.Process{Config: config.AgentConfig{Model: "claude-config-model"}, PinnedModel: "claude-pinned-model", ModelOverride: "claude-override-model"}, "claude-override-model"},
+		{"unset", &crux.Process{}, ""},
+	}
+	for _, tc := range cases {
+		act := AgentActivityFor(mgr, cfg, governor.State{}, "busy", "scanner", tc.proc, nil)
+		if act.Model != tc.want {
+			t.Errorf("%s: Model = %q, want %q", tc.name, act.Model, tc.want)
+		}
+		if got := NewAgentSummary("scanner", "running", "", act).Model; got != tc.want {
+			t.Errorf("%s: summary Model = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestAgentActivityForExpectedActiveHonorsOnDemandPack(t *testing.T) {
 	cfg := activityTestConfig()
 	mgr := cruxtest.NewRuntime(cfg.Agents, activityTestLogger(), crux.ProjectContext{})

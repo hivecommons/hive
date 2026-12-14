@@ -45,6 +45,12 @@ type spekReleaseServer struct {
 	created   []int
 	rfcEdits  int
 	requests  int
+	// repoLabels are the labels GET /repos/o/r/labels lists.
+	repoLabels []string
+	// failBlockedBy makes that many blocked-by POSTs fail with 422.
+	failBlockedBy int
+	// blockedByPosts counts blocked-by POSTs that succeeded.
+	blockedByPosts int
 }
 
 func newSpekReleaseServer(t *testing.T) *spekReleaseServer {
@@ -95,6 +101,12 @@ func (s *spekReleaseServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, prefix), "/")
 	switch {
+	case len(parts) == 1 && parts[0] == "labels" && r.Method == http.MethodGet:
+		out := []map[string]any{}
+		for _, l := range s.repoLabels {
+			out = append(out, map[string]any{"name": l})
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	case parts[0] == "labels":
 		_ = json.NewEncoder(w).Encode(map[string]any{"name": strings.Join(parts[1:], "/")})
 	case len(parts) == 1 && parts[0] == "issues" && r.Method == http.MethodGet:
@@ -111,12 +123,13 @@ func (s *spekReleaseServer) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(out)
 	case len(parts) == 1 && parts[0] == "issues" && r.Method == http.MethodPost:
 		var req struct {
-			Title string `json:"title"`
-			Body  string `json:"body"`
+			Title  string   `json:"title"`
+			Body   string   `json:"body"`
+			Labels []string `json:"labels"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		s.next++
-		is := &spekFakeIssue{Number: s.next, ID: int64(s.next) * 1000, Title: req.Title, Body: req.Body, State: "open", Author: spekReleaseBot}
+		is := &spekFakeIssue{Number: s.next, ID: int64(s.next) * 1000, Title: req.Title, Body: req.Body, State: "open", Labels: req.Labels, Author: spekReleaseBot}
 		s.issues[is.Number] = is
 		s.created = append(s.created, is.Number)
 		w.WriteHeader(http.StatusCreated)
@@ -157,12 +170,27 @@ func (s *spekReleaseServer) serve(w http.ResponseWriter, r *http.Request) {
 			s.subs[n] = append(s.subs[n], s.numberOfID(req.SubIssueID))
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(s.json(is))
+		case len(parts) == 4 && parts[2] == "dependencies" && parts[3] == "blocked_by" && r.Method == http.MethodGet:
+			out := []map[string]any{}
+			for _, id := range s.blockedBy[n] {
+				if b, ok := s.issues[s.numberOfID(id)]; ok {
+					out = append(out, s.json(b))
+				}
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case len(parts) == 4 && parts[2] == "dependencies" && parts[3] == "blocked_by" && r.Method == http.MethodPost:
+			if s.failBlockedBy > 0 {
+				s.failBlockedBy--
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "dependency write refused"})
+				return
+			}
 			var req struct {
 				IssueID int64 `json:"issue_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			s.blockedBy[n] = append(s.blockedBy[n], req.IssueID)
+			s.blockedByPosts++
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(s.json(is))
 		default:
@@ -261,6 +289,9 @@ func TestReleaseSpekRFCs_DiamondFilesChildrenInOrder(t *testing.T) {
 		if parentRepo, p := ParseParentMarkerRef(s.issues[n].Body); p != spekReleaseRFC || parentRepo != "" {
 			t.Fatalf("child #%d parent marker = %q#%d, want #%d", n, parentRepo, p, spekReleaseRFC)
 		}
+		if got := ParseCreditMarker(s.issues[n].Body); len(got) != 1 || got[0] != CreditSpektacular {
+			t.Fatalf("child #%d credit = %v, want [spektacular]", n, got)
+		}
 	}
 	if len(byTask) != 4 {
 		t.Fatalf("children by task = %v, want a, b, c, d once each", byTask)
@@ -287,6 +318,9 @@ func TestReleaseSpekRFCs_DiamondFilesChildrenInOrder(t *testing.T) {
 				t.Fatalf("task %s blocked by ids %v, want %v", task, got, want)
 			}
 		}
+	}
+	if got := s.issues[byTask["a"]].Title; got != "[spektacular] Task A" {
+		t.Fatalf("task a's child title = %q, want the readable [spektacular] tag", got)
 	}
 	if !strings.Contains(s.issues[byTask["b"]].Body, "- [ ] B works") {
 		t.Fatalf("task b's child body lost its acceptance criteria: %q", s.issues[byTask["b"]].Body)

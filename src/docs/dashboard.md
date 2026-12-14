@@ -161,7 +161,24 @@ canonical widget source with this hive's origin, a freshly minted read-only
 widget token and the skin choice baked in, shown in the dashboard's in-app
 export viewer to copy into `~/Library/Application Support/Übersicht/widgets/`.
 Minting rotates the hive's single widget token, so a previously exported
-widget stops updating until it is re-exported. The same endpoint
+widget stops updating until it is re-exported.
+
+An installed Übersicht widget keeps itself current without a re-export or a
+manual re-copy. On start and at most once a day it fetches its own latest
+source from `GET /api/widget/source/<name>` with the same read-only widget
+token, compares the release digest in the `X-Hive-Widget-Version` header with
+the `hive-widget-version` marker in its file, and, only when they differ,
+carries its configuration block (`HIVE_URL`, `WIDGET_TOKEN`, `SKIN_MODE`,
+`POSITION`, `STORAGE_KEY`, and `PANELS` where the widget has it) into the new
+source, writes a `.bak` beside the file and atomically replaces it. Übersicht
+watches the widget directory and reloads the changed file. A file that does
+not carry the widget's `hive-widget-name` marker, or the original shipped
+header line for an install made before the updater existed (which migrates
+once), is never touched, so a hand-edited widget is left alone. The update is
+fail-safe: any fetch, parse or write error leaves the installed file as it is.
+Set `AUTOUPDATE = false` in the widget's Auto-update block to opt out. The
+source endpoint is read-only and token-admitted like the panel endpoints; an
+unknown widget name is a 404. The same endpoint
 (`GET /api/widget/export`) produces one widget per panel
 (`?per_panel=1`, panels `governor`, `agents`, `repos`) and a pinned skin
 (`?skin=<owner>/<slug>[@version]`; the default follows the hive's current
@@ -177,6 +194,8 @@ plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
 issue/open PR counts, 7-day PR throughput, spoke version and upgrade
 availability, and the fleet breaker state) remains available for scripts. The same export flow also ships five focused widgets — activity, cost, governor, contributors and customers — described under [Focused Übersicht widgets](#focused-übersicht-widgets) at the end of this page.
+
+The same seven widgets are available for KDE Plasma and GNOME, each with its own named, revocable read-only key: see [Hive widgets on Linux desktops](linux-desktop-widgets.md).
 
 ## Form factors
 
@@ -199,6 +218,24 @@ focus spatially and a bottom ticker carries the live status readouts.
 ## Reorder sections
 
 The main dashboard layout is browser-local and display-only. Use the `⠿` grip in each top-level section header to drag a section, or focus the grip and press Space, Up/Down, then Space/Enter to drop; Escape cancels the keyboard move. The working order is auto-saved in `localStorage` as `hive.dashboard.layout`; ACMM-hidden sections keep their slots, feature-disabled sections are excluded, and the sidebar follows the saved order. Section collapse state, hidden sections, and repository card display tweaks are captured with saved layout presets; sidebar jumps temporarily peek collapsed sections open and restore them on the next different jump unless the operator manually keeps the section open. Open the GitHub avatar menu's **Layout** section to save the current working layout as a named preset (default **My layout**), apply/rename/delete up to five saved layouts, export/import a JSON layout, or **Reset layout to default**. Reset asks for confirmation, clears the working layout on this device, and offers a short undo toast. The avatar shows a small dot whenever the working layout differs from the last applied preset or default.
+
+## Arrange sidebar groups
+
+Each viewer can put the left sidebar's top-level groups (Dashboard, Collaborate, Agents, Resources, Intelligence, Pull requests, Usage, Troubleshooting, Help, Community and Filters) in any order and fold away the ones they rarely open. A group always moves whole: its heading and every link in it move together, no link ever changes group, and the main dashboard sections and agent rows keep their own order.
+
+To move a group:
+
+- **Pointer:** drag the `⠿` grip on the group heading and release it. The group lands between two groups, directly before or after the group under the pointer, never inside another group's links. Dragging a link (Dashboard links, agent rows) still only reorders it inside its own group.
+- **Keyboard:** Tab to the grip and press Space or Enter to pick the group up, Up/Down to move it, and Space or Enter to drop it; Escape puts it back where it started. **Alt+Up/Down** on the grip moves it one step without picking it up.
+- **Single clicks:** hover or focus a heading to reveal its `↑` and `↓` buttons. `↑` is disabled on the first shown group and `↓` on the last.
+
+Every pick-up, move, drop and cancel is announced to screen readers with the group's name and position (for example "Usage group, position 3 of 9"), and focus stays on the control you used.
+
+To collapse a group, click its name, or Tab to it and press Enter or Space; do the same to expand it. The heading stays visible and reports expanded or collapsed to assistive technology. A collapsed heading shows `●` when the page you are on is inside it and `!` when a link inside it has a non-zero count waiting for you; the `!` clears when the count returns to zero. Every group starts expanded.
+
+A group that has nothing to show (its feature is off, the maturity level or experience tier hides its links, policy or your own hidden sections empty it, or Filters has nothing pinned) is hidden but keeps its saved position and collapsed state. Moves skip over it, and it comes back where you left it.
+
+The arrangement is browser-local, stored as `hive.dashboard.navGroupsOrder` and `hive.dashboard.navGroupsCollapsed`, and is part of the saved layout: presets, **Export layout (JSON)** / **Import layout…**, **Reset layout to default** (and its Undo) and the **(modified)** status all include it, as `navGroupOrder` and `navGroupCollapsed` in the layout JSON. A preset or file saved before this existed, or one naming an unknown group or a group twice, applies the default order with every group expanded, ignoring the unknown and repeated entries; a group added in a later release appears after its default neighbour. Skins do not set a group arrangement, so **Reset to skin** restores the default order with every group expanded. When the skin owner's layout lock is on, the grips and move buttons are gone and groups cannot be reordered, but they can still be collapsed and expanded. In display mode the sidebar shows your saved arrangement and nothing changed there is saved.
 
 ## Default collapsed cards
 
@@ -1795,10 +1832,16 @@ polls on a bounded, named interval and carries no hive-specific strings.
 | Widget | File | Reads | Shows |
 | --- | --- | --- | --- |
 | Activity | `activity.widget.jsx` | `GET /api/widget/activity` | Recent runs, PRs and issues opened, merges, and a compact per-bucket merge sparkline over the last 24 hours. |
-| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, and a cumulative-spend sparkline. |
-| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the budget, hold counts, queue and paused lanes. |
+| Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, a cumulative-spend sparkline, and up to four mini remaining-usage horseshoes (provider + % left). |
+| Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the BP issues/PRs split with the needs-human count, the budget, hold counts, queue, paused lanes, and the same mini usage horseshoes. |
 | Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
 | Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
+
+Every focused widget carries the same self-update block as the combined
+widget: it fetches its own latest source from `GET /api/widget/source/<name>`
+at most once a day and replaces itself, keeping its configuration block, so a
+focused install also never needs a manual re-copy. Each widget's name is its
+file name without `.widget.jsx`.
 
 The five endpoints are read-only and aggregate-only, registered like
 `/api/widget/summary` and `/api/widget/skin`, and admitted by the widget token

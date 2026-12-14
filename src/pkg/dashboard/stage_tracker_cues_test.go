@@ -60,7 +60,6 @@ func stageTrackerCuesJS(t *testing.T, html string) string {
 func TestStageTrackerCuesWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`/* ---- tracker-cues: the Activity Monitor's shared cue vocabulary`,
 		`.cue-working .ham-seg.active:not(.cap) .ham-active-ico, .cue-spin { animation: none; }`,
 		`.cue-acting-spin { color: var(--cue-work); animation: none; border-color: currentColor; }`,
 		`.cue-acting > .ham-strip-row .ham-seg.active {`,
@@ -114,7 +113,7 @@ func TestStageTrackerCuesWiring(t *testing.T) {
 			t.Errorf("index.html missing tracker-cues wiring %q", want)
 		}
 	}
-	start := strings.Index(html, `/* ---- tracker-cues: the Activity Monitor's shared cue vocabulary`)
+	start := strings.Index(html, `.cue-working .ham-seg.active:not(.cap) .ham-active-ico, .cue-spin { animation: none; }`)
 	end := strings.Index(html, `.ham-rm-preview .cue-flight { animation-name: cue-flight-fade; }`)
 	if start < 0 || end < start {
 		t.Fatal("tracker-cues CSS block not found")

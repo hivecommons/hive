@@ -385,6 +385,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		finish(&it, issue.Labels, stage, rec, ok, false)
 		stageTrackerSetFinisher(&it, decisions, false)
 		it.FiledForHelp = github.ParseFiledForHelpMarker(issue.Body)
+		it.Credits = github.ParseCreditMarker(issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		stageTrackerBlockedOnPR(&it, issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
@@ -469,6 +470,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			Bucket: bucket, BucketReason: bucketReason,
 			URL: overviewItemURL(pr.URL, pr.Repo, pr.Number, "pr", status.GitHubBaseURL)}
 		it.BaseRef = pr.BaseRef
+		it.Credits = append([]string(nil), pr.Credits...)
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
@@ -565,7 +567,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
@@ -621,7 +623,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			default:
 				w := it.WorkPR
 				addPR(repoName, repo.Ownership, github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: w.Labels, Draft: w.Draft,
-					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues}, nil, w.Bucket, w.Reason)
+					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues, Credits: w.Credits}, nil, w.Bucket, w.Reason)
 			}
 		}
 	}

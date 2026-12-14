@@ -203,7 +203,7 @@ func TestReviewFinalReviewValidation(t *testing.T) {
 		"model without backend":    {Enabled: true, Model: "m"},
 		"unknown backend":          {Enabled: true, Backend: "definitely-not-real", Model: "m"},
 		"effort off the ladder":    {Enabled: true, Backend: "copilot", Model: "m", Effort: "loud"},
-		"effort backend refuses":   {Enabled: true, Backend: "agy", Model: "m", Effort: "xhigh"},
+		"effort backend refuses":   {Enabled: true, Backend: "agy", Model: "m", Effort: "minimal"},
 		"perspective cap set, too": {Enabled: true},
 	} {
 		cfg := base(f)
@@ -234,5 +234,45 @@ func TestEffectivePerspectiveModelsAppliesFinalReviewPin(t *testing.T) {
 	}
 	if r.PerspectiveModels[FinalReviewPerspective].Model != "cheap" {
 		t.Fatal("EffectivePerspectiveModels modified the configured map")
+	}
+}
+
+// TestSelectReviewModelForRunOrchestratorPair pins hivecommons/hive#23577
+// step 4 for pool selection: an Orchestrator author whose recorded pair
+// includes a Claude model excludes Claude candidates, a pair of two
+// Gemini models excludes only Gemini candidates, and an unknown pair
+// fails closed to the fallback.
+func TestSelectReviewModelForRunOrchestratorPair(t *testing.T) {
+	const orch = "gemini-pro-orchestrator-neon"
+	pool := []ReviewModelPoolEntry{
+		{Backend: "copilot", Model: "claude-opus-5-5"},
+		{Backend: "agy", Model: "gemini-4-neon-high"},
+		{Backend: "copilot", Model: "gpt-6.1-sol"},
+	}
+	cfg := ReviewModelsConfig{Pool: pool, ExcludeAuthorFamily: true, Fallback: ReviewModelsFallbackSkip}
+
+	// Mixed Claude+Gemini pair: both the Claude and the Gemini
+	// candidates are same-family, so only the GPT candidate is eligible.
+	got := SelectReviewModelForRun(cfg, orch, "claude-opus-5-5", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "gpt-6.1-sol" || got.Fallback {
+		t.Fatalf("mixed pair: selection = %+v, want the GPT candidate", got)
+	}
+	// Both Gemini: only the Gemini candidate is excluded.
+	got = SelectReviewModelForRun(cfg, orch, "gemini-4-neon", "gemini-4-hydrogen", "agy", orch)
+	if got.Model != "claude-opus-5-5" || got.Fallback {
+		t.Fatalf("both-Gemini pair: selection = %+v, want the Claude candidate", got)
+	}
+	// Unknown pair (recorded unknown, and unrecorded alike): fail closed.
+	for _, pair := range [][2]string{{"unknown", "unknown"}, {"", ""}} {
+		got = SelectReviewModelForRun(cfg, orch, pair[0], pair[1], "agy", orch)
+		if !got.Fallback || !got.Skip || got.Model != "" {
+			t.Fatalf("unknown pair %v: selection = %+v, want skip fallback", pair, got)
+		}
+	}
+	// The plain SelectReviewModel entry point keeps the unknown-pair
+	// behaviour for an Orchestrator author.
+	got = SelectReviewModel(cfg, orch, "agy", orch)
+	if !got.Fallback || !got.Skip {
+		t.Fatalf("SelectReviewModel(orchestrator) = %+v, want skip fallback", got)
 	}
 }

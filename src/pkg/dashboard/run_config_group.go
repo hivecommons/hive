@@ -98,6 +98,8 @@ func groupedRunConfig(rc RunConfig) RunConfig {
 		}
 	}
 	rc.ExecutorModel = foldModelSpelling(rc.ExecutorModel)
+	rc.OrchestratorPlanner = foldModelSpelling(rc.OrchestratorPlanner)
+	rc.OrchestratorExecutor = foldModelSpelling(rc.OrchestratorExecutor)
 	if rc.Prewalk.State == roleStateEnabled {
 		rc.Prewalk.Model = foldModelSpelling(rc.Prewalk.Model)
 	}
@@ -152,6 +154,9 @@ func (rc RunConfig) RoleDetail() string {
 // from another one with the same heading and setup: its assisted roles, else
 // the provider prefix or ":tag" the canonical model drops, else its ID.
 func configHeadingDetail(rc RunConfig, spellings []string, configID string) string {
+	if detail := rc.OrchestratorLabel(); detail != "" {
+		return detail
+	}
 	if detail := rc.RoleDetail(); detail != "" {
 		return detail
 	}

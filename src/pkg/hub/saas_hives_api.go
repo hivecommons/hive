@@ -662,6 +662,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			return
 		}
 		entry.ProvStatus = sh.Status
+		entry.RegistryEntry.ProvStatus = sh.Status
 		entry.HubProvisioned = true
 		// The tracked release channel comes from meta, never the registry: the
 		// spoke's heartbeat rewrites GitBranch with the image's baked-in branch

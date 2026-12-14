@@ -810,13 +810,16 @@ func agyInteractiveLaunchCmd(binary, model, effort string) string {
 	// default, so a stale model carried over from another provider degrades to a
 	// warning rather than a dead agent.
 	//
-	// --effort is REQUIRED whenever --model is given. Without it agy silently
-	// ignores the model, so the configured model would never actually take
-	// effect. The configured reasoning effort is used when agy accepts it, else
-	// agyDefaultEffort — "low", the effort agy itself falls back to.
+	// --effort is sent only for an unsuffixed, adjustable model: agy 1.5.30
+	// refuses it for Orchestrator ids and suffixed ids, which take their effort
+	// from the id, and --model alone is honoured. For an unsuffixed id the
+	// configured effort is used when agy accepts it, else agyDefaultEffort.
 	launchCmd := fmt.Sprintf("%s --dangerously-skip-permissions", binary)
 	if modelFlag := config.ModelFlag(model); modelFlag != "" {
-		launchCmd = fmt.Sprintf("%s%s --effort %s", launchCmd, modelFlag, agyLaunchEffort(strings.TrimSpace(model), effort))
+		launchCmd += modelFlag
+		if e := agyLaunchEffort(strings.TrimSpace(model), effort); e != "" {
+			launchCmd += " --effort " + e
+		}
 	}
 	return launchCmd
 }
@@ -930,7 +933,10 @@ var agyTurnRunnerBinary = func() string {
 func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFile string, newConversation bool, recordFile string) string {
 	args := []string{shellQuote(hiveBinary), agyTurnSubcommand, "--agy", shellQuote(agyBinary)}
 	if model = strings.TrimSpace(model); model != "" {
-		args = append(args, "--model", shellQuote(model), "--effort", shellQuote(agyLaunchEffort(model, effort)))
+		args = append(args, "--model", shellQuote(model))
+		if e := agyLaunchEffort(model, effort); e != "" {
+			args = append(args, "--effort", shellQuote(e))
+		}
 	}
 	args = append(args, "--prompt-file", shellQuote(promptFile),
 		"--conversation-file", fmt.Sprintf(`"${%s:-}"`, agyConversationFileVar))

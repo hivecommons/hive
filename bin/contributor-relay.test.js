@@ -245,6 +245,12 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
+      const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
+      const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
+      if (answer instanceof Error) throw answer;
+      return JSON.stringify(answer);
+    }
     if (bin === 'curl' && forgejoResponse) return JSON.stringify(forgejoResponse(opts.input));
     // #7790: the task-exit checkout sweep asks git for the tree's status and
     // stashes what it finds. Recorded into `commands` alongside the tmux
@@ -340,6 +346,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // #12200: a run inside a krun contributor inherits the launcher's isolation
   // class; pin it empty so only a test's own `env` declares one.
   process.env.HIVE_ISOLATION_CLASS = '';
+  // #23795: the router request-log adapter is opt-in; only a test's own
+  // `env` turns it on.
+  for (const k of ['AGENT_ROUTER_USAGE_URL', 'AGENT_ROUTER_USAGE_KEY', 'AGENT_ROUTER_USAGE_KIND', 'AGENT_ROUTER_PROVIDER', 'AGENT_ROUTER_USAGE_EXCLUSIVE', 'AGENT_ROUTER_USAGE_CALLER']) delete process.env[k];
   // #22390: the model/effort detectors read the CLI's real session dirs
   // under HOME. Pin them to an empty scratch so a developer running this
   // suite on a machine with real CLI sessions gets the same hermetic run CI
@@ -383,6 +392,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // it in the per-test scratch dir so a test that forgets to name one cannot
   // write the developer's real ~/.config/hive or leak budget across tests.
   process.env.HIVE_EVAL_STATE_FILE = path.join(tmpDir, 'eval-state.json');
+  // #23658: the relay reads its container's cgroup memory files every tick.
+  // Point it at an empty per-test dir so the host's real counters never leak
+  // in; a test that wants a fake cgroup names its own dir via `env`.
+  process.env.HIVE_CGROUP_DIR = path.join(tmpDir, 'cgroup');
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -8410,6 +8423,22 @@ function writeOmpCredentialStore(agentDir, rows) {
 const OMP_READY_PANE = fs.readFileSync(path.join(__dirname, 'testdata', 'pane-fixtures', 'omp_ready.pane.txt'), 'utf8');
 const OMP_SONNET_CONFIG = 'modelRoles:\n  default: anthropic/claude-sonnet-5:high\n';
 const OMP_REVOKED = 'oauth refresh failed: OAuthError: anthropic token refresh failed: 400 {"error": "invalid_grant", "error_description": "Refresh token not found or invalid"}';
+
+test('omp models.yml flow parser terminates on a mismatched closer (#23799)', () => {
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', paneText: OMP_READY_PANE });
+  try {
+    for (const bad of [
+      'providers: {a: {baseUrl: http://x}]}\n',
+      'providers: {a: [1, 2}, b: {baseUrl: http://y}}\n',
+      'providers: {a: ]]]}\n',
+      'providers: {a: [}}}}\n',
+    ]) {
+      // Must return (not hang); the result content is best-effort.
+      assert.strictEqual(typeof relay.ompProviderDefsFromYaml(bad), 'object');
+    }
+    assert.strictEqual(relay.ompProviderDefsFromYaml('providers: {a: {baseUrl: http://x}}\n').a.baseUrl, 'http://x');
+  } finally { relay.cleanup && relay.cleanup(); }
+});
 
 test('#7922: a ready-looking omp whose configured provider credential is disabled is not ready, and no model is reported for it', () => {
   let sqliteOk = true;
@@ -17745,8 +17774,10 @@ const OTHER_FIX_PR_TASK = (id, extra = {}) => FIX_PR_TASK(id, {
   prompt: 'Fix PR foo/bar#100 on its existing branch', ...extra,
 });
 
+const redFixPRMeta = (headRefOid = 'abc') => ({ state: 'OPEN', headRefOid, statusCheckRollup: [{ state: 'FAILURE' }] });
+
 test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
-  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const relay = loadRelay({ prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
   try {
     const [hubA, hubB] = relay.getHubs();
@@ -17882,7 +17913,7 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
 });
 
 test('#22146 a fresh task ID for a PR whose parallel fix is still running is held, not spawned or preempted', () => {
-  const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', prMeta: redFixPRMeta('new'), env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -17926,7 +17957,7 @@ test('#22146 a fresh task ID for a PR whose parallel fix is still running is hel
 });
 
 test('#22146 a same-PR fix held behind a parallel worker runs before ready once the primary is gone', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -17945,6 +17976,56 @@ test('#22146 a same-PR fix held behind a parallel worker runs before ready once 
     assert.strictEqual(relay.getCurrentTask() && relay.getCurrentTask().task_id, 'fix-1b', 'the follow-up runs once the worker exits');
     assert.ok(!sent.some(m => m.type === 'ready'), `no ready while the follow-up waits: ${JSON.stringify(sent.map(m => m.type))}`);
   } finally { console.log = log; teardown(relay); }
+});
+
+for (const [label, live, primaryStays, reason] of [
+  ['moved head, even if red', redFixPRMeta('rebased'), true, 'fix_pr_head_moved'],
+  ['same head, no red check', { ...redFixPRMeta(), statusCheckRollup: [{ conclusion: 'SUCCESS' }, { state: 'PENDING' }] }, false, 'fix_pr_no_failing_checks'],
+  ['unreadable PR', new Error('offline'), false, 'fix_pr_state_unverified'],
+]) {
+  test(`#23657 a held fix does not start after the previous worker exits: ${label}`, () => {
+    let meta = redFixPRMeta();
+    const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: () => meta,
+      env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+    try {
+      const hub = relay.getHubs()[0], sent = [];
+      hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+      relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('active')), hub);
+      relay.handleMessage(JSON.stringify(FIX_PR_TASK('held')), hub);
+      assert.deepStrictEqual(relay.fixPRState().held, ['held']);
+      meta = live;
+      if (!primaryStays) relay.setCurrentTask(null);
+      const spawned = relay.__execFileCalls.length;
+      relay.__completeDeferredExecFile(null, 'pushed\n');
+      assert.strictEqual(relay.__execFileCalls.length, spawned, 'no agent turn');
+      assert.deepStrictEqual(relay.fixPRState().held, []);
+      assert.deepStrictEqual(relay.fixPRState().deferred, []);
+      assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'held' && m.task_gen === 7 &&
+        m.repo === 'foo/bar' && m.number === 99 && m.reason === reason));
+      if (primaryStays) assert.strictEqual(relay.getCurrentTask().task_id, 'primary');
+      else assert.ok(sent.some(m => m.type === 'ready'), 'a skipped fix does not consume the ready slot');
+    } finally { teardown(relay); }
+  });
+}
+
+test('#23657 draining preemptions skips a cleared CI fix but still delivers a review ask', () => {
+  const relay = loadRelay({ env: { HIVE_MAX_PARALLEL_FIXES: '0' },
+    prMeta: url => ({ state: 'OPEN', headRefOid: url.endsWith('/100') ? 'def' : 'abc', statusCheckRollup: [] }) });
+  try {
+    const hub = relay.getHubs()[0], sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1 });
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('active', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('cleared', { mode: 'preempt' })), hub);
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('review', { mode: 'preempt',
+      fix_prs: [{ repo: 'foo/bar', number: 100, head_sha: 'def', review_asks: ['address review'] }] })), hub);
+    assert.deepStrictEqual(relay.fixPRState().deferred, ['cleared', 'review']);
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} active`]);
+    assert.ok(sent.some(m => m.type === 'task_declined' && m.task_id === 'cleared' && m.reason === 'fix_pr_no_failing_checks'));
+    assert.strictEqual(relay.fixPRState().preempting, 'review');
+  } finally { teardown(relay); }
 });
 
 // hivecommons/hive#22175: a hub restart reset its dispatch counter and handed
@@ -18025,7 +18106,7 @@ test('#12436 spawn: a non-zero child exit reports task_failed for the fix only',
 });
 
 test('#12436 preempt: the interactive primary is told to park, fix and resume; the pane marker settles the fix', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const relay = loadRelay({ backend: 'copilot', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -18145,7 +18226,7 @@ test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_
 });
 
 test('#12436 headless primary: a preempt fix is deferred and runs before the next ready', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
   try {
     const hub = relay.getHubs()[0];
@@ -18613,6 +18694,51 @@ test('#7841 the verdict watch ignores the previous task\'s verdict still on the 
     assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0,
       'a verdict identical to the one on the pane at dispatch is the previous task\'s and must not fire the fast path');
     assert.strictEqual(relay.getCurrentTask().task_id, 't-7841-stale');
+  } finally { teardown(relay); }
+});
+
+test('#23646 a new verdict sharing the previous verdict\'s first wrapped line is this task\'s', () => {
+  const first = 'HIVE_VERDICT: blocked - only failing check is cancelled matrix job from';
+  const oldBlock = `${first}\nBuild run 1 (superseding run 2 passed) and no rerun permission`;
+  const newBlock = `${first}\nsuperseded Build run 1; all checks on abc passed and no rerun permission`;
+  const relay = loadRelay({ backend: 'copilot', paneText: `${oldBlock}\n\n> next task prompt\n${newBlock}\n${IDLE_PANE}` });
+  const log = console.log; console.log = () => {};
+  try {
+    dispatchTask(relay, 't-23646');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(first);
+    relay.setDeliveredVerdictBaselineBlock(oldBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 1,
+      'a verdict whose wrapped continuation differs from the baseline block is new, not stale');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#23646 the baseline block stops at agy\'s input-box divider, so the old verdict stays stale after delivery', () => {
+  const stale = 'HIVE_VERDICT: complete - opened foo/bar#9 targeting v4';
+  const divider = '────────────────────────────────────────────';
+  const footer = '                                        Gemini 3.7 Flash · high';
+  // At delivery: agy's idle input box sits directly under the last output.
+  const atDelivery = [stale, divider, '>', '', '', divider, footer];
+  // Later ticks: the prompt is in the box and the footer changed — chrome only.
+  const later = [stale, divider, '> Work on foo/bar#10 ...', '', '', divider, `esc to cancel${footer.slice(13)}`];
+  const relay = loadRelay({ backend: 'agy', paneText: later.join('\n') });
+  try {
+    const baselineBlock = relay.verdictBlockKey(atDelivery, stale);
+    assert.strictEqual(baselineBlock, stale, 'the divider is chrome, not part of the verdict block');
+    assert.strictEqual(relay.verdictBlockKey(later, stale), baselineBlock, 'chrome moving under the verdict must not change its block');
+    dispatchTask(relay, 't-23646-agy');
+    relay.setTaskPromptDelivered(true);
+    relay.setTaskAssignedAt(Date.now() - relay.TASK_GRACE_PERIOD_MS - 1);
+    relay.setDeliveredVerdictBaseline(stale);
+    relay.setDeliveredVerdictBaselineBlock(baselineBlock);
+    relay.__sent.length = 0;
+    relay.verdictWatchTick();
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_complete').length, 0,
+      'the previous task\'s verdict above agy\'s input box must not complete the new task');
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-23646-agy');
   } finally { teardown(relay); }
 });
 
@@ -21590,7 +21716,7 @@ test('#972 a fix-pr pushed by a non-active hub to an idle relay is taken, and th
 });
 
 test('#972 a fix-pr deferred behind a headless primary runs when the primary ends, even with the polling slot on another hive', () => {
-  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', prMeta: redFixPRMeta(), env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; const warn = console.warn;
   console.log = () => {}; console.warn = () => {};
   try {
@@ -22012,6 +22138,50 @@ test('#19049 no-work is said once on a state change, then slowly; work arriving 
     relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'x' }), hub);
     assert.ok(lines.some(l => /Work available on .*claiming foo\/bar#7/.test(l)), lines.join('\n'));
     assert.notStrictEqual(relay.relayQueueState(), 'queue-empty', 'work arriving clears the empty state');
+  } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
+});
+
+test('#23616 the relay says which hive filters dropped listed work (table)', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const cases = [
+      [{ in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 },
+        '3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'],
+      [{ cooldown: 2, claimed_by_pr: 1 },
+        '3 listed items were not offered to you: 2 cooling down after recent work, 1 claimed by an open PR or another holder.'],
+      [{ stack_hold: 1 }, '1 listed item was not offered to you: 1 waiting for a related PR to merge.'],
+      // A filter the relay does not know yet is printed by its name.
+      [{ brand_new_filter: 1 }, '1 listed item was not offered to you: 1 brand_new_filter.'],
+      // Malformed entries are dropped; nothing left says nothing.
+      [{ cooldown: 0, 'bad key\n': 3, in_flight: -1, live_gate: 'x' }, null],
+      [{}, null],
+      [undefined, null],
+      [[1, 2], null],
+    ];
+    for (const [filtered, want] of cases) {
+      assert.strictEqual(relay.describeFilteredCounts(filtered), want, JSON.stringify(filtered));
+    }
+  } finally { teardown(relay); }
+});
+
+test('#23616 a no-match answer prints the filter counts and writes them to the status file', () => {
+  const relay = loadRelay({ backend: 'claude', procAlive: true });
+  const lines = []; const log = console.log; console.log = (...a) => lines.push(a.join(' '));
+  const origSetTimeout = global.setTimeout; global.setTimeout = () => 0;
+  try {
+    relay.setCliReady(true);
+    const hub = relay.getHubs()[0];
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'no_matching_work',
+      filtered: { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 } }), hub);
+    assert.ok(lines.some(l => /No work was assigned to you on .* right now\./.test(l)), lines.join('\n'));
+    assert.ok(lines.includes('3 listed items were not offered to you: 1 cooling down after a failed attempt, 1 claimed by another worker, 1 in your reclaim cooldown.'), lines.join('\n'));
+    const status = () => JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
+    assert.deepStrictEqual(status().subscriptions[0].filtered, { in_flight: 1, failure_cooldown: 1, reclaim_cooldown: 1 });
+    assert.strictEqual(status().subscriptions[0].queue_state, 'no-match');
+    // Work arriving clears the counts from the status file.
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'x' }), hub);
+    relay.writeRelayStatus();
+    assert.strictEqual(status().subscriptions[0].filtered, null);
   } finally { global.setTimeout = origSetTimeout; console.log = log; teardown(relay); }
 });
 
@@ -23017,6 +23187,44 @@ test('#23358 an upstream equal to the alias is not resolved_model, and the name 
   }
 });
 
+// #23794: an omp user-defined provider is a router alias however omp's
+// provider config is written: models.json as well as models.yml/models.yaml,
+// an inline flow mapping, a quoted or differently cased provider id, and any
+// spelling of the endpoint key (baseUrl, baseURL, base_url).
+test('#23794 an omp user-defined provider is router_alias whichever way its config is written', () => {
+  const shapes = {
+    'models.json': JSON.stringify({ providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } } }),
+    'models.yml#flow': 'providers:\n  9router: { baseURL: "http://localhost:20128/v1", api: openai-completions, models: [{ id: hive-free }] }\n',
+    'models.yaml#quoted': '"providers":\n  "9Router":\n    "base_url": "http://router.example.test/v1" # 9Router combo\n    models:\n      - id: hive-free\n',
+    'models.yml#flow-top': 'providers: { 9router: { baseUrl: http://router.example.test/v1 } }\n',
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+    fs.writeFileSync(path.join(fx.agentDir, shape.split('#')[0]), text);
+    const relay = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+    try {
+      // authModelFields first: it runs model detection, which
+      // reportedModelSource() reads.
+      assert.strictEqual(authModelFields(relay).model_source, 'router_alias', `${shape}: auth_response carries router_alias`);
+      assert.strictEqual(relay.reportedModelSource(), 'router_alias', `${shape} should make 9router a router alias`);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  }
+  // A provider entry with no endpoint of its own (an override of a provider
+  // omp ships with) is still not a router alias.
+  const fx = makeOmpFixture({ config: OMP_ROUTER_CONFIG, session: [ompRouterTurn()] });
+  fs.writeFileSync(path.join(fx.agentDir, 'models.json'), JSON.stringify({ providers: { '9router': { apiKey: 'x' } } }));
+  const direct = loadRelay({ backend: 'omp', model: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(authModelFields(direct).model_source, 'observed');
+  } finally {
+    teardown(direct);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
   const { createModelRotation } = require('./lib/model-rotation.js');
   const models = ['model-a', 'model-b', 'model-c'];
@@ -23063,5 +23271,523 @@ test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   } finally {
     teardown(relay);
     fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// #23795: opt-in router request-log adapter. With AGENT_ROUTER_USAGE_URL
+// plus ownership (AGENT_ROUTER_USAGE_EXCLUSIVE=1, or
+// AGENT_ROUTER_USAGE_CALLER=name for logs that carry a caller), the relay
+// extracts only model, timestamp, id, status and caller from the local
+// 9Router's request log since the task started, and reports the most-used
+// successful upstream as resolved_model for a router_alias of that router,
+// only when the bounded read covered the whole log. Off, unowned, or
+// unreachable, nothing changes.
+// ---------------------------------------------------------------------------
+
+const ROUTER_TASK_START = '2026-12-12T10:00:00.000Z';
+const routerLogEntry = (id, model, timestamp) => ({
+  id, model, timestamp, provider: 'gemini', connectionId: 'conn-secret',
+  request: { headers: { authorization: 'Bearer sk-secret' }, body: { messages: [{ role: 'user', content: 'PROMPT-SECRET' }] } },
+  response: { content: 'COMPLETION-SECRET' }, tokens: { input: 10, output: 20 },
+});
+
+// startRouterLog serves `details` at 9Router's request log and records each
+// request it saw (path, query, cookie).
+async function startRouterLog(details) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), cookie: req.headers.cookie || '' });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ details: Number(u.searchParams.get('page') || '1') === 1 ? details : [], pagination: { page: 1 } }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+// startRouterLogPages serves explicit per-page responses for the pagination
+// tests: pages maps a 1-based page number to { status, body }.
+async function startRouterLogPages(pages) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams) });
+    const spec = pages[Number(u.searchParams.get('page') || '1')] || { status: 404, body: { error: 'no such page' } };
+    res.statusCode = spec.status || 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(spec.body || {}));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+function loadPiRouterRelay(env = {}, model = '9router/hive-free') {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-router-log-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: {
+      '9router': { baseUrl: 'http://127.0.0.1:20128/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+      other: { baseUrl: 'http://other.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] },
+    },
+  }));
+  const relay = loadRelay({ backend: 'pi', model, env: { PI_CODING_AGENT_DIR: agentDir, ...env } });
+  return { relay, agentDir };
+}
+
+test('#23795 an enabled 9Router log reports the most-used upstream since the task started as resolved_model', async () => {
+  const log = await startRouterLog([
+    routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'),
+    routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:03:00.000Z'),
+    routerLogEntry('r4', 'deepseek-v4', '2026-12-12T10:04:00.000Z'),
+    routerLogEntry('r5', 'hive-free', '2026-12-12T10:05:00.000Z'),
+    // Before this task: another task's requests never count.
+    routerLogEntry('r0a', 'deepseek-v4', '2026-12-12T09:59:00.000Z'),
+    routerLogEntry('r0b', 'deepseek-v4', '2026-12-12T09:58:00.000Z'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_KEY: 'dash-token', AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    assert.ok(!('resolved_model' in relay.modelSourceFields()), 'nothing before a task runs');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.ok(log.seen.length >= 1, 'the router log was read');
+    assert.strictEqual(log.seen[0].path, '/api/usage/request-details');
+    assert.strictEqual(log.seen[0].query.startDate, ROUTER_TASK_START);
+    assert.strictEqual(log.seen[0].cookie, 'auth_token=dash-token');
+    // gemini served r1 and r3 (r3 counted once); deepseek served r2 and r4.
+    // A tie goes to the most recent: deepseek-v4 at 10:04.
+    const fields = relay.modelSourceFields();
+    assert.deepStrictEqual(fields, { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+    const sent = JSON.stringify(relay.progressModelFields());
+    for (const secret of ['PROMPT-SECRET', 'COMPLETION-SECRET', 'sk-secret', 'conn-secret']) {
+      assert.ok(!sent.includes(secret), `${secret} must never be forwarded: ${sent}`);
+    }
+    // Another task never inherits the reading.
+    relay.setCurrentTaskStartedAt('2026-12-12T11:00:00.000Z');
+    assert.ok(!('resolved_model' in relay.modelSourceFields()));
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the most-used upstream wins over a more recent one', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const at = (m) => Date.parse(`2026-12-12T10:0${m}:00.000Z`);
+    const entries = [
+      { model: 'gemini-3-flash', at: at(1), id: 'a' },
+      { model: 'gemini-3-flash', at: at(2), id: 'b' },
+      { model: 'deepseek-v4', at: at(3), id: 'c' },
+    ];
+    assert.strictEqual(relay.routerUsageServedModel(entries, Date.parse(ROUTER_TASK_START), '9router/hive-free'), 'gemini-3-flash');
+    assert.strictEqual(relay.routerUsageServedModel([{ model: 'hive-free', at: at(1), id: 'x' }], Date.parse(ROUTER_TASK_START), '9router/hive-free'), '',
+      'the alias itself is never an upstream');
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the headless terminal report waits for a fresh router read and carries resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    relay.runHeadlessTask(task);
+    // The run ends at once; the report must wait for the (async) log read.
+    for (let i = 0; i < 100 && !relay.__sent.find(m => m.type === 'task_complete'); i++) await new Promise(r => setTimeout(r, 20));
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.ok(log.seen.length >= 1, 'the router log was read before the terminal report');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a read left over from the previous task does not block the next task\'s first read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-12T09:00:00.000Z');
+    const stale = relay.refreshRouterServedModel('9router/hive-free');
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    await stale;
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 disabled, the router log is never read and nothing changes', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.progressModelFields();
+    assert.strictEqual(log.seen.length, 0, 'no request without AGENT_ROUTER_USAGE_URL');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 an unreachable router reports nothing, and another router\'s alias is never looked up', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const closed = await startRouterLog([]);
+  await closed.close();
+  const down = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: closed.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await down.relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(down.relay);
+    fs.rmSync(down.agentDir, { recursive: true, force: true });
+  }
+  const other = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' }, 'other/hive-free');
+  try {
+    other.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
+    await other.relay.refreshRouterServedModel('other/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'an alias of another provider is not this router\'s');
+    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(other.relay);
+    await log.close();
+    fs.rmSync(other.agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the 9Router adapter reads no field of the log but model, timestamp, id, status and caller', () => {
+  const { relay, agentDir } = loadPiRouterRelay();
+  try {
+    const touched = new Set();
+    const spy = (obj, label) => new Proxy(obj, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') touched.add(`${label}.${prop}`);
+        return Reflect.get(target, prop, receiver);
+      },
+      has(target, prop) { touched.add(`${label} has ${String(prop)}`); return Reflect.has(target, prop); },
+      ownKeys(target) { touched.add(`${label} keys`); return Reflect.ownKeys(target); },
+    });
+    const doc = spy({
+      details: [
+        spy(routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z'), 'entry'),
+        spy(routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), 'entry'),
+      ],
+      pagination: { page: 1 },
+    }, 'page');
+    const got = relay.routerUsageEntries(relay.ROUTER_USAGE_ADAPTERS['9router'], doc);
+    assert.deepStrictEqual(got.map(e => e.model), ['gemini-3-flash', 'deepseek-v4']);
+    assert.deepStrictEqual([...touched].sort(), ['entry.caller', 'entry.id', 'entry.model', 'entry.status', 'entry.timestamp', 'page.details']);
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 without exclusive-router or caller ownership the log is never read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'a shared router log must not be read without ownership');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 caller ownership counts only this relay\'s successful requests', async () => {
+  const entry = (id, model, caller, status) => ({ id, model, timestamp: '2026-12-12T10:01:00.000Z', caller, status });
+  const log = await startRouterLog([
+    entry('o1', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o2', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o3', 'deepseek-v4', 'relay-39', 'success'),
+    entry('m1', 'gemini-3-flash', 'relay-38', 'success'),
+    entry('m2', 'deepseek-v4', 'relay-38', 'error'),
+    entry('m3', 'deepseek-v4', 'relay-38', 'error'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' },
+      'another relay\'s requests and this relay\'s failed attempts never win');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a configured caller the log cannot name reports nothing', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'ownership unknown is never guessed from a shared log');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log page that fails after the first discards the whole reading', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 500, body: { error: 'boom' } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log longer than the bounded read reports nothing', async () => {
+  const pages = {
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    3: { status: 200, body: { details: [routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 3, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    4: { status: 200, body: { details: [routerLogEntry('r4', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 4, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    5: { status: 200, body: { details: [routerLogEntry('r5', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 5, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    6: { status: 200, body: { details: [routerLogEntry('r6', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 6, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: false, hasPrev: true } } },
+  };
+
+// ---------------------------------------------------------------------------
+  const log = await startRouterLogPages(pages);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length > 5, false, 'the read is bounded');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'a window the bounded read cannot cover is never ranked');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+// #23658: OOM kills and memory stalls in the contributor's own container.
+// ---------------------------------------------------------------------------
+
+test('#23795 a complete multi-page log ranks every page', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), routerLogEntry('r3', 'deepseek-v4', '2026-12-12T10:03:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: false, hasPrev: true } } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the interactive (tmux) completion carries model_source and resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-tmux-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.strictEqual(complete.model_source, 'router_alias');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+const OOM_BUSY_PANE = [
+  '● Running the focused tests now.',
+  '❯',
+  '  ⏵⏵ auto mode on · esc to interrupt',
+].join('\n');
+
+function fakeCgroup({ oomKill = 0, fullAvg60 = 0 } = {}) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(scratchRoot, 'cgroup-'));
+  const set = ({ oomKill: k = oomKill, fullAvg60: f = fullAvg60 } = {}) => {
+    fs.writeFileSync(path.join(dir, 'memory.events'),
+      `low 0\nhigh 0\nmax 9791089\noom 14\noom_kill ${k}\noom_group_kill 0\n`);
+    fs.writeFileSync(path.join(dir, 'memory.pressure'),
+      `some avg10=90.00 avg60=${f} avg300=10.00 total=1\nfull avg10=80.00 avg60=${f} avg300=10.00 total=1\n`);
+  };
+  fs.writeFileSync(path.join(dir, 'memory.max'), '4294967296\n');
+  set();
+  return { dir, set };
+}
+
+function withWarnings(fn) {
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => warnings.push(a.join(' '));
+  try { fn(warnings); } finally { console.warn = origWarn; }
+}
+
+test('#23658 readCgroupOomKillCount parses memory.events', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    assert.strictEqual(relay.readCgroupOomKillCount(), 3);
+    assert.strictEqual(relay.readCgroupMemoryFullAvg60(), 0);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+  const missing = loadRelay({ backend: 'claude' });
+  try {
+    assert.strictEqual(missing.readCgroupOomKillCount(), null, 'no cgroup v2 files reads as unknown');
+  } finally { teardown(missing); }
+});
+
+test('#23658 an oom_kill rise during a task is logged, reported to the hub and told to the agent once', () => {
+  // Kills from before this task (the counter is cumulative for the container)
+  // must not be charged to it.
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom');
+    const before = relay.__tmuxSends().length;
+    const oomNudges = () => relay.__tmuxSends().slice(before).filter(c => c.includes('OOM-killed'));
+    const oomReports = () => relay.__sent.filter(m => m.type === 'task_progress' && /OOM-killed/.test(m.summary || ''));
+
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 0, 'kills before the task are not this task\'s');
+    assert.ok(!('oom_kills' in relay.containerMemoryFields()));
+
+    cg.set({ oomKill: 4 });
+    withWarnings(warnings => {
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /OOM-killed 1 process/.test(w) && /4 GiB/.test(w)),
+        `the relay logs the kill: ${JSON.stringify(warnings)}`);
+    });
+    assert.strictEqual(oomReports().length, 1, 'the hub hears about the kill');
+    assert.strictEqual(oomReports()[0].oom_kills, 1);
+    assert.strictEqual(oomReports()[0].memory_bound, true);
+    assert.strictEqual(oomReports()[0].task_id, 't-oom');
+    assert.strictEqual(oomNudges().length, 1, 'the agent is told once');
+    assert.ok(oomNudges()[0].includes('4 GiB') && /Do not rerun/.test(oomNudges()[0]));
+
+    cg.set({ oomKill: 5 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(oomReports().length, 2);
+    assert.strictEqual(oomReports()[1].oom_kills, 2);
+    assert.strictEqual(oomNudges().length, 1, 'later kills in the same task are not re-typed');
+    assert.ok(relay.getCurrentTask(), 'the task keeps running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 repeated OOM kills in one task end it as an environment memory_limit failure', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-fail');
+    const failed = () => relay.__sent.filter(m => m.type === 'task_failed');
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD - 1 });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 0, 'below the threshold the task keeps running');
+    assert.ok(relay.getCurrentTask());
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(failed().length, 1);
+    assert.strictEqual(failed()[0].task_id, 't-oom-fail');
+    assert.strictEqual(failed()[0].failure_kind, 'environment');
+    assert.strictEqual(failed()[0].failure_reason, 'memory_limit');
+    assert.match(failed()[0].reason, /4 GiB/);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the task is ended');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 a threshold OOM kill on the tick that sees a fresh verdict completes the task, not fails it', () => {
+  const cg = fakeCgroup({ oomKill: 3 });
+  let pane = OOM_BUSY_PANE;
+  const relay = loadRelay({ backend: 'claude', paneText: () => pane, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-oom-done');
+    pane = `HIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
+    cg.set({ oomKill: 3 + relay.OOM_KILL_FAIL_THRESHOLD });
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0,
+      'a finished task is not failed for kills that land with its verdict');
+    const completed = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completed.length, 1);
+    assert.strictEqual(completed[0].task_id, 't-oom-done');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
+  }
+});
+
+test('#23658 sustained full memory pressure on an unchanged pane is reported before the stall timeout', () => {
+  const cg = fakeCgroup({ fullAvg60: 75.5 });
+  const relay = loadRelay({ backend: 'claude', paneText: () => OOM_BUSY_PANE, attachedClients: false, env: { HIVE_CGROUP_DIR: cg.dir } });
+  try {
+    dispatchTask(relay, 't-pressure');
+    const reports = () => relay.__sent.filter(m => m.type === 'task_progress' && /stalled at its memory limit/.test(m.summary || ''));
+    withWarnings(warnings => {
+      for (let i = 1; i < relay.MEMORY_PRESSURE_CONFIRM_TICKS; i++) relay.__crashTick();
+      assert.strictEqual(reports().length, 0, 'one high reading is not yet sustained');
+      relay.__crashTick();
+      assert.ok(warnings.some(w => /stalled on memory/.test(w)), 'the stall is logged');
+    });
+    assert.strictEqual(reports().length, 1);
+    assert.strictEqual(reports()[0].memory_bound, true);
+    withWarnings(() => relay.__crashTick());
+    assert.strictEqual(reports().length, 1, 'reported once per episode');
+    assert.ok(relay.getCurrentTask(), 'well before PANE_STALL_TIMEOUT_MS the task is still running');
+  } finally {
+    teardown(relay);
+    fs.rmSync(cg.dir, { recursive: true, force: true });
   }
 });

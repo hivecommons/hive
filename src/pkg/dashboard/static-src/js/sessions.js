@@ -101,7 +101,12 @@
     // person's own login) and the dashboard offers nothing.
     const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const SESSIONS_PUBLISH_NAME_MAX = 100;
-    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc"|"feature","rfc":{"title":"...","body":"..."},"plan":[{"id":"t1","title":"...","body":"...","depends_on":["t0"],"acceptance":["ok"]}],"labels":["v6"]}';
+    // SESSIONS_PUBLISH_HANDOVER_SCHEMA is the same JSON as
+    // sessionPublishHandoverExample in api_sessions_guidance.go, and must stay
+    // valid as written (#23702). \u003c keeps a literal comment opener out of
+    // the page's script.
+    const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
+    const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
     const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
       { value: 'rfc', label: 'RFC (needs approval before work)' },
@@ -572,6 +577,7 @@
       if (!resp.ok || data.ok === false) {
         const err = new Error(data.error || ('HTTP ' + resp.status));
         err.status = resp.status;
+        err.data = data;
         throw err;
       }
       return data;
@@ -1333,6 +1339,7 @@
       const running = !!session && session.status === SESSIONS_STATUS_RUNNING;
       const specHint = '.hive/outbound/publish-<name>.json in its worktree with:\n'
         + SESSIONS_PUBLISH_HANDOVER_SCHEMA + '\n'
+        + SESSIONS_PUBLISH_HANDOVER_KIND + '\n'
         + '(' + SESSIONS_PUBLISH_HANDOVER_LIMITS + ')';
       if (!running) {
         return {
@@ -1389,13 +1396,93 @@
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
+      const attempt = sessionsPublishAttemptId();
       try {
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind });
-        const pub = data.publish || {};
-        const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
-        const openLabel = sessionsPublishKind(pub.kind || kind) === 'feature' ? 'Open feature issue' : 'Open RFC';
-        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: openLabel, onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
-      } catch (e) { showToast('Could not publish: ' + e.message, 'error'); }
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind, attempt: attempt });
+        sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
+      } catch (e) {
+        if (sessionsPublishDefinitive(e)) {
+          sessionsPublishShow({ state: e.data && e.data.publish ? sessionsPublishFailedState(e.data.publish) : 'failed', publish: e.data && e.data.publish, error: e.message }, kind, e.message);
+          return;
+        }
+        const outcome = await sessionsPublishResolve(id, attempt, s);
+        // With no HTTP status the POST may never have reached the hive's
+        // attempt record, so "unknown" proves nothing: say to check the repo.
+        sessionsPublishShow(outcome.state === 'unknown' && !(Number(e && e.status) > 0) ? { state: 'pending' } : outcome, kind, e.message, s);
+      }
+    }
+    // A publish keeps running on the hive after its response is lost (a
+    // gateway timeout, a dropped connection), so a failed POST is not a
+    // failed publish (#23691). Each click sends a fresh attempt id; on a lost
+    // response the dashboard reads that attempt's outcome from
+    // GET .../publish-attempts/{attempt} and never posts again.
+    const SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS = 5000;
+    // Long enough to outlast the hive's own push-and-file bound (10 minutes).
+    const SESSIONS_PUBLISH_RESOLVE_TRIES = 132;
+    function sessionsPublishAttemptId() {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }
+    // An answer the hive itself gave about this publish: a refusal (4xx with
+    // its reason) or a failed publish carrying what it filed. Anything else
+    // (no status, a gateway's 5xx, the hive's own 5xx refusals) is resolved
+    // through the attempt, which tells a refusal ("unknown") from a lost
+    // response.
+    function sessionsPublishDefinitive(e) {
+      const status = Number(e && e.status) || 0;
+      if (e && e.data && e.data.publish) return true;
+      return status >= 400 && status < 500;
+    }
+    function sessionsPublishFailedState(pub) {
+      return pub && (pub.rfc || pub.push) ? 'partial' : 'failed';
+    }
+    function sessionsPublishSleep(ms) {
+      return new Promise(function(resolve) { setTimeout(resolve, ms); });
+    }
+    // Polls the attempt until it is no longer running. Returns its record, or
+    // {state: 'pending'} when the hive could not say within the wait.
+    async function sessionsPublishResolve(id, attempt, s) {
+      let told = false;
+      for (let i = 0; i < SESSIONS_PUBLISH_RESOLVE_TRIES; i++) {
+        try {
+          const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-attempts/' + encodeURIComponent(attempt), 'GET');
+          const a = data && data.attempt ? data.attempt : {};
+          // The attempt is recorded only once the POST passes its checks, so
+          // an "unknown" on the first poll may just mean it has not got there.
+          if (a.state && a.state !== 'running' && (i > 0 || a.state !== 'unknown')) return a;
+        } catch (e) { /* the hive is still unreachable: keep asking */ }
+        if (!told) {
+          told = true;
+          showToast('The hive\'s answer to this publish was lost, so its outcome is not known yet. Checking the hive for this attempt; do not publish again.', 'info');
+        }
+        await sessionsPublishSleep(SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS);
+      }
+      return { state: 'pending' };
+    }
+    // Shows a publish outcome: published (with the issue link), partial
+    // (what was filed and why it stopped), failed or unknown to the hive (the
+    // error the POST got), or still pending.
+    function sessionsPublishShow(outcome, kind, postError, s) {
+      const o = outcome || {};
+      const pub = o.publish || {};
+      const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
+      const openLabel = sessionsPublishKind(pub.kind || kind) === 'feature' ? 'Open feature issue' : 'Open RFC';
+      const link = url ? { actionLabel: openLabel, onAction: function() { window.open(url, '_blank', 'noopener'); } } : false;
+      if (o.state === 'published') {
+        showToast(sessionsPublishResultText(pub), 'success', link);
+        return;
+      }
+      if (o.state === 'partial') {
+        showToast('Published only part of the spec. ' + sessionsPublishResultText(pub) + ' Then it stopped: ' + (o.error || postError), 'error', link);
+        return;
+      }
+      if (o.state === 'pending') {
+        const repo = (s && s.workspace_repo) || 'the session\'s repository';
+        showToast('The outcome of this publish is still not known: the hive did not answer. Check ' + repo + ' for the filed issues before publishing again.', 'error');
+        return;
+      }
+      showToast('Could not publish: ' + (o.error || postError), 'error');
     }
 
     // ── Input bar ──

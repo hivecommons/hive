@@ -1190,6 +1190,8 @@ select.admin-act{min-width:0;max-width:100%%}
    not going to be offered — dimmed to ~55%% opacity with an amber "on hold" pill.
    Never hidden, so the operator can always see and Resume it. */
 .cc-q-item.cc-q-held{opacity:.55}
+.cc-q-item.cc-q-notyours{opacity:.7}
+.cc-q-notyours-note{font-size:var(--fs-2xs);color:var(--status-attention);margin-top:var(--sp-1)}
 .cc-q-item.cc-q-held:hover{opacity:.8}
 .cc-q-excluded-note{margin:var(--sp-2) var(--sp-0) var(--sp-0);font-size:var(--fs-xs);color:var(--text-muted)}
 .cc-q-held-tag{margin-left:7px;font-size:var(--fs-2xs);font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--status-attention);background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);border:var(--line-width) solid color-mix(in srgb,var(--status-attention) var(--component-border),transparent);border-radius:var(--r-pill);padding:var(--sp-0) var(--sp-3);vertical-align:middle}
@@ -2503,6 +2505,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <span class="ops-filters__sep" aria-hidden="true"></span>
 <button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
 <button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
+<button class="ops-scope" data-scope="contributor" title="Only contributor agents' work, from every connected contributor">Contributor</button>
 <button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
@@ -2872,6 +2875,19 @@ var ADMIN_COOLDOWN_MIN_HOURS=1;
 var ADMIN_COOLDOWN_MAX_HOURS=8760;
 var ccActivity=[];       // chronological (oldest→newest) activity backlog for the rail
 var ccActivitySeen={};   // dedupe set keyed by ccActivityKey(); shared by poll + SSE
+// Operations card layout (#23648): a direct /contribute/operations load runs
+// initOpsCardLayout from the deep-link activateTab call during script eval, so the
+// template and drag state must be assigned here, not beside the layout functions.
+var OPS_LAYOUT_KEY='hive.ops.layout';
+var OPS_LAYOUT_VERSION=1;
+var OPS_LAYOUT_REGIONS=['left','main','wide'];
+var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments','wall','models','work','runs','decisions','queue','rework','opp','triage'],wide:[]};
+var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
+var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
+var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
+var opsLayoutInit=false;
+var opsDragState=null;
+var opsKeyboardSnapshot=null;
 // Null-guarded addEventListener: a missing element (not yet parsed, or a markup
 // change) must never throw at script-eval time — an uncaught throw here aborts the
 // rest of this inline block and un-initializes everything below it (the exact crash
@@ -6407,11 +6423,13 @@ function workIsRework(w){
 // An anonymous viewer matches nothing — deliberately, and it is not an error:
 // every row IS somebody else's, and renderWork says so in words rather than
 // leaving an unexplained empty list.
-// 'hive' (#23606) keeps only the hive's own agents' rows; 'all' (shown as
-// Everyone) keeps both. Hive rows carry no github_username, so Mine never
-// matches one.
+// 'hive' (#23606) keeps only the hive's own agents' rows; 'contributor'
+// (#23713) keeps every non-hive row, so a row from an older hub without a who field
+// still counts as a contributor's; 'all' (shown as Everyone) keeps both. Hive
+// rows carry no github_username, so Mine never matches one.
 function workMatchesScope(w){
   if(currentScope==='hive')return !!w&&w.who==='hive';
+  if(currentScope==='contributor')return !!w&&w.who!=='hive';
   if(currentScope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
@@ -6432,12 +6450,14 @@ function workHiveRowHTML(w){
   var words={fixing:'fixing',reviewing:'reviewing',rework:'reworking PR',ci_repair:'CI repair'};
   var repoLabel=(w.repo||'')+(w.number?('#'+w.number):'');
   var act=(words.hasOwnProperty(w.activity)&&words[w.activity])||w.activity||'working';
-  var agent=esc(w.agent_name||'hive agent')+(w.agent_role?(' ('+esc(w.agent_role)+')'):'');
+  var name=w.agent_name||'hive agent';
+  var role=w.agent_role&&String(w.agent_role).trim().toLowerCase()!==String(name).trim().toLowerCase()?w.agent_role:'';
+  var agent=esc(name)+(role?(' ('+esc(role)+')'):'');
   var model=[w.cli_backend,w.model].filter(Boolean).map(esc).join(' / ');
   var since=w.started_at?rel(w.started_at):'';
   return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
     '<div class="work-title">'+agent+' '+esc(act)+'</div>'+
-    '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span><span class="feed-role">'+esc(act)+'</span>'+
+    '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span>'+
     (model?(' &middot; '+model):'')+(since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'')+'</div></div>';
 }
 function renderWork(list){
@@ -6472,6 +6492,10 @@ function renderWork(list){
       msg=(currentFilter==='done')
         ?'Done lists contributor completions only; switch to Everyone.'
         :('No hive agent is holding an issue or PR'+(currentFilter!=='all'?' for this filter.':' right now.'));
+    }else if(currentScope==='contributor'){
+      msg=(currentFilter==='done')
+        ?'No completed contributor tasks yet — finished work will appear here.'
+        :('No contributor work'+(currentFilter!=='all'?' for this filter.':' in flight right now.'));
     }else if(currentScope==='mine'){
       msg=(currentFilter==='done')
         ?'You have no completed tasks yet — finished work will appear here.'
@@ -6988,7 +7012,8 @@ function ccApplyInterestsToQueue(){
   if(!keys.length)return; // nothing to promote; leave order exactly as-is
   // Stable partition: matches first, keeping each group's relative order.
   var matched=[],rest=[];
-  for(var j=0;j<ccQueue.length;j++){(ccQueue[j].matches_interest?matched:rest).push(ccQueue[j]);}
+  // A row not offered to this viewer (#23728) never floats above one they can be given.
+  for(var j=0;j<ccQueue.length;j++){(ccQueue[j].matches_interest&&!ccQueue[j].not_offered_reason&&!ccQueue[j].held?matched:rest).push(ccQueue[j]);}
   ccQueue=matched.concat(rest);
 }
 
@@ -7224,6 +7249,10 @@ function ccRenderQueue(flip){
   // filter toggle never re-animates existing rows. Mirrors ccKnownClankers.
   var nextQueueKeys={};
   for(var qk=0;qk<ccQueue.length;qk++){nextQueueKeys[ccQueueKey(ccQueue[qk])]=true;}
+  // NEXT UP is the first row this viewer could be handed: never a held row, and
+  // never one the server marked not offered to them (#23728).
+  var nextIdx=-1;
+  for(var ni=0;ni<ccQueue.length;ni++){if(!ccQueue[ni].held&&!ccQueue[ni].not_offered_reason){nextIdx=ni;break;}}
   el.innerHTML=ccQueue.map(function(q,i){
     if(!ccQueueMatches(q))return '';
     shown++;
@@ -7237,7 +7266,17 @@ function ccRenderQueue(flip){
     // full label set). "Fleet work" items render every label the same way, so the
     // queue is consistent with them. esc() guards each label.
     var labels=(q.labels&&q.labels.length)?('<div class="cc-q-labels">'+q.labels.map(function(l){return '<span class="pill pill-idle">'+esc(l)+'</span>';}).join('')+'</div>'):'';
-    var next=(i===0)?'<span class="cc-q-next">next up</span>':'';
+    var next=(i===nextIdx)?'<span class="cc-q-next">next up</span>':'';
+    // Not offered to you (#23728): a hold of this viewer's own (reclaim cooldown,
+    // cool-off, yank, failure streak, fork-push hold) the shared queue cannot show.
+    var notYours=!!q.not_offered_reason;
+    var notYoursCls=notYours?' cc-q-notyours':'';
+    var notYoursNote='';
+    if(notYours){
+      var nyText='Not offered to you: '+(q.not_offered_detail||q.not_offered_reason);
+      if(q.not_offered_until){var nyAt=new Date(q.not_offered_until);nyText+=' (until '+(isNaN(nyAt.getTime())?q.not_offered_until:nyAt.toLocaleString())+')';}
+      notYoursNote='<div class="cc-q-notyours-note" title="'+esc(q.not_offered_reason)+'">'+esc(nyText)+'</div>';
+    }
     // The grab bar is always in the DOM but only VISIBLE via CSS when the queue
     // root carries .cc-q-draggable (owner/read-write). draggable is disabled while a
     // filter is active so a partial-list drop can't misplace an item. aria-hidden:
@@ -7273,9 +7312,9 @@ function ccRenderQueue(flip){
     // on a fabricated key (kubestellar/hive#4245).
     var prBadge=q.number?ccPRBadgeHTML((q.repo||'')+'#'+q.number):'';
     var enterCls=isNewQ?' cc-q-enter':'';
-    return '<div class="cc-q-item'+mineCls+heldCls+enterCls+'"'+(canDrag?' draggable="true"':'')+' data-qkey="'+esc(ccQueueKey(q))+'">'+grip+'<span class="cc-q-idx">'+(i+1)+'</span>'+
+    return '<div class="cc-q-item'+mineCls+heldCls+notYoursCls+enterCls+'"'+(canDrag?' draggable="true"':'')+' data-qkey="'+esc(ccQueueKey(q))+'">'+grip+'<span class="cc-q-idx">'+(i+1)+'</span>'+
       '<div class="cc-q-body"><div class="cc-q-repo">'+ccIssueLinkHTML(q,ccQueueKey(q))+mineTag+heldTag+'</div>'+
-      '<div class="cc-q-title" title="'+esc(q.title||'')+'">'+esc(q.title||'(untitled)')+'</div>'+labels+prBadge+'</div>'+next+menu+'</div>';
+      '<div class="cc-q-title" title="'+esc(q.title||'')+'">'+esc(q.title||'(untitled)')+'</div>'+notYoursNote+labels+prBadge+'</div>'+next+menu+'</div>';
   }).join('');
   // Adopt the freshly-painted key set so the NEXT render only pops-in new arrivals.
   ccKnownQueueKeys=nextQueueKeys;
@@ -7850,16 +7889,8 @@ function ccSetLive(state){ // 'live' | 'poll' | 'connecting'
 // Keyed by stable data-ops-card names, never DOM positions. The saved shape is
 // {v:1,left:[...],main:[...],wide:[...]}; unknown ids are dropped, and new cards
 // are appended to their template region so an upgrade cannot hide them.
-var OPS_LAYOUT_KEY='hive.ops.layout';
-var OPS_LAYOUT_VERSION=1;
-var OPS_LAYOUT_REGIONS=['left','main','wide'];
-var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments','wall','models','work','runs','decisions','queue','rework','opp','triage'],wide:[]};
-var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
-var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
-var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
-var opsLayoutInit=false;
-var opsDragState=null;
-var opsKeyboardSnapshot=null;
+// The layout constants and drag state are in the init-order hoist at the top of
+// this IIFE (#23648).
 function opsRegionEl(name){return document.querySelector('[data-ops-region="'+name+'"]');}
 function opsCardEl(id){return document.querySelector('[data-ops-card="'+id+'"]');}
 function opsLayoutAnnounce(msg){var live=document.getElementById('ops-layout-live');if(live)live.textContent=msg;}
@@ -8052,13 +8083,18 @@ function ccEffortWithSource(o){
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
 // router_alias with no resolved_model reads "alias &middot; router alias
 // (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
-// and observed / configured / unknown / absent render the model unchanged.
-// Kept apart from the effort suffix, which is never merged with this marker.
-// Accepts the fleet, activity and runs records alike. Already escaped.
+// a source the hub stored as unknown (the relay sent none it recognized,
+// #23794) reads "model &middot; model source unknown" so it is never shown as
+// a concrete model, and observed / configured / absent render the model
+// unchanged. Kept apart from the effort suffix, which is never merged with
+// this marker. Accepts the fleet, activity and runs records alike. Already
+// escaped.
 function ccModelWithSource(o,model){
   var m=String(model!==undefined?model:(o&&o.model)||'').trim();
   if(!m)return '';
-  if(!o||String(o.model_source||'').trim().toLowerCase()!=='router_alias')return esc(m);
+  var src=o?String(o.model_source||'').trim().toLowerCase():'';
+  if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
+  if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';

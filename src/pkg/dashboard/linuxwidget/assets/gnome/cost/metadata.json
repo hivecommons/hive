@@ -1,0 +1,15 @@
+{
+  "uuid": "hive-cost@hivecommons.org",
+  "name": "Hive Cost",
+  "description": "Spend now, today and this week, the budget projection and the remaining-usage gauges. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "version": 1
+}

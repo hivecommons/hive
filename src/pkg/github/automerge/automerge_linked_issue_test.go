@@ -504,3 +504,69 @@ func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
 		})
 	}
 }
+
+// A registry-trusted author's PR that refers to a parked issue without
+// closing it ("Implements #605") is not merged by the contributor lane
+// (hivecommons/hive#23793): the park on the issue it works on applies.
+func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		labels     []string
+		wantReason string
+	}{
+		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
+		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
+		{name: "referenced hold is not a park", body: "Implements #605", labels: []string{"hold"}},
+		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.issueComments = nil
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			front := &linkedIssueFront{body: tc.body, issues: map[string]linkedIssue{
+				"acme/widget#605": {state: "open", labels: tc.labels},
+				"acme/widget#606": {state: "open"},
+			}}
+			srv := newLinkedIssueFront(t, api.URL, front)
+			defer srv.Close()
+
+			policy := defaultContributorLanePolicy()
+			policy.RegistryTiersSufficient = true
+			clock := &contributorLaneClock{at: time.Date(2026, 10, 15, 13, 0, 0, 0, time.UTC)}
+			engine := newContributorLaneEngine(srv.URL, policy, clock, Options{
+				ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}),
+				ContributorSoak:         soakedTracker(clock),
+			})
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if fx.merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", fx.merges, wantMerges)
+			}
+		})
+	}
+}
+
+// The nudge note for a PR working on a parked issue names the issue and the
+// label, and offers no fix task.
+func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
+	got := ParkedIssueNudgeComment("repires", "sha7", prstage.LinkedIssueReason(linkedIssueReasonNeedsDecisionPrefix, 605, "stage/045-needs-decision"))
+	for _, want := range []string{ContributorNudgeMarkerPrefix, "@repires this PR works on #605, which is parked for a maintainer's decision", "`stage/045-needs-decision`"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("comment = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "fix-pr") {
+		t.Fatalf("comment = %q, want no fix task", got)
+	}
+}

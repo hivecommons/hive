@@ -188,9 +188,9 @@ func TestModelSourceLabel(t *testing.T) {
 		{"observed", "gpt-5.6-terra", "observed", "", "gpt-5.6-terra"},
 		{"observed ignores resolved", "gpt-5.6-terra", "observed", "other", "gpt-5.6-terra"},
 		{"configured", "m", "configured", "", "m"},
-		{"unknown", "m", "unknown", "", "m"},
+		{"unknown", "m", "unknown", "", "m · model source unknown"},
 		{"absent", "m", "", "", "m"},
-		{"unrecognized", "m", "bogus", "x", "m"},
+		{"unrecognized", "m", "bogus", "x", "m · model source unknown"},
 		{"no model", "", "router_alias", "x", ""},
 	}
 	for _, tc := range cases {
@@ -226,6 +226,7 @@ const out = {
   escaped: ccModelWithSource({model: '<b>', model_source: 'router_alias', resolved_model: '"x"'}),
   override: ccModelWithSource({model_source: 'router_alias'}, 'exec'),
   history: ccFormatLoadout({cli: 'omp', model: 'r/a', model_source: 'router_alias', effort: 'high', effort_source: 'observed'}, 'feed-cli'),
+  feedUnknown: ccFormatLoadout({cli: 'omp', model: '9router/hive-free', model_source: 'unknown'}, 'ref'),
 };
 console.log(JSON.stringify(out));
 `
@@ -242,11 +243,14 @@ console.log(JSON.stringify(out));
 		"resolved":   "9router/hive-free &rarr; gpt-5.6-terra",
 		"observed":   "gpt-5.6-terra",
 		"configured": "m",
-		"unknown":    "m",
+		"unknown":    "m &middot; model source unknown",
 		"absent":     "m",
 		"none":       "",
 		"override":   "exec &middot; router alias (upstream unknown)",
 		"history":    ` <span class="feed-cli">via omp CLI with r/a &middot; router alias (upstream unknown) (high &middot; observed)</span>`,
+		// #23794: a model the relay gave no provenance for is never shown
+		// as a concrete model on the feed line.
+		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,
 	}
 	for k, w := range want {
 		if got[k] != w {

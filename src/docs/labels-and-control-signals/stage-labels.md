@@ -904,7 +904,15 @@ Spek-published RFC, whose body carries the `<!-- spek:publish ... -->` marker
 with no `task=`: its children are the whole plan, so it closes as completed
 with its last child even when it wears an RFC or proposal label, and it needs
 no `epic` label to stay unclaimed meanwhile
-([#23569](https://github.com/hivecommons/hive/issues/23569)). A child closed
+([#23569](https://github.com/hivecommons/hive/issues/23569)). The sweep reads
+the marker from the enumeration whichever list the RFC came in, including a
+work-detail row that carries no body
+([#23709](https://github.com/hivecommons/hive/issues/23709)). When the RFC
+carries a plan (`<!-- spek:plan ... -->`), it also waits until every planned
+task has a filed sub-issue carrying that task's Spek child marker: closed
+children alone, or an unrelated sub-issue in a missing task's place, do not
+close it while a task is still unfiled
+([#23693](https://github.com/hivecommons/hive/issues/23693)). A child closed
 as not planned counts as closed, as for any parent. `hive/partially-addressed`,
 `epic` and `hold` keep such an RFC open as they would any parent.
 
@@ -1006,10 +1014,13 @@ does not bump itself.
   `/hive decision approve` on that head releases it; the hive never
   re-authors a contributor's PR. Its decision comment and tracker row lead
   with Approve and offer no *Give direction*. At the cap the dispatcher
-  refuses further fixes, with one exception: a person's direction recorded
+  refuses further fixes, with two exceptions. A person's direction recorded
   on that head after the newest fix was kicked (for example
   `/hive decision <direction>`) earns exactly one more fix, spent by the
-  kick it allows (hivecommons/hive#23538).
+  kick it allows (hivecommons/hive#23538). And when the attempt that spent
+  the cap closed its findings and the review of the head it pushed blocks
+  only on new findings that each name a concrete fix, the hive's own PR
+  earns one more fix limited to those findings (hivecommons/hive#23643).
 - **Cleared at once on any activity.** The next cycle that sees a new head,
   a new comment, a new review submission (an Approve / Request changes with
   only a body counts: the comment counters miss it) or a changed

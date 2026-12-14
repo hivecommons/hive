@@ -24,6 +24,7 @@ package fixqueue
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -359,6 +360,21 @@ func (s *Scheduler) Remove(user, repo string, number int) bool {
 	return s.RemoveFor(user, repo, number, ReasonUnspecified)
 }
 
+// RemoveQueued drops only the previewed item. A nudge can replace it or a
+// concurrent dispatch can take it while the hub is reading the PR.
+func (s *Scheduler) RemoveQueued(user string, checked Item, reason string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.by[norm(user)]; c != nil {
+		if i := slices.Index(c.queue, checked); i >= 0 {
+			c.queue = slices.Delete(c.queue, i, i+1)
+			s.log("remove", user, Dispatch{Items: []Item{checked}, Reason: reason}, len(c.queue))
+			return true
+		}
+	}
+	return false
+}
+
 // RemoveFor is Remove with the cause logged on the "remove" line (and on the
 // "dequeue" line when it empties a dispatch), so no removal is silent.
 func (s *Scheduler) RemoveFor(user, repo string, number int, reason string) bool {
@@ -481,6 +497,12 @@ func (s *Scheduler) Release(user, id string) []Item {
 // the same relay again (Drop records no per-relay decline). It returns the
 // dropped items; nil when id is not in flight.
 func (s *Scheduler) Drop(user, id string) []Item {
+	return s.DropTarget(user, id, nil)
+}
+
+// DropTarget settles a declined assignment, but requeues its other PRs and
+// any changed head or cause for the declined PR. Nil drops the whole batch.
+func (s *Scheduler) DropTarget(user, id string, target *Item) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.by[norm(user)]
@@ -497,6 +519,16 @@ func (s *Scheduler) Drop(user, id string) []Item {
 			c.preempted = false
 		}
 		out := d.public()
+		if target != nil {
+			out.Items = slices.DeleteFunc(out.Items, func(it Item) bool {
+				if it.Key() == target.Key() && it.Cause == target.Cause && (it.HeadSHA == "" || strings.EqualFold(it.HeadSHA, target.HeadSHA)) {
+					return false
+				}
+				c.queue = append(c.queue, it)
+				return true
+			})
+			sortQueue(c.queue)
+		}
 		out.Reason = ReasonRelayDeclined
 		s.log("drop", user, out, len(c.queue))
 		return out.Items
@@ -544,13 +576,7 @@ func (s *Scheduler) unwind(user, id string, backoff time.Duration, countAttempt,
 // has not elapsed, or the queue head is backing off after a failed dispatch.
 // The returned Dispatch's Mode is spawn or preempt.
 func (s *Scheduler) Dispatch(user string, cap Capacity) *Dispatch {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok || !s.dispatchableLocked(c, cap, false) {
-		return nil
-	}
-	return s.pop(user, c, cap.Mode())
+	return s.DispatchChecked(user, cap, false, nil)
 }
 
 // headLocked returns the index of the item the next dispatch hands out.
@@ -618,8 +644,11 @@ func (s *Scheduler) dispatchableLocked(c *contributor, cap Capacity, boundary bo
 func (s *Scheduler) Next(user string, cap Capacity, boundary bool) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok || !s.dispatchableLocked(c, cap, boundary) {
+	return s.nextLocked(s.by[norm(user)], cap, boundary)
+}
+
+func (s *Scheduler) nextLocked(c *contributor, cap Capacity, boundary bool) []Item {
+	if c == nil || !s.dispatchableLocked(c, cap, boundary) {
 		return nil
 	}
 	h, _ := s.headLocked(c)
@@ -645,13 +674,24 @@ func coalesces(head, q Item) bool {
 // served before any new issue; preemption rules do not apply. nil when the
 // queue is empty or the whole capacity is busy.
 func (s *Scheduler) DispatchAtBoundary(user string, cap Capacity) *Dispatch {
+	return s.DispatchChecked(user, cap, true, nil)
+}
+
+// DispatchChecked books the items from Next only if the preview still
+// matches, including coalesced PRs and their heads. Nil skips the comparison.
+func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, checked []Item) *Dispatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok || !s.dispatchableLocked(c, cap, true) {
+	c := s.by[norm(user)]
+	next := s.nextLocked(c, cap, boundary)
+	if len(next) == 0 || (checked != nil && !slices.Equal(checked, next)) {
 		return nil
 	}
-	return s.pop(user, c, ModeBoundary)
+	mode := cap.Mode()
+	if boundary {
+		mode = ModeBoundary
+	}
+	return s.pop(user, c, mode, next)
 }
 
 // BackingOff reports whether user's dispatch head (see headLocked) is still
@@ -672,22 +712,15 @@ func (s *Scheduler) BackingOff(user string) bool {
 
 // pop takes the dispatch head (see headLocked) plus every queued item
 // sharing its cause that is not parked.
-func (s *Scheduler) pop(user string, c *contributor, mode Mode) *Dispatch {
-	h, _ := s.headLocked(c)
-	head := c.queue[h]
-	d := &dispatch{mode: mode, items: map[string]Item{head.Key(): head}, at: s.opts.Now()}
-	rest := c.queue[:0:0]
-	for i, q := range c.queue {
-		if i == h {
-			continue
-		}
-		if coalesces(head, q) && !s.parkedItemLocked(q) {
-			d.items[q.Key()] = q
-			continue
-		}
-		rest = append(rest, q)
+func (s *Scheduler) pop(user string, c *contributor, mode Mode, next []Item) *Dispatch {
+	d := &dispatch{mode: mode, items: make(map[string]Item, len(next)), at: s.opts.Now()}
+	for _, q := range next {
+		d.items[q.Key()] = q
 	}
-	c.queue = rest
+	c.queue = slices.DeleteFunc(c.queue, func(q Item) bool {
+		_, taken := d.items[q.Key()]
+		return taken
+	})
 	c.seq++
 	d.id = "fix-" + norm(user) + "-" + s.opts.Epoch + "-" + strconv.Itoa(c.seq)
 	if mode == ModePreempt {

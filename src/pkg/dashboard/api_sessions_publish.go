@@ -104,6 +104,18 @@ const (
 	sessionPublishOutcomeRefused   = "refused"
 )
 
+// errSessionPublishPlanNoUmbrella refuses a structured plan whose rfc.body
+// lacks a GitHub umbrella spek:publish marker. The release sweep finds an
+// approved RFC, and both kinds key their tasks, by that marker's artifact_id,
+// so without it an RFC would be filed that can never be released
+// (hivecommons/hive#23698).
+var errSessionPublishPlanNoUmbrella = errors.New("rfc.body must keep the spec's spek:publish umbrella marker for GitHub when the request carries a plan, for example <!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github --> (no task=); without it the hive cannot release the plan")
+
+// errSessionPublishIdentityConflict signals that the open issue a create
+// reused by its exact title carries another Spek artifact or task
+// (hivecommons/hive#23692).
+var errSessionPublishIdentityConflict = errors.New("refused: an open issue with the same title belongs to another spec or task; rename the task or the feature and publish again")
+
 // errSessionPublishPlanLocked signals that an RFC for the same artifact_id
 // already has filed children and the re-published plan changed (RFC decision 4).
 var errSessionPublishPlanLocked = errors.New("refused: never silently rewrite filed children")
@@ -118,6 +130,9 @@ type sessionPublishClient interface {
 	RepoLabelNames(ctx context.Context, repo string) ([]string, error)
 	FindSpekRFCByArtifactID(ctx context.Context, repo, artifactID string) (github.SpekRFCState, bool, error)
 	EditSessionPublishRFC(ctx context.Context, repo string, number int, title, body string) error
+	ReadIssueSnapshot(ctx context.Context, repo string, number int) (github.IssueSnapshot, error)
+	RemoveLabel(ctx context.Context, repo string, number int, label string) error
+	IssueBlockedByNumbers(ctx context.Context, repo string, number int) ([]int, error)
 }
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
@@ -185,9 +200,17 @@ type sessionPublishedIssue struct {
 	// BlockedByErrors records any blocker link that failed.
 	BlockedByLinked []int    `json:"blocked_by_linked,omitempty"`
 	BlockedByErrors []string `json:"blocked_by_errors,omitempty"`
+	// Held (feature children with dependencies only) is true when the child
+	// still wears a hold label: a new child keeps the `hold` it was filed
+	// with until every blocked-by link exists, so it is never offered
+	// before its blockers (hivecommons/hive#23694); a reused child keeps
+	// whatever labels it has.
+	Held bool `json:"held,omitempty"`
 	// id is the issue's database id, which the sub-issues and blocked-by
 	// APIs take.
 	id int64
+	// labels are a reused issue's labels when they were read.
+	labels []string
 }
 
 // sessionPublishResult is what one publish filed. Labels are the requested
@@ -368,13 +391,29 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
-	status := http.StatusBadGateway
-	msg := "publishing failed: " + redactTokens(err.Error())
-	if errors.Is(err, errSessionPublishPlanLocked) {
-		status = http.StatusConflict
-		msg = redactTokens(err.Error())
-	}
+	status, msg := sessionPublishErrorStatus(err)
 	jsonStatusResponse(w, status, map[string]any{"ok": false, "error": msg, "publish": res})
+}
+
+// sessionPublishErrorStatus is the HTTP status and redacted message a failed
+// publish answers with.
+func sessionPublishErrorStatus(err error) (int, string) {
+	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
+		return http.StatusConflict, redactTokens(err.Error())
+	}
+	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error())
+}
+
+// sessionPublishOutcome classifies a finished publish: published, partial
+// (something was pushed or filed before err) or failed.
+func sessionPublishOutcome(res sessionPublishResult, err error) string {
+	if err == nil {
+		return sessionPublishOutcomePublished
+	}
+	if res.RFC != nil || res.Push != nil {
+		return sessionPublishOutcomePartial
+	}
+	return sessionPublishOutcomeFailed
 }
 
 // readSessionPublishJSON decodes the bounded body: 413 past the cap, 400 for
@@ -434,9 +473,19 @@ func validateSessionPublish(body sessionPublishBody, refuseLabel func(string) st
 		if len(rfc.BlockedBy) > 0 {
 			return sessionPublishPlan{}, errors.New("rfc cannot have blocked_by")
 		}
-		tasks, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, seen)
+		planSeen := seen
+		if kind == crux.UserSessionPublishKindFeature && len(body.Plan) == 1 {
+			// A one-task feature is worked on the feature issue itself
+			// (hivecommons/hive#23581): no second issue is filed, so its
+			// only task may carry the feature's own title (#23700).
+			planSeen = map[string]bool{}
+		}
+		tasks, err := normaliseSessionPublishPlan(rfc.Body, body.Plan, planSeen)
 		if err != nil {
 			return sessionPublishPlan{}, err
+		}
+		if m, ok := spekmarker.Parse(rfc.Body); !ok || !m.IsUmbrella() || m.Target != spekmarker.TargetGitHub {
+			return sessionPublishPlan{}, errSessionPublishPlanNoUmbrella
 		}
 		return sessionPublishPlan{Kind: kind, RFC: rfc, Tasks: tasks, Labels: labels}, nil
 	}
@@ -604,14 +653,14 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 		return s.publishSessionRFCWithPlan(ctx, gh, res, rfc, plan.Tasks, labels, entry, marker, note)
 	}
 
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, rfc.Body+"\n\n---\n"+note, entry, labels, false)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, spekRFCIssueTitle(rfc.Title), rfc.Body+"\n\n---\n"+note, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
 	res.RFC = &parent
 	for i, c := range children {
 		body := c.Body + "\n\nPart of #" + strconv.Itoa(parent.Number) + ".\n\n---\n" + note
-		child, err := s.publishSessionIssue(ctx, gh, repo, c.Title, body, entry, labels, false)
+		child, err := s.publishSessionIssue(ctx, gh, repo, spekmarker.IssueTitle(c.Title), body, entry, labels)
 		if err != nil {
 			return res, fmt.Errorf("filing child issue %d of %d: %w", i+1, len(children), err)
 		}
@@ -659,7 +708,17 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 	if err != nil {
 		return res, fmt.Errorf("formatting the plan: %w", err)
 	}
+	// The release files the plan's tasks later; it gives them these labels,
+	// not the RFC's live ones (hivecommons/hive#23699).
+	labelsBlock, err := spekmarker.FormatLabels(labels)
+	if err != nil {
+		return res, fmt.Errorf("formatting the labels: %w", err)
+	}
+	if labelsBlock != "" {
+		planBlock += "\n\n" + labelsBlock
+	}
 	fullBody := rfc.Body + "\n\n" + planBlock + "\n\n---\n" + note
+	title := spekRFCIssueTitle(rfc.Title)
 	if m, ok := spekmarker.Parse(rfc.Body); ok && m.IsUmbrella() {
 		existing, found, err := gh.FindSpekRFCByArtifactID(ctx, repo, m.ArtifactID)
 		if err != nil {
@@ -675,7 +734,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 			if existing.HasFiledChildren {
 				return res, fmt.Errorf("%w: RFC #%d already has filed children and the plan has changed", errSessionPublishPlanLocked, existing.Number)
 			}
-			if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, rfc.Title, fullBody); err != nil {
+			if err := gh.EditSessionPublishRFC(ctx, repo, existing.Number, title, fullBody); err != nil {
 				return res, fmt.Errorf("updating RFC #%d: %w", existing.Number, err)
 			}
 			s.postSessionPublishNote(ctx, gh, repo, existing.Number, marker, entry)
@@ -683,7 +742,7 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 			return res, nil
 		}
 	}
-	parent, err := s.publishSessionIssue(ctx, gh, repo, rfc.Title, fullBody, entry, labels, false)
+	parent, err := s.publishSessionIssue(ctx, gh, repo, title, fullBody, entry, labels)
 	if err != nil {
 		return res, fmt.Errorf("filing the RFC issue: %w", err)
 	}
@@ -693,16 +752,16 @@ func (s *Server) publishSessionRFCWithPlan(ctx context.Context, gh sessionPublis
 
 // publishSessionIssue files one issue with labels (or reuses an open one with
 // the same title, which keeps its labels and gets the requested-by note as a
-// comment). noTitleFiler files a feature issue without the `[dashboard] `
-// prefix, so it reads as plain work.
-func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string, noTitleFiler bool) (sessionPublishedIssue, error) {
+// comment). Callers pass a title spekmarker.IssueTitle already tagged
+// `[spektacular]`, which CreateIssue keeps instead of adding `[dashboard]`.
+func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string, labels []string) (sessionPublishedIssue, error) {
 	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
 	// children share a title stem and paths, and a fold would leave one
 	// unfiled while the publish reported success. Labels is a fresh copy
 	// per issue: CreateIssue appends the origin label to it.
 	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the session creator asked to publish these issues from the dashboard
 		Repo: repo, Title: title, Body: body, Labels: append([]string(nil), labels...), Origin: config.OriginSourceDashboard,
-		NoTitleFiler: noTitleFiler, SkipSharedPathFold: true,
+		SkipSharedPathFold: true,
 	})
 	if err != nil {
 		return sessionPublishedIssue{}, err
@@ -712,9 +771,38 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 	}
 	out := sessionPublishedIssue{Number: created.Number, URL: created.URL, Existed: created.AlreadyExisted, id: created.ID}
 	if created.AlreadyExisted {
+		reusedLabels, err := checkSessionPublishReuse(ctx, gh, repo, created.Number, body)
+		if err != nil {
+			return sessionPublishedIssue{}, err
+		}
+		out.labels = reusedLabels
 		s.postSessionPublishNote(ctx, gh, repo, created.Number, dashboardActorNoteMarker(dashboardActorKindPublish), entry)
 	}
 	return out, nil
+}
+
+// checkSessionPublishReuse refuses to reuse open issue #number, which a
+// create returned for its exact title, unless it is the same Spek work as
+// body: the same artifact for an umbrella, the same artifact and task for a
+// child. Titles drop task-id tags (spekmarker.IssueTitle), so two specs can
+// render the same title; reusing the other spec's issue would note, link and
+// block against work this publish never filed (hivecommons/hive#23692). A
+// body with no spek:publish marker keeps the plain title reuse. It returns
+// the reused issue's labels when it read them.
+func checkSessionPublishReuse(ctx context.Context, gh sessionPublishClient, repo string, number int, body string) ([]string, error) {
+	want, ok := spekmarker.Parse(body)
+	if !ok {
+		return nil, nil
+	}
+	existing, err := gh.ReadIssueSnapshot(ctx, repo, number)
+	if err != nil {
+		return nil, fmt.Errorf("reading #%d, an open issue with the same title: %w", number, err)
+	}
+	got, ok := spekmarker.Parse(existing.Body)
+	if !ok || got.ArtifactID != want.ArtifactID || got.Task != want.Task {
+		return nil, fmt.Errorf("%w (#%d)", errSessionPublishIdentityConflict, number)
+	}
+	return existing.Labels, nil
 }
 
 func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishClient, repo string, number int, marker, entry string) {
@@ -738,7 +826,6 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	for _, c := range res.Children {
 		nums = append(nums, strconv.Itoa(c.Number))
 	}
-	outcome := sessionPublishOutcomePublished
 	detail := []string{"session", sessionID, "repo", res.Repo}
 	if res.Kind != "" {
 		detail = append(detail, "kind", res.Kind)
@@ -751,11 +838,7 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
 	}
 	if err != nil {
-		outcome = sessionPublishOutcomeFailed
-		if res.RFC != nil || res.Push != nil {
-			outcome = sessionPublishOutcomePartial
-		}
 		detail = append(detail, "error", redactTokens(err.Error()))
 	}
-	s.auditSession(user, auditSessionPublish, auditDetail(append(detail, "outcome", outcome)...))
+	s.auditSession(user, auditSessionPublish, auditDetail(append(detail, "outcome", sessionPublishOutcome(res, err))...))
 }

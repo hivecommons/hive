@@ -42635,9 +42635,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["ubersicht"]
+              "enum": ["ubersicht", "kde", "gnome"]
             },
-            "description": "Widget target. Only ubersicht exists today; the default when omitted."
+            "description": "Widget target: ubersicht (macOS, the default when omitted), kde (KDE Plasma) or gnome (GNOME Shell). Every target gets the same palette, fonts and feel metrics, with the target echoed."
           },
           {
             "name": "skin",
@@ -42854,14 +42854,92 @@
         }
       }
     },
+    "/api/widget/source/{name}": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get a shipped widget's own source for self-update",
+        "description": "The current embedded source of one shipped Ubersicht widget (hive-status, activity, activity-detail, contributors, cost, customers, governor) with its release digest in the X-Hive-Widget-Version response header and the matching hive-widget-version marker in the body. An installed widget fetches this on start and at most once a day, carries its configuration block into the new source and atomically replaces its own file; it never executes the payload. Read-only: accepts the owner-minted read-only widget token in the X-Hive-Widget-Token header (never a write credential), GET or HEAD only, and an unknown name is a 404.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["hive-status", "activity", "activity-detail", "contributors", "cost", "customers", "governor"]
+            },
+            "description": "Shipped widget name (closed allowlist)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Widget source with the X-Hive-Widget-Version digest header",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid widget token"
+          },
+          "404": {
+            "description": "Unknown widget name"
+          }
+        }
+      }
+    },
     "/api/widget/export": {
       "get": {
         "tags": [
           "Status"
         ],
         "summary": "Export a ready Übersicht widget",
-        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1.",
+        "description": "Owner only. Renders the canonical Übersicht widget source with this hive's origin, a freshly minted read-only widget token and the skin choice baked in, as JSON file contents for the in-app copy-based export viewer. Minting rotates the hive's single widget token, so previously exported widgets stop updating until re-exported. Per-panel widgets (one file per panel) come from per_panel=1. With target=kde or target=gnome it exports Linux desktop widgets instead: it validates the request first, then creates one named, individually revocable Linux widget key per selected widget (never touching the macOS/iPhone token) and returns each widget's package files, key name and a single install command; format=zip with one widget returns the installable archive itself.",
         "parameters": [
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["ubersicht", "kde", "gnome"]
+            },
+            "description": "Widget target: ubersicht (macOS, the default), kde (KDE Plasma 6 plasmoids) or gnome (GNOME Shell 45+ extensions)."
+          },
+          {
+            "name": "widgets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Linux targets only: comma-separated widgets (hive-status, activity, activity-detail, contributors, cost, customers, governor) or all. Default: all."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Linux targets only: key name prefix; each key is named '<name> · <widget>'. Default: the desktop's name (KDE or GNOME)."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["zip"]
+            },
+            "description": "Linux targets only: zip returns the installable archive (.plasmoid for KDE, .zip for GNOME) of exactly one widget instead of JSON."
+          },
           {
             "name": "skin",
             "in": "query",
@@ -42932,14 +43010,186 @@
                     },
                     "createdAt": {
                       "type": "string"
+                    },
+                    "target": {
+                      "type": "string",
+                      "description": "Linux targets: kde or gnome."
+                    },
+                    "widgets": {
+                      "type": "array",
+                      "description": "Linux targets: one entry per exported widget.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "widget": {
+                            "type": "string"
+                          },
+                          "keyId": {
+                            "type": "string"
+                          },
+                          "keyName": {
+                            "type": "string"
+                          },
+                          "token": {
+                            "type": "string",
+                            "description": "The new Linux widget key plaintext, shown once."
+                          },
+                          "packageName": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contents": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "installCommand": {
+                            "type": "string",
+                            "description": "One shell line that installs the widget with kpackagetool6 or gnome-extensions."
+                          }
+                        }
+                      }
+                    },
+                    "keysUsed": {
+                      "type": "integer"
+                    },
+                    "keysMax": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown panel, target, widget, format or name, or a Linux desktop whose widgets are not available"
+          },
+          "403": {
+            "description": "Caller is not a verified owner"
+          },
+          "404": {
+            "description": "Unknown pinned skin (Linux targets)"
+          },
+          "409": {
+            "description": "The hive already holds the maximum number of Linux widget keys; nothing was created"
+          }
+        }
+      }
+    },
+    "/api/widget/keys": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "List Linux widget keys",
+        "description": "Owner only. Every named Linux widget key with its target, widget, creation and last-use time. Key values are never returned. The macOS/iPhone widget token is managed separately under /api/widget/token.",
+        "responses": {
+          "200": {
+            "description": "Linux widget keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "max": {
+                      "type": "integer"
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          },
+                          "widget": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
                 }
               }
             }
           },
-          "400": {
-            "description": "Unknown panel"
+          "403": {
+            "description": "Caller is not a verified owner"
+          }
+        }
+      }
+    },
+    "/api/widget/keys/{id}": {
+      "delete": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Revoke a Linux widget key",
+        "description": "Owner only. Revokes one Linux widget key; only the widgets using it stop. Every other Linux key and the macOS/iPhone widget token keep working. Idempotent.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Key id from GET /api/widget/keys."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoke result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "Caller is not a verified owner"
@@ -43104,7 +43354,7 @@
           "Audit"
         ],
         "summary": "Input classifier outcome counts",
-        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were passed on unscored because the per-pass call limit or the CLI daily quota was used up, and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
+        "description": "Counts the input classifier's ioscan_classifier audit entries over a trailing window, for the Input Defense card: how many strings were scored (split by action), how many were left unscored because the per-pass call limit or the CLI daily quota was used up (withheld under fail_mode closed, passed on under open), and how many calls failed (split by cause). Reads the on-disk audit log, or the in-memory audit ring when there is no log file. Requires read-write or higher access.",
         "parameters": [
           {
             "name": "hours",
@@ -43149,11 +43399,19 @@
                     },
                     "skippedCallLimit": {
                       "type": "integer",
-                      "description": "Passed on unscored because the per-pass call limit was used up."
+                      "description": "Left unscored because the per-pass call limit was used up."
+                    },
+                    "skippedCallLimitWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedCallLimit withheld under fail-closed; the rest passed on unscored."
                     },
                     "skippedDailyQuota": {
                       "type": "integer",
-                      "description": "Passed on unscored because the CLI daily quota was reached."
+                      "description": "Left unscored because the CLI daily quota was reached."
+                    },
+                    "skippedDailyQuotaWithheld": {
+                      "type": "integer",
+                      "description": "Part of skippedDailyQuota withheld under fail-closed; the rest passed on unscored."
                     },
                     "failed": {
                       "type": "integer"
@@ -55791,6 +56049,79 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish-attempts/{attempt}": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Read the outcome of one publish-request attempt (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. A publish keeps running after its client disconnects, so a client whose POST /api/sessions/{id}/publish-request response was lost reads that attempt's outcome here (by the attempt id it sent) instead of publishing again (#23691). state is running, published, partial or failed, or unknown when the hive never started the attempt (refused before it began, never received, or expired an hour after it finished). Files and pushes nothing.",
+        "responses": {
+          "200": {
+            "description": "The attempt's state; publish and error once it finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "attempt": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "publish": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid attempt id"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, the read role, or a caller who is not the session's creator"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/publish-guidance": {
       "post": {
         "tags": [
@@ -55969,7 +56300,7 @@
             "description": "Unknown session, a private session of someone else, or sessions disabled"
           },
           "409": {
-            "description": "The session has no workspace repository, the repository is paused, a publish is already running, or the outbound path is a symlink"
+            "description": "The session has no workspace repository, the repository is paused, a publish is already running, this attempt id was already used, or the outbound path is a symlink"
           },
           "415": {
             "description": "The body is not declared application/json"
@@ -55992,6 +56323,12 @@
                 "type": "object",
                 "properties": {
                   "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "attempt": {
                     "type": "string"
                   }
                 }

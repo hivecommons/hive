@@ -176,29 +176,52 @@ func (c *Client) releaseSpekRFC(ctx context.Context, repo string, number int, lo
 		return out, fmt.Errorf("listing the RFC's sub-issues: %w", err)
 	}
 	filed := spekFiledChildren(subs, strings.ToLower(repo), marker.ArtifactID)
+	closed := map[int]bool{}
+	for _, sub := range subs {
+		if strings.EqualFold(sub.State, "closed") {
+			closed[sub.Number] = true
+		}
+	}
+	var childLabels []string
+	labelsRead := false
 	for _, task := range order {
-		if _, ok := filed[task.ID]; ok {
-			continue
+		n, existed := filed[task.ID]
+		if !existed {
+			if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
+				// The gate recorded the suppression; filing resumes when it allows.
+				return out, nil
+			}
+			if !labelsRead {
+				if childLabels, err = c.spekRFCChildLabels(ctx, repo, rfc.GetBody(), logger); err != nil {
+					return out, err
+				}
+				labelsRead = true
+			}
+			if n, err = c.fileSpekRFCChild(ctx, repo, rfc, marker, task, childLabels, logger); err != nil {
+				return out, fmt.Errorf("filing task %q: %w", task.ID, err)
+			}
+			filed[task.ID] = n
+			out.filed++
 		}
-		blockers := make([]int, 0, len(task.DependsOn))
-		for _, dep := range task.DependsOn {
-			blockers = append(blockers, filed[dep])
+		pending, linkErr := c.linkSpekChildBlockers(ctx, repo, task, n, filed, closed, existed)
+		if linkErr != nil {
+			return out, fmt.Errorf("linking task %q to its blockers: %w", task.ID, linkErr)
 		}
-		if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
-			// The gate recorded the suppression; filing resumes when it allows.
+		if pending {
+			// Not settled: the next sweep links it once the gate allows.
 			return out, nil
 		}
-		n, err := c.fileSpekRFCChild(ctx, repo, rfc, marker, task, blockers, logger)
-		if err != nil {
-			return out, fmt.Errorf("filing task %q: %w", task.ID, err)
-		}
-		filed[task.ID] = n
-		out.filed++
 	}
-	edited, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
+	edited, pending, err := c.finishSpekRFCBody(ctx, repo, number, plan, filed)
 	out.edited = edited
 	if err != nil {
 		return out, err
+	}
+	if pending {
+		// The RFC still needs its edit but the write-back gate holds it.
+		// Not settled, so a later sweep makes it once the gate allows, even
+		// though nothing on GitHub changed (hivecommons/hive#23708).
+		return out, nil
 	}
 	out.settled = true
 	return out, nil
@@ -292,18 +315,111 @@ func spekFiledChildren(subs []subIssueRef, repo, artifactID string) map[string]i
 	return out
 }
 
+// spekRFCChildLabels is the label set a released RFC's children are filed
+// with: the labels its publish asked for (the spek:labels block), spelled as
+// the repository spells them, less any the repository no longer has (so a
+// deleted label is never created again) and any the hive owns. The RFC's
+// live labels (approved-direction, holds, stage labels) are never copied
+// (hivecommons/hive#23699). An RFC published without the block gets none,
+// as before.
+func (c *Client) spekRFCChildLabels(ctx context.Context, repo, body string, logger *slog.Logger) ([]string, error) {
+	want, found, err := spekmarker.ParseLabels(body)
+	if err != nil {
+		logger.Warn("spek release: the RFC's labels block is malformed; its children are filed without labels", "repo", repo, "error", err)
+		return nil, nil
+	}
+	if !found || len(want) == 0 {
+		return nil, nil
+	}
+	have, err := c.RepoLabelNames(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("reading the repository's labels: %w", err)
+	}
+	spelled := make(map[string]string, len(have))
+	for _, l := range have {
+		spelled[strings.ToLower(strings.TrimSpace(l))] = l
+	}
+	c.holdLabelsMu.RLock()
+	holds := append([]string(nil), c.holdLabels...)
+	c.holdLabelsMu.RUnlock()
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range want {
+		key := strings.ToLower(strings.TrimSpace(l))
+		name, ok := spelled[key]
+		if !ok || seen[key] || SessionPublishLabelReserved(name, c.AutoMergeLabel(), holds) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// linkSpekChildBlockers makes child, task's issue, blocked by the issue of
+// every task it depends on. It reads the edges child already has, so an
+// edge is never posted twice and no other edge is touched, and it runs for
+// a child an earlier pass filed as well as a new one: a pass that stopped
+// after filing a child but before its edges, or an edge write that failed,
+// is repaired by the next sweep instead of leaving the child offered as
+// unblocked (hivecommons/hive#23695). A closed child or blocker needs no
+// edge. An edge for a child an earlier pass filed passes the same
+// write-back gate as filing; pending reports that the gate held it back.
+func (c *Client) linkSpekChildBlockers(ctx context.Context, repo string, task spekmarker.PlanTask, child int, filed map[string]int, closed map[int]bool, existed bool) (pending bool, err error) {
+	if child <= 0 || closed[child] {
+		return false, nil
+	}
+	var want []int
+	for _, dep := range task.DependsOn {
+		if n := filed[dep]; n > 0 && !closed[n] {
+			want = append(want, n)
+		}
+	}
+	if len(want) == 0 {
+		return false, nil
+	}
+	have, err := c.IssueBlockedByNumbers(ctx, repo, child)
+	if err != nil {
+		return false, err
+	}
+	linked := make(map[int]bool, len(have))
+	for _, n := range have {
+		linked[n] = true
+	}
+	var missing []int
+	for _, n := range want {
+		if !linked[n] {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) == 0 {
+		return false, nil
+	}
+	if existed {
+		if d := c.WritebackAllowed(repo, writeback.Item{HiveAuthored: true}, writeback.KindIssueFile, task.Title); !d.Allowed {
+			return true, nil
+		}
+	}
+	if _, errs := c.linkBlockedBy(ctx, repo, child, missing); len(errs) > 0 {
+		return false, fmt.Errorf("linking #%d as blocked by %s", child, strings.Join(errs, "; "))
+	}
+	return false, nil
+}
+
 // fileSpekRFCChild files one task as a child of rfc (or adopts the open
-// issue an earlier, interrupted pass filed for it), links it as a sub-issue
-// and links its blockers. It returns the child's number.
-func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, blockers []int, logger *slog.Logger) (int, error) {
+// issue an earlier, interrupted pass filed for it), with labels, and links
+// it as a sub-issue. It returns the child's number; linkSpekChildBlockers
+// links its blockers.
+func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issue, marker spekmarker.Marker, task spekmarker.PlanTask, labels []string, logger *slog.Logger) (int, error) {
 	body, err := spekRFCChildBody(task, marker, rfc.GetNumber(), rfc.GetHTMLURL())
 	if err != nil {
 		return 0, err
 	}
 	res, err := c.createIssue(ctx, CreateIssueRequest{
 		Repo:               repo,
-		Title:              task.Title,
+		Title:              spekmarker.IssueTitle(task.Title, task.ID),
 		Body:               body,
+		Labels:             append([]string(nil), labels...),
 		Origin:             config.OriginSourceDashboard,
 		SkipSharedPathFold: true,
 	})
@@ -324,12 +440,6 @@ func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issu
 	}
 	if err := RecordSplitParentRef("", repo, res.Number, "", rfc.GetNumber(), spekRFCReleaseAgent); err != nil {
 		logger.Warn("spek release: child linked but the split-parent ledger write failed", "repo", repo, "issue", res.Number, "error", err)
-	}
-	if len(blockers) > 0 {
-		_, errs := c.linkBlockedBy(ctx, repo, res.Number, blockers)
-		for _, e := range errs {
-			logger.Warn("spek release: blocked-by link failed, child still filed", "repo", repo, "issue", res.Number, "blocker", e)
-		}
 	}
 	return res.Number, nil
 }
@@ -379,33 +489,37 @@ func spekRFCChildBody(task spekmarker.PlanTask, umbrella spekmarker.Marker, rfcN
 	}
 	fmt.Fprintf(&b, "Part of #%d.\n\n", rfcNumber)
 	b.WriteString(childMarker)
-	return withParentMarker(b.String(), "", rfcNumber), nil
+	// spektacular produced the task, so the child it files is credited to
+	// it (hivecommons/hive#23629).
+	return WithCredit(withParentMarker(b.String(), "", rfcNumber), CreditSpektacular), nil
 }
 
 // finishSpekRFCBody rewrites the RFC's Children checklist to the filed issue
 // numbers and stamps the separate bundle directive, against a fresh read of
 // the RFC so a concurrent edit is not overwritten. It reports whether it
-// edited the body.
-func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int, plan []spekmarker.PlanTask, filed map[string]int) (bool, error) {
+// edited the body, and pending when the body still needs the edit but the
+// write-back gate refused it, which is not the same as nothing to edit
+// (hivecommons/hive#23708).
+func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int, plan []spekmarker.PlanTask, filed map[string]int) (edited, pending bool, err error) {
 	owner, name := c.splitRepo(repo)
 	fresh, _, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		return false, fmt.Errorf("re-reading the RFC: %w", err)
+		return false, false, fmt.Errorf("re-reading the RFC: %w", err)
 	}
 	newBody := spekRFCReleasedBody(fresh.GetBody(), plan, filed)
 	if newBody == fresh.GetBody() {
-		return false, nil
+		return false, false, nil
 	}
 	item := c.WritebackItemForIssue(Issue{Number: number, Author: safeGetLogin(fresh.GetUser()), Labels: issueLabelNames(fresh.Labels), CreatedAt: fresh.GetCreatedAt().Time})
 	if d := c.WritebackAllowed(repo, item, writeback.KindParentIssueEdit, "list the filed children"); !d.Allowed {
-		return false, nil
+		return false, true, nil
 	}
 	_, resp, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(newBody)}) // writeback:gated
 	c.noteWritebackOutcome(repo, resp, err)
 	if err != nil {
-		return false, fmt.Errorf("rewriting the RFC body: %w", err)
+		return false, false, fmt.Errorf("rewriting the RFC body: %w", err)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // spekChildrenLineRe matches a task-list item that names a plan task by its
@@ -414,15 +528,45 @@ func (c *Client) finishSpekRFCBody(ctx context.Context, repo string, number int,
 // id.
 var spekChildrenLineRe = regexp.MustCompile("^([ \\t]*[-*+] \\[[ xX]\\][ \\t]+)`([^`\\s]+)`")
 
-// spekRFCReleasedBody returns body with each checklist item naming a filed
-// task by id rewritten to its issue number, and the separate bundle
-// directive in force. Items inside fenced code are left alone.
+// spekRFCReleasedBody returns body with its Children checklist naming every
+// filed task by issue number (SpekChildrenChecklist), and the separate bundle
+// directive in force.
 func spekRFCReleasedBody(body string, plan []spekmarker.PlanTask, filed map[string]int) string {
+	out := SpekChildrenChecklist(body, plan, filed)
+	if ParseBundleDirective(out) != BundleDirectiveSeparate {
+		out = withBundleDirectiveMarker(out, BundleDirectiveSeparate)
+	}
+	return out
+}
+
+var (
+	// spekChildrenHeadingRe matches a "Children" heading line.
+	spekChildrenHeadingRe = regexp.MustCompile(`(?i)^#{1,6}[ \t]+children[ \t]*$`)
+	// spekSectionEndRe matches a line that ends a body section: any heading,
+	// a hidden marker or a horizontal rule.
+	spekSectionEndRe = regexp.MustCompile(`^(#{1,6}[ \t]|<!--|---[ \t]*$)`)
+	// spekChecklistIssueRe matches a ticked or unticked task-list item that
+	// starts with an issue number; group 1 is the number.
+	spekChecklistIssueRe = regexp.MustCompile(`^[ \t]*[-*+] \[[ xX]\][ \t]+#(\d+)\b`)
+)
+
+// SpekChildrenChecklist returns body with a Children checklist that names
+// every filed task (task id to issue number) as `- [ ] #N — Title`, so the
+// checklist ticker (parent_checklist_tick.go) can tick it as children
+// complete (hivecommons/hive#23696). A checklist item naming a filed task by
+// its id in backticks is rewritten in place; a filed task no item names yet
+// is added to the body's Children section, or to a new one placed before the
+// spek:plan block (at the end when there is none). Ticked items, items for
+// unfiled tasks, the rest of the body and anything inside fenced code are
+// left alone, and a second call with the same filed map changes nothing.
+func SpekChildrenChecklist(body string, plan []spekmarker.PlanTask, filed map[string]int) string {
 	known := make(map[string]bool, len(plan))
 	for _, t := range plan {
 		known[t.ID] = true
 	}
 	lines := strings.Split(body, "\n")
+	listed := map[int]bool{}
+	heading := -1
 	inFence := false
 	var fenceChar byte
 	var fenceLen int
@@ -439,21 +583,54 @@ func spekRFCReleasedBody(body string, plan []spekmarker.PlanTask, filed map[stri
 		if inFence {
 			continue
 		}
-		m := spekChildrenLineRe.FindStringSubmatchIndex(line)
-		if m == nil {
+		if heading < 0 && spekChildrenHeadingRe.MatchString(line) {
+			heading = i
+		}
+		if m := spekChildrenLineRe.FindStringSubmatchIndex(line); m != nil {
+			id := line[m[4]:m[5]]
+			if n, ok := filed[id]; ok && known[id] {
+				// Drop the backticks around the id along with the id itself.
+				lines[i] = line[:m[4]-1] + "#" + strconv.Itoa(n) + line[m[5]+1:]
+			}
+		}
+		if m := spekChecklistIssueRe.FindStringSubmatch(lines[i]); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				listed[n] = true
+			}
+		}
+	}
+	var missing []string
+	for _, t := range plan {
+		n, ok := filed[t.ID]
+		if !ok || n <= 0 || listed[n] {
 			continue
 		}
-		id := line[m[4]:m[5]]
-		n, ok := filed[id]
-		if !known[id] || !ok {
-			continue
+		listed[n] = true
+		// A plan title is session text: escape a comment opener so it cannot
+		// become a hidden marker in a hive-authored body.
+		title := strings.ReplaceAll(strings.TrimSpace(t.Title), "<!--", "&lt;!--")
+		missing = append(missing, "- [ ] #"+strconv.Itoa(n)+" - "+title)
+	}
+	if len(missing) == 0 {
+		return strings.Join(lines, "\n")
+	}
+	if heading >= 0 {
+		insertAt := heading + 1
+		for i := heading + 1; i < len(lines) && !spekSectionEndRe.MatchString(lines[i]); i++ {
+			if strings.TrimSpace(lines[i]) != "" {
+				insertAt = i + 1
+			}
 		}
-		// Drop the backticks around the id along with the id itself.
-		lines[i] = line[:m[4]-1] + "#" + strconv.Itoa(n) + line[m[5]+1:]
+		if insertAt == heading+1 {
+			missing = append([]string{""}, missing...)
+		}
+		out := append(append(append([]string{}, lines[:insertAt]...), missing...), lines[insertAt:]...)
+		return strings.Join(out, "\n")
 	}
 	out := strings.Join(lines, "\n")
-	if ParseBundleDirective(out) != BundleDirectiveSeparate {
-		out = withBundleDirectiveMarker(out, BundleDirectiveSeparate)
+	section := "## Children\n\n" + strings.Join(missing, "\n")
+	if at := strings.Index(out, "<!-- spek:plan"); at >= 0 {
+		return strings.TrimRight(out[:at], "\n") + "\n\n" + section + "\n\n" + out[at:]
 	}
-	return out
+	return strings.TrimRight(out, "\n") + "\n\n" + section
 }

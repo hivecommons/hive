@@ -45,8 +45,9 @@ Each row has `id`, `name`, `hive_type`, `online`,
 
 - `agents`: counts of `running`, `stopped`, `paused`, `quota_exhausted`
   and `needs_login` agents.
-- `agent_details`: per agent `name`, `state`, `backend`, `enabled`,
-  `paused`, `quota_exhausted` and `needs_login`.
+- `agent_details`: per agent `name`, `state`, `backend`, `model` (omitted
+  when the spoke did not report one), `enabled`, `paused`,
+  `quota_exhausted` and `needs_login`.
 - `providers`: per backend provider `provider`, `auth_state` and
   `availability_state`.
 - `quota`: `budget_current_spend`, `budget_limit`, `budget_exhausted`
@@ -57,8 +58,9 @@ Each row has `id`, `name`, `hive_type`, `online`,
 
 Values come only from what the spoke last reported over its heartbeat; the
 hub does not contact the spoke or hold per-hive admin credentials. Spokes
-do not report a model ladder over the heartbeat yet, so the per-agent
-`backend` is the only model routing signal. Free-text errors, URLs and
+report each agent's effective backend and model over the heartbeat;
+reasoning effort is not reported, so those two are the routing signal
+exposed. Free-text errors, URLs and
 credential fields are never returned. Rows are ordered and paged like
 `list_hives`.
 

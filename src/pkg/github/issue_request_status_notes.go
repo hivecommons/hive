@@ -50,6 +50,7 @@ func firstLine(s string) string {
 // check is pending; after a refusal it says the sweep will not merge.
 const (
 	awaitingCIIntentPendingNote = "hive/awaiting-ci: CI pending — the hive first checks that this push keeps the PR's own change; the sweep merges only after that check passes."
+	awaitingCIPushPendingNote   = "hive/awaiting-ci: no push from the hive has landed on this PR's head yet; CI results are for the head as it stands."
 	awaitingCIIntentRefusedNote = "hive/awaiting-ci: CI pending, but the sweep will not merge this head: the hive's push undoes this PR's own change (see the hive's note on this PR)."
 )
 
@@ -79,6 +80,11 @@ func (c *Client) adoptedAwaitingCINote(ctx context.Context, repo string, number 
 		return body
 	case rec.AdoptionEscalated(head) && rec.AdoptEscalatedReason == stagelabels.LaneReasonAdoptionFixerReverts:
 		return awaitingCIIntentRefusedNote
+	case head == rec.AdoptedIntentHead && !rec.HivePushedHead(head):
+		// The head is still the contributor's: the push the agent's note
+		// describes has not landed (it may yet be refused), so the note
+		// must not claim a fix is pushed (hivecommons/hive#23654).
+		return awaitingCIPushPendingNote
 	case head != rec.AdoptedHead && rec.YieldedHead != head && c.hivePushedAdoptedHead(ctx, owner, name, head, rec):
 		return awaitingCIIntentPendingNote
 	}

@@ -186,3 +186,18 @@ func TestStageTrackerWaitingOnHuman_AuthorWaitIsNotTheOperators(t *testing.T) {
 		}
 	}
 }
+
+// The inbox's your-turn set (Finisher person) is the Waiting on you set: a
+// bot PR returned for changes at 050 carries no needs-human flag yet counts
+// (hivecommons/hive#23669), while a hold or an advisory still does not.
+func TestStageTrackerWaitingOnHuman_FollowsYourTurnFinisher(t *testing.T) {
+	items := []StageTrackerItem{
+		{Repo: "o/r", Number: 1013, Kind: "pr", Stage: 50, Finisher: finisherPerson, FinisherReason: "bot_pr_review_changes"},
+		{Repo: "o/r", Number: 1014, Kind: "pr", Stage: 50, Finisher: finisherHive},
+		{Repo: "o/r", Number: 1015, Kind: "pr", Stage: 50, Finisher: finisherPerson, Advisory: &StageTrackerAdvisory{}},
+	}
+	got := stageTrackerWaitingOnHuman(items)
+	if got.Count != 1 || got.Items[0].Number != 1013 || !items[0].WaitingOnYou || items[1].WaitingOnYou || items[2].WaitingOnYou {
+		t.Fatalf("waiting = %+v", got)
+	}
+}

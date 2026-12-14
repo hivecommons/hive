@@ -69,6 +69,11 @@ Bundles are written under the hive data directory, not `/var/run`, so they survi
 /data/evidence/<owner>/<repo>/<number>/<head_sha>.json
 ```
 
+If another writer's permissions block the PR directory, Hive can write under
+`<repo>/<number>.uid<uid>/` instead. If the repo directory itself blocks
+creation, Hive can write under `<repo>~.uid<uid>/<number>/` beside it. Both
+fallbacks stay under the evidence root and are included in evidence lookups.
+
 The review relay writes them whenever it records a validated verdict (with or without posting a comment) or posts a review:
 
 - The first write for a head fetches the PR once for `author` and `base_sha`, snapshots `policy` (ACMM level, `review.require_approval`, the repo's `auto_merge.human_merge_paths`, the perspective set, and a hash of the `sentinel` block), and sets `previous_bundle_id` to the newest bundle for an earlier head of the same PR.

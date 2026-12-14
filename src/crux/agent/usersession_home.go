@@ -259,6 +259,9 @@ func userSessionEnvPairs(id, scrubScript string) [][2]string {
 		{"XDG_STATE_HOME", agentXDGStateHome(home)},
 		{"TMPDIR", userSessionTmpDir(id)},
 		{"HIVE_SESSION_ID", id},
+		// The image pins the Claude CLI version and the global npm prefix is
+		// not writable by the session user, so the self-updater can only fail.
+		{"DISABLE_AUTOUPDATER", "1"},
 	}
 	if scrubScript != "" {
 		// Sourced by every non-interactive bash the CLI spawns; unsets any

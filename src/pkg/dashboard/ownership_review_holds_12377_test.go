@@ -199,3 +199,29 @@ func TestReviewHoldReleasedByAPerson12962(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#23668: a dispatch-held PR parked at 085 (fixer-exhausted)
+// asks for a decision, so its row carries DECIDE; elsewhere the hold stays
+// REVIEW.
+func TestReviewDispatchHoldVerb23668(t *testing.T) {
+	hold := func(pr github.PullRequest) review.DispatchState {
+		return dispatchHold12377(pr, "head-2", "review fix cap reached (6/6)")
+	}
+	cases := []struct {
+		name string
+		pr   github.PullRequest
+		verb string
+	}{
+		{"fixer-exhausted at 085", withHead12329(hivePR11565("stage/085-needs-decision"), "head-2"), OwnershipVerbDecide},
+		{"not at a decision stage", withHead12329(hivePR11565(), "head-2"), OwnershipVerbReview},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := ownershipEnv11565(5)
+			env.prParkReason = func(github.PullRequest) string { return "fixer-exhausted:6" }
+			env.reviewSwarm.dispatch = hold(tc.pr)
+			got := decidePROwnership(tc.pr, false, env)
+			checkOwnership11565(t, got, want11565{tc.verb, OwnershipReasonReviewDispatchHold})
+		})
+	}
+}

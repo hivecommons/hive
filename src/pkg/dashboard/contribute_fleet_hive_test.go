@@ -251,6 +251,7 @@ func TestFleetWorkHiveScopeAndFilters(t *testing.T) {
 		`class="ops-scope active" data-scope="all"`,
 		`>Everyone</button>`,
 		`class="ops-scope" data-scope="hive"`,
+		`class="ops-scope" data-scope="contributor"`,
 		`class="ops-scope" data-scope="mine"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -296,6 +297,12 @@ function ids() { return rows.filter(workMatchesFilter).filter(workMatchesScope).
 assert.equal(ids(), 't1,h1,h2,h3', 'Everyone shows contributors and hive');
 currentScope = 'hive';
 assert.equal(ids(), 'h1,h2,h3', 'Hive shows only hive rows');
+currentScope = 'contributor';
+assert.equal(ids(), 't1', 'Contributor shows only contributor rows');
+assert.equal(workMatchesScope({task_id: 'old', status: 'in-progress'}), true, 'Contributor keeps a row from an older hub without who');
+currentFilter = 'review';
+assert.equal(ids(), '', 'Contributor + Review requests hides hive reviewer work');
+currentFilter = 'all';
 currentScope = 'mine';
 assert.equal(ids(), 't1', 'Mine is unchanged and never matches a hive row');
 currentScope = 'all';
@@ -305,9 +312,14 @@ currentFilter = 'rework';
 assert.equal(ids(), 'h1,h3', 'Reworking PRs includes hive fixing on a repair stage and CI repair');
 currentFilter = 'review';
 assert.equal(ids(), 'h2', 'Review requests includes hive reviewer work');
+const same = workHiveRowHTML({agent_name: 'scanner', agent_role: 'scanner', activity: 'rework', status: 'in-progress', repo: 'o/r', number: 5, url: 'u5'});
+assert.doesNotMatch(same, /scanner \(scanner\)/, 'role equal to name is not repeated');
+assert.equal(same.split('reworking PR').length - 1, 1, 'activity printed once, not in title and meta');
+const pair = workHiveRowHTML({agent_name: 'reviewer-1', agent_role: 'reviewer', activity: 'reviewing', status: 'in-progress', repo: 'o/r', number: 6, url: 'u6'});
+assert.match(pair, /reviewer-1 \(reviewer\)/, 'distinct role is shown in brackets');
 const html = workHiveRowHTML(rows[1]);
 assert.match(html, /<a href="u2">o\/r#2<\/a>/, 'item link');
-assert.match(html, /Scanner \(scanner\) fixing/, 'agent and activity');
+assert.match(html, /Scanner fixing/, 'agent and activity');
 assert.match(html, />Hive<\/span>/, 'who column says Hive');
 assert.match(html, /claude \/ opus/, 'backend and model');
 assert.match(html, /started 5m ago/, 'start time');

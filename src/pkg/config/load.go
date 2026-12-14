@@ -592,6 +592,30 @@ func (c *Config) applyBootstrapEnv() {
 	if c.Dashboard.AuthToken == "" {
 		c.Dashboard.AuthToken = readDashboardAuthTokenFile()
 	}
+	// SINGLE SOURCE OF TRUTH for a hosted spoke's dashboard token.
+	//
+	// The per-hive token lives ONLY in the `hive-secrets` k8s Secret, which the
+	// deployment projects as DASHBOARD_AUTH_TOKEN and, on older manifests, as
+	// the mounted /secrets/dashboard-token file. A static dashboard.auth_token
+	// in hive.yaml (a legacy/hand-seeded seed, or a value the dashboard saved
+	// before rotation) must NEVER win over it: the token is compared byte for
+	// byte with the proof the hub proxies (X-Hive-Proxy-Auth, read from the same
+	// Secret), so a stale config value produced the user-visible "Signed in, but
+	// this hive could not verify the hub ... invalid proxy proof header" on
+	// spokes whose Secret had been rotated or seeded with a shared template
+	// token while hive.yaml kept the old one.
+	//
+	// Overriding here — rather than adjusting the fallback order above — is
+	// deliberate: this runs both at boot and again after the PVC overlay is
+	// merged (loadWithDashboardOverlay), so it also heals a static token already
+	// persisted in /data/hive.yaml.runtime with no operator step. Rotation is
+	// then a Secret-only operation: restart (or wait for the rollout) and the
+	// spoke picks up the new value. Only the k8s Secret sources are authoritative;
+	// HIVE_DASHBOARD_TOKEN is a non-hosted convention and keeps its existing
+	// precedence.
+	if secret := dashboardTokenFromSecret(); secret != "" {
+		c.Dashboard.AuthToken = secret
+	}
 	// K8s-provisioned spokes receive their per-hive authorized GitHub users as a
 	// comma-separated env var (owner first). This is what lets a direct-route
 	// spoke reject unauthorized device-flow logins without the hub proxy.
@@ -634,6 +658,19 @@ func (c *Config) applyBootstrapEnv() {
 			c.GitHub.ETagCacheMaxEntries = n
 		}
 	}
+}
+
+// dashboardTokenFromSecret returns the dashboard token supplied by the
+// deployment Secret — the DASHBOARD_AUTH_TOKEN env projection, else the
+// mounted token file — or "" when neither is present. It is the authoritative
+// source for a hosted spoke (see the override in applyBootstrapEnv): the hub
+// reads the same Secret to build its X-Hive-Proxy-Auth proof, so the two sides
+// can only agree if both resolve the token from here.
+func dashboardTokenFromSecret() string {
+	if v := strings.TrimSpace(os.Getenv("DASHBOARD_AUTH_TOKEN")); v != "" {
+		return v
+	}
+	return readDashboardAuthTokenFile()
 }
 
 func readDashboardAuthTokenFile() string {

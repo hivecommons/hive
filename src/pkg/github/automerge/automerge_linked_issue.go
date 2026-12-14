@@ -6,7 +6,9 @@ package automerge
 // "Fixes #551", while #551 waited on a maintainer's test). Each lane now
 // reads every open same-repo issue the PR closes, once the head is
 // otherwise ready to merge, and refuses while one is held or parked on a
-// person. No state is kept: removing the label lets the next sweep merge.
+// person. An issue the PR only refers to ("Implements … #605") is read for
+// the park as well. No state is kept: removing the label lets the next
+// sweep merge.
 //
 // A park asks a person to decide, and that person often answers on the PR
 // that closes the issue rather than on the issue (`/hive decision approve`,
@@ -20,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,16 +104,15 @@ func (c *Engine) linkedIssueBlock(labels []string) (string, string) {
 			return linkedIssueReasonHoldPrefix, strings.TrimSpace(label)
 		}
 	}
-	for _, label := range labels {
-		if hasLabelFold(linkedIssueParkLabels, label) {
-			return linkedIssueReasonNeedsDecisionPrefix, strings.TrimSpace(label)
-		}
+	if label := linkedIssueParkLabel(labels); label != "" {
+		return linkedIssueReasonNeedsDecisionPrefix, label
 	}
 	return "", ""
 }
 
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
-// that the PR body closes is held or parked; the reason
+// that the PR body closes is held or parked, or one it only refers to is
+// parked; the reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
 // routes the PR to 085 naming the issue and label. It then runs
 // closingKeywordPRGate: a closing keyword that names an open pull request
@@ -125,7 +127,8 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
 	readThisTick := map[int]bool{}
 	decided, decidedBy, decisionRead := false, "", false
-	for _, n := range contributorLaneLinkedIssues(pr.GetBody(), fullRepo) {
+	closing := contributorLaneLinkedIssues(pr.GetBody(), fullRepo)
+	for _, n := range closing {
 		issue, _, err := c.gh.Issues.Get(caller, owner, repo, n)
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) || isGitHubStatus(err, http.StatusGone) {
@@ -164,10 +167,82 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 			return reason, nil
 		}
 	}
+	// A PR that refers to an issue without closing it ("Implements the
+	// client side of #605") works on it all the same, so a park on that
+	// issue stops the merge too (hivecommons/hive#23793). Only the park is
+	// read there: holds and the filed-for-help marker stay with the issues
+	// the PR closes.
+	referenced := referencedOnlyIssues(pr.GetBody(), fullRepo, closing)
+	if reason, err := c.parkedIssueReason(ctx, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA(), referenced); err != nil || reason != "" {
+		return reason, err
+	}
 	// A closing keyword that names an open pull request (in the body, or in
 	// a commit message on the head) would close that PR on merge
 	// (hivecommons/hive#15025); the issues read above are not read again.
 	return c.closingKeywordPRGate(ctx, owner, repo, pr, readThisTick)
+}
+
+// referencedOnlyIssues returns the same-repo issues the PR body names after
+// a relation word (hgithub.RelatedIssueNumbers) that are not among closing.
+func referencedOnlyIssues(body, fullRepo string, closing []int) []int {
+	var out []int
+	for _, n := range hgithub.RelatedIssueNumbers(body, fullRepo) {
+		if !slices.Contains(closing, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// linkedIssueParkLabel returns the first of labels that parks an issue on a
+// person's decision (linkedIssueParkLabels), or "".
+func linkedIssueParkLabel(labels []string) string {
+	for _, label := range labels {
+		if hasLabelFold(linkedIssueParkLabels, label) {
+			return strings.TrimSpace(label)
+		}
+	}
+	return ""
+}
+
+// parkedIssueReason returns `linked-issue:needs-decision:#N:<label>` for the
+// first open issue among issues (in owner/repo) that is parked on a person,
+// or "" when none is or a person's decision on this PR's head answers the
+// park. Pull requests, closed issues, the PR itself and numbers GitHub
+// reports missing never park it; any other read error returns
+// linkedIssueReasonCheck with the error.
+func (c *Engine) parkedIssueReason(ctx context.Context, owner, repo string, number int, head string, issues []int) (string, error) {
+	fullRepo := owner + "/" + repo
+	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
+	for _, n := range issues {
+		if n == number {
+			continue
+		}
+		issue, _, err := c.gh.Issues.Get(caller, owner, repo, n)
+		if err != nil {
+			if isGitHubStatus(err, http.StatusNotFound) || isGitHubStatus(err, http.StatusGone) {
+				c.noteClosingTarget(owner, repo, n, nil)
+				continue
+			}
+			return linkedIssueReasonCheck, fmt.Errorf("reading referenced issue %s#%d: %w", fullRepo, n, err)
+		}
+		c.noteClosingTarget(owner, repo, n, issue)
+		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
+			continue
+		}
+		label := linkedIssueParkLabel(labelNames(issue.Labels))
+		if label == "" {
+			continue
+		}
+		if decidedBy, decided := c.humanDecisionForHead(ctx, owner, repo, number, head); decided {
+			c.info("automerge: a person's decision on this PR's head releases the referenced issue's park", "repo", fullRepo, "pr", number, "issue", n, "label", label, "head", head, "decided_by", decidedBy)
+			return "", nil
+		}
+		reason := prstage.LinkedIssueReason(linkedIssueReasonNeedsDecisionPrefix, n, label)
+		c.info("automerge: referenced issue is parked, blocks merge", "repo", fullRepo, "pr", number, "issue", n, "label", label, "reason", reason)
+		return reason, nil
+	}
+	return "", nil
 }
 
 // noteCreditIssue hands an issue this gate read (nil for one GitHub reported

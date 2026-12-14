@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -258,20 +262,25 @@ func TestStatusStream_CarriesOnboardingState(t *testing.T) {
 // --- First-time skin: methods step -------------------------------------
 
 func TestOnboardingStatus_MethodsStep(t *testing.T) {
+	t.Setenv(EnvProvisionedAt, "")
+	t.Setenv(EnvReclaimDeadline, "")
 	cases := []struct {
-		name   string
-		agents []FrontendAgent
-		done   bool
-		reason string
+		name      string
+		agents    []FrontendAgent
+		done      bool
+		reason    string
+		wantAgent string
 	}{
-		{"no agents", nil, false, "No agents"},
-		{"method missing", []FrontendAgent{{Name: "scanner"}}, false, "no method"},
-		{"auto method is not chosen", []FrontendAgent{{Name: "scanner", CLI: "auto", Model: "m"}}, false, "no method"},
-		{"model missing", []FrontendAgent{{Name: "scanner", CLI: "claude"}}, false, "no model"},
-		{"copilot auto is not a concrete model", []FrontendAgent{{Name: "scanner", CLI: "copilot", Model: "auto"}}, false, "no model"},
-		{"bob single option counts", []FrontendAgent{{Name: "scanner", CLI: "bob", Model: "auto"}}, true, "Every agent"},
-		{"gov backend and model fallback", []FrontendAgent{{Name: "scanner", GovBackend: "codex", GovModel: "gpt-5"}}, true, "Every agent"},
-		{"one agent unfinished", []FrontendAgent{{Name: "scanner", CLI: "claude", Model: "opus"}, {Name: "reviewer", CLI: "codex"}}, false, "reviewer"},
+		{"no agents", nil, false, "No agents", ""},
+		{"method missing", []FrontendAgent{{Name: "scanner"}}, false, "no method", "scanner"},
+		{"auto method is not chosen", []FrontendAgent{{Name: "scanner", CLI: "auto", Model: "m"}}, false, "no method", "scanner"},
+		{"model missing", []FrontendAgent{{Name: "scanner", CLI: "claude"}}, false, "no model", "scanner"},
+		{"copilot auto is not a concrete model", []FrontendAgent{{Name: "scanner", CLI: "copilot", Model: "auto"}}, false, "no model", "scanner"},
+		{"bob single option counts", []FrontendAgent{{Name: "scanner", CLI: "bob", Model: "auto"}}, true, "Every agent", ""},
+		{"gov backend and model fallback", []FrontendAgent{{Name: "scanner", GovBackend: "codex", GovModel: "gpt-5"}}, true, "Every agent", ""},
+		{"one agent unfinished", []FrontendAgent{{Name: "scanner", CLI: "claude", Model: "opus"}, {Name: "reviewer", CLI: "codex"}}, false, "reviewer", "reviewer"},
+		{"display name in reason, key name in agent", []FrontendAgent{{Name: "guide", CLI: "claude", Model: "opus"}, {Name: "architect", DisplayName: "System Architect", CLI: "codex"}}, false, "System Architect", "architect"},
+		{"multiple unfinished agents report count", []FrontendAgent{{Name: "guide", CLI: "claude", Model: "opus"}, {Name: "architect", CLI: "codex"}, {Name: "scanner"}}, false, "2 agents need a choice", "architect"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,8 +291,206 @@ func TestOnboardingStatus_MethodsStep(t *testing.T) {
 			if !strings.Contains(got.Reason, tc.reason) {
 				t.Errorf("reason = %q, want it to contain %q", got.Reason, tc.reason)
 			}
+			if got.Agent != tc.wantAgent {
+				t.Errorf("agent = %q, want %q", got.Agent, tc.wantAgent)
+			}
 		})
 	}
+
+	// The standalone "models" step also returns the failing agent key and count.
+	modelsStatus := onboardingStatusFor(&StatusPayload{
+		Agents: []FrontendAgent{
+			{Name: "guide", CLI: "claude", Model: "opus"},
+			{Name: "architect", CLI: "copilot", Model: "auto"},
+			{Name: "scanner", CLI: "claude"},
+		},
+	}, &config.Config{Dashboard: config.DashboardConfig{
+		Onboarding: config.DashboardOnboardingConfig{RequiredSteps: []string{"models"}},
+	}})
+	modelsStep := onboardingStep(t, modelsStatus, "models")
+	if modelsStep.Done || modelsStep.Agent != "architect" || !strings.Contains(modelsStep.Reason, "2 agents need a choice") {
+		t.Errorf("models step = %+v, want agent=architect and '2 agents need a choice'", modelsStep)
+	}
+}
+
+// --- Provisioning provenance: methods step ------------------------------
+
+// A fresh hub-provisioned placeholder (on a reclaim clock) gets its
+// method/model from the provisioning pack. The gate must not count them as an
+// owner choice, while an owner pick (which stamps the operator owner) must
+// finish the step.
+func TestOnboardingStatus_MethodsStepProvisioningProvenance(t *testing.T) {
+	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	t.Setenv(EnvReclaimDeadline, "")
+	packBoth := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
+	packBackend := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerOperator}
+	packModel := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerPack}
+	packBob := FrontendAgent{Name: "scanner", CLI: "bob", Model: "auto", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
+	ownerBoth := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator}
+	specOwned := FrontendAgent{Name: "scanner", CLI: "codex", Model: "gpt-5", BackendOwner: config.FieldOwnerSpec, ModelOwner: config.FieldOwnerSpec}
+	guideOwner := FrontendAgent{Name: "guide", CLI: "claude", Model: "claude-opus-4-6", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator}
+	archPack := FrontendAgent{Name: "architect", CLI: "copilot", Model: "claude-sonnet-4-6", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerPack}
+
+	cases := []struct {
+		name      string
+		agents    []FrontendAgent
+		done      bool
+		reason    string
+		wantAgent string
+	}{
+		{"pack owns method and model", []FrontendAgent{packBoth}, false, "provisioning pack", "scanner"},
+		{"pack owns only method", []FrontendAgent{packBackend}, false, "provisioning pack", "scanner"},
+		{"pack owns only model", []FrontendAgent{packModel}, false, "provisioning pack", "scanner"},
+		{"pack-owned bob is still not an owner pick", []FrontendAgent{packBob}, false, "provisioning pack", "scanner"},
+		{"multiple pack-owned agents report first and total", []FrontendAgent{guideOwner, archPack, packBoth}, false, "2 agents need a choice", "architect"},
+		{"owner picked both", []FrontendAgent{ownerBoth}, true, "Every agent", ""},
+		{"spec-supplied values are owner choices", []FrontendAgent{specOwned}, true, "Every agent", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := onboardingStep(t, onboardingStatusFor(&StatusPayload{Agents: tc.agents, ACMMLevel: 3}, nil), OnboardingStepMethods)
+			if got.Done != tc.done {
+				t.Errorf("done = %v, want %v (reason %q)", got.Done, tc.done, got.Reason)
+			}
+			if !strings.Contains(got.Reason, tc.reason) {
+				t.Errorf("reason = %q, want it to contain %q", got.Reason, tc.reason)
+			}
+			if got.Agent != tc.wantAgent {
+				t.Errorf("agent = %q, want %q", got.Agent, tc.wantAgent)
+			}
+		})
+	}
+}
+
+// Established self-hosted hives have no reclaim deadline and routinely carry
+// model_owner: pack / backend_owner: pack from initial ACMM pack apply (or
+// clearing a model back to default). Upgrading must not re-open the gate on
+// concrete pack-owned values, while genuinely unset methods/models still block.
+func TestOnboardingStatus_PackOwnerWithoutReclaimDeadline(t *testing.T) {
+	t.Setenv(EnvProvisionedAt, "")
+	t.Setenv(EnvReclaimDeadline, "")
+	agents := []FrontendAgent{
+		{Name: "guide", CLI: "claude", Model: "claude-opus-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator},
+		{Name: "architect", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerPack},
+		{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+		{Name: "bob", CLI: "bob", Model: "auto", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+	}
+	st := onboardingStatusFor(&StatusPayload{Agents: agents, ACMMLevel: 3}, nil)
+	if !st.Done {
+		t.Fatalf("pack-owned values without a reclaim deadline must not hold the gate: %+v", st.Steps)
+	}
+	if m := onboardingStep(t, st, OnboardingStepMethods); !m.Done || m.Agent != "" {
+		t.Errorf("methods = %+v, want done=true and empty agent", m)
+	}
+	if l := onboardingStep(t, st, OnboardingStepLogins); !l.Done {
+		t.Errorf("logins = %+v, want done=true for running agents without reclaim deadline", l)
+	}
+
+	// A pack-owned agent that still lacks a concrete model still holds the gate.
+	missingModel := []FrontendAgent{
+		{Name: "guide", CLI: "claude", Model: "claude-opus-4-6", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator},
+		{Name: "architect", CLI: "copilot", Model: "auto", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack},
+	}
+	st2 := onboardingStatusFor(&StatusPayload{Agents: missingModel, ACMMLevel: 3}, nil)
+	if m := onboardingStep(t, st2, OnboardingStepMethods); m.Done || m.Agent != "architect" {
+		t.Errorf("missing concrete model with pack owner = %+v, want done=false and agent=architect", m)
+	}
+}
+
+// Legacy configs predate the owner marker. Their empty owner is treated as
+// un-chosen only while the hive is still on its reclaim clock (a fresh,
+// hub-provisioned placeholder); off the clock an existing hive keeps passing,
+// so the gate stays clearable for hives provisioned before the marker.
+func TestOnboardingStatus_LegacyOwnerMarkerBackCompat(t *testing.T) {
+	legacy := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6"}
+
+	t.Setenv(EnvReclaimDeadline, "")
+	t.Setenv(EnvProvisionedAt, "")
+	if got := onboardingStep(t, onboardingStatusFor(&StatusPayload{Agents: []FrontendAgent{legacy}, ACMMLevel: 3}, nil), OnboardingStepMethods); !got.Done {
+		t.Errorf("empty owner off the reclaim clock must stay chosen: %+v", got)
+	}
+
+	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	if got := onboardingStep(t, onboardingStatusFor(&StatusPayload{Agents: []FrontendAgent{legacy}, ACMMLevel: 3}, nil), OnboardingStepMethods); got.Done {
+		t.Errorf("empty owner on the reclaim clock must not count as chosen: %+v", got)
+	}
+}
+
+// --- Provisioning provenance: logins step -------------------------------
+
+// On a reclaim-clock hive, a running agent the pack launched on a machine
+// credential is NOT proof the owner signed in; an owner-established credential
+// or an owner-chosen running agent is.
+func TestOnboardingStatus_LoginsStepProvisioningProvenance(t *testing.T) {
+	t.Setenv(EnvProvisionedAt, "2026-12-11T08:00:00Z")
+	t.Setenv(EnvReclaimDeadline, "")
+	packRunning := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
+	packStoppedCreds := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "stopped", AuthKnown: true, AuthAvailable: true, BackendOwner: config.FieldOwnerPack, ModelOwner: config.FieldOwnerPack}
+	ownerRunning := FrontendAgent{Name: "scanner", CLI: "copilot", Model: "claude-sonnet-4-6", State: "running", BackendOwner: config.FieldOwnerOperator, ModelOwner: config.FieldOwnerOperator}
+
+	cases := []struct {
+		name         string
+		status       *StatusPayload
+		done         bool
+		reasonSubstr string
+	}{
+		{"pack-launched running agent", &StatusPayload{Agents: []FrontendAgent{packRunning}}, false, "No model provider is signed in"},
+		{"pack-provisioned credentials do not count", &StatusPayload{Agents: []FrontendAgent{packStoppedCreds}}, false, "No model provider is signed in"},
+		{"owner-chosen running agent", &StatusPayload{Agents: []FrontendAgent{ownerRunning}}, true, "copilot"},
+		{"explicit owner sign-in with a pack agent", &StatusPayload{Agents: []FrontendAgent{packRunning}, OwnerProviderLogins: []string{"copilot"}}, true, "owner sign-in"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := onboardingStep(t, onboardingStatusFor(tc.status, nil), OnboardingStepLogins)
+			if got.Done != tc.done {
+				t.Errorf("done = %v, want %v (reason %q)", got.Done, tc.done, got.Reason)
+			}
+			if !strings.Contains(got.Reason, tc.reasonSubstr) {
+				t.Errorf("reason = %q, want it to contain %q", got.Reason, tc.reasonSubstr)
+			}
+		})
+	}
+}
+
+// ownerProviderLogins reads explicit credential provenance: a dashboard
+// Claude sign-in marker counts; a provisioned Copilot env token does not; a
+// dashboard Copilot login does.
+func TestOwnerProviderLogins(t *testing.T) {
+	origTokenPath := claudeTokenFilePath
+	t.Cleanup(func() { claudeTokenFilePath = origTokenPath })
+
+	t.Run("claude dashboard sign-in marker", func(t *testing.T) {
+		claudeTokenFilePath = filepath.Join(t.TempDir(), "claude-user-token")
+		if err := os.WriteFile(claudeTokenFilePath, []byte("sk-ant-oat01-owner\n"), 0o600); err != nil {
+			t.Fatalf("write marker: %v", err)
+		}
+		s := &Server{deps: &Dependencies{}}
+		if got := s.ownerProviderLogins(); !containsString(got, "claude") {
+			t.Errorf("ownerProviderLogins = %v, want claude", got)
+		}
+	})
+
+	t.Run("provisioned copilot env token is not an owner login", func(t *testing.T) {
+		claudeTokenFilePath = filepath.Join(t.TempDir(), "absent")
+		rt := cruxtest.NewRecorder()
+		rt.Copilot = "gho_provisioned"
+		rt.CopilotSource = crux.CopilotTokenSourceEnv
+		s := &Server{deps: &Dependencies{AgentMgr: rt}}
+		if got := s.ownerProviderLogins(); containsString(got, "copilot") {
+			t.Errorf("ownerProviderLogins = %v, provisioned env token must not count", got)
+		}
+	})
+
+	t.Run("dashboard copilot login counts", func(t *testing.T) {
+		claudeTokenFilePath = filepath.Join(t.TempDir(), "absent")
+		rt := cruxtest.NewRecorder()
+		rt.Copilot = "gho_owner_login"
+		rt.CopilotSource = crux.CopilotTokenSourceDashboardLogin
+		s := &Server{deps: &Dependencies{AgentMgr: rt}}
+		if got := s.ownerProviderLogins(); !containsString(got, "copilot") {
+			t.Errorf("ownerProviderLogins = %v, want copilot", got)
+		}
+	})
 }
 
 // --- Reclaim countdown --------------------------------------------------

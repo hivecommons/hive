@@ -1309,8 +1309,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// planners below, which offer it as a layer or drop it.
 			stackBlocked := repoStacking && relayStackableRef(ref, forge, extEngine) &&
 				onlyNativeBlockers(decision, dependenciesFromIssueMap(issue))
-			// An unchanged refusal was already logged on an earlier pass.
+			// An unchanged refusal was already logged on an earlier pass,
+			// but it still refuses the item on this one, so it is counted
+			// (#23728): a relay told no_matching_work learns what held the
+			// work back whether or not this pass logged it.
 			if !decision.admitted && !stackBlocked && !h.admissionSkipChanged(itemKey, decision) {
+				filtered[filterAdmission]++
 				return
 			}
 			if !decision.admitted && !stackBlocked {
@@ -1615,12 +1619,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		kept := candidates[:0]
 		for _, cand := range candidates {
 			key := scheduler.IssueKey(cand.family)
+			// Logged at INFO like every other hold (#23728), once per item
+			// and reason: the planners run on every ready, so the dedupe is
+			// what keeps the line from repeating each pass.
+			stackLogKey := cand.ref.Key() + "\x00" + filterStackHold
 			if reason, held := planned.Held[key]; held {
-				h.logger.Debug("[contribute-ws] skip: held by active stacking",
-					"repo", cand.repoFull, "number", cand.number, "reason", reason)
+				if h.admissionSkipChanged(stackLogKey, contributorAdmissionDecision{reason: reason}) {
+					h.logger.Info("[contribute-ws] skip: held by active stacking",
+						"repo", cand.repoFull, "number", cand.number, "reason", reason)
+				}
 				filtered[filterStackHold]++
 				continue
 			}
+			h.admissionSkipCleared(stackLogKey)
 			plan, ok := planned.Plans[key]
 			if cand.stackBlocked && (!ok || cand.bundle != nil) {
 				// Not stackable: held for its blockers exactly as before.

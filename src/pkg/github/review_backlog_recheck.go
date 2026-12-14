@@ -253,19 +253,24 @@ func reviewBacklogShortHead(sha string) string {
 // PR reported fixed at mergedHead, the head the PR merged at. It reports
 // false, and the caller falls through to the file-or-symbol self-check,
 // when the item was never reported fixed, was reported fixed at another
-// head, or the sink cannot close.
-func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, mergedHead string, logger *slog.Logger) (bool, error) {
+// head, or the sink cannot close. A person's recorded decision naming the
+// item (reviewBacklogOwnerKeepsOpen) keeps it open: that decision is
+// returned and nothing is closed.
+func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, mergedHead string, logger *slog.Logger) (bool, *reviewBacklogOwnerDecision, error) {
 	head := strings.TrimSpace(rec.FixedAtHead)
 	if head == "" || !strings.EqualFold(head, strings.TrimSpace(mergedHead)) {
-		return false, nil
+		return false, nil, nil
 	}
 	closer, can := sink.(ReviewBacklogCloser)
 	if !can {
-		return false, nil
+		return false, nil, nil
+	}
+	if kept, err := c.reviewBacklogOwnerKeepsOpen(ctx, repo, rec); err != nil || kept != nil {
+		return false, kept, err
 	}
 	note := fmt.Sprintf("%s\nClosed as completed: %s#%d merged, and its review at %s reported this finding fixed in that PR. Reopen if it still applies.", blockedUnblockedMarker, repo, rec.BlockedOnPR, reviewBacklogShortHead(head))
 	if err := closer.CloseItem(ctx, repo, rec.ref(), note); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if rec.ItemNumber > 0 {
 		c.recordWriteAudit(AuditActionReviewBacklogIssueClosed, hiveWriteMeta(),
@@ -276,5 +281,5 @@ func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink Revie
 	if logger != nil {
 		logger.Info("review backlog block sweep: finding reported fixed by the PR's review, item closed", "item", rec.ItemKey, "pr", repo+"#"+strconv.Itoa(rec.BlockedOnPR), "head", head)
 	}
-	return true, nil
+	return true, nil, nil
 }

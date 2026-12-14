@@ -102,6 +102,7 @@ js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
 js/sidebar.js
+js/nav-groups.js
 js/history-sparklines.js
 js/cost-trend.js
 js/stats.js
@@ -233,6 +234,7 @@ js/config-helpers.js
 js/linear-repos-save.js
 js/chat.js
 js/gh-auth.js
+js/linux-widgets.js
 js/topbar-strip.js
 js/nps.js
 js/welcome.js

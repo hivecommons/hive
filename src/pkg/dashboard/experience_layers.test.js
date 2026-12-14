@@ -433,3 +433,60 @@ test('the optional budget step is never part of the required steps', () => {
   assert.equal(h.elements['onboarding-gate-optional'].hidden, false);
   assert.match(h.elements['onboarding-gate-optional'].innerHTML, /optional, recommended/);
 });
+
+test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowAgentCard selects it', () => {
+  const h = harness();
+  h.window._hiveRole = 'owner';
+  vm.runInContext("_onboardingGateRole = 'owner'", h.ctx);
+  h.ctx.hiveApplyOnboardingGate({
+    done: false,
+    steps: [
+      { id: 'methods', done: false, agent: 'architect', reason: 'Agent architect has no model chosen yet.' },
+      { id: 'models', done: false, reason: 'Agent guide has no model chosen yet.' },
+    ],
+  });
+  const html = h.elements['onboarding-gate-steps'].innerHTML;
+  assert.match(html, /data-action="welcomeShowAgentCard" data-arg0="architect"/);
+  assert.match(html, /data-action="welcomeShowAgentCard">Pick a method and model</);
+
+  const selected = [];
+  const welcomeCtx = vm.createContext({
+    document: h.document,
+    window: Object.assign({}, h.window, {
+      _lastStatus: {
+        hiveId: 'h1',
+        agents: [
+          { name: 'guide', cli: 'claude', model: 'claude-opus-4-6' },
+          { name: 'architect', cli: 'copilot', model: 'auto' },
+        ],
+      },
+    }),
+    console,
+    localStorage: h.ctx.localStorage,
+    fetch: () => Promise.resolve({ ok: false, json: async () => null }),
+    setTimeout, clearTimeout,
+    dashboardScheduleWork: () => Promise.resolve(),
+    dashboardSetInterval: () => 0,
+    checkGHAuth: () => {},
+    GH_AUTH_CHECK_INTERVAL_MS: 60000,
+    initNPSSurvey: () => {},
+    SINGLE_OPTION_BACKENDS: ['bob'],
+    modelsForBackend: () => [],
+    isAutoModelSentinel: (b, m) => b === 'copilot' && m === 'auto',
+    ocSelectAgent: name => selected.push(name),
+    Date, JSON, Promise, Object, Array, String, Number, Set,
+  });
+  vm.runInContext(source('welcome'), welcomeCtx);
+
+  welcomeCtx.welcomeShowAgentCard('architect');
+  assert.deepEqual(selected, ['architect']);
+
+  // Without an explicit agent name, pick the first agent missing a method or model instead of agents[0].
+  welcomeCtx.welcomeShowAgentCard();
+  assert.deepEqual(selected, ['architect', 'architect']);
+
+  // When all agents are configured, fall back to the first agent.
+  welcomeCtx.window._lastStatus.agents[1].model = 'claude-sonnet-4-6';
+  welcomeCtx.welcomeShowAgentCard();
+  assert.deepEqual(selected, ['architect', 'architect', 'guide']);
+});

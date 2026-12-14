@@ -22,9 +22,15 @@ const stageTrackerFixerExhaustedSummaryMax = 140
 // the dispatcher will act on it: an exhausted head with a person's
 // direction still to be kicked reads fixable, as it does to the stage
 // engine, so the row does not say "the hive will not re-kick it" right
-// after Give direction (hivecommons/hive#23538).
-func stageTrackerFixerStatus(state review.DispatchState, repo string, number int, head string) review.FixDispatchStatus {
-	return review.FixDispatchStatusFor(state, repo, number, head).WithDirectionGrant(repoItemDecisionChangeRequests(), repo, number, head)
+// after Give direction (hivecommons/hive#23538). With the verdict artifact
+// (nil where none is read), a head holding the regression grant reads
+// fixable too (review.RegressionGrantFor, hivecommons/hive#23643).
+func stageTrackerFixerStatus(state review.DispatchState, artifact *review.Artifact, repo string, number int, head string) review.FixDispatchStatus {
+	status := review.FixDispatchStatusFor(state, repo, number, head).WithDirectionGrant(repoItemDecisionChangeRequests(), repo, number, head)
+	if artifact != nil {
+		status = status.WithRegressionGrant(state, *artifact, repo, number, head)
+	}
+	return status
 }
 
 // stageTrackerApplyFixerStatus rewrites the caption and stage actor of a
