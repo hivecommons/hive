@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.207.0)
+
+### Added
+
+- Finished Inception (spek) sessions can now be archived from the session's ⋯ menu ([#23858](https://github.com/hivecommons/hive/issues/23858)). Archive is offered once a session has ended or failed; its pill leaves the session strip and its group heading (a group left with only archived sessions disappears) and moves under an **Archived (N)** expander, where it can still be opened read-only, resumed, started again, unarchived back into its original group, or deleted. Nothing on disk is removed. The flag is `archived_at` on the session record, set with `PATCH /api/sessions/{id}` `{"archived": true|false}` under the same creator-or-owner check as rename, so it survives hive restarts and shows the same in every browser; a resume clears it.
+
+### Changed
+
+- CI: the LKE runner cluster can now run a second self-hosted scale set (`hive-runners-lke-b`) on its own node pool (`runners-b`), so heavy lanes (docker image builds, integration suites, `-race` shards) can be split off for an independent failure domain and concurrency past the first pool's density ceiling. Operators apply the optional `runners-b` Terraform pool, install `hive-runners-lke-b-values.yaml`, and add the separate `HIVE_HEAVY_RUNNER_LABELS` variable last (`HIVE_RUNNER_LABELS` stays at the primary pool; the two are never combined, since a `runs-on` array is an AND); moving heavy lanes onto the new scale set is a follow-up workflow change. See `src/deploy/ci-runners/lke/README.md` ("Two pools").
+
+### Fixed
+
+- The weekly static model freshness report now reports every release line and separates verified drift from OpenRouter-only hints, so a CLI-only or newer upstream id no longer keeps the tracking issue actionable every week ([#23822](https://github.com/hivecommons/hive/issues/23822)).
+- The test-rest shard selector no longer fails closed when a partial PR diff selects no Go packages in a given bucket (e.g. workflow-only or docs-only PRs). Previously an empty `PKGS` value could reach the test step and trigger `empty package bucket — failing closed`; now the selector explicitly reports success without running tests for that bucket, while still failing closed for genuine analysis failures that fall back to the full suite. ([#23898](https://github.com/hivecommons/hive/pull/23898))
+- One contributor dropping an issue with no pull request no longer withholds it from every contributor for four hours ([#23906](https://github.com/hivecommons/hive/issues/23906)). The contributor who dropped it is kept off it for `governor.claims.reclaim_cooldown_s` (default 6h), and everyone else waits only the 10-minute failure window. The escalating no-PR hold (4h, 8h, … up to the with-PR cooldown) now starts when a second, different contributor drops the issue. An exit with no conclusion and no PR counts toward quarantine as `task_failed` does. With the reclaim cooldown turned off, the old global hold still applies.
+- Retry a stalled Copilot model-catalog request once on a fresh SDK connection, force-stopping the timed-out CLI while keeping the existing overall discovery deadline.
+
 ## 2026-12-14 (v6.206.0)
 
 ### Added
