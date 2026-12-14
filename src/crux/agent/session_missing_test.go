@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sessionMissingManager(agents map[string]*AgentProcess) *Manager {
@@ -25,12 +26,20 @@ func sessionMissingManager(agents map[string]*AgentProcess) *Manager {
 func stubTmuxProbe(t *testing.T, exists bool) *int {
 	t.Helper()
 	calls := 0
-	old := tmuxSessionExists
+	oldExists := tmuxSessionExists
+	oldProbe := tmuxSessionProbe
 	tmuxSessionExists = func(*Manager, *AgentProcess) bool {
 		calls++
 		return exists
 	}
-	t.Cleanup(func() { tmuxSessionExists = old })
+	tmuxSessionProbe = func(context.Context, *Manager, *AgentProcess) (bool, error) {
+		calls++
+		return exists, nil
+	}
+	t.Cleanup(func() {
+		tmuxSessionExists = oldExists
+		tmuxSessionProbe = oldProbe
+	})
 	return &calls
 }
 
@@ -121,6 +130,43 @@ func TestSessionMissingIsFalseWhenSessionIsPresent(t *testing.T) {
 
 	if m.SessionMissing("a") {
 		t.Error("a running agent with a live session must not be reported as a zombie")
+	}
+}
+
+// #23999: a wedged tmux server must not hold SessionMissing (and with it the
+// hub heartbeat collect) hostage. The probe is cut off at its bound, and an
+// unanswered probe is "unknown", never "missing": alerting on a zombie needs
+// tmux to have actually said the session is gone.
+func TestSessionMissingBoundsAWedgedTmuxProbe(t *testing.T) {
+	oldProbe := tmuxSessionProbe
+	oldTimeout := sessionMissingProbeTimeout
+	t.Cleanup(func() {
+		tmuxSessionProbe = oldProbe
+		sessionMissingProbeTimeout = oldTimeout
+	})
+	sessionMissingProbeTimeout = 20 * time.Millisecond
+	calls := 0
+	tmuxSessionProbe = func(ctx context.Context, _ *Manager, _ *AgentProcess) (bool, error) {
+		calls++
+		<-ctx.Done() // a wedged server answers only when the probe is killed
+		return false, ctx.Err()
+	}
+	m := sessionMissingManager(map[string]*AgentProcess{
+		"a": {Name: "a", State: StateRunning},
+	})
+
+	done := make(chan bool, 1)
+	go func() { done <- m.SessionMissing("a") }()
+	select {
+	case missing := <-done:
+		if missing {
+			t.Error("an unanswered probe must read as unknown, not as a missing session")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SessionMissing did not return after its probe bound; a wedged tmux stalls the heartbeat")
+	}
+	if calls != 1 {
+		t.Errorf("probe consulted %d times, want exactly 1", calls)
 	}
 }
 

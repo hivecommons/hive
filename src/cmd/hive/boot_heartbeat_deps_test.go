@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -409,6 +410,59 @@ func TestBootHeartbeatWith_TaskStatusSwitchPreservesControlPlane(t *testing.T) {
 }
 
 func heartbeatTaskPushBool(v bool) *bool { return &v }
+
+// slowSessionRuntime makes every SessionMissing take delay, standing in for a
+// tmux that answers slowly on a loaded node.
+type slowSessionRuntime struct {
+	hostedRuntime
+	delay time.Duration
+	calls atomic.Int32
+}
+
+func (r *slowSessionRuntime) SessionMissing(string) bool {
+	r.calls.Add(1)
+	time.Sleep(r.delay)
+	return false
+}
+
+// #23999: with the per-agent blocking checks slower than their budget, the
+// full collect stops making them after the budget is spent instead of running
+// one per agent past the 10s collect deadline. Every agent is still reported,
+// from the in-memory activity the fresh overlay uses.
+func TestHeartbeatAgents_BlockingChecksStopAtBudget(t *testing.T) {
+	old := heartbeatAgentBlockingBudget
+	heartbeatAgentBlockingBudget = 200 * time.Millisecond
+	t.Cleanup(func() { heartbeatAgentBlockingBudget = old })
+
+	f := newBootHeartbeatFake()
+	cfg := bootHeartbeatConfig()
+	cfg.Agents = map[string]config.AgentConfig{
+		"a1": {Mode: "ISSUES_AND_PRS", Model: "m1"},
+		"a2": {Mode: "ISSUES_AND_PRS", Model: "m2"},
+		"a3": {Mode: "ISSUES_AND_PRS", Model: "m3"},
+		"a4": {Mode: "ISSUES_AND_PRS", Model: "m4"},
+	}
+	b := newBootHeartbeatBoot(t, f, cfg)
+	for name, ac := range cfg.Agents {
+		b.agentMgr.AddAgent(name, ac)
+	}
+	slow := &slowSessionRuntime{hostedRuntime: b.agentMgr, delay: 300 * time.Millisecond}
+	b.agentMgr = slow
+
+	agents := b.heartbeatAgents(governor.State{}, "busy", true)
+
+	if n := slow.calls.Load(); n != 1 {
+		t.Errorf("SessionMissing consulted %d times, want 1: checks must stop once the budget is spent", n)
+	}
+	if len(agents) != len(cfg.Agents) {
+		t.Fatalf("heartbeat reported %d agents, want %d: past the budget agents fall back, they are not dropped", len(agents), len(cfg.Agents))
+	}
+	for _, a := range agents {
+		if want := cfg.Agents[a.Name].Model; a.Model != want {
+			t.Errorf("agent %s reported model %q, want %q", a.Name, a.Model, want)
+		}
+	}
+}
 
 // #12876: heartbeatAgents must carry the governor's per-lane queue depth on
 // both the full and the inline paths; an agent outside the reviewer lane stays
