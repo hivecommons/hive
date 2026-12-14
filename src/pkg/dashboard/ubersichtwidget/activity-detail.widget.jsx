@@ -8,7 +8,7 @@
 // keeping the configuration block. Files without the hive-widget-name marker
 // (or the original shipped header) are never touched.
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
-// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ Widget).
+// Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
 // The taller companion to the activity panel: the hive's work lanes (the same
 // chevron columns the Activity Monitor draws — Open → Actionable → Claimed →
