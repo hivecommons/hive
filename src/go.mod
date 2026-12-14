@@ -44,7 +44,7 @@ require (
 )
 
 require (
-	github.com/ai-openshell/sdk-go v0.1.10 // indirect
+	github.com/ai-openshell/sdk-go v0.1.12 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect

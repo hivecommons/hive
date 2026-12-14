@@ -1,7 +1,7 @@
 cel.dev/expr v0.25.3 h1:A2jO8jwOugrrovveCWfj0KEZOfqiLgAcwjpHPhzIGw0=
 cel.dev/expr v0.25.3/go.mod h1:hrXvqGP6G6gyx8UAHSHJ5RGk//1Oj5nXQ2NI02Nrsg4=
-github.com/ai-openshell/sdk-go v0.1.10 h1:gx66TLKjyagtBB4Y23IpftfIzY7K/CvbxiAXcjhEM7A=
-github.com/ai-openshell/sdk-go v0.1.10/go.mod h1:HKJ4TQhsn0PpiI1YGB6UesF9e2rcZZF2BJqTn+VV0mI=
+github.com/ai-openshell/sdk-go v0.1.12 h1:RZpbLHF92OmRxt7XxBQjoepTxrXAD1Ak/4NbhbEMD6A=
+github.com/ai-openshell/sdk-go v0.1.12/go.mod h1:HKJ4TQhsn0PpiI1YGB6UesF9e2rcZZF2BJqTn+VV0mI=
 github.com/andreyvit/diff v0.0.0-20170406064948-c7f18ee00883 h1:bvNMNQO63//z+xNgfBlViaCIJKLlCJ6/fmUseuG0wVQ=
 github.com/andreyvit/diff v0.0.0-20170406064948-c7f18ee00883/go.mod h1:rCTlJbsFo29Kk6CurOXKm700vrz8f0KW0JNfpkRJY/8=
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op h1:TfLnk/It42eZEgaWL/e+xBKBAhX9ru4mRn2+0Xeukmc=
