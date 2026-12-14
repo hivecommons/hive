@@ -157,9 +157,13 @@ func isDefiniteIssueRefusal(err error) bool {
 // watcher: true means quarantine now (.failed), false means retry with
 // backoff. Permanent: a relay repo refusal (permanentIssueRequestError), the
 // structural repo refusal createIssue and friends make themselves
-// (validateRepoRef), and every definite GitHub refusal. Transient: 5xx,
-// network, rate limits, and the journal's needs-reconciliation refusal (the
-// create path reconciles it; the watcher caps how often it may recur).
+// (validateRepoRef), a close the hive refuses by policy because the target
+// must stay open (ErrTrackingIssue, ErrClosesOnNextRun), and every definite
+// GitHub refusal. Transient: 5xx, network, rate limits, and the journal's
+// needs-reconciliation refusal (the create path reconciles it; the watcher
+// caps how often it may recur). The reporter-confirmation close refusal
+// (ErrReporterConfirmationRequired) stays transient by design: it waits for
+// the reporter, and a later attempt may proceed.
 func issueRequestFailureIsPermanent(err error) bool {
 	if err == nil {
 		return false
@@ -173,6 +177,18 @@ func issueRequestFailureIsPermanent(err error) bool {
 		return true
 	}
 	if issueRequestWritebackSuppressed(err) {
+		return true
+	}
+	// A tracking/archive issue (or a self-closing workflow issue) is one the
+	// hive does not close, by policy, on any attempt that does not set
+	// AllowTrackingIssue — and the watcher never sets it. Retrying cannot
+	// change that: the close of kubestellar/docs#7924 failed 11 times over
+	// 1h32m with ErrTrackingIssue and self-reported as issue_request_stuck
+	// (hivecommons/hive#23675), because the identical-failure quarantine
+	// only applies to kind "issue" and a close otherwise runs out the 24h
+	// horizon. Quarantine on the first attempt, like a definite refusal;
+	// a maintainer who decides otherwise files a fresh request.
+	if errors.Is(err, ErrTrackingIssue) || errors.Is(err, ErrClosesOnNextRun) {
 		return true
 	}
 	if errors.Is(err, effects.ErrNeedsReconciliation) || isRetryableGitHubError(err) {
