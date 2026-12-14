@@ -9,6 +9,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -163,6 +164,54 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 		return dcoStats{}, err
 	}
 	return dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor), nil
+}
+
+// contributorDCOGate requires author-matching sign-off before any Hive merge
+// of a non-Hive PR, independent of branch protection. A green label cannot
+// authorize the head and the live no-dco label can refuse it.
+func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
+	author := hgithub.SafeGetLogin(pr.GetUser())
+	if hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+		return "", nil
+	}
+	for _, label := range pr.Labels {
+		if strings.EqualFold(strings.TrimSpace(label.GetName()), stagelabels.NoDCOLabel) {
+			return prstage.ContributorLaneReasonNoDCO, nil
+		}
+	}
+	const checkReason = "contributor-lane:dco-check"
+	ctx = hgithub.WithRESTCaller(ctx, "hive:automerge_contributor_dco")
+	commits, complete, err := hgithub.ListPRRepositoryCommits(ctx, c.gh, owner, repo, pr.GetNumber())
+	if err != nil {
+		return checkReason, err
+	}
+	if !complete || pr.GetCommits() > len(commits) {
+		return checkReason, fmt.Errorf("incomplete commit list for %s/%s#%d", owner, repo, pr.GetNumber())
+	}
+	head := pr.GetHead().GetSHA()
+	if len(commits) == 0 || head == "" || commits[len(commits)-1].GetSHA() != head {
+		return checkReason, fmt.Errorf("commit list for %s/%s#%d does not match head %s", owner, repo, pr.GetNumber(), head)
+	}
+	for _, commit := range commits {
+		if len(commit.Parents) <= 1 && !commitHasAuthorSignoff(commit) {
+			return prstage.ContributorLaneReasonNoDCO, nil
+		}
+	}
+	return "", nil
+}
+
+func commitHasAuthorSignoff(commit *gh.RepositoryCommit) bool {
+	login := commit.GetAuthor().GetLogin()
+	authorEmail := strings.TrimSpace(commit.GetCommit().GetAuthor().GetEmail())
+	for line := range strings.Lines(commit.GetCommit().GetMessage()) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && strings.EqualFold(key, "Signed-off-by") {
+			if email := signedOffEmail(value); email != "" && (strings.EqualFold(email, authorEmail) || githubNoreplyMatchesLogin(email, login)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hiveAuthoredPR reports whether the PR is the hive's own: author/hive by

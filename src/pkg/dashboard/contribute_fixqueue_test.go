@@ -623,3 +623,82 @@ func TestFixTaskCompleteRecordsActivityAndAuditOnce(t *testing.T) {
 		})
 	}
 }
+
+// Follow-up to hivecommons/hive#23837 discussion r4911100988: a fix handed
+// out on an earlier socket (the 1006 flap) is scheduler-only on the new
+// connection — not in its fixTasks — yet fixTaskHeldForComplete must peek
+// it and completeFixTask must settle it with the PRs (in dispatch order)
+// and dispatch time rebuilt from the scheduler entry, exactly once.
+func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", TrustTier: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	c1 := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	cause := fixqueue.Cause{Check: "build", Signature: "boom"}
+	opened := time.Now().Add(-time.Hour)
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: opened, Cause: cause})
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 21, OpenedAt: opened, Cause: cause})
+	hub.dispatchFixes("alice", []*ContributorConnection{c1}, false)
+	if len(*got) != 1 {
+		t.Fatalf("dispatches = %d, want one coalesced fix", len(*got))
+	}
+	taskID := (*got)[0].TaskID
+	if len((*got)[0].FixPRs) != 2 || (*got)[0].FixPRs[0].Number != 20 || (*got)[0].FixPRs[1].Number != 21 {
+		t.Fatalf("dispatch FixPRs = %+v, want org/r#20 then org/r#21", (*got)[0].FixPRs)
+	}
+
+	// The relay reconnects on a new socket that never saw the assignment.
+	hub.mu.Lock()
+	delete(hub.connections, c1.connID)
+	hub.mu.Unlock()
+	c2 := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	if hub.fixTaskOnConnection(c2, taskID) {
+		t.Fatal("scheduler-only fix must not read as held on the new connection")
+	}
+	if !hub.fixTaskHeldForComplete(c2, taskID) {
+		t.Fatal("fixTaskHeldForComplete must peek the scheduler-only fix")
+	}
+	if hub.fixTaskHeldForComplete(c2, "fix-alice-999") {
+		t.Fatal("unknown task must not read as held for complete")
+	}
+
+	if !hub.completeFixTask(c2, taskID) {
+		t.Fatal("completeFixTask must settle the scheduler-only fix")
+	}
+	if hub.completeFixTask(c2, taskID) {
+		t.Fatal("a settled scheduler-only fix must not settle again")
+	}
+	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 || st.Queued != 0 {
+		t.Fatalf("dispatch should be settled: %+v", st)
+	}
+
+	var rows []ActivityEntry
+	hub.activityMu.RLock()
+	for _, e := range hub.activity {
+		if e.Action == activityFixAttemptFinished {
+			rows = append(rows, e)
+		}
+	}
+	hub.activityMu.RUnlock()
+	if len(rows) != 1 {
+		t.Fatalf("fix-attempt activity rows = %d, want 1", len(rows))
+	}
+	if want := "org/r#20, org/r#21"; !strings.Contains(rows[0].Task, want) {
+		t.Errorf("activity task %q missing prs in dispatch order %q", rows[0].Task, want)
+	}
+	audit := relayAuditEntries(t, hub, agentaudit.AuditRelayFixTaskFinished)
+	if len(audit) != 1 {
+		t.Fatalf("%s rows = %d, want 1", agentaudit.AuditRelayFixTaskFinished, len(audit))
+	}
+	if a := audit[0]; a.User != "alice" || a.Repo != "org/r" || a.Target != 20 {
+		t.Errorf("audit row = %+v, want alice org/r#20 (first dispatch item)", a)
+	}
+	for _, want := range []string{"task=" + taskID, "kind=fix-pr", "prs=org/r#20 org/r#21"} {
+		if !strings.Contains(audit[0].Detail, want) {
+			t.Errorf("audit detail %q missing %q", audit[0].Detail, want)
+		}
+	}
+}

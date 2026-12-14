@@ -1,0 +1,1 @@
+- Internal: the dashboard's fix-pr settlement path now shares one scheduler lookup between the terminal-frame peek and the settle step, so the two cannot drift apart on reconnect-flap dispatches. No operator-visible behavior change ([#23837](https://github.com/hivecommons/hive/pull/23837)).

@@ -82,6 +82,7 @@ Candidates come from cheap signals; verdicts come from reading. The signals:
   it (the dakota#1764 "PR fixes exactly the reported error but does not reference
   the issue" case)
 - PRs that touch the same files — including the sweep's `clusters`
+- PRs that cite the same upstream commit SHA, upstream PR, or GHSA advisory in their bodies — including the sweep's `shared-upstream-ref` suggestions, which post on both PRs and name the reference; verify both diffs before calling them duplicates
 - issues whose last comment says "fixed", "closing", or "works now" but are still open
 - issues filed by the same reporter days apart about the same symptom
 

@@ -1,0 +1,41 @@
+name: v7 sync resolver tests
+
+# Exercises .github/scripts/v7-sync-resolve.sh, the resolver v7-sync.yml runs
+# when the v6 -> v7 forward-merge conflicts on the Crux module cut. The tests
+# build throwaway repositories for the conflict shape that must resolve, the
+# delete/modify and v7-only cases that must go to a human, and the no-merge
+# case.
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/v7-sync-resolve.sh'
+      - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/workflows/v7-sync.yml'
+      - '.github/workflows/v7-sync-resolve-tests.yml'
+  push:
+    branches: [v6, v7]
+    paths:
+      - '.github/scripts/v7-sync-resolve.sh'
+      - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/workflows/v7-sync.yml'
+      - '.github/workflows/v7-sync-resolve-tests.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolver:
+    name: Crux conflict resolver
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Throwaway repos reproduce the v6 -> v7 Crux conflict: the mechanical
+      # shape must resolve, and a delete/modify outside src/crux or a v7-only
+      # addition must still fail for a human.
+      - name: Test v7-sync-resolve.sh
+        run: bash .github/scripts/test-v7-sync-resolve.sh
