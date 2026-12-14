@@ -34,6 +34,7 @@
     .oc-logo-title { font-size: 0.95rem; font-weight: 800; letter-spacing: 1px; color: var(--text); }
     .oc-logo-sub { font-size: var(--fs-2xs); color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
     .oc-nav-group { padding: var(--sp-5) var(--sp-0); }
+    .oc-nav-group[hidden] { display: none; }
     .oc-nav-label {
       /* .section-label convention */
       font-size: var(--fs-xs); font-weight: 800; color: var(--amber);
@@ -41,9 +42,53 @@
       padding: 10px 14px 4px; user-select: none;
       display: flex; align-items: center; gap: var(--sp-4);
     }
+    .oc-nav-label[data-nav-group-heading] { gap: var(--sp-2); }
     .oc-nav-label::after {
-      content: ''; flex: 1; height: 1px; background: var(--border);
+      content: ''; flex: 1; height: 1px; background: var(--border); order: 1;
     }
+    .oc-nav-group-title {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .oc-nav-group-drag-handle, .oc-nav-group-move-btn {
+      width: var(--oc-nav-grip-w); height: var(--oc-nav-grip-w); min-width: var(--oc-nav-grip-w);
+      padding: var(--sp-0); margin: var(--sp-0); border: 1px solid transparent;
+      border-radius: var(--r-sm); background: transparent; color: var(--muted);
+      font: inherit; font-size: var(--fs-xs); line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .oc-nav-group-drag-handle { cursor: grab; opacity: 0; touch-action: none; }
+    .oc-nav-group-controls {
+      order: 2; display: inline-flex; align-items: center; gap: var(--sp-1);
+      flex-shrink: 0; opacity: 0;
+    }
+    .oc-nav-group-move-btn { cursor: pointer; }
+    .oc-nav-label:hover .oc-nav-group-drag-handle,
+    .oc-nav-label:focus-within .oc-nav-group-drag-handle,
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-drag-handle[aria-pressed="true"],
+    .oc-nav-label:hover .oc-nav-group-controls,
+    .oc-nav-label:focus-within .oc-nav-group-controls { opacity: 1; }
+    .oc-nav-group-drag-handle:hover,
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-drag-handle[aria-pressed="true"],
+    .oc-nav-group-move-btn:not(:disabled):hover,
+    .oc-nav-group-move-btn:not(:disabled):focus-visible {
+      color: var(--text); border-color: var(--border); background: var(--surface-2); outline: none;
+    }
+    .oc-nav-group-drag-handle:focus-visible,
+    .oc-nav-group-move-btn:focus-visible {
+      outline: 2px solid var(--amber); outline-offset: 1px;
+    }
+    .oc-nav-group-drag-handle:active,
+    .oc-nav-group-drag-handle[aria-pressed="true"] { cursor: grabbing; background: var(--surface); }
+    .oc-nav-group-move-btn:disabled { opacity: 0.35; cursor: default; }
+    @media (hover: none), (pointer: coarse) {
+      .oc-nav-group-drag-handle, .oc-nav-group-controls { opacity: 1; }
+    }
+    html[data-ff="phone"] .oc-nav-group-drag-handle,
+    html[data-ff="phone"] .oc-nav-group-controls,
+    html[data-ff="tablet"] .oc-nav-group-drag-handle,
+    html[data-ff="tablet"] .oc-nav-group-controls { opacity: 1; }
     /* Every sidebar entry reserves a leading gutter as wide as the reorder
        grip plus the row gap. Reorderable entries (Dashboard group, agents)
        draw their grip inside that gutter; entries without a grip (Collaborate,
