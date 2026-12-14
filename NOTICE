@@ -4144,9 +4144,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.etcd.io/bbolt
-Version:  v1.5.0
+Version:  v1.5.1
 License:  MIT
-Source:   https://github.com/etcd-io/bbolt/blob/v1.5.0/LICENSE
+Source:   https://github.com/etcd-io/bbolt/blob/v1.5.1/LICENSE
 
 The MIT License (MIT)
 
