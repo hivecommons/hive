@@ -41,7 +41,7 @@ import (
 //   - DeepSeek:            https://api-docs.deepseek.com/quick_start/pricing
 //   - Kimi:                https://platform.kimi.ai/docs/pricing/chat
 //   - Meta Llama / Gemini: representative OpenRouter/provider list prices
-const priceTableDate = "2026-12-07"
+const priceTableDate = "2026-12-14"
 
 // LiteLLMCatalogCommit is the full 40-char SHA of the BerriAI/litellm
 // model_prices_and_context_window.json catalog that the checked-in fixture
@@ -103,9 +103,10 @@ type ModelPrice struct {
 // input rate (these providers do not charge a separate cache-write premium the
 // way Anthropic does).
 //
-// Kimi K3 uses the published default 5-minute cache-write rate ($3/MTok);
-// its optional 1-hour tier ($6/MTok) is not tracked here. K2.7 Code publishes
-// cached-input pricing but no separate write rate, so writes use input pricing.
+// Kimi K3 cache writes are priced at the row's published default rate (see
+// the kimi-k3 row, which cites the vendor page); its optional 1-hour tier is
+// not tracked here. K2.7 Code publishes cached-input pricing but no separate
+// write rate, so writes use input pricing.
 //
 // The literals are authoritative; the inline comments record the tier a row
 // was added at and are not rewritten by the automated refresh.
@@ -156,7 +157,12 @@ var modelPrices = map[string]ModelPrice{
 	"gpt-5-2": {InputPerMTok: 1.75, OutputPerMTok: 14.00, CacheReadPerMTok: 0.175, CacheWritePerMTok: 1.75},
 	// GPT-5.x mini tier: $0.25 in / $2 out; cached input $0.025.
 	"gpt-5-4-mini": {InputPerMTok: 0.75, OutputPerMTok: 4.50, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
-	"gpt-5-mini":   {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
+	// GPT-5 mini: OpenAI pricing page, developers.openai.com/api/docs/pricing,
+	// checked 2026-12-14 ($0.25 in / $2 out / $0.025 cached). The row left the
+	// live page with the June 2026 deprecation notice (shutdown 2026-12-11);
+	// value per the page's 2026-05-03 snapshot. OpenRouter quotes cached
+	// $0.03, which the vendor page does not show, so the vendor page wins.
+	"gpt-5-mini": {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
 	// Codex variants inherit the flagship GPT-5.x rate.
 	"gpt-5-6-sol":         {InputPerMTok: 5.50, OutputPerMTok: 33.00, CacheReadPerMTok: 0.55, CacheWritePerMTok: 6.875},
 	"gpt-5-6-terra":       {InputPerMTok: 2.00, OutputPerMTok: 12.00, CacheReadPerMTok: 0.20, CacheWritePerMTok: 2.50},
@@ -231,7 +237,11 @@ var modelPrices = map[string]ModelPrice{
 	// sibling tier so every offered dropdown value has a deterministic price
 	// entry instead of relying on the coarse fallback.
 	"grok-4-5": {InputPerMTok: 2.00, OutputPerMTok: 6.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 2.00},
-	"kimi-k3":  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
+	// Kimi K3: platform.kimi.ai/docs/pricing/chat, checked 2026-12-14
+	// ($3.00 in / $15.00 out / $0.30 cached / $3.00 5m cache write / $6.00 1h).
+	// OpenRouter quotes all four rates halved (1.50 / 7.50 / 0.15 / 1.50), which
+	// the vendor page does not show, so the vendor page wins.
+	"kimi-k3": {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
 	// Kimi K2.7 Code: platform.kimi.ai/docs/pricing/chat, checked 2026-11-30
 	// ($0.95 in / $4.00 out / $0.19 cached); OpenRouter quotes 0.60 / 3.00.
 	"kimi-k2-7-code":           {InputPerMTok: 0.95, OutputPerMTok: 4.00, CacheReadPerMTok: 0.19, CacheWritePerMTok: 0.95},
