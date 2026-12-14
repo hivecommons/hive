@@ -373,7 +373,14 @@ const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONT
 // inside Orca terminals. HIVE_PANE_HOST=tmux|herdr|orca overrides detection.
 function detectPaneHostKind() {
   const override = process.env.HIVE_PANE_HOST;
-  if (override === 'herdr' || override === 'orca' || override === 'tmux') return override;
+  if (override === 'herdr') {
+    if (!process.env.HERDR_PANE_ID) {
+      console.log('HIVE_PANE_HOST=herdr without HERDR_PANE_ID; falling back to tmux transport');
+      return 'tmux';
+    }
+    return override;
+  }
+  if (override === 'orca' || override === 'tmux') return override;
   if (process.env.HERDR_ENV === '1' && process.env.HERDR_PANE_ID) return 'herdr';
   if (process.env.ORCA_PANE_KEY || process.env.TERM_PROGRAM === 'Orca') return 'orca';
   return 'tmux';
@@ -385,20 +392,22 @@ const HERDR_PANE_ID = process.env.HERDR_PANE_ID || '';
 function paneHostKind() { return PANE_HOST; }
 function herdrPaneId() { return HERDR_PANE_ID; }
 function herdrPaneExec(args) {
-  return execSync(`herdr pane ${args} 2>/dev/null`, { encoding: 'utf8', timeout: 15000 });
+  // argv form only: pane ids and task text are untrusted positional data and
+  // must never be interpolated into a shell string.
+  return execFileSync('herdr', ['pane', ...args], { encoding: 'utf8', timeout: 15000 });
 }
 const HERDR_KEY_NAMES = { Enter: 'enter', Escape: 'esc', 'C-c': 'ctrl+c', 'C-u': 'ctrl+u', 'C-l': 'ctrl+l', 'C-a': 'ctrl+a', 'C-k': 'ctrl+k', Down: 'down', Up: 'up', Space: 'space' };
 function herdrKeyName(key) { return HERDR_KEY_NAMES[key] || String(key).toLowerCase(); }
 function paneSendKeys(...keys) {
   if (PANE_HOST === 'herdr') {
-    herdrPaneExec(`send-keys ${herdrPaneId()} ${keys.map(herdrKeyName).join(' ')}`);
+    herdrPaneExec(['send-keys', herdrPaneId(), ...keys.map(herdrKeyName)]);
   } else {
     execSync(`tmux send-keys -t ${TMUX_SESSION} ${keys.join(' ')}`, { timeout: 15000 });
   }
 }
 function paneSendText(text) {
   if (PANE_HOST === 'herdr') {
-    execSync(`herdr pane send-text ${herdrPaneId()} ${shellQuote(text)} 2>/dev/null`, { timeout: 15000 });
+    herdrPaneExec(['send-text', herdrPaneId(), '--', text]);
   } else {
     execSync(`tmux send-keys -t ${TMUX_SESSION} -l ${shellQuote(text)}`, { timeout: 15000 });
   }
@@ -8953,6 +8962,20 @@ let consecutiveShellReadings = 0;
 // paneForegroundCommand asks tmux what the pane is actually RUNNING. Empty when
 // tmux cannot answer (session gone, tmux missing) — an unknown, never a death.
 function paneForegroundCommand() {
+  if (PANE_HOST === 'herdr') {
+    // Fail closed: an unreadable foreground reports as a shell, so the send
+    // gate blocks typing and the death probe can confirm a relaunch instead
+    // of typing task text into whatever owns the pane.
+    try {
+      const info = JSON.parse(herdrPaneExec(['process-info', herdrPaneId()]));
+      const procs = info && info.result && info.result.process_info && info.result.process_info.foreground_processes;
+      const fg = Array.isArray(procs) && procs[0] ? (procs[0].name || procs[0].cmdline || '') : '';
+      const base = String(fg).split('/').pop().trim();
+      return base || 'sh';
+    } catch (_) {
+      return 'sh';
+    }
+  }
   try {
     return execSync(
       `tmux display-message -p -t ${TMUX_SESSION} '#{pane_current_command}' 2>/dev/null`,
@@ -9031,6 +9054,13 @@ function paneIsRunningShell() {
 }
 
 function capturePaneText() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      return herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']).toString();
+    } catch (_) {
+      return '';
+    }
+  }
   try {
     return execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p 2>/dev/null`,
@@ -9232,6 +9262,14 @@ function renderBoxedBanner(lines) {
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
 function tmuxSessionMissing() {
+  if (PANE_HOST === 'herdr') {
+    try {
+      herdrPaneExec(['get', herdrPaneId()]);
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
     return false;
@@ -9258,6 +9296,11 @@ function recreateTmuxSession() {
 // that is already armed.
 function typeLaunchCommand() {
   const launchCmd = buildLaunchCommand();
+  if (PANE_HOST === 'herdr') {
+    paneSendText(launchCommandWithCwd(launchCmd));
+    paneSendKeys('Enter');
+    return launchCmd;
+  }
   execSync(`tmux send-keys -t ${TMUX_SESSION} ${shellQuote(launchCommandWithCwd(launchCmd))} Enter`, { timeout: 15000 });
   return launchCmd;
 }
@@ -10065,6 +10108,14 @@ function redactTokens(text) {
 }
 
 function captureTmuxLines(n) {
+  if (PANE_HOST === 'herdr') {
+    try {
+      const output = herdrPaneExec(['read', herdrPaneId(), '--source', 'visible']);
+      return redactTokens(output).trim().split('\n').slice(-n);
+    } catch (_) {
+      return [];
+    }
+  }
   try {
     const output = execSync(
       `tmux capture-pane -t ${TMUX_SESSION} -p -S -${n} 2>/dev/null`,

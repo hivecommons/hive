@@ -256,6 +256,11 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const execFileSyncCalls = [];
   const fakeExecFileSync = (bin, args, opts) => {
     execFileSyncCalls.push({ bin, args, opts });
+    if (bin === 'herdr') {
+      // Route through the execSync fake as a joined command string so the
+      // herdr command matchers (and __commands recording) see one shape.
+      return fakeExecSync(`herdr ${args.join(' ')}`, opts);
+    }
     if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
       const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
       const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
@@ -599,6 +604,22 @@ test('herdr pane host: capture, foreground, liveness and enters go through herdr
     assert.ok(!relay.__commands.some(c => /tmux send-keys/.test(c)), 'tmux send-keys must not be used under the herdr transport');
     relay.paneSendText('fix the thing');
     assert.ok(relay.__commands.some(c => /herdr pane send-text w1:p1/.test(c) && c.includes('fix the thing')), `expected herdr pane send-text for the prompt, got: ${relay.__commands.join(' | ')}`);
+    // De-vacuous: capture, foreground and liveness must have gone through
+    // herdr, and none of the tmux read paths may have been used.
+    assert.ok(relay.__commands.some(c => /herdr pane read w1:p1 --source visible/.test(c)), `expected herdr pane read, got: ${relay.__commands.join(' | ')}`);
+    assert.ok(relay.__commands.some(c => /herdr pane process-info w1:p1/.test(c)), 'expected herdr pane process-info for foreground');
+    assert.ok(relay.__commands.some(c => /herdr pane get w1:p1/.test(c)), 'expected herdr pane get for liveness');
+    assert.ok(!relay.__commands.some(c => /tmux capture-pane|tmux display-message|tmux has-session/.test(c)), `tmux read paths must not be used under herdr, got: ${relay.__commands.join(' | ')}`);
+    // Task text goes via argv with `--`, never a shell string.
+    const sendText = relay.__execFileSyncCalls.find(c => c.bin === 'herdr' && c.args[1] === 'send-text');
+    assert.deepStrictEqual(sendText && sendText.args, ['pane', 'send-text', 'w1:p1', '--', 'fix the thing']);
+  } finally { teardown(relay); }
+});
+
+test('herdr pane host: HIVE_PANE_HOST=herdr without HERDR_PANE_ID falls back to tmux', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_PANE_HOST: 'herdr' } });
+  try {
+    assert.strictEqual(relay.paneHostKind(), 'tmux');
   } finally { teardown(relay); }
 });
 
