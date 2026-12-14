@@ -807,11 +807,14 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 	used := 0
 	var resetAt time.Time
 	limits := make([]LimitWindow, 0, len(parsed.Limits))
+	unreadable := 0
 	for _, rawLimit := range parsed.Limits {
 		var l claudeLimit
 		if err := json.Unmarshal(rawLimit, &l); err != nil {
-			// A window whose kind or percent is not the expected type carries
-			// no usable reading; the other windows still count.
+			// A window whose kind or percent is not the expected type may be
+			// the binding one, so it cannot be silently dropped: the reading
+			// becomes unknown below rather than confidently healthy (#6833).
+			unreadable++
 			continue
 		}
 		var resetsAt *time.Time
@@ -824,7 +827,11 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 		if len(l.Scope) > 0 && json.Unmarshal(l.Scope, &sc) == nil {
 			scope = &sc
 		}
-		if l.Percent == nil || math.IsNaN(*l.Percent) || math.IsInf(*l.Percent, 0) {
+		if l.Percent != nil && (math.IsNaN(*l.Percent) || math.IsInf(*l.Percent, 0)) {
+			unreadable++
+			continue
+		}
+		if l.Percent == nil {
 			// Some kinds omit percent; they carry no usable reading and must
 			// not be counted as 0% used (the binding limit is the max percent
 			// among those that have one).
@@ -859,6 +866,9 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 				resetAt = *resetsAt
 			}
 		}
+	}
+	if unreadable > 0 {
+		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d limit window(s) had an unreadable percent, so the binding limit is unknown", unreadable))
 	}
 	if len(limits) == 0 {
 		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, errors.New("claude usage: no limit window carried a percent (unrecognized schema)"))

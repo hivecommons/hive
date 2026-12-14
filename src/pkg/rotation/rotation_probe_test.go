@@ -1032,26 +1032,43 @@ func TestClaudeHeadroomRejectsUnrecognizedSchema(t *testing.T) {
 	}
 }
 
-// TestClaudeHeadroomSkipsWindowWithUnexpectedFieldShape pins that a window
-// whose reset time or scope has a shape this code does not know, or whose
-// percent is not a number, never discards the readable windows beside it
+// TestClaudeHeadroomToleratesUnexpectedResetAndScopeShape pins that a window
+// whose reset time or scope has a shape this code does not know never discards
+// the window's percent or the readable windows beside it
 // (hivecommons/hive#23923).
-func TestClaudeHeadroomSkipsWindowWithUnexpectedFieldShape(t *testing.T) {
+func TestClaudeHeadroomToleratesUnexpectedResetAndScopeShape(t *testing.T) {
 	body := `{"limits":[
 		{"kind":"session","percent":40,"resets_at":1789000000,"scope":"all"},
-		{"kind":"weekly_all","percent":"n/a"},
 		{"kind":"weekly_scoped","percent":10,"resets_at":"2026-09-20T00:00:00Z"}
 	]}`
 	srv := claudeUsageServer(t, http.StatusOK, body)
 	h := ClaudeProber{ThresholdPct: 80, BaseURL: srv.URL, CredentialsPath: claudeCredsFile(t, "test-token")}.Probe(context.Background())
 	if h.ProbeErr != nil {
-		t.Fatalf("ProbeErr = %v, want a reading from the readable windows", h.ProbeErr)
+		t.Fatalf("ProbeErr = %v, want a reading", h.ProbeErr)
 	}
 	if len(h.Limits) != 2 {
 		t.Fatalf("len(Limits) = %d, want 2; Limits=%+v", len(h.Limits), h.Limits)
 	}
 	if h.PctRemaining != 60 {
 		t.Errorf("PctRemaining = %d, want 60", h.PctRemaining)
+	}
+}
+
+// TestClaudeHeadroomUnreadablePercentIsUnknown pins that a window whose percent
+// is present but not a number may be the exhausted one, so it surfaces as
+// unknown instead of a healthy reading from the remaining windows (#6833).
+func TestClaudeHeadroomUnreadablePercentIsUnknown(t *testing.T) {
+	body := `{"limits":[
+		{"kind":"session","percent":40},
+		{"kind":"weekly_all","percent":"n/a"}
+	]}`
+	srv := claudeUsageServer(t, http.StatusOK, body)
+	h := ClaudeProber{ThresholdPct: 80, BaseURL: srv.URL, CredentialsPath: claudeCredsFile(t, "test-token")}.Probe(context.Background())
+	if h.ProbeErr == nil {
+		t.Fatalf("ProbeErr = nil, want unknown; got %+v", h)
+	}
+	if h.Available {
+		t.Errorf("Available = true on an unreadable binding window, want false")
 	}
 }
 
