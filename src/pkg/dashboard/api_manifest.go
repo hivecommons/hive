@@ -13,9 +13,12 @@ import (
 // static manifest ships "browser"; an owner who sets pwa_display: standalone
 // gets the chrome-less app presentation without editing the embedded file.
 // The route is more specific than the static "GET /" file server, so it wins
-// for the exact path head.html links. It stays behind dashboard
-// authentication like the static file it replaces — the manifest is only
-// fetched by a browser that can already see the page.
+// for the exact path head.html links. It is PUBLIC (isPublicPath): the
+// manifest is public metadata (name, icons, theme colour, display), and the
+// browser fetches it as a subresource that carries no more credentials than
+// the page did — on a hosted spoke an auth-gated answer is a 302 to the hub
+// login, a cross-origin URL the dashboard CSP blocks, so the manifest never
+// loaded at all.
 //
 // The remaining members (name, icons, colors) come from the static file, so
 // they keep their existing branding pipeline (static/manifest.webmanifest,

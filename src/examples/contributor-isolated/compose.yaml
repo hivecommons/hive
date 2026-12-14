@@ -3,7 +3,7 @@
 # Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 services:
   contributor:
-    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:edge}
+    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:candidate}
     restart: unless-stopped
     init: true
     user: "1000:1000"

@@ -363,7 +363,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of ``, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of ``, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -380,7 +380,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of ``, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of ``, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -397,7 +397,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `ordinary title`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `ordinary title`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -414,7 +414,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `\ud83d\udcdd proposal`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `\ud83d\udcdd proposal`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -567,7 +567,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `#99 no prefix`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `#99 no prefix`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -635,7 +635,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `\u0085\u2728 next line`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `\u0085\u2728 next line`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -720,7 +720,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of \"title with `backquote`\", which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of \"title with `backquote`\", which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -737,7 +737,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `bad\ttab`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `bad\ttab`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -754,7 +754,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of \"bad\\nnewline\", which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of \"bad\\nnewline\", which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -771,7 +771,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `quote \" and \\ backslash`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `quote \" and \\ backslash`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -788,7 +788,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of \"ctrl\\u0001char\", which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of \"ctrl\\u0001char\", which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -799,13 +799,13 @@
   }
  },
  {
-  "title": "delchar",
+  "title": "del\u007fchar",
   "type": {
    "name": "PR Type",
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of \"delchar\", which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of \"del\u007fchar\", which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -822,7 +822,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of \"inner bom\ufeff x\", which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of \"inner bom\ufeff x\", which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -839,7 +839,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `\ud83d\udca5 unknown emoji`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `\ud83d\udca5 unknown emoji`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -890,7 +890,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `refs Fixes #12 in title`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `refs Fixes #12 in title`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -992,7 +992,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `\u00dcn\u00efcode title`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `\u00dcn\u00efcode title`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -1009,7 +1009,7 @@
    "conclusion": "failure",
    "title": "PR Type in Title",
    "summary": "No matching PR type indicator found in title.",
-   "text": "I saw a title of `\u65e5\u672c\u8a9e\u306e\u30bf\u30a4\u30c8\u30eb`, which doesn't seem to have any of the acceptable prefixes.\n\nYou need to have one of these as the prefix of your PR title:\n\n- Breaking change: \u26a0 (`:warning:`)\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+   "text": "I saw a title of `\u65e5\u672c\u8a9e\u306e\u30bf\u30a4\u30c8\u30eb`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",
@@ -1061,6 +1061,108 @@
    "title": "PR Type in Title",
    "summary": "Found \u26a0 PR (breaking)",
    "text": "Final title:\n\n\t\u2728 both\n"
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": "\ud83d\udd12 security: rotate the signing key",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "success",
+   "title": "PR Type in Title",
+   "summary": "Found \u26a0 PR (breaking)",
+   "text": "Final title:\n\n\tsecurity: rotate the signing key\n"
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": ":lock: security: rotate the signing key",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "success",
+   "title": "PR Type in Title",
+   "summary": "Found \u26a0 PR (breaking)",
+   "text": "Final title:\n\n\tsecurity: rotate the signing key\n"
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": "\ud83d\udd13 unlocked",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "failure",
+   "title": "PR Type in Title",
+   "summary": "No matching PR type indicator found in title.",
+   "text": "I saw a title of `\ud83d\udd13 unlocked`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": ":tada: party",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "failure",
+   "title": "PR Type in Title",
+   "summary": "No matching PR type indicator found in title.",
+   "text": "I saw a title of `:tada: party`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": "\ud83c\udfc3 tests",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "success",
+   "title": "PR Type in Title",
+   "summary": "Found \ud83c\udf31 PR (infra)",
+   "text": "Final title:\n\n\ttests\n"
+  },
+  "issue": {
+   "name": "PR Issue",
+   "conclusion": "success",
+   "title": "Issue/PR tag in PR title",
+   "summary": "Your PR title does not contain any Issue or PR tags",
+   "text": ""
+  }
+ },
+ {
+  "title": "plain title with no indicator",
+  "type": {
+   "name": "PR Type",
+   "conclusion": "failure",
+   "title": "PR Type in Title",
+   "summary": "No matching PR type indicator found in title.",
+   "text": "I saw a title of `plain title with no indicator`, which doesn't seem to have any of the acceptable prefixes.\n\nYour PR title must start with one of: \u2728 \ud83d\udc1b \ud83d\udcd6 \ud83c\udf31 \u26a0 \ud83d\udd12 \ud83d\ude80 \ud83c\udfc3\n\n- Non-breaking feature: \u2728 (`:sparkles:`)\n- Patch fix: \ud83d\udc1b (`:bug:`)\n- Docs: \ud83d\udcd6 (`:book:`)\n- Infra/Tests/Other: \ud83c\udf31 (`:seedling:`), \ud83c\udfc3 (`:running:`)\n- Breaking change: \u26a0 (`:warning:`), \ud83d\udd12 (`:lock:`)\n- Release: \ud83d\ude80 (`:rocket:`)\n\nMore details can be found at [sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md](https://sigs.k8s.io/kubebuilder-release-tools/VERSIONING.md)."
   },
   "issue": {
    "name": "PR Issue",

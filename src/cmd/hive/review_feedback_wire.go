@@ -187,7 +187,10 @@ func recordRefusedReviewReply(store *reviewfeedback.Store, owner func(repo strin
 		r.Number = n
 	}
 	key := reviewfeedback.Key(r.Repo, r.Number)
-	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: r.Body, Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
+	// The draft is quoted in a public needs-human note, so it is redacted
+	// before it is stored: a credential-bearing draft never reaches the
+	// store or the note (GHSA-5jfc-9x64-jv63).
+	err := store.RecordBlockedReply(key, reviewfeedback.ReplyDraft{InReplyTo: r.InReplyTo, Body: reviewfeedback.RedactReplyBody(r.Body, r.Reason), Agent: r.Agent, At: r.At, Reason: r.Reason, Transient: r.Transient})
 	if err != nil {
 		logger.Warn("review feedback: refused reply not kept for the needs-human note", "repo", r.Repo, "pr", r.Number, "agent", r.Agent, "error", err)
 		return

@@ -68,8 +68,10 @@ func TestStaleTokenRecoveryRequiresAStoredToken(t *testing.T) {
 	// behind an inner _authToken check: with no stored token there is nothing
 	// stale to clear, and on hosted/direct-route hives (where /api/auth/token
 	// answers 404) _ensureAuthToken resolves silently to null, so a real
-	// authorization denial still never prompts.
-	const outer = "if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&"
+	// authorization denial still never prompts. !_sessionExpired keeps a
+	// latched gate expiry (the auth proxy's 302, synthesized as a 401) out of
+	// this branch: the gate expiring says nothing about the stored token.
+	const outer = "if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&"
 	if !strings.Contains(html, outer) {
 		t.Errorf("index.html is missing the %q guard — the 401 retry no longer covers guarded reads (#7695)", outer)
 	}

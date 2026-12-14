@@ -148,7 +148,7 @@
       var actorLabel = String(e.user_name || e.user || '');
       var face;
       if (!actor) {
-        face = avatarImg(ghProfileURL('ghost') + '.png', AUDIT_AVATAR_PX, 'margin-right:4px');
+        face = avatarImg(ghAvatarURL('ghost'), AUDIT_AVATAR_PX, 'margin-right:4px');
       } else if (actor.indexOf(':') !== -1 || identityKeyProvider(actor) !== 'github') {
         face = accessRowAvatar(actor, actorLabel, AUDIT_AVATAR_PX);
       } else {

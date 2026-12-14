@@ -359,6 +359,26 @@ type Client struct {
 	// inProgress resolves the hive/in-progress start-signal setting (see
 	// issue_inprogress.go). Nil → the label is not applied or swept.
 	inProgress func() InProgressSetting
+	// relayPR is the durable relay-provenance predicate for the
+	// clanker-requested policy (SetRelayPR): did this PR come through the
+	// contributor relay. Guarded by reporterTrustMu.
+	relayPR func(repo string, number int, login string) bool
+	// clankerPolicyFn resolves the effective clanker-requested policy for a
+	// repository (SetClankerPolicy). Nil falls back to the hive-wide
+	// settings read from the issue filter, which is park-only.
+	clankerPolicyFn func(repo string) config.ClankerPolicy
+	// clankerApprovalFn answers "is this author approved for this
+	// repository" (SetClankerApproval). Nil falls back to the legacy
+	// trusted-reporter check.
+	clankerApprovalFn ClankerApprovalFunc
+	// clankerModeEntries is the per-repository mode-entry and seen-approved
+	// state (SetClankerModeEntries). Nil knows no entry times, which makes
+	// close mode park everything: failing safe rather than closing blindly.
+	clankerModeEntries ClankerModeEntries
+	// clankerSafety counts automatic closes against the hourly per-repo
+	// limit (clanker_safety_limit.go). Guarded by reporterTrustMu; the limit
+	// itself has its own mutex.
+	clankerSafety *clankerSafetyLimit
 	// mttrIssueCache remembers issue creation times used by the MTTR dashboard
 	// card so the hourly metrics pass does not refetch the same referenced issue
 	// every cycle. Guarded by mttrIssueMu.
@@ -2875,7 +2895,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels := extractPRLabels(pr.Labels)
 		// Parked before the hold check so a freshly labelled PR lands in the
 		// held partition on this same poll (hivecommons/hive#10781).
-		labels = c.parkClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
+		labels = c.evaluateClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
 		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)

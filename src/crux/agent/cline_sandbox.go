@@ -31,10 +31,14 @@ func validateClineSandbox(agent *AgentProcess, runtime string, job config.Sandbo
 func sandboxKickCommand(spec SandboxKickSpec, promptRel string) ([]string, error) {
 	cfg := spec.AgentConfig
 	if cfg.Backend != "cline" {
+		// A review kick's working directory is the untrusted PR head, so its
+		// launch locks agent-config discovery out of the checkout
+		// (GHSA-5vwv-36q6-63ww).
+		untrusted := spec.reviewOnly()
 		if spec.Runtime == config.SandboxRuntimeJob {
-			return sandboxJobCommand(cfg, promptRel, spec.KickID)
+			return sandboxJobCommand(cfg, promptRel, spec.KickID, untrusted)
 		}
-		return sandboxCommand(cfg, promptRel)
+		return sandboxCommand(cfg, promptRel, untrusted)
 	}
 	if strings.TrimSpace(cfg.LaunchCmd) != "" {
 		return nil, fmt.Errorf("Cline launch_cmd overrides are unsupported: use the canonical bounded cline-turn runner")

@@ -738,6 +738,12 @@ type cliModelNotice struct {
 	// Also spliced into Detail; kept separately so the hub and tests can
 	// read it without parsing prose. Empty when the source is unknown.
 	Credential string `json:"credential,omitempty"`
+	// Expected marks a notice whose condition is a property of the backend
+	// itself rather than a failure of this hive (Cline has no CLI
+	// model-catalog command, so its list is necessarily manual). The
+	// dashboard logs an expected notice once at info instead of warning on
+	// every load; the dropdown label is unchanged.
+	Expected bool `json:"expected,omitempty"`
 }
 
 type cliModelCacheEntry struct {

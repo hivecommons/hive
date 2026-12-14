@@ -39,7 +39,7 @@ func TestRepoHealthEndpoint(t *testing.T) {
 		path   string
 		code   int
 	}{
-		{"search disabled", nil, "/api/repos/org/a/health", http.StatusServiceUnavailable},
+		{"search disabled", nil, "/api/repos/org/a/health", http.StatusNotFound},
 		{"blank owner", lookup, "/api/repos/%20/a/health", http.StatusBadRequest},
 		{"slash in owner", lookup, "/api/repos/x%2Fy/a/health", http.StatusBadRequest},
 		{"unknown repo", lookup, "/api/repos/org/none/health", http.StatusNotFound},
@@ -92,7 +92,7 @@ func TestRepoHealthSourceCanBeCleared(t *testing.T) {
 	s := newTestServer()
 	s.SetRepoHealthSource(func(string) (search.Health, bool) { return search.Health{}, true })
 	s.SetRepoHealthSource(nil)
-	if rec := getRepoHealth(s, "/api/repos/org/a/health"); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("code %d, want 503", rec.Code)
+	if rec := getRepoHealth(s, "/api/repos/org/a/health"); rec.Code != http.StatusNotFound {
+		t.Fatalf("code %d, want 404", rec.Code)
 	}
 }

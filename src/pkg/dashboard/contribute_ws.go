@@ -3921,7 +3921,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		profile.Team = nil
 	}
 	if profile.AvatarURL == "" {
-		profile.AvatarURL = fmt.Sprintf("https://github.com/%s.png", profile.GitHubUsername)
+		profile.AvatarURL = githubAvatarURL(profile.GitHubUsername)
 	}
 	if clientRole != "" {
 		profile.PreferredRole = clientRole

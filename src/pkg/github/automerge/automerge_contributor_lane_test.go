@@ -1940,6 +1940,18 @@ func TestContributorLaneDiffReason(t *testing.T) {
 		{name: "small test trim", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 0, 10)}, want: ""},
 		{name: "gutted tests", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 5, 30)}, want: contributorLaneReasonTestsRemoved},
 		{name: "rewritten tests", files: []intent.ChangedFile{cf("a/b_test.go", "modified", 20, 30)}, want: ""},
+		// The files API lists a rename under its new path, so a workflow or
+		// test file renamed away reads as an unrelated path: both fences
+		// must match the old path too (GHSA-g7f3-mc7r-ffvm).
+		{name: "workflow renamed away", files: []intent.ChangedFile{
+			{Filename: "docs/ci.yml", PreviousFilename: ".github/workflows/ci.yml", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: contributorLaneReasonWorkflowPath},
+		{name: "test renamed away", files: []intent.ChangedFile{
+			{Filename: "docs/b.go", PreviousFilename: "a/b_test.go", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: contributorLaneReasonTestsRemoved},
+		{name: "unrelated rename", files: []intent.ChangedFile{
+			{Filename: "docs/b.md", PreviousFilename: "a/b.md", Status: "renamed", Additions: 1, Deletions: 1},
+		}, want: ""},
 	} {
 		if got := contributorLaneDiffReason(tc.files); got != tc.want {
 			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)

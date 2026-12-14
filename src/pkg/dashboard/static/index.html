@@ -682,9 +682,12 @@
     .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
     .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
-    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
-    #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }
-    #welcome-topbar-btn .nav-chip__caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap, #oc-theme-menu-wrap { flex: 0 0 auto; }
+    #oc-gh-avatar-wrap, #oc-help-menu-wrap, #oc-theme-menu-wrap { position: relative; }
+    #welcome-topbar-btn .nav-chip__caret, .theme-menu-caret { font-size: var(--fs-2xs); opacity: 0.8; }
+    .theme-menu-caret { margin-left: var(--sp-1); }
+    .avatar-menu-item .nav-chip__icon { width: auto; height: auto; margin-right: var(--sp-2); }
+    .avatar-menu-item.gh-budget-chip { white-space: normal; overflow-wrap: anywhere; }
     #oc-gh-avatar-wrap.layout-unsaved::after { content: ''; position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--amber); border: var(--line-width) solid var(--panel); box-shadow: var(--shadow-soft); }
     #oc-gh-avatar { object-fit: cover; cursor: pointer; border-color: var(--green); vertical-align: middle; }
     .oc-gh-avatar-btn { display: inline-flex; flex: 0 0 auto; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: 0; cursor: pointer; border-radius: var(--r-pill); }
@@ -7761,6 +7764,8 @@ body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
 
 body.onboarding-gate-open #acmm-main-badge,
 body.onboarding-gate-open #oc-drawer-toggle,
+body.onboarding-gate-open #oc-theme-menu-wrap,
+body.onboarding-gate-open #oc-gh-menu-activity,
 body.onboarding-gate-open #oc-matrix-tab,
 body.onboarding-gate-open #oc-skin-btn,
 body.onboarding-gate-open [id="feedback-bug-btn"],
@@ -10885,17 +10890,28 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <button type="button" class="nav-chip nav-chip--icon nav-chip--action" id="oc-skin-btn" data-ux-tier="beginner" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins" aria-label="Skins">🎨</button>
-      <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span><span class="nav-chip__label">Coach</span></button>
-      <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+      <!-- Theme menu: the light/dark trigger keeps its one-click toggle; the
+           caret (or ArrowDown) opens this dropdown. It also carries the View
+           (experience), Coach and Skins entries that used to be standalone
+           nav chips, so the bar stays uncluttered. -->
+      <div id="oc-theme-menu-wrap">
+        <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
+        <div id="oc-theme-menu" class="avatar-menu theme-menu" role="menu" aria-label="Theme and view" hidden>
+          <div class="avatar-menu-label">Theme</div>
+          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-light" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="light">☀ Light</button>
+          <button type="button" class="avatar-menu-item" role="menuitem" id="oc-theme-dark" data-ux-tier="beginner" data-action="hiveChooseLayout" data-arg0="dark">☾ Dark</button>
+          <div class="avatar-menu-divider"></div>
+          <div class="avatar-menu-label">View and look</div>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
+          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span> Skins</button>
+        </div>
+      </div>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
-      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--status gh-budget-chip" id="oc-gh-budget" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0" title="Nothing is waiting on you" aria-label="0 waiting on you — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Waiting on you · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
@@ -10949,6 +10965,16 @@ html[data-ff="phone"] .hive-row-menu {
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
+          <!-- Activity shortcuts that used to be standalone nav chips: Code
+               activity (opens the reader tab) and the GitHub API budget
+               indicator. Both keep their ids and start hidden, driven by the
+               same status payloads as before. -->
+          <div id="oc-gh-menu-activity">
+            <div class="avatar-menu-divider"></div>
+            <div class="avatar-menu-label">Activity</div>
+            <a class="avatar-menu-item" role="menuitem" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
+            <button type="button" data-ux-tier="beginner" class="avatar-menu-item gh-budget-chip" id="oc-gh-budget" role="menuitem" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="gh-budget-label"></span></button>
+          </div>
           <div class="avatar-menu-divider"></div>
           <div id="oc-gh-menu-export-label" class="avatar-menu-label" hidden>Export</div>
           <button type="button" id="oc-gh-menu-widget" class="avatar-menu-item" data-action="openWidgetExport" title="Export a ready Übersicht widget with this hive's URL, a read-only token and the current skin">⬇ macOS widgets</button>
@@ -11850,6 +11876,47 @@ html[data-ff="phone"] .hive-row-menu {
         detail: 'Your session has expired or you are not signed in to this hive. Sign in again and retry — the request was NOT applied.',
         sign_in: '/'
       });
+
+      /* ---- One session-expired event, not one error per fetch ----
+         The 401 synthesis above made the expired session READABLE, but each
+         of the dozens of fetches a dashboard load makes still surfaced its
+         own failure: the shell rendered, every panel stayed data-dead, and
+         nothing on the page said why. The first opaqueredirect now latches
+         `_sessionExpired` and emits ONE 'hive:session-expired' event on
+         window; js/session-expired.js listens for it, stops the polling
+         intervals and shows the single sign-in affordance.
+
+         Once the latch is set, further guarded /api calls are answered with
+         the same synthetic 401 WITHOUT touching the network, so the pollers
+         (registered intervals, chat's timeout chain, raw setIntervals) stop
+         generating failures the moment the expired session is known. The
+         login machinery is exempt: the device flow is how a self-hosted hive
+         signs back in, and /status is how the session funnel classifies the
+         failure, so a sign-in started from the expired state can complete. */
+      let _sessionExpired = false;
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      function _sessionExpiredResponse() {
+        return new Response(SESSION_EXPIRED_BODY, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      function _markSessionExpired() {
+        if (_sessionExpired) return;
+        _sessionExpired = true;
+        try { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT)); } catch (e) {}
+      }
+      function _isSessionRecoveryRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return u.pathname.indexOf(SESSION_RECOVERY_PATH_PREFIX) === 0;
+      }
       function _isGuardedApiRequest(url) {
         let href = '';
         if (typeof url === 'string') href = url;
@@ -11866,13 +11933,13 @@ html[data-ff="phone"] .hive-row-menu {
       }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
+        // Known-expired session: answer locally instead of re-asking the
+        // gate. Recovery requests (login machinery) stay on the network.
+        if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
-        return new Response(SESSION_EXPIRED_BODY, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: { 'Content-Type': 'application/json' }
-        });
+        _markSessionExpired();
+        return _sessionExpiredResponse();
       }
 
       function _attachAuthHeader(opts) {
@@ -11927,7 +11994,13 @@ html[data-ff="phone"] .hive-row-menu {
         // there a 401/403 is a real session/authorization denial), and the
         // retry carries the entered token. A stored-but-stale token is dropped
         // and re-prompted exactly as before.
-        if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&
+        //
+        // A latched session expiry is NEITHER of those: the gate turned the
+        // request into the synthetic session_expired 401, and no dashboard
+        // token can fix that. Taking this branch anyway would drop a stored
+        // token that is still perfectly valid and prompt for a new one, so
+        // skip it while _sessionExpired is set.
+        if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&
             (res.status === 401 || res.status === 403)) {
           if (_authToken) {
             try { localStorage.removeItem('hive-token'); } catch {}
@@ -11991,6 +12064,117 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // The dashboard's single session-expired state.
+    //
+    // core.js already turns the auth gate's 302 into a readable synthetic 401
+    // per call (#7433), but with an expired session every one of the dozens
+    // of fetches a dashboard load makes still failed on its own: the shell
+    // rendered, every panel stayed data-dead, and nothing visible said why.
+    // core.js now latches the FIRST opaqueredirect, emits one
+    // 'hive:session-expired' event and answers further guarded /api calls
+    // locally. This module is that event's single listener:
+    //
+    //   - it stops the dashboard's polling interval registry, so pollers that
+    //     go through dashboardSetInterval stop ticking at all (the ones that
+    //     manage their own timers are gated at the fetch layer instead);
+    //   - it shows ONE persistent sign-in affordance, in the toast container
+    //     so it looks like every other dashboard notice.
+    //
+    // Sign-in is a full-page navigation to the current URL, never an XHR:
+    // fetch cannot follow the gate's cross-origin 302 to the login host, a
+    // navigation can, and both recovery paths carry the current page as the
+    // return target - the hosted gate as its redirect parameter, the spoke's
+    // own sign-in page as its post-login return path (data-next, #21120).
+    // The hop is rate-limited here (sessionStorage) and counted server-side
+    // (sso_hop / maxSSOHops in api_auth.go), so a failed hop cannot loop.
+    (function () {
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const BANNER_ID = 'hive-session-expired-banner';
+      const SIGN_IN_BUTTON_ID = 'hive-session-expired-sign-in';
+      const HOP_ATTEMPT_STORAGE_KEY = 'hive.session.hop.at';
+      // A failed hop can bounce the browser straight back onto this page;
+      // one attempt per window is enough. The affordance stays clickable
+      // afterwards, and the SSO handoff's own hop counter is the backstop.
+      const HOP_RATE_LIMIT_MS = 15000;
+      const SESSION_EXPIRED_MESSAGE = 'Your session expired - sign in again';
+
+      // stopDashboardPollers clears the shared interval registry
+      // (window.__dashboardIntervals, js/history-sparklines.js): every
+      // dashboardSetInterval poller stops ticking and is removed so a later
+      // re-registration after sign-in starts from a clean slate.
+      function stopDashboardPollers() {
+        const intervals = window.__dashboardIntervals;
+        if (!intervals) return 0;
+        const keys = Object.keys(intervals);
+        keys.forEach(function (key) {
+          const entry = intervals[key];
+          delete intervals[key];
+          if (entry && entry.timer) clearInterval(entry.timer);
+        });
+        return keys.length;
+      }
+
+      // hopAllowed records and rate-limits sign-in navigations. The timestamp
+      // lives in sessionStorage so a bounce-back within the window (a failed
+      // SSO handoff that returns to the dashboard) cannot immediately hop
+      // again; the affordance remains for a deliberate retry after it.
+      function hopAllowed() {
+        let last = 0;
+        try { last = Number(localStorage.getItem(HOP_ATTEMPT_STORAGE_KEY) || 0) || 0; } catch (e) {}
+        const now = Date.now();
+        if (now - last < HOP_RATE_LIMIT_MS) return false;
+        try { localStorage.setItem(HOP_ATTEMPT_STORAGE_KEY, String(now)); } catch (e) {}
+        return true;
+      }
+
+      // Full navigation, not fetch: the browser follows the gate's 302 to the
+      // login host with the current page as the redirect target, or the spoke
+      // answers with its own sign-in page carrying the current path back.
+      function signIn() {
+        if (!hopAllowed()) return false;
+        if (typeof window.location.reload === 'function') window.location.reload();
+        else window.location.href = window.location.href;
+        return true;
+      }
+
+      // One banner for the whole page. It deliberately does NOT go through
+      // showToast: no dismissal path (the x button, a rewrite, the progress
+      // timer) may remove the page's only sign-in affordance while the
+      // session is expired.
+      function showSignInAffordance() {
+        if (document.getElementById(BANNER_ID)) return;
+        let container = document.getElementById('toast-container');
+        if (!container) container = document.body;
+        if (!container) return;
+        const el = document.createElement('div');
+        el.id = BANNER_ID;
+        el.className = 'toast error';
+        el.setAttribute('role', 'alert');
+        el.textContent = SESSION_EXPIRED_MESSAGE;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = SIGN_IN_BUTTON_ID;
+        btn.className = 'nav-chip nav-chip--action toast-action';
+        btn.textContent = 'Sign in';
+        btn.addEventListener('click', function (ev) { ev.stopPropagation(); signIn(); });
+        el.appendChild(btn);
+        container.appendChild(el);
+      }
+
+      function onSessionExpired() {
+        stopDashboardPollers();
+        showSignInAffordance();
+      }
+
+      window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+      // Surface for tests and for other modules (the session funnel in
+      // js/tooltips-dialogs.js) to ask or re-run the state transition.
+      window.hiveSessionExpired = {
+        event: SESSION_EXPIRED_EVENT,
+        signIn: signIn,
+        refresh: onSessionExpired
+      };
+    })();
     // ── Shared ACMM evaluation state ─────────────────────────────────────
     // These mutable bindings are read by js/sections.js (collapsed advisory
     // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
@@ -15470,7 +15654,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lbl = LAYOUT_LABELS[mode] || LAYOUT_LABELS.dark;
       const ttl = LAYOUT_TITLES[mode] || LAYOUT_TITLES.dark;
       document.querySelectorAll('.layout-toggle').forEach(btn => {
-        btn.textContent = lbl;
+        // The top-bar trigger splits its face into a glyph plus a menu caret;
+        // update only the glyph so the caret survives. Other toggles are
+        // text-only.
+        const glyph = btn.querySelector('.theme-menu-glyph');
+        if (glyph) glyph.textContent = lbl;
+        else btn.textContent = lbl;
         btn.title = ttl;
         btn.setAttribute('aria-label', ttl);
         btn.classList.toggle('active', mode !== 'dark');
@@ -15492,6 +15681,103 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         hiveSkinCoachRecordDensityChange();
       }
     }
+    // ── Theme dropdown (light/dark + View, Coach, Skins) ──
+    // The trigger keeps its one-click theme toggle; the caret inside it (or
+    // ArrowDown on the trigger) opens this menu. The menu holds explicit
+    // Light/Dark choices plus the View (experience), Coach and Skins entries
+    // that used to be standalone nav chips.
+    function hiveThemeMenuItems() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return [];
+      return Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
+    }
+    function hiveSyncThemeMenuTrigger() {
+      const menu = document.getElementById('oc-theme-menu');
+      const btn = document.getElementById('oc-theme-btn');
+      if (menu && btn) btn.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    }
+    function openThemeMenu(focusWhich) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      menu.hidden = false;
+      hiveSyncThemeMenuTrigger();
+      const items = hiveThemeMenuItems();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+    }
+    function closeThemeMenu(returnFocus) {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      hiveSyncThemeMenuTrigger();
+      if (returnFocus) {
+        const btn = document.getElementById('oc-theme-btn');
+        if (btn) btn.focus();
+      }
+    }
+    function toggleThemeMenu() {
+      const menu = document.getElementById('oc-theme-menu');
+      if (!menu) return;
+      if (menu.hidden) openThemeMenu(null); else closeThemeMenu(false);
+    }
+    // Explicit theme choice from the dropdown. Same persisted mode and side
+    // effects as the one-click toggle, so the two entry points cannot drift.
+    function hiveChooseLayout(mode) {
+      if (mode !== 'light' && mode !== 'dark') return;
+      setLayout(mode);
+      applyLayout(mode);
+      closeThemeMenu(false);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
+    }
+    (function installThemeMenu() {
+      // Capture phase so the caret can open the menu without also firing the
+      // trigger's delegated toggleLayout action on the same click.
+      document.addEventListener('click', function(e) {
+        const wrap = document.getElementById('oc-theme-menu-wrap');
+        const menu = document.getElementById('oc-theme-menu');
+        if (!wrap || !menu) return;
+        // The caret opens or closes the menu whether it is currently open or
+        // shut; it must never fall through to the trigger's theme toggle.
+        if (e.target.closest && e.target.closest('.theme-menu-caret')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleThemeMenu();
+          return;
+        }
+        if (menu.hidden) return;
+        if (!wrap.contains(e.target)) { closeThemeMenu(false); return; }
+        // A click on the rest of the trigger toggles the theme; close the menu
+        // so its state does not outlive the action.
+        if (e.target.closest && e.target.closest('#oc-theme-btn')) { closeThemeMenu(false); return; }
+        // Choosing any menu item runs its action and closes the menu.
+        if (e.target.closest && e.target.closest('#oc-theme-menu [role="menuitem"]')) closeThemeMenu(false);
+      }, true);
+      document.addEventListener('keydown', function(e) {
+        const menu = document.getElementById('oc-theme-menu');
+        const btn = document.getElementById('oc-theme-btn');
+        if (!menu || !btn) return;
+        if (e.target === btn && menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          openThemeMenu(e.key === 'ArrowUp' ? 'last' : 'first');
+          return;
+        }
+        if (menu.hidden || (!menu.contains(document.activeElement) && document.activeElement !== btn)) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeThemeMenu(true); return; }
+        if (e.key === 'Tab') { closeThemeMenu(false); return; }
+        const items = hiveThemeMenuItems();
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        let next = -1;
+        if (e.key === 'ArrowDown') next = (idx + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = idx <= 0 ? items.length - 1 : idx - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        items[next].focus();
+      });
+    })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A
     // single observer covers every overlay (config, acmm, welcome, gh-auth,
@@ -29114,6 +29400,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      // An issue riding the stage of the PR that covers it waits on that PR,
+      // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
+      // own row is the human gate and the server counts the issue in
+      // waiting_on_pr, so the chip's count and this filter agree.
+      if (item.waiting_on_pr) return false;
       // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
@@ -29379,7 +29670,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ms = Date.parse(n.created_at || '') || 0;
       const mine = !!(ctx && ctx.login) && login.toLowerCase() === String(ctx.login).toLowerCase();
       const canDelete = mine || !!(ctx && ctx.owner);
-      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="https://github.com/${encodeURIComponent(login)}.png?size=${MAINTAINER_NOTES_AVATAR_PX}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
+      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="${ghAvatarURL(login, MAINTAINER_NOTES_AVATAR_PX)}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
     }
     // Pure: the open expander — the notes, then the composer (a signed-in
     // user without write on the repo reads but cannot add). '' when the
@@ -49947,8 +50238,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       try {
         const resp = await fetch(`/api/inference/models/${encodeURIComponent(backend)}`);
-        // A non-OK response (404 for a backend with no registered endpoint —
-        // e.g. watsonx/litellm before any gateway is configured) is NOT a
+        // A non-OK response (404 for an unknown backend name) is NOT a
         // discovery result. Caching it as {models:[], fallback:false} made the
         // maybeOpenMethodConfig/ensureGatewayMethodConfigured guards read it
         // as a successful live discovery and silently skip the Model Gateways
@@ -49957,6 +50247,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return INFERENCE_MODELS[backend] || [];
         }
         const data = await resp.json();
+        // configured:false — a KNOWN backend with no registered endpoint — is
+        // the same non-result: the server answers 200 (instead of the 404 the
+        // browser logged as a console error on every load of an unconfigured
+        // hive) but the answer must never be cached or read as a discovery.
+        if (data && data.configured === false) {
+          return INFERENCE_MODELS[backend] || [];
+        }
         // data.fallback: endpoint discovery failed and the server returned
         // static common aliases — mark them as unverified against the key.
         // data.entitled: the server already narrowed data.models to the set
@@ -50038,6 +50335,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // one hover away from where the owner is already looking instead of only
     // in a server log.
     const BACKEND_MODEL_NOTICES = {};
+    // Backend ids whose EXPECTED notice (see fetchBackendsConfig) has already
+    // been logged once at info this page load.
+    const _expectedModelNoticesLogged = new Set();
 
     // applyModelNoticeTitle puts a backend's notice detail on a model <select>
     // as its tooltip, and clears any stale one when the backend recovers.
@@ -50133,7 +50433,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             : refreshing ? (b.stale ? ` (cached CLI catalog${staleAge ? ', ' + staleAge : ''}, refreshing)` : ' (refreshing)')
             : (b.fallback ? ' (common alias, unverified)' : '');
           if (b.notice && b.notice.detail) {
-            console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            // An EXPECTED notice (b.notice.expected) describes a property of
+            // the backend, not a failure of this hive — Cline has no CLI
+            // model-catalog command, so its manual list is normal. Log it
+            // once at info, not as a warning on every load; a genuine
+            // (actionable) notice keeps warning each time it is seen.
+            if (b.notice.expected) {
+              if (!_expectedModelNoticesLogged.has(b.id)) {
+                _expectedModelNoticesLogged.add(b.id);
+                console.info(`[models] ${b.id}: ${b.notice.detail}`);
+              }
+            } else {
+              console.warn(`[models] ${b.id}: ${b.notice.detail}`);
+            }
           } else if (discoveryFailed) {
             console.warn(`[models] ${b.id}: model discovery ${b.stale ? 'serving cached catalog' : 'failed'} — ${b.discovery.error}`);
           }
@@ -54707,7 +55019,9 @@ function burnAreaChart() {
     // server; verdict and sentinel.rule narrow the returned hits here, since
     // the endpoint facets on them but does not filter by them. Each project
     // card's health badge reads GET /api/repos/{owner}/{repo}/health (#14638);
-    // a 503 there means search is off, so no card shows one.
+    // a 404 there means search is off or no health is computed yet, so no card
+    // shows one. (Never a 503: the hosted Ingress swaps 503 bodies for its
+    // generic "hive unavailable" page, hiding the real reason.)
     var SEARCH_PANE_FACETS = [
       { field: 'kind', label: 'Kind', server: true },
       { field: 'repo', label: 'Repo', server: true },
@@ -54740,6 +55054,11 @@ function burnAreaChart() {
       if (r.status === 404 || r.status === 403) { searchPaneSetAvailable(false); return null; }
       let body = null;
       try { body = await r.json(); } catch (e) { body = null; }
+      // The availability probe answers {available:false} when the search
+      // index is disabled — the normal unconfigured case, which the server
+      // now reports quietly (200) instead of the 404 the browser logged as a
+      // console error on every dashboard load.
+      if (body && body.available === false) { searchPaneSetAvailable(false); return null; }
       searchPaneSetAvailable(true);
       if (!r.ok) return { error: (body && body.error) || ('Search failed: HTTP ' + r.status) };
       return { dto: body || {} };
@@ -65493,7 +65812,7 @@ function burnAreaChart() {
       const face = icon || escapeHtml(customersInitial(name));
       let img = '';
       if (login && CUSTOMERS_GITHUB_LOGIN.test(login) && customersAvatarsOn()) {
-        img = '<img class="customers-avatar-img" src="https://github.com/' + encodeURIComponent(login) + '.png?size=' + CUSTOMERS_AVATAR_FETCH_PX + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
+        img = '<img class="customers-avatar-img" src="' + ghAvatarURL(login, CUSTOMERS_AVATAR_FETCH_PX) + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
       }
       return '<span class="customers-avatar"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span class="customers-initial" aria-hidden="true">' + face + '</span>' + img + '</span>';
     }
@@ -66779,7 +67098,7 @@ function burnAreaChart() {
       var actorLabel = String(e.user_name || e.user || '');
       var face;
       if (!actor) {
-        face = avatarImg(ghProfileURL('ghost') + '.png', AUDIT_AVATAR_PX, 'margin-right:4px');
+        face = avatarImg(ghAvatarURL('ghost'), AUDIT_AVATAR_PX, 'margin-right:4px');
       } else if (actor.indexOf(':') !== -1 || identityKeyProvider(actor) !== 'github') {
         face = accessRowAvatar(actor, actorLabel, AUDIT_AVATAR_PX);
       } else {
@@ -67693,6 +68012,21 @@ function burnAreaChart() {
       return `https://github.com/${encodeURIComponent(String(username || ''))}`;
     }
 
+    /* Canonical avatar IMAGE url for a github.com login. The old form,
+       github.com/<login>.png, answered with a 302 to
+       avatars.githubusercontent.com — a cross-origin redirect Safari and
+       Chrome refuse for image loads ("Origin ... is not allowed by
+       Access-Control-Allow-Origin"), which broke every avatar — and for a
+       login with no github.com account (probe or synthetic hive identities)
+       it 404ed on every load. The CDN form serves the image directly, and
+       serves a generated identicon rather than 404 for an unknown login.
+       px, when given, requests a square render of that size (?s=). */
+    function ghAvatarURL(username, px) {
+      let u = `https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}`;
+      if (px) u += `?s=${px}`;
+      return u;
+    }
+
     /* Wrap avatar markup in a profile anchor.
 
        display:inline-block with line-height:0 stops the anchor contributing a
@@ -67712,9 +68046,10 @@ function burnAreaChart() {
 
     /* Round avatar <img>, at the given rendered size in CSS pixels. src may be
        an explicit avatar_url from the API (GitHub's CDN URL, not derivable from
-       the login) or, when that is absent, github.com/<login>.png. onerror hides
-       a 404 rather than leaving a broken-image glyph — which would read as a
-       dead control now that the image is inside a link. */
+       the login) or, when that is absent, the canonical avatar CDN url
+       (ghAvatarURL). onerror hides a failed load rather than leaving a
+       broken-image glyph — which would read as a dead control now that the
+       image is inside a link. */
     function avatarImg(src, px, extraStyle) {
       return `<img src="${esc(src)}" alt="" width="${px}" height="${px}" ` +
         `style="width:${px}px;height:${px}px;border-radius:50%;vertical-align:middle;` +
@@ -67724,7 +68059,7 @@ function burnAreaChart() {
     /* The common case: a linked, round avatar for a github.com login. avatarURL
        is optional and wins when present. */
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
-      const src = avatarURL || `${ghProfileURL(username)}.png`;
+      const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
@@ -68213,10 +68548,10 @@ function burnAreaChart() {
       const rows = entries.map(e => {
         /* The face links to the profile; the @username beside it is plain text
            now that the avatar carries the same destination. An entry with no
-           avatar_url still falls back to github.com/<login>.png, so the grey
-           circle is only for entries with no username at all — and that one is
-           deliberately NOT wrapped in an anchor, since there is no profile to
-           point at. */
+           avatar_url still falls back to the canonical avatar CDN url, so the
+           grey circle is only for entries with no username at all — and that
+           one is deliberately NOT wrapped in an anchor, since there is no
+           profile to point at. */
         const avatarHtml = e.github_username
           ? linkedAvatar(e.github_username, CONTRIBUTOR_AVATAR_PX, `@${e.github_username}`, e.avatar_url)
           : `<span style="display:inline-block;width:${CONTRIBUTOR_AVATAR_PX}px;height:${CONTRIBUTOR_AVATAR_PX}px;border-radius:50%;background:var(--border)"></span>`;
@@ -73429,7 +73764,9 @@ function burnAreaChart() {
       chip.hidden = m.hidden;
       if (m.hidden) return;
       if (chip.dataset.status !== m.status) chip.dataset.status = m.status;
-      const label = chip.querySelector('.nav-chip__label');
+      // The indicator lives in the account menu now and uses a menu-scoped
+      // label class; keep the nav-chip label fallback for older markup.
+      const label = chip.querySelector('.gh-budget-label') || chip.querySelector('.nav-chip__label');
       if (label && label.textContent !== m.label) label.textContent = m.label;
       if (chip.title !== m.title) chip.title = m.title;
       chip.setAttribute('aria-label', m.label + ' — open the GitHub API budget card');
@@ -98647,7 +98984,7 @@ function burnAreaChart() {
           ${f.customersInferenceEffective !== f.customersInference ? `<p class="config-help">HIVE_CUSTOMERS_INFERENCE_ENABLED (or turning Customers off) overrides this setting: suggestions are currently <b>${f.customersInferenceEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.customersAvatars ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersAvatarsEnabled"></div>
-            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks github.com for https://github.com/<login>.png, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to github.com. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
+            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks GitHub's image host for https://avatars.githubusercontent.com/<login>, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to GitHub. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
           </div>
           ${f.customersAvatarsEffective !== f.customersAvatars ? `<p class="config-help">HIVE_CUSTOMERS_AVATARS_ENABLED overrides this setting: avatars are currently <b>${f.customersAvatarsEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
@@ -105808,7 +106145,7 @@ function burnAreaChart() {
          falls back to an initials avatar and the server-resolved
          display_name. */
       var ghAvatar = roleData.user.indexOf(':') === -1
-        ? 'https://github.com/' + roleData.user + '.png'
+        ? ghAvatarURL(roleData.user)
         : '';
       showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);
       return true;

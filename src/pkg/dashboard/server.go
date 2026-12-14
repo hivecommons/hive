@@ -304,6 +304,11 @@ type Server struct {
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger
 	clankerOnce sync.Once
+	// clankerModeState is the clanker-requested policy's mode-entry state
+	// (clanker_mode_entries.go, hivecommons/hive#23935); built lazily by
+	// ClankerModeEntries.
+	clankerModeState *clankerModeEntries
+	clankerModeOnce  sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex
@@ -2240,7 +2245,15 @@ func (s *Server) Start() error {
 		// body, so its content cannot vary per request without discarding both.
 		// Editing branding.json therefore needs a restart; editing the
 		// stylesheet does not. That asymmetry is documented in branding.md.
-		branded := webstatic.InjectBranding(applyBranding(rawIndex, s.loadBranding()))
+		branded := applyBranding(rawIndex, s.loadBranding())
+		// Link the override stylesheet only when there is one to serve
+		// (brandingCSSLinkable): an unconditional link made every un-branded
+		// hive fetch /branding/custom.css and 404 it in the console on each
+		// load. Like branding.json, creating or deleting the file now needs a
+		// restart; editing an existing override still takes effect on reload.
+		if s.brandingCSSLinkable() {
+			branded = webstatic.InjectBranding(branded)
+		}
 		// The kiosk call-to-action badge (#16236) is baked in the same way:
 		// its QR code and copy are static per process.
 		branded = kioskcta.Inject(branded, s.kioskCTAOptions())
@@ -2272,6 +2285,10 @@ func (s *Server) Start() error {
 	// Read per request (not cached at startup) so dropping a file in takes
 	// effect on reload. It is a single small stylesheet on local disk; the
 	// index document itself remains immutable and one-time precompressed.
+	// The route is PUBLIC (isPublicPath): a stylesheet must be loadable
+	// pre-authentication — behind the gate it is answered by the sign-in page
+	// or, on a hosted spoke, by the Ingress's 302 to the hub login, neither of
+	// which a browser will apply as CSS.
 	s.mux.HandleFunc("GET /branding/custom.css", s.handleBrandingCSS)
 
 	s.mux.Handle("GET /", webstatic.FileServer(staticContent))
@@ -3167,6 +3184,24 @@ func (s *Server) isPublicPath(path string) bool {
 		// Shared ADR-0018 design-token sheet. /contribute is public when a
 		// spoke uses dashboard auth, so its same-origin stylesheet must be public
 		// too; the sheet contains only static custom properties and aliases.
+		return true
+	case path == "/branding/custom.css":
+		// Operator branding stylesheet (#5854 guards). It is linked from the
+		// served index and must be loadable WITHOUT a session: behind the auth
+		// gate an unauthenticated fetch is answered by the sign-in page (or,
+		// on a hosted spoke, by the Ingress's 302 to the hub login), which the
+		// browser refuses to apply as CSS — a stylesheet cannot require auth.
+		// Public like the other presentation-only sheets: the handler reads a
+		// guarded operator file and serves only text/css.
+		return true
+	case path == "/manifest.webmanifest":
+		// PWA manifest (RFC #22969 S-19): public metadata only — name, icons,
+		// theme colour, display. The browser fetches it as a subresource, and
+		// behind the auth gate that fetch is answered by the sign-in page or,
+		// on a hosted spoke, redirected to the hub login — a cross-origin URL
+		// the dashboard CSP (default-src 'self', no manifest-src) blocks, so
+		// the manifest silently never loaded. Public like the static file this
+		// handler replaced; the display member leaks no secret.
 		return true
 	case path == "/components.css":
 		// Shared ADR-0018 component recipes. /contribute is public when a spoke

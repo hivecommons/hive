@@ -55,7 +55,7 @@ func TestRepoHealthCommandDisabledAndErrors(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/repos/o/off/health":
-			w.WriteHeader(http.StatusServiceUnavailable)
+			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"ok":false,"error":"repo health unavailable: search is not enabled"}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)

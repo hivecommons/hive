@@ -597,8 +597,9 @@ position:
 **Avatars.** The one exception to "nothing leaves the hive" is not data the hive
 sends. The Customers list shows a GitHub picture next to a person who has a
 confirmed GitHub login, so the viewer's browser requests
-`https://github.com/<login>.png` (GitHub redirects to its own image host) for
-each such person on screen, lazily, with `referrerpolicy="no-referrer"`. GitHub
+`https://avatars.githubusercontent.com/<login>` (GitHub's image host, which
+serves the picture directly) for each such person on screen, lazily, with
+`referrerpolicy="no-referrer"`. GitHub
 sees the viewer's IP address and which logins were requested, so it can tell
 that someone looking at this dashboard has those GitHub users in their customer
 list. It is not sent the hive's address, the page, a token, a name, a tag or
