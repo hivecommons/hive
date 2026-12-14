@@ -293,6 +293,28 @@ func TestHumanMergePathMatches(t *testing.T) {
 	}
 }
 
+// The files API lists a rename under its new path and names the old one in
+// PreviousFilename, so a path-pattern gate that reads only Filename misses a
+// protected file renamed away (GHSA-g7f3-mc7r-ffvm).
+func TestHumanMergePathMatchesRenamedAwayFile(t *testing.T) {
+	files := []ChangedFile{
+		{Filename: "docs/settings.md", PreviousFilename: ".claude/settings.json", Status: "renamed"},
+		{Filename: "docs/other.md", PreviousFilename: "docs/old.md", Status: "renamed"},
+	}
+	if got := HumanMergePathMatches(files, []string{".claude/settings.json"}); len(got) != 1 {
+		t.Fatalf("a file renamed away from a listed path did not match: %v", got)
+	}
+	if got := HumanMergePathMatches(files, []string{".claude/**"}); len(got) != 1 {
+		t.Fatalf("a file renamed away from a listed glob did not match: %v", got)
+	}
+	if got := HumanMergePathMatches(files, []string{"docs/**"}); len(got) != 2 {
+		t.Fatalf("renaming into a listed path must still match: %v", got)
+	}
+	if got := HumanMergePathMatches(files, []string{"unrelated/**"}); got != nil {
+		t.Fatalf("unrelated rename matched: %v", got)
+	}
+}
+
 func TestPathMatchesAnyDoubleStarGlobs(t *testing.T) {
 	tests := []struct {
 		pattern string
