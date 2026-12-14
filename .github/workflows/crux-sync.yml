@@ -1,5 +1,12 @@
-name: Crux sync
+name: Crux sync (retired)
 
+# RETIRED: hivecommons/crux is the source of truth for Crux as of 2026-12-14.
+# This workflow is manual-dispatch only; it no longer mirrors src/crux into
+# hivecommons/crux on pushes, tags or pull requests. The history below is kept
+# so the emergency manual path remains auditable.
+#
+# --- Historical behaviour (do not re-enable automatic triggers) ---
+#
 # Publishes src/crux (module github.com/hivecommons/hive/crux) to the public
 # hivecommons/crux repository as module github.com/hivecommons/crux (#14138).
 #
@@ -36,15 +43,14 @@ name: Crux sync
 #   src/scripts/crux-publish.sh . crux-publish
 #   (cd crux-publish && git add -A && git commit -s -m "🌱 sync: hive@$(git -C .. rev-parse --short HEAD)" && git push)
 
+# RETIRED (2026-12-14): hivecommons/crux is now the source of truth for the
+# Crux runtime. This workflow no longer runs on pushes, tags or pull requests.
+# It is kept as a workflow_dispatch-only emergency escape hatch so that a
+# maintainer can still rebuild the publish tree by hand if the cutover in
+# hivecommons/crux needs to be rolled back; it must not be re-wired to an
+# automatic trigger. New Crux development happens in hivecommons/crux, not in
+# src/crux here.
 on:
-  push:
-    branches: [v6, v7]
-    paths:
-      - 'src/crux/**'
-      - 'src/scripts/crux-publish.sh'
-      - '.github/workflows/crux-sync.yml'
-    tags:
-      - 'crux/v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -55,15 +61,6 @@ on:
         description: 'Build the publish tree and upload it, but do not push'
         type: boolean
         default: false
-  # The self-test runs on PRs that touch the sync machinery; the sync job
-  # never runs on pull_request.
-  pull_request:
-    paths:
-      - '.github/workflows/crux-sync.yml'
-      - 'src/scripts/crux-publish.sh'
-      - 'src/scripts/crux-tag-target.sh'
-      - 'src/scripts/test-crux-tag-target.sh'
-      - 'src/scripts/test-crux-publish-keep.sh'
 
 permissions:
   contents: read
