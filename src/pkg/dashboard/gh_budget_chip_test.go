@@ -16,13 +16,19 @@ func TestGitHubAPIBudgetChipWiring(t *testing.T) {
 	html := indexHTML(t)
 	topbar := dashboardTopbarHTML(t)
 	right := topbar[strings.Index(topbar, `class="oc-topbar-right"`):]
+	// The indicator moved into the account menu; it keeps its id, marker class
+	// and data-action, but renders as a menu item now.
+	avatar := right[strings.Index(right, `id="oc-gh-avatar-wrap"`):]
 	for _, want := range []string{
-		`class="nav-chip nav-chip--status gh-budget-chip" id="oc-gh-budget"`,
+		`class="avatar-menu-item gh-budget-chip" id="oc-gh-budget"`,
 		`data-action="openGhBudgetDiagnostics"`,
 	} {
-		if !strings.Contains(right, want) {
-			t.Fatalf("top-bar right zone missing budget chip %q", want)
+		if !strings.Contains(avatar, want) {
+			t.Fatalf("account menu missing budget indicator %q", want)
 		}
+	}
+	if strings.Count(topbar, `id="oc-gh-budget"`) != 1 {
+		t.Fatalf("budget indicator must exist exactly once, found %d", strings.Count(topbar, `id="oc-gh-budget"`))
 	}
 	i := strings.Index(html, `id="oc-gh-budget"`)
 	tag := html[strings.LastIndex(html[:i], "<button") : strings.Index(html[i:], ">")+i]

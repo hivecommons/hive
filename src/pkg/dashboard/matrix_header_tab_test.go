@@ -22,10 +22,15 @@ func TestDashboardCodeActivityHeaderTabHiddenByDefault(t *testing.T) {
 	}
 	open := html[strings.LastIndex(html[:start], "<a "):]
 	open = open[:strings.Index(open, ">")]
-	for _, want := range []string{`href="?kiosk=1&amp;view=reader"`, `target="_blank"`, `rel="noopener"`, ` hidden`, `nav-chip`} {
+	for _, want := range []string{`href="?kiosk=1&amp;view=reader"`, `target="_blank"`, `rel="noopener"`, ` hidden`, `avatar-menu-item`} {
 		if !strings.Contains(open, want) {
-			t.Fatalf("Code activity header tab %q missing %q", open, want)
+			t.Fatalf("Code activity menu entry %q missing %q", open, want)
 		}
+	}
+	// Code activity lives in the account menu now, not the top bar chrome.
+	avatarStart := strings.Index(html, `id="oc-gh-avatar-wrap"`)
+	if avatarStart < 0 || start < avatarStart {
+		t.Fatal("Code activity entry must live inside the avatar menu")
 	}
 	if !strings.Contains(html[start:], `>Code activity</span></a>`) {
 		t.Fatal("toolbar entry must be labelled Code activity")

@@ -158,6 +158,93 @@ func TestNavbarStickyThreeZoneLayout(t *testing.T) {
 	}
 }
 
+// The theme control is a dropdown: the light/dark trigger keeps its one-click
+// toggle, and its menu carries the View (experience), Coach and Skins entries
+// that used to be separate nav chips. This pins the grouping so the bar does
+// not drift back to one chip per action.
+func TestNavbarThemeDropdownGroupsViewCoachAndSkins(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	wrapStart := strings.Index(topbar, `id="oc-theme-menu-wrap"`)
+	if wrapStart < 0 {
+		t.Fatal("topbar is missing #oc-theme-menu-wrap")
+	}
+	// The settings chip is the next control after the theme wrapper, so every
+	// moved id must appear before it to count as inside the dropdown.
+	settingsPos := strings.Index(topbar[wrapStart:], `id="oc-settings-btn"`)
+	if settingsPos < 0 {
+		t.Fatal("topbar is missing #oc-settings-btn after the theme wrapper")
+	}
+	themeBlock := topbar[wrapStart : wrapStart+settingsPos]
+	for _, want := range []string{
+		`id="oc-theme-menu"`,
+		`class="avatar-menu theme-menu"`,
+		`id="oc-theme-light"`,
+		`id="oc-theme-dark"`,
+		`id="oc-xp-tier"`,
+		`id="skin-coach-btn"`,
+		`id="oc-skin-btn"`,
+	} {
+		if !strings.Contains(themeBlock, want) {
+			t.Errorf("theme dropdown missing %q", want)
+		}
+	}
+	// The trigger keeps the one-click toggle and advertises the menu.
+	if !strings.Contains(themeBlock, `class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn"`) {
+		t.Error("theme trigger must keep the layout-toggle one-click toggle class/id")
+	}
+	for _, want := range []string{`aria-haspopup="menu"`, `aria-expanded="false"`, `aria-controls="oc-theme-menu"`} {
+		if !strings.Contains(themeBlock, want) {
+			t.Errorf("theme trigger missing %q", want)
+		}
+	}
+	// Each moved entry now exists exactly once, and standalone chips do not
+	// linger elsewhere in the top bar.
+	for _, id := range []string{`id="oc-xp-tier"`, `id="skin-coach-btn"`, `id="oc-skin-btn"`} {
+		if got := strings.Count(topbar, id); got != 1 {
+			t.Fatalf("topbar must carry exactly one %s, found %d", id, got)
+		}
+		if strings.Index(topbar, id) < wrapStart {
+			t.Errorf("%s must live inside the theme dropdown, found before it", id)
+		}
+	}
+}
+
+// Code activity and the GitHub API budget indicator moved out of the top bar
+// into the account (avatar) menu, keeping their ids and hidden-until-data
+// behavior.
+func TestNavbarCodeActivityAndBudgetLiveInAvatarMenu(t *testing.T) {
+	topbar := dashboardTopbarHTML(t)
+	avatarStart := strings.Index(topbar, `id="oc-gh-avatar-wrap"`)
+	if avatarStart < 0 {
+		t.Fatal("topbar is missing #oc-gh-avatar-wrap")
+	}
+	avatarBlock := topbar[avatarStart:]
+	for _, want := range []string{
+		`id="oc-gh-menu-activity"`,
+		`id="oc-matrix-tab" href="?kiosk=1&amp;view=reader"`,
+		`class="avatar-menu-item gh-budget-chip" id="oc-gh-budget"`,
+	} {
+		if !strings.Contains(avatarBlock, want) {
+			t.Errorf("avatar menu missing moved activity entry %q", want)
+		}
+	}
+	for _, id := range []string{`id="oc-matrix-tab"`, `id="oc-gh-budget"`} {
+		if got := strings.Count(topbar, id); got != 1 {
+			t.Fatalf("topbar must carry exactly one %s, found %d", id, got)
+		}
+		if strings.Index(topbar, id) < avatarStart {
+			t.Errorf("%s must live inside the avatar menu, found before it", id)
+		}
+	}
+	// The navbar surfaces are gone: these ids are no longer standalone chips.
+	if strings.Contains(topbar[:avatarStart], `id="oc-matrix-tab"`) {
+		t.Error("Code activity must not remain a standalone nav chip")
+	}
+	if strings.Contains(topbar[:avatarStart], `id="oc-gh-budget"`) {
+		t.Error("GitHub API budget indicator must not remain a standalone nav chip")
+	}
+}
+
 func TestNavbarRemovedChipSpecificMetricOverrides(t *testing.T) {
 	html := indexHTML(t)
 	for _, forbidden := range []string{
