@@ -153,8 +153,34 @@ func TestSessionPublishRequestsListsHandedOverNames(t *testing.T) {
 	if len(reqs) != 2 || reqs[0] != "alpha" || reqs[1] != "plan" {
 		t.Errorf("requests = %v, want [alpha plan]", reqs)
 	}
-	if rt.lists != 1 || rt.reads != 0 || rt.pushCount() != 0 || gh.writes() != 0 {
-		t.Errorf("listing read %d, pushed %d and wrote %d times, want one list and no publish", rt.reads, rt.pushCount(), gh.writes())
+	// Each file is read once for its title (#23881); nothing is published.
+	if rt.lists != 1 || rt.reads != 2 || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Errorf("listing read %d, pushed %d and wrote %d times, want one list, two title reads and no publish", rt.reads, rt.pushCount(), gh.writes())
+	}
+	titles, _ := out["titles"].(map[string]any)
+	if titles["alpha"] != "RFC: better widgets" || titles["plan"] != "RFC: better widgets" {
+		t.Errorf("titles = %v, want each file's rfc.title", titles)
+	}
+}
+
+// A file with no title, or one that cannot be read, is left out of titles so
+// the dashboard falls back to the bare name (#23881).
+func TestSessionPublishRequestsTitleFallsBackToName(t *testing.T) {
+	e, _, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	rt.files["untitled"] = []byte(`{"rfc":{"title":"  ","body":"The spec."}}`)
+	rt.files["broken"] = []byte(`{not json`)
+	rec := e.publishRequestsReq(t, callerRW, id)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("publish-requests = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	out := decodeSessionJSON(t, rec)
+	if reqs, _ := out["requests"].([]any); len(reqs) != 3 {
+		t.Errorf("requests = %v, want all three names", reqs)
+	}
+	titles, _ := out["titles"].(map[string]any)
+	if len(titles) != 1 || titles["plan"] != "RFC: better widgets" {
+		t.Errorf("titles = %v, want only the readable, titled file", titles)
 	}
 }
 
