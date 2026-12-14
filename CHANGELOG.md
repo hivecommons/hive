@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.208.0)
+
+### Added
+
+- The activity-detail Übersicht widget now surfaces what a row is waiting on and what can be done about it: a short `H` chip on held rows (distinct from the amber `NH` chip, with the full sentence in the tooltip) and an `on hold` header count, plus a decision strip on every row naming the Activity Monitor's own verbs — `Let hive decide`, `Approve` / `Approve direction` / `Approve and let hive merge` / `Merge now`, `Accept triage`, and `Hold` / `Release hold` — each linking to that exact item in the dashboard activity monitor (`am.kind`/`am.repo`/`am.q`) where the action runs. The widget token stays read-only, so the widget offers the decision rather than mutating the hive itself; the activity-detail payload gains a `decisions` array with each action's id, label, enabled flag and disabled reason (#23909).
+
+### Changed
+
+- dashboard: the avatar menu's "⬇ Widget" export is labelled "⬇ macOS widgets" so the Übersicht export is easy to find next to the Linux and iPhone entries (#23888)
+- ci: route eleven automation workflows off the hosted runner queue (#23898)
+
+### Fixed
+
+- The KDE widget install command no longer prints a false "Error: Plugin ... is not installed" on first install ([#23875](https://github.com/hivecommons/hive/issues/23875)). Previously `kpackagetool6 -u` wrote that message to stdout (not stderr), so the `2>/dev/null` redirect didn't hide it; now the command first checks with `kpackagetool6 -s` whether the plasmoid is already installed and chooses `-u` or `-i` accordingly.
+- Keep paused reviewers configured and preserve their recorded verdicts, explain how to resume pending reviews, and show Claude login-detector pauses as one hive-level sign-in alert instead of per-PR missing-reviewer decisions.
+- spek publish: the Publish spec dialog shows the handed-over spec read-only with its RFC title instead of an editable file key, and an RFC plus plan over the 60 KiB combined limit now reports both sizes and how much to cut; the limit is stated in the session guidance (#23881, #23884)
+
 ## 2026-12-14 (v6.207.0)
 
 ### Added
