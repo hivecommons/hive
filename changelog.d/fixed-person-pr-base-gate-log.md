@@ -1,1 +1,0 @@
-- The person's-PR base gate's merge refusal is now logged at INFO, so a PR stacked on a person's PR no longer files an unclassified_error_repeated selfreport (#23830).
