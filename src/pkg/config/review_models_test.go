@@ -203,7 +203,7 @@ func TestReviewFinalReviewValidation(t *testing.T) {
 		"model without backend":    {Enabled: true, Model: "m"},
 		"unknown backend":          {Enabled: true, Backend: "definitely-not-real", Model: "m"},
 		"effort off the ladder":    {Enabled: true, Backend: "copilot", Model: "m", Effort: "loud"},
-		"effort backend refuses":   {Enabled: true, Backend: "agy", Model: "m", Effort: "xhigh"},
+		"effort backend refuses":   {Enabled: true, Backend: "agy", Model: "m", Effort: "minimal"},
 		"perspective cap set, too": {Enabled: true},
 	} {
 		cfg := base(f)

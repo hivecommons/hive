@@ -5,11 +5,10 @@ package agent
 //
 //   - --dangerously-skip-permissions is ALWAYS passed — without it agy blocks
 //     on a per-tool approval prompt no one is attached to answer;
-//   - a configured model is passed as --model <m> --effort <effort>, deriving
-//     the effort from agy's -low/-medium/-high model suffix when the agent has
-//     no explicit reasoning_effort, because agy silently IGNORES --model
-//     without --effort — dropping or mismatching the effort flag would make the
-//     configured model a no-op while looking fine.
+//   - a configured model is passed as --model <m>; --effort <effort> is added
+//     only for an unsuffixed, adjustable id. agy 1.5.30 refuses --effort for
+//     Orchestrator ids and suffixed ids, and honours --model alone there
+//     (TestAgyLaunchCommandLine_EffortByModelKind).
 //
 // This test used to launch a real tmux pane with an agy stub and poll
 // CaptureFullLog for ~35s waiting for the typed command to echo back. That is
@@ -96,36 +95,48 @@ func TestAgyLaunchCommandLine_ConfiguredEffort(t *testing.T) {
 	if cmd := agyInteractiveLaunchCmdForTest(t, "gemini-pro", "high"); !strings.Contains(cmd, "--model gemini-pro --effort high") {
 		t.Errorf("configured effort 'high' must reach agy's --effort; cmd: %q", cmd)
 	}
-	if cmd := agyInteractiveLaunchCmdForTest(t, "gemini-pro", "xhigh"); !strings.Contains(cmd, "--model gemini-pro --effort "+agyDefaultEffort) {
+	if cmd := agyInteractiveLaunchCmdForTest(t, "gemini-pro", "minimal"); !strings.Contains(cmd, "--model gemini-pro --effort "+agyDefaultEffort) {
 		t.Errorf("effort agy rejects must fall back to --effort %s when the model has no effort suffix; cmd: %q", agyDefaultEffort, cmd)
 	}
 }
 
-func TestAgyLaunchCommandLine_DerivesEffortFromModelSuffix(t *testing.T) {
+// TestAgyLaunchCommandLine_EffortByModelKind is the table for which agy ids
+// carry --effort. Orchestrator ids and suffixed ids (-low/-medium/-high/-xhigh/
+// -max) never get --effort, whatever the configured effort says: the id is
+// the effort, and agy refuses --effort there. Only an unsuffixed adjustable
+// id gets --effort <configured>, or agyDefaultEffort when none is usable.
+func TestAgyLaunchCommandLine_EffortByModelKind(t *testing.T) {
 	for _, c := range []struct {
-		model string
-		want  string
+		name, model, effort, wantEffort string // wantEffort "" means no --effort
 	}{
-		{"gemini-3.8-flash-high", "high"},
-		{"gemini-3.8-flash-medium", "medium"},
-		{"gemini-3.8-flash-low", "low"},
-		{"gemini-pro-high", "high"},
+		{"orchestrator", "gemini-pro-orchestrator", "high", ""},
+		{"orchestrator neon", "gemini-pro-orchestrator-neon", "high", ""},
+		{"orchestrator argon", "gemini-pro-orchestrator-argon", "", ""},
+		{"suffix high beats configured", "gemini-3.8-flash-high", "medium", ""},
+		{"suffix medium", "gemini-3.8-flash-medium", "", ""},
+		{"suffix low", "gemini-3.8-flash-low", "high", ""},
+		{"suffix xhigh", "gemini-3.8-flash-xhigh", "high", ""},
+		{"suffix max", "gemini-3.8-flash-max", "low", ""},
+		{"unsuffixed configured", "gemini-pro", "medium", "medium"},
+		{"unsuffixed xhigh accepted", "gemini-pro", "xhigh", "xhigh"},
+		{"unsuffixed unset", "gemini-pro", "", agyDefaultEffort},
+		{"unsuffixed rejected", "gemini-pro", "minimal", agyDefaultEffort},
 	} {
-		cmd := agyInteractiveLaunchCmdForTest(t, c.model, "")
-		want := "--model " + c.model + " --effort " + c.want
-		if !strings.Contains(cmd, want) {
-			t.Errorf("agy model suffix must set effort; missing %q in cmd: %q", want, cmd)
-		}
-	}
-
-	cmd := agyInteractiveLaunchCmdForTest(t, "gemini-3.8-flash-high", "medium")
-	if !strings.Contains(cmd, "--model gemini-3.8-flash-high --effort medium") {
-		t.Errorf("explicit effort must override model suffix; cmd: %q", cmd)
-	}
-
-	cmd = agyInteractiveLaunchCmdForTest(t, "gemini-3.8-flash-high", "xhigh")
-	if !strings.Contains(cmd, "--model gemini-3.8-flash-high --effort high") {
-		t.Errorf("invalid effort must fall back to model suffix rather than downgrading; cmd: %q", cmd)
+		t.Run(c.name, func(t *testing.T) {
+			cmd := agyInteractiveLaunchCmdForTest(t, c.model, c.effort)
+			if !strings.Contains(cmd, "--model "+c.model) {
+				t.Fatalf("agy launch must carry --model %s; cmd: %q", c.model, cmd)
+			}
+			if c.wantEffort == "" {
+				if strings.Contains(cmd, "--effort") {
+					t.Errorf("agy model %q must not be given --effort (Orchestrator and suffixed ids reject it); cmd: %q", c.model, cmd)
+				}
+				return
+			}
+			if want := "--model " + c.model + " --effort " + c.wantEffort; !strings.Contains(cmd, want) {
+				t.Errorf("agy launch missing %q; cmd: %q", want, cmd)
+			}
+		})
 	}
 }
 

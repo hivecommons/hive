@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.197.1)
+
+### Fixed
+
+- User-session Claude Code runs no longer show "Auto-update failed: no write permission to npm prefix" on the Inception card. The user-session environment now sets `DISABLE_AUTOUPDATER=1`, as agent environments already did, because the image pins the CLI version ([#23445](https://github.com/hivecommons/hive/issues/23445)).
+
+## 2026-12-14 (v6.197.0)
+
+### Added
+
+- Added the `nav-groups` dashboard module with saved group order normalization, empty-group hiding that preserves saved positions, heading grip and Move up/down controls, layout-lock enforcement, and display-mode non-persistence.
+
 ## 2026-12-14 (v6.196.2)
 
 ### Fixed

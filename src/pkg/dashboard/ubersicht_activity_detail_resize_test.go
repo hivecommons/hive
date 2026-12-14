@@ -29,7 +29,7 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 		`const WIDTH_KEY = "hive-activity-detail-widget-width";`,
 		"const WIDTH_MIN = 280;",
 		"const WIDTH_MAX = 900;",
-		"const WIDTH_DEFAULT = 340;",
+		"const WIDTH_DEFAULT = 480;",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget is missing the width constant %s", want)
@@ -72,9 +72,25 @@ func TestActivityDetailWidgetResizesBothAxes(t *testing.T) {
 	}
 
 	// The data path stays read-only: no client-side item cap, and rows remain
-	// clickable links.
+	// clickable links. A widened card must give the extra width to the title:
+	// the title column flexes, the kind/number column stays a stable width, and
+	// the label is no longer truncated to a fixed character count.
 	if strings.Contains(source, ".slice(0, MAX_ITEMS") {
 		t.Error("activity-detail widget must not cap items client-side")
+	}
+	for _, want := range []string{
+		"const KIND_MIN_W = 54;",
+		"minWidth: KIND_MIN_W",
+		`flex: "1 1 auto"`,
+		"it.kind === \"pr\" ? \"PR\" : \"issue\"",
+		"{label}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget row layout is missing %q", want)
+		}
+	}
+	if strings.Contains(source, "TITLE_MAX") {
+		t.Error("activity-detail title must not be truncated to a fixed character count; widen the card instead")
 	}
 	if !strings.Contains(source, "items.map((it, i)") || !strings.Contains(source, "href={href || undefined}") {
 		t.Error("activity-detail widget must keep rendering every item as a clickable row")

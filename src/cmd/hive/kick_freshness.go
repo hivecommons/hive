@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -26,6 +27,47 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 		return messages
 	}
 	prRefs := prRefSet(actionable)
+	// #23732: the guard's re-read is one targeted GitHub GET per stale ref.
+	// Running those serially across every message put minutes between kick
+	// assembly ("governor eval complete") and dispatch whenever the snapshot
+	// was older than DecisionFreshnessBound. Check each unique GitHub ref
+	// once, concurrently (bounded), then assemble in the original order so
+	// the withholding decisions and logs below are unchanged.
+	type guardKey struct {
+		repo   string
+		number int
+		isPR   bool
+	}
+	keys := make(map[guardKey]struct{})
+	for _, msg := range messages {
+		for _, raw := range msg.IssueRefs {
+			ref, ok := worksource.ParseKey(raw)
+			if !ok || !ref.IsGitHubIssue() {
+				continue
+			}
+			_, isPR := prRefs[ref.Key()]
+			keys[guardKey{repo: ref.Repo, number: ref.Number, isPR: isPR}] = struct{}{}
+		}
+	}
+	guardErrs := make(map[guardKey]error, len(keys))
+	if len(keys) > 0 {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for k := range keys {
+			wg.Add(1)
+			go func(k guardKey) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				err := guard(ctx, k.repo, k.number, k.isPR)
+				mu.Lock()
+				guardErrs[k] = err
+				mu.Unlock()
+			}(k)
+		}
+		wg.Wait()
+	}
 	out := make([]scheduler.KickMessage, 0, len(messages))
 	for _, msg := range messages {
 		if len(msg.IssueRefs) == 0 {
@@ -46,7 +88,7 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 			}
 			key := ref.Key()
 			_, isPR := prRefs[key]
-			if err := guard(ctx, ref.Repo, ref.Number, isPR); err != nil {
+			if err := guardErrs[guardKey{repo: ref.Repo, number: ref.Number, isPR: isPR}]; err != nil {
 				deferred := errors.Is(err, github.ErrAPIBudgetCritical) || errors.Is(err, github.ErrRateLimitCaution)
 				expected := deferred || errors.Is(err, github.ErrItemNotOpen) || errors.Is(err, github.ErrSnapshotStaleForDecision)
 				if !expected {
