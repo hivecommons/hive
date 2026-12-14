@@ -1019,6 +1019,12 @@ func (b *boot) wireBootClosures() {
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
 		statuses := b.agentMgr.AllStatuses()
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
 		for name, proc := range statuses {
 			mode := ""
@@ -1030,7 +1036,7 @@ func (b *boot) wireBootClosures() {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
 			if includeBlockingChecks {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
