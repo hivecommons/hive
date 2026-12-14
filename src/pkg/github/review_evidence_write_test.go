@@ -128,6 +128,64 @@ func TestWriteReviewEvidenceUnwritableDirFallsBackToUIDSibling(t *testing.T) {
 	}
 }
 
+func TestWriteReviewEvidenceUnwritableRepoFallsBackToUIDSibling(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("permission checks do not apply to root")
+	}
+	root := t.TempDir()
+	const repo, number, head = "o/r", 739, "abc1234"
+	path := ReviewEvidencePath(root, repo, number, head)
+	repoDir := filepath.Dir(filepath.Dir(path))
+	// Keep the organization directory writable so the writer can create a
+	// sibling of the read-only repository directory.
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(repoDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(repoDir, 0o755) })
+
+	// Prime the negative lookup, as the upsert does before its first write.
+	if _, err := LoadReviewEvidence(path); !os.IsNotExist(err) {
+		t.Fatalf("load before write: got %v, want not exist", err)
+	}
+	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	b := &evidence.Bundle{
+		SchemaVersion: evidence.SchemaVersion,
+		ID:            evidence.BundleID(repo, number, head),
+		Repo:          repo,
+		Number:        number,
+		HeadSHA:       head,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := writeReviewEvidence(path, b); err != nil {
+		t.Fatalf("write below unwritable repo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("canonical PR dir: got %v, want not exist", err)
+	}
+	want := filepath.Join(repoDir+"~.uid"+strconv.Itoa(os.Getuid()), strconv.Itoa(number), head+".json")
+	entries, err := ListReviewEvidence(root, repo, number)
+	if err != nil || len(entries) != 1 || entries[0].Path != want || entries[0].Bundle.ID != b.ID {
+		t.Fatalf("ListReviewEvidence = %+v, %v; want the fallback bundle at %s", entries, err, want)
+	}
+	b.UpdatedAt = now.Add(time.Hour)
+	if err := writeReviewEvidence(entries[0].Path, b); err != nil {
+		t.Fatalf("rewrite at fallback entry path: %v", err)
+	}
+	if got, err := LoadReviewEvidence(path); err != nil || !got.UpdatedAt.Equal(b.UpdatedAt) {
+		t.Fatalf("canonical load after fallback rewrite: %+v, %v", got, err)
+	}
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FindReviewEvidence(root, repo, number, head); err != nil || !got.Expired {
+		t.Fatalf("lookup after removing fallback bundle: %+v, %v; want expired", got, err)
+	}
+}
+
 func TestReviewEvidenceCanonicalDir(t *testing.T) {
 	root := filepath.Join("ev", "o", "r")
 	for in, want := range map[string]string{

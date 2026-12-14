@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -54,6 +55,21 @@ func TestRecordReviewEvidenceRevertLinksByNumberBodyAndSHA(t *testing.T) {
 	if err := writeReviewEvidence(ReviewEvidencePath(root, "o/r", 6, "h6"), bySHA); err != nil {
 		t.Fatal(err)
 	}
+	// The SHA scan must also find a merge with no canonical PR directory.
+	fallbackBundle := *bySHA
+	fallbackBundle.Number, fallbackBundle.HeadSHA = 7, "h7"
+	fallbackBundle.ID = evidence.BundleID("o/r", 7, "h7")
+	merge := *bySHA.Merge
+	merge.SHA = "fedcba1234567890abcdef1234567890abcdef12"
+	fallbackBundle.Merge = &merge
+	if err := evidence.Seal(&fallbackBundle, nil); err != nil {
+		t.Fatal(err)
+	}
+	fallback := reviewEvidenceRepoFallbackPath(ReviewEvidencePath(root, "o/r", 7, "h7"))
+	if err := writeReviewEvidence(fallback, &fallbackBundle); err != nil {
+		t.Fatal(err)
+	}
+	forgetEvidenceSiblings(filepath.Dir(filepath.Dir(fallback)))
 	stale := writeMergedEvidence(t, root, 4, "h4", now.Add(-20*24*time.Hour)) // outside 14 d
 	open := writeMergedEvidence(t, root, 3, "h3", time.Time{})                // never merged
 	c := newChangeFailureClient(t)
@@ -61,14 +77,14 @@ func TestRecordReviewEvidenceRevertLinksByNumberBodyAndSHA(t *testing.T) {
 	c.RecordReviewEvidenceRevert(MergedPRText{
 		Repo: "r", Number: 9, HeadSHA: "h9", MergedAt: now,
 		Title: `Revert "thing" (#5)`,
-		Body:  "This reverts commit abcdef12345.\n\nAlso touches #4 and #3.",
+		Body:  "This reverts commit abcdef12345.\nThis reverts commit fedcba12345.\n\nAlso touches #4 and #3.",
 	})
 
 	from := evidence.RevertBundleID("o/r", 9, "h9")
 	for _, tc := range []struct {
 		n    int
 		head string
-	}{{5, "h5"}, {6, "h6"}} {
+	}{{5, "h5"}, {6, "h6"}, {7, "h7"}} {
 		b := loadEvidence(t, root, tc.n, tc.head)
 		if len(b.RevertedBy) != 1 || b.RevertedBy[0] != from {
 			t.Errorf("PR %d reverted_by = %v, want [%s]", tc.n, b.RevertedBy, from)
