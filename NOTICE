@@ -7551,9 +7551,9 @@ Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/grpc
-Version:  v1.85.0
+Version:  v1.85.1
 License:  Apache-2.0
-Source:   https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE
+Source:   https://github.com/grpc/grpc-go/blob/v1.85.1/LICENSE
 
 
                                  Apache License
