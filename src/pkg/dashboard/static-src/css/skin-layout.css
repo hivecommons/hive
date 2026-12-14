@@ -60,7 +60,10 @@
        or hide sections while the owner has locked the arrangement. */
     body.dashboard-layout-locked [data-dashboard-grip],
     body.dashboard-layout-locked .oc-nav-drag-handle,
-    body.dashboard-layout-locked .oc-nav-hide-toggle { display: none !important; }
+    body.dashboard-layout-locked .oc-nav-hide-toggle,
+    body.dashboard-layout-locked .oc-nav-group-drag-handle,
+    body.dashboard-layout-locked .oc-nav-group-controls,
+    body.dashboard-layout-locked .oc-nav-group-move-btn { display: none !important; }
 
     /* ── hiveChart styles (RFC #22969 S-12) ──
        Everything js/charts.js draws is styled here and by the --chart-*
