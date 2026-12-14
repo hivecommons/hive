@@ -683,6 +683,67 @@ func deliverReEngagement(
 	return true
 }
 
+// deliverDiagnosedFix sends the one extra fix dispatch a PR the hive
+// escalated at the fix-loop cap earns once a hive agent's triage names the
+// fix (escalation.NoteNamesFix), carrying that diagnosis in the kick. The
+// grant is spent only when the kick is delivered, and never again for the
+// same escalation: the PR keeps needs-human, a green head lifts it through
+// the ordinary un-park, and a still red head stays with the person
+// (hivecommons/hive#23854).
+func deliverDiagnosedFix(
+	cfg *config.Config,
+	store *escalation.Store,
+	o escalation.Observation,
+	kicker fixKicker,
+	available func(string) bool,
+	logger *slog.Logger,
+) bool {
+	note, ok := store.DiagnosedFixDue(o.Repo, o.Number)
+	if !ok || kicker == nil {
+		return false
+	}
+	fixer := resolveRedPRFixer(cfg, o.Agent, available)
+	if fixer == "" {
+		return false
+	}
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
+		diagnosedFixKickSection(note)
+	if err := kicker.Kick(fixer, kick); err != nil {
+		if logger != nil {
+			logger.Info("diagnosed fix kick undeliverable; grant not spent",
+				"repo", o.Repo, "pr", o.Number, "agent", fixer, "error", err)
+		}
+		return false
+	}
+	store.RecordDiagnosedFixSent(o.Repo, o.Number)
+	if logger != nil {
+		logger.Info("escalated PR: one diagnosed fix dispatched",
+			"repo", o.Repo, "pr", o.Number, "agent", fixer, "diagnosed_by", note.Agent)
+	}
+	return true
+}
+
+// diagnosedFixKickSection tells the fixer why an escalated PR is being
+// dispatched and quotes the diagnosis it must apply.
+func diagnosedFixKickSection(n escalation.AgentNote) string {
+	var b strings.Builder
+	who := "a hive agent"
+	if n.Agent != "" {
+		who = "`" + n.Agent + "`"
+	}
+	fmt.Fprintf(&b, "\nThis PR carries `%s`: the fix loop escalated it at its cap. After the escalation %s posted a FIX_DIFF diagnosis naming the fix, so the hive grants this ONE more fix pass. Apply the diagnosis below, push to the same branch, and leave the `%s` label in place: it comes off by itself once CI is green on the head. If the diagnosis does not hold, comment on the PR saying why and push nothing more; no further automated pass follows.\n\n", escalation.NeedsHumanLabel, who, escalation.NeedsHumanLabel)
+	b.WriteString("Diagnosis:\n\n")
+	for _, line := range strings.Split(n.Text, "\n") {
+		if line == "" {
+			b.WriteString(">\n")
+			continue
+		}
+		b.WriteString("> " + line + "\n")
+	}
+	return b.String()
+}
+
 // reapStuckRedPRs is Fix #4: the governor's backstop sweep. For each
 // hive-authored PR that is red on a required check AND stale (StaleRed) AND not
 // already escalated to a human, it DELIVERS a targeted FIX-BEFORE-NEW kick to
@@ -716,7 +777,9 @@ func reapStuckRedPRs(
 		key := escalation.Key(o.Repo, o.Number)
 		if escalatedPRs[key] {
 			// Already handed to a human (needs-human label); kick builders skip
-			// it and we must not re-dispatch automated fixes.
+			// it and we must not re-dispatch automated fixes, except the one
+			// dispatch a fix-naming diagnosis earns (hivecommons/hive#23854).
+			deliverDiagnosedFix(cfg, store, o, kicker, available, logger)
 			continue
 		}
 		if !store.StaleRed(o.Repo, o.Number, o.HeadSHA) {
