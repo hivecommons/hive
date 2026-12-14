@@ -226,3 +226,53 @@ const WIDGET_TOKEN = "hwt_mine";
   assert.equal(run.read(), mine, 'unmarked file untouched');
   assert.ok(!fs.existsSync(path.join(run.dir, run.file + '.bak')), 'no backup');
 });
+
+// Regression: a shipped widget's own updater script CONTAINS the literal
+// marker strings (the awk programs and grep guards below mention
+// "hive-widget-config:start/end"). A loose /marker/ match therefore matched
+// inside the script and the config extraction ran to end of file, duplicating
+// the whole widget inside the config block and producing invalid JS. The
+// marker match must anchor to the exact comment LINE.
+test('markers inside the updater script are not mistaken for the config block', (t) => {
+  const real = readWidget('activity');
+  const installed = real
+    .split('hive-widget-version: sha256:').join('hive-widget-version: sha256:oldinstalled ')
+    .replace(/sha256:oldinstalled [^\n]*/, 'sha256:oldsource');
+  const body = real
+    .split('hive-widget-version: sha256:').join('hive-widget-version: sha256:newsource ')
+    .replace(/sha256:newsource [^\n]*/, 'sha256:newsource');
+  const run = runUpdater(t, {
+    installed,
+    body,
+    widget: 'activity',
+    name: 'activity',
+    file: 'activity.widget.jsx',
+    legacy: '// Hive Activity — Übersicht widget (focused panel)',
+  });
+  const out = run.read();
+  assert.notEqual(out, installed, 'the update applied');
+  assert.equal(
+    (out.match(/const AUTOUPDATE_SCRIPT = `/g) || []).length,
+    1,
+    'exactly one updater script after the merge (no duplicated body)',
+  );
+  assert.equal(
+    (out.match(/^\/\/ hive-widget-config:start$/gm) || []).length,
+    1,
+    'exactly one config block marker',
+  );
+  assert.ok(out.includes('hive-widget-version: sha256:newsource'), 'new marker written');
+  assert.ok(out.length < installed.length * 1.2, 'merged file did not balloon: ' + out.length);
+});
+
+test('shipped widgets anchor the marker matches instead of matching anywhere', () => {
+  for (const name of WIDGETS) {
+    const src = readWidget(name);
+    assert.ok(
+      !src.includes('hive-widget-config:start/{f=1'),
+      name + ' must not use an unanchored marker match (it matches the updater script text)',
+    );
+    assert.ok(src.includes('$0==s{f=1;next}'), name + ' extracts the config by exact line match');
+    assert.ok(src.includes('$0==e{skip=0;print;next}'), name + ' merges by exact line match');
+  }
+});

@@ -259,6 +259,7 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 			plans[issueKey(next)] = plan
 			promote[issueKey(next)] = true
 			on = issueDisplayRef(next)
+			github.RecordStackDispatch(next.Repo)
 			if s.logger != nil {
 				s.logger.Info("active stacking: family sibling dispatched as the next stack layer",
 					"issue", issueDisplayRef(next), "root", f.root, "prereq", plan.Prereq, "base", plan.BaseRef,

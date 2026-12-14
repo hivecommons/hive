@@ -41,6 +41,7 @@ func redMainLease(facts map[string]*github.RedMainFact, prs ...github.PullReques
 }
 
 func TestStackRedMain_NewWorkStacksOnHiveFix(t *testing.T) {
+	dispatchesBefore := stackDispatchCount("test-org/console")
 	for _, mode := range []string{config.StackModeDependent, config.StackModeFamily} {
 		s := newStackingScheduler(mode, 0, true)
 		out, _ := s.formatIssueListLeased("fixer", redMainReadyIssues(), false, redMainLease(redMainConsoleFacts(600), redMainFixPR()))
@@ -53,6 +54,9 @@ func TestStackRedMain_NewWorkStacksOnHiveFix(t *testing.T) {
 		if !strings.Contains(refs, "test-org/console#42 (stack on #600, base hive/fix-main-unit)") {
 			t.Errorf("mode %s: refs-only kick missing the stack base:\n%s", mode, refs)
 		}
+	}
+	if after := stackDispatchCount("test-org/console"); after <= dispatchesBefore {
+		t.Errorf("red-main stacked dispatches not counted: dispatches %d -> %d", dispatchesBefore, after)
 	}
 }
 

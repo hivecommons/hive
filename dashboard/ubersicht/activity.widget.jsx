@@ -77,12 +77,12 @@ if [ ! -f "$STAMP" ] || [ $(( NOW - $(stat -f %m "$STAMP" 2>/dev/null || echo 0)
         if [ -n "$NEW" ] && [ "$NEW" != "$OLD" ] && grep -qF "hive-widget-config:start" "$BODY" && grep -qF "hive-widget-config:end" "$BODY" && grep -qF "export const command" "$BODY" && grep -qF "hive-widget-version: $NEW" "$BODY"; then
           CFG=$(mktemp "$DIR/.hive-update-cfg.XXXXXX" 2>/dev/null)
           if [ -n "$CFG" ]; then
-            awk "/hive-widget-config:start/{f=1;next}/hive-widget-config:end/{f=0}f" "$SELF" > "$CFG" 2>/dev/null
+            awk -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{f=1;next} $0==e{f=0} f' "$SELF" > "$CFG" 2>/dev/null
             if [ ! -s "$CFG" ]; then grep -E "^const (HIVE_URL|WIDGET_TOKEN|SKIN_MODE|POSITION|PANELS|STORAGE_KEY) =" "$SELF" > "$CFG" 2>/dev/null; fi
             if [ -s "$CFG" ]; then
               MERGED=$(mktemp "$DIR/.hive-update-merged.XXXXXX" 2>/dev/null)
               if [ -n "$MERGED" ]; then
-                awk -v cfg="$CFG" "/hive-widget-config:start/{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next}/hive-widget-config:end/{skip=0;print;next}skip{next}{print}" "$BODY" > "$MERGED" 2>/dev/null
+                awk -v cfg="$CFG" -v s="// hive-widget-config:start" -v e="// hive-widget-config:end" '$0==s{print;while((getline l<cfg)>0)print l;close(cfg);skip=1;next} $0==e{skip=0;print;next} skip{next} {print}' "$BODY" > "$MERGED" 2>/dev/null
                 if [ -s "$MERGED" ] && grep -qF "hive-widget-config:start" "$MERGED" && grep -qF "export const command" "$MERGED" && grep -qF "hive-widget-version: $NEW" "$MERGED"; then
                   SUFFIX="__UPDATE_BACKUP_SUFFIX__"
                   cp -p "$SELF" "$SELF$SUFFIX" 2>/dev/null

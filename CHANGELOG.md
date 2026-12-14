@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-14 (v6.203.2)
+
+### Fixed
+
+- A PR the fix loop escalated to `needs-human` at its attempt cap now gets exactly one more fix dispatch when a hive agent then posts a `FIX_DIFF` diagnosis that names concrete file lines ([#23854](https://github.com/hivecommons/hive/issues/23854)). Before, the PR stayed parked even after the hive's own triage named the exact fix, until a person applied it by hand. The kick quotes the diagnosis; the label stays on and lifts by itself once CI is green on the head. The grant is spent once per escalation, so a still red PR stays with the person with no further dispatch and no second escalation comment, and a `needs-human` a person applied is never overridden.
+
 ## 2026-12-14 (v6.203.1)
 
 ### Fixed

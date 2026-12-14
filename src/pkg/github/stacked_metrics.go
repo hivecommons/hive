@@ -13,9 +13,12 @@ import (
 // repository's currently configured governor.stacked_prs.mode as a label,
 // so a repo running stacking can be compared with one that does not:
 //
-//   - stacked dispatches: dependent issues the scheduler's kick planner
-//     promoted from held to offered as the next native-stack layer
-//     (pkg/scheduler/stack_dependent.go, #22846);
+//   - stacked dispatches: issues the scheduler's kick planner promoted
+//     from held to offered as the next native-stack layer — dependent
+//     issues (pkg/scheduler/stack_dependent.go, #22846), family siblings
+//     (stack_family.go) and new work stacked on a red-main fix PR
+//     (stack_redmain.go); relay-opened prerequisites ride the dependent
+//     path;
 //   - refresh heads: successful hive-initiated update-branch calls (the
 //     "Merge main" refresh), counted at the two success paths that issue
 //     one (pullrequest.go's updateBranch and the automerge lane's
