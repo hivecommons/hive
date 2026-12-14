@@ -43,7 +43,7 @@ palette from the desktop: Plasma's colour scheme on KDE, the GNOME
 **Card opacity (KDE).** The KDE card can be translucent so the wallpaper shows
 through. Pick the default in the export dialog (*Card opacity (KDE)*, 100% to
 40% in steps of 10) or with `opacity=` on the export API; change it later in the
-widget's own settings (*Configure → General*). 100% keeps the skin's own
+widget's own settings (*Configure → Appearance*). 100% keeps the skin's own
 background; lower values scale its alpha, never below the 40% readability
 floor, and below 80% the text gets a shadow so it stays legible. GNOME widgets
 ignore the setting.
