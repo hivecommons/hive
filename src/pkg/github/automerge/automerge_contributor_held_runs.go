@@ -59,7 +59,10 @@ const (
 // an engine-local map let a refused head be re-POSTed on every sweep. A
 // refused head is not tried again until it changes or the App gains
 // `actions: write`. Held runs GitHub's approve endpoint never accepts
-// (approvableHeldRun) are not sent at all.
+// (approvableHeldRun) are not sent at all. Under a read-only
+// integration/observe context the pass is skipped entirely: the probe's
+// transport refuses the approve POST, and a fresh private ledger per probe
+// meant that refusal warned on every probe pass (#23791).
 func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, number int, headSHA string, claim contributorClaimMatch, policy ContributorLanePolicy, files []intent.ChangedFile, reason string) ([]int64, string) {
 	if c == nil || c.gh == nil || pr == nil || headSHA == "" {
 		return nil, reason
@@ -97,6 +100,17 @@ func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayR
 	missing := ""
 	if strings.HasPrefix(reason, requiredCheckMissingPrefix) {
 		missing = strings.TrimPrefix(reason, requiredCheckMissingPrefix)
+	}
+	if hgithub.IntegrationReadOnly(ctx) {
+		// The read-only integration/observe probe refuses the approve
+		// POST locally, and every probe pass runs on a fresh private
+		// ledger, so attempting it here warned on every probe and
+		// self-reported upstream as unclassified_error_repeated
+		// (#23791). Approving is a write-capable lane's step: skip
+		// without claiming the head, exactly as clearUnauthorized
+		// leaves its label removal to a write-capable lane.
+		c.debug("contributor-lane held-run approval left to a write-capable lane", "repo", displayRepo, "pr", number, "head", headSHA, "context", missing)
+		return nil, reason
 	}
 	runs, _, err := c.gh.Actions.ListRepositoryWorkflowRuns(hgithub.WithRESTCaller(ctx, "hive:contributor_lane_automerge_sweep"), owner, repo, &gh.ListWorkflowRunsOptions{
 		HeadSHA:     headSHA,

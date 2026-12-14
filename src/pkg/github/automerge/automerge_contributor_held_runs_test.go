@@ -6,9 +6,11 @@ package automerge
 // admission paths, labelled PRs, CI-definition diffs or with the toggle off.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
 const contributorHeldRunsTestContext = "Audit production dependencies"
@@ -193,6 +196,64 @@ func TestContributorLaneApprovesHeldRunsForRegistryTrusted(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// #23791: the read-only integration/observe probe runs the whole contributor
+// lane under WithIntegrationReadOnly, whose transport refuses the held-run
+// approve POST. The lane attempted it anyway, warned at WARN on every probe
+// (a fresh private ledger per probe meant the once-per-head claim never
+// carried across probes), and the fleet self-reported the repetition as
+// unclassified_error_repeated. A read-only pass must skip the approval
+// without claiming the head, so the next write-capable pass still approves.
+func TestContributorLaneHeldRunApprovalSkippedUnderReadOnly(t *testing.T) {
+	fx := validContributorFixture()
+	fx.baseRef = "main"
+	fx.body = "Part of #42\n\nSome change."
+	fx.issueComments = nil
+	fx.requiredContexts = []string{"ci/build", contributorHeldRunsTestContext}
+	fx.headRepo = contributorHeldRunsTestFork
+	fx.workflowRuns = []map[string]any{heldRun(11, contributorHeldRunsTestFork), heldRun(12, contributorHeldRunsTestFork)}
+	api := newContributorLaneAPI(t, &fx)
+	defer api.Close()
+	policy := defaultContributorLanePolicy()
+	policy.RegistryTiersSufficient = true
+	policy.ApproveHeldRunsForRegistryTrusted = true
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 14, 3, 0, 0, 0, time.UTC)}
+	engine := newContributorLaneEngine(api.URL, policy, clock, Options{ContributorRegistryTier: registryTiers(map[string]string{contributorLaneTestAuthor: "trusted"}), ContributorSoak: soakedTracker(clock)})
+	var logs bytes.Buffer
+	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	wantReason := requiredCheckMissingPrefix + contributorHeldRunsTestContext
+	for tick := 1; tick <= 3; tick++ {
+		_, reason, err := engine.trySweepContributorLanePR(hgithub.WithIntegrationReadOnly(context.Background()), "widget", "acme", "widget", 7, policy)
+		if err != nil {
+			t.Fatalf("read-only tick %d err = %v", tick, err)
+		}
+		if reason != wantReason {
+			t.Fatalf("read-only tick %d reason = %q, want %q", tick, reason, wantReason)
+		}
+	}
+	if len(fx.approvedRuns) != 0 {
+		t.Fatalf("approve POSTs under read-only = %v, want none", fx.approvedRuns)
+	}
+	if strings.Contains(logs.String(), "could not approve held workflow run") || strings.Contains(logs.String(), "read-only integration lane probe refuses") {
+		t.Fatalf("read-only probe warned on the refused approve POST:\n%s", logs.String())
+	}
+
+	// The head's one pass is still there for a write-capable lane, and is
+	// spent exactly once.
+	for tick := 1; tick <= 2; tick++ {
+		_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+		if err != nil {
+			t.Fatalf("write tick %d err = %v", tick, err)
+		}
+		if reason != wantReason {
+			t.Fatalf("write tick %d reason = %q, want %q", tick, reason, wantReason)
+		}
+	}
+	if !slices.Equal(fx.approvedRuns, []int64{11, 12}) {
+		t.Fatalf("approve POSTs after one write pass = %v, want [11 12]", fx.approvedRuns)
 	}
 }
 
