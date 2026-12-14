@@ -17,16 +17,35 @@ const PROXY_PORT = parseInt(process.env.HIVE_PROXY_PORT || '3001', 10);
 const GO_API_PORT = parseInt(process.env.HIVE_API_PORT || '3002', 10);
 const GO_API_URL = process.env.HIVE_API_URL || `http://127.0.0.1:${GO_API_PORT}`;
 const TTYD_PORT = parseInt(process.env.HIVE_TTYD_PORT || '7681', 10);
-const TTYD_URL = `http://127.0.0.1:${TTYD_PORT}`;
+// GHSA-4gvf-ww8h-xwq9: by default the entrypoint starts ttyd on a Unix socket
+// in a 0700 directory only this hive's own uid can traverse, with no
+// credential on its argv (the socket replaces both the loopback bind and the
+// -c basic-auth that used to carry the dashboard token world-readably in
+// /proc/<ttyd-pid>/cmdline). HIVE_TTYD_BIND forces the legacy TCP mode with
+// the credential below; HIVE_TTYD_TRANSPORT is the entrypoint's exported
+// decision so this proxy and the Go dashboard pick the same transport.
+const TTYD_SOCKET_MODE = !process.env.HIVE_TTYD_BIND && process.env.HIVE_TTYD_TRANSPORT === 'socket';
+const TTYD_SOCKET = process.env.HIVE_TTYD_SOCKET || '/var/run/hive/ttyd.sock';
+// In socket mode the target is an OBJECT carrying socketPath: a string target
+// is URL-parsed on its way to the proxy engine, which drops the socket path
+// and dials TCP instead. The object form reaches http.request's options
+// verbatim, for both requests and websocket upgrades.
+const TTYD_TARGET = TTYD_SOCKET_MODE
+  ? { socketPath: TTYD_SOCKET }
+  : `http://127.0.0.1:${TTYD_PORT}`;
 const DASHBOARD_TOKEN = process.env.HIVE_DASHBOARD_TOKEN || '';
 // The basic-auth credential ttyd itself was started with — the same precedence
 // as deploy/entrypoint.sh: explicit HIVE_TTYD_CREDENTIAL, else
 // hive:<HIVE_DASHBOARD_TOKEN>, else none. The /terminal route presents it to
 // ttyd on every forwarded request (see ttydProxy) so an already-authenticated
 // browser is never re-challenged with ttyd's own user/password dialog. Never
-// logged: the password half is the dashboard token on default deployments.
-const TTYD_CREDENTIAL = process.env.HIVE_TTYD_CREDENTIAL
-  || (DASHBOARD_TOKEN ? `hive:${DASHBOARD_TOKEN}` : '');
+// logged: the password half is the dashboard token on default TCP
+// deployments. Socket mode runs ttyd uncredentialed, so no credential is
+// derived or presented there.
+const TTYD_CREDENTIAL = TTYD_SOCKET_MODE
+  ? ''
+  : (process.env.HIVE_TTYD_CREDENTIAL
+    || (DASHBOARD_TOKEN ? `hive:${DASHBOARD_TOKEN}` : ''));
 const TTYD_AUTHORIZATION = TTYD_CREDENTIAL
   ? 'Basic ' + Buffer.from(TTYD_CREDENTIAL).toString('base64')
   : '';
@@ -1235,7 +1254,7 @@ const terminalGoProxy = createProxyMiddleware({
 });
 
 const ttydProxy = createProxyMiddleware({
-  target: TTYD_URL,
+  target: TTYD_TARGET,
   changeOrigin: true,
   // ttyd (libwebsockets) serves ONE request per TCP connection and hangs up
   // on any reuse. Without an explicit agent, httpxy (the proxy engine) pools
