@@ -423,3 +423,127 @@ assert.strictEqual(hiveWidgetActionLetter('decide:direction'), null);
 		t.Fatalf("node activity-detail action-letter fixture failed: %v\n%s", err, out)
 	}
 }
+
+// TestActivityDetailWidgetMergeToastAndCounter pins the merge celebration the
+// desktop card shares with the Activity Monitor: a compact all-time merged
+// counter in the header (rendered only when the payload carries the durable
+// ledger, never as a fake zero), a transient "✓ merged · repo#n" toast and a
+// counter roll on a detected merge. It also re-asserts, from the merge side,
+// the one-line layout the card settled on in #23958 — fixed row height, the
+// stable kind/number column, the inline PR chip, the h/NH indicators, the
+// lane/age column, the four letter affordances, the 380/560 width floor and
+// default — plus the standing configuration block, self-updater and
+// WIDGET_BUILT_AT guard, so the new elements cannot silently restructure a row
+// or break the updater.
+func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// Counter: a named marker, an all-time label whose period the tooltip
+	// spells out, and a presence guard so an older hive (no merged block) hides
+	// the counter instead of drawing 0.
+	for _, want := range []string{
+		"data-hive-merged-count",
+		"{mergedShown != null && (",
+		"\"Merged all time: \"",
+		"M {mergedShown.toLocaleString()}",
+		"hiveWidgetMergedNext",
+		"hiveWidgetMergedSummary",
+		"hiveWidgetMergedRoll",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merged counter is missing %q", want)
+		}
+	}
+	if strings.Contains(source, "mergedShown || 0") {
+		t.Error("activity-detail counter must not fall back to a fake zero")
+	}
+
+	// Toast: a transient, absolutely-positioned node with its own marker, a
+	// named lifetime and the ✓ line. It is an overlay, so it cannot shift the
+	// rows; the Web Animations finish owns its removal (no lingering timer).
+	for _, want := range []string{
+		"data-hive-merge-toast",
+		"const MERGE_TOAST_MS = 4000;",
+		"const MERGE_TOAST_MAX = 3;",
+		"const MERGE_COUNTER_ROLL_MS = 420;",
+		"hiveWidgetMergeToastText",
+		"\"✓ merged · \"",
+		`toast.style.position = "absolute"`,
+		"anim.onfinish = () => { toast.remove(); };",
+		"scheduleMergedCounterRoll",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merge toast is missing %q", want)
+		}
+	}
+
+	// Reduced motion empties the animated list but the planner still reports
+	// the merge, so the counter rises while no flash or toast plays.
+	for _, want := range []string{
+		"const merges = [];",
+		"return { next, fresh, merges };",
+		"mergePlan.merges",
+		"hiveWidgetMergePlan(mergePrev, items, lanes",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail merge planner lost %q", want)
+		}
+	}
+
+	// The one-line row layout from #23958 survives the added header and toast:
+	// one fixed-height line, no wrapping, the stable kind column, the inline PR
+	// chip (title in its tooltip), the h hold indicator, the NH chip, lane/age
+	// and the four letter affordances.
+	for _, want := range []string{
+		"const ROW_LINE_H = 18;",
+		"height: ROW_LINE_H",
+		"style={rowLine}",
+		"const KIND_MIN_W = 54;",
+		"minWidth: KIND_MIN_W",
+		"data-hive-pair-chip",
+		"PR #{it.PR}",
+		"data-hive-hold-indicator",
+		`const HOLD_CHIP = "h";`,
+		"{NH_CHIP}",
+		"ageWord(it.ageSeconds)",
+		"data-hive-action={act.letter}",
+		"{act.letter}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail one-line row is missing %q", want)
+		}
+	}
+	if got := strings.Count(source, "{label}"); got != 1 {
+		t.Errorf("activity-detail widget renders the title %d times, want 1 (one line per row)", got)
+	}
+
+	// Width floor and default leave the fixed parts room for the title.
+	for _, want := range []string{
+		"const WIDTH_MIN = 380;",
+		"const WIDTH_DEFAULT = 560;",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail width contract is missing %q", want)
+		}
+	}
+
+	// Standing contracts: the configuration block, the self-updater and the
+	// WIDGET_BUILT_AT monotonic downgrade guard are untouched by the merge
+	// celebration.
+	for _, want := range []string{
+		"// hive-widget-config:start",
+		"// hive-widget-config:end",
+		"const AUTOUPDATE = true;",
+		"const AUTOUPDATE_SCRIPT = `",
+		"const WIDGET_BUILT_AT = 0;",
+		"OLD_BUILT_LINE=$(grep -m1 \"^const WIDGET_BUILT_AT = \" \"$SELF\")",
+		"if [ \"$NEW_BUILT\" -gt \"$OLD_BUILT\" ]; then REPLACE=1; fi",
+		"export const command",
+		"export const refreshFrequency",
+		"export const render",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail widget is missing the source contract %q", want)
+		}
+	}
+}
