@@ -11991,6 +11991,20 @@ html[data-ff="phone"] .hive-row-menu {
     })();
 
 
+    // ── Shared ACMM evaluation state ─────────────────────────────────────
+    // These mutable bindings are read by js/sections.js (collapsed advisory
+    // summaries) as well as by js/acmm.js and js/plan-agent-controls.js. They
+    // live here, in a module that loads before every reader, rather than at
+    // the tail of js/plan-agent-controls.js: all sources are concatenated
+    // into one classic script, so a `let`/`const` declared after an earlier
+    // file that reads it is in its temporal dead zone while that file runs.
+    let _acmmEvalData = null;
+    let _acmmSelectedRepo = null; // null = aggregate view
+    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
+    // Where "Open Issue" files: null = the server's configured default
+    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
+    // level dialog's selector. Only offered when the work source is Linear.
+    let _acmmTracker = null;
     // ── hiveChart: the dashboard's chart kinds (RFC #22969 S-12) ──
     // One renderer for the twelve chart kinds a skin may switch a widget to
     // (plus table, the data-table-only view the skin menu offers):
@@ -16236,8 +16250,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinGalleryPreview = galleryPreview;
   window.hiveSkinGalleryPreviewClear = galleryPreviewClear;
 
+  // The dashboard main script is served with `defer` (webstatic
+  // ExternalizeDashboardScript), so readyState is 'interactive' while it
+  // evaluates, not 'loading'. Calling init() inline here would run the
+  // dashboard pipeline before later files in the same concatenated script have
+  // evaluated their top-level declarations (nav-group order, modal-scroll
+  // epsilon, ACMM state), producing a "Cannot access … before initialization"
+  // TDZ boot failure. A microtask runs after the whole script has evaluated,
+  // matching the DOMContentLoaded branch, and still before first paint.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  else queueMicrotask(init);
 })();
 // Skin Studio (RFC #22969, issues #22993 and #23001-#23003).
 //
@@ -19975,7 +19997,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initNavGroups);
       } else {
-        initNavGroups();
+        // The main script is deferred, so readyState is 'interactive' here.
+        // Defer to a microtask so every top-level declaration in the rest of
+        // the concatenated script is initialized before this runs (TDZ guard).
+        queueMicrotask(initNavGroups);
       }
     }
     // ── Sparkline helper ──
@@ -70378,7 +70403,10 @@ function burnAreaChart() {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', initScrollStabilizer);
     } else {
-      initScrollStabilizer();
+      // The main script is deferred, so readyState is 'interactive' here.
+      // Defer to a microtask so every top-level declaration in the rest of the
+      // concatenated script is initialized before this runs (TDZ guard).
+      queueMicrotask(initScrollStabilizer);
     }
     // Dashboard boot hooks that used to share this file with the removed
     // Inception wizard (the section is now Inception (spek), sessions.js).
@@ -75995,13 +76023,10 @@ function burnAreaChart() {
       'aef:cross-tool-config': 'Cross-tool agent config so multiple AI tools share the same project conventions.',
       'aef:change-classification': 'Change classification docs that define risk tiers for different types of modifications.'
     };
-    let _acmmEvalData = null;
-    let _acmmSelectedRepo = null; // null = aggregate view
-    const _acmmOpenedIssues = {}; // key: "repo:criterionId" → {number, url, identifier, tracker}
-    // Where "Open Issue" files: null = the server's configured default
-    // (governor.acmm.issue_tracker), else 'github' | 'linear' chosen in the
-    // level dialog's selector. Only offered when the work source is Linear.
-    let _acmmTracker = null;
+    // Shared ACMM mutable state (_acmmEvalData, _acmmSelectedRepo,
+    // _acmmOpenedIssues, _acmmTracker) is declared in js/acmm-state.js, which
+    // loads before the first reader. It must not be declared here: this file
+    // is concatenated after js/sections.js, which reads the state.
 
     function acmmTrackerAvailable() {
       return !!(_acmmEvalData && _acmmEvalData.work_source_type === 'linear');
