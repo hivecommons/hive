@@ -90,9 +90,9 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `GET` | `/get-started` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1910` |
 | `GET` | `/api/docs` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1913` |
 | `POST` | `/api/hub/mcp` | Hub session, or a scoped read-only `hmt_` bearer token | Hub MCP: stateless JSON-RPC 2.0 for hive inventory, fleet health, the public registry and (session only) confirmed writes. A token reads one hive and never writes; see [Hub MCP](../hub-mcp.md#tokens) | `pkg/hub/server.go:1922` |
-| `GET` | `/api/hub/mcp/tokens` | Hub session only | Lists the caller's live Hub MCP tokens (ID, hive, created, expiry; never the secret) | `pkg/hub/server.go:1925` |
+| `GET` | `/api/hub/mcp/tokens` | Hub session only | Lists the caller's live Hub MCP tokens (ID, hive, created, expiry; never the secret) | `pkg/hub/server.go:1924` |
 | `POST` | `/api/hub/mcp/tokens` | Hub session only, hive owner only | Mints a read-only token for one hive: body `{"hive":"<id>","days":30}` (`days` optional, default 30, max 90, 20 live tokens per owner). Returns `201` with `token`, `id`, `hive`, `expires_at`; the raw token is shown once | `pkg/hub/server.go:1925` |
-| `DELETE` | `/api/hub/mcp/tokens` | Hub session only | Revokes the caller's token named by `?id=`; `404` when none matches | `pkg/hub/server.go:1925` |
+| `DELETE` | `/api/hub/mcp/tokens` | Hub session only | Revokes the caller's token named by `?id=`; `404` when none matches | `pkg/hub/server.go:1926` |
 | `GET` | `/api/reading-list` | Hub handler-specific | Reading List | `pkg/hub/server.go:1927` |
 | `GET` | `/reading` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1928` |
 | `GET` | `/cncf-reference-architecture` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1935` |
