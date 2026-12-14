@@ -89,6 +89,60 @@ func TestClaimsFromPR_ExplicitRefsOverrulesBranchName(t *testing.T) {
 	})
 }
 
+// hivecommons/hive#23769: projectbluefin/actions#839's body said
+// "**Review fix — #838 stays open:** `Refs #838`, not `Closes`." The claim
+// parser's prose gap read the noun phrase "fix — #838" as a closing claim,
+// so the sweep treated the PR as closing #838, added a Development closing
+// link, and #838 closed on merge. An explicit stays-open statement must
+// grade the claim Reference when GitHub's own closing form is absent; a
+// genuine `Fixes #N` stays a closing claim (the contradiction merge gate
+// owns that case).
+func TestClaimsFromPR_StaysOpenOverrulesProseClosingMatch(t *testing.T) {
+	now := time.Now()
+	build := func(body, branch string) *gh.PullRequest {
+		return &gh.PullRequest{
+			Number:  gh.Ptr(839),
+			Title:   gh.Ptr("feat(release): bind SBOM to digest"),
+			Body:    gh.Ptr(body),
+			State:   gh.Ptr("open"),
+			HTMLURL: gh.Ptr("https://github.com/projectbluefin/actions/pull/839"),
+			User:    &gh.User{Login: gh.Ptr("dtg01100")},
+			Head:    &gh.PullRequestBranch{Ref: gh.Ptr(branch), SHA: gh.Ptr("ee10a12")},
+		}
+	}
+	identity := HiveIdentity{AIAuthor: "hive-bot"}
+
+	t.Run("review-fix heading with code-spanned Refs is a reference claim", func(t *testing.T) {
+		body := "**Review fix — #838 stays open:** `Refs #838`, not `Closes`. No caller can turn the input on yet. The dakota follow-up belongs on #838."
+		claims := claimsFromPR(build(body, "fix/sbom-digest-binding"), "projectbluefin/actions", identity, now)
+		if len(claims) != 1 {
+			t.Fatalf("claims = %+v, want exactly one", claims)
+		}
+		c := claims[0]
+		if c.Issue != 838 || !c.Reference || c.Closing {
+			t.Fatalf("claim = %+v, want issue 838 graded Reference (not Closing)", c)
+		}
+	})
+	t.Run("branch claim with stays-open phrase is a reference claim", func(t *testing.T) {
+		claims := claimsFromPR(build("#838 stays open for the dakota follow-up.", "feat/838-sbom"), "projectbluefin/actions", identity, now)
+		if len(claims) != 1 || claims[0].Issue != 838 || !claims[0].Reference || claims[0].Closing {
+			t.Fatalf("claims = %+v, want one reference claim on 838", claims)
+		}
+	})
+	t.Run("genuine Fixes keyword stays closing despite stays-open note", func(t *testing.T) {
+		claims := claimsFromPR(build("Fixes #838\n\n#838 stays open for the dakota follow-up.", "feat/838-sbom"), "projectbluefin/actions", identity, now)
+		if len(claims) != 1 || claims[0].Issue != 838 || claims[0].Reference || !claims[0].Closing {
+			t.Fatalf("claims = %+v, want one closing claim on 838", claims)
+		}
+	})
+	t.Run("prose closing match without stays-open stays closing", func(t *testing.T) {
+		claims := claimsFromPR(build("This fix — #838 — binds the SBOM to the digest.", "feat/digest"), "projectbluefin/actions", identity, now)
+		if len(claims) != 1 || claims[0].Issue != 838 || claims[0].Reference || !claims[0].Closing {
+			t.Fatalf("claims = %+v, want one closing claim on 838", claims)
+		}
+	})
+}
+
 // retractLinkFixture serves the GraphQL lookup RetractHiveClosingIssueLink
 // issues and records removeCloseIssueReferences mutations. Only the fields
 // the code reads are populated.
@@ -234,6 +288,42 @@ func TestRetractHiveClosingIssueLink(t *testing.T) {
 			t.Fatalf("retry: res = %+v err = %v, want retracted", res, err)
 		}
 	})
+}
+
+// hivecommons/hive#23769: a retraction check that ran before the link
+// existed memoises "not-linked" for the pair. When a later sweep (claim
+// still graded strong) links the pair, the retract memo must be forgotten
+// so a subsequent downgrade to Reference actually removes the link instead
+// of answering "cached" forever.
+func TestRetractHiveClosingIssueLink_AfterEnsureForgetsRetractMemo(t *testing.T) {
+	f := &retractLinkFixture{}
+	c := newRetractLinkClient(t, f)
+	res, err := c.RetractHiveClosingIssueLink(context.Background(), "hivecommons/hive", 12025, 12005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Retracted || res.Skipped != "not-linked" {
+		t.Fatalf("res = %+v, want not-linked", res)
+	}
+	// The pair gets linked (by a sweep grading the claim strong).
+	f.linked = []int{12005}
+	f.connectedBy = map[int][]string{12005: {"hivecommons-hive"}}
+	ens, err := c.EnsureClosingIssueLink(context.Background(), "hivecommons/hive", 12025, 12005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ens.AlreadyLinked {
+		t.Fatalf("ensure = %+v, want already-linked", ens)
+	}
+	// The claim downgrades to Reference: retraction must re-check, not
+	// replay the stale "not-linked" memo.
+	res, err = c.RetractHiveClosingIssueLink(context.Background(), "hivecommons/hive", 12025, 12005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Retracted || f.removals.Load() != 1 {
+		t.Fatalf("res = %+v removals = %d, want retracted after ensure", res, f.removals.Load())
+	}
 }
 
 // The sweep never adds a closing link for a reference claim and retracts one

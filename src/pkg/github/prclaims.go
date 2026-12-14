@@ -1017,14 +1017,40 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 	// re-listed here, so no claim that existed before changes target or
 	// strength — this only adds weak ones, each bounded by
 	// weakClaimDeferWindow exactly as a lone reference always was.
-	strong := make(map[string]bool, len(refs))
+	// hivecommons/hive#23769: a strong claim the text explicitly leaves
+	// open — "#838 stays open", or a partial Refs line — with no
+	// GitHub-form closing keyword downgrades to the reference tier, the
+	// same override #12144 gives an explicit non-closing reference over a
+	// branch-name claim. Without it the prose-gap match in "**Review fix
+	// — #838 stays open:** `Refs #838`" graded the PR as closing #838, the
+	// link sweep added a Development closing link, and the issue closed
+	// on merge. A genuine `Fixes #N` (GitHub form) keeps its strong claim;
+	// bodyExplicitlyLeavesIssueOpen returns false for it and the
+	// ClosingContradictions merge gate owns that contradiction.
+	var strongRefs []ClaimedRef
+	var referenced []ClaimedRef
+	seenRef := make(map[string]bool, len(refs)+len(referencedRefs))
 	for _, ref := range refs {
+		k := claimKey(ref.Repo, ref.Issue)
+		if seenRef[k] {
+			continue
+		}
+		seenRef[k] = true
+		if bodyExplicitlyLeavesIssueOpen(text, ref.Repo, ref.Issue) {
+			referenced = append(referenced, ref)
+			continue
+		}
+		strongRefs = append(strongRefs, ref)
+	}
+	strong := make(map[string]bool, len(strongRefs))
+	for _, ref := range strongRefs {
 		strong[claimKey(ref.Repo, ref.Issue)] = true
 	}
-	var referenced []ClaimedRef
 	for _, ref := range referencedRefs {
-		if !strong[claimKey(ref.Repo, ref.Issue)] {
+		k := claimKey(ref.Repo, ref.Issue)
+		if !strong[k] && !seenRef[k] {
 			referenced = append(referenced, ref)
+			seenRef[k] = true
 		}
 	}
 
@@ -1046,7 +1072,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 			Reference:       reference,
 		})
 	}
-	for _, ref := range refs {
+	for _, ref := range strongRefs {
 		add(ref, false, refsAreClosing)
 	}
 	for _, ref := range referenced {

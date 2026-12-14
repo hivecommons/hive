@@ -129,6 +129,8 @@ func TestPRLeavesIssueOpen(t *testing.T) {
 		{"Closes #490. Refs #491", "o/r", "o/r", false},
 		{"Refs #491", "o/r", "o/r", false},
 		{"Refs #490", "o/r", "o/x", false},
+		{"**Review fix — #490 stays open:** `Refs #490`, not `Closes`.", "o/r", "o/r", true},
+		{"Fixes #490\n\n#490 stays open for the follow-up.", "o/r", "o/r", false},
 	} {
 		if got := prLeavesIssueOpen(tc.text, tc.prRepo, tc.issueRepo, 490); got != tc.want {
 			t.Errorf("prLeavesIssueOpen(%q, %s → %s) = %v, want %v", tc.text, tc.prRepo, tc.issueRepo, got, tc.want)

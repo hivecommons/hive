@@ -620,7 +620,11 @@ func prLeavesIssueOpen(text, prRepo, issueRepo string, issue int) bool {
 	if issue <= 0 {
 		return false
 	}
-	if _, closing := FindClosingKeywordReference(text, prRepo, issueRepo, issue); closing {
+	// A prose-only closing match next to an explicit stays-open statement
+	// ("**Review fix — #838 stays open:** `Refs #838`") closes nothing on
+	// GitHub's side; the statement wins (hivecommons/hive#23769). The
+	// GitHub-form check inside keeps a genuine `Fixes #N` closing.
+	if _, closing := FindClosingKeywordReference(text, prRepo, issueRepo, issue); closing && !bodyExplicitlyLeavesIssueOpen(text, issueRepo, issue) {
 		return false
 	}
 	for _, ref := range ParseReferencedIssues(text, prRepo) {
