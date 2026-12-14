@@ -687,10 +687,26 @@ jobs:
         SELECTION: ${{ needs.list-packages.outputs.selection }}
         PKGS: ${{ matrix.pkgs }}
       run: |
+        # Trim whitespace from inputs (defensive: matrix values may carry spaces)
+        SELECTION="${SELECTION#"${SELECTION%%[![:space:]]*}"}"
+        SELECTION="${SELECTION%"${SELECTION##*[![:space:]]}"}"
+        PKGS="${PKGS#"${PKGS%%[![:space:]]*}"}"
+        PKGS="${PKGS%"${PKGS##*[![:space:]]}"}"
+        # When selection is partial and this bucket has no packages, the shard
+        # has nothing to do — report success without running tests. This is the
+        # "computed and empty" case: the dependency analysis ran and found no
+        # affected packages in this bucket (e.g. a docs-only or workflow-only PR
+        # whose changed files map to other lanes).
         if [ "$SELECTION" = partial ] && [ -z "$PKGS" ]; then
           echo "Affected-package selection: no affected package landed in this bucket; reporting success without running tests. Push and scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
+          # Any other case runs the lane. This includes:
+          # - SELECTION=full (push, schedule, or analysis fallback): always run
+          # - SELECTION=partial with non-empty PKGS: affected packages exist
+          # - SELECTION=partial with empty PKGS but selection could not be
+          #   computed (should not happen; analysis failures fall back to full)
+          # - Unexpected SELECTION values: fail closed toward testing
           echo "run=true" >> "$GITHUB_OUTPUT"
         fi
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
