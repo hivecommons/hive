@@ -10,10 +10,6 @@ func clankerOn() *ReporterTrustConfig {
 	return &ReporterTrustConfig{ClankerRequested: &on}
 }
 
-func clankerRepoPolicy(repo string) *RepoPolicy {
-	return &RepoPolicy{Repo: repo}
-}
-
 // TestClankerRequestedPolicyForRepo pins the resolver's inherit rules: a
 // repository's own action first, else the hive-wide action while the
 // hive-wide switch is on, else off.
