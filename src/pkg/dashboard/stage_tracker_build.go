@@ -164,6 +164,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// "Merging" whatever the record says (hivecommons/hive#15245).
 			attempt, hasAttempt = attempts[stageTrackerMergeAttemptKey(it.Repo, it.Number)]
 			stage = stageTrackerMergeAttemptStage(stage, attempt, hasAttempt)
+			// Defense in depth: whatever the record, label or attempt path
+			// produced, a PR only ever reads a PR stage (stagelabels.Stage.For).
+			stage = stageTrackerPRStage(stage)
 		}
 		it.Stage = stage.Number()
 		it.StageSlug = stage.Slug()
@@ -468,6 +471,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// permission on a fork PR), it is finished work, not a row.
 			return
 		}
+		if ok && !rec.Stage.Applies(stagelabels.PRItem) {
+			// An issue-only stage has no PR meaning (stagelabels.Stage.For):
+			// a record carrying one cannot describe this PR, so the row
+			// falls back to the stage its labels/next pass give it instead
+			// of reading as triage or another issue bay.
+			rec, ok = stagelabels.Record{}, false
+		}
 		it := StageTrackerItem{Repo: repoName, Number: pr.Number, Kind: "pr", Title: pr.Title, Author: pr.Author, Head: pr.HeadSHA,
 			Labels: append([]string(nil), pr.Labels...), CreatedAt: timePtr(pr.CreatedAt), UpdatedAt: timePtr(pr.UpdatedAt),
 			Bucket: bucket, BucketReason: bucketReason,
@@ -493,7 +503,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
-		finish(&it, pr.Labels, labelStage(pr.Labels), rec, ok, pr.Draft)
+		// A stage/* label is written by the hive, but a hand-applied or
+		// stale one must not cross kinds either: only PR stages survive.
+		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)
