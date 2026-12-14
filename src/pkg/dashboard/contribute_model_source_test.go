@@ -298,7 +298,9 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 		path := scratchRunLog(t)
 		s, ts := setupWSTest(t)
 		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+		defer ts.Close()
 		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		defer conn.Close()
 		const fixTaskID = "t-fixpr-terminal-alias"
 		holder.mu.Lock()
 		if holder.fixTasks == nil {
@@ -347,15 +349,15 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 				break
 			}
 		}
-		if recs, err := readTaskRunsForUser(path, user, time.Hour, 10); err == nil {
-			for i := range recs {
-				if recs[i].TaskID == fixTaskID {
-					t.Fatalf("%s: fix-pr settlement wrote a TaskRunRecord for %s", user, fixTaskID)
-				}
+		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+		if err != nil {
+			t.Fatalf("%s: read run log: %v", user, err)
+		}
+		for i := range recs {
+			if recs[i].TaskID == fixTaskID {
+				t.Fatalf("%s: fix-pr settlement wrote a TaskRunRecord for %s", user, fixTaskID)
 			}
 		}
-		conn.Close()
-		ts.Close()
 	}
 	run("fixprterminalmodelsrc", WSMessage{
 		Type: "task_failed", TaskID: "t-fixpr-terminal-alias", Reason: "tests failed",
