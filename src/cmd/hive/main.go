@@ -264,6 +264,15 @@ func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.St
 	if backend, ok := mgr.EffectiveBackend(name); ok {
 		act.Backend = backend
 	}
+	// Effective model: runtime override, then pinned model, then config —
+	// the precedence AgentActivityFor uses on the spoke heartbeat path.
+	act.Model = proc.Config.Model
+	if proc.PinnedModel != "" {
+		act.Model = proc.PinnedModel
+	}
+	if proc.ModelOverride != "" {
+		act.Model = proc.ModelOverride
+	}
 	if sf, ok := mgr.StartFailureState(name); ok && strings.TrimSpace(sf.Reason) != "" && sf.Count > 0 {
 		act.StartFailureReason = sf.Reason
 		act.StartFailureCount = sf.Count
@@ -1056,6 +1065,15 @@ func (b *boot) wireBootClosures() {
 			}
 			if proc.BackendOverride != "" {
 				act.Backend = proc.BackendOverride
+			}
+			// Effective model, as in AgentActivityFor: runtime override,
+			// then pinned model, then config.
+			act.Model = proc.Config.Model
+			if proc.PinnedModel != "" {
+				act.Model = proc.PinnedModel
+			}
+			if proc.ModelOverride != "" {
+				act.Model = proc.ModelOverride
 			}
 			spoke.ApplyBackendAuth(&act, b.agentMgr, name, proc)
 			if proc.StartedAt != nil {

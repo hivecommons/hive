@@ -27,11 +27,23 @@
 //                           ran instead of a static router alias (#23356).
 //                           Ignored when AGENT_MODEL is set.
 //   AGENT_ROUTER_USAGE_URL — opt-in (#23795): the local router's dashboard
-//                           (for 9Router, http://127.0.0.1:20128). The relay
-//                           reads ONLY each logged request's model, timestamp
-//                           and id since the task started and reports the
-//                           most-used upstream model as resolved_model for a
-//                           router alias of that router. Unset: no reads.
+//                           (for 9Router, http://127.0.0.1:20128). Reporting
+//                           also needs ownership of the log: either
+//                           AGENT_ROUTER_USAGE_EXCLUSIVE=1 (this router
+//                           serves only this relay) or
+//                           AGENT_ROUTER_USAGE_CALLER=name (log records
+//                           carry a caller name; only that caller's
+//                           requests count). Without
+//                           ownership the log is never read: on a shared
+//                           router the busiest model is usually another
+//                           relay's. With ownership, each fetched page is
+//                           downloaded whole and only model, timestamp,
+//                           id, status and caller are extracted from it.
+//                           The most used successful upstream is then
+//                           reported as resolved_model for a router alias
+//                           of that router, only when the bounded read
+//                           covered the whole window. Unset or unowned:
+//                           no reads.
 //                           AGENT_ROUTER_USAGE_KEY (dashboard token, optional),
 //                           AGENT_ROUTER_USAGE_KIND (adapter, default 9router)
 //                           and AGENT_ROUTER_PROVIDER (the alias's provider id,
@@ -6989,13 +7001,20 @@ function modelSourceFields() {
 // A router combo (9router/hive-free) often answers with the alias in the
 // response's own `model` field, so the CLI's records cannot say which upstream
 // served it. The router's own request log can. This is opt-in: nothing is read
-// unless AGENT_ROUTER_USAGE_URL names the contributor's local router.
+// unless AGENT_ROUTER_USAGE_URL names the contributor's local router AND the
+// relay owns the log: AGENT_ROUTER_USAGE_EXCLUSIVE=1 declares the router
+// serves only this relay; AGENT_ROUTER_USAGE_CALLER=name instead counts
+// only records naming that caller. Without ownership a shared router's
+// busiest model is usually another client's, so nothing is fetched at all.
 //
-// From that log the relay reads ONLY three fields per request: the served
-// `model`, its `timestamp` and its `id` (to count each request once across
-// pages). The log also holds request and response bodies, headers and
-// provider details; none of them is read, stored, logged or forwarded. The
-// fetched page is dropped as soon as those three fields are taken from it.
+// Each fetched page is downloaded whole (9Router redacts request/response
+// payloads server-side; the rest of each record still arrives), then only
+// five fields per request are extracted: the served `model`, `timestamp`,
+// `id` (to count each request once across pages), `status` and `caller`.
+// Nothing else is stored, logged or forwarded, and the page is dropped as
+// soon as those fields are taken from it. Extraction after download is not
+// privacy at the source: a metadata-only router endpoint would be, and the
+// caller filter above is shaped to use one when a router offers it.
 //
 // One adapter per router. Each says how to build a request for the log since
 // a time, which header carries the optional key, how to find the entry list in
@@ -7010,7 +7029,8 @@ const ROUTER_USAGE_ADAPTERS = {
     query: (sinceIso, page) => ({ startDate: sinceIso, page: String(page), pageSize: '100' }),
     authHeaders: (key) => ({ Cookie: `auth_token=${key}` }),
     entries: (doc) => (doc && Array.isArray(doc.details) ? doc.details : null),
-    entryFields: (e) => (e && typeof e === 'object' ? { model: e.model, timestamp: e.timestamp, id: e.id } : null),
+    entryFields: (e) => (e && typeof e === 'object' ? { model: e.model, timestamp: e.timestamp, id: e.id, status: e.status, caller: e.caller } : null),
+    pagination: (doc) => (doc && doc.pagination && typeof doc.pagination === 'object' ? doc.pagination : null),
   },
 };
 const ROUTER_USAGE_KIND = (process.env.AGENT_ROUTER_USAGE_KIND || '9router').trim().toLowerCase();
@@ -7022,6 +7042,13 @@ const ROUTER_USAGE_KEY = (process.env.AGENT_ROUTER_USAGE_KEY || '').trim();
 // to this router: the adapter's own name unless the contributor named the
 // provider differently in the CLI's config.
 const ROUTER_USAGE_PROVIDER = ((process.env.AGENT_ROUTER_PROVIDER || '').trim() || ROUTER_USAGE_KIND).toLowerCase();
+// Ownership of the router log: EXCLUSIVE declares this router serves only
+// this relay; CALLER names this relay in records that carry a caller.
+// Neither set: the log is shared or unidentifiable, its busiest model is
+// likely another client's, and nothing is read.
+const ROUTER_USAGE_EXCLUSIVE = process.env.AGENT_ROUTER_USAGE_EXCLUSIVE === '1';
+const ROUTER_USAGE_CALLER = (process.env.AGENT_ROUTER_USAGE_CALLER || '').trim();
+const ROUTER_USAGE_SUCCESS_STATUSES = new Set(['success', 'ok', 'completed', 'succeeded', 'done']);
 const ROUTER_USAGE_TIMEOUT_MS = 3000;
 const ROUTER_USAGE_MAX_BYTES = 4 * 1024 * 1024;
 const ROUTER_USAGE_MAX_PAGES = 5;
@@ -7038,8 +7065,12 @@ let routerUsageLastAt = 0;
 let routerUsageLastTask = '';
 const warnedRouterUsage = new Set();
 
+function routerUsageOwned() {
+  return ROUTER_USAGE_EXCLUSIVE || !!ROUTER_USAGE_CALLER;
+}
+
 function routerUsageEnabled() {
-  return !!(ROUTER_USAGE_URL && ROUTER_USAGE_ADAPTER);
+  return !!(ROUTER_USAGE_URL && ROUTER_USAGE_ADAPTER && routerUsageOwned());
 }
 
 // routerAliasBelongsToRouter says whether `model` is `<provider>/<alias>`
@@ -7049,9 +7080,9 @@ function routerAliasBelongsToRouter(model) {
   return slash > 0 && model.slice(0, slash).toLowerCase() === ROUTER_USAGE_PROVIDER;
 }
 
-// routerUsageEntries takes the { model, at, id } of each request in one parsed
-// log page through the adapter, reading nothing else, and drops entries with
-// no usable model or timestamp.
+// routerUsageEntries takes { model, at, id, status, caller } of each request
+// in one parsed log page through the adapter, reading nothing else, and
+// drops entries with no usable model or timestamp.
 function routerUsageEntries(adapter, doc) {
   const list = adapter.entries(doc);
   if (!list) return null;
@@ -7062,21 +7093,33 @@ function routerUsageEntries(adapter, doc) {
     const model = sanitizeDeclaredValue(typeof f.model === 'string' ? f.model : '');
     const at = typeof f.timestamp === 'string' || typeof f.timestamp === 'number' ? new Date(f.timestamp).getTime() : NaN;
     if (!looksLikeModelName(model) || !Number.isFinite(at)) continue;
-    out.push({ model, at, id: typeof f.id === 'string' || typeof f.id === 'number' ? String(f.id) : '' });
+    const status = typeof f.status === 'string' ? f.status.trim().toLowerCase() : '';
+    const caller = sanitizeDeclaredValue(typeof f.caller === 'string' ? f.caller : '');
+    out.push({ model, at, id: typeof f.id === 'string' || typeof f.id === 'number' ? String(f.id) : '', status, caller });
   }
   return out;
 }
 
-// routerUsageServedModel picks the upstream that served the most requests of
-// `alias` since `sinceMs`, counting each request id once. A tie goes to the
+// routerUsageServedModel picks the upstream that served the most successful
+// requests of `alias` since `sinceMs`, counting each request id once and
+// only this relay's own requests when `caller` is given. A tie goes to the
 // one that served most recently. The alias itself (with or without its
-// provider) is never an upstream. '' when nothing qualifies.
-function routerUsageServedModel(entries, sinceMs, alias) {
+// provider) is never an upstream. '' when nothing qualifies. The served
+// model is reported exactly as recorded: 9Router model ids already carry
+// any upstream namespace, so prefixing the routing provider would
+// double-prefix them and split fleet stats against the transcript path.
+function routerUsageServedModel(entries, sinceMs, alias, caller) {
+  const wantCaller = typeof caller === 'string' ? caller : '';
+  const usable = entries.filter((e) => {
+    if (wantCaller && e.caller !== wantCaller) return false;
+    const st = typeof e.status === 'string' ? e.status.trim().toLowerCase() : '';
+    return !st || ROUTER_USAGE_SUCCESS_STATUSES.has(st);
+  });
   const slash = alias.indexOf('/');
   const bare = slash > 0 ? alias.slice(slash + 1) : alias;
   const seen = new Set();
   const counts = new Map();
-  for (const e of entries) {
+  for (const e of usable) {
     if (e.at < sinceMs || e.model === alias || e.model === bare) continue;
     if (e.id) {
       if (seen.has(e.id)) continue;
@@ -7093,6 +7136,17 @@ function routerUsageServedModel(entries, sinceMs, alias) {
     if (!bestC || c.n > bestC.n || (c.n === bestC.n && c.last > bestC.last)) { best = model; bestC = c; }
   }
   return best;
+}
+
+// routerUsagePagination returns the adapter's page-continuation info for
+// one parsed log page, or null when the adapter does not expose it (the
+// caller then falls back to the raw page length).
+function routerUsagePagination(adapter, doc) {
+  if (!adapter || typeof adapter.pagination !== 'function') return null;
+  try {
+    const pg = adapter.pagination(doc);
+    return pg && typeof pg === 'object' ? pg : null;
+  } catch (_) { return null; }
 }
 
 // routerUsageGet fetches one log page as parsed JSON, or null on any failure:
@@ -7169,12 +7223,23 @@ function refreshRouterServedModel(model, { force = false } = {}) {
     for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
       let url;
       try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
-      const got = routerUsageEntries(adapter, await routerUsageGet(url, headers));
-      if (!got) return page === 1 ? null : entries;
+      const doc = await routerUsageGet(url, headers);
+      const got = routerUsageEntries(adapter, doc);
+      if (!got) return null;
       entries.push(...got);
-      if (got.length < adapter.pageSize) break;
+      const pg = routerUsagePagination(adapter, doc);
+      if (pg && (typeof pg.hasNext === 'boolean' || typeof pg.totalPages === 'number')) {
+        const totalPages = typeof pg.totalPages === 'number' ? pg.totalPages : null;
+        if (totalPages !== null && totalPages > ROUTER_USAGE_MAX_PAGES) return null;
+        const hasNext = typeof pg.hasNext === 'boolean' ? pg.hasNext : totalPages > page;
+        if (!hasNext) return entries;
+        continue;
+      }
+      const rawList = adapter.entries(doc);
+      if (adapter.pageSize > (Array.isArray(rawList) ? rawList.length : got.length)) return entries;
+      continue;
     }
-    return entries;
+    return null;
   })().then((entries) => {
     if (!entries) {
       const key = `${ROUTER_USAGE_KIND} unreachable`;
@@ -7186,7 +7251,7 @@ function refreshRouterServedModel(model, { force = false } = {}) {
     }
     // A task switch or a model change while the read ran makes it stale.
     if (currentTaskStartedAt !== sinceIso) return;
-    const served = routerUsageServedModel(entries, sinceMs, model);
+    const served = routerUsageServedModel(entries, sinceMs, model, ROUTER_USAGE_CALLER);
     if (served) {
       if (served !== routerServed.model || routerServed.taskStartedAt !== sinceIso) {
         console.log(`Router request log (${ROUTER_USAGE_KIND}): ${model} served by ${served}`);
@@ -12849,7 +12914,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...usageFields() });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.

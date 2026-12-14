@@ -337,3 +337,57 @@ func SameFamily(a, b string) (same, known bool) {
 	}
 	return fa == fb, true
 }
+
+// RunFamilies is the set of vendor families one run used: a single model
+// contributes its own family, and an agy Orchestrator run contributes the
+// families of its recorded planner and executor (hivecommons/hive#23577).
+// It returns nil when the run's family cannot be known: an unknown model,
+// or an Orchestrator run whose planner or executor is unknown (including
+// no recorded pair at all, which is how a pre-recording trailer reads).
+// A mixed pair (Claude planner, Gemini executor) returns both families.
+func RunFamilies(model, planner, executor string) []string {
+	if !IsOrchestrator(model) {
+		if f := Family(model); f != Unknown {
+			return []string{f}
+		}
+		return nil
+	}
+	pf, ef := Family(planner), Family(executor)
+	if pf == Unknown || ef == Unknown {
+		return nil
+	}
+	if pf == ef {
+		return []string{pf}
+	}
+	return []string{pf, ef}
+}
+
+// RunFamily is the one family a run belongs to when plural families would
+// be guessing: the sole entry of RunFamilies, or Unknown when the run used
+// several families or its families are not known.
+func RunFamily(model, planner, executor string) string {
+	if fams := RunFamilies(model, planner, executor); len(fams) == 1 {
+		return fams[0]
+	}
+	return Unknown
+}
+
+// SameFamilyRun reports whether the run (model plus, for an Orchestrator
+// id, its recorded planner and executor) and other share a family. The
+// second result is false when either side's family is not known, so an
+// Orchestrator run with an unknown pair is "cannot say", never gemini-only,
+// while a recorded Claude planner makes a Claude reviewer same-family and
+// a pair of two Gemini models makes a Gemini reviewer same-family.
+func SameFamilyRun(model, planner, executor, other string) (same, known bool) {
+	fams := RunFamilies(model, planner, executor)
+	of := Family(other)
+	if len(fams) == 0 || of == Unknown {
+		return false, false
+	}
+	for _, f := range fams {
+		if f == of {
+			return true, true
+		}
+	}
+	return false, true
+}

@@ -158,8 +158,19 @@ blocked by an issue outside the family keeps the `dependent` rules. Without
 place in its family's stack takes precedence over stacking on the fix-main PR
 below, with one exception: while main is red and the fix-main PR qualifies, a
 family's bottom layer opens as the layer above that fix instead of on the red
-default branch, and the family's upper layers stack on it as usual. The
-comparison metrics are not built yet.
+default branch, and the family's upper layers stack on it as usual.
+
+The comparison metrics ([#22849](https://github.com/hivecommons/hive/issues/22849))
+start with two per-repository counters on the dashboard's `/metrics`
+endpoint, labelled with the repository's configured `mode` so a repo
+running stacking reads apart from one that does not:
+`hive_stacked_dispatch_total` counts dependent issues the kick planner
+promoted from held to offered as the next stack layer, and
+`hive_stack_refresh_heads_total` counts successful hive-initiated
+update-branch refreshes (refreshes an agent pushes itself are not
+counted). Both reset on restart. Open-to-merge percentiles and CI runs
+per merged PR split by stacked cohort are not built yet; the ci-cost
+report already reports those numbers per repository without the split.
 
 ### Stacking on the fix-main PR
 

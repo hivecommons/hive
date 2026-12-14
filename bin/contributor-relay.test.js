@@ -348,7 +348,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   process.env.HIVE_ISOLATION_CLASS = '';
   // #23795: the router request-log adapter is opt-in; only a test's own
   // `env` turns it on.
-  for (const k of ['AGENT_ROUTER_USAGE_URL', 'AGENT_ROUTER_USAGE_KEY', 'AGENT_ROUTER_USAGE_KIND', 'AGENT_ROUTER_PROVIDER']) delete process.env[k];
+  for (const k of ['AGENT_ROUTER_USAGE_URL', 'AGENT_ROUTER_USAGE_KEY', 'AGENT_ROUTER_USAGE_KIND', 'AGENT_ROUTER_PROVIDER', 'AGENT_ROUTER_USAGE_EXCLUSIVE', 'AGENT_ROUTER_USAGE_CALLER']) delete process.env[k];
   // #22390: the model/effort detectors read the CLI's real session dirs
   // under HOME. Pin them to an empty scratch so a developer running this
   // suite on a machine with real CLI sessions gets the same hermetic run CI
@@ -23275,11 +23275,14 @@ test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
 });
 
 // ---------------------------------------------------------------------------
-// #23795: opt-in router request-log adapter. With AGENT_ROUTER_USAGE_URL set,
-// the relay reads only model, timestamp and id from the local 9Router's
-// request log since the task started, and reports the most-used upstream as
-// resolved_model for a router_alias of that router. Off, or unreachable,
-// nothing changes.
+// #23795: opt-in router request-log adapter. With AGENT_ROUTER_USAGE_URL
+// plus ownership (AGENT_ROUTER_USAGE_EXCLUSIVE=1, or
+// AGENT_ROUTER_USAGE_CALLER=name for logs that carry a caller), the relay
+// extracts only model, timestamp, id, status and caller from the local
+// 9Router's request log since the task started, and reports the most-used
+// successful upstream as resolved_model for a router_alias of that router,
+// only when the bounded read covered the whole log. Off, unowned, or
+// unreachable, nothing changes.
 // ---------------------------------------------------------------------------
 
 const ROUTER_TASK_START = '2026-12-12T10:00:00.000Z';
@@ -23299,6 +23302,23 @@ async function startRouterLog(details) {
     seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), cookie: req.headers.cookie || '' });
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ details: Number(u.searchParams.get('page') || '1') === 1 ? details : [], pagination: { page: 1 } }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
+}
+
+// startRouterLogPages serves explicit per-page responses for the pagination
+// tests: pages maps a 1-based page number to { status, body }.
+async function startRouterLogPages(pages) {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams) });
+    const spec = pages[Number(u.searchParams.get('page') || '1')] || { status: 404, body: { error: 'no such page' } };
+    res.statusCode = spec.status || 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(spec.body || {}));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => server.close(r)) };
@@ -23330,7 +23350,7 @@ test('#23795 an enabled 9Router log reports the most-used upstream since the tas
     routerLogEntry('r0a', 'deepseek-v4', '2026-12-12T09:59:00.000Z'),
     routerLogEntry('r0b', 'deepseek-v4', '2026-12-12T09:58:00.000Z'),
   ]);
-  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_KEY: 'dash-token' });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_KEY: 'dash-token', AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
   try {
     assert.ok(!('resolved_model' in relay.modelSourceFields()), 'nothing before a task runs');
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
@@ -23377,7 +23397,7 @@ test('#23795 the most-used upstream wins over a more recent one', () => {
 
 test('#23795 the headless terminal report waits for a fresh router read and carries resolved_model', async () => {
   const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
-  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
   try {
     const task = { task_id: 'router-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
     relay.setCurrentTask(task);
@@ -23398,7 +23418,7 @@ test('#23795 the headless terminal report waits for a fresh router read and carr
 
 test('#23795 a read left over from the previous task does not block the next task\'s first read', async () => {
   const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
-  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
   try {
     relay.setCurrentTaskStartedAt('2026-12-12T09:00:00.000Z');
     const stale = relay.refreshRouterServedModel('9router/hive-free');
@@ -23433,7 +23453,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
   const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
   const closed = await startRouterLog([]);
   await closed.close();
-  const down = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: closed.url });
+  const down = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: closed.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
   try {
     down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await down.relay.refreshRouterServedModel('9router/hive-free');
@@ -23442,7 +23462,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
     teardown(down.relay);
     fs.rmSync(down.agentDir, { recursive: true, force: true });
   }
-  const other = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url }, 'other/hive-free');
+  const other = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' }, 'other/hive-free');
   try {
     other.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
@@ -23456,7 +23476,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
   }
 });
 
-test('#23795 the 9Router adapter reads no field of the log but model, timestamp and id', () => {
+test('#23795 the 9Router adapter reads no field of the log but model, timestamp, id, status and caller', () => {
   const { relay, agentDir } = loadPiRouterRelay();
   try {
     const touched = new Set();
@@ -23477,16 +23497,148 @@ test('#23795 the 9Router adapter reads no field of the log but model, timestamp 
     }, 'page');
     const got = relay.routerUsageEntries(relay.ROUTER_USAGE_ADAPTERS['9router'], doc);
     assert.deepStrictEqual(got.map(e => e.model), ['gemini-3-flash', 'deepseek-v4']);
-    assert.deepStrictEqual([...touched].sort(), ['entry.id', 'entry.model', 'entry.timestamp', 'page.details']);
+    assert.deepStrictEqual([...touched].sort(), ['entry.caller', 'entry.id', 'entry.model', 'entry.status', 'entry.timestamp', 'page.details']);
   } finally {
     teardown(relay);
     fs.rmSync(agentDir, { recursive: true, force: true });
   }
 });
 
+test('#23795 without exclusive-router or caller ownership the log is never read', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length, 0, 'a shared router log must not be read without ownership');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 caller ownership counts only this relay\'s successful requests', async () => {
+  const entry = (id, model, caller, status) => ({ id, model, timestamp: '2026-12-12T10:01:00.000Z', caller, status });
+  const log = await startRouterLog([
+    entry('o1', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o2', 'deepseek-v4', 'relay-39', 'success'),
+    entry('o3', 'deepseek-v4', 'relay-39', 'success'),
+    entry('m1', 'gemini-3-flash', 'relay-38', 'success'),
+    entry('m2', 'deepseek-v4', 'relay-38', 'error'),
+    entry('m3', 'deepseek-v4', 'relay-38', 'error'),
+  ]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'gemini-3-flash' },
+      'another relay\'s requests and this relay\'s failed attempts never win');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a configured caller the log cannot name reports nothing', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_CALLER: 'relay-38' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'ownership unknown is never guessed from a shared log');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log page that fails after the first discards the whole reading', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 500, body: { error: 'boom' } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 a log longer than the bounded read reports nothing', async () => {
+  const pages = {
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    3: { status: 200, body: { details: [routerLogEntry('r3', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 3, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    4: { status: 200, body: { details: [routerLogEntry('r4', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 4, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    5: { status: 200, body: { details: [routerLogEntry('r5', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 5, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: true, hasPrev: true } } },
+    6: { status: 200, body: { details: [routerLogEntry('r6', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 6, pageSize: 100, totalItems: 6, totalPages: 6, hasNext: false, hasPrev: true } } },
+  };
+
 // ---------------------------------------------------------------------------
+  const log = await startRouterLogPages(pages);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.strictEqual(log.seen.length > 5, false, 'the read is bounded');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+      'a window the bounded read cannot cover is never ranked');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
 // #23658: OOM kills and memory stalls in the contributor's own container.
 // ---------------------------------------------------------------------------
+
+test('#23795 a complete multi-page log ranks every page', async () => {
+  const log = await startRouterLogPages({
+    1: { status: 200, body: { details: [routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')], pagination: { page: 1, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: true, hasPrev: false } } },
+    2: { status: 200, body: { details: [routerLogEntry('r2', 'deepseek-v4', '2026-12-12T10:02:00.000Z'), routerLogEntry('r3', 'deepseek-v4', '2026-12-12T10:03:00.000Z')], pagination: { page: 2, pageSize: 100, totalItems: 3, totalPages: 2, hasNext: false, hasPrev: true } } },
+  });
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model: 'deepseek-v4' });
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('#23795 the interactive (tmux) completion carries model_source and resolved_model', async () => {
+  const log = await startRouterLog([routerLogEntry('r1', 'gemini-3-flash', '2026-12-12T10:01:00.000Z')]);
+  const { relay, agentDir } = loadPiRouterRelay({ AGENT_ROUTER_USAGE_URL: log.url, AGENT_ROUTER_USAGE_EXCLUSIVE: '1' });
+  try {
+    const task = { task_id: 'router-tmux-final', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'Router' };
+    relay.setCurrentTask(task);
+    relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
+    await relay.refreshRouterServedModel('9router/hive-free');
+    relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'no completion receipt');
+    assert.strictEqual(complete.model_source, 'router_alias');
+    assert.strictEqual(complete.resolved_model, 'gemini-3-flash');
+  } finally {
+    teardown(relay);
+    await log.close();
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
 
 const OOM_BUSY_PANE = [
   '● Running the focused tests now.',

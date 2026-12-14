@@ -66,7 +66,7 @@ func (s *HubServer) handleHubMCP(w http.ResponseWriter, r *http.Request) {
 		},
 	}, {
 		Name:        "fleet_health",
-		Description: "Report heartbeat health (agents running and stopped, quota, disk, backends) for hives the caller owns. Pass next_offset as offset to continue.",
+		Description: "Report heartbeat health (agents running and stopped, quota, disk, backends and models) for hives the caller owns. Pass next_offset as offset to continue.",
 		Schema:      offsetSchema,
 		Read: func(args map[string]any) (any, bool) {
 			return hubMCPPage(args, func() []hubMCPFleetHealth { return s.hubMCPFleetHealth(actor, user, time.Now()) })
@@ -574,6 +574,7 @@ type hubMCPAgentHealth struct {
 	Name           string `json:"name"`
 	State          string `json:"state"`
 	Backend        string `json:"backend,omitempty"`
+	Model          string `json:"model,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	Paused         bool   `json:"paused"`
 	QuotaExhausted bool   `json:"quota_exhausted"`
@@ -658,7 +659,7 @@ func (s *HubServer) hubMCPFleetHealth(actor string, user *SaaSUser, now time.Tim
 				row.Agents.NeedsLogin++
 			}
 			row.AgentDetails = append(row.AgentDetails, hubMCPAgentHealth{
-				Name: a.Name, State: a.State, Backend: a.Backend, Enabled: a.Enabled,
+				Name: a.Name, State: a.State, Backend: a.Backend, Model: a.Model, Enabled: a.Enabled,
 				Paused: a.Paused, QuotaExhausted: a.QuotaExhausted, NeedsLogin: a.NeedsLogin,
 			})
 		}

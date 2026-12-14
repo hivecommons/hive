@@ -119,7 +119,7 @@ func TestHubMCPFleetHealthOwnerOnlyAndAudit(t *testing.T) {
 		DashboardURL: "https://spoke.example.com/?token=fixture-secret", InferenceAuthError: "bearer fixture-secret rejected",
 		GitHubAppTokenError: "fixture-secret", AuditChainHead: "fixture-secret",
 		Agents: []AgentSummary{
-			{Name: "scanner", State: "running", Backend: "claude", Enabled: true, BackendAuthLastError: "token fixture-secret expired"},
+			{Name: "scanner", State: "running", Backend: "claude", Model: "claude-fixture-model", Enabled: true, BackendAuthLastError: "token fixture-secret expired"},
 			{Name: "fixer", State: "stopped", Backend: "codex", QuotaExhausted: true, PausedReason: "fixture-secret"},
 		},
 		Providers:          []crux.ProviderStatus{{Provider: "claude", AuthState: "ok", AvailabilityState: "available", Evidence: "fixture-secret"}},
@@ -189,6 +189,14 @@ func TestHubMCPFleetHealthOwnerOnlyAndAudit(t *testing.T) {
 	if agents["running"] != float64(1) || agents["stopped"] != float64(1) || agents["quota_exhausted"] != float64(1) ||
 		disk["bytes"] != float64(512) || quota["budget_limit"] != float64(100) || len(details) != 2 {
 		t.Fatalf("unexpected health row: %#v", hives[0])
+	}
+	first, _ := details[0].(map[string]any)
+	second, _ := details[1].(map[string]any)
+	if first["model"] != "claude-fixture-model" {
+		t.Fatalf("scanner should report its effective model: %#v", first)
+	}
+	if _, reported := second["model"]; reported {
+		t.Fatalf("fixer reported no model, so the field must be omitted: %#v", second)
 	}
 	if hives := post("bob", call, "fleet_health", "ok"); len(hives) != 1 || hives[0]["id"] != "bob-hive" {
 		t.Fatalf("bob should see only his hive: %#v", hives)
