@@ -1,1 +1,0 @@
-- fix(hub): a contributor socket already closing (`websocket: close sent`) when the hub answers a `ready` with `task_unavailable` — or an eval/external assignment — is now logged at INFO instead of WARN, matching the existing `task_assign` handling (#16496), so a flapping relay's repeated answers no longer file a fleet-wide `unclassified_error_repeated` self-report (#23916).
