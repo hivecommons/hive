@@ -42627,7 +42627,7 @@
           "Status"
         ],
         "summary": "Get the resolved widget skin palette",
-        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the caller's effective selection in the dashboard's own order: person (dashboard.skins.by_user, where the theme menu's quick picker writes), then device (by_device.desktop), then hive (dashboard.skins.selection), then the hive default (dashboard.skin, else the dashboard.theme mapping). A widget token or Linux widget key is a credential, not a person, so the viewer is the record's creator - the owner who minted it - and a widget that follows the dashboard shows the same look the owner sees after a quick skin pick. A pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the read-only widget operations only. Every widget read response (this one, the summary and the focused panels) also carries the followed look's digest in the X-Hive-Skin-Digest header, so a widget can refresh its cached palette as soon as the selection changes instead of waiting out its cache TTL.",
         "parameters": [
           {
             "name": "target",
@@ -42661,6 +42661,14 @@
         "responses": {
           "200": {
             "description": "Widget skin",
+            "headers": {
+              "X-Hive-Skin-Digest": {
+                "description": "Digest of the look a following widget renders. The widget caches the palette and re-reads it when this digest changes, with a 60-second staleness bound.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

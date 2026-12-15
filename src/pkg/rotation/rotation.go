@@ -424,6 +424,12 @@ type claudeUsageResponse struct {
 	// (claudeLimit). A window whose kind or percent is unreadable still makes
 	// the reading unknown: it may be the binding one.
 	Limits []json.RawMessage `json:"limits"`
+	// FiveHour and SevenDay are the top-level window objects the response
+	// carries beside `limits` ({"utilization": 37.0, "resets_at": "..."}).
+	// They are read only when no limits window carries a percent
+	// (claudeUtilizationWindows, hivecommons/hive#23923).
+	FiveHour json.RawMessage `json:"five_hour"`
+	SevenDay json.RawMessage `json:"seven_day"`
 	// Spend and ExtraUsage stay raw here and are decoded on their own
 	// (claudeExtraUsage), so an unexpected shape there can never fail the
 	// limits reading.
@@ -790,48 +796,107 @@ func mergeClaudeOAuth(raw []byte, fresh *claude.OAuthTokens) ([]byte, error) {
 	return json.MarshalIndent(top, "", "  ")
 }
 
+// claudeResetTime decodes a window's optional reset time. An unexpected shape
+// yields nil rather than an error: it only decorates a window.
+func claudeResetTime(raw json.RawMessage) *time.Time {
+	var t time.Time
+	if len(raw) == 0 || json.Unmarshal(raw, &t) != nil || t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
 // claudeWindowDecor decodes the optional reset time and scope of a window. An
 // unexpected shape yields nil rather than an error: they only decorate a window.
 func claudeWindowDecor(l claudeLimit) (*time.Time, *claudeUsageScope) {
-	var resetsAt *time.Time
-	var t time.Time
-	if len(l.ResetsAt) > 0 && json.Unmarshal(l.ResetsAt, &t) == nil && !t.IsZero() {
-		resetsAt = &t
-	}
 	var scope *claudeUsageScope
 	var sc claudeUsageScope
 	if len(l.Scope) > 0 && json.Unmarshal(l.Scope, &sc) == nil {
 		scope = &sc
 	}
-	return resetsAt, scope
+	return claudeResetTime(l.ResetsAt), scope
 }
 
 // claudeHeadroom builds a normalized reading from an `/api/oauth/usage` payload
 // (kubestellar/hive#6965).
 //
+// The `limits` array is the primary source. When none of its windows carries a
+// percent, the top-level `five_hour` / `seven_day` utilization objects are read
+// instead: some accounts answer that way (hivecommons/hive#23923).
+//
 // Like codexHeadroom, it reports an error rather than a permissive reading
 // whenever the payload carries no window it recognizes — an empty `limits`
-// array, or a schema that has moved on so nothing carries a percent. That must
-// surface as unknown so the caller enters the configured unknown-data
-// behaviour: a guard that silently reports full headroom off an unrecognized
-// schema is worse than no guard, because it manufactures confidence that Hive
-// will stop in time (#6833). Before this the same input returned a confident
-// 100%-remaining, healthy reading.
+// array with no top-level utilization, or a schema that has moved on so nothing
+// carries a percent. That must surface as unknown so the caller enters the
+// configured unknown-data behaviour: a guard that silently reports full
+// headroom off an unrecognized schema is worse than no guard, because it
+// manufactures confidence that Hive will stop in time (#6833). Before this the
+// same input returned a confident 100%-remaining, healthy reading. The error
+// then carries the response's shape (key names and JSON types, never values),
+// so the report says what came back.
 func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, error) {
 	var parsed claudeUsageResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, err)
 	}
+	limits, unreadable := claudeLimitWindows(parsed.Limits)
+	if len(limits) == 0 && len(unreadable) == 0 {
+		limits, unreadable = claudeUtilizationWindows(parsed.FiveHour, parsed.SevenDay)
+	}
+	if len(unreadable) > 0 {
+		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d usage window(s) had an unreadable kind, percent or utilization, so the binding limit is unknown (%s)", len(unreadable), strings.Join(unreadable, "; ")))
+	}
+	if len(limits) == 0 {
+		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: no window carried a percent or utilization (unrecognized schema); response shape %s", claudeUsageShape(body)))
+	}
+	used, resetAt := claudeBindingWindow(limits)
+	extra := claudeExtraUsage(parsed.Spend, parsed.ExtraUsage)
+	h := Headroom{
+		Provider:     provider,
+		Available:    used < thresholdPct,
+		PctRemaining: fullPct - used,
+		ResetAt:      resetAt,
+		Limits:       limits,
+		ExtraUsage:   extra,
+	}
+	if extra != nil && extra.Enabled != nil {
+		// Display only: whether usage credits would cover a plan limit.
+		// Nothing here turns them on or spends them.
+		enabled := *extra.Enabled
+		h.PaidCreditsAvailable = &enabled
+	}
+	return h, nil
+}
+
+// claudeBindingWindow returns the percent used of the most-used window and
+// its reset time: reporting a roomier window would let an exhausted one pass
+// unnoticed.
+func claudeBindingWindow(limits []LimitWindow) (int, time.Time) {
 	used := 0
 	var resetAt time.Time
-	limits := make([]LimitWindow, 0, len(parsed.Limits))
+	for _, w := range limits {
+		if w.PercentUsed > used {
+			used = w.PercentUsed
+			if !w.ResetAt.IsZero() {
+				resetAt = w.ResetAt
+			}
+		}
+	}
+	return used, resetAt
+}
+
+// claudeLimitWindows reads the response's `limits` array. It returns the
+// windows that carry a percent, and a description of each window whose kind or
+// percent is unreadable.
+func claudeLimitWindows(rawLimits []json.RawMessage) ([]LimitWindow, []string) {
+	limits := make([]LimitWindow, 0, len(rawLimits))
 	var unreadable []string
-	for i, rawLimit := range parsed.Limits {
+	for i, rawLimit := range rawLimits {
 		var l claudeLimit
 		if err := json.Unmarshal(rawLimit, &l); err != nil {
 			// A window whose kind or percent is not the expected type may be
-			// the binding one, so it cannot be silently dropped: the reading
-			// becomes unknown below rather than confidently healthy (#6833).
+			// the binding one, so it cannot be silently dropped: claudeHeadroom
+			// reports the reading unknown rather than confidently healthy (#6833).
 			// The decode error names the offending field and the expected
 			// type (never the value), so a report can say which one moved.
 			unreadable = append(unreadable, fmt.Sprintf("window %d: %v", i, err))
@@ -869,37 +934,8 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 			lw.Scope = map[string]string{"model": model}
 		}
 		limits = append(limits, lw)
-		// The binding window is the most-used one; reporting a roomier window
-		// would let an exhausted one pass unnoticed.
-		if pct > used {
-			used = pct
-			if resetsAt != nil {
-				resetAt = *resetsAt
-			}
-		}
 	}
-	if len(unreadable) > 0 {
-		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, fmt.Errorf("claude usage: %d limit window(s) had an unreadable kind or percent, so the binding limit is unknown (%s)", len(unreadable), strings.Join(unreadable, "; ")))
-	}
-	if len(limits) == 0 {
-		return Headroom{}, withCause(ProbeCauseUnrecognizedSchema, errors.New("claude usage: no limit window carried a percent (unrecognized schema)"))
-	}
-	extra := claudeExtraUsage(parsed.Spend, parsed.ExtraUsage)
-	h := Headroom{
-		Provider:     provider,
-		Available:    used < thresholdPct,
-		PctRemaining: fullPct - used,
-		ResetAt:      resetAt,
-		Limits:       limits,
-		ExtraUsage:   extra,
-	}
-	if extra != nil && extra.Enabled != nil {
-		// Display only: whether usage credits would cover a plan limit.
-		// Nothing here turns them on or spends them.
-		enabled := *extra.Enabled
-		h.PaidCreditsAvailable = &enabled
-	}
-	return h, nil
+	return limits, unreadable
 }
 
 func normalizeLimitKind(kind string) string {

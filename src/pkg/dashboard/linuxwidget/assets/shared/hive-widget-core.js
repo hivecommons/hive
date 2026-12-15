@@ -33,8 +33,12 @@ var HiveWidgetCore = (function () {
   var CUSTOMERS_PATH = "/api/widget/customers";
   var GOVERNOR_PATH = "/api/widget/governor";
 
-  // The skin is re-read at most every 10 minutes, like the macOS widgets.
-  var SKIN_REFRESH_MS = 600000;
+  // The staleness bound for the cached skin, like the macOS widgets: a
+  // palette older than this is re-read on the next poll even when nothing
+  // says it changed. It is also the whole refresh policy for a pinned skin
+  // and for a hive that sends no digest header. skinDue() follows a changed
+  // digest immediately, so this is the worst case, not the normal path.
+  var SKIN_REFRESH_MS = 60000;
 
   var BUDGET_WARN_PCT = 85;
   var BUDGET_SAFE_PCT = 50;
@@ -743,6 +747,27 @@ var HiveWidgetCore = (function () {
     });
   }
 
+  // skinDigest is the digest a cached skin response was built from.
+  function skinDigest(spec) {
+    return spec && typeof spec === "object" && typeof spec.digest === "string" ? spec.digest : "";
+  }
+
+  // skinDue reports whether the skin must be re-read now (#22969 S-51):
+  //   - nothing is cached yet, or
+  //   - the widget follows the hive (skinMode "follow" or unset) and the
+  //     digest the data response reported (X-Hive-Skin-Digest, read by the
+  //     host into liveDigest) differs from the cached one, so an owner's new
+  //     skin pick lands on this poll instead of after the TTL, or
+  //   - the cached palette is older than SKIN_REFRESH_MS (the 60 s staleness
+  //     bound, which also covers a pinned skin and a hive with no header).
+  // A pinned skin is never compared: the widget asked for that look, not the
+  // one the hive's selection names.
+  function skinDue(now, fetchedAt, liveDigest, cachedDigest, skinMode) {
+    if (!fetchedAt) return true;
+    if ((!skinMode || skinMode === "follow") && liveDigest && liveDigest !== cachedDigest) return true;
+    return now - fetchedAt >= SKIN_REFRESH_MS;
+  }
+
   // skinPath is the skin request for a target: follow mode reads the hive's
   // current look, anything else pins that skin.
   function skinPath(target, skinMode) {
@@ -786,6 +811,8 @@ var HiveWidgetCore = (function () {
     governorStatus: governorStatus,
     card: cardFor,
     skinPath: skinPath,
+    skinDigest: skinDigest,
+    skinDue: skinDue,
     dataPaths: dataPaths
   };
 })();

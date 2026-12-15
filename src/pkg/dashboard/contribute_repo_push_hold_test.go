@@ -102,7 +102,10 @@ func TestContributorForkPushFailure_Evidence(t *testing.T) {
 		"git push rejected: refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without workflow scope",
 		"git push failed: refusing to allow a Personal Access Token to create or update workflow `.github/workflows/build.yml` without `workflow` scope",
 		"could not push to my fork: token lacks workflow scope",
-		"push to fork user/repo\nrejected: token lacks\nworkflow scope"} {
+		"push to fork user/repo\nrejected: token lacks\nworkflow scope",
+		// git's own output, with no sentence of the agent's around it
+		// (hivecommons/hive#23927): GitHub's refusal is evidence on its own.
+		"! [remote rejected] fix/563 -> fix/563 (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/actionlint.yml` without `workflow` scope)"} {
 		if got := classifyContributorForkPushFailure(reason, "myorg/repo"); got != forkPushScopeBacked {
 			t.Errorf("want scope-backed evidence, got %d for %q", got, reason)
 		}

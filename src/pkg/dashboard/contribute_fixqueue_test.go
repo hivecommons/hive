@@ -173,7 +173,7 @@ func TestFixQueueNudgeIdleRelayDispatchesAtBoundary(t *testing.T) {
 	if out := hub.Nudge(context.Background(), n); out.Mode != "queued" {
 		t.Fatalf("second nudge while the first fix runs = %+v, want queued", out)
 	}
-	if !hub.completeFixTask(alice, first) {
+	if !hub.completeFixTask(alice, first, "") {
 		t.Fatal("completeFixTask should settle alice's fix")
 	}
 	if m := (*got)[len(*got)-1]; m.FixPRs[0].Number != 2 || m.Mode != string(fixqueue.ModeBoundary) {
@@ -204,7 +204,7 @@ func TestFixQueueCompleteRefillsAndResolveRemoves(t *testing.T) {
 		t.Fatalf("refill dispatch expected, got %d", len(*got))
 	}
 	// An unknown task id is not a fix task.
-	if hub.completeFixTask(c, "nope") {
+	if hub.completeFixTask(c, "nope", "") {
 		t.Fatal("unknown task must not be treated as a fix task")
 	}
 	// Resolve (PR left 072) removes the queued one without a dispatch.
@@ -268,7 +268,7 @@ func TestFixQueueBoundaryServesFixesBeforeIssues(t *testing.T) {
 		id = k
 	}
 	c.mu.Unlock()
-	if !hub.completeFixTask(c, id) {
+	if !hub.completeFixTask(c, id, "") {
 		t.Fatal("boundary fix should settle")
 	}
 	if st := hub.FixQueueStatus("carol"); st.InFlight != 1 || st.Queued != 0 {
@@ -571,7 +571,7 @@ func TestFixTaskCompleteRecordsActivityAndAuditOnce(t *testing.T) {
 
 			s := &wsSession{h: hub, contributor: c}
 			s.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: taskID})
-			if hub.completeFixTask(c, taskID) {
+			if hub.completeFixTask(c, taskID, "") {
 				t.Fatal("a settled fix task must not settle again")
 			}
 
@@ -665,10 +665,10 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 		t.Fatal("unknown task must not read as held for complete")
 	}
 
-	if !hub.completeFixTask(c2, taskID) {
+	if !hub.completeFixTask(c2, taskID, "") {
 		t.Fatal("completeFixTask must settle the scheduler-only fix")
 	}
-	if hub.completeFixTask(c2, taskID) {
+	if hub.completeFixTask(c2, taskID, "") {
 		t.Fatal("a settled scheduler-only fix must not settle again")
 	}
 	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 || st.Queued != 0 {

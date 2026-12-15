@@ -1,0 +1,1 @@
+- **A hub heartbeat collect timeout now tells a busy agent manager apart from slow tmux probes.** Reading the agent list is its own timed section (`agent_statuses`), so the spoke's `collect budget exceeded — slowest collectors …` log names it separately from the per-agent probes in `agents`. ([#23999](https://github.com/hivecommons/hive/issues/23999))

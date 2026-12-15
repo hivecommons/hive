@@ -1,0 +1,1 @@
+- A pull request whose current head carries a trusted person's `CHANGES_REQUESTED` review is now shown as Blocked -> Author to update the PR instead of Needs a person -> Approve: the author's push is the next move, and the Approve band returns once a new head is pushed (cited evidence: [#23981](https://github.com/hivecommons/hive/issues/23981)).

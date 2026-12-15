@@ -24,6 +24,10 @@ PlasmoidItem {
     property var results: ({})
     property var skinSpec: null
     property real skinFetchedAt: 0
+    // The digest the last data response reported (X-Hive-Skin-Digest): a
+    // change means the owner picked another skin, so the palette is re-read
+    // on this poll instead of after the TTL.
+    property string liveSkinDigest: ""
     // Plasma's colour scheme decides light or dark: a dark window background
     // picks the skin's dark palette.
     readonly property bool preferDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
@@ -68,6 +72,10 @@ PlasmoidItem {
                     body = null;
                 }
             }
+            var digest = xhr.getResponseHeader("X-Hive-Skin-Digest");
+            if (digest) {
+                root.liveSkinDigest = digest;
+            }
             done(xhr.status, body);
         };
         xhr.open("GET", Cfg.HIVE_URL + path);
@@ -89,7 +97,7 @@ PlasmoidItem {
             });
         });
         var now = Date.now();
-        if (now - skinFetchedAt >= core.SKIN_REFRESH_MS) {
+        if (core.skinDue(now, skinFetchedAt, liveSkinDigest, core.skinDigest(skinSpec), Cfg.SKIN_MODE)) {
             skinFetchedAt = now;
             request(core.skinPath(Cfg.TARGET, Cfg.SKIN_MODE), function (code, body) {
                 // A refused or failed skin read drops back to the plain palette.

@@ -96,6 +96,7 @@ func stampResult(t *testing.T, reqPath string) IssueResponse {
 func TestIssueRequestWatcher_StampsConsolidateOnDecomposedRoot(t *testing.T) {
 	srv, created, _, patched := bundleStampServer(t, "RFC: three parts of one feature.")
 	c := issueTestClient(t, srv.URL)
+	c.SetIssueClaimLedger(claimedByAgent("scanner"))
 	dir := withIssueDir(t)
 
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
@@ -137,6 +138,7 @@ func TestIssueRequestWatcher_SecondChildDoesNotRestamp(t *testing.T) {
 	rootBody := "RFC: three parts of one feature.\n\n<!-- hive:bundle consolidate -->"
 	srv, created, _, patched := bundleStampServer(t, rootBody)
 	c := issueTestClient(t, srv.URL)
+	c.SetIssueClaimLedger(claimedByAgent("scanner"))
 	dir := withIssueDir(t)
 
 	_, err := WriteIssueRequest(dir, IssueRequest{
@@ -165,6 +167,7 @@ func TestIssueRequestWatcher_SeparateInstructionStampsSeparate(t *testing.T) {
 		t.Run(instruction, func(t *testing.T) {
 			srv, created, _, patched := bundleStampServer(t, "RFC: deliberately parallel concerns.")
 			c := issueTestClient(t, srv.URL)
+			c.SetIssueClaimLedger(claimedByAgent("scanner"))
 			dir := withIssueDir(t)
 
 			reqPath, err := WriteIssueRequest(dir, IssueRequest{
@@ -202,6 +205,7 @@ func TestIssueRequestWatcher_ExplicitSeparateFlipsEarlierStamp(t *testing.T) {
 	rootBody := "RFC: three parts.\n\n<!-- hive:bundle consolidate -->"
 	srv, created, _, patched := bundleStampServer(t, rootBody)
 	c := issueTestClient(t, srv.URL)
+	c.SetIssueClaimLedger(claimedByAgent("scanner"))
 	dir := withIssueDir(t)
 
 	_, err := WriteIssueRequest(dir, IssueRequest{
@@ -242,6 +246,7 @@ func TestIssueRequestWatcher_DefaultStampSkipsRuledRoot(t *testing.T) {
 		t.Run(rootBody, func(t *testing.T) {
 			srv, created, _, patched := bundleStampServer(t, rootBody)
 			c := issueTestClient(t, srv.URL)
+			c.SetIssueClaimLedger(claimedByAgent("scanner"))
 			dir := withIssueDir(t)
 
 			reqPath, err := WriteIssueRequest(dir, IssueRequest{

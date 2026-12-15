@@ -1,1 +1,0 @@
-- Knuckle Overview now shows Claude subscription usage when a usage window's reset time or scope has an unexpected shape, instead of reporting no reading. A window whose kind or percent is unreadable still reports the reading as unknown, since it may be the binding limit.
