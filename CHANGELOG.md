@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.228.3)
+
+### Fixed
+
+- A relay that a hive refuses for its model or reasoning effort no longer exits into an immediate supervisor restart: it stays up, keeps the reason on screen and retries that hive after 1 minute, doubling up to 30 minutes. The hive now folds repeated refusals from one contributor, session, model and backend into one `relay_rejected` audit row per minute with a `count`, and the row names the refused model, backend and session, so a looping older relay can no longer flood the audit log ([#24183](https://github.com/hivecommons/hive/issues/24183)).
+- The contributor Model Filter now checks the model a connected relay names on each `ready`, not only at connect: a relay that moves to a model the hive refuses (through `AGENT_MODEL_ROTATION` or a model switch in its CLI) gets no work, and is told which models are accepted, until it reports an accepted one. With `AGENT_MODEL_ROTATION` the relay picks the next model before asking for work, so the checked model is the one the task runs on, and skips entries the hive refuses ([#24191](https://github.com/hivecommons/hive/issues/24191)).
+- Hive no longer auto-closes a consolidated bundle root (`<!-- hive:bundle consolidate -->`) when every sub-issue is closed and the root is listed only as a work-detail row, for example while someone has claimed it. The bundle directive is now carried on work-detail rows the way the Spek umbrella fact is, so the root still closes only through its own PR or by a person ([#24210](https://github.com/hivecommons/hive/issues/24210)).
+
 ## 2026-12-15 (v6.228.2)
 
 ### Fixed
