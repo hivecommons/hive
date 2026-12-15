@@ -2136,9 +2136,9 @@ Source:   https://github.com/hivecommons/colony/blob/v0.4.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/hivecommons/crux
-Version:  v0.4.1-0.20261215011617-17c6db788b45
+Version:  v0.5.1-0.20261215021342-9ebeb2784ef5
 License:  Apache-2.0
-Source:   https://github.com/hivecommons/crux/blob/17c6db788b45/LICENSE
+Source:   https://github.com/hivecommons/crux/blob/9ebeb2784ef5/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
