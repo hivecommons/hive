@@ -62,8 +62,9 @@ dashboard's **Linux widgets** dialog, which creates a new key.
    all seven), the skin mode (follow the hive's look, or pin the current skin)
    and, optionally, a key name and a hive label. The label (default: the
    hive's name, shortened) is shown small in each card header, in the tooltip,
-   in the Plasma widget title and in the GNOME indicator name, so widgets from
-   several hives are easy to tell apart.
+   in the Plasma widget title and in the GNOME indicator name. The widget's
+   name in Plasma's **Add Widgets** picker and GNOME's **Extensions** app also
+   includes the label, for example **Hive Status (knuckle)**.
 3. Choose **Create keys + commands**. Each widget gets its own key and one
    install command. **Copy install command** copies it; **Show command** opens
    it in the in-app viewer; **Files** shows the package files for review.
@@ -73,6 +74,13 @@ dashboard's **Linux widgets** dialog, which creates a new key.
 The command is self-contained: it decodes the widget package embedded in it to
 a temporary file, hands that file to the desktop's own install tool, and
 deletes the temporary file.
+
+You can install the same widget from several hives side by side. Re-exporting
+from the same hive upgrades its package in place, even if you change the
+label. The package ID includes a short slug based on the dashboard origin
+(`dashboard.public_url`, then `hub.dashboard_url`, or the address used to
+export when neither is set). If neither is set, use the same dashboard
+address when re-exporting so it upgrades the installation you expect.
 
 ### KDE Plasma 6
 
@@ -87,11 +95,11 @@ To remove a KDE widget, remove it from the desktop or panel, then uninstall the
 package:
 
 ```bash
-kpackagetool6 -t Plasma/Applet -r org.hivecommons.hive.<widget>
+kpackagetool6 -t Plasma/Applet -r 'org.hivecommons.hive.<hive-slug>.<widget>'
 ```
 
-where `<widget>` is one of `hive-status`, `activity`, `activity-detail`,
-`contributors`, `cost`, `customers`, `governor`.
+Use the exact ID in the install command. `<widget>` is one of `hive-status`,
+`activity`, `activity-detail`, `contributors`, `cost`, `customers`, `governor`.
 
 ### GNOME Shell 45 or later
 
@@ -100,7 +108,7 @@ indicator**: the bar shows a coloured dot (green when live, red when offline)
 and one headline, and clicking it opens the full widget card in a dropdown.
 
 The command runs `gnome-extensions install --force` and then
-`gnome-extensions enable hive-<widget>@hivecommons.org`. GNOME Shell loads a
+`gnome-extensions enable 'hive-<hive-slug>-<widget>@hivecommons.org'`. GNOME Shell loads a
 newly installed extension only at the next session on Wayland, so if the
 command says so, **log out and back in**, then run the printed
 `gnome-extensions enable …` line (or enable it in the *Extensions* app). On
@@ -108,21 +116,40 @@ X11 you can instead restart the Shell with Alt+F2, `r`, Enter.
 
 **Card opacity (GNOME).** Each GNOME widget has its own preferences page
 (*Extensions* app → the widget → *Settings*, or
-`gnome-extensions prefs hive-<widget>@hivecommons.org`) with a **Card
+`gnome-extensions prefs 'hive-<hive-slug>-<widget>@hivecommons.org'`) with a **Card
 opacity** choice from 100% (solid, the default) down to 40% in steps of 10,
 the same steps as the KDE card. Below 100% the card background becomes
 translucent and the widget's own dropdown drops the Shell's opaque menu
 background, border and padding, so the desktop shows through; no other Shell
 menu changes. 40% is the readability floor, and below 80% the card's text gets
-a soft shadow. The setting is stored per widget in GSettings
-(`org.gnome.shell.extensions.hive-<widget>`, key `card-opacity`) and applies
+a soft shadow. The setting is stored per hive and widget in GSettings
+(`org.gnome.shell.extensions.hive-<hive-slug>-<widget>`, key `card-opacity`) and applies
 at once, without exporting the widget again.
 
-To remove a GNOME widget:
+To remove a GNOME widget, use the exact UUID from the install command:
 
 ```bash
-gnome-extensions uninstall hive-<widget>@hivecommons.org
+gnome-extensions uninstall 'hive-<hive-slug>-<widget>@hivecommons.org'
 ```
+
+### Replace widgets installed before multi-hive support
+
+Existing widgets with IDs that contain no hive slug keep working. To migrate,
+export and install the new package first, add it to the Plasma desktop or
+enable it in GNOME, and confirm it shows the right hive. Then remove the old
+card from the Plasma desktop or panel and uninstall the old package with the
+command for your desktop (replace `<widget>` with its name, such as `cost`):
+
+```bash
+# KDE Plasma
+kpackagetool6 -t Plasma/Applet -r 'org.hivecommons.hive.<widget>'
+# GNOME
+gnome-extensions uninstall 'hive-<widget>@hivecommons.org'
+```
+
+Set the old card's appearance again on the new widget if you customized it;
+the new package does not inherit the old settings. You can revoke the old
+widget key once no remaining widget uses it.
 
 ### Install by API
 
