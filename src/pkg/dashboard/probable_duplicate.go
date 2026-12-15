@@ -5,9 +5,9 @@ import "github.com/hivecommons/hive/pkg/modelfamily"
 // Probable-duplicate model rows (hivecommons/hive#24041).
 //
 // Canonical folds the spellings that can be proved to name one model
-// (case, provider prefix, trailing punctuation, quantization suffix). A
-// spelling that merely dropped a segment — "ornith-1.5-35b" for
-// "ornith-1.5-35b-a3b" — cannot be folded safely, because the dropped
+// (case, provider prefix, trailing full stop, quantization suffix). A
+// spelling that merely dropped a parameter-count segment — "ornith-1.5-35b"
+// for "ornith-1.5-35b-a3b" — cannot be folded safely, because the dropped
 // segment may be architecture. Such a row is named a probable duplicate
 // of the stronger row instead of ranking as its own model: its counts stay
 // separate (nothing is merged on a guess) but it leaves the ranked list.

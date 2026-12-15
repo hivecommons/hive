@@ -143,12 +143,15 @@ func StripQuantSuffix(id string) string {
 }
 
 // ProbableDuplicateOf reports whether child reads as parent with one or two
-// segments dropped: the same family and second segment, and child's
-// segments a proper subsequence of parent's ("ornith-1.5-35b" for
-// "ornith-1.5-35b-a3b", hivecommons/hive#24041). The dropped segment may be
-// architecture (a3b is active-parameter count), so this never folds the two
-// ids together — it only names the suspicion, for callers to show instead
-// of ranking the shorter spelling as its own model.
+// parameter-count segments dropped: the same family and second segment, and
+// child's segments a proper subsequence of parent's where every segment
+// parent adds is a parameter count ("ornith-1.5-35b" for "ornith-1.5-35b-a3b",
+// hivecommons/hive#24041). That segment may be architecture (a3b is the
+// active-parameter count), so this never folds the two ids together — it only
+// names the suspicion, for callers to show instead of ranking the shorter
+// spelling as its own model. A dropped segment of any other shape ("-pro",
+// "-max") names a different model, so "gpt-6.2-sol" is not a probable
+// duplicate of "gpt-6.2-sol-pro".
 func ProbableDuplicateOf(child, parent string) bool {
 	c, p := Canonical(child), Canonical(parent)
 	if c == Unknown || p == Unknown || c == p {
@@ -165,9 +168,25 @@ func ProbableDuplicateOf(child, parent string) bool {
 	for _, seg := range ps {
 		if j < len(cs) && seg == cs[j] {
 			j++
+			continue
+		}
+		if !isParamCountSegment(seg) {
+			return false
 		}
 	}
 	return j == len(cs)
+}
+
+// isParamCountSegment reports whether p is a parameter-count segment: a total
+// ("35b", "1.5b") or active ("a3b") size in billions.
+func isParamCountSegment(p string) bool {
+	p = strings.TrimPrefix(p, "a")
+	n, ok := strings.CutSuffix(p, "b")
+	if !ok {
+		return false
+	}
+	whole, frac, dotted := strings.Cut(n, ".")
+	return allDigits(whole) && (!dotted || allDigits(frac))
 }
 
 // stripTierSuffix drops a trailing tierSuffixes segment from a canonical id

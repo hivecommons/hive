@@ -81,7 +81,12 @@ func TestProbableDuplicateOf(t *testing.T) {
 		// are not duplicates.
 		{"ornith-1.5-35b-a3b", "ornith-1.5-35b-a3b-gguf", false},
 		{"ornith-1.5-35b-a3b", "ornith-1.5-35b", false},
-		{"gpt-6.2-sol", "gpt-6.2-sol-pro", true},
+		// Only a parameter-count segment may be the one dropped: a missing
+		// "-pro" or "-max" is a different model, ranked on its own.
+		{"gpt-6.2-sol", "gpt-6.2-sol-pro", false},
+		{"gpt-5.1-codex", "gpt-5.1-codex-max", false},
+		{"qwen4-coder-30b", "qwen4-coder-30b-a3b-instruct", false},
+		{"qwen4-coder-instruct", "qwen4-coder-1.5b-instruct", true},
 		{"gpt-6.2-sol", "gpt-6.3-sol", false},
 		{"claude-opus-5.5", "claude-sonnet-5.5", false},
 		{"", "ornith-1.5-35b-a3b", false},
