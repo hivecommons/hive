@@ -1713,6 +1713,14 @@ type ContributeWSHub struct {
 	// upgrade path and from deferred cleanup, and must never contend with or
 	// re-enter h.mu.
 	pendingConns atomic.Int64
+	// draining is set when DrainForShutdown starts and never cleared: the
+	// process is exiting (hivecommons/hive#24088). From then on HandleWS
+	// refuses new upgrades and a handshake already in flight is refused at
+	// registration, so a relay that reconnects into this pod while the Service
+	// still routes to it retries instead of attaching to a hub that is about to
+	// drop it again without a close frame. Atomic so the upgrade path reads it
+	// without h.mu; registration reads it under h.mu (see handleAuthResponse).
+	draining atomic.Bool
 	// lastRelayConnectNanos is when a relay last completed authentication;
 	// the relay_audit_coverage posture check reads it.
 	lastRelayConnectNanos atomic.Int64
@@ -3303,11 +3311,28 @@ func (h *ContributeWSHub) SetContributorTrustTier(contributorID, tier string) {
 
 const maxWSConnections = 50
 
+// wsDrainRetryAfterSeconds is the Retry-After a draining hub sends with its 503
+// refusal. The replacement pod is already Ready (maxSurge=1/maxUnavailable=0);
+// what the relay waits out is the Service still routing to this terminating
+// pod until its endpoint is withdrawn, which takes seconds.
+const wsDrainRetryAfterSeconds = "5"
+
 func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	// Counted from the first instruction so a drain (h.handlers.Wait) covers
 	// every deferred write this handler can make — see the field comment.
 	h.handlers.Add(1)
 	defer h.handlers.Done()
+	// hivecommons/hive#24088: once the shutdown drain has started, this pod is
+	// exiting. Upgrading a reconnect here would authenticate a relay only to
+	// drop it again moments later with no close frame and no
+	// relay_disconnected row, so refuse before the handshake and let the relay
+	// retry into the replacement pod.
+	if h.draining.Load() {
+		h.logger.Info("[contribute-ws] refused connection: hub is shutting down")
+		w.Header().Set("Retry-After", wsDrainRetryAfterSeconds)
+		http.Error(w, "hub is shutting down; reconnect shortly", http.StatusServiceUnavailable)
+		return
+	}
 	// SECURITY (audit F9, CWE-770): the cap must count sockets that are still
 	// authenticating, not just authenticated ones.
 	//
@@ -4007,7 +4032,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"client_version", declared.RelayProtocolVersion, "hub_version", contributorProtocolVersion)
 	}
 
-	s.contributor = &ContributorConnection{
+	contributor := &ContributorConnection{
 		ws:                    s.conn,
 		connID:                s.connID,
 		profile:               profile,
@@ -4040,9 +4065,25 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// and the total never dips (which would briefly let the cap be
 	// exceeded) nor double-counts (which would halve it). The deferred
 	// Add(-1) in HandleWS is disarmed by this flag.
+	//
+	// hivecommons/hive#24088: a socket that upgraded before the shutdown
+	// drain but authenticates after it is not in the drain's snapshot, so it
+	// is refused here with the drain's own close. The flag is read under
+	// h.mu, and DrainForShutdown sets it before taking h.mu for its
+	// snapshot, so every registration is either in that snapshot or sees the
+	// flag. s.contributor stays nil on refusal, so releaseOnDisconnect has no
+	// relay to release or audit.
 	h.mu.Lock()
-	h.connections[s.connID] = s.contributor
+	if h.draining.Load() {
+		h.mu.Unlock()
+		h.logger.Info("[contribute-ws] refused authentication: hub is shutting down",
+			"id", s.connID, "username", profile.GitHubUsername)
+		closeWithReason(s.conn, websocket.CloseServiceRestart, wsDrainReason)
+		return true
+	}
+	h.connections[s.connID] = contributor
 	h.mu.Unlock()
+	s.contributor = contributor
 	if !s.pendingReleased {
 		s.pendingReleased = true
 		h.pendingConns.Add(-1)
@@ -7247,6 +7288,11 @@ const wsDrainBudget = 2 * time.Second
 // already-serving hub, instead of discovering the corpse by read error or
 // missed pong seconds later.
 //
+// The drain also marks the hub draining (hivecommons/hive#24088): the Service
+// can route a fast reconnect back to this terminating pod, and without the
+// flag it was upgraded and authenticated here, then dropped a second time
+// when the process exited. HandleWS and registration refuse once it is set.
+//
 // Locking follows cleanupLoop exactly: snapshot the sockets under h.mu, then
 // close OUTSIDE it. Closing under the lock would hold the hub-wide mutex for up
 // to wsCloseFrameDeadline per wedged peer, serially. Connections are NOT
@@ -7260,6 +7306,10 @@ func (h *ContributeWSHub) DrainForShutdown() int {
 	if h == nil {
 		return 0
 	}
+	// Set BEFORE the snapshot below takes h.mu: registration checks the flag
+	// under h.mu, so a relay registering concurrently either lands in the
+	// snapshot and is drained, or sees the flag and is refused.
+	h.draining.Store(true)
 
 	var conns []*websocket.Conn
 	h.mu.RLock()

@@ -762,6 +762,9 @@ type Server struct {
 	servingAt      time.Time
 	listenerBound  bool
 	listenerReason string
+	// shuttingDown is set once by MarkShuttingDown and never cleared: the
+	// process is exiting, so readiness stays closed whatever else reopens.
+	shuttingDown bool
 
 	githubAppMu         sync.RWMutex
 	githubConfigMu      sync.Mutex
