@@ -260,6 +260,16 @@
     .avatar-menu-layout-action { padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+    /* View (experience) tier: three fixed options in one segmented row. The
+       group keeps the row on one line even in the narrow popover; each option
+       shares the width equally and the selected one is filled. */
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
+    .xp-tier-segmented { display: flex; gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+    .xp-tier-option { flex: 1 1 0; min-width: 0; padding: var(--sp-3) var(--sp-1); border: var(--line-width) solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.2; white-space: nowrap; text-align: center; cursor: pointer; }
+    .xp-tier-option:hover { color: var(--text); }
+    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--text); font-weight: 700; }
+    .xp-tier-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .avatar-menu-xp-caption { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; white-space: normal; }
     .avatar-menu-signout { color: var(--red); }
     /* Guide button remains the topbar CTA through the shared primary chip
        recipe; its size/shape intentionally match every other nav chip. */

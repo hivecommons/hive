@@ -202,13 +202,21 @@
       });
     }
     function hiveExperienceUpdateChrome(level, tier) {
-      var button = document.getElementById('oc-xp-tier');
-      if (button) {
-        button.hidden = false;
-        button.textContent = 'View: ' + hiveExperienceTierLabel(tier, level);
-        button.title = 'Experience layer for this hive: ' + hiveExperienceTierLabel(tier, level) +
-          ' at ACMM L' + level + '. Click to switch. Layers change what you see, never what you may do.';
-        button.setAttribute('data-tier', tier);
+      var group = document.getElementById('oc-xp-tier');
+      if (!group) return;
+      group.hidden = false;
+      group.setAttribute('data-tier', tier);
+      var buttons = group.querySelectorAll
+        ? group.querySelectorAll('[data-xp-tier-option]')
+        : document.querySelectorAll('[data-xp-tier-option]');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
+        var selected = optionTier === tier;
+        button.textContent = hiveExperienceTierLabel(optionTier, level);
+        button.setAttribute('aria-checked', selected ? 'true' : 'false');
+        button.setAttribute('tabindex', selected ? '0' : '-1');
+        button.classList.toggle('xp-tier-option--selected', selected);
       }
     }
     // "New at L4" (RFC #22969 section 6): raising the ACMM level plays a
@@ -284,17 +292,41 @@
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
     }
-    function hiveExperienceCycleTier() {
+    // The segmented View control picks a tier directly through the same
+    // persistence path a cycle used, then confirms with the same toast.
+    function hiveExperienceSetTierFromControl(tier) {
       var source = _experienceLastStatus || window._lastStatus || {};
+      var normalized = hiveExperienceSetTier(tier, source);
       var level = hiveExperienceLevel(source);
-      var tier = hiveExperiencePersistedTier(hiveExperienceHiveID(source));
-      var next = EXPERIENCE_TIERS[(hiveExperienceTierRank(tier) + 1) % EXPERIENCE_TIERS.length];
-      hiveExperienceSetTier(next, source);
       if (typeof showToast === 'function') {
-        showToast('View: ' + hiveExperienceTierLabel(next, level), 'info');
+        showToast('View: ' + hiveExperienceTierLabel(normalized, level), 'info');
       }
-      return next;
+      return normalized;
     }
+    // Arrow keys follow the ARIA radio pattern: move to the neighbour or an
+    // end option, select it and move focus with it. Tab reaches the group.
+    function hiveExperienceTierKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hiveExperienceSetTierFromControl(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });

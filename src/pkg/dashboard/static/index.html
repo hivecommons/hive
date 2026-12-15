@@ -765,6 +765,13 @@
     .avatar-menu-layout-action { padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
+    .xp-tier-segmented { display: flex; gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
+    .xp-tier-option { flex: 1 1 0; min-width: 0; padding: var(--sp-3) var(--sp-1); border: var(--line-width) solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.2; white-space: nowrap; text-align: center; cursor: pointer; }
+    .xp-tier-option:hover { color: var(--text); }
+    .xp-tier-option[aria-checked="true"] { background: color-mix(in srgb, var(--brand) 22%, transparent); border-color: var(--brand); color: var(--text); font-weight: 700; }
+    .xp-tier-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .avatar-menu-xp-caption { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); font-size: var(--fs-xs); line-height: 1.3; white-space: normal; }
     .avatar-menu-signout { color: var(--red); }
     #fleet-breaker-wrap { display: inline-flex; flex: 0 0 auto; align-items: center; gap: var(--nav-chip-gap, 8px); }
     .oc-topbar-center .nav-chip { flex-shrink: 0; white-space: nowrap; }
@@ -10966,7 +10973,21 @@ html[data-ff="phone"] .hive-row-menu {
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
+          <!-- View (experience) tier: all three levels stay visible at once
+               so the control reads as a choice rather than a current value.
+               The container keeps the #oc-xp-tier id (hidden until a status
+               frame resolves a layer, and hidden by the getting-started gate)
+               so the existing hide rules keep working. Each option is a
+               role="radio" button; experience.js renders the selected state
+               and the "Full console" advanced label at ACMM L6. -->
+          <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
+            <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner">Beginner</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="intermediate" data-action="setExperienceTier" data-arg0="intermediate">Intermediate</button>
+              <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="advanced" data-action="setExperienceTier" data-arg0="advanced">Advanced</button>
+            </div>
+            <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
+          </div>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span id="oc-skin-btn-label">Skins</span></button>
         </div>
@@ -69842,13 +69863,21 @@ function burnAreaChart() {
       });
     }
     function hiveExperienceUpdateChrome(level, tier) {
-      var button = document.getElementById('oc-xp-tier');
-      if (button) {
-        button.hidden = false;
-        button.textContent = 'View: ' + hiveExperienceTierLabel(tier, level);
-        button.title = 'Experience layer for this hive: ' + hiveExperienceTierLabel(tier, level) +
-          ' at ACMM L' + level + '. Click to switch. Layers change what you see, never what you may do.';
-        button.setAttribute('data-tier', tier);
+      var group = document.getElementById('oc-xp-tier');
+      if (!group) return;
+      group.hidden = false;
+      group.setAttribute('data-tier', tier);
+      var buttons = group.querySelectorAll
+        ? group.querySelectorAll('[data-xp-tier-option]')
+        : document.querySelectorAll('[data-xp-tier-option]');
+      for (var i = 0; i < buttons.length; i++) {
+        var button = buttons[i];
+        var optionTier = hiveExperienceNormalizeTier(button.getAttribute('data-xp-tier-option'));
+        var selected = optionTier === tier;
+        button.textContent = hiveExperienceTierLabel(optionTier, level);
+        button.setAttribute('aria-checked', selected ? 'true' : 'false');
+        button.setAttribute('tabindex', selected ? '0' : '-1');
+        button.classList.toggle('xp-tier-option--selected', selected);
       }
     }
     // "New at L4" (RFC #22969 section 6): raising the ACMM level plays a
@@ -69924,17 +69953,41 @@ function burnAreaChart() {
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
     }
-    function hiveExperienceCycleTier() {
+    // The segmented View control picks a tier directly through the same
+    // persistence path a cycle used, then confirms with the same toast.
+    function hiveExperienceSetTierFromControl(tier) {
       var source = _experienceLastStatus || window._lastStatus || {};
+      var normalized = hiveExperienceSetTier(tier, source);
       var level = hiveExperienceLevel(source);
-      var tier = hiveExperiencePersistedTier(hiveExperienceHiveID(source));
-      var next = EXPERIENCE_TIERS[(hiveExperienceTierRank(tier) + 1) % EXPERIENCE_TIERS.length];
-      hiveExperienceSetTier(next, source);
       if (typeof showToast === 'function') {
-        showToast('View: ' + hiveExperienceTierLabel(next, level), 'info');
+        showToast('View: ' + hiveExperienceTierLabel(normalized, level), 'info');
       }
-      return next;
+      return normalized;
     }
+    // Arrow keys follow the ARIA radio pattern: move to the neighbour or an
+    // end option, select it and move focus with it. Tab reaches the group.
+    function hiveExperienceTierKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hiveExperienceSetTierFromControl(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
@@ -70897,7 +70950,7 @@ function burnAreaChart() {
     function skinCoachDismiss() { hiveSkinCoachDismiss(); }
     function skinCoachNever() { hiveSkinCoachNever(); }
     function skinCoachRefreshProposal() { hiveSkinCoachRefreshProposal(); }
-    function cycleExperienceTier() { return hiveExperienceCycleTier(); }
+    function setExperienceTier(tier) { return hiveExperienceSetTierFromControl(tier); }
     document.addEventListener('DOMContentLoaded', function () {
       if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
       hiveSkinCoachRecordDevice();
