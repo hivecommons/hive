@@ -3887,7 +3887,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
-	if allowed, acceptedModels := h.checkModelAllowed(msg.Model); !allowed {
+	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed {
 		reason := fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
 		if msg.Model == "" {
 			reason = "No model specified — this hive requires an accepted model"
@@ -3899,7 +3899,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		return true
 	}
 
-	if allowed, floor := h.checkEffortAllowed(msg.CLIBackend, msg.ReasoningEffort); !allowed {
+	if allowed, floor := h.checkEffortAllowedFor(profile, msg.CLIBackend, msg.ReasoningEffort); !allowed {
 		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
 		// "default" is the relay saying no effort was set and the backend
 		// runs at its own default (#21723): for the floor that is a missing
@@ -4149,7 +4149,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h.lastRelayConnectNanos.Store(time.Now().UnixNano())
 	h.auditRelay(s.contributor, agentaudit.AuditRelayConnected, nil,
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
-		"relay_version", auditRelayText(declared.RelayProtocolVersion))
+		"relay_version", auditRelayText(declared.RelayProtocolVersion),
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,

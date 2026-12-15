@@ -347,6 +347,9 @@ type ContributorProfile struct {
 	// no owner override (the relay's optional HIVE_AGENT_ROLE claim may apply);
 	// "none" is an explicit owner override to general contribute work.
 	AssignedAgentRole string `json:"assigned_agent_role,omitempty"`
+	// ModelException is an owner-granted, time-limited exception to the hive's
+	// Model Filter and effort floor for this one contributor (#24114).
+	ModelException *ContributorModelException `json:"model_exception,omitempty"`
 	// ── Contributor dossier (self-service, ALL optional — see dossier.go) ──
 	// Free-choice identity fields the contributor sets themselves via
 	// POST /api/contribute/dossier. They gate nothing, decay never, and are
