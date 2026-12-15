@@ -4811,6 +4811,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			})
 		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
+		// Session taint source S2 (#24004): observe the body of an untrusted
+		// GitHub read after it is relayed and label the consuming session. The
+		// observer is nil unless session_taint.enabled, so an unconfigured
+		// hive relays every byte exactly as before.
+		b.githubProxy.SetResponseBodyTaint(b.taintProxyResponseBody)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
 		// a seam (#13536).
