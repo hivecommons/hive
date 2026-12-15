@@ -499,6 +499,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-outcome.completed{color:var(--cc-green);border-color:var(--cc-green)}
 .run-outcome.failed{color:var(--cc-red);border-color:var(--cc-red)}
 .run-outcome.abandoned{color:var(--cc-amber);border-color:var(--cc-amber)}
+.run-outcome.noresult{color:var(--cc-amber);border-color:var(--cc-amber)}
 .run-task{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .run-task a{color:inherit;text-decoration:none}
 .run-task a:hover{text-decoration:underline}
@@ -6643,12 +6644,16 @@ function ccRenderRuns(user,data){
   var html='';
   // Only say the pane is withheld when there is something it would have shown
   // — a list of clean completions has no pane to miss.
-  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned';});
+  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned'||r.no_result;});
   if(diagnosable&&data&&data.pane_tail_visible===false){
     html+='<div class="run-pane-note">Terminal output at the moment each run stopped is shown to this hive&rsquo;s owner and read-write viewers only.</div>';
   }
   html+=runs.map(function(r,i){
     var oc=r.outcome||'';
+    // #24003: a completion with nothing behind it (no PR, no verdict) is not
+    // shown as a green COMPLETED; the outcome on the wire stays "completed".
+    var ocLabel=oc,ocClass=oc;
+    if(r.no_result){ocLabel='no result';ocClass='noresult';}
     var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
     var taskURL=ccIssueURL(r);
     var taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
@@ -6677,7 +6682,7 @@ function ccRenderRuns(user,data){
     var pr=r.pr_url?('<div class="run-reason"><a href="'+esc(r.pr_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.pr_url)+'</a></div>'):'';
     var cons=(data&&data.pane_tail_visible===true)?('<div class="run-reason">'+ccConsoleLinks(user,r.task_id)+'</div>'):'';
     var pane=(r.pane_tail&&r.pane_tail.length)?('<details class="clanker-pane"><summary>terminal when it stopped &middot; '+r.pane_tail.length+' line'+(r.pane_tail.length===1?'':'s')+'</summary><pre>'+esc(r.pane_tail.join('\n'))+'</pre></details>'):'';
-    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(oc)+'">'+esc(oc)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
+    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(ocClass)+'">'+esc(ocLabel)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
       '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+cons+'</div>';
   }).join('');
   el.innerHTML=html;

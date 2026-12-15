@@ -188,15 +188,24 @@ type TaskRunRecord struct {
 	// is unknown, never a measured zero.
 	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
 	Scenario   string         `json:"scenario"`
+	// NoResult marks a completed run that produced nothing: no verified PR,
+	// no no_work_needed-family verdict, from a relay that said how it
+	// decided (hivecommons/hive#24003). It is set by appendTaskRun when
+	// isEvidenceLessCompletion holds for a "completed" outcome — the same
+	// test the scheduler and the done count already apply — so the
+	// Contributor History card can show "no result" instead of a green
+	// COMPLETED. Outcome itself stays "completed": consumers key on it.
+	NoResult bool `json:"no_result,omitempty"`
 	// Session mirrors TaskID for now: the correlation key reserved by
 	// github.InvocationMeta.Session, so a PR trailer can one day join back to
 	// this record without a format change.
 	Session string `json:"session,omitempty"`
 	// PaneTail is the last few lines of the agent's terminal pane as the relay
 	// last reported them, captured at the moment this record was written
-	// (#7317 item 3). It is set only for "failed" and "abandoned" outcomes —
-	// the runs an operator has to diagnose — so a completed run (whose evidence
-	// is its PR) costs the log nothing extra.
+	// (#7317 item 3). It is set only for "failed" and "abandoned" outcomes and
+	// for completed runs with NoResult (#24003) — the runs an operator has to
+	// diagnose — so a clean completion (whose evidence is its PR or verdict)
+	// costs the log nothing extra.
 	//
 	// Bounded and token-redacted at write time by boundPaneTail: pane text is
 	// whatever the agent printed, so it can carry a credential it happened to
@@ -315,6 +324,14 @@ func (c *ContributorConnection) clearResumeAnchorLocked() {
 	c.resumedAssignedAt = time.Time{}
 }
 
+// isNoResultRun reports whether a run is a completion with nothing behind it
+// (hivecommons/hive#24003): outcome "completed" and isEvidenceLessCompletion.
+// The task_complete handler uses it to decide whether to keep the pane, and
+// appendTaskRun to set TaskRunRecord.NoResult, so the two never disagree.
+func isNoResultRun(outcome, prURL, verdict, signal string) bool {
+	return outcome == outcomeCompleted && isEvidenceLessCompletion(prURL, verdict, signal)
+}
+
 // appendTaskRun stamps, classifies, and appends one record. Best-effort by
 // contract: every failure path logs and returns — a task must never fail (or
 // block its read loop meaningfully) on telemetry.
@@ -327,6 +344,7 @@ func (h *ContributeWSHub) appendTaskRun(rec TaskRunRecord) {
 		h.noteTaskFinished(rec.TaskID, now)
 	}
 	rec.Scenario = deriveScenario(rec.Outcome, rec.CompletionSignal, rec.FailureKind, rec.AbandonCause)
+	rec.NoResult = isNoResultRun(rec.Outcome, rec.PRURL, rec.Verdict, rec.CompletionSignal)
 	if rec.Session == "" {
 		rec.Session = rec.TaskID
 	}
@@ -400,7 +418,11 @@ type taskRunBackendStats struct {
 	// bucket rather than part of Failed: these rows are NEW to the log, and
 	// folding them into Failed would have moved every backend's failure rate on
 	// the day they started being written, for no change in behaviour.
-	Abandoned int            `json:"abandoned"`
+	Abandoned int `json:"abandoned"`
+	// NoResult counts completed runs with TaskRunRecord.NoResult set
+	// (hivecommons/hive#24003). They are still counted in Completed; this is
+	// the subset of them that produced nothing.
+	NoResult  int            `json:"no_result"`
 	Scenarios map[string]int `json:"scenarios"`
 	// ChromeIdleShare is idle_complete / completed — the sentinel
 	// non-compliance rate, the number to ratchet toward zero.
@@ -455,6 +477,9 @@ func readTaskRunStats(path string, window time.Duration) ([]taskRunBackendStats,
 		switch rec.Outcome {
 		case outcomeCompleted:
 			st.Completed++
+			if rec.NoResult {
+				st.NoResult++
+			}
 		case outcomeAbandoned:
 			st.Abandoned++
 		default:
