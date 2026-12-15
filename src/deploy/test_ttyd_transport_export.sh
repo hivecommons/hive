@@ -139,14 +139,15 @@ check_case "HIVE_TTYD_BIND (tcp)" tcp HIVE_TTYD_BIND=127.0.0.1
 # The socket dir is unusable: the block falls back to TCP, and the exported
 # value must follow the fallback rather than the intent, or the Go proxy and
 # ttyd would end up on different transports again.
-check_case "unusable socket dir falls back to tcp" tcp HIVE_TTYD_SOCKET=/proc/nonexistent/ttyd.sock
-
-# A writable dir that is not 0700 is refused for the same reason (the mode IS
-# the access control), so the fallback branch has a second way in.
-LOOSE_DIR="${WORK}/ttyd-loose"
-mkdir -p "$LOOSE_DIR"
-chmod 755 "$LOOSE_DIR"
-check_case "0755 socket dir falls back to tcp" tcp "HIVE_TTYD_SOCKET=${LOOSE_DIR}/ttyd.sock"
+#
+# The fixture must be one the block CANNOT normalize: it runs `mkdir -p` and
+# `chmod 700` on the parent before it stats it, so a merely-misspelled mode
+# (a 0755 directory) is repaired into 0700 and correctly yields socket. A
+# regular file in the parent's place is not repairable — mkdir and chmod both
+# fail, the path is not a directory, and the fallback is the only outcome.
+BLOCKED_PARENT="${WORK}/ttyd-blocked"
+printf 'not a directory\n' > "$BLOCKED_PARENT"
+check_case "unusable socket dir falls back to tcp" tcp "HIVE_TTYD_SOCKET=${BLOCKED_PARENT}/ttyd.sock"
 
 # --- the same class of bug on sibling exports --------------------------------
 # A bare `export NAME` is legitimate in this script (the value is assigned on a
