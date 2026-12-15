@@ -164,8 +164,13 @@ test('every shipped widget carries the updater contract', () => {
       src.includes('const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)'),
       `${name} gates the updater on the opt-out and a configured hive`,
     );
-    assert.ok(src.includes('export const command = `${updateCmd}${skinFetch}'),
+    assert.ok(src.includes('export const command = `${updateCmd}CODE='),
       `${name} runs the updater before its poll`);
+    // The palette refresh runs AFTER the data read: it compares the digest
+    // that read reported (X-Hive-Skin-Digest) with the cached palette's.
+    assert.ok(src.includes('[ -n "$CODE" ] || CODE=000; ${skinFetch}echo '),
+      `${name} refreshes the palette after the poll so it can follow the digest`);
+    assert.ok(src.includes('const DATA_HEADERS = '), `${name} records its response headers`);
     assert.ok(src.includes('mv -f "$MERGED" "$SELF"'), `${name} renames atomically`);
     assert.ok(src.includes('cp -p "$SELF" "$SELF$SUFFIX"'), `${name} writes a backup`);
     // The template literal must be inert: no JS interpolation of shell vars.
