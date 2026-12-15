@@ -805,6 +805,96 @@ func (c *Config) SetReporterTrustHoldForRepos(values map[string]*bool) {
 	}
 }
 
+// ClankerRepoSetting is one repository's clanker-requested overrides as
+// edited from the dashboard Repos tab or the admin MCP (hivecommons/hive
+// #23935). A nil entry clears every override for the repository. Within a
+// non-nil entry, a nil pointer clears that one setting (inherit), and a
+// non-nil empty tier slice is a real value: no tier approves in this
+// repository, which differs from inheriting.
+type ClankerRepoSetting struct {
+	Action        *string
+	ApprovedTiers *[]string
+	// ApprovedUsers replaces this repository's additive account list.
+	ApprovedUsers []ClankerApprovedUser
+	CloseMessage  *string
+	ParkMessage   *string
+}
+
+// SetClankerRequestedForRepos records or clears per-repository
+// clanker-requested overrides in memory. Persistence is the caller's job (the
+// dashboard handler saves once for the whole request), and the caller
+// validates each entry first.
+func (c *Config) SetClankerRequestedForRepos(values map[string]*ClankerRepoSetting) {
+	if c == nil || len(values) == 0 {
+		return
+	}
+	repoPauseMu.Lock()
+	defer repoPauseMu.Unlock()
+	for repo, setting := range values {
+		name := strings.TrimSpace(repo)
+		if name == "" {
+			continue
+		}
+		name, _ = NormalizeRepoForOrg(c.Project.Org, name)
+		key := repoPauseKey(c.Project.Org, name)
+		idx := -1
+		for i, rp := range c.Project.RepoPolicies {
+			if repoPauseKey(c.Project.Org, rp.Repo) == key {
+				idx = i
+				break
+			}
+		}
+		if setting == nil {
+			if idx >= 0 {
+				clearClankerRepoPolicy(&c.Project.RepoPolicies[idx])
+				if repoPolicyHasNoOverrides(c.Project.RepoPolicies[idx]) {
+					c.Project.RepoPolicies = append(c.Project.RepoPolicies[:idx:idx], c.Project.RepoPolicies[idx+1:]...)
+				}
+			}
+			continue
+		}
+		if idx < 0 {
+			c.Project.RepoPolicies = append(c.Project.RepoPolicies, RepoPolicy{Repo: name})
+			idx = len(c.Project.RepoPolicies) - 1
+		}
+		rp := &c.Project.RepoPolicies[idx]
+		rp.ClankerRequestedAction = copyStringPtr(setting.Action)
+		rp.ClankerRequestedApprovedTiers = copyStringSlicePtr(setting.ApprovedTiers)
+		rp.ClankerRequestedApprovedUsers = append([]ClankerApprovedUser(nil), setting.ApprovedUsers...)
+		rp.ClankerRequestedCloseMessage = copyStringPtr(setting.CloseMessage)
+		rp.ClankerRequestedParkMessage = copyStringPtr(setting.ParkMessage)
+		if repoPolicyHasNoOverrides(*rp) {
+			c.Project.RepoPolicies = append(c.Project.RepoPolicies[:idx:idx], c.Project.RepoPolicies[idx+1:]...)
+		}
+	}
+}
+
+// clearClankerRepoPolicy removes every clanker-requested override from one
+// repo policy, leaving its other settings untouched.
+func clearClankerRepoPolicy(rp *RepoPolicy) {
+	rp.ClankerRequestedAction = nil
+	rp.ClankerRequestedApprovedTiers = nil
+	rp.ClankerRequestedApprovedUsers = nil
+	rp.ClankerRequestedCloseMessage = nil
+	rp.ClankerRequestedParkMessage = nil
+}
+
+func copyStringPtr(in *string) *string {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+func copyStringSlicePtr(in *[]string) *[]string {
+	if in == nil {
+		return nil
+	}
+	v := append([]string{}, *in...)
+	return &v
+}
+
 // LabelDrivenRepoSetting is one repo's label-driven policy as edited from the
 // dashboard Repos tab (hivecommons/hive#11313). ApprovalLabels nil or empty
 // keeps the project default.

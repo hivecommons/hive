@@ -115,6 +115,17 @@ func renderClankerNotice(marker, custom, builtIn string, linked []int, addendum 
 	return marker + "\n" + strings.TrimSpace(text)
 }
 
+// ClankerNoticeDefaultText returns the built-in notice template for kind,
+// with its placeholders unfilled, for the dashboard's notice editor and its
+// reset control. The close template carries {linked_issues} and
+// {relay_setup_url}; the park template carries {label} and the relay link.
+func ClankerNoticeDefaultText(kind config.ClankerAction) string {
+	if kind == config.ClankerActionClose {
+		return defaultClankerCloseMessage
+	}
+	return defaultClankerParkMessage
+}
+
 // RenderClankerNoticePreview renders a notice exactly as it would be posted,
 // for the dashboard's preview control. It posts nothing.
 func RenderClankerNoticePreview(kind config.ClankerAction, custom string, linked []int, addendum string) string {
