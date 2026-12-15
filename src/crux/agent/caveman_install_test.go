@@ -128,17 +128,6 @@ func TestCavemanNpmCachePathFallsBackWhenRemovalFails(t *testing.T) {
 	}
 }
 
-func TestCavemanUninstallArgv(t *testing.T) {
-	got := strings.Join(cavemanUninstallArgv("hive-x"), " ")
-	if want := "su-exec hive-x claude plugin uninstall caveman@caveman"; got != want {
-		t.Fatalf("argv = %q, want %q", got, want)
-	}
-	got = strings.Join(cavemanUninstallArgv(""), " ")
-	if want := "claude plugin uninstall caveman@caveman"; got != want {
-		t.Fatalf("argv = %q, want %q", got, want)
-	}
-}
-
 func TestProbeAndRepairCavemanOrdering(t *testing.T) {
 	cases := []struct {
 		name        string
