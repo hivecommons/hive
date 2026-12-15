@@ -307,6 +307,19 @@ test('merged counters: a detected merge bumps today and 7d too', () => {
   assert.equal(settled.week, 6);
 });
 
+test('merged counters: today applies the ledger midnight to a witnessed merge', () => {
+  // The dashboard chip adds a witnessed merge to today only at/after
+  // day_start; the card must use the same boundary or it keeps a merge from
+  // before midnight in today after the roll.
+  const dayStart = '2026-12-15T00:00:00-05:00';
+  const midnight = Date.parse(dayStart);
+  const snap = { allTime: 10, today: 40, week: 100, tz: 'America/New_York', dayStart, recent: [] };
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight }]).today, 41, 'exactly at midnight is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight + 1 }]).today, 41, 'just after is today');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).today, 40, 'just before is yesterday');
+  assert.equal(mergedPeriods(snap, [{ key: 'acme/console#7', at: midnight - 1 }]).week, 101, 'but it stays in the rolling 7d');
+});
+
 // ── activity-detail merged counter & toast ──
 // The counter is the dashboard's durable-ledger number carried into the card.
 // The behaviours that matter: absent ledger data hides the counter (never a
