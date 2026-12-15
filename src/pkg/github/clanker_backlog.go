@@ -98,7 +98,7 @@ func (c *Client) ListClankerBacklog(ctx context.Context, repo string) ([]Clanker
 		if resp == nil || resp.NextPage == 0 {
 			break
 		}
-		opts.Page = resp.NextPage
+		opts.ListOptions.Page = resp.NextPage
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Number < items[j].Number })
 	return items, nil
@@ -128,7 +128,7 @@ func (c *Client) clankerBacklogEligible(ctx context.Context, repo string, number
 	if !hasExactLabel(labels, p.Label) {
 		return nil, false
 	}
-	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, ClankerEventPoll, "")
+	facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, ClankerEventPoll)
 	if !ok || settled || facts.HumanLabelRemoval || facts.HasCloseNotice {
 		return nil, false
 	}
@@ -188,7 +188,7 @@ func (c *Client) processClankerBacklog(ctx context.Context, repo string, budget 
 			continue
 		}
 		labels := extractPRLabels(pr.Labels)
-		facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, ClankerEventPoll, "")
+		facts, ok, settled := c.gatherClankerFacts(ctx, repo, pr, p, labels, ClankerEventPoll)
 		if !ok || settled {
 			continue
 		}
