@@ -6323,7 +6323,8 @@
     .audit-sensitive-chip[role="button"]:hover, .audit-sensitive-chip[role="button"]:focus-visible { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 22%, transparent); color: var(--yellow); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 24%, transparent); }
     .audit-sensitive-chip.warning { border-color: color-mix(in srgb, var(--yellow) 55%, transparent); background: color-mix(in srgb, var(--yellow) 16%, transparent); color: var(--yellow); }
     .audit-sensitive-chip.muted { color: var(--muted); }
-    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: thin; }
+    .agents-collapsed-tiles, .repos-collapsed-tiles { display: flex; align-items: stretch; gap: var(--sp-2); width: min(820px, 56vw); max-width: 820px; height: 26px; overflow-x: auto; overflow-y: hidden; color: var(--muted); scrollbar-width: none; }
+    .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     .repos-collapsed-tiles { overflow: hidden; }
     .agent-collapsed-tile, .repo-collapsed-tile { flex: 0 0 136px; min-width: 118px; max-width: 154px; border: 1px solid var(--line-subtle); border-radius: var(--r); background: color-mix(in srgb, var(--surface-2) 64%, transparent); color: var(--text); cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 1fr 1fr; gap: 0 var(--sp-2); align-items: center; padding: var(--sp-1) var(--sp-2); font: inherit; font-size: var(--fs-2xs); line-height: 1.1; text-align: left; }
     .agent-collapsed-tile:hover, .agent-collapsed-tile:focus-visible, .repo-collapsed-tile:hover, .repo-collapsed-tile:focus-visible { border-color: var(--border); background: var(--surface-2); outline: none; }
@@ -6361,8 +6362,9 @@
     .dash-card-summary .repos-collapsed-tiles {
       width: auto; max-width: 100%; min-width: 0; flex: 1 1 auto;
       height: auto; padding-block: var(--sp-1); align-items: stretch;
-      overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+      overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
     }
+    .dash-card-summary .agents-collapsed-tiles::-webkit-scrollbar { display: none; height: 0; }
     #agents-section {
       --control-panel-tile-min-w: 9.375rem;
       --control-panel-tile-w: 11rem;

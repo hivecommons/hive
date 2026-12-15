@@ -1,0 +1,1 @@
+- Collapsed agent and repo tile strips hide their horizontal scrollbar (the strip still scrolls); the Control Panel header no longer shows a scrollbar track over its tiles.
