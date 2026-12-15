@@ -32,9 +32,10 @@ package dashboard
 //     ten minutes, and the sender loses the whole repository for at least
 //     six hours. The client-declared failure_kind is not consulted (#2547).
 //   - A failed push together with workflow-scope evidence (the `workflow`
-//     scope, or GitHub's own "create or update workflow" refusal) books the
-//     hold at once. One clause saying a push to the fork was refused, with
-//     no such evidence, is only a strike: text alone cannot tell GitHub's
+//     scope behind the refusal, or GitHub's own "refusing to allow ... to
+//     create or update workflow" refusal, which only a refused push prints)
+//     books the hold at once. One clause saying a push to the fork was
+//     refused, with no such evidence, is only a strike: text alone cannot tell GitHub's
 //     refusal from "I ran out of time before pushing", so the hold is booked
 //     when a second such report arrives within 24 hours. The scope merely
 //     being mentioned, or a failed push and the word fork in different parts
@@ -65,8 +66,22 @@ package dashboard
 //     withholds from this contributor get nothing booked on them.
 //   - No operator action clears a hold. Expiry and the verified pull request
 //     are the two ways out.
+//
+// A fix-pr task is the same push to the same fork, on the contributor's own
+// pull request (hivecommons/hive#23927). A contributor without the workflow
+// scope was handed fix-pr tasks on their own PR for seven hours: every run
+// reported GitHub's refusal, nothing read it, and the agent finally reverted
+// 22 upstream workflow files to get a push through. Its terminal reports are
+// read the same way (recordFixPushHold): a primary fix's verdict reason, a
+// preempted fix's failure marker, and they book the same hold. While a hold
+// stands the contributor gets no fix-pr for a PR in that repository: Nudge
+// queues nothing, the dispatch check drops a queued one, the lost-rework
+// requeue skips it, and the stage engine reads the hold through PushHeld as
+// an author who cannot act on the PR, so it adopts the PR at once or hands
+// it to a person instead of waiting out the online grace.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -118,6 +133,13 @@ var (
 	// follows the refusal, so the scope merely being mentioned, or a push
 	// that worked beside something else that failed, is not this.
 	forkPushScopeRefusalRE = regexp.MustCompile(`(?i)(?:\bpush(?:ed|ing)?\b[^;:,!?]{0,60}?\b(?:rejected|denied|refused|failed|forbidden|not permitted)\b|\b(?:cannot|can't|can not|could not|couldn't|unable to|not able to|failed to)\s+push\b).{0,160}?(?:\bworkflow\b.{0,20}\bscope\b|\bcreate or update workflow\b)`)
+	// forkPushGitHubWorkflowRefusalRE is GitHub's own refusal of a push that
+	// touches .github/workflows without the scope, as git prints it behind
+	// "! [remote rejected]": "refusing to allow a Personal Access Token to
+	// create or update workflow `.github/workflows/ci.yml` without `workflow`
+	// scope". Only a refused push prints it, so it is scope-backed evidence
+	// on its own, wherever in the reason it stands (hivecommons/hive#23927).
+	forkPushGitHubWorkflowRefusalRE = regexp.MustCompile(`(?i)\brefusing to allow an? [\w ]{1,40}? to create or update workflow\b`)
 	// forkPushRefusedRE is one clause saying a push to the fork was refused:
 	// "push to fork owner/repo rejected", "the push to my fork is rejected".
 	// The refusal must follow the fork (and its name) directly, so a fork
@@ -173,11 +195,15 @@ const (
 // repair.
 func classifyContributorForkPushFailure(reason, taskRepo string) forkPushEvidence {
 	reason = strings.Join(strings.Fields(reason), " ")
-	if reason == "" || !isBlockedVerdictToolingFailure(reason) || forkPushUpstreamGateRE.MatchString(reason) {
+	if reason == "" || forkPushUpstreamGateRE.MatchString(reason) {
 		return forkPushNoEvidence
 	}
 	var evidence forkPushEvidence
 	switch {
+	case forkPushGitHubWorkflowRefusalRE.MatchString(reason):
+		evidence = forkPushScopeBacked
+	case !isBlockedVerdictToolingFailure(reason):
+		return forkPushNoEvidence
 	case forkPushScopeRefusalRE.MatchString(reason):
 		evidence = forkPushScopeBacked
 	case forkPushRefusedRE.MatchString(reason), forkPushCouldNotRE.MatchString(reason), forkPushForkRefusedRE.MatchString(reason):
@@ -445,6 +471,34 @@ func (h *ContributeWSHub) contributorRepoPushHoldActive(identity, repo string, n
 	return rec, true
 }
 
+// contributorRepoPushHeldLogin is contributorRepoPushHoldActive for a
+// GitHub login rather than a connection's identity: the fix queue and the
+// stage engine know a PR's author by login only. A hold is booked under the
+// account (contributorFlapIdentity) and records its login, so any active
+// hold of that login on repo answers.
+func (h *ContributeWSHub) contributorRepoPushHeldLogin(login, repo string, now time.Time) (contributorRepoPushHold, bool) {
+	login, repo = strings.TrimSpace(login), strings.TrimSpace(repo)
+	if h == nil || login == "" || repo == "" {
+		return contributorRepoPushHold{}, false
+	}
+	h.pushHoldMu.Lock()
+	defer h.pushHoldMu.Unlock()
+	for _, rec := range h.repoPushHolds {
+		if rec.Count > 0 && now.Before(rec.Until) && strings.EqualFold(rec.Username, login) && strings.EqualFold(rec.Repo, repo) {
+			return rec, true
+		}
+	}
+	return contributorRepoPushHold{}, false
+}
+
+// PushHeld implements automerge.ContributorPushHoldSource: whether login's
+// relay is held from pushing to repo right now. The stage engine reads it
+// as an author who cannot act on a PR there.
+func (h *ContributeWSHub) PushHeld(_ context.Context, login, repo string) bool {
+	_, held := h.contributorRepoPushHeldLogin(login, h.canonicalRepoKey(repo), time.Now())
+	return held
+}
+
 // contributorRepoPushHoldSkip is contributorRepoPushHoldActive for selectTask:
 // the third return is true the first time a hold's skip is seen, so the
 // caller logs each hold once and not on every scan.
@@ -474,6 +528,20 @@ func contributorRepoPushHoldNotice(hold contributorRepoPushHold, onSecondReport 
 	if onSecondReport {
 		why = ": twice within a day your agent reported that it could not push its branch to your fork of that repository, so no pull request was opened."
 	}
+	return contributorRepoPushHoldNoticeWith(hold, why)
+}
+
+// contributorRepoPushHoldFixNotice is that notice for a hold a fix-pr task
+// booked: the push that failed was the fix for the contributor's own PR.
+func contributorRepoPushHoldFixNotice(hold contributorRepoPushHold, onSecondReport bool) string {
+	why := ": your agent could not push its fix to your pull request's branch, so the hive stops sending you fixes for that repository's PRs and leaves them to its adoption or a maintainer."
+	if onSecondReport {
+		why = ": twice within a day your agent reported that it could not push its fix to your pull request's branch, so the hive stops sending you fixes for that repository's PRs and leaves them to its adoption or a maintainer."
+	}
+	return contributorRepoPushHoldNoticeWith(hold, why)
+}
+
+func contributorRepoPushHoldNoticeWith(hold contributorRepoPushHold, why string) string {
 	return "Tasks from " + hold.Repo + " are paused for you until " + hold.Until.UTC().Format(time.RFC3339) + why +
 		" To fix it, " + contributorRepoPushHoldFix + "." +
 		" Tasks from other repositories keep arriving. This hive offers you " + hold.Repo +
@@ -554,15 +622,16 @@ func (h *ContributeWSHub) announceRepoPushHold(c *ContributorConnection, task *W
 		return
 	}
 	hold := report.hold
+	fix := task.Kind == taskKindFixPR
 	switch report.outcome {
 	case repoPushNothing:
 		return
 	case repoPushInsideHold:
-		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork while their hold on the repository stands; issue released, hold unchanged",
+		h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork while their hold on the repository stands; "+pushHoldLetGo(fix)+", hold unchanged",
 			"username", hold.Username, "identity", hold.Identity,
-			"repo", hold.Repo, "task", task.TaskID,
+			"repo", hold.Repo, "task", task.TaskID, "kind", task.Kind,
 			"hold_count", hold.Count, "held_until", hold.Until.UTC().Format(time.RFC3339),
-			"issue_released", true,
+			"issue_released", !fix,
 			"reason", normalizePushHoldReason(reason))
 		return
 	case repoPushStrike:
@@ -577,21 +646,32 @@ func (h *ContributeWSHub) announceRepoPushHold(c *ContributorConnection, task *W
 	// across contributors and repositories.
 	h.logger.Info("[contribute-ws] "+contributorRepoPushHoldReason+": contributor could not push to their fork; repository withheld from this contributor",
 		"username", hold.Username, "identity", hold.Identity,
-		"repo", hold.Repo, "task", task.TaskID,
+		"repo", hold.Repo, "task", task.TaskID, "kind", task.Kind,
 		"hold_count", hold.Count, "held_until", until,
 		"second_report", report.outcome == repoPushHoldBookedOnSecond,
-		"issue_released", true,
+		"issue_released", !fix,
 		"reason", hold.Reason)
 	h.recordDecision(decisionUsername(c), decisionRefused, task.TaskID, task.Repo, task.Number,
 		contributorRepoPushHoldReason+": the relay reported it could not push to its fork; hold "+
-			strconv.Itoa(hold.Count)+" on "+hold.Repo+" until "+until+
-			"; the issue was released for other contributors")
+			strconv.Itoa(hold.Count)+" on "+hold.Repo+" until "+until+"; "+pushHoldLetGo(fix))
 	if c.ws != nil {
 		notice := contributorRepoPushHoldNotice(hold, report.outcome == repoPushHoldBookedOnSecond)
+		if fix {
+			notice = contributorRepoPushHoldFixNotice(hold, report.outcome == repoPushHoldBookedOnSecond)
+		}
 		if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: notice}); err != nil {
 			h.logger.Warn("[contribute-ws] failed to send the push hold notice", "username", hold.Username, "error", err)
 		}
 	}
+}
+
+// pushHoldLetGo says what a report that booked or met a hold let go of: the
+// issue, or for a fix-pr task the contributor's fixes in the repository.
+func pushHoldLetGo(fix bool) string {
+	if fix {
+		return "the contributor's fix-pr work in the repository was withdrawn and its PRs left to adoption or a maintainer"
+	}
+	return "the issue was released for other contributors"
 }
 
 // ContributorRepoPushHoldView is one active hold as GET /api/contributors

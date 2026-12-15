@@ -93,6 +93,7 @@ type widgetActivityResponse struct {
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetActivityResponse{
 		WindowHours: widgetActivityWindowHours,
 		Sparkline:   []int{},
@@ -190,6 +191,7 @@ type widgetCostResponse struct {
 }
 
 func (s *Server) handleWidgetCost(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetCostResponse{
 		WindowHours: widgetCostWindowHours,
 		Sparkline:   []widgetCostPoint{},
@@ -285,6 +287,7 @@ type widgetGovernorResponse struct {
 }
 
 func (s *Server) handleWidgetGovernor(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetGovernorResponse{
 		BreakerAgents:    []string{},
 		SuppressedLanes:  []string{},
@@ -372,6 +375,7 @@ type widgetContributorsResponse struct {
 }
 
 func (s *Server) handleWidgetContributors(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetContributorsResponse{Top: []widgetContributor{}}
 	status := s.widgetStatusSnapshot()
 	resp.Available = status != nil
@@ -451,6 +455,7 @@ type customerAggregateSource interface {
 }
 
 func (s *Server) handleWidgetCustomers(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := CustomerAggregate{
 		Derived:      true,
 		ByTag:        map[string]int{},
@@ -718,6 +723,7 @@ func widgetBacklogSplit(tr *StageTrackerResponse) (issues, prs int) {
 // carries the hive's own work queue (titles or short refs), never customer
 // data, a token, a secret or a private setting.
 func (s *Server) handleWidgetActivityDetail(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	resp := widgetActivityDetailResponse{
 		Lanes: widgetActivityDetailLanes(),
 		Items: []widgetActivityDetailItem{},

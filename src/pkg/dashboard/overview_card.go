@@ -1457,12 +1457,13 @@ func cardPRNoStageBand(row cardPRRow, in cardInputs) OverviewCardBand {
 		}
 	}
 	// The hive's review returned the head for changes (the merge verdict's
-	// flag): a person's or a contributor agent's PR waits on its author, not
-	// on the hive.
-	if v := row.verdict; v != nil && v.ReviewChangesRequested {
+	// flag), or a trusted person's standing change request is against it: a
+	// person's or a contributor agent's PR waits on its author, not on the
+	// hive (hivecommons/hive#23981).
+	if v := row.verdict; (v != nil && v.ReviewChangesRequested) || prChangeRequestOnCurrentHead(pr) {
 		switch cardPRAuthorKind(pr) {
 		case cardAuthorPerson, cardAuthorClanker:
-			return cardBand(cardBandAuthorUpdate, "flags:no_stage:review_changes", "The hive's review asked for changes; it waits until its author pushes.")
+			return cardBand(cardBandAuthorUpdate, "flags:no_stage:review_changes", "The review asked for changes; it waits until its author pushes.")
 		}
 	}
 	var overrides map[string]time.Duration

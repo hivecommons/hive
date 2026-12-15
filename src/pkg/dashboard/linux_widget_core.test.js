@@ -117,7 +117,36 @@ test('the widget list and polled paths match the macOS set', () => {
   for (const id of Core.WIDGET_IDS) {
     for (const p of Core.dataPaths(id)) assert.ok(Object.values(P).includes(p), `${id} polls only widget paths`);
   }
-  assert.equal(Core.SKIN_REFRESH_MS, 600000);
+  // The 10-minute cache is gone on purpose: the staleness bound is now one
+  // minute, and a changed digest refreshes immediately (skinDue below).
+  assert.equal(Core.SKIN_REFRESH_MS, 60000);
+});
+
+test('a changed skin digest refreshes on the next poll, the TTL is the fallback', () => {
+  const cached = 'sha256:aaaa';
+  const live = 'sha256:bbbb';
+  const now = 1_000_000;
+  // Nothing cached yet: read it.
+  assert.equal(Core.skinDue(now, 0, '', '', 'follow'), true);
+  // Following the hive and the hive reports another digest: immediate.
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, 'follow'), true);
+  // Following, unchanged digest, inside the TTL: keep the cached palette.
+  assert.equal(Core.skinDue(now + 59_000, now, cached, cached, 'follow'), false);
+  // The TTL is the staleness bound even when the digest matches or is absent.
+  assert.equal(Core.skinDue(now + 60_000, now, cached, cached, 'follow'), true);
+  assert.equal(Core.skinDue(now + 60_000, now, '', cached, 'follow'), true);
+  // The same immediate path when the mode is unset (the default is follow).
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, ''), true);
+  // A pinned skin is never compared against the hive's digest.
+  assert.equal(Core.skinDue(now + 1000, now, live, cached, 'hive/nord@1.0.0'), false);
+  assert.equal(Core.skinDue(now + 60_000, now, live, cached, 'hive/nord@1.0.0'), true);
+});
+
+test('skinDigest reads the cached response digest, tolerating an absent spec', () => {
+  assert.equal(Core.skinDigest({ digest: 'sha256:cccc' }), 'sha256:cccc');
+  assert.equal(Core.skinDigest(null), '');
+  assert.equal(Core.skinDigest({}), '');
+  assert.equal(Core.skinDigest({ digest: 7 }), '');
 });
 
 test('skinPath follows or pins, per target', () => {

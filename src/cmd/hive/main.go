@@ -1018,7 +1018,9 @@ func (b *boot) wireBootClosures() {
 	}
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
-		statuses := b.agentMgr.AllStatuses()
+		// Its own timed section, so a collect-timeout report tells a
+		// Manager.mu wait apart from slow per-agent probes (#23999).
+		statuses := spoke.TimedSection("agent_statuses", b.agentMgr.AllStatuses)
 		var probed map[string]spoke.AgentActivity
 		if includeBlockingChecks {
 			// All agents at once, so the collect budget pays for the slowest
