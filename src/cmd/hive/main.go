@@ -1280,6 +1280,9 @@ func (b *boot) wireBootClosures() {
 			IssueClaimed: func(repo string, number int) (github.IssueClaim, bool) {
 				return getClaimLedger(b.logger).Lookup(repo, number)
 			},
+			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
+				return getClaimLedger(b.logger).ReopenedAt(repo, number)
+			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
 			ContributorHold: func(repo string, number int, createdAt time.Time) string {

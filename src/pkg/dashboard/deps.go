@@ -363,6 +363,11 @@ type Dependencies struct {
 	// repo is tried in the same spelling the ledger keys on (the config repo
 	// form); a nil func means "no claim data" and disables the check.
 	IssueClaimed func(repo string, number int) (ghpkg.IssueClaim, bool)
+	// IssueReopenedAt reports the post-merge reopen instant that voided the
+	// merged PR claim on (repo, number), if any (hivecommons/hive#24084).
+	// Used as a restart/crash-window backstop so a persisted completion
+	// cooldown from before the reopen cannot survive across a hub restart.
+	IssueReopenedAt func(repo string, number int) (time.Time, bool)
 	// OpenPRLinkingIssue is the live companion to IssueClaimed
 	// (hivecommons/hive#14799): it asks the forge — one cached open-PR
 	// listing per repo per sweep — whether an OPEN pull request already
