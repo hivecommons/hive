@@ -1,0 +1,1 @@
+- Add an opt-in remote Go build cache for CI (GOCACHEPROG with in-cluster MinIO), off unless the repo variable HIVE_GOCACHEPROG is set; falls back to the local cache when the backend is unreachable
