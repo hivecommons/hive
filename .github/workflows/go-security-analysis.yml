@@ -346,6 +346,18 @@ jobs:
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: plain
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
