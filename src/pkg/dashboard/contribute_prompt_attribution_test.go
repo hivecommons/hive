@@ -100,15 +100,25 @@ func TestSelectTask_PromptCarriesAttributionInstruction(t *testing.T) {
 }
 
 // #23915: a Copilot Fusion relay's reported tier signs the trailer the agent
-// is told to use, and a relay that reports none leaves it unchanged.
+// is told to use; a relay that reports none signs it as an explicit unknown so
+// an unread tier never looks like a standard run.
 func TestAttributionPromptInstruction_FusionTier(t *testing.T) {
 	c := &ContributorConnection{role: "w", cliBackend: "copilot", model: "auto", reasoningEffort: "default", fusionTier: "high"}
 	got := attributionPromptInstruction(promptInvocationMeta(c))
-	if !strings.Contains(got, "model=auto fusion_tier=high effort=default") {
+	if !strings.Contains(got, "model=auto(cli) fusion_tier=high effort=default") {
 		t.Fatalf("instruction missing fusion tier: %q", got)
 	}
 	c.fusionTier = ""
-	if got := attributionPromptInstruction(promptInvocationMeta(c)); strings.Contains(got, "fusion_tier") {
-		t.Fatalf("unset tier must be omitted: %q", got)
+	if got := attributionPromptInstruction(promptInvocationMeta(c)); !strings.Contains(got, "fusion_tier=unknown") {
+		t.Fatalf("unread tier must render explicit unknown: %q", got)
+	}
+}
+
+// A concrete Copilot model is not Fusion and keeps its plain trailer.
+func TestAttributionPromptInstruction_NonFusionCopilot(t *testing.T) {
+	c := &ContributorConnection{role: "w", cliBackend: "copilot", model: "gpt-5", reasoningEffort: "high"}
+	got := attributionPromptInstruction(promptInvocationMeta(c))
+	if !strings.Contains(got, "model=gpt-5 effort=high") || strings.Contains(got, "fusion_tier") {
+		t.Fatalf("non-Fusion trailer changed: %q", got)
 	}
 }
