@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +107,111 @@ func TestModelExceptionAPIAndFleetPrivacy(t *testing.T) {
 	}
 	if p := findContributor("c-alice"); p.ModelException != nil {
 		t.Fatal("exception not removed")
+	}
+}
+
+// The Governor -> Hub exception panel (#24114) reads the owner-authenticated
+// contributor list, not the public fleet snapshot. Pin the data it needs: the
+// exception travels on its contributor with its models, effort, expiry, note
+// and grant provenance, and the same payload carries the per-PR rows the
+// panel counts for its short test reading. The public fleet response is
+// covered by TestModelExceptionAPIAndFleetPrivacy above.
+func TestModelExceptionGovernorViewContract(t *testing.T) {
+	setupContributeEnv(t)
+	now := time.Now().UTC()
+	granted := now.Add(-2 * time.Hour)
+	if err := saveContributorProfile(&ContributorProfile{
+		GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "contributor",
+		ModelException: &ContributorModelException{
+			Models: []string{"gpt-x*"}, MinReasoningEffort: "low",
+			ExpiresAt: now.Add(48 * time.Hour), Note: "testing gpt-x",
+			GrantedBy: "owner", GrantedAt: granted,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := apiServer(t)
+	l := s.clankerLedger()
+	l.NoteGrab("alice", "acme/widget", 7, granted.Add(time.Minute))
+	if !l.LinkPR("alice", "acme/widget", 7, "https://github.com/acme/widget/pull/9", granted.Add(time.Minute), now) {
+		t.Fatal("PR link not recorded")
+	}
+	l.Resolve("acme/widget", 9, clankerPRStateMerged, now)
+
+	rec := doGet(s, "/api/contributors")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET contributors: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Contributors []ContributorProfile         `json:"contributors"`
+		ClankerStats map[string]ClankerStatsEntry `json:"clanker_stats"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	byLogin := map[string]ContributorProfile{}
+	for _, p := range resp.Contributors {
+		byLogin[strings.ToLower(p.GitHubUsername)] = p
+	}
+	alice, ok := byLogin["alice"]
+	if !ok {
+		t.Fatal("alice missing from the contributor list")
+	}
+	ex := alice.ModelException
+	if ex == nil {
+		t.Fatal("alice's exception missing from the Governor view payload")
+	}
+	if len(ex.Models) != 1 || ex.Models[0] != "gpt-x*" || ex.MinReasoningEffort != "low" ||
+		ex.Note != "testing gpt-x" || ex.GrantedBy != "owner" || ex.ExpiresAt.IsZero() || ex.GrantedAt.IsZero() {
+		t.Fatalf("exception did not round-trip: %+v", ex)
+	}
+	if bob := byLogin["bob"]; bob.ModelException != nil {
+		t.Fatalf("bob has an exception: %+v", bob.ModelException)
+	}
+	entry := resp.ClankerStats["alice"]
+	if len(entry.PRs) != 1 || entry.PRs[0].State != clankerPRStateMerged || entry.PRs[0].GrabbedAt == "" {
+		t.Fatalf("the result summary has no per-PR rows to count: %+v", entry.PRs)
+	}
+}
+
+// Pin the Governor -> Hub exception controls in the shipped shell: the panel
+// is rendered on the Hub tab, it reads the contributor list and writes the
+// existing exception routes, and the generated bundle carries all of it.
+func TestGovernorHubModelExceptionPanelWiring(t *testing.T) {
+	src, err := os.ReadFile("static-src/js/config-hub.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := string(src)
+	for _, want := range []string{
+		"hub-model-exceptions",
+		"loadModelExceptions",
+		"grantModelException",
+		"removeModelException",
+		"/api/contributors'",
+		"/model-exception",
+		"no_expiry",
+		"rework_ci",
+	} {
+		if !strings.Contains(hub, want) {
+			t.Errorf("config-hub.js lacks %q", want)
+		}
+	}
+	tabs, err := os.ReadFile("static-src/js/config-tabs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(tabs), "loadModelExceptions()") {
+		t.Error("the Hub tab never loads the exception panel")
+	}
+	bundle, err := os.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bundle), "hub-model-exceptions") {
+		t.Error("the shipped dashboard bundle lacks the exception panel; run make dashboard-gen")
 	}
 }
