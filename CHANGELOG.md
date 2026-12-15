@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.221.0)
+
+### Added
+
+- Out-of-queue PRs opened by registered contributors now stay out of concrete per-model rankings (router-alias profiles land in the unattributed `router alias (model not resolved)` bucket, and every model row reports its `outside_queue_prs` and `outside_queue_share`) while a new per-contributor PR outcomes rollup (`GET /api/contribute/contributor-outcomes`, Operations → Contributor PR outcomes, and admin MCP `contributor_outcomes_read`) reports each contributor's PR totals, 14-day revert rate, setup (`outside the queue`), and outside-the-queue share over the same window as Most effective models (#24042, #24055, #24054).
+
 ## 2026-12-15 (v6.220.0)
 
 ### Added
