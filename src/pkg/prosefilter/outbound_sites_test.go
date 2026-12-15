@@ -205,6 +205,7 @@ var outboundSites = map[string]outboundSite{
 	"retro.(*openAIChatClient).Complete":                 machine(reasonModelPrompt),
 	"reviewpreflight.(*Client).do":                       machine(reasonInternalAPI),
 	"rotation.KiroProber.Probe":                          machine(reasonModelPrompt),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"sandbox.(*routerBridge).do":                         machine(reasonPlatform),
 	"spoke.SendUpgradingHeartbeat":                       machine(reasonSpokeToHub),
 	"spoke.StartTaskStatusPush":                          machine(reasonSpokeToHub),
