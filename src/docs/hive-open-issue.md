@@ -219,15 +219,17 @@ the child through. The refusal is audited as
 ([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
 issue list such a parent carries an `already broken down` line.
 
-A parent is broken down by its owner. The first `--parent` child of a parent
-no one has claimed is refused (`reason=root_unclaimed`), and the result's
-`error` names the root and the claim that unblocks it: claim the parent first
-(an assignment, `/claim`, or the claim relay request) and file its children
-from that agent, so the root has exactly one owner. The holder's own children
-are of course allowed, and a breakdown already in progress continues without
-a fresh claim check. Without this, a spec can be split while nobody holds it
-and two agents build the same feature
-([#23961](https://github.com/hivecommons/hive/issues/23961)).
+A parent is broken down by exactly one owner, and the decomposition request
+establishes that owner itself: the first `--parent` child of an unheld parent
+claims the parent for the requesting agent in the same step, recording the
+claim in the ledger the claim gate writes. Automatic decomposition therefore
+needs no human and no separate claim call. Only a real conflict is refused: a
+parent another principal already holds (`reason=parent_claimed`) is not broken
+down by this agent, the holder's own children are allowed, and a breakdown
+already in progress continues without a fresh claim check. A concurrent
+decomposition that loses the claim race is refused the same way. Without this,
+a spec can be split while nobody holds it and two agents build the same
+feature ([#23961](https://github.com/hivecommons/hive/issues/23961)).
 
 A parent is not broken down twice into the same work. A `--parent` child that
 duplicates an open sibling of the same root is refused (`reason=sibling_overlap`)

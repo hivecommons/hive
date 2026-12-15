@@ -819,11 +819,6 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 					// open sibling of the same root.
 					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
 					reason = "sibling_overlap"
-				case block.Unclaimed:
-					// Decomposing an unheld root is refused; the agent claims
-					// the root first and files its children from that owner.
-					refusal = rootUnclaimedRefusal(parentRepo, req.Parent)
-					reason = "root_unclaimed"
 				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"

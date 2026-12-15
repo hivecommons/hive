@@ -379,24 +379,35 @@ func claimedByAgent(agent string) func(string, int) (issueclaim.Claim, bool) {
 
 // Decomposing a root nobody has claimed is refused: no one owns the root, so
 // two agents can build the same feature (hivecommons/hive#23961).
-func TestIssueRequestWatcher_DecomposeUnclaimedRootRefused(t *testing.T) {
+// An automatic decomposition of an unheld root succeeds: the same request
+// claims the root for the requesting agent, so it still needs no human and
+// no second call (hivecommons/hive#23961).
+func TestIssueRequestWatcher_DecomposeUnclaimedRootClaimsItInTheSameStep(t *testing.T) {
 	fake, srv := newBreakdownServer(t, nil)
 	c := issueTestClient(t, srv.URL)
-	recs := captureAudit(c)
+	var mu sync.Mutex
+	var committed []int
+	var committers []string
+	c.SetIssueClaimCommit(func(_ context.Context, _ string, number int, agent string) (bool, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		committed = append(committed, number)
+		committers = append(committers, agent)
+		return true, "", nil
+	})
 
 	_, resp := fileBreakdownChildAs(t, c, "scanner")
 
 	fake.mu.Lock()
-	defer fake.mu.Unlock()
-	if fake.creates != 0 || fake.links != 0 {
-		t.Fatalf("a child of an unclaimed root was filed: creates=%d links=%d", fake.creates, fake.links)
+	creates := fake.creates
+	fake.mu.Unlock()
+	if !resp.OK || creates != 1 {
+		t.Fatalf("the child of an unheld root must be filed after the request claims the root: resp=%+v creates=%d", resp, creates)
 	}
-	if resp.OK || !strings.Contains(resp.Error, "o/r#1482") || !strings.Contains(resp.Error, "not claimed") || !strings.Contains(resp.Error, "Claim it first") {
-		t.Fatalf("result must refuse, name the root and say to claim it: %+v", resp)
-	}
-	rec, ok := findAudit(*recs, AuditActionAgentIssueRepeatBreakdownRefused)
-	if !ok || !strings.Contains(rec.Detail, "reason=root_unclaimed") || !strings.Contains(rec.Detail, "requesting_agent=scanner") {
-		t.Fatalf("unclaimed-root refusal must be audited: %+v", *recs)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(committed) != 1 || committed[0] != 1482 || committers[0] != "scanner" {
+		t.Fatalf("the decomposition request must claim the root for its agent: numbers=%v agents=%v", committed, committers)
 	}
 }
 
