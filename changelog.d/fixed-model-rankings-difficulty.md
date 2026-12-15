@@ -1,1 +1,0 @@
-- Model rankings now fill in missing PR labels and diff sizes in the background, so older merges can contribute to the difficulty adjustment ([#24040](https://github.com/hivecommons/hive/issues/24040)).

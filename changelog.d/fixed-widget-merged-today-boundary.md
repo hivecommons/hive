@@ -1,1 +1,0 @@
-- The activity-detail widget's "today" counter now rolls at the merge ledger's midnight, the same boundary the Activity Monitor's Merged chip uses, so a merge witnessed before midnight no longer leaves the two counters one apart while it stays in the rolling 7-day total.

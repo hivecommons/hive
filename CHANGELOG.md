@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v6.227.0)
+
+### Added
+
+- Bake Go, Node 22 and gotestsum into the CI runner image; v2 Tests shards use them when present and fall back to the existing steps otherwise (hot-CI phase 1)
+- activity-detail widget: bee flight to the counters (roll on landing) (#24188)
+
+### Changed
+
+- Add an opt-in remote Go build cache for CI (GOCACHEPROG with in-cluster MinIO), off unless the repo variable HIVE_GOCACHEPROG is set; falls back to the local cache when the backend is unreachable
+- The theme menu's View selector is now a full-width segmented control with three equal cells: a long label, including the "Full console" name at ACMM L6, ellipsizes inside its own cell and shows in full on hover instead of inking over the neighbouring option, and the selected cell fills its own box. The Skins row now reads as a menu row that opens a list, with a caret on the right, hover and focus states, and the current skin name ("Skins — Calm Hive", or "Skins: follow" when the viewer follows the hive default) on the left, so a long skin name ellipsizes before the caret instead of widening or overflowing the menu.
+
+### Fixed
+
+- fix(dashboard): stop agent navigation from reversing its own scroll, keep the Control panel full width, and render half/third spans full when a row cannot be filled (#24085)
+- The web terminal works again on hives that keep ttyd on its Unix socket. The entrypoint computed the transport into a local variable and then exported `HIVE_TTYD_TRANSPORT` without assigning it, so the Go dashboard and the Node proxy both read an empty value, dialed the historical TCP port 7681 where nothing listens, and every `/terminal/` request answered 502 "Terminal unavailable" even though ttyd was running and its socket answered a direct request. The decision is now exported with its value on both branches (socket, and the TCP fallbacks for `HIVE_TTYD_BIND` and an unusable socket directory), so all three processes always agree; a running hive picks this up when its container restarts on the new image. Introduced with the transport decision in [#23978](https://github.com/hivecommons/hive/pull/23978) ([#24146](https://github.com/hivecommons/hive/pull/24146)).
+- Repair a broken caveman plugin for per-UID claude agents by dropping the broken registration from the agent's own plugin registry, instead of running `claude plugin uninstall`, which failed with EPERM on the hive-owned shared settings.json and left caveman disabled on every launch (#24169)
+- Agents no longer paint red "stopped" on the Control panel tiles and navbar during a normal restart. Every hive restart relaunches the persistent fleet on a 15s stagger, and the dashboard status snapshot served at that point was the one built earlier in boot, before the stagger queue existed — so it reported every not-yet-launched agent as a stopped session until the first eval cycle finished, minutes into the stagger. Boot now rebuilds the published status the moment the stagger queue is marked, so a queued (or launching) agent carries `starting` for the whole window, and the collapsed tiles and navbar tiles render that starting state exactly as the agent cards already did instead of down-red `stopped`. A genuinely stopped session still reports stopped.
+- Model rankings now fill in missing PR labels and diff sizes in the background, so older merges can contribute to the difficulty adjustment ([#24040](https://github.com/hivecommons/hive/issues/24040)).
+- The activity-detail widget's "today" counter now rolls at the merge ledger's midnight, the same boundary the Activity Monitor's Merged chip uses, so a merge witnessed before midnight no longer leaves the two counters one apart while it stays in the rolling 7-day total.
+
 ## 2026-12-15 (v6.226.1)
 
 ### Fixed
