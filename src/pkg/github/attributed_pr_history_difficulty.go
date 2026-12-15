@@ -31,6 +31,7 @@ func (r *attributedPRRecord) difficultyPending() bool {
 
 // backfillAttributedPRDifficulty fetches at most attributedPRDifficultyPerPass
 // PRs per enumeration pass, at low pacing and only with a normal API budget.
+// Transient API failures don't count toward attributedPRDifficultyMaxTries.
 func (c *Client) backfillAttributedPRDifficulty(ctx context.Context, h *attributedPRHistory, repos []string) {
 	if len(repos) == 0 || !c.attributedPRBackfillAllowed(ctx) {
 		return
@@ -42,8 +43,13 @@ func (c *Client) backfillAttributedPRDifficulty(ctx context.Context, h *attribut
 		}
 		owner, repo := c.splitRepo(pr.repo)
 		full, _, err := c.client.PullRequests.Get(ctx, owner, repo, pr.number)
-		if err != nil && classifyAttributedPRBackfillErr(ctx, err) == attributedPRBackfillErrStop {
-			return
+		if err != nil {
+			switch classifyAttributedPRBackfillErr(ctx, err) {
+			case attributedPRBackfillErrStop:
+				return
+			case attributedPRBackfillErrTransient:
+				continue
+			}
 		}
 		h.recordDifficulty(pr.key, full)
 	}

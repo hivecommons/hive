@@ -51,7 +51,10 @@ func TestAttributedPRHistoryBackfillsDifficultyAfterHistoryCompleted(t *testing.
 			http.NotFound(w, r)
 			return
 		}
-		detailCalls.Add(1)
+		if detailCalls.Add(1) == 1 {
+			http.Error(w, `{"message":"unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		writeJSON(t, w, map[string]any{
 			"labels":    []map[string]string{{"name": "kind/feature"}},
 			"additions": 500, "deletions": 100, "changed_files": 3,
@@ -68,10 +71,13 @@ func TestAttributedPRHistoryBackfillsDifficultyAfterHistoryCompleted(t *testing.
 		CreatedAt: now.Add(-21 * 24 * time.Hour), MergedAt: now.Add(-20 * 24 * time.Hour),
 	}
 	h.upsert([]PullRequest{legacy}, nil, now)
+	h.file.Records["r#17"].DifficultyTries = attributedPRDifficultyMaxTries - 1
 	if err := h.flush(now, []string{"r"}); err != nil {
 		t.Fatal(err)
 	}
 	useHistoryAt(c, path)
+	c.syncAttributedPRHistory(context.Background(), []string{"r"})
+	// The first pass got a 503; the next must still make the final attempt.
 	c.syncAttributedPRHistory(context.Background(), []string{"r"})
 
 	// A later thin list must not undo the persisted backfill.
@@ -87,8 +93,8 @@ func TestAttributedPRHistoryBackfillsDifficultyAfterHistoryCompleted(t *testing.
 		t.Fatalf("stored PR lost difficulty inputs: %+v", pr)
 	}
 	c.syncAttributedPRHistory(context.Background(), []string{"r"})
-	if got := detailCalls.Load(); got != 1 {
-		t.Fatalf("GETs across both passes and a restart = %d, want 1", got)
+	if got := detailCalls.Load(); got != 2 {
+		t.Fatalf("GETs across the failed pass, successful pass and restart = %d, want 2", got)
 	}
 }
 
