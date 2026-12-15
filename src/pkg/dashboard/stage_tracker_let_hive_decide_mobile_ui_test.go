@@ -26,8 +26,8 @@ func TestStageTrackerLetHiveDecideMobileShipped(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		"const sheet = typeof stageTrackerIsPhoneSheet === 'function' && stageTrackerIsPhoneSheet();",
-		"stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet)",
-		"const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans);",
+		"stageTrackerDelegatePlanSkeletonHtml(opts.subject || '', sentinel, opts.caption, sheet, opts.copy)",
+		"const result = stageTrackerDelegatePlanResult(opts.subject || '', sentinel, plans, opts.copy);",
 		"if (typeof hiveModalSheetDecorate === 'function') hiveModalSheetDecorate(overlay, () => close(cancelValue));",
 		".ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title {",
 		"if (!b || b._hamDecisionRefocus) return;",
