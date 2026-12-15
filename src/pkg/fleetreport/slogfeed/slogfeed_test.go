@@ -113,7 +113,7 @@ func TestClassifierBudgetExhaustedWarningStaysInLogs(t *testing.T) {
 	if len(*seen) != 0 {
 		t.Fatalf("per-pass call limit warnings produced observations: %+v", *seen)
 	}
-	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), "limit=8") {
+	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), `"limit":8`) {
 		t.Fatalf("local logs lost the warning or its context: %s", out.String())
 	}
 	logger.Error(msg, "limit", 8)
