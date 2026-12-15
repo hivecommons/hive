@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-15 (v7.1.1)
+
+### Fixed
+
+- fix(v7): bump the crux pin for the spektacular reasoning-effort port (#24032)
+
 ## 2026-12-15 (v7.1.0)
 
 ### Added
