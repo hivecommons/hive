@@ -1,0 +1,1 @@
+- Add a development-only Crux adapter for moca Preview v0.12.1 that starts a new session for every kick. Hive still uses Crux by default ([#24099](https://github.com/hivecommons/hive/issues/24099)).
