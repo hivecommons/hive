@@ -777,14 +777,14 @@
     .avatar-menu-layout-action:hover { color: var(--text); background: var(--surface-2); }
     .avatar-menu-caption { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
     .theme-menu { min-width: min(280px, calc(100vw - 24px)); }
-    .avatar-menu-xp { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
+    .avatar-menu-xp { padding: var(--sp-1) var(--sp-2) var(--sp-3); }
     .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); padding: var(--sp-1); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--surface-2); }
     .xp-tier-option {
       display: block; width: 100%; min-width: 0; box-sizing: border-box;
       padding: var(--sp-3) var(--sp-1);
       border: var(--line-width) solid transparent; border-radius: var(--r-sm);
       background: transparent; color: var(--muted);
-      font: inherit; font-size: var(--fs-sm); line-height: 1.2;
+      font: inherit; font-size: var(--fs-xs); line-height: 1.2; letter-spacing: 0;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
       cursor: pointer;
     }
@@ -8812,7 +8812,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   width: var(--hive-skin-menu-w);
   max-height: var(--hive-skin-menu-max-h);
   overflow: auto;
-  z-index: var(--z-sticky);
+  z-index: 10000;
   padding: var(--sp-3);
   border: var(--line-width) solid var(--line);
   border-radius: var(--r-lg);
@@ -16138,6 +16138,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   var TRYON_BAR_ID = 'skin-tryon-bar';
   var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
+  // Gap between the skins list and the menu/trigger that opened it, and the
+  // minimum distance it keeps from the viewport edge.
+  var SKIN_MENU_GAP = 6;
+  var SKIN_MENU_MARGIN = 8;
   // The session funnel (js/tooltips-dialogs.js) names the recovery for an
   // expired session; these are the codes the /api auth gate and the dashboard
   // fetch guard use for "you are signed out", never a skin validation error.
@@ -16741,6 +16745,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     paintSwatches(menu);
   }
 
+  // placeMenu anchors the open list to the control that opened it. The list
+  // used to be pinned to the viewport's top-right corner, which was right when
+  // the trigger was a topbar chip; now that the trigger sits inside the avatar
+  // menu (a centered dropdown), the pinned corner put the list across the page
+  // and under the mini gauges. It opens as a flyout on the dropdown's left, or
+  // below the trigger when there is no room, always inside the viewport. The
+  // <=768px layout is left to CSS, which makes the list full-width.
+  function placeMenu(menu, btn) {
+    if (!menu || !btn) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches) {
+      menu.style.left = '';
+      menu.style.top = '';
+      menu.style.right = '';
+      return;
+    }
+    var anchor = document.getElementById('oc-theme-menu');
+    var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
+    var btnRect = btn.getBoundingClientRect();
+    // Measure at the origin so the offsets used below are the list's own size.
+    menu.style.right = 'auto';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    var width = menu.offsetWidth;
+    var height = menu.offsetHeight;
+    var left;
+    var top;
+    if (anchorRect && anchorRect.left - width - SKIN_MENU_GAP >= SKIN_MENU_MARGIN) {
+      left = anchorRect.left - width - SKIN_MENU_GAP;
+      top = btnRect.top;
+    } else {
+      left = btnRect.right - width;
+      top = btnRect.bottom + SKIN_MENU_GAP;
+    }
+    left = Math.max(SKIN_MENU_MARGIN, Math.min(left, window.innerWidth - width - SKIN_MENU_MARGIN));
+    var maxTop = window.innerHeight - height - SKIN_MENU_MARGIN;
+    if (top > maxTop) top = Math.max(SKIN_MENU_MARGIN, maxTop);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+
   function toggleMenu() {
     var menu = document.getElementById('oc-skin-menu');
     var btn = document.getElementById('oc-skin-btn');
@@ -16749,6 +16793,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (open) {
       renderMenu();
       menu.removeAttribute('hidden');
+      placeMenu(menu, btn);
     } else {
       menu.setAttribute('hidden', '');
     }
@@ -16836,6 +16881,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       refresh();
     }
     window.addEventListener('resize', onResize);
+    function repositionMenu() {
+      var menu = document.getElementById('oc-skin-menu');
+      var btn = document.getElementById('oc-skin-btn');
+      if (!menu || menu.hasAttribute('hidden')) return;
+      placeMenu(menu, btn);
+    }
+    window.addEventListener('resize', repositionMenu);
+    window.addEventListener('scroll', repositionMenu, { passive: true });
     document.addEventListener('click', function (e) {
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
@@ -16860,6 +16913,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinEsc = skinEsc;
   window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
+  window.hiveSkinPlaceMenu = placeMenu;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
   window.hiveSkinTryOnBarHTML = tryOnBarHTML;

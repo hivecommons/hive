@@ -13,6 +13,10 @@
   var TRYON_BAR_ID = 'skin-tryon-bar';
   var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
+  // Gap between the skins list and the menu/trigger that opened it, and the
+  // minimum distance it keeps from the viewport edge.
+  var SKIN_MENU_GAP = 6;
+  var SKIN_MENU_MARGIN = 8;
   // The session funnel (js/tooltips-dialogs.js) names the recovery for an
   // expired session; these are the codes the /api auth gate and the dashboard
   // fetch guard use for "you are signed out", never a skin validation error.
@@ -616,6 +620,46 @@
     paintSwatches(menu);
   }
 
+  // placeMenu anchors the open list to the control that opened it. The list
+  // used to be pinned to the viewport's top-right corner, which was right when
+  // the trigger was a topbar chip; now that the trigger sits inside the avatar
+  // menu (a centered dropdown), the pinned corner put the list across the page
+  // and under the mini gauges. It opens as a flyout on the dropdown's left, or
+  // below the trigger when there is no room, always inside the viewport. The
+  // <=768px layout is left to CSS, which makes the list full-width.
+  function placeMenu(menu, btn) {
+    if (!menu || !btn) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches) {
+      menu.style.left = '';
+      menu.style.top = '';
+      menu.style.right = '';
+      return;
+    }
+    var anchor = document.getElementById('oc-theme-menu');
+    var anchorRect = (anchor && !anchor.hasAttribute('hidden')) ? anchor.getBoundingClientRect() : null;
+    var btnRect = btn.getBoundingClientRect();
+    // Measure at the origin so the offsets used below are the list's own size.
+    menu.style.right = 'auto';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    var width = menu.offsetWidth;
+    var height = menu.offsetHeight;
+    var left;
+    var top;
+    if (anchorRect && anchorRect.left - width - SKIN_MENU_GAP >= SKIN_MENU_MARGIN) {
+      left = anchorRect.left - width - SKIN_MENU_GAP;
+      top = btnRect.top;
+    } else {
+      left = btnRect.right - width;
+      top = btnRect.bottom + SKIN_MENU_GAP;
+    }
+    left = Math.max(SKIN_MENU_MARGIN, Math.min(left, window.innerWidth - width - SKIN_MENU_MARGIN));
+    var maxTop = window.innerHeight - height - SKIN_MENU_MARGIN;
+    if (top > maxTop) top = Math.max(SKIN_MENU_MARGIN, maxTop);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+
   function toggleMenu() {
     var menu = document.getElementById('oc-skin-menu');
     var btn = document.getElementById('oc-skin-btn');
@@ -624,6 +668,7 @@
     if (open) {
       renderMenu();
       menu.removeAttribute('hidden');
+      placeMenu(menu, btn);
     } else {
       menu.setAttribute('hidden', '');
     }
@@ -711,6 +756,14 @@
       refresh();
     }
     window.addEventListener('resize', onResize);
+    function repositionMenu() {
+      var menu = document.getElementById('oc-skin-menu');
+      var btn = document.getElementById('oc-skin-btn');
+      if (!menu || menu.hasAttribute('hidden')) return;
+      placeMenu(menu, btn);
+    }
+    window.addEventListener('resize', repositionMenu);
+    window.addEventListener('scroll', repositionMenu, { passive: true });
     document.addEventListener('click', function (e) {
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
@@ -735,6 +788,7 @@
   window.hiveSkinEsc = skinEsc;
   window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
+  window.hiveSkinPlaceMenu = placeMenu;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
   window.hiveSkinTryOnBarHTML = tryOnBarHTML;
