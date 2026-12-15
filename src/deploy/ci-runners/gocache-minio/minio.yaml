@@ -140,8 +140,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mc
-          image: cgr.dev/chainguard/minio-client@sha256:fac24f2b3ba950ce47bf3a8987c30458463eaccfe3b87e6878f9e54e92f9099e
-          command: ["/bin/sh", "-ec"]
+          image: cgr.dev/chainguard/minio-client@sha256:7d0068d26ca0ecfe404614b8bdc898cf0e66a936e72019e4353ccce290a3210f
+          # The -dev image variant: the default one is distroless and has no shell.
+          command: ["/usr/bin/sh", "-ec"]
           args:
             - |
               export MC_CONFIG_DIR=/tmp/mc
