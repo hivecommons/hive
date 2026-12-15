@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // TestContributeWS24132_InvalidTokenFailuresAreLoggedOnce: a relay that keeps
@@ -37,10 +38,9 @@ func TestContributeWS24132_InvalidTokenFailuresAreLoggedOnce(t *testing.T) {
 		conn.Close()
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(logs.String(), "relay auth failures") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return strings.Contains(logs.String(), "relay auth failures")
+	}, "#24132: no relay auth failures summary was logged:\n%s", logs.String())
 	out := logs.String()
 	if n := strings.Count(out, "relay auth failures"); n != 1 {
 		t.Fatalf("#24132: want exactly 1 summary line, got %d:\n%s", n, out)
