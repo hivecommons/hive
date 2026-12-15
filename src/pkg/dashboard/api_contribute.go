@@ -248,7 +248,6 @@ func (s *Server) registerContributeRoutes() {
 	// IS the subject — see handleContributorDossierPage.
 	s.mux.HandleFunc("GET /contribute/dossier/{username}", s.handleContributorDossierPage)
 	s.mux.HandleFunc("GET /api/contribute/ws", s.contributeHub.HandleWS)
-	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 	s.mux.HandleFunc("POST /api/contribute/register", s.handleContributeRegister)
 	// Trusted invite link (issue #2598). A trusted/merger/advisor contributor mints an
 	// attributed invite link here; the caller's identity is resolved server-side
@@ -450,6 +449,8 @@ func (s *Server) registerContributeRoutes() {
 	// visitor is sent to the hub login first. Tail-registered for the same
 	// file:line reason.
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
+	// Register the admission preview at the tail to preserve API reference citations.
+	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
