@@ -96,6 +96,30 @@ func reviewDecisionOwnership(reason string) Ownership {
 	return yourTurn(OwnershipReasonReviewDecision, "Waiting on a person's review: "+reason)
 }
 
+// prChangeRequestOnCurrentHead reports a trusted person's standing
+// CHANGES_REQUESTED review submitted against the PR's current head, with
+// nothing pushed since (hivecommons/hive#23981). The next move is the
+// author's push, not an approval: nothing a reviewer does moves the PR until
+// the author updates it. Once a new head is pushed the review no longer
+// matches it and the reviewer's turn returns, and a review the hive already
+// answered and had re-requested is a re-approval, not another author push
+// (#19538). Without the commit the review was submitted against the card
+// cannot prove the author has not pushed, so the reviewer's turn is kept.
+func prChangeRequestOnCurrentHead(pr github.PullRequest) bool {
+	f := pr.Protection
+	if f == nil || f.ReviewDecision != github.ReviewDecisionChangesRequested {
+		return false
+	}
+	if f.LatestHumanReviewState != github.ReviewDecisionChangesRequested || f.LatestHumanReviewAddressed {
+		return false
+	}
+	head, commit := strings.TrimSpace(pr.HeadSHA), strings.TrimSpace(f.LatestHumanReviewCommit)
+	if head == "" || commit == "" || !strings.EqualFold(head, commit) {
+		return false
+	}
+	return len(stageTrackerChangesAddressedBy(pr)) == 0
+}
+
 // withoutLabel returns a copy of labels without name, compared without
 // case; labels itself is not changed.
 func withoutLabel(labels []string, name string) []string {
