@@ -1,1 +1,0 @@
-- Bake Go, Node 22 and gotestsum into the CI runner image; v2 Tests shards use them when present and fall back to the existing steps otherwise (hot-CI phase 1)

@@ -1,1 +1,0 @@
-- Repair a broken caveman plugin for per-UID claude agents by dropping the broken registration from the agent's own plugin registry, instead of running `claude plugin uninstall`, which failed with EPERM on the hive-owned shared settings.json and left caveman disabled on every launch (#24169)
