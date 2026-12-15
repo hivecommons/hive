@@ -1,1 +1,0 @@
-- Added `CRUX_BACKEND` (`RuntimeConfig.Backend`) to select the runtime backend; the default stays crux, and an unregistered or undeclared backend refuses to start instead of falling back (#24098).
